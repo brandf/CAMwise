@@ -2145,7 +2145,22 @@ function childContourLength(
   // total correction past the perimeter in magnitude — a
   // valid fillet's correction is bounded by its tangent
   // lengths, inside the perimeter) is no signal and prices
-  // as before.
+  // as before. No shrink-consistency cross-check on the
+  // list (v426tiparcshrink decision, hostiletiparcbound
+  // §4.1): the arc miter sum vs the record shrink does not
+  // separate hostile lists from legit emission — a 10-tooth
+  // comb with filleted tips emits 20x[pi/2, 2] at shrink 8
+  // (miter sum 40), tunable by bottom spikes/base height to
+  // shrink 12.877 at perimeter 105.883, the hostile hw5
+  // record's exact (tip_arcs, shrink, perimeter); a 16-tooth
+  // comb with filleted reflex bases emits 30x[-pi/2, 2]
+  // likewise across that shrink, signed_shrink null when a
+  // kinked arc elsewhere suppresses it. Only collapse_mm /
+  // bbox (comb gap ~0 vs hw5 collapse 6.404) and, on the
+  // concave side, tangent-width vs perimeter separate them —
+  // a joint consistency bound is the residual fix form, not
+  // a miter-sum-vs-shrink refusal, which would refuse the
+  // legit combs.
   if ((signedValid || plausibleShrink(child.shrink)) && Array.isArray(child.tip_arcs)) {
     let delta = 0;
     let valid = child.tip_arcs.length <= 64;
