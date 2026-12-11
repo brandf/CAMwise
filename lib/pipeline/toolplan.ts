@@ -4144,7 +4144,25 @@ export function estPocket(
  * — that residual stands.
  * Land interaction (v426trimnotchpairinteract): mouth
  * land to concave step corner shorter than d flies over
- * additive price (forms at correction site). */
+ * additive price (forms at correction site).
+ * A semicircular bite
+ * (theta = -pi in contour_arcs, v426concavearcbite,
+ * concavearcvanish §4.1) drops its arc at d >= r: the
+ * seg-sum flown falls pi*r - d*atan2(2r,d) under the cap
+ * price (10.172 mm at d = r = 5, 9.326 at d = 6.35), but
+ * contourMoves flies the gap chord to the next seg's end,
+ * so the moves over-price is ~4.46 mm at both radii. The
+ * term subtracted per such arc is the long-neighbour moves
+ * limit (pi-2)*r - d*atan2(2r,d) + 2*r*d/hypot(2r,d)
+ * (4.644 at d = r = 5, 4.687 at d = 6.35), after the cap;
+ * theta is windowed to [-pi-0.01, -pi] (classifier rounding
+ * reads -3.142) so it stays disjoint from the concave-arc
+ * vanish term's -pi < theta < 0, and a hook arc past the
+ * window (theta = -4.712, factor over by ~46 mm) keeps the
+ * factor bound. Angled/slanted mouths and reflex elsewhere
+ * keep a positive residual — the sweep improves every
+ * probed case (162/162, worst under 0.616 mm on a 2 mm west
+ * neighbour, battery_v426concavearcbite §0). */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -4313,6 +4331,15 @@ function outerContourPerim(
       } else exact += -4 * L + (4 * tan - 2 * phi) * d;
     } else if (d >= (L * a) / h) {
       exact += bridge;
+    }
+  }
+  // Semicircular-bite vanish (v426concavearcbite, see above):
+  // past d = r the bite arc drops and the moves fly the gap
+  // chord; subtract the bounded moves term per theta = -pi arc.
+  for (const [theta, r] of e.contour_arcs ?? []) {
+    if (theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0 && d >= r) {
+      exact -=
+        (Math.PI - 2) * r - d * Math.atan2(2 * r, d) + (2 * r * d) / Math.hypot(2 * r, d);
     }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;

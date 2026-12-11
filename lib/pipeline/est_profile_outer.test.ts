@@ -627,7 +627,7 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
     expect(estFinish(fillet(6, 165.425), tool, st)).toBeCloseTo(13.323, 3);
   });
 
-  test("semicircular bite theta=-3.142, EM12.70: no vanish term (pinch/trim residual)", () => {
+  test("semicircular bite theta=-3.142, EM12.70: bite term (concavearcbite stacked)", () => {
     // |theta| >= pi: 2*tan(theta/2) is unbounded/sign-flipped
     // and the generator trims the filled bite instead — the
     // factor price stands as the pinned residual bound.
@@ -637,7 +637,7 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.517691883401255, 3);
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.04905071246929, 3);
   });
 });
 
