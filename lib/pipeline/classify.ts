@@ -90,6 +90,7 @@ import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
 import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts";
+import { sanitizeLoopRings, sanitizeNotches } from "./nested_bbox.ts";
 import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
 import type {
   Job,
@@ -1726,6 +1727,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   sanitizeDescriptorsInPlace(e0, { areaIsLoopSum: true });
   const incoming: LayerEstimate = { ...incomingIn };
   sanitizeDescriptorsInPlace(incoming, { areaIsLoopSum: true });
+  if (e0.notches !== undefined) e0.notches = sanitizeNotches(e0.notches);
+  if (e0.loop_rings !== undefined) e0.loop_rings = sanitizeLoopRings(e0.loop_rings);
+  if (incoming.notches !== undefined) incoming.notches = sanitizeNotches(incoming.notches);
+  if (incoming.loop_rings !== undefined) incoming.loop_rings = sanitizeLoopRings(incoming.loop_rings);
   // V4.26 facingexitchord: the outline set is all-or-nothing
   // — if either side lacks facing_outlines_mm (an old
   // estimate, or a degenerate wire), the merged
@@ -1773,12 +1778,12 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
       }
     } else if (k === "notches") {
-      e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
+      e0.notches = [...(e0.notches ?? []), ...sanitizeNotches((v as PocketNotch[]) ?? [])];
     } else if (k === "loop_rings") {
       // V4.24 ringfit: per-loop records concatenate in
       // classifier order, like notches — the estimator reads
       // them positionally against loop_count.
-      e0.loop_rings = [...(e0.loop_rings ?? []), ...((v as LoopRingFit[]) ?? [])];
+      e0.loop_rings = [...(e0.loop_rings ?? []), ...sanitizeLoopRings((v as LoopRingFit[]) ?? [])];
     } else if (k === "bbox_mm") {
       if (v !== null && v !== undefined) {
         const curB = e0.bbox_mm;

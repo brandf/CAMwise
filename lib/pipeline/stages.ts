@@ -56,6 +56,12 @@ import {
 } from "../model/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import {
+  translateChildOuters,
+  translateIslands,
+  translateLoopRings,
+  translateNotches,
+} from "./nested_bbox.ts";
+import {
   classifySolidPart,
   compareSortKey,
   solidSortKey,
@@ -1022,19 +1028,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // positions against the pocket bbox, so untranslated
         // notches corrupt the plan (kookabus POCKET_D18.80:
         // 2008.7 s, not 1976.8 s).
+        // v426nestedbboxsanitize: nested bboxes translate
+        // through the sanitize helpers — a hostile stored/hand
+        // bbox drops its record (or, for optional keys, the
+        // key) instead of shifting raw into sheet frame.
         if (L.est.notches !== undefined) {
-          L.est = {
-            ...L.est,
-            notches: L.est.notches.map((n) => ({
-              ...n,
-              bbox_mm: [
-                pyRound(n.bbox_mm[0] + dx, 3),
-                pyRound(n.bbox_mm[1] + dy, 3),
-                pyRound(n.bbox_mm[2] + dx, 3),
-                pyRound(n.bbox_mm[3] + dy, 3),
-              ] as [number, number, number, number],
-            })),
-          };
+          L.est = { ...L.est, notches: translateNotches(L.est.notches, dx, dy) };
         }
         // The island-branch inputs are absolute XY too
         // (V4.24 slice 8): the island records' bboxes and
@@ -1050,23 +1049,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // poles below. Re-rounded to the 3 dp the classifier
         // writes them at. winding_ccw is a boolean and does
         // not move.
+        // wall_gap_face_mm is absolute XY too and shifts with
+        // the island (it never did before nestedbboxsanitize —
+        // the finish step-edge guard read it in local frame
+        // against sheet-frame sibling bboxes).
         if (L.est.islands !== undefined) {
-          L.est = {
-            ...L.est,
-            islands: L.est.islands.map((r) => ({
-              ...r,
-              bbox_mm: [
-                pyRound(r.bbox_mm[0] + dx, 3),
-                pyRound(r.bbox_mm[1] + dy, 3),
-                pyRound(r.bbox_mm[2] + dx, 3),
-                pyRound(r.bbox_mm[3] + dy, 3),
-              ] as [number, number, number, number],
-              start_mm: [
-                pyRound(r.start_mm[0] + dx, 3),
-                pyRound(r.start_mm[1] + dy, 3),
-              ] as [number, number],
-            })),
-          };
+          L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
         }
         if (L.est.start_mm !== undefined) {
           L.est = {
@@ -1158,69 +1146,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // for the pocket's entry/exit. The outward normals do
         // NOT move (directions — same reasoning as the island
         // outward_mm above).
+        // The island loop's own bbox (v426loopislandattr) and
+        // each ring's notch bboxes are absolute XY too — the
+        // ring notches never shifted before
+        // nestedbboxsanitize (local frame beside the shifted
+        // est-level notches).
         if (L.est.loop_rings !== undefined) {
-          L.est = {
-            ...L.est,
-            loop_rings: L.est.loop_rings.map((r) => ({
-              ...r,
-              ...(r.start_mm !== undefined
-                ? {
-                    start_mm: [
-                      pyRound(r.start_mm[0] + dx, 3),
-                      pyRound(r.start_mm[1] + dy, 3),
-                    ] as [number, number],
-                  }
-                : {}),
-              // The island loop's own bbox (v426loopislandattr)
-              // is absolute XY too — untranslated, the
-              // estimator's per-loop clip proof reads the
-              // island against a local-frame loop bbox.
-              ...(r.bbox_mm !== undefined
-                ? {
-                    bbox_mm: [
-                      pyRound(r.bbox_mm[0] + dx, 3),
-                      pyRound(r.bbox_mm[1] + dy, 3),
-                      pyRound(r.bbox_mm[2] + dx, 3),
-                      pyRound(r.bbox_mm[3] + dy, 3),
-                    ] as [number, number, number, number],
-                  }
-                : {}),
-            })),
-          };
+          L.est = { ...L.est, loop_rings: translateLoopRings(L.est.loop_rings, dx, dy) };
         }
         if (L.est.child_outers !== undefined) {
-          L.est = {
-            ...L.est,
-            child_outers: L.est.child_outers.map((c) => ({
-              ...c,
-              bbox_mm: [
-                pyRound(c.bbox_mm[0] + dx, 3),
-                pyRound(c.bbox_mm[1] + dy, 3),
-                pyRound(c.bbox_mm[2] + dx, 3),
-                pyRound(c.bbox_mm[3] + dy, 3),
-              ] as [number, number, number, number],
-              start_mm: [
-                pyRound(c.start_mm[0] + dx, 3),
-                pyRound(c.start_mm[1] + dy, 3),
-              ] as [number, number],
-              // The child's notch bboxes are absolute XY too
-              // (v426fillednotchchild) — same translation as
-              // the layer notches above.
-              ...(c.notches !== undefined
-                ? {
-                    notches: c.notches.map((n) => ({
-                      ...n,
-                      bbox_mm: [
-                        pyRound(n.bbox_mm[0] + dx, 3),
-                        pyRound(n.bbox_mm[1] + dy, 3),
-                        pyRound(n.bbox_mm[2] + dx, 3),
-                        pyRound(n.bbox_mm[3] + dy, 3),
-                      ] as [number, number, number, number],
-                    })),
-                  }
-                : {}),
-            })),
-          };
+          L.est = { ...L.est, child_outers: translateChildOuters(L.est.child_outers, dx, dy) };
         }
         // The finish layer's NURBS poles are absolute XY too
         // (V4.15): translate them by the same (dx, dy), and
