@@ -23,6 +23,9 @@
 // fresh — the only diffs. Re-baselined 2026-12-10
 // (v426outlinemultiloopcap): profile_anchors [[start, outward]]
 // on the three fixtures' PROFILE_THRU ests, measured fresh —
+// the only diffs. Re-baselined 2026-12-10
+// (v426facingarc9dp): facing_outlines_mm arc angles 6 dp ->
+// 9 dp on container P01/P02 + machined, measured fresh —
 // the only diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in

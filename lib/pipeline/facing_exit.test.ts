@@ -419,14 +419,14 @@ describe("classifier facing outlines emission (V4.26 facingexitchord)", () => {
     expect(outlines).toEqual([
       [
         [0, 0.123, 0, 40, 0],
-        [1, 40, 10, 10, -1.570796, 1.570796, 1],
+        [1, 40, 10, 10, -1.570796327, 1.570796327, 1],
       ],
     ]);
     // Lone circle -> full arc tuple; poly (freeform) chains
     // expand to chord line tuples (facingpolyoutline;
     // pinned in facing_poly_outline.test.ts).
     expect(fn!([{ kind: "circle", c: { x: 50, y: 50 }, r: 50 }], [{ x: 100, y: 50 }])).toEqual([
-      [[1, 50, 50, 50, 0, 6.283185, 1]],
+      [[1, 50, 50, 50, 0, 6.283185307, 1]],
     ]);
     expect(
       fn!(

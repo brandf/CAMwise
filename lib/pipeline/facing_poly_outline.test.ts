@@ -289,7 +289,7 @@ describe("facingOutlinesMm: poly chains expand to chord line tuples", () => {
     ).toBeNull();
     // Lone circle unchanged.
     expect(facingOutlinesMm([{ kind: "circle", c: { x: 50, y: 50 }, r: 50 }], [{ x: 100, y: 50 }])).toEqual([
-      [[1, 50, 50, 50, 0, 6.283185, 1]],
+      [[1, 50, 50, 50, 0, 6.283185307, 1]],
     ]);
   });
 });

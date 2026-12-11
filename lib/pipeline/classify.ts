@@ -1534,13 +1534,17 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
  * Null only for no segs or a full circle inside
  * a multi-seg wire (degenerate, no tuple form) — E3 keeps
  * the chord/parity price there. Coords/radius rounded
- * 3 dp; angles 6 dp, except 9 dp on a poly-bearing wire:
- * at 6 dp the arc endpoint mismatch (~3e-6 mm) can vanish
- * the replicated contour on a mixed arc+poly wire whose
- * generator contour flies (measured: entry priced at the
- * first raster run, 15.524 mm off, where 7 dp already
- * survives) — poly wires are new emission, so the finer
- * angle costs no parity churn on outlined wires. */
+ * 3 dp; arc angles 9 dp on every wire (V4.26
+ * facingarc9dp): at 6 dp the arc endpoint mismatch
+ * (~3e-6 mm) can vanish the replicated contour on a wire
+ * whose generator contour flies — measured first on a
+ * mixed arc+poly wire (entry priced at the first raster
+ * run, 15.524 mm off, where 7 dp already survives), then
+ * on production outlined wires (machined FACING EM6.35/
+ * EM3.175 entry 68.973/70.672 mm off, kookabus facings
+ * EM1.5875 4.359/4.359/0.253 off; corpus 18 vanishes at
+ * 6 dp, 0 at 9 dp, raster unchanged). Old estimates
+ * carrying 6 dp tuples price exactly as before. */
 export function facingOutlinesMm(
   segs: ClassSeg[],
   poly: Pt[],
@@ -1556,7 +1560,7 @@ export function facingOutlinesMm(
           pyRound(c.c.y, 3),
           pyRound(c.r, 3),
           0,
-          pyRound(Math.PI * 2, 6),
+          pyRound(Math.PI * 2, 9),
           1,
         ],
       ],
@@ -1629,8 +1633,8 @@ export function facingOutlinesMm(
             pyRound(s.c.x, 3),
             pyRound(s.c.y, 3),
             pyRound(s.r, 3),
-            pyRound(s.a0, 6),
-            pyRound(s.a1, 6),
+            pyRound(s.a0, 9),
+            pyRound(s.a1, 9),
             s.ccw ? 1 : 0,
           ],
     ),
