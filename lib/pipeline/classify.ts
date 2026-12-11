@@ -3041,6 +3041,162 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
       }
       if (!inside) continue;
       best = d;
+  // v426arrowheadneck: pure-line reflex necks (tapered
+  // dumbbell, triangular-notch hourglass, arrowhead shaft)
+  // have no parallel pair across the neck — the reflex
+  // chords below measure them. Pure-line outlines only:
+  // arc-incident reflex forms are arcneckpinch's, poly
+  // (spline) forms splineneckpinch's, both byte-identical
+  // here.
+  return reflexLineNeckGap(segs, poly, best);
+}
+
+/** Narrowest passage of a PURE-LINE outline through a reflex
+ * vertex (v426arrowheadneck, arcneckpinch §4.3): a reflex
+ * corner facing a non-parallel wall — the mouth of a tapered
+ * neck, a triangular notch tip, an arrowhead shaft junction
+ * — is invisible to the parallel-pair scan above, so the
+ * wire recorded its bbox-min width, emitted no loop_outlines
+ * record, and priced even-split where the flown offset
+ * splits into lobes at neck/2. Candidates, under the same
+ * cuttable thresholds as the parallel form (gap > 0.1,
+ * gap >= 1/3 — an uncuttable neck is a notch the generator
+ * fills, skipped):
+ * - reflex vertex to a non-incident wall, perpendicular foot
+ *   strictly interior to the wall (an endpoint foot is the
+ *   notch-width diagonal, not a passage);
+ * - reflex vertex to reflex vertex (the neck mouth pair —
+ *   tapered dumbbell, hourglass tips — whose perpendicular
+ *   feet fall outside the neck walls).
+ * Guards, each census-proven (battery log §0): interior
+ * angle > 185 deg (near-collinear noise is not a mouth);
+ * the chord leaves the vertex inside its interior wedge and
+ * heads away from the exterior wedge (cos < -0.17 — a chord
+ * at ~90 deg to the exterior bisector is a same-lobe
+ * diagonal, e.g. shaft-mouth reflex to its own head wall,
+ * understating the shaft); the exterior-bisector point just
+ * outside the vertex is truly outside (spur/pinch vertices
+ * invent no neck); the chord sampled at 1/4, 1/2, 3/4 lies
+ * strictly inside the outline (a notch-mouth chord runs
+ * along or outside the boundary and is rejected). Hostile
+ * values (non-finite coords, zero-length segs, discontinuous
+ * chaining, zero signed area) skip piece-wise — never invent
+ * a gap. Only candidates beating the parallel best are
+ * sampled, so cost stays O(reflex * walls). */
+function reflexLineNeckGap(
+  segs: ClassSeg[],
+  poly: Pt[],
+  best: number | null,
+): number | null {
+  const n = segs.length;
+  if (n < 4 || !poly.length) return best;
+  for (const s of segs) if (s.kind !== "line") return best;
+  const area = polySignedArea(poly);
+  if (!Number.isFinite(area) || Math.abs(area) <= 1e-12) return best;
+  const sign = Math.sign(area);
+  interface Reflex {
+    idx: number;
+    x: number;
+    y: number;
+    ux: number;
+    uy: number;
+    wx: number;
+    wy: number;
+    ex: number;
+    ey: number;
+  }
+  const reflex: Reflex[] = [];
+  for (let i = 0; i < n; i++) {
+    const incoming = segs[i]!;
+    const outgoing = segs[(i + 1) % n]!;
+    if (incoming.kind !== "line" || outgoing.kind !== "line") continue;
+    const prev = incoming.p1;
+    const v = incoming.p2;
+    const next = outgoing.p2;
+    if (Math.hypot(outgoing.p1.x - v.x, outgoing.p1.y - v.y) > 1e-7) continue;
+    if (![prev.x, prev.y, v.x, v.y, next.x, next.y].every(Number.isFinite)) {
+      continue;
+    }
+    let ux = v.x - prev.x;
+    let uy = v.y - prev.y;
+    const lu = Math.hypot(ux, uy);
+    if (lu <= 1e-9) continue;
+    ux /= lu;
+    uy /= lu;
+    let wx = next.x - v.x;
+    let wy = next.y - v.y;
+    const lw = Math.hypot(wx, wy);
+    if (lw <= 1e-9) continue;
+    wx /= lw;
+    wy /= lw;
+    const turn = Math.atan2(ux * wy - uy * wx, ux * wx + uy * wy);
+    const interior = 180 - (sign * turn * 180) / Math.PI;
+    if (interior <= 185) continue;
+    // Exterior wedge bisector = sum of the rays to prev/next.
+    const ex = -ux + wx;
+    const ey = -uy + wy;
+    const el = Math.hypot(ex, ey);
+    if (el <= 1e-12) continue;
+    const eps = Math.min(lu, lw, 1) * 1e-4;
+    if (pointInPolygon(v.x + (ex / el) * eps, v.y + (ey / el) * eps, poly)) {
+      continue; // spur/pinch vertex: exterior point is inside
+    }
+    reflex.push({ idx: i, x: v.x, y: v.y, ux, uy, wx, wy, ex, ey });
+  }
+  if (!reflex.length) return best;
+  const consider = (gap: number, ax: number, ay: number, bx: number, by: number) => {
+    if (!Number.isFinite(gap) || gap <= 0.1 || gap < 0.5 / 1.5) return;
+    if (best !== null && gap >= best) return;
+    for (const f of [0.25, 0.5, 0.75]) {
+      const x = ax + (bx - ax) * f;
+      const y = ay + (by - ay) * f;
+      if (!pointInPolygon(x, y, poly)) return;
+      if (distToPolyBoundary(x, y, poly) <= 1e-7) return;
+    }
+    best = gap;
+  };
+  // Chord direction must lie in the interior wedge (left of
+  // either incident edge for CCW, right for CW) and head
+  // away from the exterior wedge.
+  const chordOk = (r: Reflex, dx: number, dy: number): boolean => {
+    const dl = Math.hypot(dx, dy);
+    if (dl <= 1e-12) return false;
+    const inWedge =
+      Math.max(
+        sign * (r.ux * dy - r.uy * dx),
+        sign * (r.wx * dy - r.wy * dx),
+      ) > 1e-9;
+    if (!inWedge) return false;
+    const el = Math.hypot(r.ex, r.ey);
+    return (r.ex * dx + r.ey * dy) / (el * dl) < -0.17;
+  };
+  for (const r of reflex) {
+    for (let j = 0; j < n; j++) {
+      if (j === r.idx || j === (r.idx + 1) % n) continue; // incident walls
+      const wall = segs[j]!;
+      if (wall.kind !== "line") continue;
+      const { p1: a, p2: b } = wall;
+      if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      if (l2 <= 1e-18) continue;
+      const len = Math.sqrt(l2);
+      const t = ((r.x - a.x) * dx + (r.y - a.y) * dy) / l2;
+      if (t * len <= 0.01 || (1 - t) * len <= 0.01) continue; // foot interior
+      const fx = a.x + t * dx;
+      const fy = a.y + t * dy;
+      if (!chordOk(r, fx - r.x, fy - r.y)) continue;
+      consider(Math.hypot(r.x - fx, r.y - fy), r.x, r.y, fx, fy);
+    }
+  }
+  for (let i = 0; i < reflex.length; i++) {
+    for (let j = i + 1; j < reflex.length; j++) {
+      const a = reflex[i]!;
+      const b = reflex[j]!;
+      if (!chordOk(a, b.x - a.x, b.y - a.y)) continue;
+      if (!chordOk(b, a.x - b.x, a.y - b.y)) continue;
+      consider(Math.hypot(a.x - b.x, a.y - b.y), a.x, a.y, b.x, b.y);
     }
   }
   return best;
