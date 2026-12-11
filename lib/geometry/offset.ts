@@ -1029,6 +1029,19 @@ function offsetLoopRawDetailed(
   // not re-miter them (see there), and a splice must not shift
   // their identity — hence objects, not indices.
   const joinArcs = new Set<Seg>();
+  // The i=0 join/detour sets the first segment's start to the
+  // join (miter) point, but the last segment is not in `out` yet
+  // to trim -- the close step below owes that trim, exactly as
+  // every mid-loop join trims its predecessor. Record that the
+  // first start IS a join point so the close trim is not
+  // second-guessed by the closing-gap guard (v426acutemiterloop:
+  // at an acute start vertex the trim amount is
+  // |d|*cot(theta/2), unbounded as theta -> 0 -- rhombus
+  // 60x20diag theta=36.9deg trims 3|d| -- so a 2|d|+1 gap cap
+  // rejected every acute-start loop from d=1 while the same
+  // loop rotated to an obtuse start formed; pocketRings flew
+  // no ring and collapse read ~1 instead of the inradius).
+  let closeJoin = false;
   const n = kept.length;
   for (let i = 0; i < n; i++) {
     const prev = kept[(i + n - 1) % n].off!, cur = kept[i].off!;
@@ -1172,6 +1185,7 @@ function offsetLoopRawDetailed(
       }
     }
     if (join) {
+      if (i === 0) closeJoin = true;
       if (out.length) {
         const last = out[out.length - 1];
         if (last.kind === "line") last.p2 = join;
@@ -1195,6 +1209,7 @@ function offsetLoopRawDetailed(
       // which is the same trim. (For an outward join the miter
       // lies outside both segments' spans, so this branch never
       // fires there and the plain arc branch is unchanged.)
+      if (i === 0) closeJoin = true;
       const M = miterPt;
       // Read the raw ends BEFORE trimming `last`: the previous
       // join may have pushed `cur` itself (the plain arc branch
@@ -1250,11 +1265,17 @@ function offsetLoopRawDetailed(
     }
   }
   // close: trim the last segment's end to the first segment's start
-  // (the i=0 join set the first start but never trimmed the last end)
+  // (the i=0 join set the first start but never trimmed the last end).
+  // When the first start is that join point (closeJoin) the trim is
+  // owed unconditionally -- the same trim every mid-loop join
+  // applies, however acute the start vertex (trim |d|*cot(theta/2)).
+  // The gap cap remains for the arc/step first branch, where the
+  // first start is the previous offset's raw end and a large gap
+  // means the walk genuinely failed to close.
   const first = out[0], last = out[out.length - 1];
   const gap = dist(segEnd(last), segStart(first));
   if (gap > 0.01) {
-    if (gap > 2 * maxAbs + 1) { trace(`${dLabel} closing gap ${fmtTrace(gap)}`); return null; }
+    if (!closeJoin && gap > 2 * maxAbs + 1) { trace(`${dLabel} closing gap ${fmtTrace(gap)}`); return null; }
     const p = segStart(first);
     if (last.kind === "line") last.p2 = p;
     else last.a1 = branchAngle(Math.atan2(p.y - last.c.y, p.x - last.c.x), last.a1);
@@ -2222,6 +2243,10 @@ function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
  * ~0.0003 mm at the tool radii this serves); the un-pinched fast
  * path below keeps the exact arcs. */
 function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[][] {
+  // Hostile non-finite d: offsetLoop already returns null, but
+  // the split path built infinite pieces and never returned
+  // (measured hang on base) -- no contour, promptly.
+  if (!Number.isFinite(d)) return [];
   const single = offsetLoop(loop, d, opts);
   if (single && offsetMidpointsValid(single, loop, d)) return [single];
   return offsetLoopSplit(loop, d);

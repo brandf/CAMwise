@@ -128,6 +128,8 @@ describe("acute-miter loop start forms the ring offsetLoopAll forms", () => {
     expect(offsetLoop(r, [NaN, -1, -1, -1])).toBeNull();
     expect(offsetLoop(r, -1e6)).toBeNull();
     expect(offsetLoopAll(r, NaN)).toEqual([]);
+    expect(offsetLoopAll(r, Infinity)).toEqual([]); // hung on base
+    expect(offsetLoopAll(r, -Infinity)).toEqual([]);
     expect(offsetLoopAll(r, -1e6)).toEqual([]);
   });
 });
