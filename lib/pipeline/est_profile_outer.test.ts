@@ -49,6 +49,7 @@ import { describe, test, expect } from "bun:test";
 import {
   estProfile,
   estFinish,
+  estFacing,
   makeEndmill,
   toolplanSettings,
   type PlanInputLayer,
@@ -690,6 +691,62 @@ describe("estFinish/estProfile concave kink bound (v426kinkconcavejunction)", ()
       contour_round_joins: [[1.571, 11.816], [1.92, 7.474], [1.92, 7.474], [1.571, 11.816], [1.571, 15.41]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(24.066, 3);
+  });
+
+  // v426kinkconcavedescriptor: the INWARD form (estFacing
+  // contour) is the larger residual and had no pin — only the
+  // outerContourPerim docstring number. Flown round-join
+  // inset vs the facing factor (probe, battery §0): kinkNeg20
+  // under by 0.050 mm/level at d 3.175 and 0.236 at d 3.8
+  // (d approaching r 4 — the inward residual grows fast as
+  // the offset arc pinches; d >= r is the vanish/swing
+  // regime, excluded). The miter-baseline price below is the
+  // bound; no descriptor field is carried (census zero,
+  // battery §0). Fixture = kinkNeg20 classifier-rounded
+  // fields, depth 2 (one facing level).
+  test("kinkNeg20 estFacing EM6.35 / EM7.60 (d -> r): 41.371 / 35.764", () => {
+    const F: PlanInputLayer = {
+      layer: "FACING",
+      operation: "facing",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 2,
+      est: {
+        area_mm2: 1600,
+        perimeter_mm: 189.11,
+        depth_mm: 2,
+        loop_count: 1,
+        min_width_mm: 40,
+        bbox_mm: [0, -13.1, 53.1, 40],
+        contour_sharp: 7.007,
+        contour_round: 13.123,
+        contour_arcs: [[1.571, 4, 4]],
+        contour_round_joins: [[1.92, 19.181], [1.571, 24.976], [1.92, 19.181]],
+        edge_ys_mm: [],
+      },
+    };
+    expect(estFacing(F, tool, st)).toBeCloseTo(41.371, 3);
+    expect(estFacing(F, makeEndmill(7.6, st), st)).toBeCloseTo(35.764, 3);
+  });
+
+  // Stored records without the kink fields price exactly as
+  // records carrying empty lists — the absent-field baseline
+  // is byte-identical, no phantom correction either way.
+  test("stored kinkNeg20: absent kink fields == empty lists", () => {
+    const base = {
+      perimeter_mm: 189.11, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.007, contour_round: 13.123,
+      contour_arcs: [[1.571, 4, 4]] as [number, number, number][],
+      contour_round_joins: [[1.92, 19.181], [1.571, 24.976], [1.92, 19.181]] as [number, number][],
+    };
+    const absent = layer(base);
+    const empty = layer({
+      ...base,
+      contour_kink_joins: [],
+      contour_kink_joins_out: [],
+    });
+    expect(estProfile(empty, tool, st)).toBe(estProfile(absent, tool, st));
+    expect(estProfile(absent, tool, st)).toBeCloseTo(26.036, 3);
   });
 });
 

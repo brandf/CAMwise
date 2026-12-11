@@ -1197,6 +1197,49 @@ describe("contourFactors concave kink junctions (v426kinkconcavejunction)", () =
     expect(contourFactors(kinkNeg(0)).sharp).toBeCloseTo(6, 9);
   });
 
+  // v426kinkconcavedescriptor: alpha -> 0 hostile edge. The
+  // residual is third-order in alpha (flown-vs-factor sweep,
+  // battery §0: both junctions under 0.0001 mm at alpha 2deg /
+  // d 3.175, 0.0005 at alpha 8deg), so small concave kinks
+  // stay record-free and the sharp sum approaches the tangent
+  // value 6 smoothly — no threshold cliff at the tangent.
+  test("alpha -> 0: sharp approaches tangent 6, still no record", () => {
+    for (const [deg, sharp] of [
+      [0.5, 6.018],
+      [1, 6.036],
+      [2, 6.072],
+      [5, 6.191],
+    ] as const) {
+      const f = contourFactors(kinkNeg(deg));
+      expect(f.kinkJoins).toEqual([]);
+      expect(f.kinkJoinsOut).toEqual([]);
+      expect(f.sharp).toBeCloseTo(sharp, 3);
+    }
+  });
+
+  // Concave-arc (fillet) kink: turn -20deg at both junctions
+  // of an r6 fillet. Same decision — no record either
+  // direction; the outward over-price bound (0.017 mm at
+  // d 3.175, growing as d approaches r) is pinned at the
+  // estimator in est_profile_outer.test.ts. d >= r is the
+  // arc-vanish regime, excluded here.
+  test("filletNeg20: no kink record, sharp 11.007, arc -pi/2 r6", () => {
+    const t = Math.tan((20 * Math.PI) / 180);
+    const f = contourFactors([
+      line(0, 0, 40, 0),
+      line(40, 0, 40, 20 + 14 * t),
+      line(40, 20 + 14 * t, 26, 20),
+      arc(26, 26, 6, 180, 270),
+      line(20, 26, 20 + 14 * t, 40),
+      line(20 + 14 * t, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ]);
+    expect(f.kinkJoins).toEqual([]);
+    expect(f.kinkJoinsOut).toEqual([]);
+    expect(f.sharp).toBeCloseTo(11.007, 3);
+    expect(f.arcs).toEqual([[-Math.PI / 2, 6]]);
+  });
+
   test("CW-wound kinkNeg20 reads the same (no record, sharp 7.007)", () => {
     const cw: ClassSeg[] = [...kinkNeg(20)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
