@@ -2914,7 +2914,15 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * it; a sub-step fragment between samples never flies
  * and prices no run/entry/chord. Rect-ring lattice;
  * island-clipped rings exempt (pocketRings re-segments
- * at its 1 mm island clip, changing the phase). */
+ * at its 1 mm island clip, changing the phase).
+ * Vanishing runs (v426filledvanishentry): ledge coverage
+ * of bbox proves no run survives; island contours alone,
+ * first flat-only per level; no valid island => 0.
+ * Re-prime census (v426filledislandcontours, ramphoriz
+ * §4.5): premise refuted on ce75833 — contours priced
+ * above, rings island-clipped, dispatch-fail forms price
+ * contour entries on the fallthrough; census decision
+ * pin filled_island_contours_census.test.ts. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
