@@ -64,8 +64,8 @@ describe("loopOutwardMaxMm: form-after-null pinch bands", () => {
     expect(emitted(V30_W4)).toBe(5.067);
     expect(emitted(V30_W2)).toBe(1.882);
     expect(emitted(V30_W6)).toBe(6.384);
-    expect(emitted(V60_W20)).toBe(24.608);
-  });
+    expect(emitted(V60_W20)).toBe(24.581);
+  }, 60000);
 
   test("classifier islandContourFields carries the guarded max", () => {
     const segs: ClassSeg[] = V30_W4.map((p, i) => ({
@@ -74,20 +74,20 @@ describe("loopOutwardMaxMm: form-after-null pinch bands", () => {
       p2: { x: V30_W4[(i + 1) % V30_W4.length]![0], y: V30_W4[(i + 1) % V30_W4.length]![1] },
     }));
     expect(islandContourFields(segs, poly(V30_W4)).contour_max_mm).toBe(5.067);
-  });
+  }, 60000);
 });
 
 describe("loopOutwardMaxMm: legit controls unmoved", () => {
   test("U-notch vanish is half the notch width, monotone", () => {
     expect(emitted([[0, 0], [60, 0], [60, 40], [32, 40], [32, 20], [28, 20], [28, 40], [0, 40]])).toBe(2.001);
     expect(emitted([[0, 0], [60, 0], [60, 40], [40, 40], [40, 20], [20, 20], [20, 40], [0, 40]])).toBe(10.001);
-  });
+  }, 60000);
 
   test("exact degeneracy: notch 6.35 emits 3.176, above toolR 3.175 (safe)", () => {
     const pts: [number, number][] = [[0, 0], [60, 0], [60, 40], [33.175, 40], [33.175, 20], [26.825, 20], [26.825, 40], [0, 40]];
     expect(emitted(pts)).toBe(3.176);
     expect(forms(pts, 3.175)).toBe(true);
-  });
+  }, 60000);
 
   test("convex / plus / L / chevron emissions stand", () => {
     expect(emitted([[0, 0], [60, 0], [60, 40], [0, 40]])).toBe(9999);

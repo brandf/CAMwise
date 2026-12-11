@@ -1604,11 +1604,26 @@ export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
  * UP and skipping at d >= the result errs toward charging a
  * vanished contour in the sub-0.001 window, never toward
  * skipping a flown one. Infinity when the offset never
- * vanishes (convex/tangent outlines) — never skip those. */
+ * vanishes (convex/tangent outlines) — never skip those.
+ * Pinch guard (v426outwardmaxpinch, collapsepinchguard
+ * mirrored): offsetLoop null-ness is non-monotone outward
+ * for acute V-notch islands — form-after-null bands sit
+ * above the bisection's proven null (V30 w4: bisection
+ * 3.173, forms at 3.675/4.7625), and a plain bisection
+ * understates them, dropping a flown contour. After the
+ * bisection, scan (hi, bracketTop] for a forming offset
+ * (step 0.05 mm, capped ~512 probes — the step widens on
+ * huge islands; finer than the inward twin's 0.1/256
+ * because a 0.088 step missed a 1.60-1.65 forming band
+ * containing a standard tool offset, census §0) and bisect the last forming sample to its
+ * proven-null neighbour; no detected form returns the
+ * bisection result unchanged. Bands narrower than the scan
+ * step can still hide above the result. */
 export function loopOutwardMaxMm(loop: Loop, pts: Pt[]): number {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 0.1;
+  const bracketTop = hi;
   let guard = 0;
   while (offsetLoop(loop, hi) && guard < 6) { hi = hi * 2 + 0.1; guard++; }
   if (offsetLoop(loop, hi)) return Infinity;
@@ -1617,7 +1632,28 @@ export function loopOutwardMaxMm(loop: Loop, pts: Pt[]): number {
     if (offsetLoop(loop, mid)) lo = mid; else hi = mid;
     if (hi - lo < 1e-4) break;
   }
-  return hi;
+  // Pinch guard: a forming offset above the bisection's null
+  // means the bisection understated the vanish distance.
+  // hi >= bracketTop means the offset formed past the bbox
+  // bound and the bracket doubled — already erring toward
+  // charging, and the scan range is empty.
+  if (hi >= bracketTop) return hi;
+  const step = Math.max(0.05, (bracketTop - hi) / 512);
+  let lastForm = -1;
+  for (let d = hi + step; d < bracketTop; d += step) {
+    if (offsetLoop(loop, d)) lastForm = d;
+  }
+  if (lastForm < 0) return hi;
+  // lastForm + step is a scanned null sample (or bracketTop,
+  // proven null before the bisection): bisect the band's top.
+  let a = lastForm;
+  let b = Math.min(lastForm + step, bracketTop);
+  for (let i = 0; i < 16; i++) {
+    const mid = (a + b) / 2;
+    if (offsetLoop(loop, mid)) a = mid; else b = mid;
+    if (b - a < 1e-4) break;
+  }
+  return b;
 }
 
 /** Trim-event knots of a loop's inward contour length P(d)
