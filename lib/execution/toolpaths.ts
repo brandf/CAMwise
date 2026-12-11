@@ -4049,6 +4049,22 @@ function boreDiscCleared(
 function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number): ToolpathEntry {
   const surface = layer.surface;
   if (surface === undefined) fail("finish_no_surface", `finish layer ${layer.layer} has no surface payload in job.json`);
+  // The raster below is ball-specific geometry (centre =
+  // surface + R*normal, tip = centre - R), so the tool must
+  // actually be a ball-nose: toolProfile refuses a
+  // malformed/unknown kind or unusable dia through the shared
+  // profileForPlanTool seam (as pocket/profile do — never
+  // guess a tool), and a valid non-ball profile refuses by
+  // name, like buildVCarve's tool_not_vbit. A bull-nose with
+  // rc == R normalises to a ball-nose profile and flies
+  // byte-identical (v426finishkindguard).
+  const profile = toolProfile(tool);
+  if (profile.kind !== "ball-nose") {
+    fail("tool_not_ballnose", `finish layer ${layer.layer} needs a ball-nose tool (got kind ${tool.kind})`);
+  }
+  if (typeof tool.stepover_mm !== "number" || !Number.isFinite(tool.stepover_mm) || tool.stepover_mm <= 0) {
+    fail("bad_stepover", `finish layer ${layer.layer}: stepover must be > 0, got ${tool.stepover_mm}`);
+  }
   const R = tool.dia_mm / 2;
   const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
   if (!raster.passes.length || !raster.passes[0]!.length) fail("finish_no_passes", `finish layer ${layer.layer}: the raster is empty`);

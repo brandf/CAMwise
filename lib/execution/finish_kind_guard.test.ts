@@ -135,7 +135,7 @@ describe("finish layer tool-kind guard (v426finishkindguard)", () => {
       expect(out.ok, name).toBe(false);
       // internal_error on this base; tool_invalid once
       // v426toolinvalidcode stacks (shared seam names it).
-      expect(["internal_error", "tool_invalid"], name).toContain(out.error);
+      expect(["internal_error", "tool_invalid"].includes(out.error!), name).toBe(true);
       expect(out.message, name).toBeTruthy();
     }
   });
@@ -165,7 +165,7 @@ describe("finish layer tool-kind guard (v426finishkindguard)", () => {
     ] as [string, Record<string, unknown>][]) {
       const out = variant(over);
       expect(out.ok, name).toBe(false);
-      expect(["internal_error", "tool_invalid"], name).toContain(out.error);
+      expect(["internal_error", "tool_invalid"].includes(out.error!), name).toBe(true);
     }
   });
 
