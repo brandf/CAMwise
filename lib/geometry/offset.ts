@@ -1480,6 +1480,25 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
     if (TRACE) for (const o of out) console.error("    si", o.kind === "line" ? `L(${fmtTrace(o.p1.x)},${fmtTrace(o.p1.y)})->(${fmtTrace(o.p2.x)},${fmtTrace(o.p2.y)})` : `A c(${fmtTrace(o.c.x)},${fmtTrace(o.c.y)}) r${fmtTrace(o.r)} a0=${fmtTrace(o.a0)} a1=${fmtTrace(o.a1)} ccw=${o.ccw}`);
     return null;
   }
+  // Outward touch scope (v426outwardttouchcensus): a raw outward
+  // loop that touches itself is accepted only when every segment
+  // midpoint lies on the true offset boundary (the
+  // offsetLoopAll fast-path criterion, per-segment offsets). The
+  // census (1880-cell grid + fuzz, battery log §0) found the
+  // exact-touch forms — V-notch B2 spike, rect-notch w=2d slit,
+  // hook/keyhole channel kiss — midpoint-valid and priced or
+  // continuous, while the deep narrow V / keyhole dive touches
+  // at its mouth vertices and gouges (midpoints closer than
+  // d-0.02 to the wall): offsetLoopAll bridges it via the
+  // midpoint guard, but direct offsetLoop consumers (island
+  // finish, classify miter outline) have no such guard, so the
+  // rejection belongs here. Inward/mixed/zero offsets keep the
+  // strict touch rejection above, unmoved.
+  const touchScopeOutward = (Array.isArray(d) ? d : [d]).every((v) => v > 0);
+  if (touchScopeOutward && out.length > 1 && rawTouchesItself(out) && !midpointsOnOffsetBoundary(out, outDs, pts)) {
+    trace(`${dLabel} outward touch dive (midpoint-invalid)`);
+    return null;
+  }
   // Parallel-curve guard: every point of a valid offset lies at
   // distance >= its own segment's |d| from the original boundary
   // (miter vertices lie farther; round-join points lie exactly
@@ -1554,6 +1573,52 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
     }
   }
   return out;
+}
+
+// Per-segment form of offsetMidpointsValid for the outward touch
+// scope above: every segment midpoint (mid-arc for arcs) sits at
+// distance >= its own offset - 0.02 from the original boundary
+// and outside it. A dive into a narrow notch fails on its wall
+// midpoints; a spike/slit/kiss excursion passes.
+function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[]): boolean {
+  for (let i = 0; i < out.length; i++) {
+    const s = out[i]!;
+    let mid: Pt;
+    if (s.kind === "line") {
+      mid = { x: (s.p1.x + s.p2.x) / 2, y: (s.p1.y + s.p2.y) / 2 };
+    } else {
+      const span = s.ccw ? norm(s.a1 - s.a0) || TAU : -(norm(s.a0 - s.a1) || TAU);
+      const a = s.a0 + span / 2;
+      mid = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+    }
+    const dd = distToLoop(mid, pts);
+    if (dd < Math.abs(outDs[i]!) - 0.02) return false;
+    if (pointInLoop(mid, pts) && dd > 0.01) return false;
+  }
+  return true;
+}
+
+// A touch between non-adjacent sampled edges: an endpoint lying
+// on the other edge within 1e-9 mm, excluding a shared endpoint
+// (the round-join detour's miter). Bbox prefilter keeps the
+// quadratic scan cheap on arc-sampled loops.
+function rawTouchesItself(segs: Seg[]): boolean {
+  const fp = loopPoints({ segs });
+  const on = (p: Pt, q1: Pt, q2: Pt): boolean =>
+    dist(p, q1) >= 1e-9 && dist(p, q2) >= 1e-9 && distToSeg(p, q1, q2) < 1e-9;
+  for (let i = 0; i < fp.length; i++) {
+    const a1 = fp[i]!, a2 = fp[(i + 1) % fp.length]!;
+    for (let j = i + 2; j < fp.length; j++) {
+      if (i === 0 && j === fp.length - 1) continue;
+      const b1 = fp[j]!, b2 = fp[(j + 1) % fp.length]!;
+      if (Math.max(a1.x, a2.x) < Math.min(b1.x, b2.x) - 1e-9 ||
+          Math.max(b1.x, b2.x) < Math.min(a1.x, a2.x) - 1e-9 ||
+          Math.max(a1.y, a2.y) < Math.min(b1.y, b2.y) - 1e-9 ||
+          Math.max(b1.y, b2.y) < Math.min(a1.y, a2.y) - 1e-9) continue;
+      if (on(a1, b1, b2) || on(a2, b1, b2) || on(b1, a1, a2) || on(b2, a1, a2)) return true;
+    }
+  }
+  return false;
 }
 
 /** The collapse distance of a loop (V4.24 ringfit): the largest
