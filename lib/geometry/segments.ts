@@ -317,7 +317,13 @@ export function segsPerimeter(segs: ClassSeg[]): number {
 
 /** (min_x, min_y, max_x, max_y) over segment endpoints /
  * centres. Used for the narrowest-width fit test (tool must fit
- * the slot). */
+ * the slot). An arc contributes its swept extent — endpoints
+ * plus any cardinal point (0/90/180/270deg) inside the CCW
+ * a0→a1 sweep — not its full circle (v426segsbboxarcsweep,
+ * tclayerbbox §4.3: the circle form inflated arc-wire
+ * min_width / layer bbox past the wire). Sweep 0 reads 360
+ * (the segsPerimeter convention); non-finite arc fields and
+ * negative radius keep the legacy c±r form. */
 export function segsBbox(segs: ClassSeg[]): [number, number, number, number] {
   const xs: number[] = [];
   const ys: number[] = [];
@@ -325,9 +331,31 @@ export function segsBbox(segs: ClassSeg[]): [number, number, number, number] {
     if (s.kind === "line") {
       xs.push(s.p1.x, s.p2.x);
       ys.push(s.p1.y, s.p2.y);
-    } else if (s.kind === "arc" || s.kind === "circle") {
+    } else if (s.kind === "circle") {
       xs.push(s.c.x - s.r, s.c.x + s.r);
       ys.push(s.c.y - s.r, s.c.y + s.r);
+    } else if (s.kind === "arc") {
+      if (
+        !Number.isFinite(s.a0) ||
+        !Number.isFinite(s.a1) ||
+        !Number.isFinite(s.r) ||
+        s.r < 0
+      ) {
+        xs.push(s.c.x - s.r, s.c.x + s.r);
+        ys.push(s.c.y - s.r, s.c.y + s.r);
+      } else {
+        const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+        for (const a of [s.a0, s.a0 + sweep]) {
+          xs.push(s.c.x + s.r * Math.cos((a * Math.PI) / 180));
+          ys.push(s.c.y + s.r * Math.sin((a * Math.PI) / 180));
+        }
+        for (const card of [0, 90, 180, 270]) {
+          if (pyMod(card - s.a0, 360) <= sweep) {
+            xs.push(s.c.x + s.r * Math.cos((card * Math.PI) / 180));
+            ys.push(s.c.y + s.r * Math.sin((card * Math.PI) / 180));
+          }
+        }
+      }
     } else {
       xs.push(...s.pts.map((p) => p.x));
       ys.push(...s.pts.map((p) => p.y));
