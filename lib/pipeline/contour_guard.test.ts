@@ -1410,3 +1410,180 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
   });
 });
 });
+
+// v426outwardroundjoinagg (roundjoinagg §4.2): the outward
+// consumer outerContourPerim subtracts 2B (B the 2*tan(theta/2)
+// sum over contour_round_joins) from sharp + scalar round,
+// but nothing checked the joins aggregate against the scalar.
+// Classifier identity: scalar contour_round is exactly the
+// per-join term sum theta + 2*tan(theta/2) over the same
+// convex line-line junctions (contourFactors walk; classify
+// rounds theta and scalar to 3 dp, merge sums scalar +
+// concatenates joins), so term sum == scalar within
+// derivative-scaled rounding drift. Base census (probe,
+// P06 perim 160 EM6.35, legit L40 profile 22.991 / finish
+// 12.871, Steiner 23.129 / 12.963): 10x[1.571,9999] under
+// scalar 17.854 prices 16.640 / 8.640 (b subtraction
+// under-prices; 600 joins fall to Steiner only through
+// exact <= 0), one extra join 21.721 / 12.024, scalar-0
+// 5 joins 17.323 / 9.095, dMax-gated-off joins still charge
+// outward (10x[1.571,0.01] 16.640 — dMax is the inward
+// guard, never gates here), merged loop2 20 joins under
+// scalar 35.708 prices 17.803 / 6.655. Reverse inconsistency
+// is charged too (both scalar and B enter the factor):
+// scalar 17.900 over 5 joins (term sum 17.857) prices
+// 23.006 / 12.881, empty joins under scalar 17.854 with
+// sharp -20 prices 20.452 / 11.179 (absent joins already
+// price Steiner), 1 join sharp -20 prices 19.182 / 10.333.
+// Malformed joins field/entry throws on base. kinkwindowguard
+// (READY pool, not in this tree) caps aggregate B at
+// 1000/loop and guards per-entry theta — headline B is 20,
+// so composition does not close this; the aggregate
+// consistency guard is the remaining mechanism. Guard
+// semantics: |term sum - scalar| <= 0.001*(1+sec^2(theta/2))
+// per join + 0.001/loop (3 dp rounding of theta, derivative
+// 1+sec^2(theta/2), plus scalar/merged rounding), else
+// Steiner per loop; malformed field/entry Steiner, never
+// throws. Consistently inflated scalar stands (indistinguish-
+// able from a legit comb whose scalar carries the sum).
+describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)", () => {
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
+    };
+  }
+  const STEINER_P = 23.129;
+  const STEINER_F = 12.963;
+  const many = (n: number, dMax = 9999): [number, number][] =>
+    Array.from({ length: n }, () => [1.571, dMax]);
+  const l40 = {
+    contour_sharp: 8,
+    contour_round: 17.854,
+    contour_round_joins: joins(5),
+  };
+
+  test("controls: legit / consistent-large / near-boundary / merged stand", () => {
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
+    // Consistently inflated scalar stands: 10 joins with the
+    // scalar carrying their term sum, and a 200-join comb
+    // form (term sum 714.281 == scalar, sharp carrying B).
+    expect(
+      estProfile(profile({ contour_sharp: 8, contour_round: 35.708, contour_round_joins: many(10) }), tool, st),
+    ).toBeCloseTo(22.308, 3);
+    expect(
+      estFinish(profile({ contour_sharp: 8, contour_round: 35.708, contour_round_joins: many(10) }), tool, st),
+    ).toBeCloseTo(12.416, 3);
+    expect(
+      estProfile(profile({ contour_sharp: 91.73, contour_round: 714.281, contour_round_joins: many(200, 10) }), tool, st),
+    ).toBeCloseTo(22.99, 3);
+    expect(
+      estFinish(profile({ contour_sharp: 91.73, contour_round: 714.281, contour_round_joins: many(200, 10) }), tool, st),
+    ).toBeCloseTo(12.87, 3);
+    // Near-boundary rounding excess/deficit within the
+    // derivative-scaled tolerance (5 joins: tol 0.016) stands.
+    expect(
+      estProfile(profile({ ...l40, contour_round: 17.845 }), tool, st),
+    ).toBeCloseTo(22.988, 3);
+    expect(
+      estProfile(profile({ ...l40, contour_round: 17.866 }), tool, st),
+    ).toBeCloseTo(22.995, 3);
+    // Rounded-to-zero extra joins charge nothing.
+    expect(
+      estProfile(
+        profile({ ...l40, contour_round_joins: [...joins(5), [0, 9999], [0, 9999]] as [number, number][] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(22.991, 3);
+    // Merged legit (loop2, scalar summed + joins concatenated)
+    // and scalar-0 empty/absent joins keep base prices.
+    expect(
+      estProfile(
+        profile({ loop_count: 2, contour_sharp: 16, contour_round: 35.708, contour_round_joins: many(10, 10) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(30.503, 3);
+    expect(
+      estFinish(
+        profile({ loop_count: 2, contour_sharp: 16, contour_round: 35.708, contour_round_joins: many(10, 10) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(15.085, 3);
+    expect(
+      estProfile(profile({ contour_sharp: 8, contour_round: 0, contour_round_joins: [] }), tool, st),
+    ).toBeCloseTo(STEINER_P, 3);
+    // Cross-shift: same record priced repeatedly (profile,
+    // finish, profile) is stateless and byte-identical.
+    const rec = profile(l40);
+    expect(estProfile(rec, tool, st)).toBeCloseTo(22.991, 3);
+    expect(estFinish(rec, tool, st)).toBeCloseTo(12.871, 3);
+    expect(estProfile(rec, tool, st)).toBeCloseTo(22.991, 3);
+    // Inward twin legit form unmoved (composition: the inward
+    // aggregate guard is roundjoinagg's, disjoint consumer).
+    expect(
+      estFacing(
+        {
+          layer: "FACING",
+          part: "P08",
+          operation: "facing",
+          start_depth: 0,
+          cut_depth: 3,
+          est: {
+            area_mm2: 597.917,
+            perimeter_mm: 100,
+            min_width_mm: 20,
+            depth_mm: 3,
+            bbox_mm: [550.25, 26.35, 580.25, 46.35],
+            loop_count: 1,
+            contour_sharp: 8,
+            contour_round: 14.283,
+            contour_round_joins: joins(4),
+          },
+        },
+        tool, st,
+      ),
+    ).toBeCloseTo(17.951, 3);
+  });
+
+  test("aggregate-inconsistent joins price Steiner, not b-subtraction", () => {
+    const cases: PlanInputLayer["est"][] = [
+      // Headline + one-extra-join + scalar-0 forms.
+      { contour_sharp: 8, contour_round: 17.854, contour_round_joins: many(10) },
+      { contour_sharp: 8, contour_round: 17.854, contour_round_joins: many(6) },
+      { contour_sharp: 8, contour_round: 0, contour_round_joins: many(5) },
+      // dMax gates inward only; outward still charges.
+      { contour_sharp: 8, contour_round: 17.854, contour_round_joins: many(10, 0.01) },
+      // Near-boundary excess past tolerance (0.054 > 0.016).
+      { ...l40, contour_round: 17.8 },
+      // Reverse inconsistency: scalar over joins / empty joins.
+      { ...l40, contour_round: 17.9 },
+      { contour_sharp: -20, contour_round: 17.854, contour_round_joins: [] },
+      { contour_sharp: -20, contour_round: 17.854, contour_round_joins: many(1) },
+    ];
+    for (const est of cases) {
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+    // Merged aggregate inconsistency prices Steiner per loop
+    // (loop2 Steiner measured on base: 30.778 / 15.268).
+    const merged = {
+      loop_count: 2,
+      contour_sharp: 16,
+      contour_round: 35.708,
+      contour_round_joins: many(20),
+    };
+    expect(estProfile(profile(merged), tool, st)).toBeCloseTo(30.778, 3);
+    expect(estFinish(profile(merged), tool, st)).toBeCloseTo(15.268, 3);
+    // Malformed field/entry: Steiner, never throws (base throws).
+    for (const bad of [[5], [null], [["1.571", 9999]], "nope", 5] as unknown[]) {
+      const est = { ...l40, contour_round_joins: bad } as PlanInputLayer["est"];
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+  });
+});
