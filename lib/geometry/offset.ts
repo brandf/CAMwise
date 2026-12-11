@@ -1468,11 +1468,34 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
  * test must err toward charging a skipped loop, never toward
  * skipping a real ring. Returns Infinity when the offset
  * never goes null (a degenerate loop) — the caller must not
- * skip such a loop. */
+ * skip such a loop.
+ * Pinch guard (v426collapsepinchguard): offsetLoop null-ness
+ * is NOT monotone in d for pinched loops — form-after-null
+ * bands exist (spike half-width 1.5 on a 60x40 body: null at
+ * 1.578, forming again at 3.175 and 6.35), so a plain
+ * bisection lands on an arbitrary null inside the bands and
+ * UNDERSTATES forming offsets above it, skipping flown rings
+ * — the unsafe direction. After the bisection, scan the
+ * remaining bracket (hi, min(bw,bh)/2 + 0.1] at 0.1 mm steps
+ * (at most ~256 probes, so a huge loop's step widens) for a
+ * forming offset; when one exists, bisect the last forming
+ * sample up to its proven-null neighbour and return that —
+ * an upper bound on the last detected form band. Bands
+ * narrower than the scan step can still hide (filed residual);
+ * no detected form returns the bisection result unchanged, so
+ * legit rect/circle/triangle collapse is unmoved. Collapse is
+ * pinch-collapse of the NON-trimming offsetLoop, never an
+ * inradius or trim distance: a 60x20 rhombus reads 1.000
+ * (inradius 9.49, offsetLoopAll forms to 9.49) because
+ * offsetLoop itself is null from d ~= 1 and pocketRings flies
+ * no ring there — correct as ring-proof, wrong as geometry.
+ * Consumers must not treat it as inradius/trim/cap
+ * (trimcapcensus §0.2). */
 export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
+  const bracketTop = hi;
   let guard = 0;
   while (offsetLoop(loop, -hi) && guard < 10) { hi = hi * 2 + 0.1; guard++; }
   if (offsetLoop(loop, -hi)) return Infinity;
@@ -1481,7 +1504,28 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
     if (offsetLoop(loop, -mid)) lo = mid; else hi = mid;
     if (hi - lo < 1e-4) break;
   }
-  return hi;
+  // Pinch guard: a forming offset above the bisection's null
+  // means the bisection understated the collapse. hi >=
+  // bracketTop means the offset formed past the bbox bound
+  // and the bracket doubled — already erring toward charging,
+  // and the scan range is empty.
+  if (hi >= bracketTop) return hi;
+  const step = Math.max(0.1, (bracketTop - hi) / 256);
+  let lastForm = -1;
+  for (let d = hi + step; d < bracketTop; d += step) {
+    if (offsetLoop(loop, -d)) lastForm = d;
+  }
+  if (lastForm < 0) return hi;
+  // lastForm + step is a scanned null sample (or bracketTop,
+  // proven null before the bisection): bisect the band's top.
+  let a = lastForm;
+  let b = Math.min(lastForm + step, bracketTop);
+  for (let i = 0; i < 16; i++) {
+    const mid = (a + b) / 2;
+    if (offsetLoop(loop, -mid)) a = mid; else b = mid;
+    if (b - a < 1e-4) break;
+  }
+  return b;
 }
 
 /** The outward vanish distance of a loop

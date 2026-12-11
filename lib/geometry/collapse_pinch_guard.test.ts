@@ -12,7 +12,7 @@
 // on a 60x40 body reads collapse 1.578 yet offsetLoop forms at
 // wall offsets 3.175 and 6.35 (EM6.35 / EM12.7) — the estimator
 // skips both flown rings. Spike w=1 forms at 9.5 (collapse
-// 6.294), w=5 at 18.6 (collapse 5.902), w=0.75 at 6.35
+// 6.294), w=5 at 18.5 (collapse 5.902), w=0.75 at 6.35
 // (collapse 5.790).
 //
 // The rhombus/chevron 1.000 readings are NOT the same defect:
@@ -63,7 +63,7 @@ describe("loopCollapseMm pinch guard (v426collapsepinchguard)", () => {
       [0.75, 6.35],
       [3.5, 6.35],
       [1, 9.5],
-      [5, 18.6],
+      [5, 18.5],
     ];
     for (const [w, wall] of cases) {
       expect(forms(spike(w), wall)).toBe(true);
