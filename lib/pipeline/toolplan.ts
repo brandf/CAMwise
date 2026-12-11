@@ -2022,6 +2022,13 @@ function estPocketIsland(
     /** The set's bbox (host containment): a rectangle's is
      * its outline bbox, not the r-square. */
     setBbox: [number, number, number, number];
+    /** Child sets only (v426islandnotchcircularassign):
+     * the child outline is proven circular — square bbox
+     * and perimeter = pi * width within 0.05 (a square
+     * rect child's perimeter 4w is far outside the band).
+     * A proven circle contains the island by its circle,
+     * not its bbox; anything else keeps bbox containment. */
+    circular?: boolean;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -2093,9 +2100,12 @@ function estPocketIsland(
       sFactor: trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
+      circular:
+        c.bbox_mm[2] - c.bbox_mm[0] > 0 &&
+        Math.abs(c.bbox_mm[2] - c.bbox_mm[0] - (c.bbox_mm[3] - c.bbox_mm[1])) <= 0.01 &&
+        Math.abs(c.perimeter_mm - Math.PI * (c.bbox_mm[2] - c.bbox_mm[0])) <= 0.05,
       // Raw collapse bound (v426islandcollapse), except a
-      // filled notch (v426fillednotchchild): the filled
-      // outline forms where the raw collapse vanishes.
+      // filled notch (v426fillednotchchild).
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
       !childFilledPerim(c, toolR).filled
         ? { collapseMm: c.collapse_mm }
@@ -2113,12 +2123,39 @@ function estPocketIsland(
         : {}),
     });
   }
-  // Assign the island to its smallest containing set.
+  // Assign the island to its smallest containing set. A
+  // proven-circular child contains by its CIRCLE, not its
+  // bbox (v426islandnotchcircularassign): an island in the
+  // bbox corner outside the circle belongs to the outer
+  // set — pocketGeometry's point-in-loop parent rule — and
+  // bbox-hosting it on the child leaves the outer rings
+  // unclipped (corner form est 101.815 vs flown ring sets
+  // 137.821; adding the child set lowered the price below
+  // the no-child form). The island disc is the classify
+  // model below (centre + max bbox half-extent); the 0.01
+  // is the generator's islandKeep tolerance, absorbing 3dp
+  // record rounding at internal tangency. Non-circular
+  // children and the outer set keep bbox containment
+  // exactly as today: a rect child's corner is inside its
+  // loop, and an island in the outer bbox corner keeps
+  // pricing on the island branch instead of falling back
+  // to the MRR. The classifier cannot emit the corner form
+  // single-island (a child_outer needs a host island
+  // containing the child centre; a corner island is then a
+  // second island and the branch refuses) — stored/hand
+  // records only, five-job delta zero.
+  const islCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
+  const islCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
+  const islR =
+    Math.max(isl.bbox_mm[2] - isl.bbox_mm[0], isl.bbox_mm[3] - isl.bbox_mm[1]) / 2;
   let host: RingSet | null = null;
   let hostArea = Infinity;
   for (const s of sets) {
     const b = s.setBbox;
-    if (contains(b, isl.bbox_mm) && bboxArea(b) < hostArea) {
+    const contained = s.circular
+      ? Math.hypot(islCx - s.cx, islCy - s.cy) + islR <= s.r + 0.01
+      : contains(b, isl.bbox_mm);
+    if (contained && bboxArea(b) < hostArea) {
       host = s;
       hostArea = bboxArea(b);
     }
