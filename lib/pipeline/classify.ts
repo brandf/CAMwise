@@ -5501,7 +5501,13 @@ export function islandWallGapThirdMm(
  * the F13 overcut depth cap at that point. Pairs are
  * emitted at several insets from the shared segment's
  * ends with the minimum extent over each inset segment
- * (less 0.1 mm sampling slack, rounded down): a triangle
+ * (less 0.1 mm sampling slack, rounded down; sampled on
+ * a <=0.25 mm grid plus just inside every region-vertex
+ * projection onto the face — extent is piecewise-linear
+ * in face parameter between vertex projections, so a
+ * sibling island notch narrower than the grid spacing
+ * dipping between grid points is seen at its edges,
+ * v426stepextentsample): a triangle
  * sibling's extent grows away from the ends, a rect
  * sibling's span is the constraint, and the planner's
  * diameter is unknown here — no single pair serves every
@@ -5632,6 +5638,47 @@ export function islandSharedStepMm(
     }
     return best;
   };
+  // Critical face parameters: projections of region
+  // vertices in the extent band (outward distance within
+  // the cap). Extent is piecewise-linear in face parameter
+  // between vertex projections, so its minimum over an
+  // inset segment is at a segment end or just inside a
+  // vertex projection — a sibling island notch narrower
+  // than the 0.25 grid dipping between grid points
+  // (extent 19.9 emitted vs true 2, census
+  // v426stepextentsample) is sampled at its edges. The
+  // grid stays as backstop (multi-region extent crossings
+  // between critical points). Non-finite vertices project
+  // to NaN and are filtered by the range checks.
+  const critT: number[] = [];
+  for (const region of regions) {
+    for (const poly of polysOf(region)) {
+      for (const pt of poly) {
+        const t = (pt.x - face[0]) * u.x + (pt.y - face[1]) * u.y;
+        const s = (pt.x - face[0]) * n.x + (pt.y - face[1]) * n.y;
+        if (t > segA && t < segB && s >= -0.02 && s <= CAP) {
+          critT.push(t);
+        }
+      }
+    }
+  }
+  critT.sort((x, y) => x - y);
+  // Thin dense vertex runs (spline-approximated wires) to
+  // at most ~512 critical points over the segment: each
+  // sample costs an extentAt over every region edge, and
+  // a 2000-vertex inner wire otherwise multiplies the
+  // grid cost ~7x (1.6 s -> 10.5 s measured). Sparse
+  // forms (the notch census) are unthinned; a dip vertex
+  // skipped in a dense run is within one thinning spacing
+  // of a kept sample.
+  const critSpacing = (segB - segA) / 512;
+  const critThinned: number[] = [];
+  for (const t of critT) {
+    if (!critThinned.length ||
+      t - critThinned[critThinned.length - 1]! > critSpacing) {
+      critThinned.push(t);
+    }
+  }
   const pairs: {
     a: number; b: number; extent: number;
     pair: [number, number, number, number, number, number];
@@ -5644,6 +5691,14 @@ export function islandSharedStepMm(
     const steps = Math.max(1, Math.ceil((b - a) / 0.25));
     for (let i = 0; i <= steps; i++) {
       minExtent = Math.min(minExtent, extentAt(a + ((b - a) * i) / steps));
+    }
+    for (const t of critThinned) {
+      if (t <= a || t >= b) continue;
+      minExtent = Math.min(
+        minExtent,
+        extentAt(Math.max(a, t - 1e-5)),
+        extentAt(Math.min(b, t + 1e-5)),
+      );
     }
     // Exact extent/endpoints (V4.26 wallgapcompanions);
     // the -0.1 sampling slack stands, only the 3 dp floor
