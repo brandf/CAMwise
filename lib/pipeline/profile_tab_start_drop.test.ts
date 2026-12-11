@@ -152,9 +152,10 @@ describe("tabbed coincident return-pair start drop", () => {
 
 describe("controls: unprovable / no-drop forms price as today", () => {
   test("full-coverage duplicate (first atom in span): no drop", () => {
-    // perim 120, EM12.70: contourPerim 40.21, per contour
-    // 20.11, placed 2, spacing 10.05 <= extended 17.7.
-    expect(delta(120, [A(), A()], stTabs, tool127)).toBeCloseTo(0, 9);
+    // perim 150, EM12.70: tabs count 4, contourPerim
+    // 70.21, per contour 35.11, placed 2, spacing 17.55
+    // <= extended 17.7 — full coverage.
+    expect(delta(150, [A(), A()], stTabs, tool127)).toBeCloseTo(0, 9);
   });
   test("equal starts, differing offsets: unprovable", () => {
     expect(delta(160, [A(), rec(0, 0, [-1, 0])])).toBeCloseTo(0, 9);

@@ -7141,7 +7141,10 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // extended length, the full-coverage case — so 2n+1
   // whenever transitions occur; multi-contour loops are
   // repositioned and plunged to the first atom's z (the
-  // reposition term below), so 2n. Guarded on
+  // reposition term below), so 2n — except a provably
+  // coincident return pair, whose first contour drops
+  // from tabHeight like the single contour
+  // (v426tabstartdrop, below). Guarded on
   // contourPerim > 0 so a degenerate through-cut the
   // generator skips prices no verticals.
   // Placed-0 / full-coverage (v426tabbedplaced0): a single
@@ -7176,14 +7179,50 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // placed-0 / skipped loops excluded from both counts).
   {
     total += contourPerim / feed;
-    if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 && flown === 1 && tabs!.length_mm <= 0.01) {
-      total += placed0DiagonalS(
-        e,
-        isThroughCut(layer) ? wallOff : toolR + allowance,
-        contourPerim,
-        tabThick,
-        feed,
-      );
+   // Coincident return pair (v426tabstartdrop): when the
+    // first contour's start coincides with the last descent
+    // contour's start, the bottom pass does not reposition
+    // it and tabbedContourMoves starts at the descent's
+    // tabHeight end — a first atom outside a span drops
+    // tabThick vertically at plunge rate (+1 transition
+    // below), a placed-0 first contour flies its first
+    // segment diagonal (tabThick/feed bound). A later
+    // coincident contour flies neither: the previous
+    // traversal ends at zBot whenever the first atom is
+    // outside (first-out implies last-out), so its emitted
+    // drop is zero-length. Full-coverage (first atom in
+    // span) flies no drop. Provable only from equal
+    // start_mm AND equal finite offset_mm on the return
+    // pair (flown start = start_mm - wallOff*offset_mm);
+    // absent/bogus records price as today. The skipped
+    // reposition plunge itself is v426tabbedcoincidentstart.
+    const startDropPair = (v: unknown): v is [number, number] =>
+      Array.isArray(v) && v.length === 2 &&
+      Number.isFinite(v[0]) && Number.isFinite(v[1]);
+    const coincidentReturn =
+      contours > 1 && flown === contours && hasStarts &&
+      startDropPair(loops![0]!.start_mm) &&
+      startDropPair(loops![contours - 1]!.start_mm) &&
+      startDropPair(loops![0]!.offset_mm) &&
+      startDropPair(loops![contours - 1]!.offset_mm) &&
+      loops![0]!.start_mm[0] === loops![contours - 1]!.start_mm[0] &&
+      loops![0]!.start_mm[1] === loops![contours - 1]!.start_mm[1] &&
+      loops![0]!.offset_mm![0] === loops![contours - 1]!.offset_mm![0] &&
+      loops![0]!.offset_mm![1] === loops![contours - 1]!.offset_mm![1];
+    if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 &&
+        tabs!.length_mm <= 0.01 && (flown === 1 || coincidentReturn)) {
+      // Single contour: exact first-seg record when present
+      // (v426tabbedfirstseg); coincident return pair: bound
+      // only — first_seg_mm is not loop 0's segment there.
+      total += flown === 1
+        ? placed0DiagonalS(
+            e,
+            isThroughCut(layer) ? wallOff : toolR + allowance,
+            contourPerim,
+            tabThick,
+            feed,
+          )
+        : tabThick / feed;
     }
     let fullLoops = 0;
     const fullLoopIdx = new Set<number>();
@@ -7242,15 +7281,36 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         else if (n > 0) { fullLoops += 1; fullLoopIdx.add(i); }
       });
       if (perims.length === 1 && transitions > 0) transitions += 1;
+      // Coincident return pair (v426tabstartdrop): +1 drop
+      // when the first contour's first atom is outside a
+      // span (placed > 0, spacing past the extended span);
+      // perims[0] is the first contour only when the tab
+      // list aligns with the contours (no lobe split —
+      // coincidentReturn already requires flown ===
+      // contours — and no positive-filter shift).
+      if (
+        coincidentReturn &&
+        perims.length === contours &&
+        placed[0]! > 0 &&
+        perims[0]! / placed[0]! > length + 2 * toolR
+      ) {
+        transitions += 1;
+      }
       total += (transitions * tabThick) / plunge;
-      if (perims.length === 1 && placed[0] === 0 && tabThick > 0) {
-        total += placed0DiagonalS(
-          e,
-          isThroughCut(layer) ? wallOff : toolR + allowance,
-          contourPerim,
-          tabThick,
-          feed,
-        );
+      if (
+        tabThick > 0 &&
+        placed[0] === 0 &&
+        (perims.length === 1 || (coincidentReturn && perims.length === contours))
+      ) {
+        total += perims.length === 1
+          ? placed0DiagonalS(
+              e,
+              isThroughCut(layer) ? wallOff : toolR + allowance,
+              contourPerim,
+              tabThick,
+              feed,
+            )
+          : tabThick / feed;
       }
     }
     if (flown > 1) {
