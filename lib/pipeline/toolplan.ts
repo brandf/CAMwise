@@ -9500,6 +9500,49 @@ export function estPocket(
     // k with offset + k*pitch < minWidth/2, and equals floor(x)+1
     // for every non-integer x, so only the exact hit changes. The
     // 1e-9 absorbs float noise at the exact-collapse boundary.
+    // Arm sliver (v426armsliverring, elsesliverring §4.1):
+    // orthogonal L/U forms fly one more ring at d in
+    // (minWidth/2, minWidth/2+0.025) — offsetLoop forms past
+    // the arm half-width (L d2=10.013 flown 20.397 vs est
+    // 16.437) — while T/plus/C forms with identical
+    // shrink/perim/bbox records fly none. The classifier's
+    // loop_rings collapse_mm separates them: emitted
+    // half+0.026 where the arm sliver forms, half+0.001
+    // where it stops at half. Price the window ks only on
+    // that collapse evidence (single loop, collapse in
+    // (half+0.02, half+0.05], record perim matching); absent/
+    // bogus/degenerate (9999) records price as before. The
+    // window is strict at +0.025: L forms at +0.0249, not
+    // at +0.025 (U/rect form there — elsesliverring's
+    // rect-fill term owns rect; rect-fill forms are excluded
+    // here so a stacked tree never double-counts). The
+    // linear ring length perim-shrink*d prices the inverted
+    // arm ring; gapSum/span/feed follow the ring count.
+    const armHalf = minWidth / 2.0;
+    const armSliver = (() => {
+      if (contours !== 1 || (e.island_count ?? 0) !== 0) return 0;
+      if ((e.child_outers?.length ?? 0) !== 0) return 0;
+      const recs = e.loop_rings;
+      if (!Array.isArray(recs) || recs.length !== 1) return 0;
+      const c = recs[0]?.collapse_mm;
+      if (typeof c !== "number" || !Number.isFinite(c)) return 0;
+      if (!(c > armHalf + 0.02 && c <= armHalf + 0.05)) return 0;
+      if (Math.abs((recs[0]?.perim_mm ?? NaN) - perim) > 0.011) return 0;
+      if (bbox !== null && bbox.every(Number.isFinite)) {
+        const w = bbox[2] - bbox[0];
+        const h = bbox[3] - bbox[1];
+        if (
+          w > 0 && h > 0 &&
+          shrink !== null && shrink !== undefined && Math.abs(shrink - 8) <= 0.05 &&
+          Math.abs(fullArea - w * h) <= 0.002 * (w + h) + 0.002 &&
+          Math.abs(perim - 2 * (w + h)) <= 0.011
+        ) return 0;
+      }
+      if (!(pitch > 0)) return 0;
+      const kLo = Math.floor((armHalf - genWallOff) / pitch + 1e-7) + 1;
+      const kHi = Math.ceil((armHalf + 0.025 - genWallOff) / pitch - 1e-7) - 1;
+      return Math.max(0, kHi - kLo + 1);
+    })();
     // Offset is genWallOff, not toolR (v426slotovercut): overcut
     // slots gain rings, allowance slots lose them; 202 cap is
     // pocketRings' own, ceil-eps counts only d < minWidth/2.
@@ -9514,7 +9557,7 @@ export function estPocket(
       Math.max(
         1,
         Math.min(
-          Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9),
+          Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9) + armSliver,
           slotCap ?? Number.POSITIVE_INFINITY,
         ),
       ),
