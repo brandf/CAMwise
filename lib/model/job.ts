@@ -389,28 +389,32 @@ export interface IslandRecord {
    * base, the island carries no poly seg): the estimator
    * prices as today, never invented. */
   contour_max_mm?: number;
-  /** Shared-step record (v426sharedsteprecord, loopisland-
-   * stepedge §4.1): proven (segment, extent) pairs for the
-   * proving face — each [x1, y1, x2, y2, extent_mm,
-   * other_gap_mm] is a sub-segment of wall_gap_face_mm
-   * shared with a deeper removal region, the minimum
-   * extent of that region beyond the segment (the F13
-   * overcut depth cap, conservative), and the island's
-   * gap to every other outer segment. Several pairs at
-   * different insets: a triangle sibling's extent grows
-   * away from the shared segment's ends, a rect sibling's
-   * span is the constraint — no single pair serves every
-   * finish diameter. The planner admits a finish the
-   * recorded wall_gap_mm clips only when a pair proves
-   * the step ring flies it (extent at least dia - 0.01 -
-   * gap, attaining interval inside the segment shortened
-   * by the tail-clear margin, other_gap clear of the
-   * dia) and a qualifying deeper/profile sibling is
-   * present containing the segment. Bbox records alone
-   * cannot prove it (pentagon sibling, same bbox, point-
-   * touching the wall, flies 0). Absent means the layer
-   * predates the field or no deeper region shares the
-   * face: the planner refuses as today, never invented. */
+  /** Shared-step record (v426sharedsteprecord +
+   * v426profilesteprecord): proven (segment, extent)
+   * pairs for the proving face — each [x1, y1, x2, y2,
+   * extent_mm, other_gap_mm] is a sub-segment of
+   * wall_gap_face_mm shared with a deeper removal region
+   * (deeper pocket, through-cut profile slot, or filleted
+   * deeper pocket measured on its expanded wall outline),
+   * the minimum extent of that region beyond the segment
+   * (the F13 overcut depth cap, conservative), and the
+   * island's gap to every other outer segment. Several
+   * pairs at different insets: a triangle sibling's
+   * extent grows away from the shared segment's ends, a
+   * rect sibling's span is the constraint — no single
+   * pair serves every finish diameter. The planner admits
+   * a finish the recorded wall_gap_mm clips only when a
+   * pair proves the step ring flies it (extent at least
+   * dia - 0.01 - gap, attaining interval inside the
+   * segment shortened by the tail-clear margin, other_gap
+   * clear of the dia) and a qualifying deeper/profile
+   * sibling is present containing the segment. Bbox
+   * records alone cannot prove it (pentagon sibling, same
+   * bbox, point-touching the wall, flies 0). Absent means
+   * the layer predates the field or no region shares the
+   * face: the planner refuses as today, never invented.
+   * Arc/tangent proving faces emit nothing (clip-less
+   * tangent face, no attaining interval). */
   shared_step_mm?: [number, number, number, number, number, number][];
 }
 
