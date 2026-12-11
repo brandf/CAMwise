@@ -42,7 +42,7 @@
 import { describe, test, expect } from "bun:test";
 import { pocketRings } from "../execution/toolpaths.ts";
 import {
-  estPocket as estPocketBase,
+  estPocket,
   estProfile,
   estFinish,
   makeEndmill,
@@ -68,8 +68,6 @@ const CFG: ToolplanConfig = {
   max_endmill_ratio: 1 / 6,
   max_endmill_floor_mm: 6.35,
 };
-// Siblings parameter lands in M2; any-cast keeps tsc green on base (F1 M1 pattern).
-const estPocket = estPocketBase as (...args: unknown[]) => number;
 const st = toolplanSettings(CFG);
 st._part_z_top = {};
 const tool = makeEndmill(6.35, st); // feed 30, plunge 10, toolR 3.175
@@ -221,7 +219,9 @@ describe("estPocket: vanishing rough beside deeper sibling", () => {
   });
   test("hostile perim/depth never invents a bound", () => {
     const nanPerim = layer("POCKET", "pocket", { ...structuredClone(circEst), perimeter_mm: NaN });
-    expect(estPocket(nanPerim, tool, st, null, 0, 0, [annulus()])).toBe(0);
+    // Descriptor guard sanitizes NaN perim to the bbox rect
+    // perim (24); the bound prices that, never NaN/explosion.
+    expect(estPocket(nanPerim, tool, st, null, 0, 0, [annulus()])).toBeCloseTo(roughBound(24), 9);
     const zeroDepth = layer("POCKET", "pocket", structuredClone(circEst), 0);
     expect(estPocket(zeroDepth, tool, st, null, 0, 0, [annulus()])).toBe(0);
   });
@@ -250,8 +250,8 @@ describe("estProfile: vanishing through-cut prices 0 (no rescue exists)", () => 
     const multi = layer("THROUGH_CUT", "profile", {
       perimeter_mm: 104, loop_count: 2, shrink: 16,
       loop_rings: [
-        { perim_mm: 52, shrink: 8, notches: [], collapse_mm: 3.0 },
-        { perim_mm: 52, shrink: 8, notches: [], collapse_mm: 3.0 },
+        { perim_mm: 52, shrink: 8, notches: [], collapse_mm: 3.0, bbox_mm: [0, 0, 20, 6] as B },
+        { perim_mm: 52, shrink: 8, notches: [], collapse_mm: 3.0, bbox_mm: [30, 0, 50, 6] as B },
       ],
     });
     expect(estProfile(multi, tool, st)).toBe(0);
@@ -261,6 +261,16 @@ describe("estProfile: vanishing through-cut prices 0 (no rescue exists)", () => 
     expect(estProfile(slot, tool, st)).toBeGreaterThan(0);
     const outer = layer("PROFILE_THRU", "profile", structuredClone(circEst));
     expect(estProfile(outer, tool, st)).toBeGreaterThan(0);
+  });
+  test("body+tab pinch collapse without bbox bound: lobe flies, prices as today", () => {
+    // collapse 5.023 <= wallOff 6.35 (EM12.7) is the tab
+    // pinch; the 60x40 body lobe flies (true contour
+    // 150.71) — collapse alone must not zero estProfile.
+    const tab = layer("THROUGH_CUT", "profile", {
+      perimeter_mm: 240, loop_count: 1, shrink: 8, min_width_mm: 60,
+      loop_rings: [{ perim_mm: 240, shrink: 8, notches: [], collapse_mm: 5.023 }],
+    }, 6);
+    expect(estProfile(tab, makeEndmill(12.7, st), st)).toBeGreaterThan(0);
   });
   test("bogus collapse record proves nothing: prices as today", () => {
     const bogus = layer("THROUGH_CUT", "profile", {
@@ -298,6 +308,13 @@ describe("estFinish: vanishing child beside deeper sibling", () => {
   test("child, siblings not threaded: byte-identical drop", () => {
     const got = estFinish(layer("POCKET", "pocket", parentEst(vanishChild)), tool, st);
     expect(got).toBeCloseTo(noChild(), 9);
+  });
+  test("child contour <= 0 without collapse record + annulus: bound", () => {
+    const { collapse_mm: _drop, ...noCollapse } = vanishChild;
+    const got = estFinish(layer("POCKET", "pocket", parentEst(noCollapse)), tool, st, [annulus()]);
+    expect(got - noChild()).toBeCloseTo(childBound, 9);
+    const dropped = estFinish(layer("POCKET", "pocket", parentEst(noCollapse)), tool, st, []);
+    expect(dropped).toBeCloseTo(noChild(), 9);
   });
   test("attributed clip path: vanishing child beside annulus prices bound", () => {
     // Loop 0 clipped by its island (gap 5 < dia), loop 1

@@ -7120,6 +7120,82 @@ function ring0LoopLens(
   return rings.map((r) => Math.max(0.0, loopContourLen(r.perim_mm, r.shrink, offset, r.trim_events, r.tip_arcs)));
 }
 
+/** Step-edge rescue of a vanishing loop, sibling evidence
+ * (v426pocketvanishsibling, vanishstepedge §4.2/§4.3): the
+ * F13 step overcut flies an offset ring on a whole-arc
+ * vanishing loop surrounded by a deeper annulus (circle r3
+ * at EM6.35 flies the offset-0 ring, length = perim), so a
+ * vanish drop (estPocket rough guards, estFinish child
+ * collapse) must not fire when a qualifying sibling can
+ * share the loop's boundary. Qualifying mirrors the
+ * generator's deeperFor: same part, a profile, or a pocket
+ * with a strictly lower floor_z (both floors known).
+ * Rescue is priced only on positive evidence: siblings
+ * undefined (not threaded — hand/stored calls) never
+ * guards, byte-identical to before (the leadInTotalMm
+ * precedent); production call sites thread the layer set.
+ * A qualifying sibling with no valid bbox guards (its
+ * boundary could be anywhere); otherwise its bbox must
+ * touch/overlap/contain the loop bbox (no loop bbox
+ * guards). Two exemptions, the estFinish clip guard's: the
+ * loop's own deeper layer (bbox equal + loop_count 1 +
+ * perim/shrink identity — the march exits it, generator
+ * flies 0) and an outline profile strictly containing the
+ * merged bbox (the part outline, not a step edge). The
+ * guarded price is the offset-0 bound (ring length at most
+ * perim): exact for the full-extent circle, phantom cap
+ * for rect/polygon forms the records cannot distinguish. */
+function vanishStepRescuePossible(
+  layer: PlanInputLayer,
+  siblings: PlanInputLayer[] | undefined,
+  loopBb: [number, number, number, number] | null,
+  identity: { perim?: number; shrink?: number } | undefined,
+  mergedBb: [number, number, number, number] | null,
+): boolean {
+  if (siblings === undefined) return false;
+  const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
+  return siblings.some((other) => {
+    if (other.layer === layer.layer) return false;
+    if ((other.part ?? null) !== (layer.part ?? null)) return false;
+    const qualifying =
+      other.operation === "profile" ||
+      (other.operation === "pocket" &&
+        other.floor_z != null && layer.floor_z != null &&
+        Number.isFinite(other.floor_z) && Number.isFinite(layer.floor_z) &&
+        other.floor_z < layer.floor_z);
+    if (!qualifying) return false;
+    const sb = other.est.bbox_mm;
+    if (!plausibleRecordBox(sb)) return true;
+    if (loopBb !== null && identity !== undefined && other.operation === "pocket") {
+      const oe = other.est;
+      const match = (a: number | undefined, b: number | undefined): boolean =>
+        typeof a === "number" && Number.isFinite(a) && a > 0 &&
+        typeof b === "number" && Number.isFinite(b) &&
+        Math.abs(a - b) <= 0.002; // both 3 dp rounded
+      if (
+        oe.loop_count === 1 &&
+        sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
+        match(identity.perim, oe.perimeter_mm) &&
+        match(identity.shrink, oe.shrink)
+      ) {
+        return false;
+      }
+    }
+    if (
+      other.operation === "profile" && mergedBb !== null &&
+      sb[0] < mergedBb[0] - TOL && sb[1] < mergedBb[1] - TOL &&
+      sb[2] > mergedBb[2] + TOL && sb[3] > mergedBb[3] + TOL
+    ) {
+      return false;
+    }
+    if (loopBb === null) return true;
+    return (
+      sb[0] <= loopBb[2] + TOL && loopBb[0] <= sb[2] + TOL &&
+      sb[1] <= loopBb[3] + TOL && loopBb[1] <= sb[3] + TOL
+    );
+  });
+}
+
 
 /** Bay outer form (v426bayhostcompose): a rectangle W x H
  * with a semicircular bay of radius r bulging from one side,
@@ -7233,6 +7309,11 @@ export function estPocket(
   // lengths, ring count, and tail). Defaults to 0.0 (today's
   // behaviour everywhere).
   overcutMm = 0.0,
+  // Sibling layers for the vanishing-loop step-edge rescue
+  // (v426pocketvanishsibling): threaded by production call
+  // sites; undefined = not threaded, vanish guards price as
+  // today (see vanishStepRescuePossible).
+  siblings?: PlanInputLayer[],
 ): number {
   // Facing (V4.24 E1): a facing layer is a raster + contour pass,
   // not concentric rings — price it by its own estimator (see
@@ -7413,6 +7494,45 @@ export function estPocket(
     ledges.length === 0 ? aggregateTrimContour(layer, contours, d) : null;
   const ringLenAt = (d: number): number =>
     trimContourAt(d) ?? perim - sFactor * d;
+  // Vanishing-loop step-edge rescue (v426pocketvanishsibling):
+  // the two vanish guards below return 0, but a whole-arc
+  // vanishing pocket surrounded by a deeper annulus flies
+  // the F13 step ring (k=0 only — inner uniform rings
+  // vanish with it), length at most perim. Single-loop,
+  // island/child-free pockets only (multi-loop and island
+  // forms are the filed remainder); price the bound per
+  // level (ramp hypot + plunge + rapids, the ring model's
+  // entry terms) plus the bottom flat. No qualifying
+  // sibling evidence prices 0 exactly as before.
+  const vanishRescuePrice = (): number => {
+    if (
+      layer.operation !== "pocket" || contours !== 1 ||
+      (e.island_count ?? 0) !== 0 || (e.islands?.length ?? 0) !== 0 ||
+      (e.child_outers?.length ?? 0) !== 0 ||
+      !(depth > 0) || !Number.isFinite(depth) ||
+      !plausibleRecordPerim(perim)
+    ) {
+      return 0;
+    }
+    const loopBb = plausibleRecordBox(e.bbox_mm) ? e.bbox_mm : null;
+    if (
+      !vanishStepRescuePossible(
+        layer, siblings, loopBb,
+        { perim: e.perimeter_mm, shrink: e.shrink }, loopBb,
+      )
+    ) {
+      return 0;
+    }
+    let total = perim / feed; // bottom flat traversal
+    for (let li = 0; li < nPasses; li++) {
+      const levelDepth = Math.min((li + 1) * stepdown, depth);
+      const drop = levelDepth - Math.min(li * stepdown, depth);
+      total += Math.hypot(perim, drop) / feed;
+      total += (gap + li * stepdown) / plunge;
+      total += (gap + levelDepth + APPROACH_MM) / RAPID_MM_S;
+    }
+    return total;
+  };
   // No-ring guard (V4.24 slice 9, finding-6 (3)): the
   // generator emits no ring when the k=0 offset vanishes —
   // wallOff = toolR + allowance - overcutMm - 0.01 (the 0.01
@@ -7447,7 +7567,7 @@ export function estPocket(
   // while its offset is empty) — the exact test needs the
   // classifier to emit inradius_mm (V3 has it; V4 does not).
   if (!ringProven && ringLenAt(genWallOff) <= 1e-9) {
-    return 0;
+    return vanishRescuePrice();
   }
   // Inradius guard (V4.24 inradius slice, finding-6 (3)): the
   // perim test is the Steiner length, which stays positive while
@@ -7466,7 +7586,7 @@ export function estPocket(
   // per-loop case is the filed ring-fit remainder, not this slice.
   const inr = e.inradius_mm;
   if (inr !== undefined && contours === 1 && inr + 0.071 <= genWallOff) {
-    return 0;
+    return vanishRescuePrice();
   }
   // Island branch (V4.24 slice 8): an island pocket is priced
   // by its entries, never by the slot/MRR area sweep — the
@@ -11411,6 +11531,65 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const flyingIdx = Array.from({ length: contours }, (_, i) => i).filter(
     (i) => !vanishing.has(i),
   );
+  // Vanishing through-cut (v426pocketvanishsibling,
+  // vanishstepedge §4.2): buildProfile takes no deeper
+  // regions, so no sibling step edge can rescue a vanishing
+  // through-cut loop — the generator skips it whole
+  // (tool_too_large, no moves, no entry) and there is no
+  // siblings parameter to thread. When EVERY loop is
+  // proven vanishing at wallOff the price is 0, not the
+  // phantom plunge/rapid bundle over a non-positive
+  // contour. Proof: consistent loop_rings with every
+  // collapse in [0, wallOff] AND the ring bbox's min side
+  // at/below 2*wallOff (collapse alone is the pinch
+  // distance — a body+tab loop pinches at 5.023 yet its
+  // body lobe flies at EM12.7 through offsetLoopAll, so
+  // collapse without the bbox bound proves nothing here;
+  // no filled-notch exception — buildProfile offsets the
+  // raw loop), a single-loop inradius + 0.071 <= wallOff
+  // (the estPocket grid bound), or a single-loop
+  // contourPerim <= 0 (perim <= 2*pi*wallOff fits no ring).
+  // Partial multi-loop vanishing prices as today (filed
+  // remainder); bogus/absent records prove nothing.
+  if (isThroughCut(layer) && wallOff > 0 && Number.isFinite(wallOff)) {
+    const rings = e.loop_rings;
+    let allVanish = false;
+    if (rings !== undefined && rings.length === contours) {
+      const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
+      const consistent =
+        rings.every(
+          (r) =>
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+            Number.isFinite(r.shrink) && r.shrink >= 0,
+        ) &&
+        Math.abs(rings.reduce((s, r) => s + r.perim_mm, 0) - perim) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) &&
+            Math.abs(rings.reduce((s, r) => s + r.shrink, 0) - e.shrink) <= tol));
+      allVanish =
+        consistent &&
+        rings.every(
+          (r) =>
+            typeof r.collapse_mm === "number" &&
+            Number.isFinite(r.collapse_mm) &&
+            r.collapse_mm >= 0 &&
+            r.collapse_mm <= wallOff &&
+            plausibleRecordBox(r.bbox_mm) &&
+            Math.min(r.bbox_mm[2] - r.bbox_mm[0], r.bbox_mm[3] - r.bbox_mm[1]) <=
+              2 * wallOff + 0.002,
+        );
+    }
+    if (
+      allVanish ||
+      (contours === 1 &&
+        ((e.inradius_mm !== undefined &&
+          Number.isFinite(e.inradius_mm) &&
+          e.inradius_mm + 0.071 <= wallOff) ||
+          contourPerim <= 0))
+    ) {
+      return 0;
+    }
+  }
   // one contour traversal per level per loop (XY length; the
   // later-level helical correction follows)
   let total = (effContourPerim * levels) / feed;
@@ -12607,6 +12786,25 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         sb[1] <= loopBb[3] + TOL && loopBb[1] <= sb[3] + TOL
       );
     });
+  };
+  // Vanishing child step-edge rescue (v426pocketvanishsibling,
+  // vanishstepedge §4.3): a whole-arc child whose collapse
+  // is at/below toolR still flies its offset-0 ring when a
+  // qualifying deeper/profile sibling can share its
+  // boundary — price the perim bound (flat + helical, one
+  // entry) instead of dropping it. Null = drop stands.
+  const childVanishBound = (
+    child: NonNullable<PlanInputLayer["est"]["child_outers"]>[number],
+  ): number | null => {
+    if (!plausibleRecordPerim(child.perimeter_mm)) return null;
+    const childBb = plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : null;
+    const mergedBb = plausibleRecordBox(e.bbox_mm) ? e.bbox_mm : null;
+    return vanishStepRescuePossible(
+      layer, siblings, childBb,
+      { perim: child.perimeter_mm, shrink: child.shrink }, mergedBb,
+    )
+      ? child.perimeter_mm
+      : null;
   };
   if (
     layer.operation === "pocket" &&
@@ -14055,12 +14253,22 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               child.collapse_mm <= toolR &&
               !bandFormsAt(child.collapse_bands_mm, toolR)
             ) {
+              const bound = childVanishBound(child);
+              if (bound === null) continue;
+              total += (bound + Math.hypot(bound, depth)) / feed;
+              entered += 1;
               continue;
             }
             const childContour = filledChild.filled
               ? filledChildContour(child, filledChild.perim, toolR)
               : childContourLength(child, toolR);
-            if (!(childContour > 0)) continue;
+            if (!(childContour > 0)) {
+              const bound = childVanishBound(child);
+              if (bound === null) continue;
+              total += (bound + Math.hypot(bound, depth)) / feed;
+              entered += 1;
+              continue;
+            }
             total += (childContour + Math.hypot(childContour, depth)) / feed;
             entered += 1;
           }
@@ -14609,12 +14817,22 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         child.collapse_mm <= toolR &&
         !bandFormsAt(child.collapse_bands_mm, toolR)
       ) {
+        const bound = childVanishBound(child);
+        if (bound === null) continue;
+        total += (bound + Math.hypot(bound, depth)) / feed;
+        entered += 1;
         continue;
       }
       const childContour = filledChild.filled
         ? filledChildContour(child, filledChild.perim, toolR)
         : childContourLength(child, toolR);
-      if (!(childContour > 0)) continue;
+      if (!(childContour > 0)) {
+        const bound = childVanishBound(child);
+        if (bound === null) continue;
+        total += (bound + Math.hypot(bound, depth)) / feed;
+        entered += 1;
+        continue;
+      }
       total += (childContour + Math.hypot(childContour, depth)) / feed;
       entered += 1;
     }
@@ -17277,7 +17495,7 @@ function finishVariant(
       allowance_mm: allow,
       ...(byLoop ? { allowance_by_loop_mm: byLoop } : {}),
       note: `rough, ${pyFormatG(allow, 6)} mm wall allowance (corners left R${pyFormatFixed(roughR, 2)} mm)`,
-      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * roughAllow), roughAllow, e.overcut_mm_per_side ?? 0),
+      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * roughAllow), roughAllow, e.overcut_mm_per_side ?? 0, siblings),
     };
     out.push(rough);
     const finish: AssignedEntry = {
@@ -18650,7 +18868,7 @@ export function planTools(
                 tool,
                 "rough",
                 `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
-                estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut),
+                estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut, layers),
                 overcut,
               ),
               // entry() hardcodes allowance 0 — the rough leaves
@@ -18700,7 +18918,7 @@ export function planTools(
                     ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (${clipGapLabel} clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
                     : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
-            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut), overcut));
+            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut, layers), overcut));
           }
         } else if (op === "facing") {
           // Facing keeps the HARD fit rule (B24): its width is
@@ -18720,7 +18938,7 @@ export function planTools(
             break;
           }
           const tool = emTools.get(fitting[0]!)!;
-          assigned.push(entry(tool, "endmill", "largest endmill that fits", estPocket(L, tool, st)));
+          assigned.push(entry(tool, "endmill", "largest endmill that fits", estPocket(L, tool, st, null, 0.0, 0.0, layers)));
         } else if (op === "profile") {
           const cap = toolCapMm(L, partMinDim, st);
           const pcap = profileCapMm(L, profileCaps);
