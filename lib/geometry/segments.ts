@@ -546,6 +546,146 @@ export function hairpinArcFactor(
   return { factor, dMin };
 }
 
+/** The effective shrink factor of a child outline carrying a
+ * concave tangent arc (v426concavefilletednotch,
+ * hairpinfilletedtip §4.1): a filleted notch spreads its
+ * reflex turn over a tangent arc, so loopShrink's curved-run
+ * miter value 2*tan(theta/2) (theta the winding-normalised
+ * sweep, negative) drags the signed miter sum negative and
+ * the record's shrink — its absolute value — is not the
+ * contour baseline (tri notch hw0.5 rf0.05: signed -48.131,
+ * shrink 48.131, Steiner contour 86.220 vs flown 78.250 at
+ * d 3.175 and linear-abs 29.762 vs flown 92.210 at
+ * d 1.5875). The generator's offset grows a concave arc as
+ * (r + d)*|theta| — it never vanishes, unlike a convex tip
+ * arc — so the flown contour is perimeter - F*d at every
+ * forming radius, F the signed sum with each concave tangent
+ * arc at its sweep theta and everything else (junction
+ * turns, convex arcs) at its miter term 2*tan(theta/2):
+ * exact (err 0.000) on every tangent form measured — tri
+ * notch F8.794, stadium notch (theta -pi) F8.858, rect slot
+ * fillet r1 F8.858 (signed sum positive 8 there: the same
+ * mechanism past the negative-signed headline), two tri
+ * notches F9.588. A convex arc keeps its miter term, so F
+ * stays the baseline the filleted-tip add-back corrects
+ * (notch + spike: F25.174, flown once the tip add-back
+ * lands on it). Null when no such factor is owed or the
+ * derivation does not hold: no concave arc (a convex
+ * filleted tip keeps today's record), a kinked arc (its
+ * junctions carry detour terms — a semicircular scallop's
+ * mouth turns read +pi/2, a kinked notch arc under-reads
+ * by 13.788 mm at d 3.175 on the miter form), a sharp
+ * hairpin junction (turn past 2.214 rad: the arc-excursion
+ * factor above owns that contour), a convex semicircle-or-
+ * more arc (its miter term diverges), a poly/circle seg, a
+ * walk that does not close, or F outside (0, 1000] (the
+ * shrink plausibility cap). */
+export function concaveNotchShrink(segs: ClassSeg[]): number | null {
+  const flat: ClassSeg[] = [];
+  for (const s of segs) {
+    if (s.kind === "poly" || s.kind === "circle") return null;
+    if (s.kind === "line" && Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-12) continue;
+    if (s.kind === "arc" && !(s.r > 1e-12)) continue;
+    flat.push(s);
+  }
+  const n = flat.length;
+  if (n < 3) return null;
+  let area2 = 0;
+  for (const s of flat) {
+    const [a, b] = segEnds(s);
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sign = area2 < -1e-9 ? -1 : 1;
+  // Walk the segs in wire order (the contourFactors chaining:
+  // entry endpoint nearer the current point; first seg tried
+  // both ways, the closing walk kept).
+  const run = (firstEntryIsE0: boolean) => {
+    const turns: number[] = [];
+    const arcs: { theta: number; i: number }[] = [];
+    let cur: Pt | null = null;
+    let firstEntry: Pt | null = null;
+    let lastExit: Pt | null = null;
+    for (let i = 0; i < n; i++) {
+      const s = flat[i]!;
+      const [e0, e1] = segEnds(s);
+      let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+      if (cur !== null) {
+        const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+        const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+        entryIsE0 = d0 <= d1 + 1e-9;
+      }
+      const entry = entryIsE0 ? e0 : e1;
+      const exit = entryIsE0 ? e1 : e0;
+      if (i === 0) firstEntry = entry;
+      if (s.kind === "arc") {
+        let sweep = pyMod(s.a1 - s.a0, 360);
+        if (sweep === 0) sweep = 360;
+        const rad = (sweep * Math.PI) / 180;
+        arcs.push({ theta: sign * (entryIsE0 ? rad : -rad), i });
+      }
+      const exitTan = segTangent(s, exit, entryIsE0);
+      const next = flat[(i + 1) % n]!;
+      const [n0, n1] = segEnds(next);
+      const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+      const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+      const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+      const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
+      turns.push(
+        sign *
+          Math.atan2(
+            exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+            exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
+          ),
+      );
+      cur = exit;
+      lastExit = exit;
+    }
+    const closes =
+      firstEntry !== null &&
+      lastExit !== null &&
+      Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
+    return { turns, arcs, closes };
+  };
+  const first = run(true);
+  const walk = first.closes ? first : run(false);
+  if (!walk.closes) return null;
+  const { turns, arcs } = walk;
+  let factor = 0;
+  for (const t of turns) {
+    // A sharp hairpin junction flips to the arc-excursion
+    // regime (hairpinArcFactor); its miter term is not part
+    // of this factor.
+    if (Math.abs(t) > 2.214) return null;
+    factor += 2 * Math.tan(t / 2);
+  }
+  let concave = 0;
+  for (const a of arcs) {
+    // Tangent at both ends: the junction turns into and out
+    // of the arc vanish (the kink floor contourFactors uses).
+    const turnIn = turns[(a.i - 1 + n) % n]!;
+    const turnOut = turns[a.i]!;
+    if (Math.abs(turnIn) > 1e-4 || Math.abs(turnOut) > 1e-4) return null;
+    if (a.theta < 0) {
+      // A concave arc past a semicircle is a kinked form in
+      // disguise (its neighbours cannot both be tangent to a
+      // simple outline); the stadium notch reads exactly -pi.
+      if (a.theta < -Math.PI - 1e-9) return null;
+      concave++;
+      factor += a.theta;
+    } else {
+      // A convex semicircle-or-more arc's miter term diverges
+      // (stadium tip); no finite baseline carries it.
+      if (a.theta >= Math.PI - 1e-9) return null;
+      factor += 2 * Math.tan(a.theta / 2);
+    }
+  }
+  if (!concave) return null;
+  if (!(factor > 0) || factor > DEGENERATE_SHRINK_CAP || !Number.isFinite(factor)) {
+    return null;
+  }
+  return factor;
+}
+
 /** Distance from a point to one classifier segment's TRUE shape
  * (lines and arcs honoured — the radial foot when the projection
  * falls inside the span, else the nearer endpoint; a circle reads

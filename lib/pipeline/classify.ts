@@ -67,6 +67,7 @@ import {
   segsBbox,
   loopShrink,
   hairpinArcFactor,
+  concaveNotchShrink,
   contourFactors,
   pocketNotches,
   sharesEdge,
@@ -4999,6 +5000,19 @@ async function classifySolid(
                     hairpin_factor: pyRound(h.factor, 3),
                     hairpin_dmin_mm: Math.ceil(h.dMin * 1000) / 1000,
                   };
+            })(),
+            // v426concavefilletednotch: a concave filleted
+            // notch child's effective shrink (concave tangent
+            // arcs at their sweep, concaveNotchShrink) —
+            // loopShrink's absolute value is not the contour
+            // baseline there (signed sum negative: Steiner
+            // 86.220 vs flown 78.250), so estFinish prices
+            // perimeter - signed_shrink*toolR. Emitted only
+            // when a concave tangent arc carries the factor;
+            // notch-less records stay byte-identical.
+            ...(() => {
+              const f = concaveNotchShrink(q.segs);
+              return f === null ? {} : { signed_shrink: pyRound(f, 3) };
             })(),
           });
         }

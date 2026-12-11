@@ -1011,21 +1011,48 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
  * records) is no signal and prices as before — the factor
  * bound mirrors plausibleShrink's spirit: a legit arc factor
  * is a sum of junction contributions, each in [-pi, ~6], so
- * |factor| > 100 is hostile, not geometry. A non-positive
+ * |factor| > 100 is hostile, not geometry. A concave
+ * filleted notch child instead carries signed_shrink
+ * (v426concavefilletednotch, hairpinfilletedtip §4.1): the
+ * signed miter sum with concave tangent arcs at their sweep,
+ * the factor the flown contour actually shrinks by —
+ * loopShrink's absolute value priced the tri notch's contour
+ * at Steiner 86.220 vs flown 78.250 (toolR 3.175) and
+ * linear-abs 29.762 vs flown 92.210 (toolR 1.5875). The
+ * classifier emits it only for that form and never alongside
+ * a hairpin factor (a sharp junction excludes it), so the
+ * hairpin branch keeps precedence and a signed field on a
+ * hairpin record is no signal; an absent, non-finite, or
+ * implausible signed_shrink (outside (0, 1000], the shrink
+ * cap) prices as before. `perim` is the filled outline's
+ * perimeter when this tool fills a child notch — the filled
+ * slot's corners cancel in both factors, so the same factor
+ * prices the filled contour (slot + tri notch: filled
+ * 146.170 - 8.794*3.175 = 118.250 flown). A non-positive
  * contour prices nothing (the caller skips it). */
-function childContourLength(child: ChildOuterRecord, toolR: number): number {
+function childContourLength(
+  child: ChildOuterRecord,
+  toolR: number,
+  perim: number = child.perimeter_mm,
+): number {
   const factor = child.hairpin_factor;
   const dMin = child.hairpin_dmin_mm;
-  if (
+  const hairpinValid =
     typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor) <= 100 &&
-    typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25 &&
-    toolR >= dMin
-  ) {
-    return child.perimeter_mm - factor * toolR;
+    typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25;
+  if (hairpinValid && toolR >= dMin) {
+    return perim - factor * toolR;
   }
-  let contour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
+  const signed = child.signed_shrink;
+  const shrink =
+    !hairpinValid &&
+    typeof signed === "number" && Number.isFinite(signed) &&
+    signed > 0 && signed <= DEGENERATE_SHRINK_CAP
+      ? signed
+      : shrinkFactor(child.shrink);
+  let contour = perim - shrink * toolR;
   if (!(contour > 0) || !Number.isFinite(contour)) {
-    contour = child.perimeter_mm - 2 * Math.PI * toolR;
+    contour = perim - 2 * Math.PI * toolR;
   }
   return contour;
 }
@@ -6113,10 +6140,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
               continue;
             }
             const childContour = filledChild.filled
-              ? (() => {
-                  const c = filledChild.perim - shrinkFactor(child.shrink) * toolR;
-                  return c > 0 && Number.isFinite(c) ? c : filledChild.perim - 2 * Math.PI * toolR;
-                })()
+              ? childContourLength(child, toolR, filledChild.perim)
               : childContourLength(child, toolR);
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
@@ -6517,10 +6541,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         continue;
       }
       const childContour = filledChild.filled
-        ? (() => {
-            const c = filledChild.perim - shrinkFactor(child.shrink) * toolR;
-            return c > 0 && Number.isFinite(c) ? c : filledChild.perim - 2 * Math.PI * toolR;
-          })()
+        ? childContourLength(child, toolR, filledChild.perim)
         : childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;

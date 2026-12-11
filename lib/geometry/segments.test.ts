@@ -14,6 +14,7 @@ import { describe, expect, test } from "bun:test";
 import {
   loopShrink,
   hairpinArcFactor,
+  concaveNotchShrink,
   contourFactors,
   polyArea,
   polySignedArea,
@@ -1445,5 +1446,126 @@ describe("contourFactors outerNotches lands (v426trimnotchpairinteract)", () => 
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
     expect(contourFactors(cw).outerNotches).toEqual([[8, 10, 2, -1]]);
+  });
+});
+
+// concaveNotchShrink (v426concavefilletednotch,
+// hairpinfilletedtip §4.1): the effective shrink factor of a
+// child outline with a concave tangent arc — signed miter sum
+// with concave arcs at their sweep. Measured §0 (battery
+// v426concavefilletednotch, generator offsetLoop flown
+// contours exact at perimeter - F*d, err 0.000): tri notch
+// hw0.5 rf0.05 F8.794 (signed -48.131), stadium notch w0.5
+// F8.858, rect slot fillet r1 F8.858, two tri notches F9.588,
+// notch + convex filleted spike F25.174 (convex arc keeps its
+// miter term — the tip add-back baseline).
+describe("concaveNotchShrink (v426concavefilletednotch)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  // Generator-style arc (radians + direction) as a ClassSeg
+  // (degrees, CCW span; a clockwise traversal enters at e1).
+  const arc = (
+    cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean,
+  ): ClassSeg => ({
+    kind: "arc", c: { x: cx, y: cy }, r,
+    a0: ((ccw ? a0 : a1) * 180) / Math.PI,
+    a1: ((ccw ? a1 : a0) * 180) / Math.PI,
+  });
+  function triNotch(hw: number, L: number, rf: number, cx = 40): ClassSeg[] {
+    const alpha = Math.atan2(hw, L), t = rf / Math.tan(alpha), sl = Math.hypot(hw, L);
+    const ux = hw / sl, uy = L / sl;
+    const tr = { x: cx + t * ux, y: 50 - L + t * uy };
+    const tl = { x: cx - t * ux, y: 50 - L + t * uy };
+    const c = { x: cx, y: 50 - L + rf / Math.sin(alpha) };
+    return [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, cx + hw, 50),
+      line(cx + hw, 50, tr.x, tr.y),
+      arc(c.x, c.y, rf, Math.atan2(tr.y - c.y, tr.x - c.x), Math.atan2(tl.y - c.y, tl.x - c.x), false),
+      line(tl.x, tl.y, cx - hw, 50), line(cx - hw, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+  }
+  const stadiumNotch = (w: number, L: number): ClassSeg[] => [
+    line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 40 + w, 50),
+    line(40 + w, 50, 40 + w, 50 - L),
+    arc(40, 50 - L, w, 0, Math.PI, false),
+    line(40 - w, 50 - L, 40 - w, 50), line(40 - w, 50, 30, 50), line(30, 50, 30, 30),
+  ];
+  const rectNotchFillet = (r: number): ClassSeg[] => [
+    line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+    line(42, 50, 42, 40 + r),
+    arc(42 - r, 40 + r, r, 0, -Math.PI / 2, false),
+    line(42 - r, 40, 38 + r, 40),
+    arc(38 + r, 40 + r, r, -Math.PI / 2, Math.PI, false),
+    line(38, 40 + r, 38, 50), line(38, 50, 30, 50), line(30, 50, 30, 30),
+  ];
+
+  test("tri notch hw0.5 rf0.05: F8.794, not |signed| 48.131", () => {
+    expect(concaveNotchShrink(triNotch(0.5, 15, 0.05))).toBeCloseTo(8.794, 3);
+  });
+
+  test("stadium notch w0.5: semicircle at its sweep, F8.858", () => {
+    expect(concaveNotchShrink(stadiumNotch(0.5, 15))).toBeCloseTo(8.858, 3);
+  });
+
+  test("rect slot fillet r1: signed-positive form, F8.858", () => {
+    expect(concaveNotchShrink(rectNotchFillet(1))).toBeCloseTo(8.858, 3);
+  });
+
+  test("CW-wound tri notch reads the same factor", () => {
+    // A CW wire lists segs in traversal order with lines
+    // oriented along it (arcs keep their CCW span, entered
+    // at e1) — winding-normalised, same factor.
+    const cw = [...triNotch(0.5, 15, 0.05)]
+      .reverse()
+      .map((s) => (s.kind === "line" ? line(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s));
+    expect(concaveNotchShrink(cw)).toBeCloseTo(8.794, 3);
+  });
+
+  test("convex filleted tip: no concave arc, no factor", () => {
+    const hw = 2, L = 20, rf = 0.5;
+    const alpha = Math.atan2(hw, L), t = rf / Math.tan(alpha), sl = Math.hypot(hw, L);
+    const ux = hw / sl, uy = -L / sl;
+    const tr = { x: 40 + t * ux, y: 50 + L + t * uy };
+    const tl = { x: 40 - t * ux, y: 50 + L + t * uy };
+    const c = { x: 40, y: 50 + L - rf / Math.sin(alpha) };
+    const spike: ClassSeg[] = [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+      line(42, 50, tr.x, tr.y),
+      arc(c.x, c.y, rf, Math.atan2(tr.y - c.y, tr.x - c.x), Math.atan2(tl.y - c.y, tl.x - c.x), true),
+      line(tl.x, tl.y, 38, 50), line(38, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+    expect(concaveNotchShrink(spike)).toBeNull();
+  });
+
+  test("sharp rect notch: no arc, no factor (shrink exact)", () => {
+    const sharp: ClassSeg[] = [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+      line(42, 50, 42, 40), line(42, 40, 38, 40), line(38, 40, 38, 50),
+      line(38, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+    expect(concaveNotchShrink(sharp)).toBeNull();
+  });
+
+  test("kinked concave arc: no factor (detour terms unmodelled)", () => {
+    // Semicircular scallop r5 in the top edge: mouth turns
+    // +pi/2 — the arc is not tangent to its neighbours.
+    const scallop: ClassSeg[] = [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 45, 50),
+      arc(40, 50, 5, 0, Math.PI, false),
+      line(35, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+    expect(concaveNotchShrink(scallop)).toBeNull();
+  });
+
+  test("poly/circle segs: no factor", () => {
+    expect(concaveNotchShrink([{ kind: "circle", c: { x: 40, y: 40 }, r: 10 }])).toBeNull();
+    expect(
+      concaveNotchShrink([
+        line(30, 30, 50, 30),
+        { kind: "poly", pts: [{ x: 50, y: 30 }, { x: 50, y: 50 }, { x: 30, y: 50 }] },
+        line(30, 50, 30, 30),
+      ]),
+    ).toBeNull();
   });
 });
