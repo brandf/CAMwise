@@ -3228,10 +3228,41 @@ export function estFacing(
     contourLen = perim - toolR * e.contour_sharp + toolR * round;
     // Kink-join stubs (v426kinkstub, see above): the detour
     // term per junction whose emission window contains toolR.
-    for (const [delta, dMin, dMax] of e.contour_kink_joins ?? []) {
+    // Window edges guard only when the record charges
+    // (v426kinkwindowinward, the inward twin of the outward
+    // kink-window guard): a charged form must carry numeric
+    // finite edges with 0 <= dMin (zero is the hand form)
+    // and dMax <= 9999 (the never-refuses sentinel), and a
+    // delta of 0 (hairline, rounds to 0.000) or a plausible
+    // join term, else the absent-sharp fallback prices.
+    // Gated-off windows (NaN/inverted/excluding/short) keep
+    // the miter price. A malformed field (non-array, incl.
+    // null) or entry (non-array) prices the fallback, never
+    // throws or charges by coercion.
+    const kinkJoins = e.contour_kink_joins;
+    if (kinkJoins !== undefined && !Array.isArray(kinkJoins)) {
+      degenerateTerm = true;
+    }
+    for (const entry of Array.isArray(kinkJoins) ? kinkJoins : []) {
+      if (!Array.isArray(entry)) {
+        degenerateTerm = true;
+        continue;
+      }
+      const [delta, dMin, dMax] = entry;
       if (toolR >= dMin && toolR <= dMax) {
-        if (!plausibleJoinTerm(delta)) degenerateTerm = true;
-        contourLen += toolR * (delta + 2 * Math.tan(delta / 2));
+        if (
+          !(delta === 0 || plausibleJoinTerm(delta)) ||
+          typeof dMin !== "number" ||
+          typeof dMax !== "number" ||
+          !Number.isFinite(dMin) ||
+          !Number.isFinite(dMax) ||
+          dMin < 0 ||
+          dMax > 9999
+        ) {
+          degenerateTerm = true;
+        } else {
+          contourLen += toolR * (delta + 2 * Math.tan(delta / 2));
+        }
       }
     }
     let pinched = false;
@@ -4415,9 +4446,19 @@ function outerContourPerim(
   // the docstring): applied after the cap — the cap bounds
   // the kink excess elsewhere on the outline, the notch
   // correction is its own decomposition. Degenerate records
-  // (non-positive/non-finite width or depth) price nothing.
-  const notchRecords = (e.contour_outer_notches ?? []).filter(
-    ([w, h]) => w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h),
+  // (non-positive/non-finite width or depth) price nothing;
+  // malformed field/entry forms price nothing likewise —
+  // the absent-field factor, legit siblings standing —
+  // never throw or charge by coercion
+  // (v426kinkwindowinward). A null field is the absent form.
+  const notchField = e.contour_outer_notches;
+  const notchRecords = (Array.isArray(notchField) ? notchField : []).filter(
+    (entry) =>
+      Array.isArray(entry) &&
+      Number.isFinite(entry[0]) &&
+      Number.isFinite(entry[1]) &&
+      entry[0]! > 0 &&
+      entry[1]! > 0,
   );
   const anyFilled = notchRecords.some(([w]) => d > w / 2);
   const trimPath = contours === 1 && anyFilled;

@@ -613,7 +613,12 @@ export interface LayerEstimate {
    * or no kink junction emits at any radius) prices the
    * miter baseline — the old under-price. Emitted only when
    * non-empty, like `contour_arcs`; the merge case
-   * concatenates per outline. */
+   * concatenates per outline. A charged record whose window
+   * edges are not numeric finite with 0 ≤ dMin and
+   * dMax ≤ 9999 (the never-refuses sentinel), or a malformed
+   * field/entry, prices the absent-sharp fallback instead
+   * of charging (v426kinkwindowinward); gated-off windows
+   * keep the miter price. */
   contour_kink_joins?: [number, number, number][];
   /** Outer-notch trim records (v426trimrecord, outersteiner
    * §4.1): one [width_mm, depth_mm, landPrev_mm, landNext_mm]
@@ -648,7 +653,10 @@ export interface LayerEstimate {
    * shallow notch — trimnotchinteract) from a split pair
    * across loops (additive exact). All-or-nothing: any
    * valid untagged/bogus-tagged record on a merged layer
-   * keeps the additive price for every notch. */
+   * keeps the additive price for every notch. Malformed
+   * field/entry forms price nothing (the factor, legit
+   * siblings standing), never throw or charge by
+   * coercion (v426kinkwindowinward). */
   contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
    * §4.1): one [width_mm, depth_mm] pair per symmetric
