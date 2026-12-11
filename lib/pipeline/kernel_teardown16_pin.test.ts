@@ -1,0 +1,121 @@
+// pipeline/kernel_teardown16_pin.test.ts — dispose-after-
+// leg-timeout masking, the other 16 createKernel suites
+// (v426dispose16suites, residual of v426disposelegtimeout
+// §4.1; bounds §4.2 concurrent use, §4.3 hooktimeoutcensus
+// composition).
+//
+// Census at base 19d97c2 (2026-12-10, first-hand grep): 19
+// test files under lib/ create a kernel in beforeAll and
+// bare-dispose it in afterAll (kernel[Symbol.dispose]()).
+// v426disposelegtimeout wired three of them (finding6,
+// through_cut_overcut, stages) through kernel_teardown.ts —
+// heavy legs register via track(), afterAll calls
+// teardown.dispose(kernel), which disposes synchronously
+// when no leg is in flight, no-ops on an unassigned kernel
+// (hook-timeout guard preserved), and defers the raw dispose
+// until every tracked leg settles when a timed-out leg is
+// still running, so the timeout reports as itself instead of
+// an unhandled OcctError between tests. That helper is not in
+// this tree yet (sibling branch, stacked at merge); this
+// slice adopts it per file for the remaining 16, carrying an
+// identical copy of the helper so the branch is
+// self-contained — identical blob, clean stack composition.
+//
+// Per-file heavy-leg inventory (await sites beyond kernel
+// creation, base census): nurbs + kernel.test are sync-only
+// (no async leg can be abandoned in flight; teardown.dispose
+// still gives the unassigned guard, no track sites). b13's
+// heavy leg runs inside beforeAll (tracked there: a hook
+// timeout after kernel assignment is the same masking
+// class). The rest track at the shared helper entry point
+// where one exists (b10/b15/b4 classify, b12 classifyRing,
+// classify classifyFixture, corner-angles layerEst, f13
+// classifyCircles, tiebreak classifyPart — one site covers
+// every leg through it), at the stages-body helper plus
+// direct legs in b8, at each direct leg in b14 (3) and
+// orient (9: analyzeOrientation, 3 searchOrientations
+// sites, 5 classifyStep; the search oracle's inner
+// classifyStep rides the tracked search leg), and at the
+// single classifyStep in profile_helical_outer_factor /
+// profile_helical_unequal. 27 track sites total.
+//
+// Composition: hooktimeoutcensus edits 15 of these 16 files
+// (guarded dispose + hook/leg timeout raises;
+// profile_helical_unequal is helicalhooktimeout's) — at
+// stack time keep teardown.dispose(kernel), take the raises,
+// and its census pin's dispose assertion accepts the tracked
+// form. Concurrent-leg interleaving on one kernel is
+// unchanged (disposelegtimeout §4.2): deferred dispose
+// removes the deletion, not the interleaving. No timeouts
+// changed here, no assertion values touched, test-infra
+// only — five-job re-plan not owed.
+//
+// Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
+import { describe, test, expect } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const REPO = new URL("../../", import.meta.url).pathname;
+
+// The 16 suites this slice wires, with the minimum tracked-
+// leg sites each must carry (0 = sync-only, dispose-only
+// adoption, named in the header).
+const SIXTEEN: Record<string, number> = {
+  "lib/geometry/nurbs.test.ts": 0,
+  "lib/kernel/kernel.test.ts": 0,
+  "lib/pipeline/b10_profile_outline.test.ts": 1,
+  "lib/pipeline/b12_ring_groove.test.ts": 1,
+  "lib/pipeline/b13_slingshot_roundover.test.ts": 1,
+  "lib/pipeline/b14_absurd_suggestion.test.ts": 3,
+  "lib/pipeline/b15_ambiguous_choice.test.ts": 1,
+  "lib/pipeline/b4_normalize_z.test.ts": 2,
+  "lib/pipeline/b8_partial_material.test.ts": 3,
+  "lib/pipeline/classify.test.ts": 1,
+  "lib/pipeline/corner-angles.test.ts": 1,
+  "lib/pipeline/f13_circles.test.ts": 1,
+  "lib/pipeline/orient.test.ts": 9,
+  "lib/pipeline/profile_helical_outer_factor.test.ts": 1,
+  "lib/pipeline/profile_helical_unequal.test.ts": 1,
+  "lib/pipeline/profile_tiebreak.test.ts": 1,
+};
+
+// Wired by v426disposelegtimeout (its own pin covers them).
+const SIBLING_THREE = [
+  "lib/pipeline/finding6_startmm.test.ts",
+  "lib/pipeline/stages.test.ts",
+  "lib/pipeline/through_cut_overcut.test.ts",
+];
+
+describe("dispose-after-leg-timeout: other 16 suites use tracked teardown", () => {
+  test("census is complete: every kernel-creating suite is in the 16 or the sibling 3", () => {
+    const found = (readdirSync(join(REPO, "lib"), { recursive: true }) as string[])
+      .filter((p) => p.endsWith(".test.ts") && !p.includes("kernel_teardown"))
+      .map((p) => `lib/${p.split("\\").join("/")}`)
+      .filter((rel) =>
+        readFileSync(join(REPO, rel), "utf8").includes("await createKernel()"),
+      )
+      .sort();
+    const expected = [...Object.keys(SIXTEEN), ...SIBLING_THREE].sort();
+    expect(found).toEqual(expected);
+  });
+
+  test("all 16 dispose via kernel_teardown, never bare or merely guarded", () => {
+    for (const rel of Object.keys(SIXTEEN)) {
+      const src = readFileSync(join(REPO, rel), "utf8");
+      // Boolean asserts: a string assert dumps the whole
+      // source file into the failure log.
+      expect(src.includes("kernel_teardown")).toBe(true);
+      expect(src.includes("teardown.dispose(kernel)")).toBe(true);
+      expect(src.includes("kernel[Symbol.dispose]()")).toBe(false);
+      expect(src.includes("kernel?.[Symbol.dispose]()")).toBe(false);
+    }
+  });
+
+  test("heavy legs in the 16 are tracked (sync-only suites named at 0)", () => {
+    for (const [rel, min] of Object.entries(SIXTEEN)) {
+      const src = readFileSync(join(REPO, rel), "utf8");
+      const sites = src.split("teardown.track(").length - 1;
+      expect(sites >= min).toBe(true);
+    }
+  });
+});
