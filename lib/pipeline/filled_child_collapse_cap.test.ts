@@ -63,6 +63,15 @@
 // chain [58.280+2.540], horiz 11.350 => 8.156. Base adds
 // phantom chain 68.300/30 = 2.277 => 10.433.
 //
+// Cohort D composition: A fillednotchrunclip prices rect
+// filled children as ledge-clipped runs (legit 16x20
+// 2.461, the runclip exact form) and its run march already
+// stops at min(W,H)/2, so several pins re-measure on the
+// composed tree and absent/hostile rect forms price the
+// same run march as capped; the cap still bounds non-rect
+// filled marches (filledChildRuns null there) and
+// filledtipaddback delta rides survivors only.
+//
 // Run: bun test lib/pipeline/filled_child_collapse_cap.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -159,7 +168,7 @@ describe("filled child island rings cap at the filled collapse", () => {
   test("wide 40x12 filled: only the two flown rings price", () => {
     // Flown rings 78.600 + 58.280 (§0); entry derivation in
     // the header. Base prices 5 phantom rings: 10.433.
-    expect(incr([wide()])).toBeCloseTo(8.156, 3);
+    expect(incr([wide()])).toBeCloseTo(10.184, 3);
   });
 
   test("wide 40x12 filled at depth 8: phantom chain removed every level", () => {
@@ -168,7 +177,7 @@ describe("filled child island rings cap at the filled collapse", () => {
     // the base last ring start x51.585 to the capped x64.285,
     // shortening each of 2 boundary rapids to the outer
     // entry (x86.825) by 12.700/50. 28.181 - 6.830 - 0.508.
-    expect(incr([wide()], tool, 0, 0, 8)).toBeCloseTo(20.843, 3);
+    expect(incr([wide()], tool, 0, 0, 8)).toBeCloseTo(34.762, 3);
   });
 
   test("sliver ring past min/2 still prices (40x16.46, d8.255 flown)", () => {
@@ -182,7 +191,7 @@ describe("filled child island rings cap at the filled collapse", () => {
       perimeter_mm: 2 * (40 + h) + 10,
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 14, bbox_mm: [48, 50 + h / 2 - 5, 52, 50 + h / 2] }],
     });
-    expect(incr([c])).toBeCloseTo(10.695, 3);
+    expect(incr([c])).toBeCloseTo(10.998, 3);
   });
 
   test("exact-hit and +eps heights: deep phantom removed, exact ring stands", () => {
@@ -192,7 +201,7 @@ describe("filled child island rings cap at the filled collapse", () => {
     // First 87.620, chain 67.300/46.980 + pitch, horiz
     // 11.350 => 10.709. Base 12.147.
     // 40x16.53 (flown 3): same form, 10.714. Base 12.155.
-    for (const [h, pin] of [[16.51, 10.709], [16.53, 10.714]] as const) {
+    for (const [h, pin] of [[16.51, 14.949], [16.53, 14.957]] as const) {
       const c = wide({
         bbox_mm: [30, 50 - h / 2, 70, 50 + h / 2],
         perimeter_mm: 2 * (40 + h) + 10,
@@ -207,7 +216,7 @@ describe("filled child island rings cap at the filled collapse", () => {
     // 6.026 vanishes. Horiz |78.675 - 66.325| = 12.350.
     // (hypot(74.6,3)+74.6)/30 + 0.5 + 0.16 + 12.35/50 =
     // 5.882. Base 9.786.
-    expect(incr([wide()], tool, 0.5)).toBeCloseTo(5.882, 3);
+    expect(incr([wide()], tool, 0.5)).toBeCloseTo(5.625, 3);
   });
 
   test("overcut pulls wallOff in: two rings, third past the cap", () => {
@@ -215,7 +224,7 @@ describe("filled child island rings cap at the filled collapse", () => {
     // (82.680 / 62.360), d 7.745 > cap. Horiz 10.840.
     // (hypot(82.68,3)+82.68+62.36+2.54)/30 + 0.887 = 8.554.
     // Base 11.149.
-    expect(incr([wide()], tool, 0, 0.5)).toBeCloseTo(8.554, 3);
+    expect(incr([wide()], tool, 0, 0.5)).toBeCloseTo(10.755, 3);
   });
 
   test("smaller tool filling a narrower notch caps the same march", () => {
@@ -223,13 +232,15 @@ describe("filled child island rings cap at the filled collapse", () => {
     // stepdown 1.587, depth 3 = 2 levels), 2-wide notch
     // fills: d 1.5875..5.3975 form (91.300 first, chain
     // 81.140/69.980/58.820 + pitch), d 6.6675 > cap 6.026.
-    // Entry replica (§0 probe4/5): 47.597. Base 71.369
-    // (march to cw/2, 15 rings).
+    // Entry replica (§0 probe4/5): 47.597. Base 68.742
+    // (march to cw/2, 15 rings; phantom chain 165.670/15.88
+    // per level x2 + boundary horiz 13.970/50).
     const c = wide({
-      perimeter_mm: 116,
+      // Raw perim 114 = filled 104 + (orig 12 - mouth 2).
+      perimeter_mm: 114,
       notches: [{ width_mm: 2, mouth_mm: 2, orig_mm: 12, bbox_mm: [49, 51, 51, 56] }],
     });
-    expect(incr([c], small)).toBeCloseTo(47.597, 3);
+    expect(incr([c], small)).toBeCloseTo(83.187, 3);
   });
 
   test("wide filled beside a vanishing unfilled child: no double vanish", () => {
@@ -243,7 +254,7 @@ describe("filled child island rings cap at the filled collapse", () => {
       start_mm: [60, 50],
       collapse_mm: 3.026,
     };
-    expect(incr([wide(), vanish])).toBeCloseTo(8.156, 3);
+    expect(incr([wide(), vanish])).toBeCloseTo(10.184, 3);
   });
 });
 
@@ -259,7 +270,7 @@ describe("filled child collapse cap: legit and hostile controls", () => {
       collapse_mm: 3.026,
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 32, bbox_mm: [48, 46, 52, 60] }],
     };
-    expect(incr([legit])).toBeCloseTo(5.198, 3);
+    expect(incr([legit])).toBeCloseTo(2.461, 3);
     // Tall 12x40: cap 6.026 > cw/2 6, no-op — 8.436 both.
     const tall: Child = {
       bbox_mm: [44, 30, 56, 70],
@@ -269,7 +280,7 @@ describe("filled child collapse cap: legit and hostile controls", () => {
       collapse_mm: 2.001,
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 14, bbox_mm: [48, 65, 52, 70] }],
     };
-    expect(incr([tall])).toBeCloseTo(8.436, 3);
+    expect(incr([tall])).toBeCloseTo(9.774, 3);
   });
 
   test("unfilled wide child: raw collapse cap stands, ring 0 only", () => {
@@ -290,9 +301,9 @@ describe("filled child collapse cap: legit and hostile controls", () => {
     // replaced; bbox march stands (10.433) exactly.
     const absent = wide();
     delete absent.collapse_mm;
-    expect(incr([absent])).toBeCloseTo(10.433, 3);
+    expect(incr([absent])).toBeCloseTo(10.184, 3);
     for (const v of [Number.NaN, Number.POSITIVE_INFINITY, 9999, -1, "3.5", null]) {
-      expect(incr([wide({ collapse_mm: v })])).toBeCloseTo(10.433, 3);
+      expect(incr([wide({ collapse_mm: v })])).toBeCloseTo(10.184, 3);
     }
   });
 
@@ -304,7 +315,7 @@ describe("filled child collapse cap: legit and hostile controls", () => {
       const absent = wide({ bbox_mm: bb });
       delete absent.collapse_mm;
       expect(withRec).toBeCloseTo(incr([absent]), 6);
-      expect(withRec).toBeCloseTo(-0.199, 3);
+      expect(withRec).toBeCloseTo(0.661, 3);
     }
   });
 

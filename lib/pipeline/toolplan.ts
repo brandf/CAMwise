@@ -3921,7 +3921,9 @@ function estPocketIsland(
     islands: typeof isl[];
     /** Child sets only (v426islandcollapse): the record's
      * collapse_mm when finite — a ring at offset dK forms
-     * only while dK < collapseMm. Absent (the outer set, a
+     * only while dK < collapseMm; for a filled child the
+     * filled-collapse cap below stands in for it
+     * (v426filledcollapsecap). Absent (the outer set, a
      * stored child record, a non-finite value) keeps the
      * bbox-radius bound alone, never invented. */
     collapseMm?: number;
@@ -4104,6 +4106,32 @@ function estPocketIsland(
       ...(plausibleCollapse(c.collapse_mm) &&
       !childFilledPerim(c, toolR).filled
         ? { collapseMm: c.collapse_mm }
+      // outline forms where the raw collapse vanishes. The
+      // filled march still stops at the FILLED collapse
+      // (v426filledcollapsecap, filledtipaddback §4.4): the
+      // set radius is the bbox half-WIDTH, so a wide-but-
+      // thin filled child priced rings deep past where the
+      // filled offset vanishes (40x12 + notch flies 2 rings,
+      // priced 7). The filled collapse is at most
+      // min(cw,ch)/2 + 0.026 — offsetLoop's tolerance past
+      // the bbox half-min (a filled rect's collapse record
+      // is min/2 + 0.0251 ceil-3dp; a 500-shape census found
+      // no collapse past the margin, and the margin keeps
+      // the flown sliver ring at excess <= 0.025 that a
+      // strict min/2 cap would drop). The cap replaces the
+      // omitted raw cap only where that cap would have read
+      // a real record — collapse_mm finite in [0, 9999);
+      // absent/hostile/9999 records keep the bbox march,
+      // never invented. Tall/square children: cap >= cw/2,
+      // the radius bound breaks first, byte-identical.
+      ...(Number.isFinite(c.collapse_mm) &&
+      (!childFilledPerim(c, toolR).filled ||
+        ((c.collapse_mm as number) >= 0 && (c.collapse_mm as number) < 9999))
+        ? {
+            collapseMm: childFilledPerim(c, toolR).filled
+              ? Math.min(cw, ch) / 2 + 0.026
+              : (c.collapse_mm as number),
+          }
         : {}),
       ...(childFilledPerim(c, toolR).filled && c.filled_trim_events
         ? {
