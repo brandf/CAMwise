@@ -396,8 +396,7 @@ export interface IslandRecord {
    * an island inside exactly one ring bbox belongs to
    * that loop by containment, and the planner/estimator
    * read that host's bbox gap. A bogus present value and
-   * a recorded wall_gap_mm never infer. */
-   * prices as today, never invented. One planner-only
+   * a recorded wall_gap_mm never infer. One planner-only
    * exception (v426gapzeroasym): recorded wall_gap_mm in
    * [0, 0.01] with loop_index absent resolves the host by
    * unique ring-bbox containment for partial finish
@@ -837,11 +836,6 @@ export interface LoopRingFit {
    * 70.347 vs 64.999). Emitted only when non-empty; absent
    * prices as before. */
   tip_arcs?: [number, number][];
-  /** Filled-loop trim knots (v426filledtrimknots), as on
-   * ChildOuterRecord: the ledge-filled pocket branch prices
-   * its rings from the record whose filled set the tool
-   * fills. Layout-invariant (dia/perim/knots, no coords). */
-  filled_trim_events?: FilledTrimRecord[];
   /** Lobe inradius (mm, v426pinchloberecord): the smallest
    * inward offset proven to leave no lobe (loopLobeInradiusMm
    * grid upper bound on the inradius, rounded UP to 3 dp). A pinch-form wire whose
@@ -1244,7 +1238,6 @@ export interface LayerEstimate {
    * Emitted only when non-empty, like contour_arcs; the
    * merge case concatenates per outline. */
   contour_arc_bite_chains?: number[][];
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
   /** Stair-tread composition records (v426stairtreadcompose,
    * shortsegmentrecord §4.1): one [convexFirst, ...lengths_mm]
    * per maximal run of >= 4 mixed concave/convex segments (a

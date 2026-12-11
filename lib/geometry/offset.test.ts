@@ -704,6 +704,8 @@ describe("offsetLoopAll exact-offset vertex crossing (v426offsetnullgen)", () =>
     expect(offsetLoopAll(polyLoop(sq), NaN)).toEqual([]);
     expect(offsetLoopAll(polyLoop(sq), Infinity)).toEqual([]); // base: hangs in split path (RED)
     expect(offsetLoopAll(polyLoop(sq), -Infinity)).toEqual([]);
+  });
+});
 
 // v426socketd4crossing (socketnotchnull §4.1): exactly d=4, the
 // 4x20 notch's two bridge arcs (centres (28,50)/(32,50), r4) cross

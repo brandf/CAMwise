@@ -2005,7 +2005,6 @@ describe("contourFactors arcBiteChains (v426twobiteshared)", () => {
 // angle turns carry no record (slant riser 15deg err
 // -0.717/-2.457 by sign — nonrect trim residual).
 // RED on the base: shortSegments is an empty stub.
-describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
 // contourFactors stairTreads / landRisers
 // (v426stairtreadcompose, shortsegmentrecord §4.1): adjacent
 // short mixed segments compose sub-additively. A stair tread
@@ -2309,6 +2308,12 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
       { kind: "arc", c: { x: 35, y: 55 }, r: 5, a0: -90, a1: 180 },
       line(30, 55, 30, 30),
     ])).toBeNull();
+  });
+});
+
+describe("contourFactors stairTreads/landRisers composition (v426stairtreadcompose)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
   const loop = (pts: [number, number][]): ClassSeg[] =>
     pts.map(([x, y], i) => {
       const [nx, ny] = pts[(i + 1) % pts.length]!;

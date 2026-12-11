@@ -1627,6 +1627,8 @@ export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
     if (hi - lo < 1e-4) break;
   }
   return hi;
+}
+
 /** The lobe inradius bound of a loop (v426pinchloberecord):
  * an UPPER bound on the largest inward offset at which
  * offsetLoopAll(loop, -d) still leaves a lobe — the exact

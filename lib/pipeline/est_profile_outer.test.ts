@@ -1404,7 +1404,6 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
 // shares the loop). Absent/hostile records price as
 // before. RED on the base: the field is typed but
 // outerContourPerim ignores it.
-describe("estProfile/estFinish short mixed segment (v426shortsegmentrecord)", () => {
 // Stair-tread / land-riser composition (v426stairtreadcompose,
 // shortsegmentrecord §4.1): adjacent short segments compose
 // sub-additively (battery §0, offsetLoopAll flown vs factor
@@ -1452,6 +1451,16 @@ describe("stair-tread / land-riser composition (v426stairtreadcompose)", () => {
   });
 
   test("filled notch elsewhere (trim path): E1(R) excess, est 45.287", () => {
+    const L = layer({
+      perimeter_mm: 402, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.995,
+      contour_round_joins: joins(7),
+      contour_outer_notches: [[4, 10]],
+      contour_short_segments: [60, 1],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(45.287, 3);
+  });
+
   const notchBase = (extra: object = {}) =>
     layer({
       perimeter_mm: 240, depth_mm: 8, loop_count: 1,
@@ -1563,6 +1572,20 @@ describe("stair-tread / land-riser composition (v426stairtreadcompose)", () => {
 // record is read, every pin below reads the cap price
 // (symmetric EM12.70 estProfile 21.518 / estFinish 12.007).
 describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemouth)", () => {
+  const lStep = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 302, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 17.854,
+      contour_round_joins: joins(5),
+      ...extra,
+    });
+  const notchBase = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      ...extra,
+    });
   const sym = (extra: object = {}) =>
     layer({
       perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
@@ -1656,10 +1679,6 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
       expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
     }
-      contour_stair_treads: [[1, 1, 1, 1]],
-      contour_stair_treads: [[0, 40, 1, 1, 1]],
-    });
-    expect(estProfile(L, tool, st)).toBeCloseTo(45.351, 3);
   });
 
   test("guard: absent records keep the factor price", () => {

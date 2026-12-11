@@ -1009,6 +1009,8 @@ function plausibleCornerAngles(v: unknown): v is number[] {
       (a) => typeof a === "number" && Number.isFinite(a) && a >= 0 && a <= 360,
     )
   );
+}
+
 /** Bogus-wide recorded wall_gap_mm on a merged multi-loop
  * layer (recordedgapinfer §4.2, v426boguswiderecorded): the
  * v426boguswallgap clamp bound is the island's bbox side gap
@@ -3483,8 +3485,6 @@ function estPocketFilled(
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
     const d = genWallOff + k * pitch;
-    const ringLen = filledRingLen(d);
-    const d = wallOff + k * pitch;
     const ringLen = ringLenAt(d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
@@ -4545,9 +4545,6 @@ function estPocketIsland(
       // Raw collapse bound (v426islandcollapse), except a
       // filled notch (v426fillednotchchild): the filled
       // outline forms where the raw collapse vanishes.
-      ...(plausibleCollapse(c.collapse_mm) &&
-      !childFilledPerim(c, toolR).filled
-        ? { collapseMm: c.collapse_mm }
       // outline forms where the raw collapse vanishes. The
       // filled march still stops at the FILLED collapse
       // (v426filledcollapsecap, filledtipaddback §4.4): the
@@ -6448,13 +6445,12 @@ export function estPocket(
     for (let k = 0; k < rings; k++) {
       const dK = toolR + k * pitch;
       const linearK = perim - sFactor * dK;
-      const lenK = Math.max(
+      let lenK = Math.max(
         0.0,
         linearK > 0 && trimContourAt(dK) === null && shrink0 !== null && plausibleShrink(shrink0, contours) && sFactor === shrink0
           ? linearK + tipArcDelta(e.tip_arcs, dK, perim)
           : linearK,
       );
-      let lenK = Math.max(0.0, perim - sFactor * dK);
       // Merged filled loops march their trim deviation on
       // top of the aggregate bundle (v426filledmultiloop-
       // march); ring 0's deviation rides the per-loop ramp
@@ -7798,6 +7794,8 @@ function outerContourPerim(
       exact += (2 - Math.PI / 2) * d;
     } else {
       exact += 2 * (d - r);
+    }
+  }
   // Adjacent-short composition (v426stairtreadcompose, see
   // the docstring): each record prices its composed target
   // net of predecessor records already pricing its segments
@@ -8336,7 +8334,7 @@ function outerContourPerim(
   }
   // Cap adjustment counted once across chain / arc-both /
   // hook exact-form mechanisms (stack composition).
-  let capAdjustmentCounted = chainApplied > 0;
+  capAdjustmentCounted = capAdjustmentCounted || chainApplied > 0;
   // Arc-both bite records (v426arcneighbourbite, see the
   // docstring): subtract the arc-arc trim correction per
   // record. Composition (stack §4.1): shares the chain
@@ -8537,7 +8535,7 @@ function outerContourPerim(
         d * Math.atan2(chord, d) +
         (chord * d) / Math.hypot(chord, d);
     }
-  }
+  });
   // Semicircular-bite exact form (v426arcbitemouth, see
   // above): per recorded bite at r <= d <= 2r, subtract the
   // local factor contribution minus the flown local chain.
@@ -8638,7 +8636,6 @@ function outerContourPerim(
       capAdjustmentCounted = true;
     }
   }
-  });
   // Mouth-closed d<r (v426mouthclosedbite, see the docstring):
   // subtract S + 2w - 0.02 per canonical mouth record in the
   // window a+0.02 < d < r. Hostile shapes price nothing.
@@ -9111,6 +9108,12 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         contours -= failed.size;
         contourPerim = rings.reduce((s, r, i) => {
           if (failed.has(i)) return s;
+          const c = loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs);
+          return s + (c > 0 ? c : r.perim_mm - 2 * Math.PI * wallOff);
+        }, 0);
+      }
+    }
+  }
   // Lobe-proven vanishing wires (v426pinchloberecord): a
   // pinch-form through-cut wire with minDim > dia carries no
   // min-width proof and collapse_mm collapses at the neck
@@ -9325,13 +9328,6 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
           isThroughCut(layer)
             ? loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs)
             : r.perim_mm + (contourPerim - perim) / contours,
-      if (consistent) {
-        loopContours = rings.map((r, i) =>
-          vanishing.has(i)
-            ? 0
-            : isThroughCut(layer)
-              ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
-              : r.perim_mm + (contourPerim - perim) / contours,
         );
       }
     }
@@ -9386,7 +9382,6 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         );
       });
     }
-    if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
     if (
       loopContours === null &&
       contours > 1 &&
@@ -9468,6 +9463,15 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
   const starts = flyingStarts ?? (hasStarts ? loops!.map((l) => l.start_mm) : []);
     Array.isArray(loops) && loops.length === contours && contours > 0 &&
+  // count) the nominal stands. Offset-failed wires fly no
+  // rapids: their starts drop from path/ret (loops[] is
+  // positional against loop_rings, both wire order).
+  const loops =
+    failedWires !== null &&
+    Array.isArray(e.loops) &&
+    e.loops.length === contours + failedWires.size
+      ? e.loops.filter((_, i) => !failedWires!.has(i))
+      : e.loops;
   // count) the nominal stands. A bogus start on any record
   // (null/NaN/short/non-array/coerced/huge, stored or
   // hand-written — tabstartdrop §4.6, v426bogusstartnull)
@@ -9480,7 +9484,6 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // would invent the missing leg, so the set stands or
   // falls together. Legit classifier starts are finite
   // pairs inside the sheet and price unchanged.
-  const loops = e.loops;
   // With a vanishing wire the rapids run over flying starts
   // only (proof required complete loops[], so starts exist);
   // all-vanishing prices no rapid at all.
@@ -9494,7 +9497,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       : Array.isArray(loops) &&
         loops.length === contours &&
         contours > 0 &&
-        loops.every((l) => l != null && plausibleRecordPoint(l.start_mm));
+        loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
   let path = 0;
   let ret = 0;
   if (hasStarts) {
@@ -9808,6 +9811,9 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
               feed,
             )
           : tabThick / feed;
+      if (perims.length === 1 && placed[0] === 0 && tabThick > 0) {
+        total += placed0DiagonalS(
+        );
       }
     }
     if (flown > 1) {
@@ -11443,9 +11449,6 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // then decides the clip exactly as attributed, step-edge
     // guard included — the overstated wall_gap itself earns
     // no wall proof.
-    const rings = e.loop_rings;
-    const loops = e.loop_count;
-    const toolR = tool.dia_mm / 2.0;
     const bogusWide = bogusWideRecordedHosts(layer);
     const resolvedHosts = islands.map((isl, ii) =>
       Number.isInteger(isl.loop_index) &&
@@ -11487,12 +11490,6 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           // wall; it never proves its loop_index loop
           // clipped (v426loopislandchildclip).
           if (islandChild.has(ii)) return;
-          const host = resolvedHost[ii]!;
-          const ring = rings[host]!;
-          const loopBb = validBox(ring.bbox_mm)
-            ? ring.bbox_mm
-            : loops === 1 ? mergedBb : null;
-          if (islandProvesClip(isl, loopBb, { perim: ring.perim_mm, shrink: ring.shrink })) clipped.add(host);
           const ring = rings[resolvedHosts[ii]!]!;
           const loopBb = validBox(ring.bbox_mm)
             ? ring.bbox_mm
@@ -11523,7 +11520,6 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             if (
               hostChild !== undefined
                 ? clippedChildren.has(hostChild)
-                : clipped.has(resolvedHost[ii]!)
                 : clipped.has(resolvedHosts[ii]!)
             ) return;
             const contour = islandContourLen(isl, toolR);
@@ -13597,6 +13593,19 @@ function islandFinishClip(
   const absentProofGap = (isl: (typeof islands)[number]): number | null => {
     const rings0 = e.loop_rings;
     const loops0 = e.loop_count;
+    if (
+      rings0 === undefined || loops0 === undefined ||
+      !Number.isInteger(loops0) || loops0 < 2 ||
+      rings0.length !== loops0 ||
+      !Number.isInteger(isl.loop_index) ||
+      isl.loop_index! < 0 || isl.loop_index! >= loops0 ||
+      !validBox(isl.bbox_mm) || childHosted(isl)
+    ) return null;
+    const ringBb = rings0[isl.loop_index!]!.bbox_mm;
+    if (!validBox(ringBb) || !insideBox(isl.bbox_mm, ringBb)) return null;
+    if (lb !== null && !insideBox(isl.bbox_mm, lb)) return null;
+    return sideGap(isl.bbox_mm, ringBb);
+  };
   // Bogus-wide recorded gap (v426boguswiderecorded): clamp
   // to the proven host bound, not the merged bbox — the
   // shared proof estFinish subtracts by. ONE resolved-host
@@ -14325,15 +14334,23 @@ function islandFinishClip(
   islands.forEach((isl, ii) => {
     if (childHosted(isl) || rescuedIslands.has(isl)) return;
     const lb = rings[resolvedHosts[ii]!]!.bbox_mm;
-    const bboxClips = lb !== undefined && Math.min(
-      isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
-      isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
-    ) < diaMm - 0.01 - 1e-9;
-    const bogus = bogusWide.get(ii);
-    const effective = bogus !== undefined
-      ? Math.min(isl.wall_gap_mm!, bogus.boundGapMm)
-      : isl.wall_gap_mm!;
-    if (diaMm > effective + 0.01 + 1e-9 || bboxClips) {
+    const reach = islandWallReach(isl, lb ?? null);
+    if (reach !== null && reach < 0.01) return;
+    const wg = isl.wall_gap_mm;
+    if (typeof wg === "number" && Number.isFinite(wg) && wg >= 0) {
+      const bboxClips = lb !== undefined &&
+        sideGap(isl.bbox_mm, lb) < diaMm - 0.01 - 1e-9;
+      const bogus = bogusWide.get(ii);
+      const effective = bogus !== undefined
+        ? Math.min(wg, bogus.boundGapMm)
+        : wg;
+      if (diaMm > effective + 0.01 + 1e-9 || bboxClips) {
+        clipped.add(resolvedHosts[ii]!);
+      }
+      return;
+    }
+    const proof = absentProofGap(isl);
+    if (proof !== null && proof > 0.01 && diaMm > proof + 0.01 + 1e-9) {
       clipped.add(resolvedHosts[ii]!);
     }
   });

@@ -1205,6 +1205,8 @@ function trimEventsField(
     pyRound(loopShrink(poly), 3),
   );
   return events === null ? {} : { trim_events: events };
+}
+
 /** The kinked filled-arc fields for one outline
  * (v426filledkinkedarc): filledKinkContour's record on the
  * all-candidate spliced outline, plus the spliced outline's
@@ -6483,6 +6485,7 @@ async function classifySolid(
                 fo.face, fo.otherGapMm, { x: cx, y: cy }, regions,
               );
             })()
+          : null;
         // v426curvedprovingwall: curved proving-wall reach
         // witness, only beside a recorded gap in
         // [0.001, 0.01] (exact tangency flies, never earns
