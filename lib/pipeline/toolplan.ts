@@ -5732,14 +5732,31 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // step interval meets the uniform ring tail at distance
     // |g - toolR| < toolR - 0.01 and clips; an attaining
     // endpoint within that distance of a step-transition
-    // corner clips there too. Anything inconsistent (bogus
-    // interval / trims, gap inside the 0.02 margin bands)
-    // proves nothing and falls back to the face guard.
+    // corner clips there too. Two residual arms
+    // (v426stepextentfield, facesharingexact §4.1-4.2):
+    // the corner's worst case is tighter than the 0.06
+    // margin — the generator bisects the shared bound to
+    // sampleSpacing/64 (<= 0.016) and the bound cannot
+    // precede the face start, so the transition corner
+    // sits at t >= max(toolR, sharedLo + toolR - 0.016)
+    // (mirrored at the far end); and a sibling whose bbox
+    // reaches only E past the face bounds the marched step
+    // extent by E + 0.02 (step_overcut boundary tolerance),
+    // so E + 0.035 < dia - g leaves the step ring itself
+    // clipping at any attaining point no deeper-bbox
+    // sibling covers, 0.005 for stored rounding (strip
+    // E <= 0.33 clips, E >= 0.34
+    // flies at g 6 / dia 6.35; a non-rectangular shallow
+    // sibling with a deep bbox still prices). Anything
+    // inconsistent (bogus interval / trims, gap inside
+    // the 0.02 margin bands) proves nothing and falls
+    // back to the face guard.
     const intervalProvesClip = (
       face: Face,
       clip: unknown,
       wallGap: number,
       loopBb: Bbox | null,
+      ib: Bbox,
     ): boolean => {
       const toolR = tool.dia_mm / 2;
       if (!(wallGap > 0.02 && wallGap < tool.dia_mm - 0.02)) return false;
@@ -5812,6 +5829,91 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           }
         }
       }
+      // Tightened corner bound (v426stepextentfield): the
+      // actual transition corner is the bisected shared
+      // bound + toolR; the bound lies within 0.016 of the
+      // true crossing (5 bisection rounds over <= 1 mm
+      // sample spacing), the crossing inside the
+      // bbox-clipped interval, and the bound inside the
+      // face segment. Worst-case distance adds the stored
+      // rounding (gap rounded down, attaining interval
+      // rounded inward, face 3 dp). x39.45 (t0 4.55) proves
+      // here; x39.4 at the flown boundary does not — the
+      // 3 dp record cannot distinguish it from a flying
+      // true-gap-6.0009 form.
+      const dyAbs = Math.abs(wallGap - toolR) + 0.003;
+      for (const [lo, hi] of shared) {
+        const sMin = Math.max(toolR, lo + toolR - 0.016);
+        const sMax = Math.min(faceLen - toolR, hi - toolR + 0.016);
+        for (const tStar of [t0, t1]) {
+          if (
+            sMin >= ringLo - 0.01 && sMin <= ringHi + 0.01 &&
+            tStar >= sMin &&
+            Math.hypot(tStar - sMin + 0.002, dyAbs) < toolR - 0.01
+          ) return true;
+          if (
+            sMax >= ringLo - 0.01 && sMax <= ringHi + 0.01 &&
+            tStar <= sMax &&
+            Math.hypot(sMax - tStar + 0.002, dyAbs) < toolR - 0.01
+          ) return true;
+        }
+      }
+      // Shallow step extent (v426stepextentfield): at a
+      // usable attaining point t the ring offset d obeys
+      // d >= toolR - E(t) - 0.02, where E(t) is the largest
+      // bbox extent past the face among qualifying siblings
+      // whose bbox covers t (the marched extent cannot
+      // exceed the bbox support extent + the 0.02 boundary
+      // tolerance; no covering sibling means the uniform
+      // tail, d = toolR). E(t) + 0.035 < dia - g (0.005
+      // stored-rounding slack) then puts
+      // the ring point at distance g - d < toolR - 0.01
+      // from the attaining island point. Unknown / no-bbox
+      // siblings bound nothing and price as today.
+      if (
+        siblings !== undefined && wallGap >= toolR - 0.01 &&
+        u0 <= u1 && !qualifying.some((o) => !validBox(o.est.bbox_mm))
+      ) {
+        const ux = (face[2] - face[0]) / faceLen;
+        const uy = (face[3] - face[1]) / faceLen;
+        const nx = -uy;
+        const ny = ux;
+        const px = face[0] + ux * ((t0 + t1) / 2);
+        const py = face[1] + uy * ((t0 + t1) / 2);
+        const inIb = (x: number, y: number): boolean =>
+          x >= ib[0] - 0.01 && x <= ib[2] + 0.01 &&
+          y >= ib[1] - 0.01 && y <= ib[3] + 0.01;
+        const plus = inIb(px + nx * wallGap, py + ny * wallGap);
+        const minus = inIb(px - nx * wallGap, py - ny * wallGap);
+        if (plus !== minus) {
+          const out = plus ? -1 : 1;
+          const thresh = tool.dia_mm - wallGap - 0.035;
+          const blocked: [number, number][] = [];
+          for (const other of qualifying) {
+            if (isOutline(other)) continue;
+            const sb = other.est.bbox_mm as Bbox;
+            const iv = segClipInterval(face, sb, 0.021);
+            if (iv === null) continue;
+            let ext = -Infinity;
+            for (const [cx, cy] of [
+              [sb[0], sb[1]], [sb[2], sb[1]],
+              [sb[0], sb[3]], [sb[2], sb[3]],
+            ] as const) {
+              ext = Math.max(ext,
+                out * ((cx - face[0]) * nx + (cy - face[1]) * ny));
+            }
+            if (ext >= thresh) blocked.push([iv[0] - 0.03, iv[1] + 0.03]);
+          }
+          blocked.sort((a, b) => a[0] - b[0]);
+          let cursor = u0;
+          for (const [a, b] of blocked) {
+            if (a > cursor + 0.01) return true;
+            cursor = Math.max(cursor, b);
+            if (cursor > u1) break;
+          }
+          if (u1 > cursor + 0.01) return true;
+        }
+      }
       return false;
     };
     // Does this island prove its loop's finish clipped, under
@@ -5873,7 +5975,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (!validFace(face, ib, loopBb, wallGap)) {
         return !stepPossible(ib, loopBb, null, identity, noOutlineExemption);
       }
-      return intervalProvesClip(face, isl.wall_gap_clip_mm, wallGap, loopBb) ||
+      return intervalProvesClip(face, isl.wall_gap_clip_mm, wallGap, loopBb, ib) ||
         !stepPossibleOnFace(face, loopBb, noOutlineExemption);
     };
     const islands = e.islands!;

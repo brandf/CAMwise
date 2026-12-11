@@ -1183,6 +1183,12 @@ describe("estFinish: corner margin + shallow step extent", () => {
     expect(estFinish(L, tool, st)).toBe(0);
   });
 
+  test("corner band mirrored face (t1 near far corner): est 0", () => {
+    const L = notchClip([14, 39.45, 1, 0], [14, 18, 39.45, 38], 90.9);
+    L.est.islands![0]!.wall_gap_face_mm = [0, 44, 44, 44];
+    expect(estFinish(L, tool, st, [deeperNotch()])).toBe(0);
+  });
+
   test("corner boundary x39.4 / x39.35 stay priced (rounding sliver / flies)", () => {
     const a = notchClip([4.6, 30, 0, 1], [14, 18, 39.4, 38], 90.8);
     expect(estFinish(a, tool, st, [deeperNotch()])).toBeCloseTo(26.654, 3);
@@ -1259,7 +1265,7 @@ describe("estFinish: corner margin + shallow step extent", () => {
   });
 
   test("smaller gap g=5.5, shallow E=0.2: est 0 (threshold dia-g)", () => {
-    const L = notchClip([6, 30, 0, 1], [14, 18, 38, 38], 88);
+    const L = notchClip([6, 30, 0, 1], [14, 18, 38, 38.5], 89);
     L.est.islands![0]!.wall_gap_mm = 5.5;
     expect(estFinish(L, tool, st, [deeperBox([0, 44, 44, 44.2])])).toBe(0);
   });
