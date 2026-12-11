@@ -7506,6 +7506,20 @@ function partialClipNote(clip: IslandFinishClip, uncut: string): string {
   return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm clips loop ${loops} of ${clip.loopCount} — ${uncut} uncut there`;
 }
 
+/** Per-loop rough allowance for a partial clip
+ * (v426loopislandroughallow producer): clipped loops rough
+ * to design (0 — no finish flies there to remove stock),
+ * clean loops keep the allowance. Rough price uses the
+ * per-loop mean allowance (area term likewise). */
+function partialAllowanceByLoop(clip: IslandFinishClip | null, allow: number): number[] | undefined {
+  if (!clip?.partial) return undefined;
+  const clipped = new Set(clip.clippedLoops);
+  return Array.from({ length: clip.loopCount }, (_, i) => clipped.has(i) ? 0 : allow);
+}
+function meanAllowance(byLoop: number[] | undefined, allow: number): number {
+  return byLoop ? byLoop.reduce((a, b) => a + b, 0) / byLoop.length : allow;
+}
+
 /** Provable step-edge rescue (loopislandplanner §4.3,
  * v426loopislandstepedge): the sibling layer whose F13 step
  * ring rescues every island-clipped finish loop on this
@@ -7783,12 +7797,15 @@ function finishVariant(
     // Rough: same tool, but it leaves `allow` mm on the walls.
     const area = L.est.area_mm2 ?? 0;
     const perim = L.est.perimeter_mm ?? 0;
+    const byLoop = partialAllowanceByLoop(clip, allow);
+    const roughAllow = meanAllowance(byLoop, allow);
     const rough: AssignedEntry = {
       ...e,
       kind: "rough",
       allowance_mm: allow,
+      ...(byLoop ? { allowance_by_loop_mm: byLoop } : {}),
       note: `rough, ${pyFormatG(allow, 6)} mm wall allowance (corners left R${pyFormatFixed(roughR, 2)} mm)`,
-      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * allow), allow, e.overcut_mm_per_side ?? 0),
+      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * roughAllow), roughAllow, e.overcut_mm_per_side ?? 0),
     };
     out.push(rough);
     const finish: AssignedEntry = {
@@ -9107,13 +9124,16 @@ export function planTools(
                 tool,
                 "rough",
                 `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
-                estPocket(L, tool, st, Math.max(0.0, area - perim * allow), allow, overcut),
+                estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut),
                 overcut,
               ),
               // entry() hardcodes allowance 0 — the rough leaves
               // `allow` on the walls for the finish (as in
               // finishVariant's rough).
               allowance_mm: allow,
+              ...(partialAllowanceByLoop(clip, allow)
+                ? { allowance_by_loop_mm: partialAllowanceByLoop(clip, allow) }
+                : {}),
               // The rough stops rc above the floor: the fillet
               // zone belongs to the finish — a flat rough
               // descending to the floor would cut the fillet

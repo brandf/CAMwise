@@ -174,8 +174,8 @@ describe("rough allowance by loop: clipped loop roughs to design", () => {
   });
 });
 
-describe("planner coordination: no field emitted on this base", () => {
-  test("partial-clip layer: plans carry no allowance_by_loop_mm key", () => {
+describe("planner coordination: producer wired at stack", () => {
+  test("partial-clip layer: partial rough carries allowance_by_loop_mm [0, 0.5]", () => {
     const CFG: ToolplanConfig = {
       feed_mm_s: null, finish_allowance_mm: 0.5, finish_corners: true,
       max_corner_radius_mm: null, max_plans: 10, plunge_mm_s: null,
@@ -207,10 +207,9 @@ describe("planner coordination: no field emitted on this base", () => {
     const { plans, error } = planTools([L], toolplanSettings(CFG), 70, { P01: 10 });
     expect(error).toBeNull();
     expect(plans.length).toBe(10);
-    for (const p of plans)
-      for (const l of p.layers) expect("allowance_by_loop_mm" in l).toBe(false);
-    // Whole-layer refusal stands here (adjacent admission line):
-    // no EM4.76 partial finish is produced on this base.
-    expect(plans.flatMap((p) => p.layers).some((l) => l.tool_id === "EM4.76")).toBe(false);
+    const roughs = plans.flatMap((p) => p.layers).filter((l) => l.kind === "rough" && "allowance_by_loop_mm" in l);
+    expect(roughs.length).toBeGreaterThan(0);
+    for (const l of roughs) expect(l.allowance_by_loop_mm).toEqual([0, 0.5]);
+    expect(plans.flatMap((p) => p.layers).some((l) => l.tool_id === "EM4.76")).toBe(true);
   });
 });
