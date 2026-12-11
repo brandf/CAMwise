@@ -275,7 +275,10 @@ describe("merged multi-outer facing order (V4.26 facingmergedorder)", () => {
     expect(
       outlinesMm([{ kind: "circle", c: { x: 50, y: 50 }, r: 50 }], poly)?.length,
     ).toBe(1);
-    expect(outlinesMm([{ kind: "poly", pts: poly }], poly)).toBeNull();
+    // All-poly wire: one outline of chord tuples since
+    // v426facingpolyoutline (this pin read null before it;
+    // stale on base 5f4baaf, flipped v426facingcoord3dp).
+    expect(outlinesMm([{ kind: "poly", pts: poly }], poly)?.length).toBe(1);
     expect(outlinesMm([], poly)).toBeNull();
   });
 

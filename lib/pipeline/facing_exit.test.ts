@@ -418,7 +418,7 @@ describe("classifier facing outlines emission (V4.26 facingexitchord)", () => {
     );
     expect(outlines).toEqual([
       [
-        [0, 0.123, 0, 40, 0],
+        [0, 0.12345, 0, 40, 0],
         [1, 40, 10, 10, -1.570796327, 1.570796327, 1],
       ],
     ]);

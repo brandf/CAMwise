@@ -266,7 +266,7 @@ describe("facingOutlinesMm: poly chains expand to chord line tuples", () => {
     const outlines = facingOutlinesMm(segs, ptsOf([[25, 40], [0, 40], [0, 0], [50, 0], [50, 20], [25, 20]]));
     expect(outlines).not.toBeNull();
     expect(outlines![0]!.length).toBe(9);
-    expect(outlines![0]![0]).toEqual([0, 25, 40, 12.123, 41]);
+    expect(outlines![0]![0]).toEqual([0, 25, 40, 12.12345, 41]);
     expect(outlines![0]![8]).toEqual([0, 25, 20, 25, 40]);
   });
 

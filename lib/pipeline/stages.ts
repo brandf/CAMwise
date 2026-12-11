@@ -1112,7 +1112,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // (V4.26 facingexitchord): E3 replicates facingRaster
         // over them in sheet frame — line endpoints and arc
         // centres move with the part; angles/radius/ccw do
-        // not. Re-rounded to the classifier's 3 dp.
+        // not. Re-rounded to the classifier's 9 dp
+        // (V4.26 facingcoord3dp: a 3 dp re-round here would
+        // reintroduce the endpoint mismatch the 9 dp
+        // emission removed, on every placed plan).
         if (L.est.facing_outlines_mm !== undefined) {
           L.est = {
             ...L.est,
@@ -1121,15 +1124,15 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                 s[0] === 0
                   ? ([
                       0,
-                      pyRound(s[1] + dx, 3),
-                      pyRound(s[2] + dy, 3),
-                      pyRound(s[3] + dx, 3),
-                      pyRound(s[4] + dy, 3),
+                      pyRound(s[1] + dx, 9),
+                      pyRound(s[2] + dy, 9),
+                      pyRound(s[3] + dx, 9),
+                      pyRound(s[4] + dy, 9),
                     ] as typeof s)
                   : ([
                       1,
-                      pyRound(s[1] + dx, 3),
-                      pyRound(s[2] + dy, 3),
+                      pyRound(s[1] + dx, 9),
+                      pyRound(s[2] + dy, 9),
                       s[3],
                       s[4],
                       s[5],

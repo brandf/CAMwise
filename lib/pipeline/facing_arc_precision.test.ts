@@ -193,7 +193,7 @@ function facingEntry(diaMm: number, est: Record<string, unknown>): AssignedEntry
 const err = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 describe("facingOutlinesMm: arc angles 9 dp on outlined wires (V4.26 facingarc9dp)", () => {
-  test("machined rounded-rect wire: tuples carry 9 dp angles, coords 3 dp", () => {
+  test("machined rounded-rect wire: tuples carry 9 dp angles, coords exact", () => {
     expect(facingOutlinesMm(M_SEGS, ptsOf(M_PTS))).toEqual([
       [
         [0, -60, 32, -60, -32],

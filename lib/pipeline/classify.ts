@@ -1948,8 +1948,8 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
  * offsetLoop can vanish on a contour the generator flies.
  * Null only for no segs or a full circle inside
  * a multi-seg wire (degenerate, no tuple form) — E3 keeps
- * the chord/parity price there. Coords/radius rounded
- * 3 dp; arc angles 9 dp on every wire (V4.26
+ * the chord/parity price there. Coords/radius and arc
+ * angles rounded 9 dp on every wire. Angles (V4.26
  * facingarc9dp): at 6 dp the arc endpoint mismatch
  * (~3e-6 mm) can vanish the replicated contour on a wire
  * whose generator contour flies — measured first on a
@@ -1958,8 +1958,16 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
  * on production outlined wires (machined FACING EM6.35/
  * EM3.175 entry 68.973/70.672 mm off, kookabus facings
  * EM1.5875 4.359/4.359/0.253 off; corpus 18 vanishes at
- * 6 dp, 0 at 9 dp, raster unchanged). Old estimates
- * carrying 6 dp tuples price exactly as before. */
+ * 6 dp, 0 at 9 dp, raster unchanged). Coords/radius
+ * (V4.26 facingcoord3dp): at 3 dp the line/arc endpoint
+ * mismatch reaches 0.001 mm and vanishes/shifts the
+ * replicated contour on any wire whose coords are not
+ * 3 dp-aligned (production corpus aligned: 234 checks,
+ * delta <=2.83e-7, vanish 0; synthetic boundary/general
+ * wires 4686 checks, vanish 151 at 3 dp, contour shift
+ * to 0.169 mm, entry to 71.532 mm off). Old estimates
+ * carrying 6 dp angles / 3 dp coords price exactly as
+ * before. */
 export function facingOutlinesMm(
   segs: ClassSeg[],
   poly: Pt[],
@@ -1971,9 +1979,9 @@ export function facingOutlinesMm(
       [
         [
           1,
-          pyRound(c.c.x, 3),
-          pyRound(c.c.y, 3),
-          pyRound(c.r, 3),
+          pyRound(c.c.x, 9),
+          pyRound(c.c.y, 9),
+          pyRound(c.r, 9),
           0,
           pyRound(Math.PI * 2, 9),
           1,
@@ -1995,10 +2003,10 @@ export function facingOutlinesMm(
       if (s.kind === "line") {
         tuples.push([
           0,
-          pyRound(s.p1.x, 3),
-          pyRound(s.p1.y, 3),
-          pyRound(s.p2.x, 3),
-          pyRound(s.p2.y, 3),
+          pyRound(s.p1.x, 9),
+          pyRound(s.p1.y, 9),
+          pyRound(s.p2.x, 9),
+          pyRound(s.p2.y, 9),
         ]);
       } else if (s.kind === "arc") {
         const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
@@ -2006,9 +2014,9 @@ export function facingOutlinesMm(
         const a1 = (s.a1 * Math.PI) / 180;
         tuples.push([
           1,
-          pyRound(s.c.x, 3),
-          pyRound(s.c.y, 3),
-          pyRound(s.r, 3),
+          pyRound(s.c.x, 9),
+          pyRound(s.c.y, 9),
+          pyRound(s.r, 9),
           pyRound(ccw ? a0 : a1, 9),
           pyRound(ccw ? a1 : a0, 9),
           ccw ? 1 : 0,
@@ -2017,10 +2025,10 @@ export function facingOutlinesMm(
         for (let i = 0; i + 1 < s.pts.length; i++) {
           tuples.push([
             0,
-            pyRound(s.pts[i]!.x, 3),
-            pyRound(s.pts[i]!.y, 3),
-            pyRound(s.pts[i + 1]!.x, 3),
-            pyRound(s.pts[i + 1]!.y, 3),
+            pyRound(s.pts[i]!.x, 9),
+            pyRound(s.pts[i]!.y, 9),
+            pyRound(s.pts[i + 1]!.x, 9),
+            pyRound(s.pts[i + 1]!.y, 9),
           ]);
         }
       }
@@ -2038,16 +2046,16 @@ export function facingOutlinesMm(
       s.kind === "line"
         ? [
             0,
-            pyRound(s.p1.x, 3),
-            pyRound(s.p1.y, 3),
-            pyRound(s.p2.x, 3),
-            pyRound(s.p2.y, 3),
+            pyRound(s.p1.x, 9),
+            pyRound(s.p1.y, 9),
+            pyRound(s.p2.x, 9),
+            pyRound(s.p2.y, 9),
           ]
         : [
             1,
-            pyRound(s.c.x, 3),
-            pyRound(s.c.y, 3),
-            pyRound(s.r, 3),
+            pyRound(s.c.x, 9),
+            pyRound(s.c.y, 9),
+            pyRound(s.r, 9),
             pyRound(s.a0, 9),
             pyRound(s.a1, 9),
             s.ccw ? 1 : 0,
