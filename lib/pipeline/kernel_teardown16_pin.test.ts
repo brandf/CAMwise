@@ -77,6 +77,8 @@ const SIXTEEN: Record<string, number> = {
   "lib/pipeline/profile_helical_outer_factor.test.ts": 1,
   "lib/pipeline/profile_helical_unequal.test.ts": 1,
   "lib/pipeline/profile_tiebreak.test.ts": 1,
+  // Cohort D stack: throughcutringbbox suite wired at merge.
+  "lib/pipeline/through_cut_ring_bbox.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).

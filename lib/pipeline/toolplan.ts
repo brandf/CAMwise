@@ -9310,11 +9310,12 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         rings.every(
           (r) =>
             r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
-            // A negative shrink_i is implausible for that
-            // loop alone and prices Steiner via shrinkFactor
-            // below (v426tabbedperloopperim); consistency is
-            // the sum matching the merged shrink.
-            Number.isFinite(r.shrink),
+            // A negative shrink_i cannot be genuine
+            // (loopShrink is abs-valued): the record set is
+            // bogus and prices as absent
+            // (v426ramphorizshrinkdist composition over the
+            // tabbedperloopperim Steiner substitution).
+            Number.isFinite(r.shrink) && r.shrink >= 0,
         ) &&
         Math.abs(perimSum - perim) <= tol &&
         (e.shrink === undefined ||
@@ -11823,7 +11824,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const consistent =
         rings.every(
           (r) =>
-            r.perim_mm > 0 && Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink),
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+            Number.isFinite(r.shrink) && r.shrink >= 0,
         ) &&
         Math.abs(perimSum - perim) <= tol &&
         (e.shrink === undefined ||

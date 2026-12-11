@@ -63,6 +63,7 @@ import {
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -245,11 +246,12 @@ const CONFIG: ResolvedConfig = {
 
 describe("classifier: THROUGH_CUT ring bbox-less, island pocket ring carries bbox", () => {
   let kernel: Kernel;
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   });
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   async function classify(fixture: string) {
@@ -257,7 +259,7 @@ describe("classifier: THROUGH_CUT ring bbox-less, island pocket ring carries bbo
     const dir = join(repo, "..", "tmp-scratch", "v426throughcutringbbox", `cls-test-${fixture}`);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    return classifyStep(kernel, join(repo, `test/${fixture}.step`), CONFIG, jobDirFromPath(dir));
+    return teardown.track(classifyStep(kernel, join(repo, `test/${fixture}.step`), CONFIG, jobDirFromPath(dir)));
   }
 
   test("machined THROUGH_CUT: ring + layer bbox absent (decision pin)", async () => {

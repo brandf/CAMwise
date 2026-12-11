@@ -49,7 +49,7 @@ describe("E-shape supplement acrossMm census (v426vcarveeshapepin)", () => {
   test("across 64.106 = contour rapids 0 + jump 32.106 + supplement 32.000", () => {
     const fam = vcarveFallbackContours(eshape, 6, 0.1);
     expect(fam.boundary.length).toBe(1);
-    expect(fam.contours.length).toBe(64);
+    expect(fam.contours.length).toBe(65); // cohort D bridge: +1 contour pass
     expect(fam.supplement.lines.length).toBe(2);
     expect(fam.supplement.feedMm).toBeCloseTo(35.769, 2);
     expect(fam.supplement.plunges).toBe(2);
@@ -57,19 +57,19 @@ describe("E-shape supplement acrossMm census (v426vcarveeshapepin)", () => {
     // Linked traversal: every pass after the first feeds at depth
     // to the next start, so no contour rapid is flown or priced.
     const trav = vcarveContourTraversal(eshape, fam.contours, 6);
-    expect(trav.linked.filter(Boolean).length).toBe(63);
+    expect(trav.linked.filter(Boolean).length).toBe(64);
     expect(trav.plunges).toBe(1);
     expect(trav.acrossMm).toBe(0);
-    expect(trav.feedMm).toBeCloseTo(4971.990, 2);
+    expect(trav.feedMm).toBeCloseTo(5064.898, 2); // stacked fresh
     const jump = Math.hypot(
       fam.supplement.firstPt!.x - trav.lastPt!.x,
       fam.supplement.firstPt!.y - trav.lastPt!.y,
     );
     expect(jump).toBeCloseTo(32.106, 2);
     const s = vcarveFlatStats(eshape, 6, 0.1);
-    expect(s.lines).toBe(66);
+    expect(s.lines).toBe(67);
     expect(s.plunges).toBe(3);
-    expect(s.feedMm).toBeCloseTo(5007.758, 2);
+    expect(s.feedMm).toBeCloseTo(5100.666, 2); // stacked fresh; across unmoved
     expect(s.acrossMm).toBeCloseTo(64.106, 2);
     // Decomposition is exact, not rounded: stats across is the
     // three flown terms and nothing else (no 36.572 term).
