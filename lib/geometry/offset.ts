@@ -4153,6 +4153,27 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
     // outside the loop, where the distance reads large).
     let span = norm(a1 - a0);
     if (span > Math.PI) span -= TAU;
+    // Antiparallel endpoints (span exactly pi — the valley cusp
+    // shared by two semicircular bumps/scallops): both sweeps are
+    // the smaller angle, so the rule above cannot choose; it
+    // always picks CCW, which at a bump valley arcs over the top
+    // outside the loop and is validity-dropped whole, leaving the
+    // chain open (bumps n>=2 [] at every surviving-arc d,
+    // v426bumpvalley). Choose by midpoint validity instead — the
+    // sweep whose midpoint sits at distance >= |d| on the offset
+    // side (inside for d<0, outside for d>0); if both or neither
+    // qualify, keep the CCW sweep as before.
+    if (Math.abs(Math.abs(span) - Math.PI) < 1e-9) {
+      const midOk = (sgn: number): boolean => {
+        const a = a0 + (sgn * Math.PI) / 2;
+        const m = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
+        const dd = distToLoop(m, origPts);
+        if (dd < Math.abs(d) - 0.02) return false;
+        return d < 0 ? pointInLoop(m, origPts) || dd <= 0.01 : !pointInLoop(m, origPts) || dd <= 0.01;
+      };
+      const ccwOk = midOk(1), cwOk = midOk(-1);
+      if (cwOk && !ccwOk) span = -Math.PI;
+    }
     const steps = Math.max(1, Math.ceil(Math.abs(span) / ((2 * Math.PI) / 180)));
     const arc: Pt[] = [];
     for (let k = 0; k <= steps; k++) {
