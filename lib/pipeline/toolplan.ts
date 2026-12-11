@@ -2772,7 +2772,14 @@ function segRectDistEst(
  * the true spans, so the bound holds for honest records
  * (0.01 slack for 3 dp rounding). A perim ABOVE the bound is
  * unrefutable (a serpentine island in the same bbox) and
- * prices as today. `islandEntryConsistent` adds the entry
+ * prices as today — decision-pinned v426perimtoolarge: a
+ * comb in a 12x12 bbox (n teeth, width/gap 6/n mm) has exact
+ * perim 26 + 22n, so any bbox-derived cap refutes a legit
+ * island with thinner teeth, and no stored field bounds
+ * tooth width; the absolute plausibleRecordPerim cap
+ * (<= 1e6, wired at every island consumer including the
+ * filled vanishing-runs branch) is the only upper bound.
+ * `islandEntryConsistent` adds the entry
  * fields the pocket branches read: start finite and within
  * the bbox expanded by 11% of each span + 0.01 — the sampled
  * bbox (wireSamplePoints i/12, edge ends excluded) can inset
@@ -3120,6 +3127,12 @@ function estPocketFilled(
       }
     }
     if (covered) {
+      // Same entry-consistency guard as every other island
+      // consumer (v426perimtoolarge): plausibleIslandRecord
+      // carries the absolute perim cap, but a sub-floor perim
+      // or a far start must not price its phantom contour /
+      // horizontal here either — all-or-nothing, as below.
+      if (!validIslands.every((isl) => islandEntryConsistent(isl))) return 0;
       const contours = validIslands.flatMap((isl) => {
         const contourLen = islandContourLen(isl, wallOff);
         return contourLen === null ? [] : [{ isl, contourLen }];

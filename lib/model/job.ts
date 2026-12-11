@@ -182,7 +182,12 @@ export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" 
  * at least 2*max(bbox span), start within the sampled bbox
  * plus its sampling slack, outward unit — an inconsistent
  * stored/hand-written record prices no island contour. A
- * perim above the bound is unrefutable and trusted. */
+ * perim above the bound is unrefutable and trusted
+ * (v426perimtoolarge decision pin: a comb island's perim is
+ * unbounded in a fixed bbox as its teeth thin, so no
+ * bbox-derived cap separates legit from hostile; the
+ * absolute 1e6 plausible-perim cap is the only upper
+ * bound, wired at every consumer). */
 export interface IslandRecord {
   perim_mm: number;
   bbox_mm: [number, number, number, number];
