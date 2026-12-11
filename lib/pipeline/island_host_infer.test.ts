@@ -149,14 +149,18 @@ describe("planner: inferred host refuses the clipped finish whole", () => {
   });
 
   test("bull-nose fillet R2 gap 5: BR6.35 refused, BR4.76 stands, note names bbox gap", () => {
-    const { fin, singles } = finishes(layer({
+    const { fin } = finishes(layer({
       fillet: 2, islands: [island([55, 40, 75, 60])],
     }));
     // Base: BR9.53/BR6.35/BR4.76 all admitted (§0).
     expect(fin.filter((f) => f.tool_id === "BR6.35R2.00")).toEqual([]);
     expect(fin.some((f) => f.tool_id === "BR4.76R2.00")).toBe(true);
-    expect(singles.some((n) =>
-      n.includes("island bbox gap 5.00 mm (no usable wall_gap_mm)"))).toBe(true);
+    // Gap 4.5 clips every BR dia: no pair, and the
+    // single-pass note names the bbox source.
+    const clipped = finishes(layer({ fillet: 2 }));
+    expect(clipped.fin.filter((f) => f.tool_id.startsWith("BR"))).toEqual([]);
+    expect(clipped.singles.some((n) =>
+      n.includes("island bbox gap 4.50 mm (no usable wall_gap_mm)"))).toBe(true);
   });
 
   test("mixed inferred + attributed recorded wide: partial not widened, refused whole", () => {
