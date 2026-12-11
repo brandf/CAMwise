@@ -36,6 +36,7 @@ import { join } from "node:path";
 import { segsPerimeter } from "../geometry/segments.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { classifyStep } from "./classify.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import { planTools, toolplanSettings } from "./toolplan.ts";
@@ -165,12 +166,16 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
   // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
   // createKernel first call 7.8-8.0 s under parallel load vs
   // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
+ // Leg-timeout-safe teardown (v426disposelegtimeout): a
+  // timed-out classify leg keeps a live kernel until it
+  // settles; normal teardown still disposes synchronously.
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   }, 60_000);
 
   afterAll(() => {
-    kernel?.[Symbol.dispose]();
+   teardown.dispose(kernel);
   });
 
   // 180_000 (v426hooktimeoutcensus): kookabus P02 classifyStep
@@ -182,7 +187,7 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
     mkdirSync(tmp, { recursive: true });
     const dir = jobDirFromPath(tmp);
     const stepPath = join(REPO, "test/external/kookabus_bra20_out/parts/P02_P02.step");
-    const result = await classifyStep(kernel, stepPath, CLASSIFY_CONFIG, dir);
+    const result = await teardown.track(classifyStep(kernel, stepPath, CLASSIFY_CONFIG, dir));
     const part = result.parts[0]!;
     const tc = part.layers.find((l) => l.layer === "THROUGH_CUT");
     expect(tc).toBeDefined();

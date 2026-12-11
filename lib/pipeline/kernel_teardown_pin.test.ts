@@ -42,6 +42,7 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 
@@ -73,5 +74,95 @@ describe("dispose-after-leg-timeout: named suites use tracked teardown", () => {
     // stages: runStages body + runMultiPart leg + classify-only
     // leg — at least three tracked sites.
     expect(stages.split("teardown.track(").length - 1 >= 3).toBe(true);
+  });
+});
+
+describe("kernel_teardown behaviour (fake kernel, OCCT delete semantics)", () => {
+  function fakeKernel() {
+    let disposed = 0;
+    return {
+      get disposed() {
+        return disposed;
+      },
+      surfaceType(): string {
+        if (disposed > 0) {
+          throw new Error("OcctError: Cannot pass deleted object");
+        }
+        return "plane";
+      },
+      [Symbol.dispose](): void {
+        disposed++;
+      },
+    };
+  }
+
+  test("normal teardown disposes synchronously, no leak", async () => {
+    const teardown = createKernelTeardown();
+    const kernel = fakeKernel();
+    await teardown.track(Promise.resolve(kernel.surfaceType()));
+    expect(teardown.inFlight).toBe(0);
+    expect(teardown.dispose(kernel)).toBe("disposed");
+    expect(kernel.disposed).toBe(1);
+  });
+
+  test("in-flight (timed-out) leg defers dispose until it settles", async () => {
+    const teardown = createKernelTeardown();
+    const kernel = fakeKernel();
+    const leg = teardown.track(
+      (async (): Promise<string> => {
+        await Bun.sleep(60);
+        // The continuation that used to throw the unhandled
+        // OcctError now runs against a live kernel.
+        return kernel.surfaceType();
+      })(),
+    );
+    expect(teardown.dispose(kernel)).toBe("deferred");
+    expect(kernel.disposed).toBe(0);
+    expect(await leg).toBe("plane");
+    // Settle handler drains after the leg's own awaiters.
+    await Bun.sleep(0);
+    expect(kernel.disposed).toBe(1);
+  });
+
+  test("unassigned kernel (hook timeout) is a no-op", () => {
+    const teardown = createKernelTeardown();
+    expect(teardown.dispose(undefined)).toBe("unassigned");
+    expect(teardown.dispose(null)).toBe("unassigned");
+  });
+
+  test("genuinely failing leg reports itself, dispose stays normal", async () => {
+    const teardown = createKernelTeardown();
+    const kernel = fakeKernel();
+    const boom = new Error("leg failure");
+    await expect(
+      teardown.track(Promise.reject(boom)),
+    ).rejects.toBe(boom);
+    expect(teardown.dispose(kernel)).toBe("disposed");
+    expect(kernel.disposed).toBe(1);
+  });
+
+  test("double dispose is a no-op; late-tracked leg still gates drain", async () => {
+    const teardown = createKernelTeardown();
+    const kernel = fakeKernel();
+    let releaseFirst!: () => void;
+    let releaseLate!: () => void;
+    const first = teardown.track(
+      new Promise<void>((r) => (releaseFirst = r)),
+    );
+    expect(teardown.dispose(kernel)).toBe("deferred");
+    expect(teardown.dispose(kernel)).toBe("already");
+    const late = teardown.track(
+      new Promise<void>((r) => (releaseLate = r)),
+    );
+    releaseFirst();
+    await first;
+    await Bun.sleep(0);
+    expect(kernel.disposed).toBe(0);
+    releaseLate();
+    await late;
+    await Bun.sleep(0);
+    expect(kernel.disposed).toBe(1);
+    expect(teardown.dispose(kernel)).toBe("already");
+    expect(kernel.disposed).toBe(1);
   });
 });

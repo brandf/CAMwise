@@ -60,6 +60,7 @@ import type { ResolvedConfig } from "../model/config.ts";
 import type { Job } from "../model/job.ts";
 import { runMultiPart, type PartsConfig } from "./multipart.ts";
 import { classify, layout, orient, plan, type PipelineOptions, type StageContext } from "./stages.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const TMP = "/tmp/stages-test";
@@ -117,6 +118,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426disposelegtimeout): a
+// timed-out stages leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
 // createKernel first call 7.8-8.0 s under parallel load vs
@@ -128,7 +133,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+ teardown.dispose(kernel);
 });
 
 /** |a - b| <= tol, with a readable failure. */
@@ -148,13 +153,17 @@ function refManifest(fixture: string): any {
 
 /** Run the four stages on a fixture STEP in a fresh job dir. */
 async function runStages(fixture: string, step: string, opts: PipelineOptions): Promise<Job> {
-  const dir = jobDirFromPath(join(TMP, `${fixture}-stages`));
-  const ctx: StageContext = { kernel, config: CONFIG, dir };
-  let job = await classify(ctx, join(REPO, step));
-  job = await orient(ctx, job, opts);
-  job = layout(ctx, job, opts);
-  job = plan(ctx, job, opts);
-  return job;
+  return teardown.track(
+    (async (): Promise<Job> => {
+      const dir = jobDirFromPath(join(TMP, `${fixture}-stages`));
+      const ctx: StageContext = { kernel, config: CONFIG, dir };
+      let job = await classify(ctx, join(REPO, step));
+      job = await orient(ctx, job, opts);
+      job = layout(ctx, job, opts);
+      job = plan(ctx, job, opts);
+      return job;
+    })(),
+  );
 }
 
 /** The chosen plan of a job (Plan A by default). */
@@ -372,12 +381,12 @@ describe("stages: label entries rename the parts", () => {
     // And the renamed job agrees with runMultiPart on the
     // same entries: same placements, same Plan A.
     const refDir = join(TMP, "container-labels-ref");
-    const ref = (await runMultiPart(kernel, join(REPO, "test/container.step"), {
+    const ref = (await teardown.track(runMultiPart(kernel, join(REPO, "test/container.step"), {
       config: CONFIG,
       partsCfg,
       auto: true,
       outDir: refDir,
-    })).manifest!;
+    }))).manifest!;
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
       ref.layout!.map((p) => [p.name, p.x_mm, p.y_mm]),
     );
@@ -582,7 +591,7 @@ describe("stages: classifyStep is untouched by the wiring", () => {
   test("classify() still returns the as-is job (orient does the searching)", async () => {
     const dir = jobDirFromPath(join(TMP, "container-classify-only"));
     const ctx: StageContext = { kernel, config: CONFIG, dir };
-    const job = await classify(ctx, join(REPO, "test/container.step"));
+    const job = await teardown.track(classify(ctx, join(REPO, "test/container.step")));
     expect(job.parts.map((p) => p.name)).toEqual(["P01_P01", "P02_P02"]);
     expect(job.parts[0]!.orientation_search).toBeUndefined();
     expect(job.tool_plan.plans).toEqual([]);
