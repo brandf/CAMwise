@@ -29,7 +29,9 @@
 //   rect80x60 C10 wall-gap2 + C10: est 65.813, flown 123.774.
 //   rect80x60 two C10 gap5 / gap2 between islands: flown
 //     85.060 / 84.066 (keep zones merge, fewer runs).
-//   rect80x60 overlapping C12 pair: flown 92.522.
+//   rect80x60 overlapping C12 pair: flown 92.522 via the
+//     generator nesting read (double outer set) — undefined
+//     form, admission refuses, MRR pin below.
 //   rect80x6 two C2: flown 0 (tool_too_large, no ring fits),
 //     est 12.354 (MRR).
 //   single C15 control (admitted): est 84.865, flown 84.665.
@@ -129,31 +131,41 @@ function layer(W: number, H: number, isls: Isl[], depth = 3): PlanInputLayer {
 const twoC10 = () => layer(80, 60, [C(30, 50, 10), C(70, 50, 10)]);
 
 describe("estPocketIsland multi-island rectangular outer (v426multiislandrectouter)", () => {
-  const cases: [string, PlanInputLayer, number][] = [
-    ["twoC10", twoC10(), 116.145],
-    ["twoC10 depth8", layer(80, 60, [C(30, 50, 10), C(70, 50, 10)], 8), 354.719],
-    ["twoR20x16", layer(80, 60, [R(30, 50, 20, 16), R(70, 50, 20, 16)]), 117.22],
-    ["mixed C10+R20x16", layer(80, 60, [C(28, 50, 10), R(68, 50, 20, 16)]), 121.862],
-    ["threeC8 100x60", layer(100, 60, [C(25, 50, 8), C(50, 50, 8), C(75, 50, 8)]), 122.662],
-    ["asym C12+C6", layer(80, 60, [C(30, 42, 12), C(68, 58, 6)]), 119.144],
-    ["twoC7 40x40", layer(40, 40, [C(40, 50, 7), C(60, 50, 7)]), 41.506],
-    ["wallgap C10+C10", layer(80, 60, [C(22, 50, 10), C(70, 50, 10)]), 123.774],
-    ["close gap5", layer(80, 60, [C(37.5, 50, 10), C(62.5, 50, 10)]), 85.06],
-    ["close gap2", layer(80, 60, [C(39, 50, 10), C(61, 50, 10)]), 84.066],
-    ["overlap C12 pair", layer(80, 60, [C(40, 50, 12), C(60, 50, 12)]), 92.522],
+  // Exact pins measured on the M2 tree; circular-island
+  // cases sit flown + 0.200 (nominal first approach the
+  // flown sum excludes), rect-island cases carry the contour
+  // residual (+0.237 twoR, +0.684 mixed).
+  const cases: [string, PlanInputLayer, number, number][] = [
+    ["twoC10", twoC10(), 116.145, 116.345373],
+    ["twoC10 depth8", layer(80, 60, [C(30, 50, 10), C(70, 50, 10)], 8), 354.719, 354.921013],
+    ["twoR20x16", layer(80, 60, [R(30, 50, 20, 16), R(70, 50, 20, 16)]), 117.22, 117.456561],
+    ["mixed C10+R20x16", layer(80, 60, [C(28, 50, 10), R(68, 50, 20, 16)]), 121.862, 122.545807],
+    ["threeC8 100x60", layer(100, 60, [C(25, 50, 8), C(50, 50, 8), C(75, 50, 8)]), 122.662, 122.862083],
+    ["asym C12+C6", layer(80, 60, [C(30, 42, 12), C(68, 58, 6)]), 119.144, 119.344227],
+    ["twoC7 40x40", layer(40, 40, [C(40, 50, 7), C(60, 50, 7)]), 41.506, 41.706061],
+    ["wallgap C10+C10", layer(80, 60, [C(22, 50, 10), C(70, 50, 10)]), 123.774, 124.051633],
+    ["close gap5", layer(80, 60, [C(37.5, 50, 10), C(62.5, 50, 10)]), 85.06, 85.259621],
+    ["close gap2", layer(80, 60, [C(39, 50, 10), C(61, 50, 10)]), 84.066, 84.266338],
   ];
-  for (const [name, l, flown] of cases) {
+  for (const [name, l, flown, pin] of cases) {
     test(`${name}: prices entries, not MRR (flown ${flown})`, () => {
       const got = estPocket(l, tool, st, null, 0, 0);
       expect(Math.abs(got - flown) / flown).toBeLessThan(0.04);
+      expect(got).toBeCloseTo(pin, 6);
     });
   }
+
+  test("allowance 0.5 / overcut 0.5 move wallOff (115.384 / 121.408)", () => {
+    expect(estPocket(twoC10(), tool, st, null, 0.5, 0)).toBeCloseTo(115.384274, 6);
+    expect(estPocket(twoC10(), tool, st, null, 0, 0.5)).toBeCloseTo(121.407566, 6);
+  });
 
   test("CW winding prices its run order (flown 116.145)", () => {
     const l = twoC10();
     l.est.winding_ccw = false;
     const got = estPocket(l, tool, st, null, 0, 0);
     expect(Math.abs(got - 116.145) / 116.145).toBeLessThan(0.04);
+    expect(got).toBeCloseTo(116.188986, 6);
   });
 
   test("thin rect 80x6 two C2: no ring fits, flown 0, est 0", () => {
@@ -207,6 +219,17 @@ describe("estPocketIsland multi-island rectangular outer (v426multiislandrectout
       fallback,
     ],
     ["island_count mismatch", (l) => (l.est.island_count = 3), 64.093143],
+    [
+      "overlapping C12 pair (undefined nesting form)",
+      (l) => {
+        l.est.islands = [
+          { perim_mm: 75.398, bbox_mm: [28, 38, 52, 62], start_mm: [52, 50], outward_mm: [1, 0] },
+          { perim_mm: 75.398, bbox_mm: [48, 38, 72, 62], start_mm: [72, 50], outward_mm: [1, 0] },
+        ];
+        l.est.area_mm2 = 4800 - 2 * Math.PI * 144;
+      },
+      62.185057,
+    ],
   ];
   for (const [name, mut, pin] of hostile) {
     test(`hostile ${name}: MRR fallback ${pin}`, () => {

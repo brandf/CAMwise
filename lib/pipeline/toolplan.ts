@@ -4337,11 +4337,15 @@ function filledChildContour(
  * v426islandouterrect; the rectangular construction had no
  * live instance in the five jobs and fell to the MRR, est
  * 63.062 vs flown 84.665 on rect 80x60 / island R15);
- * exactly one island (multi-island interval unions are
- * untested — filed follow-up, not ported). A rectangular
- * outer also requires the island to read exact-circle or
- * exact-rectangle by perim/bbox (its clip construction);
- * anything else fails safe to the MRR, never invented.
+ * exactly one island for a circular outer (multi-island
+ * arc unions unported); a rectangular outer admits any
+ * island count with no child outers, every island inside
+ * the outer bbox (v426multiislandrectouter: two C10 in
+ * rect 80x60 est 65.813 MRR vs flown 116.145). A
+ * rectangular outer also requires every island to read
+ * exact-circle or exact-rectangle by perim/bbox (its clip
+ * construction); anything else fails safe to the MRR,
+ * never invented.
  * BAY outer (v426bayclipmirror): rect + semicircular bay
  * proven by bay_outer_mm + five right angles + bay
  * perimeter + rect-corner start, no child outers; rings are
@@ -4386,10 +4390,10 @@ function estPocketIsland(
   if (!(islandCount >= 1)) return null;
   const islands = Array.isArray(e.islands) ? e.islands : null;
   if (islands === null || islands.length !== islandCount) return null;
-  // Single island only (see the header note).
-  if (islands.length !== 1) return null;
   const isl = islands[0]!;
-  if (!plausibleIslandRecord(isl) || !islandEntryConsistent(isl)) return null;
+  for (const rec of islands) {
+    if (!plausibleIslandRecord(rec) || !islandEntryConsistent(rec)) return null;
+  }
   const outerStart = e.start_mm ?? null;
   // Presence only: the value never moves the price — the
   // generator normalises every loop to CCW traversal from
@@ -4419,6 +4423,10 @@ function estPocketIsland(
   const outerW = bbox[2] - bbox[0];
   const outerH = bbox[3] - bbox[1];
   let rectOuter: { hw: number; hh: number; sx: number; sy: number; islRect: boolean } | null = null;
+  // Per-island exact shape for the rectangular clip
+  // (true = rectangle, false = circle), by record identity
+  // (v426multiislandrectouter).
+  const islRectByRec = new Map<object, boolean>();
   // Bay outer (v426bayclipmirror, clipringgapchord §4.3):
   // rect + one semicircular bay, proven by the classifier's
   // bay_outer_mm record [side, centreOffset, radius] plus
@@ -4528,17 +4536,72 @@ function estPocketIsland(
       sy: outerStart[1] <= (bbox[1] + bbox[3]) / 2 ? -1 : 1,
       islRect: false,
     };
-    // The island clip needs its exact shape: circle (square
-    // bbox, perim pi*width) or rectangle (perim 2(w+h)).
-    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
-    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
-    const shapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
-    const islCircle =
-      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
-    const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
-    if (!islCircle && !islRect) return null;
-    rectOuter.islRect = islRect && !islCircle;
+    // Multi-island rectangular admission is bounded: no
+    // child outers (a child set's circular clip is single-
+    // island) and every island inside the outer bbox (its
+    // host is the outer set; an island outside is a stored/
+    // hand form the MRR keeps).
+    if (islands.length > 1 && (e.child_outers ?? []).length > 0) return null;
+    // Each island's clip needs its exact shape: circle
+    // (square bbox, perim pi*width) or rectangle
+    // (perim 2(w+h)).
+    for (const rec of islands) {
+      if (
+        islands.length > 1 &&
+        (rec.bbox_mm[0] < bbox[0] - 1e-9 || rec.bbox_mm[1] < bbox[1] - 1e-9 ||
+          rec.bbox_mm[2] > bbox[2] + 1e-9 || rec.bbox_mm[3] > bbox[3] + 1e-9)
+      ) {
+        return null;
+      }
+      const iw = rec.bbox_mm[2] - rec.bbox_mm[0];
+      const ih = rec.bbox_mm[3] - rec.bbox_mm[1];
+      const shapeTol = Math.max(0.01, 0.002 * rec.perim_mm);
+      const islCircle =
+        Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(rec.perim_mm - Math.PI * iw) <= shapeTol;
+      const islRect = iw > 0 && ih > 0 && Math.abs(rec.perim_mm - 2 * (iw + ih)) <= shapeTol;
+      if (!islCircle && !islRect) return null;
+      islRectByRec.set(rec, islRect && !islCircle);
+    }
+    // Overlapping islands refuse multi admission: intersecting
+    // island loops are not a classifier form (bosses merge into
+    // one loop), and the generator's nesting read of them is
+    // undefined (overlap C12 pair flown 92.522 via a double
+    // outer set; the union model prices 80.712, the MRR
+    // 62.185 — neither is the flown form, so the fallback
+    // stands). Shape-exact pairwise test; tangency admits.
+    if (islands.length > 1) {
+      const shape = (rec: IslandRec) => ({
+        rect: islRectByRec.get(rec)!,
+        cx: (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2,
+        cy: (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2,
+        r: (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2,
+        b: rec.bbox_mm,
+      });
+      for (let i = 0; i < islands.length; i++) {
+        for (let j = i + 1; j < islands.length; j++) {
+          const A = shape(islands[i]!);
+          const B = shape(islands[j]!);
+          let overlap: boolean;
+          if (!A.rect && !B.rect) {
+            overlap = Math.hypot(A.cx - B.cx, A.cy - B.cy) < A.r + B.r - 1e-9;
+          } else if (A.rect && B.rect) {
+            overlap =
+              Math.min(A.b[2], B.b[2]) - Math.max(A.b[0], B.b[0]) > 1e-9 &&
+              Math.min(A.b[3], B.b[3]) - Math.max(A.b[1], B.b[1]) > 1e-9;
+          } else {
+            const circ = A.rect ? B : A;
+            const rb = (A.rect ? A : B).b;
+            const qx = Math.max(rb[0], Math.min(circ.cx, rb[2]));
+            const qy = Math.max(rb[1], Math.min(circ.cy, rb[3]));
+            overlap = Math.hypot(circ.cx - qx, circ.cy - qy) < circ.r - 1e-9;
+          }
+          if (overlap) return null;
+        }
+      }
+    rectOuter.islRect = islRectByRec.get(isl) ?? false;
   } else {
+    // Circular outer: single island only (header note).
+    if (islands.length !== 1) return null;
     const r = outerW / 2;
     const startDist = Math.hypot(
       outerStart[0] - (bbox[0] + bbox[2]) / 2,
@@ -4948,73 +5011,75 @@ function estPocketIsland(
   // single-island forms (a child_outer needs a host island
   // containing the child centre; a second island makes
   // the branch refuse) — stored/hand records only.
-  const islCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
-  const islCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
-  const islW = isl.bbox_mm[2] - isl.bbox_mm[0];
-  const islH = isl.bbox_mm[3] - isl.bbox_mm[1];
-  const islRectProven =
-    islW > 0 &&
-    islH > 0 &&
-    Math.abs(isl.perim_mm - 2 * (islW + islH)) <= Math.max(0.01, 0.002 * isl.perim_mm);
-  const islExtentFrom = (cx: number, cy: number): number =>
-    islRectProven
-      ? Math.max(
-          Math.hypot(isl.bbox_mm[0] - cx, isl.bbox_mm[1] - cy),
-          Math.hypot(isl.bbox_mm[0] - cx, isl.bbox_mm[3] - cy),
-          Math.hypot(isl.bbox_mm[2] - cx, isl.bbox_mm[1] - cy),
-          Math.hypot(isl.bbox_mm[2] - cx, isl.bbox_mm[3] - cy),
-        )
-      : Math.hypot(islCx - cx, islCy - cy) + Math.max(islW, islH) / 2;
-  let host: RingSet | null = null;
-  let hostArea = Infinity;
-  for (const s of sets) {
-    const b = s.setBbox;
-    const contained = s.circular
-      ? islExtentFrom(s.cx, s.cy) <= s.r + 0.01
-      : contains(b, isl.bbox_mm);
-    if (contained && bboxArea(b) < hostArea) {
-      host = s;
-      hostArea = bboxArea(b);
-    }
-  }
-  if (host === null) return null;
-  host.islands.push(isl);
-  host.clip = true;
-  // A non-host set the island STRADDLES clips its rings by
-  // the island part inside it (v426islanddiscassign): the
-  // straddle hosts outer, but the child rings fly clipped
-  // in a stepped form, not unclipped through the island.
-  // The contour still rides only with the host. No clip
-  // where the island is wholly inside the set (genuine /
-  // nested child island — the outer and big-child rings
-  // fly unclipped), where the set is wholly inside the
-  // island (annulus host — the child rings fly inside the
-  // host island), or where the discs are disjoint (corner
-  // island). Rect sets read the same three conditions off
-  // the bboxes; circular sets off the discs, the island
-  // disc being the classify model (centre + bbox
-  // half-width) the ring clip itself prices.
+  // Every island to its smallest containing set, in record
+  // order (the contour order); an island no set contains
+  // refuses the branch whole. Multi-island rectangular
+  // admission above already proved outer containment with
+  // no child sets, so those all host on the outer set.
   const overlaps = (a: [number, number, number, number], b: [number, number, number, number]) =>
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-  for (const s of sets) {
-    if (s === host) continue;
-    if (s.rect || s.rectCorner) {
+  for (const rec of islands) {
+    const islCx = (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2;
+    const islCy = (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2;
+    const islW = rec.bbox_mm[2] - rec.bbox_mm[0];
+    const islH = rec.bbox_mm[3] - rec.bbox_mm[1];
+    const islRectProven =
+      islW > 0 &&
+      islH > 0 &&
+      Math.abs(rec.perim_mm - 2 * (islW + islH)) <= Math.max(0.01, 0.002 * rec.perim_mm);
+    const islExtentFrom = (cx: number, cy: number): number =>
+      islRectProven
+        ? Math.max(
+            Math.hypot(rec.bbox_mm[0] - cx, rec.bbox_mm[1] - cy),
+            Math.hypot(rec.bbox_mm[0] - cx, rec.bbox_mm[3] - cy),
+            Math.hypot(rec.bbox_mm[2] - cx, rec.bbox_mm[1] - cy),
+            Math.hypot(rec.bbox_mm[2] - cx, rec.bbox_mm[3] - cy),
+          )
+        : Math.hypot(islCx - cx, islCy - cy) + Math.max(islW, islH) / 2;
+    let host: RingSet | null = null;
+    let hostArea = Infinity;
+    for (const s of sets) {
+      const b = s.setBbox;
+      const contained = s.circular
+        ? islExtentFrom(s.cx, s.cy) <= s.r + 0.01
+        : contains(b, rec.bbox_mm);
+      if (contained && bboxArea(b) < hostArea) {
+        host = s;
+        hostArea = bboxArea(b);
+      }
+    }
+    if (host === null) return null;
+    host.islands.push(rec);
+    host.clip = true;
+    // A non-host set the island STRADDLES clips its rings by
+    // the island part inside it (v426islanddiscassign): the
+    // straddle hosts outer, but the child rings fly clipped
+    // in a stepped form, not unclipped through the island.
+    // The contour still rides only with the host. No clip
+    // where the island is wholly inside the set, where the
+    // set is wholly inside the island, or where the discs
+    // are disjoint. Rect sets read the same three conditions
+    // off the bboxes; circular sets off the discs.
+    for (const s of sets) {
+      if (s === host) continue;
+      if (s.rect || s.rectCorner) {
+        if (
+          overlaps(s.setBbox, rec.bbox_mm) &&
+          !contains(s.setBbox, rec.bbox_mm) &&
+          !contains(rec.bbox_mm, s.setBbox)
+        ) {
+          s.clip = true;
+        }
+        continue;
+      }
+      const d = Math.hypot(islCx - s.cx, islCy - s.cy);
       if (
-        overlaps(s.setBbox, isl.bbox_mm) &&
-        !contains(s.setBbox, isl.bbox_mm) &&
-        !contains(isl.bbox_mm, s.setBbox)
+        d < s.r + islW / 2 &&
+        d + s.r > islW / 2 &&
+        islExtentFrom(s.cx, s.cy) > s.r + 0.01
       ) {
         s.clip = true;
       }
-      continue;
-    }
-    const d = Math.hypot(islCx - s.cx, islCy - s.cy);
-    if (
-      d < s.r + islW / 2 &&
-      d + s.r > islW / 2 &&
-      islExtentFrom(s.cx, s.cy) > s.r + 0.01
-    ) {
-      s.clip = true;
     }
   }
 
@@ -5236,11 +5301,17 @@ function estPocketIsland(
       const len = Math.hypot(q.x - p.x, q.y - p.y);
       const ux = (q.x - p.x) / len;
       const uy = (q.y - p.y) / len;
+      // Blocked intervals union over every island in the
+      // set (the generator's islandKeep against each); the
+      // sort/merge below is the union. Single island pushes
+      // exactly the intervals it always did.
+      for (const rec of set.islands) {
       let lo: number | null = null;
       let hi: number | null = null;
-      if (!rectOuter!.islRect) {
-        const dx = p.x - islandCx;
-        const dy = p.y - islandCy;
+      if (!islRectByRec.get(rec)) {
+        const dx = p.x - (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2;
+        const dy = p.y - (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2;
+        const t = (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2 + wallOff - 0.01;
         const proj = -(dx * ux + dy * uy);
         const disc = t * t - (dx * dx + dy * dy - proj * proj);
         if (disc > 0) {
@@ -5249,7 +5320,7 @@ function estPocketIsland(
         }
       } else {
         const g = wallOff - 0.01;
-        const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+        const [ix0, iy0, ix1, iy1] = rec.bbox_mm;
         if (Math.abs(uy) < 1e-12) {
           const dy = p.y < iy0 ? iy0 - p.y : p.y > iy1 ? p.y - iy1 : 0;
           if (g > 0 ? dy < g : dy === 0 && p.y > iy0 && p.y < iy1) {
@@ -5274,6 +5345,7 @@ function estPocketIsland(
         const clo = Math.max(0, lo);
         const chi = Math.min(len, hi);
         if (chi > clo) blocked.push([s0 + clo, s0 + chi]);
+      }
       }
       s0 += len;
     }
