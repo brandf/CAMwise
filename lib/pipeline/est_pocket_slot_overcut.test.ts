@@ -157,6 +157,10 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
 
   test("multi-loop slot: merged lengths + per-loop ring-0 at genWallOff", () => {
     const ml = slotLayer(80, 12, 3, {
+      // Merged bbox spans both loops (area <= bbox area, or
+      // the descriptor guard rewrites area and the layer
+      // leaves the slot branch — M1 geometry error, fixed M2).
+      bbox_mm: [0, 0, 80, 36],
       area_mm2: 1920,
       perimeter_mm: 368,
       shrink: 16,
@@ -167,9 +171,9 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
         { perim_mm: 184, shrink: 8, collapse_mm: 6, notches: [] },
       ],
     });
-    expect(estPocket(ml, tool, st, null, 0, 0)).toBeCloseTo(24.891759, 6);
-    expect(estPocket(ml, tool, st, null, 0, 0.66)).toBeCloseTo(25.963697, 6);
-    expect(estPocket(ml, tool, st, null, 0, 1.0)).toBeCloseTo(26.507667, 6);
+    expect(estPocket(ml, tool, st, null, 0, 0)).toBeCloseTo(32.206961, 6);
+    expect(estPocket(ml, tool, st, null, 0, 0.66)).toBeCloseTo(33.278900, 6);
+    expect(estPocket(ml, tool, st, null, 0, 1.0)).toBeCloseTo(33.822870, 6);
   });
 
   test("slot+island composition: island branch owns it, pins unmoved (no double-count)", () => {
@@ -193,13 +197,13 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
     // structure, never an unbounded loop.
     expect(huge).toBeLessThan(300000);
     expect(est(80, 12, 3, 0, -10)).toBeCloseTo(6.101908, 6);
-    expect(est(80, 12, 3, 0, -1e6)).toBeCloseTo(1.468718, 6);
+    expect(est(80, 12, 3, 0, -1e6)).toBeCloseTo(0.96, 6);
   });
 
   test("non-finite overcut: no hang, upstream class unchanged (guard is ringcounthostiletool's)", () => {
     expect(Number.isNaN(est(80, 12, 3, 0, NaN))).toBe(true);
     expect(est(80, 12, 3, 0, Infinity)).toBe(Infinity);
-    expect(est(80, 12, 3, 0, -Infinity)).toBeCloseTo(1.468718, 6);
+    expect(est(80, 12, 3, 0, -Infinity)).toBeCloseTo(0.96, 6);
   });
 
   test("old stored record (no angles/notches/start/bbox): oc0 pin, oc1 moves", () => {

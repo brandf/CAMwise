@@ -7099,8 +7099,8 @@ function pocketEntryCount(
  * classifier emitted one loop_rings record per loop
  * (contours > 1, the tail/entry-count guard), len_i is the
  * loop's own perim_i - shrink_i * offset at the SAME offset
- * the branch priced the merged length at (slot: toolR, its
- * overcut/allowance-blind lengths stand; else: genWallOff),
+ * the branch priced the merged length at (slot and else:
+ * genWallOff, v426slotovercut),
  * so the split is the only change — sum_i len_i == mergedLen
  * wherever no length clamps. Every loop stays in the sum,
  * skipped and filled included: the slot cut term is a merged
@@ -7355,13 +7355,11 @@ export function estPocket(
   // the island model's ring radii depend on the generator's
   // wallOff (toolR + allowance - overcut), and without it the
   // model would miss by ~1.15 s on the annulus (8 ring
-  // traversals x 0.66 mm). The SLOT branch keeps its
-  // overcut-blind ring lengths (a pre-existing residual, filed
-  // not fixed); the FILLED branch is overcut-aware since
-  // v426filledovercut and the ELSE branch below since
-  // V4.24 D33.00 (the generator's wallOff enters its ring
-  // lengths, ring count, and tail). Defaults to 0.0 (today's
-  // behaviour everywhere).
+  // traversals x 0.66 mm). The SLOT branch is overcut-aware
+  // since v426slotovercut (its ring count/lengths/ramp read
+  // genWallOff, like the ELSE branch since V4.24 D33.00 and
+  // the FILLED branch since v426filledovercut). Defaults to
+  // 0.0 (today's behaviour everywhere).
   overcutMm = 0.0,
   // Sibling layers for the vanishing-loop step-edge rescue
   // (v426pocketvanishsibling): threaded by production call
@@ -7766,14 +7764,17 @@ export function estPocket(
     // integer (kookabus D21.20 on EM1.00: (0.9-0.5)/0.4 = 1.0, so it
     // charged a second ring of 38.0 mm/level that does not exist —
     // +207.29 s of cut over-price). ceil(x) counts exactly the
-    // k with toolR + k*pitch < minWidth/2, and equals floor(x)+1
+    // k with offset + k*pitch < minWidth/2, and equals floor(x)+1
     // for every non-integer x, so only the exact hit changes. The
     // 1e-9 absorbs float noise at the exact-collapse boundary.
-    const rings = Math.min(202, Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / pitch - 1e-9)));
+    // Offset is genWallOff, not toolR (v426slotovercut): overcut
+    // slots gain rings, allowance slots lose them; 202 cap is
+    // pocketRings' own, ceil-eps counts only d < minWidth/2.
+    const rings = Math.min(202, Math.max(1, Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9)));
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
-      const dK = toolR + k * pitch;
+      const dK = genWallOff + k * pitch;
       const linearK = perim - sFactor * dK;
       let lenK = Math.max(
         0.0,
@@ -7803,8 +7804,8 @@ export function estPocket(
     // trim deviation at toolR rides its own lens
     // (v426filledmultiloopmarch; deltas non-null only with
     // complete records, where the lens split is per-loop).
-    const ring0BaseLens = ring0LoopLens(layer, contours, toolR, ring0Len);
-    const ring0Deltas = filledMultiLoopDeltas(layer, contours, toolR, toolR);
+    const ring0BaseLens = ring0LoopLens(layer, contours, genWallOff, ring0Len);
+    const ring0Deltas = filledMultiLoopDeltas(layer, contours, toolR, genWallOff);
     const ring0Lens =
       ring0Deltas !== null && ring0Deltas.length === ring0BaseLens.length
         ? ring0BaseLens.map((len, i) => Math.max(0.0, len + ring0Deltas[i]!))
@@ -7855,9 +7856,8 @@ export function estPocket(
       // overcut the generator's rings sit further out and more of
       // them fit (V4.24 D33.00: a 6x5.6 rect with overcut 0.375
       // cuts the 0.42x0.02 sliver ring at wallOff 2.79, while the
-      // overcut-blind length clamped to 0). The slot branch keeps
-      // its overcut-blind lengths (filed residual, no live
-      // instance on current tooling).
+      // overcut-blind length clamped to 0). The slot branch reads
+      // genWallOff the same way since v426slotovercut.
       // Ring count ceil-eps (v426ringcollapsecnt, as slot):
       // floor(x)+1 counted the collapsed ring at exact
       // bbox-half (20x16.51 rect: 3 priced, 2 flown); ceil

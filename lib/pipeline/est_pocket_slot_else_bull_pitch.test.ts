@@ -155,8 +155,12 @@ describe("slot/else ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("allowance / overcut move genWallOff, pitch stays floorR", () => {
-    expect(estSlot(bull2, 12, 3, 0.5, 0)).toBeCloseTo(21.04505908667149, 6);
-    expect(estSlot(bull2, 12, 3, 0, 0.5)).toBeCloseTo(21.314392420004825, 6);
+    // Slot pins re-measured v426slotovercut: slot rings now
+    // read genWallOff (allow 0.5: 2 rings at pitch 1.175, was
+    // 3 blind rings 21.045; oc 0.5: 3 longer rings, was
+    // 21.314 blind). Else pins unmoved.
+    expect(estSlot(bull2, 12, 3, 0.5, 0)).toBeCloseTo(16.063026852335707, 6);
+    expect(estSlot(bull2, 12, 3, 0, 0.5)).toBeCloseTo(21.72236870624318, 6);
     expect(estElse(bull2, 3, 0.5, 0)).toBeCloseTo(131.05929301660373, 6);
     expect(estElse(bull2, 3, 0, 0.5)).toBeCloseTo(138.0581449069138, 6);
   });

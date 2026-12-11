@@ -96,7 +96,9 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // scene-style no caps: {} must reach planTools as-is, not fall
     // back to layout or derivation. Total re-pinned 5133.9 ->
     // 5345.0 stacked, then 5345.0 -> 5334.0
-    // (v426filledbandchord: D18.80 EM12.70 -10.97).
+    // (v426filledbandchord: D18.80 EM12.70 -10.97), then
+    // 5334.0 -> 5336.2 (v426slotovercut: same three 1.5 mm
+    // slot layers +0.9/+0.7/+0.6, measured fresh vs base).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -147,6 +149,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P03_P03: 9.525,
     });
     expect(totals(r)).toEqual([5358.1, 360]);
+    expect(totals(r)).toEqual([5366.7, 360]);
   }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db
@@ -196,6 +199,16 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
       5358.1, 360,
+    // Scene no-caps: EM12.70 variant wins A at 5336.2,
+    // EM9.53 variant is B at 5366.7/360 (v426filledbandchord
+    // interval rings: D18.80 -10.97 on EM12.70, +1.44 on
+    // EM9.53; was 5345.0 / 5363.0; then v426slotovercut
+    // +2.2 on the EM9.53 variant's 1.5 mm slot layers).
+    // Measured fresh.
+    expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
+    expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
+    expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
+      5366.7, 360,
     ]);
   }, 30_000);
 });

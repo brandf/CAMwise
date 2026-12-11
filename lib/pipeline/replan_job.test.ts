@@ -61,6 +61,10 @@ function prefsCfg(job: any): any {
 // D18.80 EM9.53 moved, 1979.1 -> 1972.8; other four jobs
 // and every other kookabus layer identical, measured fresh
 // branch vs base archive).
+// v426slotovercut re-pin: slot-branch rings at genWallOff,
+// kookabus 5364.5 -> 5366.7 (three 1.5 mm slot layers on
+// EM1.59 overcut 0.044: D12.20 +0.9, D9.70 +0.7, D4.20 +0.6;
+// other four jobs identical, measured fresh branch vs base).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },

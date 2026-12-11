@@ -569,6 +569,10 @@ What it proves, and what it does not:
   first-segment phase excess removed; only D18.80 EM9.53
   moved, 1979.1 → 1972.8, other four jobs identical,
   measured fresh branch vs base).
+  5364.5 → 5366.7 by v426slotovercut (slot-branch rings at
+  genWallOff; three 1.5 mm slot layers on EM1.59 overcut
+  0.044 +0.9/+0.7/+0.6, other four jobs identical, measured
+  fresh branch vs base).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.
