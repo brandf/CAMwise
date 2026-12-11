@@ -4140,10 +4140,27 @@ export function islandWallGapFaceOtherMm(
  * segments reads 9999 (a circle never vanishes outward; a
  * poly prices as today, never invented). A non-finite factor
  * (hairpin turn arithmetic) reads 2*pi, the Steiner price. */
+/** Facing inward vanish offset (v426islandchannelrecord):
+ * smallest proven-null offsetLoop(outline, -d,
+ * {join:"round"}) when it precedes the bbox min-side
+ * vanish, else undefined — see job.ts
+ * contour_inward_max_mm. M1 stub: emission lands in M2. */
+export function facingContourInwardMaxMm(
+  _segs: ClassSeg[],
+  _poly: Pt[],
+): number | undefined {
+  return undefined;
+}
+
 export function islandContourFields(
   segs: ClassSeg[],
   poly: Pt[],
-): { contour_factor: number; contour_max_mm: number; short_segments?: number[] } {
+): {
+  contour_factor: number;
+  contour_max_mm: number;
+  short_segments?: number[];
+  contour_shallow_excursions?: [number, number][];
+} {
   const f = contourFactors(segs);
   const b = f.roundJoins.reduce((a, [t]) => a + 2 * Math.tan(t / 2), 0);
   const arcSweep = f.arcs.reduce((a, [sweep]) => a + sweep, 0);

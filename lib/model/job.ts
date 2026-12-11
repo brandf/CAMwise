@@ -450,6 +450,22 @@ export interface IslandRecord {
    * non-empty; absent means no mixed segment or the record
    * predates the field: price as today, never invented. */
   short_segments?: number[];
+  /** Shallow rectangular excursions on the island outline
+   * (v426islandchannelrecord, nonrecttrimrecord §4.5):
+   * [width_mm, height_mm] per rectangular notch OR tab
+   * (three line segs, straight mouth neighbours) whose
+   * height is within tool reach. The island contour factor
+   * cannot see the shallow trim: at d > height the flown
+   * offsetLoop(island, +d) exceeds perim + F*d by
+   * (4-pi)*d per excursion (w20 h1: +2.725 mm at
+   * d 3.175, notch and tab alike) — the trimrecord
+   * shallow form, transferred to the island consumer.
+   * A deep channel needs no record here: below the mouth
+   * pinch the factor is exact and at/above it
+   * contour_max_mm already prices the skipped contour.
+   * Absent means no shallow excursion or the record
+   * predates the field: price the factor as today. */
+  contour_shallow_excursions?: [number, number][];
 }
 
 /** One child pocket outline nested inside an island (V4.24
@@ -1043,6 +1059,23 @@ export interface LayerEstimate {
    * Emitted only when non-empty, like contour_arcs; the
    * merge case concatenates per outline. */
   contour_arc_bites?: [number, number, number, number, number, number, number][];
+  /** Smallest proven-null INWARD offset (mm,
+   * v426islandchannelrecord, nonrecttrimrecord §4.5): the
+   * facing contour is offsetLoop(outline, -toolR,
+   * {join:"round"}), which returns null whole when a
+   * channel/tab neck is narrower than 2*toolR (tab4:
+   * null from d 2.001, generator flies raster only,
+   * contour_offset_vanished) — estFacing priced the full
+   * factor contour (259.949 mm at d 3.175) as a phantom.
+   * Bisected on offsetLoop itself (the island
+   * contour_max_mm convention mirrored inward), rounded
+   * UP to 3 dp, emitted on profile+facing ests only when
+   * the vanish precedes the bbox min-side vanish
+   * estFacing already prices. estFacing prices no
+   * contour/entry at toolR >= contour_inward_max_mm.
+   * Absent means no early vanish or the record predates
+   * the field: price as today, never invented. */
+  contour_inward_max_mm?: number;
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop
