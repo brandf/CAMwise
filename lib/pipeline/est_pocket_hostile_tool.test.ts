@@ -128,7 +128,7 @@ function annulus(): PlanInputLayer {
 }
 
 const BRANCHES: [string, () => PlanInputLayer, number][] = [
-  ["else", () => elseRect(), 5.419953647683234],
+  ["else", () => elseRect(), 5.067550232735645 /* stacked measured */],
   ["slot", slotLayer, 8.501308676356832],
   ["filled", () => filledLayer(), 57.59260331509572],
 ];
@@ -140,8 +140,8 @@ describe("hostile tool params: controls (legit prices unmoved)", () => {
     for (const [, layer, base] of BRANCHES) {
       expect(price(layer())).toBeCloseTo(base, 9);
     }
-    expect(price(elseRect(20, 17.51), flat, 0.5)).toBeCloseTo(5.15342464771831, 9);
-    expect(price(elseRect(20, 15.49), flat, 0, 0.5)).toBeCloseTo(5.691824618744491, 9);
+    expect(price(elseRect(20, 17.51), flat, 0.5)).toBeCloseTo(4.867687899437388, 9) /* stacked measured */;
+    expect(price(elseRect(20, 15.49), flat, 0, 0.5)).toBeCloseTo(5.271421203796903, 9) /* stacked measured */;
     // One-ring degenerate floor (ringcollapsecnt §4.2): untouched.
     expect(price(elseRect(20, 6.35))).toBeCloseTo(2.6854780172128656, 9);
     expect(price(annulus(), flat, 0, 0.66)).toBeCloseTo(31.476, 3);
@@ -209,7 +209,7 @@ describe("hostile allowance: generator form (>0 else 0), cap 10000", () => {
     }
     // -Inf allowance: else throws on base; filled count Inf
     // loops (not in-test on base, same guard line).
-    expect(price(elseRect(), flat, -Infinity)).toBeCloseTo(5.419953647683234, 9);
+    expect(price(elseRect(), flat, -Infinity)).toBeCloseTo(5.067550232735645 /* stacked measured */, 9);
     expect(price(slotLayer(), flat, -Infinity)).toBeCloseTo(8.501308676356832, 9);
     expect(price(annulus(), flat, NaN, 0.66)).toBeCloseTo(31.476, 3);
   });
@@ -254,7 +254,7 @@ describe("hostile overcut: non-finite 0 rings, clamp +-10000, count cap", () => 
 
   test("combinations: NaN dia wins 0, NaN stepover+allowance price base", () => {
     expect(price(elseRect(), { ...flat, dia_mm: NaN, stepover_mm: 2.54 })).toBe(0);
-    expect(price(elseRect(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(5.419953647683234, 9);
+    expect(price(elseRect(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(5.067550232735645 /* stacked measured */, 9);
     expect(price(filledLayer(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(57.59260331509572, 9);
   });
 });

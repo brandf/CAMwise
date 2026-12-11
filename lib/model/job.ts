@@ -483,7 +483,7 @@ export interface IslandRecord {
  * toolR, uncapped (the arc grows, never vanishes). Emitted
  * only for tangent arcs with |sweep| in (0, pi); absent means
  * no such arc (or a record predating the field) and the
- * estimator prices the linear/Steiner form as before. */
+ * estimator prices the linear/Steiner form as before.
  * `kink_base` / `kink_arcs` (v426kinkedjunctiondetour,
  * concavefilletednotch §4.2 + hairpinfilletedtip §4.2): a
  * child outline with a KINKED arc junction (a neighbour line
@@ -533,22 +533,6 @@ export interface ChildOuterRecord {
    * trim regime or a record predating the field: price
    * linear/Steiner as before, never invented. */
   trim_events?: [number, number, number][];
-  /** Convex tangent arcs as [sweep_rad, radius_mm] pairs
-   * (v426hairpinfilletedtip / v426hairpintipouter,
-   * hairpinsteiner §4.2-4.3): a filleted hairpin tip spreads
-   * its ~pi turn over the arc, so the miter shrink
-   * (2*tan(theta/2) per arc run) under-prices the flown
-   * inward contour by (2*tan(theta/2) - theta) * min(d, r)
-   * per arc at offset d — the arc shrinks by its sweep while
-   * it survives (d < r) and its neighbours miter at the
-   * virtual sharp corner once it vanishes, the add-back
-   * capped at r. Emitted only for tangent convex arcs with
-   * sweep in (0, pi); absent means no such arc (or a record
-   * predating the field) and the estimator prices the
-   * linear/Steiner form as before. The island ring-set
-   * consumer reads it here; the finish child contour is the
-   * filletedtip slice's consumer. */
-  tip_arcs?: [number, number][];
   kink_base?: number;
   kink_arcs?: [number, number, number, number, number, number][];
 }
@@ -921,9 +905,6 @@ export interface LayerEstimate {
    * when non-empty, like `contour_outer_notches`; the
    * merge case concatenates per outline. */
   contour_outer_channels?: [number, number, number, number][];
-=======
-   * `contour_arcs`; the merge case concatenates per outline. */
-=======
   /** Short mixed-segment records (v426shortsegmentrecord,
    * trimnotchpairinteract §4.1): one length (mm) per line
    * segment between concave/convex right-angle corners,

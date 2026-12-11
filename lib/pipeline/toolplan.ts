@@ -1119,14 +1119,14 @@ function tipArcDelta(
     const r = Array.isArray(entry) ? entry[1] : undefined;
     if (
       typeof theta !== "number" || !Number.isFinite(theta) ||
-      !(theta > 0) || !(theta < Math.PI) ||
+      theta === 0 || !(theta > -Math.PI) || !(theta < Math.PI) ||
       typeof r !== "number" || !Number.isFinite(r) || !(r > 0) || r > 1000
     ) {
       return 0;
     }
-    delta += (2 * Math.tan(theta / 2) - theta) * Math.min(d, r);
+    delta += (2 * Math.tan(theta / 2) - theta) * (theta > 0 ? Math.min(d, r) : d);
   }
-  return Number.isFinite(delta) && delta >= 0 && delta <= perim ? delta : 0;
+  return Number.isFinite(delta) && Math.abs(delta) <= perim ? delta : 0;
 }
 
 /** One loop's linear shrink contour at offset d plus the
@@ -2531,36 +2531,6 @@ function estPocketFilled(
     Math.min(n.bbox_mm[0], n.bbox_mm[2]), Math.min(n.bbox_mm[1], n.bbox_mm[3]),
     Math.max(n.bbox_mm[0], n.bbox_mm[2]), Math.max(n.bbox_mm[1], n.bbox_mm[3]),
   ]);
-  // Interval obstacles, built once for every ring and
-  // identical-deduped (v426stabbingindex +
-  // v426recordcountexplosion): a duplicate obstacle's
-  // forbidden interval is the same interval, so the union
-  // is unchanged; distinct near-duplicates are bounded
-  // per edge by the analytic covered-skip below. Ledge
-  // boxes are normalised (filledsamplerfrag) and carry
-  // island: false; islands island: true for the sampler
-  // exemption, and the dedupe key keeps the flag.
-  const obstacles: {
-    bbox: [number, number, number, number]; r: number; clear: number;
-    island: boolean;
-  }[] = [];
-  {
-    const seen = new Set<string>();
-    const push = (ob: (typeof obstacles)[number]) => {
-      const key = `${ob.bbox[0]},${ob.bbox[1]},${ob.bbox[2]},${ob.bbox[3]},${ob.r},${ob.clear},${ob.island}`;
-      if (!seen.has(key)) { seen.add(key); obstacles.push(ob); }
-    };
-    for (const rect of ledgeRects) {
-      push({ bbox: rect, r: 0, clear: toolR - 0.01, island: false });
-    }
-    for (const isl of islands) {
-      const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
-      const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
-      const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
-        (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
-      push({ bbox: isl.bbox_mm, r, clear: wallOff - 0.01, island: true });
-    }
-  }
   // Ledge boxes for the chord safety check, identical-
   // deduped (the check is an every over the set).
   const ledgeBoxes: [number, number, number, number][] = [];
@@ -2792,6 +2762,7 @@ function estPocketFilled(
     // only short fragments can drop. Island-clipped rings are
     // exempt (islandClips above): their phase was re-segmented
     // by pocketRings' island clip.
+    const edges = [{ len: ew }, { len: eh }, { len: ew }, { len: eh }];
     const kept = islandClips || merged.length === 0
       ? surviving
       : surviving.filter(([sv, ev]) => {
@@ -5926,7 +5897,8 @@ export function estPocket(
  * +50.167 (keyhole wall25 — wall length stands). d < r
  * keeps the factor: mouth closure is neighbour-dependent
  * and diverging mouths are exact there. Bogus arcs
- * (theta past -2pi, r <= 0 / non-finite) price nothing. */
+ * (theta past -2pi, r <= 0 / non-finite) price nothing.
+ *
  * Semicircular bite, exact form (v426arcbitemouth,
  * concavearcbite §4.2): contour_arc_bites carries the
  * per-arc neighbour record [r, turnA, turnB, L1, L2,
@@ -6317,6 +6289,7 @@ function outerContourPerim(
         d * Math.atan2(chord, d) +
         (chord * d) / Math.hypot(chord, d);
     }
+  }
   // Semicircular-bite exact form (v426arcbitemouth, see
   // above): per recorded bite at r <= d <= 2r, subtract the
   // local factor contribution minus the flown local chain.
@@ -7284,6 +7257,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         (repositionedFullLoops * tabThick) / plunge -
         (repositionedFullLoops * tabThick) / RAPID_MM_S +
         (lobePath !== null ? 0 : hasStarts ? path + ret : flown * APPROACH_MM) / RAPID_MM_S;
+    }
     if (lobePath !== null) {
       // Bottom traversal reposition jumps (v426lobestart-
       // record): the descent ends at the last lobe's start,
@@ -10445,7 +10419,6 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * neither refuses nor counts as a clipped loop in the
  * partial admission. Proven thick / absent / bogus reach
  * refuses exactly as above. */
->>>>>>> c56aeaea (v426islandthicknessfield M2: wall_reach_mm island thickness/reach field — classifier emits region reach (boundary interval refinement + eroded-pocket interior proof, floor 3dp threshold-exact at 0.01, filling-square interior-deep thick), hairline reach<0.01 blocks estFinish proofs + planner admits + no min_width fold, thick reach>=0.01 restores guarded zero at gap<=0.01, bogus reach (NaN/negative/<gap/>gap+diag) no signal; five-job pins unchanged 240.6/167.2/210.3/680.7/5363.0)
 interface IslandFinishClip {
   /** First clipping island's gap in record order — the
    * refusal note's gap, as before. */
@@ -10539,15 +10512,6 @@ function islandFinishClip(
         ib[2] <= cb[2] + 0.002 && ib[3] <= cb[3] + 0.002;
     });
   };
-  const sideGap = (
-    ib: [number, number, number, number],
-    host: [number, number, number, number],
-  ) => Math.min(ib[0] - host[0], host[2] - ib[2], ib[1] - host[1], host[3] - ib[3]);
-  const insideBox = (
-    ib: [number, number, number, number],
-    host: [number, number, number, number],
-  ) => ib[0] >= host[0] - 0.002 && ib[1] >= host[1] - 0.002 &&
-    ib[2] <= host[2] + 0.002 && ib[3] <= host[3] + 0.002;
   const clipping: { isl: (typeof islands)[number]; gap: number }[] = [];
   // Bbox proof host for an absent/invalid wall_gap_mm
   // (v426partialbboxadmit): the island's attributed loop
@@ -12517,7 +12481,7 @@ export function planTools(
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
-          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && (clipGap === null || rescue !== null)) {
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
             // a bull-nose finish (same diameter, corner radius =

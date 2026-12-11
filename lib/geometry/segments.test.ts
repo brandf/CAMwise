@@ -17,7 +17,6 @@ import {
   kinkedChildContour,
   hairpinArcFactor,
   concaveNotchShrink,
-  filletedTipArcs,
   contourFactors,
   polyArea,
   polySignedArea,
@@ -1728,7 +1727,6 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
 // sum negative), kinked tip (non-tangent neighbours), sharp
 // hairpin (junction turn past the flip), and a plain rect
 // carry no record.
-describe("filletedTipArcs (v426hairpinfilletedtip)", () => {
 describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",

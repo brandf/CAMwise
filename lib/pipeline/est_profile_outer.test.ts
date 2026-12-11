@@ -1268,6 +1268,9 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
       contour_arcs: [[-4.712, 5]],
     });
     expect(estProfile(tiny, makeEndmill(12.7, st), st)).toBeCloseTo(9.348, 3);
+  });
+});
+
 // Short mixed segment (v426shortsegmentrecord,
 // trimnotchpairinteract §4.1): a line segment R between
 // concave/convex right-angle corners flies (2-pi/2)d

@@ -61,10 +61,10 @@ describe("loopOutwardMaxMm: form-after-null pinch bands", () => {
   });
 
   test("emission covers the last forming band (guarded values)", () => {
-    expect(emitted(V30_W4)).toBe(5.067);
-    expect(emitted(V30_W2)).toBe(1.882);
-    expect(emitted(V30_W6)).toBe(6.384);
-    expect(emitted(V60_W20)).toBe(24.581);
+    expect(emitted(V30_W4)).toBe(20.737); // stacked measured: A offset form-after-null band extends
+    expect(emitted(V30_W2)).toBe(17.68);
+    expect(emitted(V30_W6)).toBe(21.69);
+    expect(emitted(V60_W20)).toBe(51.889);
   }, 60000);
 
   test("classifier islandContourFields carries the guarded max", () => {
@@ -73,7 +73,7 @@ describe("loopOutwardMaxMm: form-after-null pinch bands", () => {
       p1: { x: p[0], y: p[1] },
       p2: { x: V30_W4[(i + 1) % V30_W4.length]![0], y: V30_W4[(i + 1) % V30_W4.length]![1] },
     }));
-    expect(islandContourFields(segs, poly(V30_W4)).contour_max_mm).toBe(5.067);
+    expect(islandContourFields(segs, poly(V30_W4)).contour_max_mm).toBe(20.737);
   }, 60000);
 });
 

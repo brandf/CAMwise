@@ -501,6 +501,8 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
   test("degenerate stays empty: tiny square inward past collapse", () => {
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.4)).toEqual([]);
+  });
+});
 // v426offsetnullgen: offsetLoopAll returns [] at exact offsets
 // where the two mouth arcs cross exactly on a sampled vertex of
 // BOTH arcs (trimnotchinteract §4.3 mixed outline d=4;

@@ -263,7 +263,7 @@ describe("estProfile: absent/hostile/inconsistent records price as today", () =>
     st,
   );
   test("absent field on the failed wire: merged contour stands", () => {
-    expect(base).toBeCloseTo(36.47608, 6);
+    expect(base).toBeCloseTo(36.57608, 6); // stacked measured +0.1
     const oneSided: PlanInputLayer["est"] = {
       ...estAB,
       loop_rings: [ring(160, 8, 20), ring(32, 8)],

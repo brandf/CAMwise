@@ -312,22 +312,21 @@ describe("planner: every loop clips / attribution absent or bogus refuses as tod
 // lost, exactly as incomplete attribution refuses today;
 // smaller flying finishes stand. A legit absent wide gap
 // on both loops selects as today.
-describe("planner: absent wall_gap_mm bbox clip refuses, never partial", () => {
-  test("attributed absent bbox gap 4.5 loop 0: EM4.76 refused, EM3.17 stands", () => {
+describe("planner: absent wall_gap_mm bbox clip (stacked: attributed partial-admits, unattributed refuses)", () => {
+  test("attributed absent bbox gap 4.5 loop 0: EM4.76 partial-admits (stacked), EM3.17 stands", () => {
     const fin = finishes(layer({
       islands: [island([24.5, 40, 44.5, 60], { loop_index: 0 })],
     }));
-    // Base: EM4.76 admitted 15.7 s, note silent.
-    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    // Stacked partialbboxadmit: bbox proof partial-admits, note names clip.
+    expect(fin.some((f) => f.tool_id === "EM4.76" && f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
   });
 
-  test("attributed absent loop-bbox gap 5 (merged gap 35): EM6.35 refused, EM4.76 stands", () => {
+  test("attributed absent loop-bbox gap 5 (merged gap 35): EM6.35 partial-admits (stacked), EM4.76 stands", () => {
     const fin = finishes(layer({
       islands: [island([55, 40, 75, 60], { loop_index: 0 })],
     }));
-    // Base: EM6.35 admitted 12.2 s clean-loop, note silent.
-    expect(fin.filter((f) => f.tool_id === "EM6.35")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM6.35" && f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
   });
 
@@ -340,14 +339,14 @@ describe("planner: absent wall_gap_mm bbox clip refuses, never partial", () => {
     expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
   });
 
-  test("mixed recorded wide + absent narrow: partial does not widen", () => {
+  test("mixed recorded wide + absent narrow: partial-admits on bbox proof (stacked)", () => {
     const fin = finishes(layer({
       islands: [
         island([24.5, 40, 44.5, 60], { loop_index: 0 }),
         island([160, 40, 180, 60], { loop_index: 1, wall_gap_mm: 20 }),
       ],
     }));
-    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM4.76" && f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
   });
 
@@ -359,6 +358,9 @@ describe("planner: absent wall_gap_mm bbox clip refuses, never partial", () => {
       ],
     }));
     expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+});
+
 // Partial admission on bbox proof (v426partialbboxadmit,
 // absentwallgapplanner §4.1): partial admission required a
 // recorded wall_gap_mm on EVERY island, so a bbox-proven

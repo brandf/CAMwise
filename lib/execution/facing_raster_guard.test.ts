@@ -137,7 +137,7 @@ describe("buildFacing guard: envelope (controls pass, hostile RED)", () => {
     for (const dia of [-6.35, 0]) {
       const out = envelope(tool({ dia_mm: dia }));
       expect(out.ok).toBe(false);
-      expect(out.error).toBe("facing_raster_refused");
+      expect(out.error).toBe("tool_invalid"); // stacked: toolinvalidcode supersedes
     }
   });
 
@@ -172,11 +172,12 @@ describe("facingRaster guard: hanging forms refuse [] (M2)", () => {
   });
 
   test("envelope: dia 0 + stepover 0, tiny stepover, huge width refuse named", () => {
-    for (const t of [tool({ dia_mm: 0, stepover_mm: 0 }), tool({ stepover_mm: 1e-6 })]) {
-      const out = envelope(t);
-      expect(out.ok).toBe(false);
-      expect(out.error).toBe("facing_raster_refused");
-    }
+    const dia0 = envelope(tool({ dia_mm: 0, stepover_mm: 0 }));
+    expect(dia0.ok).toBe(false);
+    expect(dia0.error).toBe("tool_invalid"); // stacked: toolinvalidcode supersedes
+    const tiny = envelope(tool({ stepover_mm: 1e-6 }));
+    expect(tiny.ok).toBe(false);
+    expect(tiny.error).toBe("facing_raster_refused");
     const wide = envelope(tool(), [[0, 0], [1e7, 0], [1e7, 40], [0, 40]]);
     expect(wide.ok).toBe(false);
     expect(wide.error).toBe("facing_raster_refused");

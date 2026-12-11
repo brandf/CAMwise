@@ -3728,6 +3728,8 @@ export function islandSharedStepMm(
     q !== p && q.a <= p.a + 1e-9 && q.b >= p.b - 1e-9 &&
     q.extent >= p.extent));
   return kept.length ? kept.map((p) => p.pair) : null;
+}
+
 /** Proving line face + other-channel gap for the
  * shared-step record (v426profilesteprecord): the face
  * segment attaining islandWallGapMm and the island's gap
@@ -5646,14 +5648,11 @@ async function classifySolid(
             ...(wallGapClip !== null
               ? { wall_gap_clip_mm: wallGapClip }
               : {}),
-            ...(sharedStep !== null
-              ? { shared_step_mm: sharedStep }
+            ...(sharedStep !== null || profileStep !== null
+              ? { shared_step_mm: [...(sharedStep ?? []), ...(profileStep ?? [])] }
               : {}),
             ...(wallGapArc !== null
               ? { wall_gap_arc_mm: wallGapArc }
-              : {}),
-            ...(profileStep !== null
-              ? { shared_step_mm: profileStep }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

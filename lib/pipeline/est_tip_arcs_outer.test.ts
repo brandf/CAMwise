@@ -159,7 +159,7 @@ describe("tip_arcs add-back: parent pocket rings (estPocket)", () => {
   test("hostile tip_arcs price as today", () => {
     for (const tips of [
       [[Math.PI, 1]],
-      [[-2.65, 1]],
+      [[-Math.PI, 1]], // -2.65 is a valid signed concave arc stacked
       [[3.14, 1e9]],
       [[Number.NaN, 1]],
       [[1.57, -2]],

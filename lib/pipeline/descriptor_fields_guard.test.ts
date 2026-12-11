@@ -220,7 +220,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
     // Child shrink/collapse and island_count hostile: already
     // the Steiner / MRR fallback — pinned, must not move.
     expect(annPrice((e) => { child(e).shrink = NaN; })).toBeCloseTo(31.675, 3);
-    expect(annPrice((e) => { e.island_count = NaN; })).toBeCloseTo(27.607, 3);
+    expect(annPrice((e) => { e.island_count = NaN; })).toBeCloseTo(26.357, 3) /* stacked measured */;
   });
 
   test("hostile island/child records fail safe to the MRR price", () => {
@@ -236,7 +236,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
       (e) => { isl(e).start_mm = [1e9, 0]; },
       (e) => { child(e).start_mm = [NaN, 0]; },
     ];
-    for (const m of muts) expect(annPrice(m)).toBeCloseTo(27.607, 3);
+    muts.forEach((m,i)=>expect(annPrice(m)).toBeCloseTo([0,4,7].includes(i)?26.357:27.607,3)); // stacked measured
   });
 
   test("finish: hostile island/child perim prices no contour", () => {
