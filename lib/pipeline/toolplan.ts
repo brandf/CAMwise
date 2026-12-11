@@ -3499,6 +3499,45 @@ function estPocketFilled(
   const forbScratch: number[] = [];
   const mergedScratch: number[] = [];
   const survScratch: number[] = [];
+  // Sequence rotation (v426filledseqrotation): the
+  // generator flies a ring's runs in ring order from the
+  // outline's start vertex, wrap run last (clipRing), and
+  // a closed ring starts at the inset corner matching the
+  // outline start. The surviving-interval order below
+  // starts after the first forbidden interval, which
+  // coincides with the generator order only for a
+  // bottom-left start (identity, censused Dec 11 2026:
+  // replica horiz == flown horiz at every corner on the
+  // clean forms; two-top 300x40 BR rotation +6.148 s
+  // flown, multi4 120x80 +1.729). Rotate the run order
+  // when the start record (loop_rings[0].start_mm, the
+  // classifier's general emission; est.start_mm only with
+  // islands) sits on a bbox corner other than bottom-
+  // left. Absent / non-corner / hostile starts, and a
+  // clockwise winding (conventional flip unmodelled),
+  // price byte-identical to the unrotated order.
+  const startCorner = ((): { sx: boolean; sy: boolean } | null => {
+    if (e.winding_ccw === false) return null;
+    const ringsRec = e.loop_rings;
+    const s =
+      Array.isArray(ringsRec) && ringsRec.length === 1
+        ? ringsRec[0]?.start_mm
+        : ringsRec === undefined
+          ? e.start_mm
+          : undefined;
+    if (
+      !Array.isArray(s) || s.length !== 2 ||
+      !s.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+      ![x0, y0, x1, y1].every(Number.isFinite) || !(x1 > x0) || !(y1 > y0)
+    ) return null;
+    const nearX0 = Math.abs(s[0]! - x0) <= 0.01;
+    const nearX1 = Math.abs(s[0]! - x1) <= 0.01;
+    const nearY0 = Math.abs(s[1]! - y0) <= 0.01;
+    const nearY1 = Math.abs(s[1]! - y1) <= 0.01;
+    if ((!nearX0 && !nearX1) || (!nearY0 && !nearY1)) return null;
+    if (nearX0 && nearY0) return null; // bottom-left: identity
+    return { sx: nearX1, sy: nearY1 };
+  })();
   const intervalRing = (d: number): FilledRing => {
     const rx0 = x0 + d, ry0 = y0 + d, rx1 = x1 - d, ry1 = y1 - d;
     // Scalar edges (v426filledperf): the four axis-aligned
@@ -3735,6 +3774,7 @@ function estPocketFilled(
     // (v426filledsamplerfrag): a dropped sub-step fragment
     // flies nothing and takes no place in the order.
     let ordered = kept;
+    let sameEdgeRotated = false;
     if (islands.length === 0 && kept.length >= 6 && ledgeRects.length >= 2) {
       const bandH =
         ledgeRects.every((r) => r[1] === ledgeRects[0]![1] && r[3] === ledgeRects[0]![3]) &&
@@ -3780,6 +3820,7 @@ function estPocketFilled(
               ),
           ];
           ordered = [...circ.slice(1), circ[0]!].flatMap((f) => f.iv);
+          sameEdgeRotated = true;
         }
       }
     }
@@ -3820,22 +3861,24 @@ function estPocketFilled(
       }
       return Math.min(best, Math.max(0, ev - sv));
     };
-    const runLens: number[] = [];
+    // Run records in surviving order, then rotated to the
+    // generator's order when the outline start corner is
+    // known (see startCorner above): the wrap run flies
+    // last; a closed ring's start/end move to the inset
+    // corner. Chord and run lengths are order-invariant.
+    type RunRec = {
+      sv: number; ev: number; len: number;
+      start: [number, number]; prevEnd: [number, number];
+    };
     let chord = 0.0;
     let phaseExcess = 0.0;
-    let horizWithin = 0.0;
-    let prevEnd: [number, number] | null = null;
-    let firstStart: [number, number] | null = null;
-    let lastEnd: [number, number] | null = null;
     const whole = merged.length === 0;
+    const runRecs: RunRec[] = [];
     for (let oi = 0; oi < ordered.length; oi += 2) {
       const sv = ordered[oi]!, ev = ordered[oi + 1]!;
+      runRecs.push((() => {
       const start = pointAt(sv);
       const end = pointAt(ev);
-      if (prevEnd) {
-        horizWithin += Math.hypot(start[0] - prevEnd[0], start[1] - prevEnd[1]);
-      }
-      runLens.push((ev - sv) * scale);
       // Whole ring kept: ramp ends at the start, no chord.
       // Else forward chord only when ledge-safe (generator
       // decision); backward flat ends at the run start.
@@ -3854,6 +3897,7 @@ function estPocketFilled(
         bb[2] < segMinX || bb[0] > segMaxX ||
         bb[3] < segMinY || bb[1] > segMaxY ||
         segRectDistEst(end, start, bb) >= safeThr);
+      let prevEnd: [number, number];
       if (!whole && ledgeSafe) {
         const chordRun = Math.hypot(end[0] - start[0], end[1] - start[1]);
         chord += chordRun;
@@ -3905,9 +3949,58 @@ function estPocketFilled(
       } else {
         prevEnd = whole ? end : start;
       }
-      if (!firstStart) firstStart = start;
-      lastEnd = prevEnd;
+      return { sv, ev, len: (ev - sv) * scale, start, prevEnd };
+      })());
     }
+    if (startCorner !== null && runRecs.length > 0) {
+      const s0 = startCorner.sy
+        ? startCorner.sx ? ew + eh : 2 * ew + eh
+        : startCorner.sx ? ew : 0;
+      if (merged.length === 0) {
+        const c: [number, number] = [
+          startCorner.sx ? rx1 : rx0,
+          startCorner.sy ? ry1 : ry0,
+        ];
+        runRecs[0]!.start = c;
+        runRecs[0]!.prevEnd = c;
+      } else if (runRecs.length > 1) {
+        const norm = runRecs.map((r) => {
+          const sv = ((r.sv % rectPerim) + rectPerim) % rectPerim;
+          return { r, sv, ev: sv + (r.ev - r.sv) };
+        });
+        const wrap =
+          norm.find((n) => n.sv <= s0 && s0 < n.ev) ??
+          norm.find((n) => n.sv <= s0 + rectPerim && s0 + rectPerim < n.ev);
+        if (sameEdgeRotated && wrap) {
+          // Both rotations: the generator traverses the
+          // same-edge circular order from the start corner,
+          // so rotate that order cyclically (wrap run last)
+          // instead of re-sorting by perimeter position.
+          const wi = runRecs.indexOf(wrap.r);
+          const rotated = [...runRecs.slice(wi + 1), ...runRecs.slice(0, wi + 1)];
+          runRecs.length = 0;
+          runRecs.push(...rotated);
+        } else {
+          const rest = norm
+            .filter((n) => n !== wrap)
+            .sort((a, b) =>
+              (((a.sv - s0) % rectPerim) + rectPerim) % rectPerim -
+              (((b.sv - s0) % rectPerim) + rectPerim) % rectPerim)
+            .map((n) => n.r);
+          runRecs.length = 0;
+          runRecs.push(...rest, ...(wrap ? [wrap.r] : []));
+        }
+      }
+    }
+    const runLens = runRecs.map((r) => r.len);
+    let horizWithin = 0.0;
+    for (let i = 1; i < runRecs.length; i++) {
+      const a = runRecs[i - 1]!.prevEnd;
+      const b = runRecs[i]!.start;
+      horizWithin += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    const firstStart = runRecs[0]?.start ?? null;
+    const lastEnd = runRecs[runRecs.length - 1]?.prevEnd ?? null;
     return {
       runs: runLens.length,
       clipped: Math.max(0.0, ringLen - runLens.reduce((a, b) => a + b, 0)),

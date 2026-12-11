@@ -119,11 +119,13 @@ describe("filled sequence rotation (v426filledseqrotation)", () => {
   });
 
   test("two-top 300x40 BR start rotates rapids up materially", () => {
-    // Flown entry-internal rotation +6.148; est also
-    // carries the inter-level leg rotation (~+2.8).
-    expect(tt([300, 0]) - tt()).toBeGreaterThan(8.0);
-    expect(tt([300, 0]) - tt()).toBeLessThan(9.6);
-    expect(tt([300, 40]) - tt()).toBeGreaterThan(7.5);
+    // Flown entry-internal rotation +6.148 over 2 levels;
+    // the est inter-level leg rotates the other way
+    // (-2.796: last closed ring ends at the BR inset
+    // corner, nearer the first run's start), net +3.352.
+    expect(tt([300, 0]) - tt()).toBeCloseTo(3.3521620360671704, 6);
+    expect(tt([300, 40]) - tt()).toBeCloseTo(3.274560, 3);
+    expect(tt([0, 40]) - tt()).toBeCloseTo(-0.209577, 3);
   });
 
   test("hostile / non-corner starts never invent rotation", () => {
