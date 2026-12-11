@@ -105,14 +105,15 @@ describe("classifier facingContourInwardMaxMm emission", () => {
     expect(facingContourInwardMaxMm(loop(BULB_TAB), poly(BULB_TAB))).toBeCloseTo(6.001, 2);
   });
 
-  test("rect / hook-notch: no early vanish, no record", () => {
+  test("rect: no record; hook-notch records its waist vanish", () => {
     // Rect collapse is the bbox min-side vanish estFacing
-    // already prices; hook-notch inward forms to the
-    // waist (d 10) — that IS before min-side/2 = 20, so
-    // it records; rect does not.
+    // already prices, so no record. Hook-notch inward
+    // forms to d 7.001 (probe: form at 6.35, null at 8 —
+    // the hook arm's waist), before min-side/2 = 20, so
+    // it records.
     expect(facingContourInwardMaxMm(loop(RECT), poly(RECT))).toBeUndefined();
     expect(facingContourInwardMaxMm(loop(HOOK_NOTCH), poly(HOOK_NOTCH)))
-      .toBeCloseTo(10.001, 2);
+      .toBeCloseTo(7.001, 2);
   });
 });
 
@@ -242,7 +243,8 @@ describe("island shallow excursion record", () => {
       [[20, 5]], // height above d: factor exact
       [[Number.NaN, 1]], [[20, Number.NaN]], [[-20, 1]], [[20, -1]],
       [[Infinity, 1]], [[20, Infinity]],
-    ] as [number, number][][]) {
+      [null], ["x"], [[20]], "bogus", 42,
+    ] as unknown as [number, number][][]) {
       expect(incr({ contour_shallow_excursions: v })).toBeCloseTo(today, 9);
     }
   });

@@ -2138,6 +2138,14 @@ function kinkJoinWindowsOut(
  * leaves the plain form by sign and size (slant riser
  * 15deg reads 0.717 / 2.457 at d 3.175) and stands as
  * the non-rectangular trim residual.
+ * `outerTabs` (v426islandchannelrecord) is the tab-sign
+ * twin: three line segs with turns -90/+90/+90/-90
+ * (concave mouth, convex top), equal sides, mouth ==
+ * width — a rectangular protrusion. Its only consumer
+ * is the island shallow-excursion record (at d > height
+ * the flown outward contour exceeds the factor by
+ * (4-pi)d, notch and tab alike); the parent-outer
+ * consumer does not read it.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -2230,7 +2238,9 @@ export function contourFactors(segs: ClassSeg[]): {
   outerVNotches: [number, number][];
   outerChannels: [number, number, number, number][];
   shortSegments: number[];
-  outerLobes: number[][];  kinkJoinsOut: [number, number, number][];
+  outerLobes: number[][];
+  outerTabs: [number, number][];
+  kinkJoinsOut: [number, number, number][];
   arcBites: [number, number, number, number, number, number, number][];
   islandShortSegments: number[];
 } {
@@ -2253,7 +2263,8 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [] };  // A lone segment has no junction with itself, so it never
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+  // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
   // (distance 0), so the lone turn compares the exit tangent
@@ -2273,14 +2284,15 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [] };  }
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+  }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
   // A ~zero area (degenerate chord polygon) defaults to +1.
@@ -2461,7 +2473,8 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [] };  }
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+  }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
   // `round` is already winding-normalised (θ = sign·turn inside
@@ -2591,6 +2604,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // a shallow/deep notch adds no excursion; the notch
   // sides carry it).
   const notchLandIdx = new Set<number>();
+  const outerTabs: [number, number][] = [];
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2602,14 +2616,17 @@ export function contourFactors(segs: ClassSeg[]): {
       const s2 = ws[(i + 2) % n]!;
       const next = ws[(i + 3) % n]!;
       if ([prev, s0, s1, s2, next].some((s) => s.kind !== "line")) continue;
-      if (
-        !near(sign * prev.turn, Math.PI / 2) ||
-        !near(sign * s0.turn, -Math.PI / 2) ||
-        !near(sign * s1.turn, -Math.PI / 2) ||
-        !near(sign * s2.turn, Math.PI / 2)
-      ) {
-        continue;
-      }
+      const notch =
+        near(sign * prev.turn, Math.PI / 2) &&
+        near(sign * s0.turn, -Math.PI / 2) &&
+        near(sign * s1.turn, -Math.PI / 2) &&
+        near(sign * s2.turn, Math.PI / 2);
+      const tab =
+        near(sign * prev.turn, -Math.PI / 2) &&
+        near(sign * s0.turn, Math.PI / 2) &&
+        near(sign * s1.turn, Math.PI / 2) &&
+        near(sign * s2.turn, -Math.PI / 2);
+      if (!notch && !tab) continue;
       const A = s0.entry;
       const B = s0.exit;
       const C = s1.exit;
@@ -2621,6 +2638,10 @@ export function contourFactors(segs: ClassSeg[]): {
       if (lab <= 1e-9 || lbc <= 1e-9 || lcd <= 1e-9) continue;
       if (Math.abs(lab - lcd) > 0.01 + 0.001 * lab) continue;
       if (Math.abs(mouth - lbc) > 0.01 + 0.001 * lbc) continue;
+      if (tab) {
+        outerTabs.push([lbc, (lab + lcd) / 2]);
+        continue;
+      }
       // Mouth-neighbour lands (v426trimnotchpairinteract): the
       // neighbour segment's length when its far end is a
       // concave right-angle corner (a step riser), else -1.
@@ -2962,9 +2983,11 @@ export function contourFactors(segs: ClassSeg[]): {
   // (winding-normalised turns -90/+90 in either order at
   // its two ends, line neighbours) on the chosen walk —
   // the shortsegmentrecord scan form, except recorded-
-  // notch SIDES stay in (the island record carries no
-  // notch correction to own them: shallow-notch sides fly
-  // plain each) and only the notch mouth lands are
+  // notch SIDES stay in this scan (the shallow-excursion
+  // record, v426islandchannelrecord, owns them at
+  // emission/consumer, where the pair is deduped so the
+  // (4-pi)d excursion is never charged twice) and only
+  // the notch mouth lands are
   // excluded (a land1 adds no excursion, probe §0; a tab
   // land1 does add plain and stays in). Lengths are
   // recorded whatever R is; the consumer prices R < d.
@@ -2991,7 +3014,7 @@ export function contourFactors(segs: ClassSeg[]): {
       if (len > 1e-9 && Number.isFinite(len)) islandShortSegments.push(len);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, outerLobes: outerLobeRecords(result.walkSegs, sign), kinkJoinsOut, arcBites, islandShortSegments };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,

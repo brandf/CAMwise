@@ -84,6 +84,7 @@ import {
   loopTrimEvents,
   profileFirstSegRecord,
   profileFirstSegRevRecord,
+  loopInwardMaxMm,
   loopPoints,
   dist,
   areaOf,
@@ -2069,6 +2070,15 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426elbowlobeband: lobe-band records concatenate
       // (per outline), like contour_outer_notches.
       e0.contour_outer_lobes = [...(e0.contour_outer_lobes ?? []), ...((v as number[][]) ?? [])];
+    } else if (k === "contour_inward_max_mm") {
+      // v426islandchannelrecord: the inward vanish is a
+      // single-outline threshold — a merged est's contour
+      // is the sum over outlines, so one outline's vanish
+      // must not zero the others. The merged set is
+      // unknown and the key drops (the facing_outlines_mm
+      // pattern); estFacing prices as today. The
+      // incoming-missing side is handled after the loop.
+      delete e0.contour_inward_max_mm;
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -2236,6 +2246,9 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   // v426descriptorsanitize: two plausible sides can sum past
   // the descriptor caps — bound the merged sums too.
   sanitizeMergedSums(e0);
+  if (incoming.contour_inward_max_mm === undefined) {
+    delete e0.contour_inward_max_mm;
+  }
 }
 
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from
@@ -4140,16 +4153,37 @@ export function islandWallGapFaceOtherMm(
  * segments reads 9999 (a circle never vanishes outward; a
  * poly prices as today, never invented). A non-finite factor
  * (hairpin turn arithmetic) reads 2*pi, the Steiner price. */
-/** Facing inward vanish offset (v426islandchannelrecord):
- * smallest proven-null offsetLoop(outline, -d,
- * {join:"round"}) when it precedes the bbox min-side
- * vanish, else undefined — see job.ts
- * contour_inward_max_mm. M1 stub: emission lands in M2. */
+/** Facing inward vanish offset (v426islandchannelrecord,
+ * nonrecttrimrecord §4.5): smallest proven-null
+ * offsetLoop(outline, -d, {join:"round"}) — the facing
+ * contour's own call — when it precedes the bbox
+ * min-side vanish estFacing already prices, else
+ * undefined (rect/circle collapse at min-side/2, the
+ * priced vanish; emitting it would churn parity for no
+ * price move). Bisected on offsetLoop itself
+ * (loopInwardMaxMm), rounded UP to 3 dp like the island
+ * contour_max_mm. A circle/poly outline the offsetter
+ * cannot carry as segments reads undefined (prices as
+ * today, never invented). See job.ts
+ * contour_inward_max_mm. */
 export function facingContourInwardMaxMm(
-  _segs: ClassSeg[],
-  _poly: Pt[],
+  segs: ClassSeg[],
+  poly: Pt[],
 ): number | undefined {
-  return undefined;
+  if (!segs.length || !poly.length) return undefined;
+  const geom = classSegsToGeomSegs(segs, poly);
+  if (!geom) return undefined;
+  const xs = poly.map((pt) => pt.x);
+  const ys = poly.map((pt) => pt.y);
+  const minSide = Math.min(
+    Math.max(...xs) - Math.min(...xs),
+    Math.max(...ys) - Math.min(...ys),
+  );
+  if (!(minSide > 0)) return undefined;
+  const max = loopInwardMaxMm({ layer: "", segs: geom, closed: true }, poly);
+  if (!Number.isFinite(max)) return undefined;
+  const ceil = Math.ceil(max * 1000) / 1000;
+  return ceil < minSide / 2 ? ceil : undefined;
 }
 
 export function islandContourFields(
@@ -4169,14 +4203,29 @@ export function islandContourFields(
   const polyMax = islandContourMaxMm(segs, poly);
   const geom = polyMax === null ? classSegsToGeomSegs(segs, poly) : null;
   const max = polyMax !== null ? polyMax : geom ? loopOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
+  // Shallow rectangular excursions (v426islandchannel-
+  // record): notch and tab alike fly (4-pi)d over the
+  // factor once d > height. Emitted only when reachable
+  // (height <= 12.7 and below the vanish offset); deep
+  // channels carry no record.
+  const shallow: [number, number][] = [...f.outerNotches, ...f.outerTabs]
+    .filter(([w, h]) => w > 0 && h > 0 && h <= 12.7 && h < max)
+    .map(([w, h]) => [pyRound(w, 3), pyRound(h, 3)] as [number, number]);
+  // Composition dedupe (islandshortseg): the excursion's
+  // two sides are also mixed short segments; drop that
+  // pair per emitted excursion so (4-pi)d charges once.
+  const shortSegs = f.islandShortSegments.map((r) => pyRound(r, 3));
+  for (const [, h] of shallow) {
+    for (let k = 0; k < 2; k++) {
+      const idx = shortSegs.findIndex((r) => Math.abs(r - h) <= 0.001);
+      if (idx >= 0) shortSegs.splice(idx, 1);
+    }
+  }
   return {
     contour_factor: pyRound(factor, 3),
     contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
-    // v426islandshortseg: mixed right-angle segment
-    // lengths, only when the outline carries any.
-    ...(f.islandShortSegments.length
-      ? { short_segments: f.islandShortSegments.map((r) => pyRound(r, 3)) }
-      : {}),
+    ...(shortSegs.length ? { short_segments: shortSegs } : {}),
+    ...(shallow.length ? { contour_shallow_excursions: shallow } : {}),
   };
 }
 
@@ -6653,6 +6702,13 @@ async function classifySolid(
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
+  // Facing inward vanish (v426islandchannelrecord): the
+  // profile outline's proven-null inward offset when a
+  // channel/tab neck pinches the facing contour before
+  // the bbox min-side vanish. Profile+facing carry it
+  // (the contour-fields pattern); fixFacingLayers copies
+  // it to an appended facing.
+  const contourInwardMax = facingContourInwardMaxMm(profileSegs, profilePoly);
   const contourKinkJoinsOut: [number, number, number][] = contour.kinkJoinsOut.map(
     ([delta, dMin, dMax]) => [
       pyRound(delta, 3),
@@ -6698,6 +6754,7 @@ async function classifySolid(
   if (contourOuterLobes.length) profEst.contour_outer_lobes = contourOuterLobes;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
+  if (contourInwardMax !== undefined) profEst.contour_inward_max_mm = contourInwardMax;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -6836,6 +6893,7 @@ async function classifySolid(
         ...(contourOuterLobes.length ? { contour_outer_lobes: contourOuterLobes } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
+        ...(contourInwardMax !== undefined ? { contour_inward_max_mm: contourInwardMax } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the

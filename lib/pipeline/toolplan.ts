@@ -2073,6 +2073,7 @@ function islandContourLen(
     contour_max_mm?: number;
     kink_joins_out?: [number, number, number][];
     short_segments?: number[];
+    contour_shallow_excursions?: [number, number][];
   },
   d: number,
 ): number | null {
@@ -2100,21 +2101,43 @@ function islandContourLen(
     if (Number.isFinite(excess)) factor = f - excess;
   }
   let exact = isl.perim_mm + Math.min(factor, 2 * Math.PI) * d;
-  // Short segments (v426islandshortseg, shortsegmentrecord
-  // §4.4): a mixed right-angle segment R < d flies a plain
-  // (2-pi/2)*d excursion over the factor form (band
-  // R >= d-0.05: 2*(d-R), the generator tolerance edge) —
-  // added after the cap, the outerContourPerim notch
-  // decomposition form. No E1 trim form: the island flies
-  // offsetLoop, never the trimming offsetter (a filled
-  // notch vanishes the contour, contour_max_mm above).
-  // Only inside the factor branch: without contour_factor
-  // the Steiner price already carries the concave deficit
-  // the plain cancels. Hostile/non-array records and
-  // non-finite/non-positive R price nothing; each record
-  // is bounded by plain.
+  // Shallow rectangular excursions (v426islandchannel-
+  // record): notch/tab height h < d flies (4-pi)d over
+  // the factor. Hostile entries price nothing; count
+  // capped. Composition dedupe (islandshortseg): the
+  // excursion's sides are also mixed short segments —
+  // a stored/hand record carrying both must not charge
+  // (4-pi)d twice, so two short entries matching each
+  // charged excursion height are dropped below.
+  const excursions = Array.isArray(isl.contour_shallow_excursions)
+    ? isl.contour_shallow_excursions.slice(0, 256)
+    : [];
+  const excursionHeights: number[] = [];
+  for (const entry of excursions) {
+    if (!Array.isArray(entry)) continue;
+    const [w, h] = entry;
+    if (
+      Number.isFinite(w) && Number.isFinite(h) &&
+      w > 0 && h > 0 && w <= 10000 && h <= 10000 && h < d
+    ) {
+      exact += (4 - Math.PI) * d;
+      excursionHeights.push(h);
+    }
+  }
+  // Short segments (v426islandshortseg): mixed segment
+  // R < d flies plain (2-pi/2)*d (band R >= d-0.05:
+  // 2*(d-R)), factor path only, hostile prices nothing.
   if (Array.isArray(isl.short_segments)) {
-    for (const r of isl.short_segments) {
+    const shorts = [...isl.short_segments];
+    for (const h of excursionHeights) {
+      for (let k = 0; k < 2; k++) {
+        const idx = shorts.findIndex(
+          (r) => typeof r === "number" && Math.abs(r - h) <= 0.001,
+        );
+        if (idx >= 0) shorts.splice(idx, 1);
+      }
+    }
+    for (const r of shorts) {
       if (typeof r !== "number" || !Number.isFinite(r) || r <= 0 || r >= d) continue;
       exact += r >= d - 0.05 ? 2 * (d - r) : (2 - Math.PI / 2) * d;
     }
@@ -5008,6 +5031,24 @@ export function estFacing(
       : pinched || vanished
         ? 0
         : Math.max(0, contourLen);
+  }
+  // Inward channel vanish (v426islandchannelrecord,
+  // nonrecttrimrecord §4.5): a channel/tab neck narrower
+  // than 2*toolR pinches offsetLoop(outline, -toolR,
+  // {join:"round"}) to null whole — the generator flies
+  // raster only (contour_offset_vanished) while the
+  // factor price charged the full contour (tab4
+  // 259.949 mm at toolR 3.175). contour_inward_max_mm is
+  // the classifier's proven-null threshold (the island
+  // contour_max_mm form mirrored inward); at/above it
+  // no contour and no contour entry price. Absent or
+  // hostile (non-finite / non-positive) prices as today.
+  const inwardMax = e.contour_inward_max_mm;
+  if (
+    typeof inwardMax === "number" && Number.isFinite(inwardMax) &&
+    inwardMax > 0 && toolR >= inwardMax
+  ) {
+    contourLen = 0;
   }
   const hasContour = contourLen > 0 ? 1 : 0;
   // Raster cutting: exact flown run-length sum with
@@ -12358,6 +12399,7 @@ export function fixFacingLayers(
         ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
         ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
+        ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured

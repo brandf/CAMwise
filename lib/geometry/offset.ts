@@ -1945,6 +1945,39 @@ export function profileFirstSegRecord(
   return [r3(Math.max(0, a)), r3(b), Math.floor(dMax * 1000) / 1000];
 }
 
+/** The inward vanish distance of a facing outline
+ * (v426islandchannelrecord, nonrecttrimrecord §4.5): the
+ * smallest d proven null for offsetLoop(loop, -d,
+ * {join:"round"}) — the facing contour's own call — as a
+ * channel/tab neck narrower than 2d pinches it whole
+ * (tab4 null from d 2.001; bulb-tab forms to d 6.0).
+ * Bisection on the guarded offsetLoop itself,
+ * loopOutwardMaxMm mirrored inward with the facing round
+ * join (loopCollapseMm is the miter-join pocket form).
+ * Bracket top starts at min(bw,bh)/2 + 0.1 (the collapse
+ * convention: past the true vanish offsetLoop returns an
+ * inverted sliver for ~0.05 mm) and doubles while the
+ * offset still forms. Returns the smallest d proven
+ * null — an UPPER bound on the true threshold, so a
+ * caller rounding UP and skipping at d >= the result
+ * errs toward charging a vanished contour in the
+ * sub-0.001 window, never toward skipping a flown one.
+ * Infinity when the offset never vanishes. */
+export function loopInwardMaxMm(loop: Loop, pts: Pt[]): number {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  let lo = 0;
+  let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
+  let guard = 0;
+  while (offsetLoop(loop, -hi, { join: "round" }) && guard < 10) { hi = hi * 2 + 0.1; guard++; }
+  if (offsetLoop(loop, -hi, { join: "round" })) return Infinity;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (offsetLoop(loop, -mid, { join: "round" })) lo = mid; else hi = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
 // else null. A point at/near an endpoint is already a vertex of
 // the walk, so it is not an intersection to insert.
