@@ -4559,7 +4559,29 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * multi-loop layers too, attributed or not (child
  * clipped only flies 62.167 s; base 81.077, or 27.878
  * when the child island's wall_gap_mm falsely proved
- * the parent clipped). */
+ * the parent clipped).
+ *
+ * beside an invalid child, per-child 9.941). Absent or
+ * bogus merged bbox (loopislandchildclip §4.1,
+ * v426loopislandabsentbbox): the host rule above cannot
+ * validate a child against a layer bbox that is not there,
+ * so the child priced beside a subtracted parent (25.213
+ * vs flown 15.272), its island's wall_gap_mm could falsely
+ * prove the parent clipped (27.878 vs flown 62.167), and
+ * the single-loop subtraction never engaged (65.806 vs
+ * 46.896). A child is instead bounded by a record that
+ * must contain it — a loop_rings bbox or an island bbox
+ * (the child pocket sits in island material), strictly
+ * smaller than the bound, perimeter/bbox consistent
+ * (perim >= 2*max(w,h) for a loop attaining its bbox) on
+ * child, bound, and proving island. Invalid / outside-
+ * bound / bound-sized children price as today, per child;
+ * no bound record prices as today. The child-hosted island
+ * proves only its child, never its loop_index loop, and a
+ * clean child's islands stand (31.516, base 25.213
+ * under-priced); no outline-profile exemption without the
+ * merged bbox, and the single-loop parent proof is
+ * wall_gap_mm only. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -4638,6 +4660,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       loopBb: Bbox | null,
       proving: boolean[] | null,
       identity?: LoopIdentity,
+      noOutlineExemption = false,
     ): boolean => siblings === undefined || qualifying.some((other) => {
       const sb = other.est.bbox_mm;
       if (!validBox(sb)) return true;
@@ -4666,7 +4689,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         overlap(sb[0], sb[2], ib[0] - dia, ib[2] + dia) &&
         overlap(sb[1], sb[3], ib[1] - dia, ib[3] + dia);
       if (!reachesIsland) return false;
-      const outlineBb = mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
+      const outlineBb = noOutlineExemption ? null
+        : mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
       const outlineProfile =
         other.operation === "profile" && outlineBb !== null &&
         sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
@@ -4726,11 +4750,14 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const iv = segClipInterval(face, box, expand);
       return iv === null ? 0 : iv[1] - iv[0];
     };
-    const stepPossibleOnFace = (face: Face, loopBb: Bbox | null): boolean =>
+    const stepPossibleOnFace = (
+      face: Face, loopBb: Bbox | null, noOutlineExemption = false,
+    ): boolean =>
       siblings === undefined || qualifying.some((other) => {
         const sb = other.est.bbox_mm;
         if (!validBox(sb)) return true;
-        const outlineBb = mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
+        const outlineBb = noOutlineExemption ? null
+          : mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
         const outlineProfile =
           other.operation === "profile" && outlineBb !== null &&
           sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
@@ -4909,6 +4936,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       isl: NonNullable<typeof e.islands>[number],
       loopBb: Bbox | null,
       identity?: LoopIdentity,
+      noOutlineExemption = false,
     ): boolean => {
       const ib = isl.bbox_mm;
       if (!validBox(ib)) return false;
@@ -4926,7 +4954,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
         if (gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
-        if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity)) return true;
+        if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity, noOutlineExemption)) return true;
       }
       if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
         return false;
@@ -4941,31 +4969,57 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (wallGap >= tool.dia_mm - 0.01 - 1e-9) return false;
       const face = isl.wall_gap_face_mm;
       if (!validFace(face, ib, loopBb, wallGap)) {
-        return !stepPossible(ib, loopBb, null, identity);
+        return !stepPossible(ib, loopBb, null, identity, noOutlineExemption);
       }
       return intervalProvesClip(face, isl.wall_gap_clip_mm, wallGap, loopBb) ||
-        !stepPossibleOnFace(face, loopBb);
+        !stepPossibleOnFace(face, loopBb, noOutlineExemption);
     };
     const islands = e.islands!;
-    // Child hosts (v426loopislandchildclip): an island
-    // inside a valid child bbox (inside the merged bbox,
-    // smaller than it — the childattrib host rule) belongs
-    // to that child loop, smallest host winning, whatever
-    // loop_index says: it proves only the child clipped,
-    // by the same islandProvesClip proof against the child
-    // bbox. A bogus island record (no usable perimeter)
-    // proves nothing. Computed once for both subtraction
-    // forms below (attributed and fallthrough).
+    // Child hosts: merged-present (v426loopislandchildclip)
+    // and absent/bogus merged bbox bound-proven hosts
+    // (v426loopislandabsentbbox) in one list; absent hosts
+    // carry noOutlineExemption (no merged bbox to prove a
+    // profile is the part outline) and perim-consistency
+    // bounds. An island inside a valid child bbox belongs
+    // to that child loop, smallest host winning: it proves
+    // only the child clipped. Computed once for both
+    // subtraction forms below.
     const boxArea = (b: Bbox) => (b[2] - b[0]) * (b[3] - b[1]);
     const boxInside = (inner: Bbox, outer: Bbox) =>
       inner[0] >= outer[0] - 0.002 && inner[1] >= outer[1] - 0.002 &&
       inner[2] <= outer[2] + 0.002 && inner[3] <= outer[3] + 0.002;
-    const childHosts: { index: number; box: Bbox; identity: LoopIdentity }[] = [];
+    const perimConsistent = (perim: unknown, b: Bbox): boolean =>
+      typeof perim === "number" && Number.isFinite(perim) && perim > 0 &&
+      perim >= 2 * Math.max(b[2] - b[0], b[3] - b[1]) - 0.01;
+    const childHosts: {
+      index: number; box: Bbox; identity: LoopIdentity; noOutline: boolean;
+    }[] = [];
     if (mergedBb !== null) {
       (e.child_outers ?? []).forEach((child, ci) => {
         const cb = child.bbox_mm;
         if (validBox(cb) && boxInside(cb, mergedBb) && boxArea(cb) < boxArea(mergedBb)) {
-          childHosts.push({ index: ci, box: cb, identity: { perim: child.perimeter_mm, shrink: child.shrink } });
+          childHosts.push({ index: ci, box: cb, identity: { perim: child.perimeter_mm, shrink: child.shrink }, noOutline: false });
+        }
+      });
+    } else if ((e.child_outers?.length ?? 0) > 0) {
+      const bounds: Bbox[] = [];
+      for (const ring of e.loop_rings ?? []) {
+        if (validBox(ring.bbox_mm) && perimConsistent(ring.perim_mm, ring.bbox_mm)) {
+          bounds.push(ring.bbox_mm);
+        }
+      }
+      for (const isl of islands) {
+        if (validBox(isl.bbox_mm) && perimConsistent(isl.perim_mm, isl.bbox_mm)) {
+          bounds.push(isl.bbox_mm);
+        }
+      }
+      (e.child_outers ?? []).forEach((child, ci) => {
+        const cb = child.bbox_mm;
+        if (
+          validBox(cb) && perimConsistent(child.perimeter_mm, cb) &&
+          bounds.some((b) => boxInside(cb, b) && boxArea(cb) < boxArea(b))
+        ) {
+          childHosts.push({ index: ci, box: cb, identity: { perim: child.perimeter_mm, shrink: child.shrink }, noOutline: true });
         }
       });
     }
@@ -4974,39 +5028,27 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     islands.forEach((isl, ii) => {
       const ib = isl.bbox_mm;
       if (!validBox(ib)) return;
-      // Provenance guard (v426islandnotchattrib x
-      // v426loopislandchildclip pin-resolve): a parent
-      // island in a reentrant child notch sits inside the
-      // child bbox but outside the child loop, and its
-      // recorded wall_gap_mm is the gap to the PARENT wall
-      // — larger than its bbox side gap against the child
-      // bbox (notch form 27 vs 2), which a genuine child
-      // island's gap to the child wall can never exceed
-      // (boguswallgap bound). Such an island hosts on the
-      // parent only, never the child; loop_index alone
-      // does not decide (a genuine child island on an
-      // attributed layer carries its parent loop's index).
       let host = -1;
       let hostBox: Bbox | null = null;
       let hostIdentity: LoopIdentity | undefined;
+      let hostNoOutline = false;
       let hostArea = Infinity;
       for (const h of childHosts) {
         if (boxInside(ib, h.box) && boxArea(h.box) < hostArea) {
           host = h.index;
           hostBox = h.box;
           hostIdentity = h.identity;
+          hostNoOutline = h.noOutline;
           hostArea = boxArea(h.box);
         }
       }
       if (host < 0 || hostBox === null) return;
-      // Parent provenance (loop_index 0, single loop): the
-      // island hosts on the parent only unless the layer
-      // carries complete consistent loop attribution AND
-      // its wall_gap is consistent with the child host
-      // (genuine child island on an attributed layer).
-      // Absent/bogus loop_index keeps the child host
-      // (notchattrib bound pin).
-      if (isl.loop_index === 0 && loopCount(layer) === 1) {
+      // Provenance guard (merged-present only): parent
+      // island in a reentrant child notch / loop_index 0
+      // single-loop forms host on the parent (see git
+      // history v426islandnotchattrib); absent-bbox hosts
+      // are bound-proven and skip it.
+      if (!hostNoOutline && isl.loop_index === 0 && loopCount(layer) === 1) {
         const rings0 = e.loop_rings;
         const attributed =
           rings0 !== undefined && rings0.length === 1 &&
@@ -5028,7 +5070,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       islandChild.set(ii, host);
       if (
         plausibleRecordPerim(isl.perim_mm) &&
-        islandProvesClip(isl, hostBox, hostIdentity)
+        (!hostNoOutline || perimConsistent(isl.perim_mm, ib)) &&
+        islandProvesClip(isl, hostBox, hostIdentity, hostNoOutline)
       ) {
         clippedChildren.add(host);
       }
@@ -5176,6 +5219,38 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           if (!validBox(ib) || !boxInside(ib, bb)) return;
           parentIslands.push(ii);
           if (islandProvesClip(isl, bb, { perim: e.perimeter_mm, shrink: e.shrink })) clippedLoops.add(0);
+        });
+        if (clippedLoops.has(0)) {
+          for (const ii of parentIslands) clippedIslands.add(ii);
+        }
+      }
+    }
+    // Absent/bogus merged bbox fallthrough
+    // (v426loopislandabsentbbox): bound-proven clipped
+    // children subtract with their islands; a clean child's
+    // islands stand. Single-loop parent proof is wall_gap_mm
+    // only — no parent bbox, no bbox gap — under the same
+    // step-edge guard with no outline exemption; islands not
+    // child-hosted attribute to the parent (there is one
+    // loop they can belong to). Multi-loop parent loops
+    // subtract only through the attributed form above.
+    if (mergedBb === null && (e.child_outers?.length ?? 0) > 0) {
+      for (const ci of clippedChildren) clippedLoops.add(ci + 1);
+      for (const [ii, ci] of islandChild) {
+        if (clippedChildren.has(ci)) clippedIslands.add(ii);
+      }
+      if ((e.loop_count ?? 1) === 1) {
+        const parentIslands: number[] = [];
+        islands.forEach((isl, ii) => {
+          if (islandChild.has(ii)) return;
+          if (!validBox(isl.bbox_mm)) return;
+          parentIslands.push(ii);
+          if (
+            perimConsistent(isl.perim_mm, isl.bbox_mm) &&
+            islandProvesClip(isl, null, { perim: e.perimeter_mm, shrink: e.shrink }, true)
+          ) {
+            clippedLoops.add(0);
+          }
         });
         if (clippedLoops.has(0)) {
           for (const ii of parentIslands) clippedIslands.add(ii);
