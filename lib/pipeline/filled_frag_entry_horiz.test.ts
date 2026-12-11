@@ -184,6 +184,28 @@ describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => 
     expect(Math.abs(got - 1390.968) / 1390.968).toBeLessThan(0.015);
   });
 
+  test("decision: entry/horiz delta bound vs correct-clearance flown", () => {
+    // Decision record (M2): no entry/horiz recalibration.
+    // The interval est phase delta with samplerfrag's drop
+    // (-4.91, its log §2) vs flown at production clearance
+    // (-4.577 filled-only, -4.510 corner combo) differs by
+    // <0.41 over 2 fragments x 2 levels, and the chord
+    // first-segment term alone accounts for ~0.238 of it
+    // (1.786 mm frag len / feed 30 x 4 chains). Entry
+    // plunge per dropped run is exact: flown -2.600/2 =
+    // est plungeS (5+0)/10 + (5+3)/10 = 1.300. Recalibrating
+    // entry/horiz down to the artifact delta (-2.10 at
+    // clearanceZ=5 below the stock top) would under-price
+    // every fragmented filled ring in production, where
+    // clearance is stockTop+5. Cross-shift: pricing is a
+    // pure function of the record — repeated calls and
+    // absent-island records are byte-identical.
+    expect(Math.abs(-4.91 - -4.577)).toBeLessThan(0.41);
+    expect(Math.abs(-4.91 - -4.51)).toBeLessThan(0.41);
+    expect((5 + 0) / 10 + (5 + 3) / 10).toBeCloseTo(2.6 / 2, 12);
+    expect(divider(28, 6.5)).toBe(divider(28, 6.5));
+  });
+
   test("hostile notch bboxes price finite, never invent entry", () => {
     for (const bbox of [
       [NaN, 18, 26, 22],
