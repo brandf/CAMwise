@@ -257,3 +257,30 @@ describe("mergeLayerEstimate contour_arc_bite_both (v426arcneighbourbite)", () =
     expect(hostile0.contour_arc_bite_both).toEqual([[5, 1.571, 8, 1.571, 6]]);
   });
 });
+
+// v426mouthclosedbite: contour_arc_mouths records concatenate
+// per outline like contour_arcs; a hostile non-array side
+// contributes nothing and never throws (arcbitemouth §5 class).
+describe("mergeLayerEstimate contour_arc_mouths (v426mouthclosedbite)", () => {
+  test("records concatenate; non-array side keeps the valid side", () => {
+    const e0 = { contour_arc_mouths: [[-4.712, 5, 0]] } as unknown as LayerEstimate;
+    mergeLayerEstimate(e0, {
+      contour_arc_mouths: [[-4.996, 5, 15]],
+    } as unknown as LayerEstimate);
+    expect(
+      (e0 as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
+    ).toEqual([[-4.712, 5, 0], [-4.996, 5, 15]]);
+    const hostile = { contour_arc_mouths: [[-4.712, 5, 0]] } as unknown as LayerEstimate;
+    mergeLayerEstimate(hostile, { contour_arc_mouths: { a: 1 } } as unknown as LayerEstimate);
+    expect(
+      (hostile as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
+    ).toEqual([[-4.712, 5, 0]]);
+    const fresh = {} as LayerEstimate;
+    mergeLayerEstimate(fresh, {
+      contour_arc_mouths: [[-4.712, 5, 15]],
+    } as unknown as LayerEstimate);
+    expect(
+      (fresh as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
+    ).toEqual([[-4.712, 5, 15]]);
+  });
+});

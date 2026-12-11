@@ -2125,3 +2125,130 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     }
   });
 });
+
+// v426mouthclosedbite (hookarcbite §4.2): d<r mouth-closed
+// regime. A canonical socket/keyhole mouth (contour_arc_mouths
+// [theta, r, w], theta < -pi) closes at d = a = r*sin(phi/2),
+// phi = -theta; past a (+0.02 artefact band, where the trim
+// flies a duplicate lobe) and below r the factor over-prices
+// by S + 2w - 0.02, S = phi*d - 2d*(asin(a/d) + beta),
+// cos(beta) = (a^2 + h*sqrt(d^2-a^2))/(r*d), h = -r*cos(phi/2)
+// — bridge + inner-lobe decomposition, battery §0 (108-case
+// canonical sweep, worst pred-over 0.0051, margin 0.02).
+// Fixtures carry classifier-rounded fields of the probe
+// outlines; flown over at the pin tools: socket270 7.785 at
+// d=4 / 14.989 at d=4.9, keyhole270 wall15 37.787 at d=4
+// (identical flown to socket270), keyhole a3 wall15 34.233
+// at d=3.175, socket300 8.437 at d=3.175, socket225 6.660
+// at d=4.9. Controls: absent record, d<a (diverging/open
+// mouth exact), d>=r (hook term's window, sibling line),
+// artefact band d=a+0.01, bite theta=-3.142, and hostile
+// records all keep the factor price. RED on the base: the
+// record is ignored and the closed pins read the factor.
+describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
+  const socket270 = (mouths?: unknown) =>
+    layer({
+      perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 17.657, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-4.712, 5]],
+      ...(mouths !== undefined ? { contour_arc_mouths: mouths } : {}),
+    } as PlanInputLayer["est"]);
+  const em8 = makeEndmill(8, st);
+  const em98 = makeEndmill(9.8, st);
+
+  test("socket270 EM8 (d=4, closed): estProfile 34.630, estFinish 20.554", () => {
+    const L = socket270([[-4.712, 5, 0]]);
+    expect(estProfile(L, em8, st)).toBeCloseTo(34.63, 3);
+    expect(estFinish(L, em8, st)).toBeCloseTo(20.554, 3);
+  });
+
+  test("socket270 EM9.8 (d=4.9): estProfile 34.595, estFinish 20.451", () => {
+    const L = socket270([[-4.712, 5, 0]]);
+    expect(estProfile(L, em98, st)).toBeCloseTo(34.595, 3);
+    expect(estFinish(L, em98, st)).toBeCloseTo(20.451, 3);
+  });
+
+  test("keyhole270 wall15 EM8: walls drop out, same flown as socket270", () => {
+    const L = layer({
+      perimeter_mm: 306.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.657, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-4.712, 5]],
+      contour_arc_mouths: [[-4.712, 5, 15]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, em8, st)).toBeCloseTo(34.63, 3);
+    expect(estFinish(L, em8, st)).toBeCloseTo(20.554, 3);
+  });
+
+  test("keyhole a3 wall15 EM6.35 (d=3.175>a=3): estProfile 34.605", () => {
+    const L = layer({
+      perimeter_mm: 308.981, depth_mm: 8, loop_count: 1,
+      contour_sharp: 14, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-4.996, 5]],
+      contour_arc_mouths: [[-4.996, 5, 15]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, tool, st)).toBeCloseTo(34.605, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(20.612, 3);
+  });
+
+  test("socket300 EM6.35 (a=2.5) and socket225 EM9.8 (a=4.619)", () => {
+    const s300 = layer({
+      perimeter_mm: 281.18, depth_mm: 8, loop_count: 1,
+      contour_sharp: 22.928, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-5.236, 5]],
+      contour_arc_mouths: [[-5.236, 5, 0]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(s300, tool, st)).toBeCloseTo(34.405, 3);
+    const s225 = layer({
+      perimeter_mm: 270.396, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.986, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.927, 5]],
+      contour_arc_mouths: [[-3.927, 5, 0]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(s225, em98, st)).toBeCloseTo(34.817, 3);
+  });
+
+  test("merged two socket loops EM8: correction per record, est 69.780", () => {
+    const L = layer({
+      perimeter_mm: 552.982, depth_mm: 8, loop_count: 2,
+      contour_sharp: 35.314, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_arcs: [[-4.712, 5], [-4.712, 5]],
+      contour_arc_mouths: [[-4.712, 5, 0], [-4.712, 5, 0]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, em8, st)).toBeCloseTo(69.78, 3);
+    expect(estFinish(L, em8, st)).toBeCloseTo(41.109, 3);
+  });
+
+  test("controls: absent record / open mouth / d>=r / artefact band keep factor", () => {
+    // Absent record (stored): factor price stands at d=4.
+    expect(estProfile(socket270(), em8, st)).toBeCloseTo(35.406, 3);
+    // Open mouth d=3.175 < a=3.536: exact, record prices nothing.
+    expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.778, 3);
+    // d=6.35 >= r: hook window (sibling), this term off.
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(37.196, 3);
+    // Artefact band d=a+0.01: gate a+0.02 keeps the factor.
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.06, 3);
+    // Duplicate record for one arc: consumed once, same price.
+    expect(
+      estProfile(socket270([[-4.712, 5, 0], [-4.712, 5, 0]]), em8, st),
+    ).toBeCloseTo(34.63, 3);
+  });
+
+  test("hostile records price nothing, never throw, never under-price", () => {
+    const factor = 35.406;
+    for (const mouths of [
+      [null], { a: 1 }, "x", [42],
+      [[Number.NaN, 5, 0]], [[-4.712, Number.NaN, 0]], [[-4.712, 5, Number.NaN]],
+      [[-4.712, -5, 0]], [[-4.712, 5, -1]], [[-4.712, 5, 1e9]],
+      [[-7, 5, 0]], [[-3.142, 5, 0]], [[-4.712, 6, 0]], [[-4.0, 5, 0]],
+      [[-4.712, 0, 0]],
+    ]) {
+      expect(estProfile(socket270(mouths), em8, st)).toBeCloseTo(factor, 3);
+    }
+  });
+});

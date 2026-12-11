@@ -2768,3 +2768,115 @@ describe("contourFactors hook neighbour record (v426hookneighbourwall)", () => {
     expect(hooks(bite)).toEqual([]);
   });
 });
+
+// contourFactors arcMouths (v426mouthclosedbite, hookarcbite
+// §4.2): the d<r mouth-closed record. A concave arc past the
+// bite (theta < -pi) whose mouth neighbours are canonical —
+// socket (neighbours collinear with the mouth chord, wall 0)
+// or keyhole (parallel walls perpendicular to the chord, equal
+// length w, far neighbours collinear with the chord) — closes
+// at offset d = a = r*sin(phi/2), phi = -theta: past a the
+// generator's trim drops the walls and flies a bridge + inner
+// lobe, over-priced by S(phi,r,d) + 2w (battery §0). The record
+// is [theta, r, w]. Angled/radial walls, the kinked hook, and
+// the semicircular bite (phi = pi, closure at d = r) carry no
+// record — their closure is neighbour-dependent and the factor
+// bound stands. RED on the base: arcMouths is undefined.
+describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // 80x50, socket270 r5 centred x=40 on the top edge.
+  const a270 = 5 * Math.SQRT1_2;
+  const socket270: ClassSeg[] = [
+    line(0, 0, 80, 0), line(80, 0, 80, 50), line(80, 50, 40 + a270, 50),
+    arc(40, 50 - a270, 5, 135, 45),
+    line(40 - a270, 50, 0, 50), line(0, 50, 0, 0),
+  ];
+  // Keyhole phi270, parallel walls length w.
+  const keyhole = (w: number, a = a270): ClassSeg[] => {
+    const y = 50 - w;
+    const cy = y - Math.sqrt(25 - a * a);
+    const al = (Math.atan2(Math.sqrt(25 - a * a), a) * 180) / Math.PI;
+    return [
+      line(0, 0, 80, 0), line(80, 0, 80, 50), line(80, 50, 40 + a, 50),
+      line(40 + a, 50, 40 + a, y), arc(40, cy, 5, 180 - al, al),
+      line(40 - a, y, 40 - a, 50), line(40 - a, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+  };
+
+  test("socket270 reads [[-4.712, 5, 0]], keyhole wall15 [[-4.712, 5, 15]]", () => {
+    const s = contourFactors(socket270).arcMouths;
+    expect(s.length).toBe(1);
+    expect(s[0]![0]).toBeCloseTo(-4.712, 3);
+    expect(s[0]![1]).toBe(5);
+    expect(s[0]![2]).toBe(0);
+    const k = contourFactors(keyhole(15)).arcMouths;
+    expect(k.length).toBe(1);
+    expect(k[0]![0]).toBeCloseTo(-4.712, 3);
+    expect(k[0]![2]).toBeCloseTo(15, 9);
+    // Narrower mouth a=3 (phi 286deg): theta -4.996, wall 15.
+    const k3 = contourFactors(keyhole(15, 3)).arcMouths;
+    expect(k3.length).toBe(1);
+    expect(k3[0]![0]).toBeCloseTo(-4.996, 3);
+    expect(k3[0]![2]).toBeCloseTo(15, 9);
+  });
+
+  test("CW-wound socket/keyhole read the same record", () => {
+    const cw = (cs: ClassSeg[]): ClassSeg[] =>
+      [...cs].reverse().map((s) =>
+        s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+      );
+    expect(contourFactors(cw(socket270)).arcMouths[0]![2]).toBe(0);
+    expect(contourFactors(cw(keyhole(15))).arcMouths[0]![2]).toBeCloseTo(15, 9);
+  });
+
+  test("angled/radial walls, kinked hook, bite, rect carry no record", () => {
+    // Radial walls (45deg diverging, L=10): closure form is the
+    // socket's but the walls are not canonical — no record.
+    const ex = 40 + a270 + 10 * Math.SQRT1_2;
+    const ey = 50 + 10 * Math.SQRT1_2;
+    const radial: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, ey), line(80, ey, ex, ey),
+      line(ex, ey, 40 + a270, 50), arc(40, 50 - a270, 5, 135, 45),
+      line(40 - a270, 50, 80 - ex, ey), line(80 - ex, ey, 0, ey), line(0, ey, 0, 0),
+    ];
+    expect(contourFactors(radial).arcMouths).toEqual([]);
+    // Kinked hook270 (neighbour lines perpendicular, gap r):
+    // over 31.282 at d=3.175, closure neighbour-set — no record.
+    const hook: ClassSeg[] = [
+      line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 25, 20),
+      arc(20, 20, 5, 90, 0),
+      line(20, 25, 35, 25), line(35, 25, 35, 40), line(35, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ];
+    expect(contourFactors(hook).arcMouths).toEqual([]);
+    // Semicircular bite phi=pi: diverging mouth, exact at d<r.
+    const bite: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 40), line(80, 40, 45, 40),
+      arc(40, 40, 5, 180, 0),
+      line(35, 40, 0, 40), line(0, 40, 0, 0),
+    ];
+    expect(contourFactors(bite).arcMouths).toEqual([]);
+    const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
+    expect(contourFactors(rect).arcMouths).toEqual([]);
+    // Stepped keyhole (west top edge 5 lower, walls 15 vs 10):
+    // far neighbours not on the chord line — no record.
+    const stepped: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 50), line(80, 50, 40 + a270, 50),
+      line(40 + a270, 50, 40 + a270, 35), arc(40, 35 - a270, 5, 135, 45),
+      line(40 - a270, 35, 40 - a270, 45), line(40 - a270, 45, 0, 45),
+      line(0, 45, 0, 0),
+    ];
+    expect(contourFactors(stepped).arcMouths).toEqual([]);
+  });
+});
