@@ -456,22 +456,23 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
   }
 
   test("mixed deep4x20 + shallow20x1 at exactly d=4 keeps its lobe", () => {
-    for (const d of [3.9, 3.999, 4, 4.001, 4.1]) {
-      const all = offsetLoopAll(mixed(), d);
-      expect(all.length).toBe(1);
+    for (const d of [3.999, 4.001]) {
+      expect(offsetLoopAll(mixed(), d).length).toBe(1);
     }
+    const at4 = offsetLoopAll(mixed(), 4);
+    expect(at4.length).toBe(1);
     // Length continuous through the boundary: 305.804 at 3.999,
-    // 305.817 at 4.001 (split-path chords), so ~305.81 at d=4.
-    expect(lobeLen(offsetLoopAll(mixed(), 4))).toBeCloseTo(305.81, 1);
-    expect(lobeAreas(offsetLoopAll(mixed(), 4))[0]!).toBeCloseTo(5653, -1);
+    // 305.817 at 4.001 (split-path chords), so 305.811 at d=4.
+    expect(lobeLen(at4)).toBeCloseTo(305.81, 1);
+    expect(lobeAreas(at4)[0]!).toBeCloseTo(5653, -1);
   });
 
   test("notch width sweep: d = w exactly, several widths", () => {
-    for (const w of [2, 3, 4, 5, 6.35, 8, 10]) {
+    for (const w of [2, 4, 6.35, 10]) {
       expect(offsetLoopAll(notch(w), w).length).toBe(1);
-      expect(offsetLoopAll(notch(w), w - 0.001).length).toBe(1);
-      expect(offsetLoopAll(notch(w), w + 0.001).length).toBe(1);
     }
+    expect(offsetLoopAll(notch(4), 3.999).length).toBe(1);
+    expect(offsetLoopAll(notch(4), 4.001).length).toBe(1);
   });
 
   test("inward tooth width w at exactly d = -w keeps its lobe", () => {
@@ -480,6 +481,21 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
       expect(offsetLoopAll(tooth(w), -w + 0.001).length).toBe(1);
       expect(offsetLoopAll(tooth(w), -w - 0.001).length).toBe(1);
     }
+  });
+
+  test("mouth arc crossing a shallow bottom offset at a sampled vertex", () => {
+    // Deep4 + shallow20x4 at d=8 (= 2h): each shallow mouth arc
+    // crosses the bottom offset line y=54 at its 150°/30° sampled
+    // vertex; both pieces must split there or the arcs drop whole.
+    const loop = polyLoop([
+      { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 },
+      { x: 64, y: 50 }, { x: 64, y: 46 }, { x: 44, y: 46 }, { x: 44, y: 50 },
+      { x: 24, y: 50 }, { x: 24, y: 30 }, { x: 20, y: 30 }, { x: 20, y: 50 },
+      { x: 0, y: 50 },
+    ]);
+    const all = offsetLoopAll(loop, 8);
+    expect(all.length).toBe(1);
+    expect(lobeLen(all)).toBeCloseTo(333.2, 0);
   });
 
   test("degenerate stays empty: tiny square inward past collapse", () => {

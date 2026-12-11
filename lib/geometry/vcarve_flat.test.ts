@@ -345,11 +345,12 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
 // Measured first-hand in battery_v426passlink §0: 40x60 rect 139
 // passes / 13363.516 mm / 1 plunge / across 0, boundary 152.000/1;
 // fixture taper 77 / 4419.327 / 1 / 0, boundary lobe 114.597/1;
-// dumbbell 276 / 15485.584 / 2 / 66.315, boundary 225.514/2 (the
+// dumbbell 278 / 15678.338 / 2 / 66.315, boundary 225.514/2 (the
 // lobe-to-lobe jump across the 8 mm neck is guard-rejected —
-// clearance 4 < R — so the family enters twice; direct insets
-// vanish at the exact neck pinch d = 8 and must be skipped, not
-// stop the family); staircase 174 / 20738.398 / 1 / 0, boundary
+// clearance 4 < R — so the family enters twice; the exact neck
+// pinch inset d = 8 was dropped by the sampled-vertex crossing
+// bug until v426trimoffsetd4 — its two 96.38 mm lobes are the
+// +2 lines / +192.754 feed over the old 276 / 15485.584 pin); staircase 174 / 20738.398 / 1 / 0, boundary
 // 226.849/1 (split-path lobes arc around the concave vertices —
 // mitered lobes leave a 1.68 mm ridge pocket); circle r30 239 /
 // 18043.975 / 1 / 0, boundary 150.796/1 (direct insets past 21 mm
@@ -392,12 +393,12 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
       segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
     };
     const s = vcarveFlatStats(loop, 6, 0.1);
-    expect(s.lines).toBe(276);
-    // Hostile guard case: 274 of 275 links accepted; the neck jump
+    expect(s.lines).toBe(278);
+    // Hostile guard case: 276 of 277 links accepted; the neck jump
     // (clearance 4 < R=6) is rejected, so 2 entries and the jump
     // stays an across rapid. Linking it would gouge the slope.
     expect(s.plunges).toBe(2);
-    expect(s.feedMm).toBeCloseTo(15485.584, 2);
+    expect(s.feedMm).toBeCloseTo(15678.338, 2);
     expect(s.acrossMm).toBeCloseTo(66.315, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(225.514, 2);
     expect(s.boundaryPlunges).toBe(2);
@@ -470,22 +471,25 @@ describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
   test("E-shape exact-width arms: 2 supplement lines priced in the stats", () => {
     const fam = vcarveFallbackContours(eshape, 6, 0.1);
     expect(fam.boundary.length).toBe(1);
-    expect(fam.contours.length).toBe(64);
+    expect(fam.contours.length).toBe(65);
     expect(fam.supplement.lines.length).toBe(2);
     expect(fam.supplement.lines.map((l) => l.y)).toEqual([10, 42]);
     expect(fam.supplement.feedMm).toBeCloseTo(35.769, 2);
     expect(fam.supplement.plunges).toBe(2);
     expect(fam.supplement.acrossMm).toBeCloseTo(32.0, 2);
     const s = vcarveFlatStats(eshape, 6, 0.1);
-    // lines = 64 contours + 2 supplement; plunges = 1 linked
+    // lines = 65 contours + 2 supplement (the d = 8.0 contour,
+    // 92.91 mm, was dropped by the sampled-vertex crossing bug
+    // until v426trimoffsetd4; old pin 64 contours / feed
+    // 5007.758); plunges = 1 linked
     // contour entry + 2 supplement (V4.26 pass-linking, measured
     // on the rebased tree; unlinked was 66 plunges / feed
     // 4971.187 / across 100.678); feed carries link lengths +
     // supplement traversal, across the supplement's 32 plus the
     // contours->supplement jump 32.106.
-    expect(s.lines).toBe(66);
+    expect(s.lines).toBe(67);
     expect(s.plunges).toBe(3);
-    expect(s.feedMm).toBeCloseTo(5007.758, 2);
+    expect(s.feedMm).toBeCloseTo(5100.666, 2);
     expect(s.acrossMm).toBeCloseTo(64.106, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(118.307, 2);
     expect(s.boundaryPlunges).toBe(1);

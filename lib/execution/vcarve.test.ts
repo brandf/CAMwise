@@ -415,7 +415,7 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
   // lobe-to-lobe jump crosses the 8 mm neck at clearance 4 < R=6 —
   // the link guard must reject it (feeding at depth there gouges
   // the slope), so the entry enters twice: 2 plunge-downs, 4 rapids
-  // (in/out per entry), while the other 274 links fly at depth.
+  // (in/out per entry), while the other 276 links fly at depth.
   test("dumbbell fallback: neck jump not linked, two entries", () => {
     const pts = [
       { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 16 }, { x: 80, y: 16 },
@@ -429,7 +429,7 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [loop]);
     const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
     expect(contours.length).toBe(1);
-    expect(contours[0]!.notes[0]).toContain("276 passes");
+    expect(contours[0]!.notes[0]).toContain("278 passes");
     const moves = contours[0]!.moves;
     expect(moves.filter((m) => m.t === "rapid").length).toBe(4);
     const plungeDowns = moves.filter((m, i, ms) =>
@@ -710,7 +710,7 @@ describe("buildVCarve fallback supplement (F4 §4, non-empty)", () => {
     const supplement = entries.filter((e) => e.notes[0]?.includes("flat supplement raster"));
     expect(boundary.length).toBe(1);
     expect(contours.length).toBe(1);
-    expect(contours[0]!.notes[0]).toContain("64 passes");
+    expect(contours[0]!.notes[0]).toContain("65 passes");
     // The manifest entry: one supplement raster, after the contours.
     expect(supplement.length).toBe(1);
     expect(supplement[0]!.notes[0]).toContain("2 lines");
@@ -737,6 +737,6 @@ describe("buildVCarve fallback supplement (F4 §4, non-empty)", () => {
     expect(Math.abs(cs.feed + ss.feed - stats.feedMm)).toBeLessThan(0.01);
     expect(cs.plunges + ss.plunges).toBe(stats.plunges);
     expect(Math.abs(cs.rapid + jump + ss.rapid - stats.acrossMm)).toBeLessThan(0.01);
-    expect(stats.lines).toBe(66);
+    expect(stats.lines).toBe(67);
   }, 60_000);
 });

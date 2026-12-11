@@ -280,8 +280,10 @@ function coalesceCollinear(segs: Seg[]): Seg[] {
  *   on an L). Loops with a concave vertex take the split-path
  *   lobes (offsetLoopSplit), whose vertex arcs are the level set.
  * - Direct insets can vanish at isolated values while larger
- *   insets survive: the exact neck pinch (dumbbell d = 8.0 empty,
- *   8.1 two lobes) is one. An empty inset is skipped, not a stop;
+ *   insets survive (the exact neck pinch dumbbell d = 8.0 was
+ *   one, until v426trimoffsetd4 fixed the sampled-vertex
+ *   crossing that dropped it; it now returns its two lobes).
+ *   An empty inset is skipped, not a stop;
  *   the family stops after three consecutive empty insets (the
  *   eroded set {clearance >= d} is nested, so a genuine vanish
  *   never resumes — only artifacts do, at isolated values).
@@ -1693,9 +1695,35 @@ function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
           }
           // T-junction / collinear overlap: an endpoint lying
           // strictly inside the other edge is a split point.
-          for (const [p, a, b, e, s] of [[a1, b1, b2, pj, j], [a2, b1, b2, pj, j], [b1, a1, a2, pi, i], [b2, a1, a2, pi, i]] as [Pt, Pt, Pt, number, number][]) {
+          // The mirror case matters too: an INTERIOR vertex of
+          // one piece lying on the other piece (endpoints
+          // included) is a split point of its OWN piece —
+          // onSegStrict rejects it as an endpoint, and the
+          // proper-crossing test above sees a zero determinant,
+          // so without this the piece never splits there. At
+          // exactly d = notch width the two mouth arcs cross at
+          // 120°/60°, a sampled vertex of each; unsplit, each
+          // whole arc fails pieceIsValid and the lobe drops
+          // (v426trimoffsetd4). A piece endpoint needs no cut —
+          // it is already a vertex of the walk.
+          for (const [p, a, b, e, s, own, vIdx] of [[a1, b1, b2, pj, j, pi, i], [a2, b1, b2, pj, j, pi, i + 1], [b1, a1, a2, pi, i, pj, j], [b2, a1, a2, pi, i, pj, j + 1]] as [Pt, Pt, Pt, number, number, number, number][]) {
             const t = onSegStrict(p, a, b);
             if (t !== null) addSplit(e, s, t, p);
+            // Both cuts can be owed at once: p strictly inside
+            // the other edge splits that edge (above) and, as an
+            // interior vertex of its own piece, splits its own
+            // piece too (a mouth arc crossing a shallow notch's
+            // bottom offset exactly at a sampled vertex).
+            if (vIdx <= 0 || vIdx >= pieces[own]!.length - 1) continue;
+            if (p.x < Math.min(a.x, b.x) - 1e-7 || p.x > Math.max(a.x, b.x) + 1e-7
+              || p.y < Math.min(a.y, b.y) - 1e-7 || p.y > Math.max(a.y, b.y) + 1e-7) continue;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const L2 = dx * dx + dy * dy;
+            if (L2 < 1e-18) continue;
+            const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+            if (Math.hypot(p.x - (a.x + u * dx), p.y - (a.y + u * dy)) <= 1e-7) {
+              addSplit(own, vIdx - 1, 1, p);
+            }
           }
         }
       }
