@@ -97,4 +97,49 @@ describe("filled comb decision pin (v426combnotchperf)", () => {
       }],
     }), tool, st)).toBeCloseTo(8210.173, 3);
   }, 120_000);
+
+  test("hostile notch records never invent geometry or prices", () => {
+    // NaN / negative / huge notch records all price as the
+    // same absent-geometry form (40.784, base-measured and
+    // identical on the combfilledperf tip) — the stack must
+    // keep hostile records on the exact fallback path.
+    const forms = [
+      { width_mm: 2, mouth_mm: 2, orig_mm: 10, bbox_mm: [NaN, 36, 31, 40] },
+      { width_mm: -2, mouth_mm: -2, orig_mm: -10, bbox_mm: [29, 36, 31, 40] },
+      { width_mm: 1e9, mouth_mm: 1e9, orig_mm: 1e9, bbox_mm: [0, 0, 1e9, 1e9] },
+    ];
+    for (const notch of forms) {
+      const v = estPocket(mk(60, 40, 208, [notch]), tool, st);
+      expect(Number.isFinite(v)).toBe(true);
+      expect(v).toBeCloseTo(40.784, 3);
+    }
+  }, 120_000);
+
+  test("distinct near-duplicate ledges price exact (no dedupe collapse)", () => {
+    // 200 ledges offset by 0.001 each: distinct records the
+    // grid/dedupe forms must not collapse into one. Price
+    // base-measured, identical on combfilledperf tip.
+    const nearDup = mk(10000, 20, 20000,
+      Array.from({ length: 200 }, (_, i) => ({
+        width_mm: 0.4, mouth_mm: 0.4, orig_mm: 1,
+        bbox_mm: [100 + i * 0.001, 0, 100.4 + i * 0.001, 0.5],
+      })));
+    expect(estPocket(nearDup, tool, st)).toBeCloseTo(7944.117, 3);
+    const dup = mk(10000, 20, 20000,
+      Array.from({ length: 500 }, () => ({
+        width_mm: 0.4, mouth_mm: 0.4, orig_mm: 1,
+        bbox_mm: [100, 0, 100.4, 0.5],
+      })));
+    expect(estPocket(dup, tool, st)).toBeCloseTo(7872.136, 3);
+  }, 120_000);
+
+  test("cross-shift: repeat pricing after other layers is identical", () => {
+    const comb = mk(10000, 20, 20000, combN(100));
+    const first = estPocket(comb, tool, st);
+    estPocket(mk(60, 40, 208, [{
+      width_mm: 2, mouth_mm: 2, orig_mm: 10, bbox_mm: [NaN, 36, 31, 40],
+    }]), tool, st);
+    expect(estPocket(comb, tool, st)).toBe(first);
+    expect(first).toBeCloseTo(7955.516, 3);
+  }, 120_000);
 });
