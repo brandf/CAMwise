@@ -1014,15 +1014,15 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
   };
 
   test("V4x20 reads [[4, 20]], shallow V20x1 reads [[20, 1]]", () => {
-    expect(contourFactors(vNotch(4, 20)).outerVNotches).toEqual([[4, 20]]);
-    expect(contourFactors(vNotch(20, 1)).outerVNotches).toEqual([[20, 1]]);
+    expect(contourFactors(vNotch(4, 20)).outerVNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(vNotch(20, 1)).outerVNotches).toEqual([[20, 1, -1, -1]]);
   });
 
   test("CW-wound V-notch reads the same record", () => {
     const cw: ClassSeg[] = [...vNotch(4, 20)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerVNotches).toEqual([[4, 20]]);
+    expect(contourFactors(cw).outerVNotches).toEqual([[4, 20, -1, -1]]);
   });
 
   test("rect, rectangular notch, and triangular tab carry no record", () => {
@@ -1186,6 +1186,58 @@ describe("contourFactors outerBottomNotches (v426shallowbottomtrim)", () => {
     // Plain rect.
     const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
     expect(contourFactors(rect).outerBottomNotches).toEqual([]);
+  });
+});
+
+// contourFactors outerVNotches lands (v426twonotchinteract,
+// trimvnotch §4.3): the V record gains the mouth-neighbour
+// land on each side when that neighbour ends at a concave
+// right-angle corner (a step riser) — [width, depth,
+// landPrev, landNext], -1 when the neighbour ends convex /
+// at another notch mouth / straight (pair gaps additive-
+// exact, battery §0). RED on the base: records are
+// [width, depth].
+describe("contourFactors outerVNotches lands (v426twonotchinteract)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map(([x, y], i) => {
+      const [nx, ny] = pts[(i + 1) % pts.length]!;
+      return line(x, y, nx, ny);
+    });
+  // Step tread y=50, riser at x=40, V w x h land g from it.
+  const step = (w: number, h: number, g: number): ClassSeg[] =>
+    loop([[0, 0], [120, 0], [120, 50], [40 + g + w, 50],
+      [40 + g + w / 2, 50 - h], [40 + g, 50], [40, 50], [40, 80], [0, 80]]);
+
+  test("V8x10 2 mm from riser reads [8, 10, -1, 2]", () => {
+    expect(contourFactors(step(8, 10, 2)).outerVNotches).toEqual([[8, 10, -1, 2]]);
+  });
+
+  test("channel V, land 2 both sides, reads [8, 10, 2, 2]", () => {
+    const ch = loop([[0, 0], [120, 0], [120, 80], [52, 80], [52, 50],
+      [50, 50], [46, 40], [42, 50], [40, 50], [40, 80], [0, 80]]);
+    expect(contourFactors(ch).outerVNotches).toEqual([[8, 10, 2, 2]]);
+  });
+
+  test("pair gap and convex-corner land carry -1 (additive-exact)", () => {
+    const pair = loop([[0, 0], [120, 0], [120, 50], [56, 50], [54, 30],
+      [52, 50], [50, 50], [48, 30], [46, 50], [0, 50]]);
+    expect(contourFactors(pair).outerVNotches).toEqual(
+      [[4, 20, -1, -1], [4, 20, -1, -1]]);
+    const corner = loop([[0, 0], [120, 0], [120, 50], [118, 50],
+      [116, 30], [114, 50], [0, 50]]);
+    expect(contourFactors(corner).outerVNotches).toEqual([[4, 20, -1, -1]]);
+  });
+
+  test("CW-wound step V swaps the land sides", () => {
+    const cw: ClassSeg[] = [...step(8, 10, 2)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerVNotches).toEqual([[8, 10, 2, -1]]);
   });
 });
 

@@ -3048,3 +3048,89 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     expect(estProfile(stored, tool, st)).toBeCloseTo(34.778, 3);
   });
 });
+
+// V-notch land interaction (v426twonotchinteract, trimvnotch
+// §4.3): a symmetric V-notch whose mouth land to a concave
+// step corner is shorter than d flies off the additive model
+// (battery §0, offsetLoopAll flown vs factor + additive V
+// correction, d 3.175): guard-passing V8x10 land 2 the mouth
+// arc gouges the riser, the plain path flies the mouth miter
+// +(2*tan(phi/2)-phi)*d = 0.520; shallow V20x1 land 2 the
+// split path trims the slope at the riser offset +0.097;
+// bridged V4x20 land 1 the bridge arc trims at the riser
+// +0.385; spike V4x10 land 1 the raw loop is rejected and
+// the bridge flies instead, -6.638 under the spike price.
+// Pair gaps / convex lands are additive-exact (lands -1).
+// Records carry [width, depth, landPrev, landNext]; legacy
+// 2-tuples and bogus lands price as before. RED on the base:
+// lands are ignored, every pin reads its guard value.
+describe("V-notch land interaction (v426twonotchinteract)", () => {
+  const base = {
+    perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+    contour_sharp: 8, contour_round: 21.425,
+    contour_round_joins: joins(6),
+  };
+  const rec = (
+    r: ([number, number] | [number, number, number, number])[],
+  ) => r;
+
+  test("V8x10 land 2 (mouth miter): estProfile 30.906, not 30.854", () => {
+    const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, -1, 2]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.906, 3);
+  });
+
+  test("V8x10 channel lands 2+2: estProfile 30.958", () => {
+    const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, 2, 2]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.958, 3);
+  });
+
+  test("V20x1 land 2 (slope trim): estProfile 30.864, not 30.854", () => {
+    const L = layer({ ...base, contour_outer_v_notches: rec([[20, 1, -1, 2]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.864, 3);
+  });
+
+  test("V4x20 bridged land 1: estProfile 27.199, not 27.160", () => {
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: [[1.571, 10.025], [1.571, 10.025], [1.471, 10.025],
+        [1.471, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
+      contour_outer_v_notches: rec([[4, 20, -1, 1]]),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.199, 3);
+  });
+
+  test("V4x10 spike land 1 (bridge instead): estProfile 27.200, not 27.864", () => {
+    const L = layer({
+      perimeter_mm: 216.396, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.279, contour_round: 20.309,
+      contour_round_joins: [[1.571, 10.025], [1.571, 10.025], [1.373, 10.025],
+        [1.373, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
+      contour_outer_v_notches: rec([[4, 10, -1, 1]]),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.200, 3);
+  });
+
+  test("narrow channel V4x20 lands 1+1: land price skipped (guard 27.160)", () => {
+    // Channel width 6 < 2d: the whole channel fills, flown
+    // far under the model (battery §4) — the per-land price
+    // must not stack on that residual.
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: [[1.571, 10.025], [1.571, 10.025], [1.471, 10.025],
+        [1.471, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
+      contour_outer_v_notches: rec([[4, 20, 1, 1]]),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
+  });
+
+  test("bogus / legacy lands price as no land: guard 30.854", () => {
+    const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, NaN, -5]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
+    const L2 = layer({ ...base, contour_outer_v_notches: rec([[8, 10, Infinity, 999]]) });
+    expect(estProfile(L2, tool, st)).toBeCloseTo(30.854, 3);
+    const L3 = layer({ ...base, contour_outer_v_notches: rec([[8, 10]]) });
+    expect(estProfile(L3, tool, st)).toBeCloseTo(30.854, 3);
+  });
+});
