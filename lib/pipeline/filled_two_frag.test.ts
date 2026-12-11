@@ -26,9 +26,9 @@
 //   main 0 (side edges fully clipped). Base priced
 //   [13.65, 4.987, 4.987] on surviving 23.623 (= frag sum
 //   29.963 - 2*crossSpan 6.34 double-counted side clips).
-// 15 runs priced (the zero-length main run's entry stands —
-// §4 residual), horizontal rapids and inter-level rapid as
-// modelled on base (last-fragment start/end — §4 residual).
+// 14 runs priced: the zero-length main's entry was removed
+// by v426filledzeromainentry (filled_zero_main.test.ts
+// decomposes the delta; fragment-order rapids).
 //
 // Run: bun test lib/pipeline/filled_two_frag.test.ts (pure).
 import { describe, test, expect } from "bun:test";
@@ -87,13 +87,15 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
       70.95, 82.95, 60.79, 72.79, 50.63, 62.63, 40.47, 52.47, // straddle k=0..3
       fragK4, 42.31, // near k=4, one fragment
       13.65, 32.15, // near k=5, one fragment
-      fragTop, 13.65, 0, // near k=6, two fragments + zero main
+      fragTop, 13.65, // near k=6, two fragments, no main
     ];
     const got = estPocket(filledLayer(15, 19), tool, st);
-    // Stacked re-pin (v426stack57): filledislandclip reworked
-    // the filled ring model; measured fresh on stacked tree.
+    // Re-pin (v426filledzeromainentry): 150.31751603112065 on
+    // 19d97c2 less the absent main's entry/cut, rapids in
+    // fragment order; measured fresh on branch, decomposed
+    // in filled_zero_main.test.ts.
     void runLens;
-    expect(got).toBeCloseTo(150.31751603112065, 6);
+    expect(got).toBeCloseTo(149.06625948070686, 6);
   });
 
   test("control: band 10-14 has no two-fragment ring, total unchanged", () => {

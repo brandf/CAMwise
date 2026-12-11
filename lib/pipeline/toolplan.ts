@@ -1208,6 +1208,16 @@ interface FilledRing {
   clip_bot?: number;
   frag?: number;
   frags?: number[];
+  // Per-fragment detail (band index, edge, gap centre) for
+  // the zero-main decision below.
+  frag_detail?: { frag: number; edge: number; gap_c: number; band: number }[];
+  // Both edges near one band, no straddle: the side edges
+  // are fully clipped and no main run exists
+  // (v426filledzeromainentry) — runs excludes it, the
+  // surviving length scales onto the fragments, and
+  // first_start/last_end/horiz_within follow the fragment
+  // traversal order.
+  zero_main?: boolean;
   gap_c?: number;
   edge?: number;
   // Interval model (unconditional): exact surviving run
@@ -1754,11 +1764,14 @@ function estPocketFilled(
   // each side), scaled to the ring's surviving length; a near
   // ring's fragments are known (rec.frags, one per near edge)
   // and the remainder splits evenly over the other runs. With
-  // both edges near the main remainder is 0 in the rect model
+  // both edges near one band there is no main run at all
+  // (zero_main): the remainder is 0 in the rect model
   // (surviving is exactly the fragment sum once the side clips
-  // are counted once); if the fragments still overrun the
-  // surviving length (multi-band overlap), they scale down in
-  // proportion and the other runs price 0.
+  // are counted once), and off-rect the surviving length
+  // scales onto the fragments in proportion so no cut length
+  // vanishes with the absent main. If the fragments overrun
+  // the surviving length (multi-band overlap), they scale
+  // down in proportion and the other runs price 0.
   const rampDrop = Math.max(0.0, Math.min(stepdown, depth));
   let cutLenPerLevel = 0.0;
   let totalRuns = 0;
@@ -1782,8 +1795,9 @@ function estPocketFilled(
     } else if (rec.type === "near" && rec.frags !== undefined && rec.frags.length > 0) {
       const fragSum = rec.frags.reduce((s, f) => s + f, 0.0);
       const rest = Math.max(0, rec.runs - rec.frags.length);
-      runLens =
-        fragSum <= surviving
+      runLens = rec.zero_main
+        ? rec.frags.map((f) => (f * surviving) / fragSum)
+        : fragSum <= surviving
           ? [...rec.frags, ...Array.from({ length: rest }, () => (surviving - fragSum) / rest)]
           : [...rec.frags.map((f) => (f * surviving) / fragSum), ...Array.from({ length: rest }, () => 0.0)];
     } else {

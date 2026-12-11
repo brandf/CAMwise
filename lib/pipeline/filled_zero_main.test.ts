@@ -122,11 +122,18 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
     expect(got).toBeCloseTo(150.31751603112065 + delta, 6);
   });
 
-  test("vertical band transposes to the same total", () => {
+  test("vertical band: right fragment first, then left", () => {
     // 40x60 pocket, vertical ledges [15,10,19,20]+[15,40,19,50]:
     // the transposed synth. Base measured identical to the
-    // horizontal synth on 19d97c2; the fix must keep the
-    // symmetry (right fragment first, then left).
+    // horizontal synth on 19d97c2, but transposition is a
+    // reflection — the CCW traversal order does not transpose
+    // with it. The right fragment (crossHi, fragTop) flies
+    // first along-increasing, then the left fragment
+    // (crossLo, fragBot) along-decreasing, so first_start is
+    // (gap-fragTop/2, crossHi) and last_end is
+    // (gap-fragBot/2, crossLo) in along/cross coordinates;
+    // the inter-ring and inter-level terms differ from the
+    // horizontal case by those endpoints alone.
     const vert: PlanInputLayer = {
       layer: "X", part: "P", operation: "pocket",
       start_depth: 0, cut_depth: 6,
@@ -137,7 +144,14 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
         notches: [notch([15, 10, 19, 20]), notch([15, 40, 19, 50])],
       },
     };
-    expect(estPocket(vert, tool, st)).toBeCloseTo(150.31751603112065 + delta, 6);
+    const interVert = Math.hypot(30 - fragTop / 2 - 44.125, 21.585 - 11.825);
+    const levelVert = Math.hypot(56.825 - (30 - fragBot / 2), 22.175 - 18.415);
+    const deltaVert =
+      -1.68 - 0.2 +
+      (2 * (horizNew - horizOld)) / 50 +
+      (2 * (interVert - interOld)) / 50 +
+      (levelVert - levelOld) / 50;
+    expect(estPocket(vert, tool, st)).toBeCloseTo(150.31751603112065 + deltaVert, 6);
   });
 
   test("non-rect perimeter: remainder length scales onto the fragments, main still absent", () => {
