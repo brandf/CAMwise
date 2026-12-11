@@ -271,6 +271,7 @@
             "shrink": 8,
             "notches": [],
             "collapse_mm": 10.026,
+            "min_width_mm": 20,
             "start_mm": [
               25,
               25
@@ -393,6 +394,7 @@
             "shrink": 8,
             "notches": [],
             "collapse_mm": 10.026,
+            "min_width_mm": 20,
             "start_mm": [
               -30,
               10
@@ -710,7 +712,8 @@
             "shrink": 8,
             "notches": [],
             "collapse_mm": 4.026,
-            "lobe_collapse_mm": 4.011
+            "lobe_collapse_mm": 4.011,
+            "min_width_mm": 8
           }
         ],
         "first_seg_mm": [

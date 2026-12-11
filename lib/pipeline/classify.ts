@@ -3652,6 +3652,47 @@ function reflexLineNeckGap(
   return best;
 }
 
+/** The outline's slit-capable narrowest width
+ * (v426nonrectslitwidth, pocketslitguard §4.2): the
+ * narrowest passage — bbox min side folded with the
+ * parallel-wall gap (pocketNarrowestGap) — emitted on
+ * loop_rings / child_outers ONLY when the outline is
+ * slit-capable, i.e. its collapse distance exceeds
+ * width/2 by more than the guard band (0.01). A
+ * parallel-wall slit (rect / rounded rect / hexagon /
+ * trapezoid, width 6.34) collapses at width/2+0.025
+ * and flies a slit lobe at wallOff 3.175; a stadium /
+ * disc of the same width collapses at width/2 exactly
+ * and flies nothing, so a bare width field would
+ * phantom-price the producer stadium slot whose
+ * collapse already sits in the guard band. Widths
+ * beyond twice the largest standard tool diameter
+ * (25.4) can never sit in a slit band and are not
+ * emitted (stored/parity records stay byte-identical);
+ * a never-collapsing (9999) or hostile collapse emits
+ * nothing. The estimator reads the field as slit-band
+ * corroboration for a hand/inconsistent guard-band
+ * collapse_mm. */
+export function slitMinWidthMm(
+  segs: ClassSeg[],
+  poly: Pt[],
+  collapseMm: number,
+): number | null {
+  if (!poly.length) return null;
+  if (!Number.isFinite(collapseMm) || collapseMm >= 9999) return null;
+  const xs = poly.map((pt) => pt.x);
+  const ys = poly.map((pt) => pt.y);
+  let width = Math.min(
+    Math.max(...xs) - Math.min(...xs),
+    Math.max(...ys) - Math.min(...ys),
+  );
+  const gap = pocketNarrowestGap(segs, poly);
+  if (gap !== null) width = Math.min(width, gap);
+  if (!(width > 0) || width > 25.4) return null;
+  if (!(collapseMm > width / 2 + 0.01)) return null;
+  return pyRound(width, 3);
+}
+
 /** Exact distance from a point to the classifier's segments —
  * lines and arcs honoured (ClassSeg arcs store a0→a1 CCW, so the
  * radial foot applies when the point's angle falls inside the
@@ -7884,6 +7925,20 @@ async function classifySolid(
     const pocketTips = filletedTipArcs(segs).map(
       ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
     );
+    // This loop's collapse + slit width (v426nonrect-
+    // slitwidth), computed once for the loop_rings
+    // record below: collapse is the bisection result
+    // rounded UP to 3 dp (ceil — rounding down could
+    // skip a ring-forming loop), 9999 when the loop
+    // never collapses; min_width_mm rides only on a
+    // slit-capable outline (slitMinWidthMm).
+    const ringCollapseMm = (() => {
+      const geom = classSegsToGeomSegs(segs, poly);
+      if (!geom) return 9999;
+      const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, poly);
+      return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+    })();
+    const ringMinWidthMm = slitMinWidthMm(segs, poly, ringCollapseMm);
     const extra: {
       floor_z: number;
       depth_total: number;
@@ -8048,6 +8103,7 @@ async function classifySolid(
                   };
                 })()
               : {}),
+            ...(ringMinWidthMm !== null ? { min_width_mm: ringMinWidthMm } : {}),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
             // v426ringbboxemit: this loop's own bbox on EVERY
             // pocket ring (was island loops only,
@@ -8566,6 +8622,16 @@ async function classifySolid(
         addLayer(name, "pocket", p.start, p.cut, q.segs);
         const cstart = loopStartMm(q.segs);
         if (cstart !== null && q.poly.length) {
+          // The child's collapse + slit width, computed
+          // once for the record below (v426nonrectslit-
+          // width; collapse convention at the field).
+          const childCollapseMm = (() => {
+            const geom = classSegsToGeomSegs(q.segs, q.poly);
+            if (!geom) return 9999;
+            const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, q.poly);
+            return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+          })();
+          const childMinWidthMm = slitMinWidthMm(q.segs, q.poly, childCollapseMm);
           const cxs = q.poly.map((pt) => pt.x);
           const cys = q.poly.map((pt) => pt.y);
           childRecs.push({
@@ -8596,6 +8662,7 @@ async function classifySolid(
               };
             })(),
             ...collapseBandsField(q.segs, q.poly),
+            ...(childMinWidthMm !== null ? { min_width_mm: childMinWidthMm } : {}),
             // v426fillednotchchild: the child's own notches —
             // the generator fills a slot narrower than the tool
             // before offsetting, so a ring can form on the
@@ -8759,6 +8826,15 @@ async function classifySolid(
   for (const tc of throughCuts) {
     const name = "THROUGH_CUT";
     const tbb = segsBbox(tc.segs);
+    // The wire's collapse + slit width for its
+    // loop_rings record (v426nonrectslitwidth).
+    const tcCollapseMm = (() => {
+      const geom = classSegsToGeomSegs(tc.segs, tc.poly);
+      if (!geom) return 9999;
+      const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, tc.poly);
+      return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+    })();
+    const tcMinWidthMm = slitMinWidthMm(tc.segs, tc.poly, tcCollapseMm);
     const tcEst: LayerEstimate = {
       // Exact perimeter/min_width (V4.26 descriptor3dp):
       // the slot fits/overcut gate and tab tiers read
@@ -8909,6 +8985,7 @@ async function classifySolid(
             );
             return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
           })(),
+          ...(tcMinWidthMm !== null ? { min_width_mm: tcMinWidthMm } : {}),
         },
       ],
     };

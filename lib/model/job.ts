@@ -740,6 +740,23 @@ export interface ChildOuterRecord {
    * filled set's contour deviates from linear; absent means
    * linear filled / no notches / old record. */
   filled_trim_events?: FilledTrimRecord[];
+  /** The child outline's slit-capable narrowest width
+   * (v426nonrectslitwidth, pocketslitguard §4.2): the
+   * narrowest passage (bbox min side folded with the
+   * parallel-wall gap), emitted ONLY when the outline
+   * is slit-capable — its collapse_mm exceeds width/2
+   * by the offsetter slit tolerance (parallel-wall
+   * forms read width/2+0.025 and fly a slit lobe at
+   * width just under the tool diameter; a stadium/disc
+   * reads width/2 exactly, flies nothing there, and
+   * carries no field). The estimator's collapse proofs
+   * read it as corroboration: a hand/inconsistent
+   * collapse_mm in the guard band (wallOff-0.01,
+   * wallOff] with min_width in (2*wallOff-0.021,
+   * 2*wallOff) stands instead of over-zeroing the
+   * flown slit. Absent means not slit-capable or a
+   * record predating the field, priced as before. */
+  min_width_mm?: number;
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
   /** Signed shrink baseline F (v426concavefilletednotch,
@@ -1012,6 +1029,20 @@ export interface LoopRingFit {
    * minDim/2); absent means no such proof is carried and
    * the estimator prices as today, never invented. */
   lobe_inradius_mm?: number;
+  /** This loop's slit-capable narrowest width
+   * (v426nonrectslitwidth, pocketslitguard §4.2): the
+   * child_outers min_width_mm convention on the ring
+   * record — narrowest passage (bbox min side folded
+   * with the parallel-wall gap), emitted only when
+   * collapse_mm exceeds width/2 by the offsetter slit
+   * tolerance, so a stadium/disc slit (collapse ==
+   * width/2, no lobe at width just under the tool
+   * diameter) carries no field and cannot phantom-
+   * price. Estimator collapse proofs stand a guard-
+   * band collapse corroborated by min_width in
+   * (2*wallOff-0.021, 2*wallOff). Absent means not
+   * slit-capable or a record predating the field. */
+  min_width_mm?: number;
 }
 
 /** One segment of a part's outer outline (v426outlinethread):

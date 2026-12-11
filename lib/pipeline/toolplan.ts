@@ -784,6 +784,48 @@ function minWidthMm(est: LayerEstimate): number {
   return plausibleMinWidth(est.min_width_mm) ? est.min_width_mm : 0;
 }
 
+/** Slit-band veto for the collapse proofs
+ * (v426nonrectslitwidth, pocketslitguard §4.2): a
+ * parallel-wall loop/child whose width sits in the
+ * slit band (2*wallOff-0.021, 2*wallOff) flies a
+ * degenerate slit ring at wallOff (hex / rounded-rect
+ * 14x6.34 at EM6.35: 1 lobe; nothing at 6.329,
+ * nothing at exact 6.35), so a collapse_mm in the
+ * guard band (wallOff-0.01, wallOff] does not prove
+ * it vanished when the record corroborates the slit
+ * width. Corroboration is the classifier's
+ * min_width_mm on loop_rings / child_outers, emitted
+ * ONLY on a slit-capable outline (collapse exceeds
+ * width/2 by the offsetter slit tolerance): a
+ * stadium/disc slit carries no field, because its
+ * producer collapse sits in the guard band and flies
+ * nothing — a bare width would phantom-price it, as
+ * the unscoped guard phantom-prices producer
+ * vanishing rects (w 6.28-6.30, collapse 3.166-3.176,
+ * no ring). Producer collapse for a flying slit
+ * reads wallOff+0.021 and already stands every
+ * proof; the veto covers the hand/inconsistent
+ * record. Absent, hostile, below-band, or exact
+ * min_width vetoes nothing. Stacker: same veto as
+ * slitbandguard's loops[] form and pocketslitguard's
+ * rect/loops forms — unify at composition, keep-both. */
+function slitWidthStands(
+  collapse: unknown,
+  minWidth: unknown,
+  wallOff: number,
+): boolean {
+  return (
+    typeof collapse === "number" &&
+    Number.isFinite(collapse) &&
+    collapse > wallOff - 0.01 &&
+    collapse <= wallOff &&
+    typeof minWidth === "number" &&
+    Number.isFinite(minWidth) &&
+    minWidth > 2 * wallOff - 0.021 &&
+    minWidth < 2 * wallOff
+  );
+}
+
 type Bbox = [number, number, number, number];
 
 /** Finite, non-degenerate bbox (the estFinish/planner local
@@ -6391,7 +6433,9 @@ function estPocketIsland(
         ? {
             collapseMm: childFilledPerim(c, toolR).filled
               ? Math.min(cw, ch) / 2 + 0.026
-              : (c.collapse_mm as number),
+              : slitWidthStands(c.collapse_mm, c.min_width_mm, wallOff)
+                ? wallOff + 0.001
+                : (c.collapse_mm as number),
           }
         : {}),
       ...(childFilledPerim(c, toolR).filled && c.filled_trim_events
@@ -8784,7 +8828,7 @@ function pocketCuttingRings(
   if (rings === null) return null;
   return rings.filter((r) => {
     const filled = ringFilled(r, toolR);
-    return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled;
+    return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled || slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff);
   });
 }
 
@@ -10242,7 +10286,7 @@ export function estPocket(
     let tailLen = 0;
     for (const r of rings) {
       const filled = ringFilled(r, toolR);
-      const skipped = r.collapse_mm <= genWallOff && !bandFormsAt(r.collapse_bands_mm, genWallOff);
+      const skipped = r.collapse_mm <= genWallOff && !bandFormsAt(r.collapse_bands_mm, genWallOff) && !slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff);
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
       // linear length: collapse > genWallOff (not skipped)
@@ -17496,7 +17540,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         !vanishRescuePossible(
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
-        !bandFormsAt(child.collapse_bands_mm, vanishToolR)
+        !bandFormsAt(child.collapse_bands_mm, vanishToolR) &&
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR)
       ) {
         vanishIslands.add(ii);
       }
@@ -17537,7 +17582,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
             !vanishRescuePossible(
               plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
-              ring.perim_mm, ring.shrink)
+              ring.perim_mm, ring.shrink) &&
+            !slitWidthStands(ring.collapse_mm, ring.min_width_mm, vanishToolR)
           ) {
             vanishIslands.add(ii);
           }
@@ -17690,7 +17736,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               !filledChild.filled &&
               plausibleCollapse(child.collapse_mm) &&
               child.collapse_mm <= toolR &&
-              !bandFormsAt(child.collapse_bands_mm, toolR)
+              !bandFormsAt(child.collapse_bands_mm, toolR) &&
+              !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR)
             ) {
               const bound = childVanishBound(child);
               if (bound === null) continue;
@@ -17970,7 +18017,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           vanishingProven(r.collapse_mm, r.notches, toolR) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
-            trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0),
+            trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
+          !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR),
         );
         if (vanishing.some(Boolean)) {
           flatLen = 0;
@@ -18094,7 +18142,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             vanishingProven(r.collapse_mm, r.notches, toolR) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
-              trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0),
+              trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
+            !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR),
           );
         }
       }
@@ -18225,7 +18274,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         !filledChild.filled &&
         plausibleCollapse(child.collapse_mm) &&
         child.collapse_mm <= toolR &&
-        !bandFormsAt(child.collapse_bands_mm, toolR)
+        !bandFormsAt(child.collapse_bands_mm, toolR) &&
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR)
       ) {
         const bound = childVanishBound(child);
         if (bound === null) continue;
