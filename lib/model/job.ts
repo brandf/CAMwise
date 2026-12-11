@@ -501,6 +501,22 @@ export interface ChildOuterRecord {
    * trim regime or a record predating the field: price
    * linear/Steiner as before, never invented. */
   trim_events?: [number, number, number][];
+  /** Convex tangent arcs as [sweep_rad, radius_mm] pairs
+   * (v426hairpinfilletedtip / v426hairpintipouter,
+   * hairpinsteiner §4.2-4.3): a filleted hairpin tip spreads
+   * its ~pi turn over the arc, so the miter shrink
+   * (2*tan(theta/2) per arc run) under-prices the flown
+   * inward contour by (2*tan(theta/2) - theta) * min(d, r)
+   * per arc at offset d — the arc shrinks by its sweep while
+   * it survives (d < r) and its neighbours miter at the
+   * virtual sharp corner once it vanishes, the add-back
+   * capped at r. Emitted only for tangent convex arcs with
+   * sweep in (0, pi); absent means no such arc (or a record
+   * predating the field) and the estimator prices the
+   * linear/Steiner form as before. The island ring-set
+   * consumer reads it here; the finish child contour is the
+   * filletedtip slice's consumer. */
+  tip_arcs?: [number, number][];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
@@ -614,6 +630,16 @@ export interface LoopRingFit {
    * estimator prices linear/Steiner as before, never
    * invented. Layout-invariant (lengths, not positions). */
   trim_events?: [number, number, number][];
+  /** This loop's convex tangent arcs, [sweep_rad, radius_mm]
+   * (v426hairpintipouter, hairpinfilletedtip §4.3): the
+   * per-loop form of the layer's tip_arcs — the add-back
+   * (2*tan(theta/2) - theta) * min(d, r) per arc on the
+   * loop's linear shrink contour perim_mm - shrink*d, exact
+   * at every flown offset measured (rounded rect r2 ring
+   * 54.600 vs linear 51.166 at d 3.175; filleted spike hw5
+   * 70.347 vs 64.999). Emitted only when non-empty; absent
+   * prices as before. */
+  tip_arcs?: [number, number][];
 }
 
 /** One segment of a part's outer outline (v426outlinethread):
@@ -659,6 +685,17 @@ export interface LayerEstimate {
   loops?: ThroughCutLoopRecord[];
   notches?: PocketNotch[];
   shrink?: number;
+  /** Merged convex tangent arcs, [sweep_rad, radius_mm]
+   * (v426hairpintipouter): the union over the layer's loops
+   * (merge concatenates, like contour_arcs), so merged
+   * shrink consumers — pocket ring sums, through-cut and
+   * finish contours — price the arc-vanish add-back
+   * (2*tan(theta/2) - theta) * min(d, r) per arc on the
+   * merged linear contour. The per-loop form rides
+   * loop_rings[].tip_arcs. Emitted only when non-empty;
+   * absent (or a stored record predating the field) prices
+   * the linear/Steiner form as before. */
+  tip_arcs?: [number, number][];
   /** Facing contour factors (V4.24 facing contour-shrink): the
    * two numbers estFacing needs to price the generator's
    * `offsetLoop(loop, -toolR)` contour exactly, at ANY tool
