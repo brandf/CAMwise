@@ -196,6 +196,32 @@ describe("unprovable coincidence prices as today (controls)", () => {
     expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -30, -30), 9);
   });
 
+  test("bogus stored offsets (null/string/wrong length): price as absent, never throw", () => {
+    // Fix round (verifier §5): offset_mm: null crashed
+    // estProfile ('null is not an object') where base priced
+    // the record fine; a length-3 pair wrongly proved
+    // coincidence. Every bogus form prices exactly as the
+    // absent-offset record.
+    const absent = layer(80, 2, [rec(40, [0, 0]), rec(40, [0, 0])]);
+    const absentPrice = estProfile(absent, tool, stTabs);
+    const bogusOffsets: unknown[] = [null, "ab", [1], [1, 1, 1], []];
+    for (const off of bogusOffsets) {
+      const both = layer(
+        80,
+        2,
+        [rec(40, [0, 0]), rec(40, [0, 0])].map(
+          (r) => ({ ...r, offset_mm: off }) as ThroughCutLoopRecord,
+        ),
+      );
+      expect(estProfile(both, tool, stTabs)).toBeCloseTo(absentPrice, 9);
+      const one = layer(80, 2, [
+        { ...rec(40, [0, 0]), offset_mm: off } as ThroughCutLoopRecord,
+        rec(40, [0, 0], [1, 1]),
+      ]);
+      expect(estProfile(one, tool, stTabs)).toBeCloseTo(absentPrice, 9);
+    }
+  });
+
   test("near-coincident starts (0.0005 mm apart): no skip", () => {
     const near = layer(80, 2, [rec(40, [0, 0], [1, 1]), rec(40, [0.0005, 0], [1, 1])]);
     const delta = estProfile(near, tool, stTabs) - estProfile(distinct, tool, stTabs);

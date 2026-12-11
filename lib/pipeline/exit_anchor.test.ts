@@ -244,6 +244,50 @@ describe("E3 exit anchor = motion end (V4.26 exitanchor)", () => {
     expect(ee.exit[1]).toBeCloseTo(21.175, 3);
   });
 
+  test("bogus stored offset_mm prices as absent at every entryExit reader, never throws", () => {
+    // v426tabbedcoincidentstart fix round: the through-cut
+    // loops reader checked !== undefined only, so
+    // offset_mm: null threw and string/wrong-length priced a
+    // NaN anchor; the pocket/facing readers (?? outward)
+    // were null-safe but NaN on string/wrong-length. Every
+    // bogus form now takes the absent-field fallback.
+    for (const off of [null, "ab", [1], [1, 0, 9], [Infinity, 0]]) {
+      const tc = entry("profile", "endmill", 6.35, {
+        loops: [{ min_width_mm: 8, perimeter_mm: 68, start_mm: [-48, 18], offset_mm: off }],
+      });
+      expect(entryExit(tc)).toEqual({ entry: [-48, 18], exit: [-48, 18] });
+      const pocket = entry("pocket", "endmill", 12.7, {
+        bbox_mm: [-45, -20, 15, 20],
+        loop_rings: [
+          {
+            perim_mm: 180,
+            shrink: 8,
+            notches: [],
+            collapse_mm: 18.501,
+            start_mm: [-45, 18],
+            outward_mm: [-1, 0],
+            offset_mm: off,
+          },
+        ],
+      });
+      const pe = entryExit(pocket)!;
+      expect(pe.entry[0]).toBeCloseTo(-38.65, 3);
+      expect(pe.entry[1]).toBeCloseTo(18, 3);
+      expect(pe.exit[0]).toBeCloseTo(-28.49, 3);
+      expect(pe.exit[1]).toBeCloseTo(18, 3);
+      const facing = entry("facing", "endmill", 9.525, {
+        bbox_mm: [0, 0, 40, 20],
+        perimeter_mm: 120,
+        start_mm: [0, 0],
+        outward_mm: [0, -1],
+        offset_mm: off,
+      });
+      const fe = entryExit(facing)!;
+      expect(fe.entry[0]).toBeCloseTo(0, 3);
+      expect(fe.entry[1]).toBeCloseTo(4.7625, 3);
+    }
+  });
+
   test("fix-up facing inherits the profile's facing anchor (no centroid)", () => {
     // Eight-parts/container facings are appended by
     // fixFacingLayers and price from the centroid today

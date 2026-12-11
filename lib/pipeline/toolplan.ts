@@ -829,6 +829,18 @@ function plausibleRound(round: number | null | undefined, loops = 1): round is n
   );
 }
 
+/** A stored direction pair (offset_mm / outward_mm) a reader
+ * may index: exactly two finite numbers. Bogus stored/hand
+ * values (null, a string, wrong length, non-finite) price as
+ * the absent field at every offset_mm reader — never a throw
+ * (null[0]) and never a NaN anchor (v426tabbedcoincidentstart
+ * fix round: the coincident-skip guard checked !== undefined
+ * only, so offset_mm: null crashed estProfile where base,
+ * which never read the field there, priced it fine). */
+function finitePair(v: unknown): v is [number, number] {
+  return Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]);
+}
+
 /** A charged round-join/kink term theta + 2*tan(theta/2):
  * plausible only for a convex turn inside (0, pi) whose term
  * stays under the same 1000 cap (theta within ~0.23 degrees
@@ -5409,15 +5421,15 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         for (let i = 0; i < contours; i++) {
           const a = loops![(i + contours - 1) % contours]!;
           const b = loops![i]!;
+          const ao = a.offset_mm;
+          const bo = b.offset_mm;
           if (
             a.start_mm[0] === b.start_mm[0] &&
             a.start_mm[1] === b.start_mm[1] &&
-            a.offset_mm !== undefined &&
-            b.offset_mm !== undefined &&
-            Number.isFinite(a.offset_mm[0]) &&
-            Number.isFinite(a.offset_mm[1]) &&
-            a.offset_mm[0] === b.offset_mm[0] &&
-            a.offset_mm[1] === b.offset_mm[1]
+            finitePair(ao) &&
+            finitePair(bo) &&
+            ao[0] === bo[0] &&
+            ao[1] === bo[1]
           ) {
             coincidentSkipIdx.add(i);
           }
@@ -7916,10 +7928,12 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   if (op === "profile" && est.loops !== undefined && est.loops.length > 0) {
     const wallOff =
       toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
-    const at = (r: (typeof est.loops)[number]): [number, number] =>
-      r.offset_mm !== undefined
-        ? [r.start_mm[0] - wallOff * r.offset_mm[0], r.start_mm[1] - wallOff * r.offset_mm[1]]
+    const at = (r: (typeof est.loops)[number]): [number, number] => {
+      const o = r.offset_mm;
+      return finitePair(o)
+        ? [r.start_mm[0] - wallOff * o[0], r.start_mm[1] - wallOff * o[1]]
         : r.start_mm;
+    };
     return { entry: at(est.loops[0]!), exit: at(est.loops[est.loops.length - 1]!) };
   }
   // Profile: lead-in start and contour start from the
@@ -7980,7 +7994,8 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     const rings = cutting !== null && cutting.length > 0 ? cutting : est.loop_rings;
     const first = rings[0]!;
     const last = rings[rings.length - 1]!;
-    const vOf = (r: (typeof rings)[number]) => r.offset_mm ?? r.outward_mm;
+    const vOf = (r: (typeof rings)[number]) =>
+      finitePair(r.offset_mm) ? r.offset_mm : finitePair(r.outward_mm) ? r.outward_mm : undefined;
     const vFirst = vOf(first);
     const vLast = vOf(last);
     if (
@@ -8049,7 +8064,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   }
   if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [sx, sy] = est.start_mm;
-    const [ux, uy] = est.offset_mm ?? est.outward_mm;
+    const [ux, uy] = finitePair(est.offset_mm) ? est.offset_mm : est.outward_mm;
     const perim = est.perimeter_mm ?? 0;
     const stepover = Math.max(e.tool.stepover_mm, 0.1);
     const ends = facingRasterEnds(est, toolR, stepover);
