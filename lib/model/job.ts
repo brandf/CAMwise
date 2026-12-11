@@ -1512,6 +1512,75 @@ export interface LayerEstimate {
    * loop_count/even-split forms byte-identical. Layout
    * translates the records into sheet frame like
    * outline_segs. */
+  /** Piecewise placed-0 first-segment record
+   * (v426firstsegpiecewise, tabbedfirstseg \u00a74.2 +
+   * grainfirstseg \u00a74.2): pieces [dLo, dHi, a, b] --
+   * the generator's first bottom-traversal segment length
+   * on a SINGLE contour is seg = a + b*d for offset
+   * distance d in [dLo, dHi] (d = through wallOff / outer
+   * toolR + allowance), the climb-default traversal.
+   * seg(d) is linear within a regime but breaks where the
+   * regime changes (through rounded rect: constant 30
+   * until corner arcs vanish at d > r, then 40 - 2d), so
+   * a single [a, b, dMax] window (first_seg_mm,
+   * v426tabbedfirstseg) caps early on those shapes and
+   * the estimator prices the tabThick/feed bound at
+   * production radii; the piecewise record carries each
+   * verified regime as its own piece. A degenerate piece
+   * [d, d, seg, 0] is a point knot: the outer farthest-
+   * point selection jumps in narrow d bands (outer
+   * rounded rect 40x20 r5 climb seg 9.988 at d = 3.175
+   * vs the regime line's 2.854), and a sampled jump is
+   * recorded exactly at its sample d, priced ahead of
+   * any interval piece covering it. In a gap between
+   * pieces, absent, or hostile the bound stands, never
+   * invented. Emitted on PROFILE_THRU and THROUGH_CUT
+   * ests; a merge drops it (multi-contour placed-0 loops
+   * fly flat exact). Layout translation does not move it
+   * (a length form). Composition: at the stack merge the
+   * single-window first_seg_mm stays as the fallback
+   * between this record and the bound. */
+  first_seg_pw_mm?: [number, number, number, number][];
+  /** The piecewise record for the REVERSED traversal
+   * (v426firstsegpiecewise): same piece form, measured
+   * on the flipped contour (through inward reversed,
+   * outer outward unreversed + farthest rotation) the
+   * generator flies when the loop flips from the climb
+   * default -- conventional layer default or
+   * grain-aligned (loop_long_axis == sheet grain,
+   * decideLoopCutDirection). Priced only when flipped;
+   * a stored rev record without loop_long_axis never
+   * invents a grain flip (bound stands), while a
+   * conventional default still prices it. Merge drops
+   * it with first_seg_pw_mm; composition keeps
+   * first_seg_rev_mm (v426grainfirstseg) as fallback. */
+  first_seg_rev_pw_mm?: [number, number, number, number][];
+  /** The loop's bbox long axis (v426firstsegpiecewise;
+   * same field/semantics as v426grainfirstseg): "x" |
+   * "y", absent when (near-)square (no long axis, never
+   * grain-flipped) or unmeasured. The estimator mirrors
+   * decideLoopCutDirection with it + the settings'
+   * grain_direction. Classify frame = final rotated
+   * frame; layout translates only, so it stays valid.
+   * Merge drops it (a union's axis is not a wire's). */
+  loop_long_axis?: "x" | "y";
+  /** Through-cut wire outlines for lobe-split tab pricing
+   * (v426tabbedlobesplit, tabbedbottom §4.3): one entry
+   * per through-cut wire in wire order, positionally
+   * against loop_count — the wire's OutlineSegRecords
+   * when the wire PINCHES (narrowest passage under its
+   * bbox min dimension, so an inward offset can split
+   * into lobes the generator distributes tabs over),
+   * else null (a plain wire flies one contour). Emitted
+   * only on a pinched wire's est; merge pads a missing
+   * side with nulls per wire (missing = unpinched), and
+   * drops the field when a side's wire count is unknown.
+   * The estimator offsets a recorded wire at wallOff
+   * (offsetLoopAll, the generator's own lobes) and
+   * distributes tabs over the flown contour perimeters;
+   * absent/incomplete/bogus records price the even-split
+   * form byte-identical. Layout translates the records
+   * into sheet frame like outline_segs. */
   loop_outlines?: (OutlineSegRecord[] | null)[];
   /** Per-contour lead-in anchors (v426outlinemultiloopcap):
    * one [x, y, ux, uy] record per outer outline loop, in
