@@ -44,14 +44,14 @@ describe("sharedStepSiblingRegion: filleted sibling measured on wall outline", (
   });
 
   test("filleted rect sibling: wall lands on face, full-face pair", () => {
-    // Floor 82..142 x 18..82, filletRc 2 -> wall 80..140 x 16..84.
+    // Floor 82..142 x 18..82, filletRc 2 -> wall 80..144 x 16..84.
     const region = sharedStepSiblingRegion!(
       rectSegs(82, 18, 142, 82), rectPoly(82, 18, 142, 82), [], 2)!;
     expect(region).not.toBeNull();
     const xs = region.poly.map((p) => p.x);
     const ys = region.poly.map((p) => p.y);
     expect(Math.min(...xs)).toBeCloseTo(80, 9);
-    expect(Math.max(...xs)).toBeCloseTo(140, 9);
+    expect(Math.max(...xs)).toBeCloseTo(144, 9);
     expect(Math.min(...ys)).toBeCloseTo(16, 9);
     expect(Math.max(...ys)).toBeCloseTo(84, 9);
     // Raw floor region shares no interval with the face.

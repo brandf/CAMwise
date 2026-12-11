@@ -6186,6 +6186,35 @@ export function islandWallGapSecondMm(
   };
 }
 
+/** The shared-step region one deeper sibling contributes
+ * (v426sharedstepfillet, childfilletexpand §4.4): the
+ * generator's stepDeeperRegions reads the sibling's layer
+ * loops, and a floor-filleted sibling's layer carries the
+ * V4.17 fillet-expanded WALL outline (outer) with raw island
+ * inner loops — so the region measured here is the expanded
+ * outer poly with innerPolys unchanged, not the floor poly.
+ * A filleted sibling whose wall shares the proving face
+ * (floor edge inset filletRc from it) previously skipped
+ * outright and emitted no pair. Fillet-less (or a hostile
+ * radius) is identity — same refs, byte-identical regions.
+ * A filleted outline the offsetter cannot expand (spline)
+ * returns null: the sibling keeps skipping, never admitted
+ * on an unproven outline. */
+export function sharedStepSiblingRegion(
+  segs: ClassSeg[],
+  poly: Pt[],
+  innerPolys: Pt[][],
+  filletRc: number | undefined | null,
+): SharedStepRegion | null {
+  if (filletRc === undefined || filletRc === null ||
+      !(filletRc > 0) || !Number.isFinite(filletRc)) {
+    return { poly, innerPolys };
+  }
+  const expanded = expandPocketOutline(segs, poly, filletRc);
+  if (!expanded) return null;
+  return { poly: expanded.poly, innerPolys };
+}
+
 /** The island contour fields (v426islandsteinerconcave):
  * contour_factor is the exact outward-offset factor F of
  * offsetLoop(island, +d) — length perim + F*d, the
@@ -8529,15 +8558,19 @@ async function classifySolid(
         // v426sharedsteprecord: proven shared-step pairs on
         // the proving face against deeper pockets sharing
         // it, so the planner can admit the non-rectangular
-        // step rescue the rect-fill proof cannot. Filleted
-        // siblings are skipped (their layer outline is the
-        // expanded one, not the floor poly measured here).
+        // step rescue the rect-fill proof cannot. A
+        // floor-filleted sibling is measured on its
+        // fillet-expanded wall outline, the outline its
+        // layer carries (v426sharedstepfillet); a spline
+        // filleted sibling still skips (null region).
         const sharedStep = wallGapClip !== null
           ? islandSharedStepMm(segs, innerSegs, pockets
               .filter((q) => q !== p && !q.suppressed &&
-                q.depth > p.depth && q.poly.length > 2 &&
-                !floorFilletByPocket.has(q))
-              .map((q) => ({ poly: q.poly, innerPolys: q.innerPolys })))
+                q.depth > p.depth && q.poly.length > 2)
+              .map((q) => sharedStepSiblingRegion(
+                q.segs, q.poly, q.innerPolys,
+                floorFilletByPocket.get(q)))
+              .filter((r): r is SharedStepRegion => r !== null))
           : null;
         // v426islandthicknessfield: the island region's
         // reach from the wall — separates the hairline
