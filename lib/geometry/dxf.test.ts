@@ -577,3 +577,102 @@ describe("DXF signature — implicit layers (v426implicitlayer)", () => {
     expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", "CUT"])).toBe(IMPLICIT_SIG);
   });
 });
+
+// ---- v426sighostile: missing group codes + layer-name trim ----
+// classifylocal §4 residuals. Census on ce75833: corpus
+// (docs-v4+test+lib, 251 DXFs) lib==checker 251/251, zero
+// files exercise either corner (no missing LINE/CIRCLE/ARC
+// code, no whitespace/empty entity or table layer, no
+// missing code 8). Oracle = repo .venv ezdxf 1.4.5 readfile
+// + the canonical tuple construction. Measured oracle rule:
+// entity/table layer names are verbatim (no trim; empty and
+// whitespace-only preserved, duplicate-after-trim stays two
+// names); missing code 8 defaults layer "0"; a point whose
+// x code (10/11) is absent defaults whole to (0.0, 0.0), the
+// y code discarded; missing radius (40) defaults to the
+// int 1 (tuple repr "1", not "1.0"); missing ARC angles
+// default to int 0 (50) / int 360 (51). Where ezdxf refuses
+// the file (x present but y absent; unparseable numeric) no
+// oracle hash exists — decision: y defaults 0.0 and an
+// unparseable value reads as absent, so lib==checker still
+// holds. No version change: the oracle defines the
+// canonical form, both signers were nonconformant on
+// hostile files only, every recorded/corpus hash stands.
+// Literals pinned identically in scripts/dxf-check.test.ts.
+describe("DXF signature — hostile corners (v426sighostile)", () => {
+  const wrap = (ents: string, layers = ["0", "Defpoints", "CUT"]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    layers.map((l) => `  0\nLAYER\n  2\n${l}\n 70\n0\n 62\n7\n  6\nContinuous\n`).join("") +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`;
+  const ent = (t: string, codes: [number, string][]): string =>
+    `  0\n${t}\n` + codes.map(([c, v]) => ` ${c}\n${v}\n`).join("");
+  const LINE: [number, string][] = [[8, "CUT"], [10, "1.0"], [20, "2.0"], [11, "3.0"], [21, "4.0"]];
+  const without = (base: [number, string][], code: number) => base.filter(([c]) => c !== code);
+  const lineOn = (layer: string) =>
+    ent("LINE", [[8, layer], [10, "0.0"], [20, "0.0"], [11, "1.0"], [21, "1.0"]]);
+
+  test("missing group codes sign with the ezdxf defaults", () => {
+    // Point x absent: whole point (0.0, 0.0), y discarded.
+    expect(dxfSignature(wrap(ent("LINE", without(LINE, 10))))).toBe(
+      "45c91280c9880d524d97be31d4dd3b870b3f499bc1463a08b0cd6adc92b09412");
+    expect(dxfSignature(wrap(ent("LINE", without(LINE, 11))))).toBe(
+      "b36254ca5ca3acfd78aae06bd3f9c24daac7c33b0c9eba8bec120eed38b5aaf6");
+    // x present, y absent: ezdxf refuses; decision y = 0.0.
+    expect(dxfSignature(wrap(ent("LINE", without(LINE, 20))))).toBe(
+      "242d039667e64784080c0c2f91f53081f20baf519ba2dc8a658db746aa7b34a8");
+    const CIRCLE: [number, string][] = [[8, "CUT"], [10, "1.0"], [20, "2.0"], [40, "3.0"]];
+    expect(dxfSignature(wrap(ent("CIRCLE", without(CIRCLE, 10))))).toBe(
+      "20f65e58fa073ccd48fb4f907c6feed5ed1b1e8405967bf3e91d3851adc061fe");
+    // Missing radius: int 1 in the tuple, not 1.0.
+    expect(dxfSignature(wrap(ent("CIRCLE", without(CIRCLE, 40))))).toBe(
+      "7fda1afb786b78f73380a604beae9d7c69d882cf795a9b15b5a1e4eca247c7d1");
+    // Unparseable numeric reads as absent (ezdxf refuses).
+    expect(dxfSignature(wrap(ent("CIRCLE", [[8, "CUT"], [10, "1.0"], [20, "2.0"], [40, "abc"]])))).toBe(
+      "7fda1afb786b78f73380a604beae9d7c69d882cf795a9b15b5a1e4eca247c7d1");
+    const ARC: [number, string][] = [[8, "CUT"], [10, "1.0"], [20, "2.0"], [40, "5.0"], [50, "10.0"], [51, "90.0"]];
+    expect(dxfSignature(wrap(ent("ARC", without(ARC, 40))))).toBe(
+      "5283ff25b40396adc00734579f7486a45ff3ddefac1b81ac9ff7afa30ef15388");
+    expect(dxfSignature(wrap(ent("ARC", without(ARC, 50))))).toBe(
+      "7e75c7835c7909cd21390cd6e4ff8f0a0e0a92226c942531b4ac833c93da851d");
+    expect(dxfSignature(wrap(ent("ARC", without(ARC, 51))))).toBe(
+      "a19cc0b38c54ab03aaf85f97397265b239e34378bd7a58cac40f5712eaa128e7");
+    // Missing code 8: layer defaults "0" (present-but-empty
+    // stays "", pinned below — absent and empty differ).
+    expect(dxfSignature(wrap(ent("LINE", without(LINE, 8))))).toBe(
+      "6f399dacc109256aa167b41226b46f5c00dc3cc191a0ba11834045d995a643dc");
+  });
+
+  test("layer names are verbatim — no trim, either side", () => {
+    expect(dxfSignature(wrap(lineOn(" CUT")))).toBe(
+      "c91577edaa2da889d18515e4037a17c60e2c5c9c271dc6f8d1db1d4fe39778c5");
+    expect(dxfSignature(wrap(lineOn("CUT ")))).toBe(
+      "455de62718ee576d8d8b23fe1232d0b9ea691854756ad9389f2919ae5c2e2abf");
+    expect(dxfSignature(wrap(lineOn("  CUT  ")))).toBe(
+      "0f97d35056a328e311938e1de6a3f5bc041747b89ae81f0c7704fa12b6629404");
+    // Tab padding: Python repr escapes it in the tuple.
+    expect(dxfSignature(wrap(lineOn("\tCUT\t")))).toBe(
+      "5c99117192bbe0b5ade742c7d4d579ff196cfb5869ccc6a038b9003e0c24e315");
+    expect(dxfSignature(wrap(lineOn("   ")))).toBe(
+      "3f635ff985bc7e192bf1bffff2e503323fd42ea75a49e2a91d70cfac8ab25df0");
+    expect(dxfSignature(wrap(lineOn("")))).toBe(
+      "4584576b349a771dde77b128129b2650cb0c8b005395f3bfb1c2ec2ab0a0f31b");
+    // Internal whitespace is part of the name, both sides.
+    expect(dxfSignature(wrap(lineOn("CU T"), ["0", "Defpoints", "CU T"]))).toBe(
+      "2369579e9541e3a9aef6e17d7b610d66230e057d559fa59dc1d0cdbdeca8c582");
+    // Duplicate-after-trim stays two distinct names.
+    expect(dxfSignature(wrap(lineOn("CUT") + lineOn(" CUT ")))).toBe(
+      "71b1aabc2147659c5ad491d5f60e2b17a417e9466fe3c2005e50fa9a2ab0858e");
+    expect(dxfSignature(wrap(lineOn("CUT"), ["0", "Defpoints", "CUT", " CUT "]))).toBe(
+      "81b191df8418894293f234d051c147ff8c2e1ebc4117eb4584ce6b5850a96971");
+    expect(dxfSignature(wrap(lineOn("CUT"), ["0", "Defpoints", " CUT"]))).toBe(
+      "eb3cd087dc039048e680be2e55a2ff496cbe3fd28648b4eb187a532a90985058");
+    // LWPOLYLINE code 8 is verbatim / defaults "0" too.
+    const lwpl = (layer: string | null) =>
+      "  0\nLWPOLYLINE\n" + (layer === null ? "" : `  8\n${layer}\n`) +
+      " 90\n2\n 70\n0\n 10\n0.0\n 20\n0.0\n 10\n1.0\n 20\n1.0\n";
+    expect(dxfSignature(wrap(lwpl(" CUT")))).toBe(
+      "06de8044742555a157e13c708a59e4abcb4f6a629fbdfd94e1f1a91b1d1ea7ea");
+    expect(dxfSignature(wrap(lwpl(null)))).toBe(
+      "8da47c394fc6c81403c0213705bca899b3431aecbd814769aa9979438efd3046");
+  });
+});
