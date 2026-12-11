@@ -12,7 +12,7 @@
 // ground truth of the eroded region (see battery_trimoffset log).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { distToLoop, offsetLoop, offsetLoopAll, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
+import { distToLoop, offsetLoop, offsetLoopAll, offsetLoopRaw, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -1311,5 +1311,124 @@ describe("exact tangency crossings (v426trimtangencycross)", () => {
     expect([a.n, m.n, b.n]).toEqual([1, 1, 1]);
     expect(m.area).toBeCloseTo(5416.282, 2);
     expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.05);
+  });
+});
+
+// v426outwardttouchcensus — census of outward pinch/T-touch forms
+// beyond the V-notch B2 spike (segscrosstolerance §4.2: general
+// outward touch acceptance, DONE awaiting cohort merge, is not
+// V-notch-scoped). Census on base ce75833 (probe2 grid 1880 cells
+// rect/V/trap/bite/dogbone/keyhole/two-notch/hook/unequal-V/miter
+// x d{0.4..9.525}, base strict vs acceptance flown; probe5 fuzz
+// 160 rectilinear/star cells, no flips — exact touches are
+// construction-made, not random):
+//  - Exact-touch forms already fly on base and are priced /
+//    continuous from the wide side: rect notch w=2d slit
+//    (estimator filled only at d>w/2 strict, so equality prices
+//    the dive), dogbone bay w=2d, keyhole channel w=2d, arc bite
+//    r=d. Acceptance changes nothing there.
+//  - Hook channel w=2d exact: base splits 2 lobes 310.397, raw
+//    301.896 == the w>2d flown length — acceptance flying the
+//    single kiss loop is the continuous, correct resolution.
+//  - V B2 spike flies priced (227.303); the 7 float-flipped B2
+//    cells are segscrosstolerance's fix, not re-pinned here.
+//  - SHOULD-SPLIT form 1 (direct consumers): deep narrow V /
+//    keyhole dive — raw loop touches at the mouth vertices and
+//    dives, segment midpoints sit closer than d-0.02 to the wall
+//    (gouge). offsetLoopAll bridges via its midpoint guard, but
+//    direct offsetLoop consumers (island finish, classify miter
+//    outline) have no such guard: under unscoped acceptance
+//    offsetLoop flies the dive (V2x20 raw 280.372 vs bridge
+//    219.983; keyhole w2 raw 306.166 vs split 262.895). The
+//    decision pin below: offsetLoop stays null there. M2 scopes
+//    acceptance with the midpoint gate so this survives the
+//    segscrosstolerance composition.
+//  - SHOULD-SPLIT form 2 (priced bridge): shallow rect notch
+//    h<d, w<2d near 2d (w6h1 d3.175: base bridges 220.505,
+//    acceptance flies the dent raw 222.649; band w in [~5.5,2d),
+//    delta <=3.144 at d3.175, <=13.594 at d9.525 in grid). The
+//    trimrecord estimator prices the filled bridge there, so
+//    acceptance under-prices until the estimator prices the
+//    dent band or acceptance is scoped by form — filed residual,
+//    pinned here so the composition cannot silently flip it.
+//  - Rect rescue w1.999h0.5 d1: base offsetLoopAll [] (contour
+//    dropped), acceptance flies 207.285 ~= exact-w2d 207.283 —
+//    acceptance rescues; no pin against it.
+// Inward/mixed/zero strict unmoved (waist tests above; mixed
+// per-segment pin below).
+describe("outward T-touch census decision pins (v426outwardttouchcensus)", () => {
+  const rectNotch = (w: number, h: number): Loop => polyLoop([
+    { x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: 25 + w / 2, y: 50 },
+    { x: 25 + w / 2, y: 50 - h }, { x: 25 - w / 2, y: 50 - h }, { x: 25 - w / 2, y: 50 }, { x: 0, y: 50 },
+  ]);
+  const vNotch = (w: number, h: number): Loop => polyLoop([
+    { x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: 25 + w / 2, y: 50 },
+    { x: 25, y: 50 - h }, { x: 25 - w / 2, y: 50 }, { x: 0, y: 50 },
+  ]);
+  const hook = (w: number): Loop => polyLoop([
+    { x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: 30 + w, y: 50 },
+    { x: 30 + w, y: 20 }, { x: 15, y: 20 }, { x: 15, y: 20 + w }, { x: 30, y: 20 + w },
+    { x: 30, y: 50 }, { x: 0, y: 50 },
+  ]);
+  const segLen = (s: Seg): number => s.kind === "line"
+    ? Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y)
+    : s.r * (() => {
+        const span = ((s.a1 - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        return s.ccw ? span : 2 * Math.PI - span;
+      })();
+  const len = (segs: Seg[] | null): number =>
+    segs ? segs.reduce((a, s) => a + segLen(s), 0) : NaN;
+  const allLen = (lobes: Seg[][]): number => lobes.reduce((a, l) => a + len(l), 0);
+
+  test("deep narrow V dive: offsetLoop null, bridge flies (direct-consumer guard)", () => {
+    expect(offsetLoop(vNotch(2, 20), 3.175)).toBeNull();
+    const all = offsetLoopAll(vNotch(2, 20), 3.175);
+    expect(all.length).toBe(1);
+    expect(allLen(all)).toBeCloseTo(219.983, 2);
+    // The raw dive acceptance would fly unscoped:
+    expect(len(offsetLoopRaw(vNotch(2, 20), 3.175))).toBeCloseTo(280.372, 2);
+  });
+
+  test("V B2 spike flies priced; shallow V (Cvanish family) unmoved", () => {
+    expect(len(offsetLoop(vNotch(4, 10), 3.175))).toBeCloseTo(227.303, 2);
+    expect(allLen(offsetLoopAll(vNotch(40, 1), 9.525))).toBeCloseTo(259.897, 2);
+  });
+
+  test("rect notch w=2d exact: slit flies, priced dive at equality", () => {
+    expect(len(offsetLoop(rectNotch(6.35, 20), 3.175))).toBeCloseTo(257.224, 2);
+    expect(allLen(offsetLoopAll(rectNotch(6.35, 20), 3.175))).toBeCloseTo(257.224, 2);
+    // Deep filled notch still bridges (proper crossing / midpoint):
+    expect(allLen(offsetLoopAll(rectNotch(6, 20), 3.175))).toBeCloseTo(221.807, 2);
+  });
+
+  test("shallow rect notch w6h1: priced bridge stands (dent band residual)", () => {
+    expect(offsetLoop(rectNotch(6, 1), 3.175)).toBeNull();
+    expect(allLen(offsetLoopAll(rectNotch(6, 1), 3.175))).toBeCloseTo(220.505, 2);
+    // The dent raw loop unscoped acceptance would fly (+2.144):
+    expect(len(offsetLoopRaw(rectNotch(6, 1), 3.175))).toBeCloseTo(222.649, 2);
+  });
+
+  test("hook channel w=2d exact: raw kiss loop is the w>2d flown length", () => {
+    expect(len(offsetLoopRaw(hook(4.7625), 2.38125))).toBeCloseTo(301.896, 2);
+    expect(allLen(offsetLoopAll(hook(5), 2.38125))).toBeCloseTo(301.896, 2);
+  });
+
+  test("dogbone bay w=2d exact flies; wider offset bridges", () => {
+    expect(len(offsetLoop(dogbone(0.18), 0.5))).toBeCloseTo(39.563, 2);
+    expect(allLen(offsetLoopAll(dogbone(0.18), 0.75))).toBeCloseTo(34.901, 2);
+  });
+
+  test("mixed/zero per-segment offsets stay strict; all-positive flies", () => {
+    expect(offsetLoop(rectNotch(6.35, 20),
+      [3.175, 3.175, 3.175, 0, 3.175, 6.35, 3.175, 3.175])).toBeNull();
+    expect(len(offsetLoop(rectNotch(6.35, 20),
+      [3.175, 3.175, 3.175, 2, 3.175, 4.35, 3.175, 3.175]))).toBeCloseTo(255.378, 2);
+  });
+
+  test("hostile offsets invent no contour", () => {
+    const sq = polyLoop([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);
+    expect(offsetLoop(sq, NaN)).toBeNull();
+    expect(offsetLoop(sq, [1, NaN, 1, 1])).toBeNull();
+    expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
   });
 });
