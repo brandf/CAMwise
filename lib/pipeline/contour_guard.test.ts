@@ -509,14 +509,22 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       estProfile(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st),
     ).toBeCloseTo(22.442, 3);
     expect(estFinish(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st)).toBeCloseTo(12.505, 3);
-    // Base bogus: extra join theta 3.137 at perim 10000
-    // prices 453.935/300.161 (exact > 0 under-price, the
-    // kinkjoinbogus sibling form); string theta 21.721;
-    // arc theta -100 at perim 10000 975.241; concave arc
-    // r -2 over-subtracts the vanish (22.270 vs legit
-    // 22.442); r NaN/huge price the no-vanish form.
+    // Plausible-but-large join theta 3.137 (term 872 <=
+    // 1000) stands by the cap philosophy, like the delta.
+    expect(
+      estProfile(
+        profile({ perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.137, 9999]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(453.935, 3);
+    // Base bogus: extra join theta 3.139 (term > 1000) at
+    // perim 10000 prices 27.300/15.743 (exact > 0
+    // under-price, the kinkjoinbogus sibling form); string
+    // theta 21.721; arc theta -100 at perim 10000 975.241;
+    // concave arc r -2 over-subtracts the vanish (22.270
+    // vs legit 22.442); r NaN/Inf price the no-vanish form.
     const bogus: PlanInputLayer["est"][] = [
-      { perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.137, 9999]] },
+      { perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.139, 9999]] },
       { ...l40, contour_round_joins: [...joins(5), ["1.571", 9999]] as never },
       { ...l40, contour_round_joins: [...joins(5), [-1.571, 9999]] },
       { perimeter_mm: 10000, ...l40, contour_arcs: [[-100, 5]] },
@@ -531,15 +539,16 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       expect(estProfile(profile(est), tool, st)).toBeCloseTo(steinerP, 3);
       expect(estFinish(profile(est), tool, st)).toBeCloseTo(steinerF, 3);
     }
-    // Aggregate join b past the 1000/loop cap (100 x 1.571
-    // against a legit scalar round) under-prices at large
-    // perim on base; the cap scales with loop_count.
+    // Aggregate join b past the 1000/loop cap (600 x 1.571,
+    // b = 1200, against a legit scalar round) under-prices
+    // at large perim on base (9251.187 vs Steiner
+    // 10007.128); under the cap it stands by cap philosophy.
     expect(
       estProfile(
-        profile({ perimeter_mm: 10000, ...l40, contour_round_joins: joins(100) }),
+        profile({ perimeter_mm: 100000, ...l40, contour_round_joins: joins(600) }),
         tool, st,
       ),
-    ).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(10007.128, 3);
   });
 
   test("malformed whole-field/entry forms price Steiner, never throw", () => {

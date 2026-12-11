@@ -679,7 +679,10 @@ export interface LayerEstimate {
    * from d ≈ 7.42), so it carries its own edges:
    * outerContourPerim subtracts the excess only when
    * dMin ≤ d ≤ dMax (dMax 9999 when the gouge guard never
-   * refuses). Absent field (a layer predating it, or no
+   * refuses); a charged window outside the emitted form
+   * (dMin < 0 or dMax > 9999, v426kinkwindowguard) prices
+   * the Steiner fallback, gated-off windows keep the miter
+   * price. Absent field (a layer predating it, or no
    * kink junction emits outward at any radius) prices the
    * miter baseline — the old over-price. Emitted only when
    * non-empty, like `contour_kink_joins`; the merge case

@@ -4283,33 +4283,89 @@ function outerContourPerim(
   }
   const joins = e.contour_round_joins;
   if (joins === undefined && e.contour_round > 0) return steiner;
+  // Charged-term plausibility (v426kinkwindowguard,
+  // kinkjoinbogus §4.2-4.3): the sibling terms below charge
+  // unconditionally outward (the join dMax is the inward
+  // guard and never gates here; the arc swing window is
+  // inward-only), so a bogus theta/sweep/radius is a charged
+  // bogus term — estFacing's guards, mirrored: a join theta
+  // is 0 (rounded-to-zero) or a plausibleJoinTerm, the
+  // aggregate b stays under the shared 1000/loop cap (a
+  // consistent scalar round past it already prices Steiner
+  // above), an arc entry is a plausibleArc. A malformed
+  // whole field or entry (non-array, non-number charged
+  // component) prices Steiner instead of throwing/coercing.
+  if (
+    (joins !== undefined && !Array.isArray(joins)) ||
+    (e.contour_arcs !== undefined && !Array.isArray(e.contour_arcs)) ||
+    (e.contour_kink_joins_out !== undefined &&
+      !Array.isArray(e.contour_kink_joins_out))
+  ) {
+    return steiner;
+  }
   let b = 0;
-  for (const [theta] of joins ?? []) b += 2 * Math.tan(theta / 2);
-  const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
+  for (const join of joins ?? []) {
+    if (!Array.isArray(join)) return steiner;
+    const theta: unknown = join[0];
+    if (typeof theta !== "number" || (theta !== 0 && !plausibleJoinTerm(theta))) {
+      return steiner;
+    }
+    b += 2 * Math.tan(theta / 2);
+  }
+  if (b > DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, contours)) return steiner;
+  let arcSweep = 0;
+  for (const arc of e.contour_arcs ?? []) {
+    if (!Array.isArray(arc)) return steiner;
+    const [theta, r]: unknown[] = arc;
+    if (typeof theta !== "number" || typeof r !== "number" || !plausibleArc(theta, r)) {
+      return steiner;
+    }
+    arcSweep += theta;
+  }
   // Outward kink joins (v426kinkfinish, see above): subtract
   // the sharp sum's kink excess per junction emitting at d.
   // Hand/stored records are not trusted as-is
-  // (v426kinkjoinbogus, kinkconcavejunction §4.4): the
-  // classifier only emits delta in (0, pi) (rounding to
-  // 0.000 at 3 dp for a hairline kink), but a bogus charged
-  // delta near pi subtracts an excess of ~2513 (delta 3.14),
-  // pulling the factor far below the cap so exact > 0 at
-  // large perim under-prices (perim 10000: 210.577 s against
-  // Steiner 1007.128), a negative delta adds, and many
-  // plausible records sum unbounded. Same guard as
-  // estFacing's charged kink term: a charged record is
-  // plausible only for delta 0 or a plausibleJoinTerm delta,
-  // the charged excess sum stays under the 1000/loop cap,
-  // and a malformed entry is bogus — implausible prices
-  // Steiner per loop. Gated-off records are not charged and
-  // do not trigger the fallback.
+  // (v426kinkjoinbogus + v426kinkwindowguard, conjunctive):
+  // the classifier only emits delta in (0, pi) (rounding to
+  // 0.000 at 3 dp for a hairline kink), dMin > 0 (stored
+  // >= 0.001 after inward rounding; 0 is the hand form) and
+  // dMax <= 9999 (the never-refuses sentinel). A charged
+  // record is plausible only for delta 0 or a
+  // plausibleJoinTerm delta inside a finite, in-range
+  // window; the charged excess sum stays under the
+  // 1000/loop cap; a malformed entry or non-number edges
+  // that would charge by coercion are bogus. Implausible
+  // prices Steiner per loop. Gated-off records (NaN/
+  // inverted/excluding d) are not charged and keep the
+  // miter price.
   let kinkExcess = 0;
   for (const rec of e.contour_kink_joins_out ?? []) {
     if (!Array.isArray(rec)) return steiner;
-    const [delta, dMin, dMax] = rec;
-    if (d >= dMin && d <= dMax) {
-      if (delta !== 0 && !plausibleJoinTerm(delta)) return steiner;
+    const [delta, dMin, dMax]: unknown[] = rec;
+    if (
+      typeof dMin === "number" &&
+      typeof dMax === "number" &&
+      d >= dMin &&
+      d <= dMax
+    ) {
+      if (
+        typeof delta !== "number" ||
+        !Number.isFinite(dMin) ||
+        !Number.isFinite(dMax) ||
+        dMin < 0 ||
+        dMax > 9999 ||
+        (delta !== 0 && !plausibleJoinTerm(delta))
+      ) {
+        return steiner;
+      }
       kinkExcess += 2 * Math.tan(delta / 2) - delta;
+    } else if (
+      (typeof dMin !== "number" || typeof dMax !== "number") &&
+      d >= (dMin as number) &&
+      d <= (dMax as number)
+    ) {
+      // Non-number edges that would charge by coercion.
+      return steiner;
     }
   }
   if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
