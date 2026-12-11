@@ -169,30 +169,26 @@ describe("estProfile outer contour: exact outward factor", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(19.115, 3);
   });
 
-  // v426concavearcbite (concavearcvanish §4.1): at d >= r the
-  // semicircular bite's arc drops outward. Seg-sum flown drops
-  // pi*r - d*atan2(2r,d) under the cap price (10.172 mm at
-  // d = r = 5, 9.326 at d = 6.35), but the generator's moves
-  // fly the gap chord the dropped arc leaves (contourMoves
-  // lines to the next seg's end), so the moves over-price is
-  // only ~4.46 mm at both radii. The bounded term priced is
-  // (pi-2)*r - d*atan2(2r,d) + 2*r*d/hypot(2r,d) = 4.644 at
-  // d = 5, 4.687 at d = 6.35 (the long-neighbour moves limit;
-  // sweep improves 162/162, worsens 0, battery §0). Contour
-  // 152.480 at EM10 / 160.920 at EM12.70, not the cap's
-  // 157.124 / 165.606. RED on the base: estProfile reads
-  // 20.490 / 21.518, estFinish 11.442 / 12.007.
-  test("concave bite r5 at d >= r: bite term, estProfile 20.035/21.057", () => {
+  // v426concavearcbite + v426offsetgapheal: at d >= r the
+  // semicircular bite's arc drops outward and the offsetter
+  // heals the mouth with the two mouth-corner arcs (before
+  // the heal the seg list gapped and the moves flew the gap
+  // chord, gouging the far corner; the term then priced the
+  // gap-chord flown length). Mouth arcs sweep asin(r/d)
+  // each: healed contour is the cap less pi*r - 2*d*asin(r/d)
+  // (0 at d = r = 5, 4.194 at d = 6.35). Contour 157.124 at
+  // EM10 / 161.412 at EM12.70, not the cap's 157.124 / 165.606.
+  test("concave bite r5 at d >= r: healed bite term, estProfile 20.500/21.106", () => {
     const L = layer({
       perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
       contour_sharp: 12, contour_round: 14.283,
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(20.035, 3);
-    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.057, 3);
-    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(11.132, 3);
-    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(20.500, 3);
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.106, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(11.442, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.727, 3);
   });
 
   test("concave bite controls: survive/bogus/out-of-window keep cap price", () => {
@@ -923,7 +919,7 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.057, 3);
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.106, 3);
   });
 });
 
@@ -1330,7 +1326,7 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
     expect(estProfile(L, tool, st)).toBeCloseTo(27.174, 3);
   });
 
-  test("arc-bottom w4 h18 with the record: estProfile 26.984, not 30.955", () => {
+  test("arc-bottom w4 h18 with the record: estProfile 26.980, not 30.955", () => {
     // Bite arc term composes with the channel correction
     // (27.160 channel-only); measured on stack.
     const L = layer({
@@ -1340,7 +1336,7 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
       contour_round_joins: joins(6),
       contour_outer_channels: [[4, 42.283, 0, 2.031]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(26.984, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(26.980, 3);
   });
 
   test("unequal sides w4 h20/10 with the record: estProfile 27.176, not 28.382", () => {
@@ -1675,9 +1671,9 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    // Bite term (landed) prices 21.049; hook term does not
+    // Healed bite term prices 21.106; hook term does not
     // double-charge the sibling window.
-    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.057, 3);
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.106, 3);
   });
 
   test("controls bogus arcs keep factor price: theta -7 / r -5 / NaN / r 0", () => {
@@ -1751,12 +1747,12 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
   });
 
   test("twoBites without the record (stored): bounded bite term only", () => {
-    // Composed tree (cohort D): the concavearcbite bounded
-    // term prices unrecorded bites, so the no-record price
-    // is 29.694, not the factor 30.460; a valid matched
+    // Composed tree (cohort D): the healed bite term
+    // (v426offsetgapheal) prices unrecorded bites, so the
+    // no-record price is 29.731, not the factor 30.460; a valid matched
     // chain record gates that term (exact pins above, inert
     // factor pins above).
-    expect(estProfile(twoEst(), tool127, st)).toBeCloseTo(29.702, 3);
+    expect(estProfile(twoEst(), tool127, st)).toBeCloseTo(29.731, 3);
   });
 
   test("arc-neighbour west EM10/EM12.70: exact 29.655/30.661", () => {
@@ -1792,12 +1788,12 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
     // EM20 d10 = 2r but past concave R8: chain inert and
     // the recorded bite gates the bounded bite term, so the
     // with-record price is the vanish-only 36.468; without
-    // the record the bounded term prices the bite (35.976).
+    // the record the healed bite term prices the bite (35.950).
     // No double subtraction either way (cohort D composition).
     const tool20 = makeEndmill(20, st);
     expect(estProfile(layer({ ...est, contour_arc_bite_chains: chain }), tool20, st))
       .toBeCloseTo(36.473, 3);
-    expect(estProfile(layer(est), tool20, st)).toBeCloseTo(35.981, 3);
+    expect(estProfile(layer(est), tool20, st)).toBeCloseTo(35.950, 3);
   });
 
   test("hostile chain shapes price nothing, never throw, never under-price", () => {
@@ -2088,10 +2084,10 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
 
   test("record inert below r and past 2r: EM6.35 19.115, EM25.4 26.354 (bound stands)", () => {
     expect(estProfile(sym(), tool, st)).toBeCloseTo(19.115, 3);
-    expect(estProfile(sym(), makeEndmill(25.4, st), st)).toBeCloseTo(25.849, 3);
+    expect(estProfile(sym(), makeEndmill(25.4, st), st)).toBeCloseTo(25.815, 3);
   });
 
-  test("hostile/unmatched records price nothing: cap price 21.518/12.007 stands", () => {
+  test("hostile/unmatched records price nothing: healed bite term 21.106/11.727 stands", () => {
     for (const rec of [
       [5, Number.NaN, 1.571, 15, 15, 1.571, 1.571],
       [-5, 1.571, 1.571, 15, 15, 1.571, 1.571],
@@ -2100,16 +2096,16 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       [3, 1.571, 1.571, 15, 15, 1.571, 1.571],
     ]) {
       const L = sym({ contour_arc_bites: [rec] });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.057, 3);
-      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.106, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.727, 3);
     }
   });
 
-  test("hostile record shape prices nothing, never throws: cap 21.518/12.007 (verifier §5)", () => {
+  test("hostile record shape prices nothing, never throws: healed term 21.106/11.727 (verifier §5)", () => {
     for (const bites of [[null], { a: 1 }, "x", [42]]) {
       const L = sym({ contour_arc_bites: bites });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.057, 3);
-      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.106, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.727, 3);
     }
   });
 
@@ -2331,17 +2327,17 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
     expect(estProfile(both(), makeEndmill(25.4, st), st)).toBeCloseTo(39.153, 3);
   });
 
-  test("stored layer without the record keeps the cap price byte-identical", () => {
+  test("stored layer without the record prices the healed bite term", () => {
     // Cohort D composition: the unrecorded bite prices the
-    // concavearcbite bounded term (gate: bounded only for
-    // bites without any record), so stored/hostile read
-    // 33.846, not the base cap 34.314.
+    // healed bite term (v426offsetgapheal; gate: term only
+    // for bites without any record), so stored/hostile read
+    // 33.903, not the base cap 34.314.
     const stored = both({ contour_arc_bite_both: undefined });
-    expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(33.854, 3);
-    expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(19.823, 3);
+    expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(33.903, 3);
+    expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(19.856, 3);
   });
 
-  test("hostile records price nothing, never throw: cap 34.314", () => {
+  test("hostile records price nothing, never throw: healed term 33.903", () => {
     for (const rec of [
       [null], { a: 1 }, "x", [42],
       [[Number.NaN, 1.571, 8, 1.571, 6]],
@@ -2352,7 +2348,7 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
       [[5, 1.571, 9, 1.571, 6]],
     ]) {
       const L = both({ contour_arc_bite_both: rec });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(33.854, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(33.903, 3);
     }
   });
 
@@ -2947,7 +2943,7 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     // to unrecorded bites there); d>2r bound stands.
     expect(estProfile(layer(stairEst), makeEndmill(10, st), st)).toBeCloseTo(32.882, 3); // arcbitemouth exact form in HEAD
     expect(estProfile(layer(stairEst), makeEndmill(12.7, st), st)).toBeCloseTo(33.733, 3);
-    expect(estProfile(layer(symEst), makeEndmill(25.4, st), st)).toBeCloseTo(38.449, 3);
+    expect(estProfile(layer(symEst), makeEndmill(25.4, st), st)).toBeCloseTo(38.415, 3);
   });
 
   test("hostile records price the factor, never throw/invent", () => {

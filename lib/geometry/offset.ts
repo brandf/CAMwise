@@ -2485,11 +2485,95 @@ function offsetLoopRawDetailed(
         ) {
           // Healed above: the two mouth arcs are pushed.
         } else {
-          const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
-          const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
-          const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(dCur), a0, a1, ccw: true };
-          joinArcs.add(arc);
-          pushOut(arc, dCur, -1);
+          // Filled-bite heal (v426offsetgapheal, contourlength-
+          // segsum §4.1): a single dropped semicircular concave
+          // arc (phi ~ pi, outward uniform d >= r) leaves the
+          // neighbours non-adjacent, and the single join arc
+          // below (centre = prev mouth vertex, end angle toward
+          // cs) falls short of cs — the seg list gaps (6.180 mm
+          // at d = r = 5) and contourMoves flies the gap chord
+          // to the next seg's end, gouging the far mouth corner
+          // (flown min distance 2.954 mm at d = 5). The true
+          // offset boundary is the two mouth-corner arcs, radius
+          // d around each mouth vertex, meeting at the circles'
+          // intersection on the pe/cs side — the d -> r- limit
+          // of the surviving-arc contour (mouth arcs sweep
+          // asin(r/d) each; healed length is the Steiner cap
+          // less pi*r - 2*d*asin(r/d)).
+          // Guarded like the round join: sampled points must
+          // stay >= d - 0.02 from the true boundary, else the
+          // existing gapped join arc stands (hook phi > pi and
+          // shallow phi < pi arcs keep their existing forms and
+          // estimator terms; only the bite window heals, and
+          // outerContourPerim's bite term prices the healed
+          // contour with it).
+          let healed: Seg[] | null = null;
+          const prevIdx = kept[(i + n - 1) % n].idx, curIdx = kept[i].idx;
+          const droppedIdx = (prevIdx + 1) % segs.length;
+          if (
+            !adjacent && opts?.join !== "miter" &&
+            dPrev > 0 && dCur === dPrev &&
+            curIdx === (droppedIdx + 1) % segs.length
+          ) {
+            const dropped = segs[droppedIdx]!;
+            const vNext = segStart(curOrig);
+            const phi = dropped.kind === "arc" && !dropped.ccw
+              ? norm(dropped.a0 - dropped.a1) : 0;
+            const chordV = dist(vertex, vNext);
+            if (
+              phi >= Math.PI - 0.01 && phi <= Math.PI + 0.01 &&
+              chordV > 1e-9 && chordV <= 2 * dCur + 1e-9 &&
+              Math.abs(dist(pe, vertex) - dCur) < 1e-6 + 1e-9 * dCur &&
+              Math.abs(dist(cs, vNext) - dCur) < 1e-6 + 1e-9 * dCur
+            ) {
+              const mx = (vertex.x + vNext.x) / 2, my = (vertex.y + vNext.y) / 2;
+              const h = Math.sqrt(Math.max(0, dCur * dCur - (chordV / 2) ** 2));
+              const px = -(vNext.y - vertex.y) / chordV, py = (vNext.x - vertex.x) / chordV;
+              const side = Math.sign(
+                (vNext.x - vertex.x) * (pe.y - vertex.y) -
+                (vNext.y - vertex.y) * (pe.x - vertex.x),
+              ) || Math.sign(
+                (vNext.x - vertex.x) * (cs.y - vertex.y) -
+                (vNext.y - vertex.y) * (cs.x - vertex.x),
+              ) || 1;
+              const X = { x: mx + side * h * px, y: my + side * h * py };
+              const aPe = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
+              const aX1 = Math.atan2(X.y - vertex.y, X.x - vertex.x);
+              const aX2 = Math.atan2(X.y - vNext.y, X.x - vNext.x);
+              const aCs = Math.atan2(cs.y - vNext.y, cs.x - vNext.x);
+              const s1 = norm(aX1 - aPe), s2 = norm(aCs - aX2);
+              if (s1 > 1e-9 && s1 <= Math.PI + 0.01 && s2 > 1e-9 && s2 <= Math.PI + 0.01) {
+                const arcs: Seg[] = [
+                  { kind: "arc", c: vertex, r: dCur, a0: aPe, a1: aX1, ccw: true },
+                  { kind: "arc", c: vNext, r: dCur, a0: aX2, a1: aCs, ccw: true },
+                ];
+                let clear = true;
+                for (const arc of arcs) {
+                  if (arc.kind !== "arc") continue;
+                  const sweep = norm(arc.a1 - arc.a0);
+                  const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
+                  for (let k = 0; k <= steps && clear; k++) {
+                    const a = arc.a0 + (sweep * k) / steps;
+                    const p = { x: arc.c.x + arc.r * Math.cos(a), y: arc.c.y + arc.r * Math.sin(a) };
+                    if (distToLoopExact(p, { layer: "", segs, closed: true }) < dCur - 0.02) clear = false;
+                  }
+                }
+                if (clear) healed = arcs;
+              }
+            }
+          }
+          if (healed) {
+            for (const arc of healed) {
+              joinArcs.add(arc);
+              pushOut(arc, dCur, -1);
+            }
+          } else {
+            const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
+            const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
+            const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(dCur), a0, a1, ccw: true };
+            joinArcs.add(arc);
+            pushOut(arc, dCur, -1);
+          }
         }
       }
       pushOut(cur, dCur, kept[i].idx);

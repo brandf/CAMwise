@@ -39,6 +39,13 @@
 // XY geometry of contourMoves is unchanged — only the
 // arc-length accounting matches what is flown.
 //
+// Re-pin (v426offsetgapheal): the offsetter now heals the
+// filled bite with the two mouth-corner arcs, so the seg
+// list is continuous and flown == seg-sum == healed length
+// (EM10 157.124, EM12.7 161.412); the gap-form pins above
+// are the pre-heal record. flownSegs accounting stands for
+// any remaining gapped forms (hook/shallow).
+//
 // Run: bun test lib/execution/contour_length_flown.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
@@ -118,36 +125,44 @@ describe("contourLength flown accounting (bite d>=r)", () => {
   test("EM10 d=r: tab centres at flown arc-length centres", () => {
     const ops = buildBite(10);
     const { total } = level0Flown(ops);
-    expect(total).toBeCloseTo(152.883, 2);
+    expect(total).toBeCloseTo(157.124, 2);
     const tabs = ops[2]!.tabs!;
     expect(tabs.count).toBe(4);
+    // Centres exact except tab 3: placedTabSpans (chunk Q tab
+    // neighbour-edge fix) shifts it -2.75 to 95.452 — the even
+    // centre 98.202 sits on the healed mouth arc's zBot disc
+    // and the tab would be cut away by the neighbouring edge.
     tabs.positions.forEach((p, i) => {
-      expect(Math.abs(p.s_mm - (total * (i + 0.5)) / 4)).toBeLessThan(0.01);
+      const want = (total * (i + 0.5)) / 4 - (i === 2 ? 2.75 : 0);
+      expect(Math.abs(p.s_mm - want)).toBeLessThan(0.01);
     });
-    // Hard pins (flown centres); base read 18.369/55.107/91.845/128.583.
-    expect(tabs.positions.map((p) => p.s_mm)).toEqual([19.11, 57.331, 95.552, 133.773]);
+    // Hard pins (flown centres, tab 3 shifted); base read
+    // 18.369/55.107/91.845/128.583.
+    expect(tabs.positions.map((p) => p.s_mm)).toEqual([19.64, 58.921, 95.452, 137.483]);
   });
 
   test("EM12.7 d>r: tab centres at flown arc-length centres", () => {
     const ops = buildBite(12.7);
     const { total } = level0Flown(ops);
-    expect(total).toBeCloseTo(162.236, 2);
+    expect(total).toBeCloseTo(161.412, 2);
     const tabs = ops[2]!.tabs!;
     tabs.positions.forEach((p, i) => {
       expect(Math.abs(p.s_mm - (total * (i + 0.5)) / 4)).toBeLessThan(0.01);
     });
-    expect(tabs.positions.map((p) => p.s_mm)).toEqual([20.279, 60.838, 101.397, 141.956]);
+    expect(tabs.positions.map((p) => p.s_mm)).toEqual([20.176, 60.529, 100.882, 141.235]);
   });
 
   test("EM10 helical: Z linear in flown length, gap arc included", () => {
     const ops = buildBite(10);
     const { per, total } = level0Flown(ops);
-    // Gap chord endpoints unchanged: the gap arc still flies
-    // (15,25) -> (25,25) with i,j from its seg start — only the
-    // accounting changes, no geometry is invented.
+    // Healed mouth arcs (v426offsetgapheal): the reversed
+    // traversal flies (15,25) -> (20,20) -> (25,25) on the two
+    // mouth-corner arcs; the second arc's centre offset from
+    // the meet point (20,20) is i=5, j=0 (pre-heal this was
+    // the shifted-centre gap arc, i=4.472, j=-2.236).
     const gap = ops[0]!.moves.find((m) => m.t === "arc" && m.x === 25 && m.y === 25)!;
-    expect(gap.i).toBeCloseTo(4.472, 3);
-    expect(gap.j).toBeCloseTo(-2.236, 3);
+    expect(gap.i).toBeCloseTo(5, 3);
+    expect(gap.j).toBeCloseTo(0, 3);
     // Level 1 descends 5 -> 2 helically over the same contour.
     const contour = ops[1]!.moves.slice(2, -1);
     expect(contour.length).toBe(per.length);
@@ -182,7 +197,8 @@ describe("contourLength flown accounting (bite d>=r)", () => {
     // Lifted spans: centre +- (length/2 + toolR) = +-7.5.
     const want: number[] = [];
     for (let i = 0; i < 4; i++) {
-      const c = (total * (i + 0.5)) / 4;
+      // Tab 3 centre shifted -2.75 by placedTabSpans (above).
+      const c = (total * (i + 0.5)) / 4 - (i === 2 ? 2.75 : 0);
       want.push(c - 7.5, c + 7.5);
     }
     expect(events.length).toBe(want.length);

@@ -19,10 +19,11 @@
 // around (25,20) then around (15,20), radius d, meeting at
 // the circles' intersection (20,20) at d = 5, (20,23.914) at
 // d = 6.35 — the d -> r- limit of the surviving-arc contour.
-// Healed length is the Steiner cap exactly (perim + 2*pi*d:
-// 157.124 at d = 5, 165.606 at d = 6.35), so the estimator's
-// bite term (which priced the gap-chord flown length) is
-// removed in the same slice; hook (phi > pi) and shallow
+// Healed length is the Steiner cap at d = r (157.124) and
+// cap - (pi*r - 2*d*asin(r/d)) past it (161.412 at d = 6.35:
+// mouth arcs sweep asin(r/d) each), so the estimator's bite
+// term (which priced the gap-chord flown length) is replaced
+// by that healed term in the same slice; hook (phi > pi) and shallow
 // (phi < pi) concave arcs keep their existing terms/forms.
 //
 // Run: bun test lib/geometry/offset_gap_heal.test.ts
@@ -80,10 +81,10 @@ describe("offset gap heal (filled bite d>=r)", () => {
     expect(segEnd(west)).toEqual({ x: 15, y: 25 });
   });
 
-  test("d=6.35>r: continuous, cap length, meet at (20,23.914)", () => {
+  test("d=6.35>r: continuous, healed length 161.412, meet at (20,23.914)", () => {
     const segs = offsetLoopAll(bite, 6.35)[0]!;
     expect(maxGap(segs)).toBeLessThan(1e-6);
-    expect(total(segs)).toBeCloseTo(165.606, 2);
+    expect(total(segs)).toBeCloseTo(161.412, 2);
     const east = segs.find((s) => s.kind === "arc" && s.c.x === 25 && s.c.y === 20)!;
     expect(segEnd(east).x).toBeCloseTo(20, 3);
     expect(segEnd(east).y).toBeCloseTo(23.914, 2);
@@ -122,7 +123,9 @@ describe("offset gap heal (filled bite d>=r)", () => {
     expect(total(segs)).toBeCloseTo(157.124, 2);
   });
 
-  test("shallow concave arc (phi<pi) keeps existing form: gap stands", () => {
+  // Re-pin on rebase (Dec 21): v426shallowconcavegap landed
+  // since, healing the shallow window too — gap 1.616 -> 0.
+  test("shallow concave arc (phi<pi): healed by shallowconcavegap, gap closed", () => {
     const r = 10, th = 0.6, cx = 20, cy = 20 + 10 * Math.cos(th / 2);
     const shallow: Loop = {
       layer: "P", closed: true,
@@ -140,7 +143,7 @@ describe("offset gap heal (filled bite d>=r)", () => {
       ],
     };
     const segs = offsetLoopAll(shallow, 10)[0]!;
-    expect(maxGap(segs)).toBeCloseTo(1.616, 2);
+    expect(maxGap(segs)).toBeLessThan(1e-9);
   });
 
   test("hostile: huge offset stays finite and continuous", () => {

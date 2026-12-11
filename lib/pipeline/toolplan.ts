@@ -13500,21 +13500,23 @@ function bottomNotchCorrection(
  * additive price (forms at correction site).
  * A semicircular bite
  * (theta = -pi in contour_arcs, v426concavearcbite,
- * concavearcvanish §4.1) drops its arc at d >= r: the
- * seg-sum flown falls pi*r - d*atan2(2r,d) under the cap
- * price (10.172 mm at d = r = 5, 9.326 at d = 6.35), but
- * contourMoves flies the gap chord to the next seg's end,
- * so the moves over-price is ~4.46 mm at both radii. The
- * term subtracted per such arc is the long-neighbour moves
- * limit (pi-2)*r - d*atan2(2r,d) + 2*r*d/hypot(2r,d)
- * (4.644 at d = r = 5, 4.687 at d = 6.35), after the cap;
- * theta is windowed to [-pi-0.01, -pi] (classifier rounding
+ * concavearcvanish §4.1) drops its arc at d >= r and the
+ * offsetter heals the mouth with the two mouth-corner arcs
+ * (v426offsetgapheal: radius d around each mouth vertex,
+ * meeting at the circles' intersection; before the heal the
+ * seg list gapped and contourMoves flew the gap chord,
+ * gouging the far mouth corner). The mouth arcs sweep
+ * asin(r/d) each, so the healed contour is the cap less
+ * pi*r - 2*d*asin(r/d) (0 at d = r = 5, 4.194 at d = 6.35);
+ * that is the term subtracted per such arc, after the cap.
+ * Theta is windowed to [-pi-0.01, -pi] (classifier rounding
  * reads -3.142) so it stays disjoint from the concave-arc
  * vanish term's -pi < theta < 0; a hook arc past the
- * window prices the bounded term below. Angled/slanted mouths and reflex elsewhere
- * keep a positive residual — the sweep improves every
- * probed case (162/162, worst under 0.616 mm on a 2 mm west
- * neighbour, battery_v426concavearcbite §0).
+ * window is not healed and prices the bounded term below
+ * (the price is discontinuous at the window edge, as the
+ * flown form is). If the heal's gouge guard refuses (a near
+ * wall), the gapped form flies and this price reads within
+ * ~0.8 mm of it at the probed radii.
  * Hook concave arc (v426hookarcbite, concavearcbite
  * §4.1): past the bite window (theta < -pi-0.01, phi =
  * -theta in (pi, 2pi]) the factor is exact until the mouth
@@ -13526,10 +13528,10 @@ function bottomNotchCorrection(
  * arc length removed, bridge join arc + gap chord flown
  * instead: subtract phi*r - chord - d*atan2(chord, d) +
  * chord*d/hypot(chord, d), chord = 2r*sin(phi/2), after
- * the cap. At phi = pi it is the bite term (pi-2)r -
- * d*atan2(2r, d) + 2rd/hypot(2r, d) exactly, so the
- * windows join continuously (the bite window itself is
- * the sibling slice's). Sweep 51 shapes x d <= 6.35:
+ * the cap. At phi = pi it was the pre-heal bite term; the
+ * bite window now heals in the offsetter and prices the
+ * healed contour instead (above), so the windows no longer
+ * join. Sweep 51 shapes x d <= 6.35:
  * 334 cases with term > 0, improves 334, worsens 0, worst
  * under -0.538 (two sockets gap2), worst residual over
  * +50.167 (keyhole wall25 — wall length stands). d < r
@@ -15859,9 +15861,11 @@ function outerContourPerim(
     }
   }
   exact += vCorrection;
-  // Semicircular-bite vanish (v426concavearcbite, see above):
-  // past d = r the bite arc drops and the moves fly the gap
-  // chord; subtract the bounded moves term per theta = -pi arc
+  // Semicircular-bite vanish (v426concavearcbite +
+  // v426offsetgapheal, see above): past d = r the bite arc
+  // drops and the offsetter heals the mouth with the two
+  // mouth-corner arcs; subtract pi*r - 2*d*asin(r/d) per
+  // theta = -pi arc (the healed contour under the cap)
   // WITHOUT a valid matched record (single-bite exact form
   // or bite chain) — a recorded bite is priced by its exact
   // decomposition (or stands at the factor outside its
@@ -15877,8 +15881,7 @@ function outerContourPerim(
         exactBiteRadii.splice(recorded, 1);
         continue;
       }
-      exact -=
-        (Math.PI - 2) * r - d * Math.atan2(2 * r, d) + (2 * r * d) / Math.hypot(2 * r, d);
+      exact -= Math.PI * r - 2 * d * Math.asin(Math.min(1, r / d));
     }
   }
   // Hook neighbour wall, exact form (v426hookneighbourwall,
