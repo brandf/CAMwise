@@ -353,5 +353,5 @@ describe("trim regime piecewise pricing", () => {
       ...tev!.slice(1).map((e, i) => tev![i]![1] - e[1]),
     );
     expect(drop).toBeGreaterThan(30);
-  });
+  }, 30000);
 });

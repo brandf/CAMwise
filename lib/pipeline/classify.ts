@@ -77,6 +77,7 @@ import {
   offsetLoop,
   loopCollapseMm,
   loopOutwardMaxMm,
+  loopTrimEvents,
   loopPoints,
   dist,
   areaOf,
@@ -1109,6 +1110,28 @@ export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null 
   if (geomSegs.length < 3 || verts.size < 3) return 9999;
   const max = loopOutwardMaxMm({ layer: "", segs: geomSegs, closed: true }, poly);
   return Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999;
+}
+
+/** Trim-event knots for one outline (v426trimregime-
+ * piecewise): conditional emission — the field rides the
+ * loop_rings / child_outers record only when the flown
+ * contour P(d) deviates from linear/Steiner at a priced
+ * offset (loopTrimEvents), so trim-free records and parity
+ * manifests stay byte-identical. A circle/poly outline the
+ * offsetter cannot carry emits nothing (a circle's P(d) is
+ * Steiner-exact; a spline outline keeps today's price). */
+function trimEventsField(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { trim_events: [number, number, number][] } | Record<string, never> {
+  const geom = classSegsToGeomSegs(segs, poly);
+  if (!geom) return {};
+  const events = loopTrimEvents(
+    { layer: "", segs: geom, closed: true },
+    pyRound(segsPerimeter(segs), 3),
+    pyRound(loopShrink(poly), 3),
+  );
+  return events === null ? {} : { trim_events: events };
 }
 
 /** Expand a pocket floor outline outward by d (V4.17): the
@@ -4834,6 +4857,7 @@ async function classifySolid(
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, poly);
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
+            ...trimEventsField(segs, poly),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
             // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
             // this outline's entry anchor — the outward normal
@@ -5194,7 +5218,7 @@ async function classifySolid(
             ...(() => {
               const h = hairpinArcFactor(q.poly);
               return h === null
-                ? {}
+                ? trimEventsField(q.segs, q.poly)
                 : {
                     hairpin_factor: pyRound(h.factor, 3),
                     hairpin_dmin_mm: Math.ceil(h.dMin * 1000) / 1000,
@@ -5281,6 +5305,7 @@ async function classifySolid(
             const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, tc.poly);
             return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
           })(),
+          ...trimEventsField(tc.segs, tc.poly),
         },
       ],
     };

@@ -1560,6 +1560,134 @@ export function loopOutwardMaxMm(loop: Loop, pts: Pt[]): number {
   return hi;
 }
 
+/** Trim-event knots of a loop's inward contour length P(d)
+ * (v426trimregimepiecewise, finishprofiletrim §4.1): the
+ * linear model perim - shrink*d is exact only until the
+ * first offset trim; past it P(d) is piecewise-linear with
+ * JUMP discontinuities at trim events (spike w=1 on a 60x40
+ * body jumps UP 191.74 -> 192.30 at d=1.034 as the arc stub
+ * appears; a 10 mm tab DROPS 200.02 -> 165.02 at d=4.998 as
+ * its top edge vanishes and the contour bridges; a
+ * dumbbell neck drops 260.02 -> 210.04 at d=4.998 as the
+ * offset splits into lobes) and a post-trim slope decaying
+ * toward the body shrink (spike1: 9.98 -> 8.01). No form
+ * over (perim, shrink, collapse) prices both signs
+ * (trimcapcensus / finishprofiletrim censuses), so the
+ * classifier measures P(d) itself: screen at the standard
+ * tool radii + 12.7 (twice the largest), and only when the
+ * flown contour deviates from linear (or from the Steiner
+ * crossing fallback) by > 0.05 mm, adaptively subdivide
+ * P(d) (midpoint chord deviation > 0.02) and simplify
+ * (Douglas-Peucker, 0.05) into knots. Returns one
+ * [d_mm, contour_mm, post_trim_shrink] triple per knot
+ * past d=0 — pricing is linear shrink until the first
+ * event, then contour_i - slope_i*(d - d_i) — or null
+ * when P(d) is linear until collapse (rect, triangle,
+ * circle: no field owed, records stay byte-identical) or
+ * the first trim sits past 9.525 (outside every priced
+ * offset but the deepest ring march; a late-collapse drop
+ * is not a trim regime). Census accuracy: within 0.05 mm
+ * of offsetLoopAll at every standard radius on spike
+ * w=0.5..5 / tab / dumbbell / two-spike, vs linear errors
+ * 5.37..678 mm. The domain-end knot at 12.7 is dropped
+ * when the contour survives there (the previous slope
+ * extrapolates identically); a vanish knot (contour 0,
+ * slope 0) is kept so pricing past vanish stays 0.
+ * Values rounded to 3 dp, the est convention. */
+export function loopTrimEvents(
+  loop: Loop,
+  perim: number,
+  shrink: number,
+): [number, number, number][] | null {
+  if (!(perim > 0) || !Number.isFinite(perim) || !Number.isFinite(shrink)) return null;
+  const cache = new Map<number, number>();
+  const pAt = (d: number): number => {
+    let p = cache.get(d);
+    if (p === undefined) {
+      p = offsetLoopAll(loop, -d).flat().reduce((a, s) => a + segLength(s), 0);
+      cache.set(d, p);
+    }
+    return p;
+  };
+  const screen = [0.8, 1.5875, 3.175, 6.35, 12.7];
+  let fire = false;
+  for (const d of screen) {
+    const p = pAt(d);
+    const lin = perim - shrink * d;
+    if (p > 0 && lin > 0 && Math.abs(p - lin) > 0.05) fire = true;
+    if (p > 0 && lin <= 0 && Math.abs(p - (perim - 2 * Math.PI * d)) > 0.05) fire = true;
+  }
+  if (!fire) return null;
+  let dEnd = 12.7;
+  if (pAt(12.7) <= 0) {
+    let lo = 0;
+    let hi = 12.7;
+    for (const d of screen) if (pAt(d) > 0) lo = Math.max(lo, d);
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (pAt(mid) > 0) lo = mid;
+      else hi = mid;
+    }
+    dEnd = lo;
+  }
+  interface Knot { d: number; p: number }
+  const knots: Knot[] = [{ d: 0, p: perim }];
+  for (const d of screen) if (d < dEnd) knots.push({ d, p: pAt(d) });
+  knots.push({ d: dEnd, p: pAt(dEnd) });
+  knots.sort((a, b) => a.d - b.d);
+  let changed = true;
+  while (changed && knots.length < 48) {
+    changed = false;
+    for (let i = 0; i + 1 < knots.length; i++) {
+      const a = knots[i]!;
+      const b = knots[i + 1]!;
+      if (b.d - a.d < 0.02) continue;
+      const mid = (a.d + b.d) / 2;
+      if (Math.abs(pAt(mid) - (a.p + b.p) / 2) > 0.02) {
+        knots.splice(i + 1, 0, { d: mid, p: pAt(mid) });
+        changed = true;
+        break;
+      }
+    }
+  }
+  const keep = new Set([0, knots.length - 1]);
+  const simplify = (i: number, j: number): void => {
+    if (j <= i + 1) return;
+    const a = knots[i]!;
+    const b = knots[j]!;
+    let mi = -1;
+    let md = 0;
+    for (let k = i + 1; k < j; k++) {
+      const t = (knots[k]!.d - a.d) / (b.d - a.d);
+      const dev = Math.abs(knots[k]!.p - (a.p + t * (b.p - a.p)));
+      if (dev > md) {
+        md = dev;
+        mi = k;
+      }
+    }
+    if (md > 0.05 && mi > 0) {
+      keep.add(mi);
+      simplify(i, mi);
+      simplify(mi, j);
+    }
+  };
+  simplify(0, knots.length - 1);
+  const kk = [...keep].sort((a, b) => a - b).map((i) => knots[i]!);
+  if (kk.length <= 2) return null;
+  if (kk[1]!.d > 9.525) return null;
+  const round3 = (v: number) => Math.round(v * 1000) / 1000;
+  const events: [number, number, number][] = [];
+  for (let i = 1; i < kk.length; i++) {
+    const isEnd = i === kk.length - 1;
+    if (isEnd && kk[i]!.p > 0) continue;
+    const slope = isEnd
+      ? 0
+      : (kk[i]!.p - kk[i + 1]!.p) / (kk[i + 1]!.d - kk[i]!.d);
+    events.push([round3(kk[i]!.d), round3(kk[i]!.p), round3(slope)]);
+  }
+  return events.length > 0 ? events : null;
+}
+
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
 // else null. A point at/near an endpoint is already a vertex of
 // the walk, so it is not an intersection to insert.

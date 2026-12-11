@@ -443,6 +443,14 @@ export interface ChildOuterRecord {
   hairpin_dmin_mm?: number;
   signed_shrink?: number;
   tip_arcs?: [number, number][];
+  /** Trim-event knots (v426trimregimepiecewise): see
+   * LoopRingFit.trim_events. Emitted only when the child's
+   * contour trims within priced offsets AND no hairpin
+   * factor was emitted (the hairpin excursion is the flown
+   * contour there, not the trimmed one). Absent means no
+   * trim regime or a record predating the field: price
+   * linear/Steiner as before, never invented. */
+  trim_events?: [number, number, number][];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
@@ -538,6 +546,24 @@ export interface LoopRingFit {
    * — layout does not move it. Absent on old estimates (E3
    * falls back to the unit outward_mm). */
   offset_mm?: [number, number];
+  /** Trim-event knots (v426trimregimepiecewise,
+   * finishprofiletrim §4.1): one [d_mm, contour_mm,
+   * post_trim_shrink] triple per knot of the loop's inward
+   * contour length P(d) past the first offset trim, measured
+   * by the classifier on offsetLoopAll itself
+   * (loopTrimEvents). The linear perim - shrink*d is exact
+   * only pre-trim; past a trim P(d) jumps (spike up, tab /
+   * dumbbell down) and its slope decays to the body shrink,
+   * so no form over (perim, shrink, collapse) prices both
+   * signs. Pricing: linear until the first event, then
+   * contour_i - post_trim_shrink_i*(d - d_i). Emitted ONLY
+   * when P(d) deviates from linear/Steiner by > 0.05 mm at
+   * a priced offset (conditional emission — trim-free loops
+   * and parity manifests stay byte-identical). Absent means
+   * no trim regime or a record predating the field: the
+   * estimator prices linear/Steiner as before, never
+   * invented. Layout-invariant (lengths, not positions). */
+  trim_events?: [number, number, number][];
 }
 
 /** One segment of a part's outer outline (v426outlinethread):

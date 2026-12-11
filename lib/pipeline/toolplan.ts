@@ -922,6 +922,126 @@ function trimmedShrinkFactor(
   return factor;
 }
 
+/** Trim-event piecewise contour (v426trimregimepiecewise,
+ * the feature slice finishprofiletrim §4.1 filed): a loop
+ * record may carry trim_events — classifier-measured knots
+ * [d_mm, contour_mm, post_trim_shrink] of P(d), the flown
+ * inward contour length (loopTrimEvents). Pricing is the
+ * linear shrink form until the first event, then
+ * contour_i - slope_i*(d - d_i) per segment: the jump at a
+ * trim (tab drop, spike stub rise) rides the contour datum,
+ * the decaying post-trim slope rides the knot list. Census:
+ * within 0.05 mm of offsetLoopAll at standard radii where
+ * linear errs 38-678 mm. A record is plausible iff 1..32
+ * triples, d strictly increasing in (0, 25], contour in
+ * [0, perim], rising at most 2.5 mm at an event (the spike
+ * arc-stub jump reads +1.74 max in census; tab/dumbbell
+ * drops are the other sign), slope finite
+ * with |slope| <= 10000, and each segment lands on the next
+ * event's contour within 0.1 mm + |slope|*0.001 (3 dp d
+ * rounding; the jump segment's huge
+ * slope is thereby bounded by its tiny width — a hostile
+ * wide huge-slope segment cannot invent contour). Anything
+ * else (absent, stored/hand-written bogus) is no signal:
+ * consumers price linear/Steiner exactly as before. */
+type TrimEvents = [number, number, number][];
+
+function plausibleTrimEvents(
+  events: TrimEvents | null | undefined,
+  perim: number,
+): events is TrimEvents {
+  if (!Array.isArray(events) || events.length === 0 || events.length > 32) return false;
+  if (!(perim > 0) || !Number.isFinite(perim)) return false;
+  let prevD = 0;
+  let prevContour = perim;
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    if (!Array.isArray(e) || e.length !== 3) return false;
+    const [d, contour, slope] = e;
+    if (
+      typeof d !== "number" || !Number.isFinite(d) || d <= prevD || d > 25 ||
+      typeof contour !== "number" || !Number.isFinite(contour) ||
+      contour < 0 || contour > perim || contour > prevContour + 2.5 ||
+      typeof slope !== "number" || !Number.isFinite(slope) || Math.abs(slope) > 10000
+    ) {
+      return false;
+    }
+    const next = events[i + 1];
+    if (next !== undefined && Array.isArray(next) && next.length === 3) {
+      const landed = contour - slope * (next[0]! - d);
+      if (!Number.isFinite(landed) || Math.abs(landed - next[1]!) > 0.1 + Math.abs(slope) * 0.001) return false;
+    }
+    prevD = d;
+    prevContour = contour;
+  }
+  return true;
+}
+
+/** One loop's inward contour length at offset d: piecewise
+ * when the record carries plausible trim_events, else the
+ * linear shrinkFactor form. Callers that price the
+ * zero-crossing Steiner fallback keep it for the no-events
+ * case; with events the measured P(d) stands (clamped at
+ * 0 past vanish). */
+function trimContourLen(
+  perim: number,
+  shrink: number | null | undefined,
+  d: number,
+  events: TrimEvents | null | undefined,
+): number {
+  if (!plausibleTrimEvents(events, perim) || d <= events[0]![0]) {
+    return perim - shrinkFactor(shrink) * d;
+  }
+  let cur = events[0]!;
+  for (const e of events) {
+    if (d > e[0]) cur = e;
+    else break;
+  }
+  return Math.max(0, cur[1] - cur[2] * (d - cur[0]));
+}
+
+/** Aggregate contour over a layer's loops at offset d from
+ * complete loop_rings records, when at least one loop
+ * carries plausible trim_events; null otherwise (the caller
+ * keeps its merged linear/Steiner form byte-identical).
+ * Complete means one record per loop with perim/shrink sums
+ * matching the merged est within 3 dp rounding — the
+ * finish/profile helical guard, extended to one loop. A
+ * loop without events contributes its linear contour
+ * clamped at 0 (its own trim regime, if any, is unrecorded;
+ * the merged Steiner crossing fallback it replaces was
+ * already an over-price there). */
+function aggregateTrimContour(
+  layer: PlanInputLayer,
+  contours: number,
+  d: number,
+): number | null {
+  const e = layer.est;
+  const rings = e.loop_rings;
+  if (!Array.isArray(rings) || rings.length !== contours || contours < 1) return null;
+  const tol = 0.0015 * contours + 0.001;
+  const perimSum = rings.reduce((s, r) => s + (r?.perim_mm ?? NaN), 0);
+  const shrinkSum = rings.reduce((s, r) => s + (r?.shrink ?? NaN), 0);
+  if (
+    !rings.every(
+      (r) =>
+        r !== null && typeof r === "object" &&
+        r.perim_mm > 0 && Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink),
+    ) ||
+    (e.perimeter_mm !== undefined &&
+      !(Number.isFinite(e.perimeter_mm) && Math.abs(perimSum - e.perimeter_mm) <= tol)) ||
+    (e.shrink !== undefined &&
+      !(Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol))
+  ) {
+    return null;
+  }
+  if (!rings.some((r) => plausibleTrimEvents(r.trim_events, r.perim_mm))) return null;
+  return rings.reduce(
+    (s, r) => s + Math.max(0, trimContourLen(r.perim_mm, r.shrink, d, r.trim_events)),
+    0,
+  );
+}
+
 /** Degenerate-descriptor guard (sharpcensus §4.3,
  * v426swingdmaxnan): perimeter_mm / area_mm2 / bbox_mm are
  * the primary geometry descriptors every estimator reads,
@@ -1054,6 +1174,11 @@ function childContourLength(
     typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25;
   if (hairpinValid && toolR >= dMin) {
     return perim - factor * toolR;
+  }
+  // Trim knots are measured P(d): tip vanish already in
+  // them, so they price before signed/tip add-backs.
+  if (plausibleTrimEvents(child.trim_events, child.perimeter_mm)) {
+    return trimContourLen(child.perimeter_mm, child.shrink, toolR, child.trim_events);
   }
   const signed = child.signed_shrink;
   const signedValid =
@@ -2574,6 +2699,22 @@ function estPocketIsland(
     wallOff,
     (rectOuter ? Math.min(rectOuter.hw, rectOuter.hh) : (bbox[2] - bbox[0]) / 2) > wallOff,
   );
+  // Trim-event piecewise ring lengths (v426trimregime-
+  // piecewise): the outer loop's measured knots ride its
+  // single loop_rings record; a child set's ride the child
+  // record unless this tool fills its notch (the filled
+  // outline is a different loop — its trim knots were
+  // measured on the raw outline) or a hairpin excursion
+  // prices the child contour. Absent/implausible keeps the
+  // sFactor form byte-identical.
+  const outerRing =
+    Array.isArray(e.loop_rings) && e.loop_rings.length === 1 ? e.loop_rings[0]! : null;
+  const outerEvents =
+    outerRing !== null &&
+    Math.abs(outerRing.perim_mm - perim) <= 0.0025 &&
+    plausibleTrimEvents(outerRing.trim_events, perim)
+      ? outerRing.trim_events
+      : undefined;
 
   // Ring sets: the outer set plus one per child outer. A set's
   // centre/radius come from its bbox (a circle's bbox is its
@@ -2586,7 +2727,7 @@ function estPocketIsland(
     cy: number;
     r: number;
     perim: number;
-    sFactor: number;
+    ringLenAt: (d: number) => number;
     startDir: { x: number; y: number };
     islands: typeof isl[];
     /** Child sets only (v426islandcollapse): the record's
@@ -2647,7 +2788,10 @@ function estPocketIsland(
     cy: outerCy,
     r: outerR,
     perim,
-    sFactor: sFactorOuter,
+    ringLenAt: (d) =>
+      outerEvents !== undefined
+        ? trimContourLen(perim, shrink, d, outerEvents)
+        : perim - sFactorOuter * d,
     startDir: { x: (outerStart[0] - outerCx) / outerDirLen, y: (outerStart[1] - outerCy) / outerDirLen },
     islands: [],
     ...(rectOuter ? { rect: rectOuter } : {}),
@@ -2700,7 +2844,20 @@ function estPocketIsland(
       perim: childFilledPerim(c, toolR).perim,
       // Same trimmed-spike fallback as the outer set: the
       // child circle's radius proves its ring forms.
-      sFactor: trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff),
+      ringLenAt: (() => {
+        const filledPerim = childFilledPerim(c, toolR);
+        const sF = trimmedShrinkFactor(c.shrink, filledPerim.perim, wallOff, cr > wallOff);
+        const events =
+          !filledPerim.filled &&
+          c.hairpin_factor === undefined &&
+          plausibleTrimEvents(c.trim_events, c.perimeter_mm)
+            ? c.trim_events
+            : undefined;
+        return (d: number) =>
+          events !== undefined
+            ? trimContourLen(c.perimeter_mm, c.shrink, d, events)
+            : filledPerim.perim - sF * d;
+      })(),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
       circular:
@@ -3027,7 +3184,7 @@ function estPocketIsland(
       // whose recorded collapse exceeds dK by a real
       // increment (>= 0.001) is eaten.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
-      const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
+      const ringLen = Math.max(0.0, set.ringLenAt(dK));
       // Rect child rings start at the offset corner
       // (v426islandchildshape), rect outer rings at the inset
       // corner (v426islandouterrect); every other set on its
@@ -3857,7 +4014,9 @@ function ring0LoopLens(
   if (rings === null) {
     return [mergedLen];
   }
-  return rings.map((r) => Math.max(0.0, r.perim_mm - shrinkFactor(r.shrink) * offset));
+  return rings.map((r) =>
+    Math.max(0.0, trimContourLen(r.perim_mm, r.shrink, offset, r.trim_events)),
+  );
 }
 
 
@@ -3998,6 +4157,17 @@ export function estPocket(
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
   }
+  // Trim-event piecewise ring lengths (v426trimregime-
+  // piecewise): complete loop_rings with measured knots
+  // price every ring offset from P(d) itself — slot/else
+  // ring march, no-ring guard, and the merged tail below.
+  // Ledge-filled outlines keep the filled model (knots were
+  // measured on the raw outline; the generator offsets the
+  // filled one), and no-events layers keep sFactor exactly.
+  const trimContourAt = (d: number): number | null =>
+    ledges.length === 0 ? aggregateTrimContour(layer, contours, d) : null;
+  const ringLenAt = (d: number): number =>
+    trimContourAt(d) ?? perim - sFactor * d;
   // No-ring guard (V4.24 slice 9, finding-6 (3)): the
   // generator emits no ring when the k=0 offset vanishes —
   // wallOff = toolR + allowance - overcutMm - 0.01 (the 0.01
@@ -4031,7 +4201,7 @@ export function estPocket(
   // (a long narrow slot's Steiner length stays positive
   // while its offset is empty) — the exact test needs the
   // classifier to emit inradius_mm (V3 has it; V4 does not).
-  if (!ringProven && perim - sFactor * genWallOff <= 1e-9) {
+  if (!ringProven && ringLenAt(genWallOff) <= 1e-9) {
     return 0;
   }
   // Inradius guard (V4.24 inradius slice, finding-6 (3)): the
@@ -4129,7 +4299,7 @@ export function estPocket(
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
-      const lenK = Math.max(0.0, perim - sFactor * (toolR + k * pitch));
+      const lenK = Math.max(0.0, ringLenAt(toolR + k * pitch));
       if (k === 0) ring0Len = lenK;
       else ringLen += lenK;
     }
@@ -4203,7 +4373,7 @@ export function estPocket(
       let ringLen = 0.0;
       let ring0Len = 0.0;
       for (let k = 0; k < nRings; k++) {
-        const lenK = Math.max(0.0, perim - sFactor * (genWallOff + k * pitch));
+        const lenK = Math.max(0.0, ringLenAt(genWallOff + k * pitch));
         if (k === 0) ring0Len = lenK;
         else ringLen += lenK;
       }
@@ -4395,12 +4565,14 @@ export function estPocket(
       // is the per-ring proof (v426shrinklarge).
       tailLen += Math.max(
         0,
-        r.perim_mm - trimmedShrinkFactor(r.shrink, r.perim_mm, genWallOff, true) * genWallOff,
+        plausibleTrimEvents(r.trim_events, r.perim_mm)
+          ? trimContourLen(r.perim_mm, r.shrink, genWallOff, r.trim_events)
+          : r.perim_mm - trimmedShrinkFactor(r.shrink, r.perim_mm, genWallOff, true) * genWallOff,
       );
     }
     total += tailLen / feed;
   } else {
-    const ring0Len = Math.max(0.0, perim - sFactor * genWallOff);
+    const ring0Len = Math.max(0.0, ringLenAt(genWallOff));
     total += ring0Len / feed;
   }
   return total;
@@ -5108,7 +5280,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     // the Steiner factor, never an exploded/NaN contour.
     const shrunk = perim - shrinkFactor(e.shrink ?? null, contours) * wallOff;
     contourPerim =
-      shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours;
+      aggregateTrimContour(layer, contours, wallOff) ??
+      (shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours);
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
@@ -5212,7 +5385,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       if (consistent) {
         loopContours = rings.map((r) =>
           isThroughCut(layer)
-            ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
+            ? trimContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events)
             : r.perim_mm + (contourPerim - perim) / contours,
         );
       }
@@ -6479,7 +6652,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
-      const contours = rings.map((r) => r.perim_mm - shrinkFactor(r.shrink) * toolR);
+      const contours = rings.map((r) => trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events));
       const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
@@ -6672,7 +6845,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // clamped to 0 (finish priced free) and never exploded.
     const shrunk = perim - shrinkFactor(shrink, contours) * toolR;
     contourPerim =
-      shrunk > 0 ? shrunk : perim - 2 * Math.PI * toolR * contours;
+      aggregateTrimContour(layer, contours, toolR) ??
+      (shrunk > 0 ? shrunk : perim - 2 * Math.PI * toolR * contours);
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR);
   }
@@ -6825,7 +6999,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         if (contours > 1) {
           loopContours = rings.map((r) =>
             layer.operation === "pocket" || isThroughCut(layer)
-              ? r.perim_mm - shrinkFactor(r.shrink) * toolR
+              ? loopContourLen(r.perim_mm, r.shrink, toolR, r.trim_events, r.tip_arcs)
               : r.perim_mm + (contourPerim - perim) / contours,
           );
         }
@@ -6840,11 +7014,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
                   Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
               )
             ) return false;
-            const filled = notches.some(
-              (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
-            );
+            const filled = ringFilled(r, toolR);
+            const trimProves =
+              plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+              trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0;
             return (
-              !filled &&
+              !filled && !trimProves &&
               typeof r.collapse_mm === "number" &&
               Number.isFinite(r.collapse_mm) &&
               r.collapse_mm >= 0 &&
@@ -8601,7 +8776,7 @@ function islandFinishClip(
     rings.every((r) =>
       r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
       Number.isFinite(r.shrink) &&
-      r.perim_mm - shrinkFactor(r.shrink) * toolR > 0 &&
+      trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0 &&
       Number.isFinite(r.collapse_mm) && r.collapse_mm >= 0 &&
       (r.bbox_mm === undefined || validBox(r.bbox_mm))) &&
     typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
