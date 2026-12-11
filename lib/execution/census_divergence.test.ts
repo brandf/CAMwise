@@ -50,6 +50,29 @@
 // re-price trigger; clear-all 719.54 s / hybrid
 // 19.78 s prices stand (slug areas unchanged).
 //
+// Record qualification (v426censusdivpinqualify, kookgougefix §4.3, Dec 10, 2026):
+// the pins above stand as dated records, unchanged in
+// meaning — 3551.696 was current at censusdiv, and the
+// "current" column/total
+// 6853.23 are that era's figures, not today's. Since
+// then kookgougefix merged (stack21, base 919b377): the
+// ledge-safe filled chord flattens forward again, clearing
+// the D18.80 divider strips, so kookabus P01 counted is
+// now 642.123 (3551.696 - 2909.573, where 2909.573 =
+// kookgouge 2535.041 restored + kerfextra interaction
+// 374.532; 642.123 is the kerfextra-era figure restored)
+// and the corpus current total is now 3943.66
+// (6853.23 - 2909.573; full chain census -> now:
+// 4750.24 + 42.394 + 2535.041 - 474.444 - 2909.573).
+// Fresh-measured on base 919b377 (kookabus home-config
+// job copy, toolpaths regenerated with current code,
+// census probe pitch 0.1): P01 extra_kerf_void 642.123
+// oopsie 0, P02 33.346 / P03 327.81 unchanged — no other
+// row moved. The divider-strip decomposition above
+// (3009.50 strips + 542.20 remainder) is likewise the
+// censusdiv-era record. A future counted move re-dates
+// this block; it does not silently rewrite the pins.
+//
 // Run: bun test lib/execution/census_divergence.test.ts
 import { describe, test, expect } from "bun:test";
 
