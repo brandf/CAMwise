@@ -70,7 +70,17 @@ const INCH_TO_MM = 25.4;
 
 /** The simulator's rapid rate (ts/view3d/model.ts). */
 export const RAPID_MM_S = 50.0;
-/** Nominal horizontal traverse per approach rapid. */
+/** Nominal horizontal traverse per approach rapid. Priced
+ * once per operation inside the layer estimators (the true
+ * approach from the previous operation's end is invisible
+ * there) and netted back out by pricedTravelSeconds, which
+ * prices the true inter-operation jump — so an isolated
+ * est-vs-flown probe that excludes the first rapid stands
+ * exactly APPROACH_MM/RAPID_MM_S over flown by construction
+ * (v426bullrapidsystematic decision pin,
+ * est_pocket_rapid_approach.test.ts; do not "fix" the
+ * constant out of the estimators without removing the E3
+ * netting in the same change). */
 const APPROACH_MM = 10.0;
 /** Bore rapid-down approach (V3.14 follow-up, item 1):
  * the standoff above the pocket floor at which a
