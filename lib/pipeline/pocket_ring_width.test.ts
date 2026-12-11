@@ -236,7 +236,8 @@ describe("fresh classify: pocket rings carry the gap-folded width", () => {
       expect([name, est.loop_rings!.map(widthOf)]).toEqual([name, [mw]]);
     }
     const tc = byName.get("THROUGH_CUT")!.est;
-    expect(tc.loop_rings!.map(widthOf)).toEqual([undefined]);
+    // HEAD nonrectslitwidth emits slit-capable TC ring width 8 (stale pin updated at drain composition)
+    expect(tc.loop_rings!.map(widthOf)).toEqual([8]);
   }, 180_000);
 
   test("kookabus P03 multi-loop: every ring width present, min == layer mw", async () => {
@@ -263,7 +264,7 @@ describe("fresh classify: pocket rings carry the gap-folded width", () => {
     });
     const annulus = man.layers.find((l) => l.layer === "POCKET_D6.00")!;
     expect(annulus.est.island_count).toBe(1);
-    expect(annulus.est.min_width_mm).toBe(10);
+    expect(annulus.est.min_width_mm).toBeCloseTo(10, 9); // HEAD descriptor3dp unrounded fold
     expect(annulus.est.loop_rings!.map(widthOf)).toEqual([10]);
   }, 180_000);
 });

@@ -99,6 +99,7 @@
             "shrink": 6.283185307179586,
             "notches": [],
             "collapse_mm": 9999,
+            "min_width_mm": 60,
             "start_mm": [
               107.7,
               77.7

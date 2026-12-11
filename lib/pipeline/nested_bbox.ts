@@ -194,6 +194,14 @@ export function sanitizeNotches(notches: PocketNotch[]): PocketNotch[] {
   return out;
 }
 
+/** A ring's own width (v426pocketringwidth): the
+ * plausibleMinWidth cap (0 < w <= 10000) — a hostile stored
+ * width drops only the key, like the optional bbox; absent
+ * (old record / through-cut ring) stays absent. */
+function plausibleRingWidth(w: unknown): w is number {
+  return typeof w === "number" && Number.isFinite(w) && w > 0 && w <= 10000;
+}
+
 export function sanitizeLoopRings(rings: LoopRingFit[]): LoopRingFit[] {
   // Spread-then-overwrite keeps legit key order (byte-identical
   // serialization); only a hostile bbox key is deleted.
@@ -206,6 +214,9 @@ export function sanitizeLoopRings(rings: LoopRingFit[]): LoopRingFit[] {
       if (r.bbox_mm !== undefined) {
         if (plausibleNestedBbox(r.bbox_mm)) out.bbox_mm = [...r.bbox_mm] as BboxMm;
         else delete out.bbox_mm;
+      }
+      if (r.min_width_mm !== undefined && !plausibleRingWidth(r.min_width_mm)) {
+        delete out.min_width_mm;
       }
       return out;
     });
@@ -482,6 +493,13 @@ export function translateLoopRings(
       const bbox = translateNestedBbox(r.bbox_mm, dx, dy);
       if (bbox !== null) out.bbox_mm = bbox;
       else delete out.bbox_mm;
+    }
+    // Width is translation-invariant (v426pocketringwidth):
+    // a legit width rides the spread unchanged; a hostile
+    // stored width drops here too, so layout never carries
+    // it into sheet frame beside the shifted siblings.
+    if (r.min_width_mm !== undefined && !plausibleRingWidth(r.min_width_mm)) {
+      delete out.min_width_mm;
     }
     return out;
   });

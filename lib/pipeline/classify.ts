@@ -8301,6 +8301,29 @@ async function classifySolid(
                 })()
               : {}),
             ...(ringMinWidthMm !== null ? { min_width_mm: ringMinWidthMm } : {}),
+            // This loop's own width (v426pocketringwidth):
+            // starts as the bbox min side (the est value
+            // above), then takes the same two gap folds the
+            // layer est gets — outline narrowest passage
+            // below, island annulus in the inner-wire loop —
+            // so min over rings == est.min_width_mm. A
+            // degenerate loop (width rounds to 0) emits
+            // nothing: absent, never a width to divide by.
+            ...(poly.length &&
+            pyRound(
+              Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)),
+              3,
+            ) > 0
+              ? {
+                  min_width_mm: pyRound(
+                    Math.min(
+                      Math.max(...xs) - Math.min(...xs),
+                      Math.max(...ys) - Math.min(...ys),
+                    ),
+                    3,
+                  ),
+                }
+              : {}),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
             // v426ringbboxemit: this loop's own bbox on EVERY
             // pocket ring (was island loops only,
@@ -8361,6 +8384,17 @@ async function classifySolid(
       // the fit width the gate reads — rounding it up to
       // a threshold admits a tool that cannot enter.
       extra.est.min_width_mm = Math.min(extra.est.min_width_mm ?? 0, gap);
+      // The ring record takes the same fold
+      // (v426pocketringwidth) — only when it carries a width
+      // already; a degenerate ring stays widthless rather
+      // than inventing the gap as its whole width. A fold
+      // rounding to 0 drops the key for the same reason.
+      const ring0 = extra.est.loop_rings?.[0];
+      if (ring0?.min_width_mm !== undefined) {
+        const folded = pyRound(Math.min(ring0.min_width_mm, gap), 3);
+        if (folded > 0) ring0.min_width_mm = folded;
+        else delete ring0.min_width_mm;
+      }
     }
     // The inradius — the ring-forming width for non-rectangular
     // outlines (V3's _triangle_inradius / _pocket_inradius, F14
@@ -8730,6 +8764,19 @@ async function classifySolid(
           const rec = layers[layerIndex.get(name)!]!;
           if (rec.est.min_width_mm !== undefined) {
             rec.est.min_width_mm = Math.min(rec.est.min_width_mm, gap);
+          }
+          // The carrying loop's ring record takes the same
+          // annulus fold (v426pocketringwidth), so the ring
+          // width is the annulus the pocket actually clears,
+          // not the outer bbox. Only when the ring already
+          // carries a width — absent stays absent, never
+          // invented from the gap alone.
+          const ring =
+            loopIndex >= 0 ? rec.est.loop_rings?.[loopIndex] : undefined;
+          if (ring?.min_width_mm !== undefined) {
+            const folded = pyRound(Math.min(ring.min_width_mm, gap), 3);
+            if (folded > 0) ring.min_width_mm = folded;
+            else delete ring.min_width_mm;
           }
         }
         flags.push(
