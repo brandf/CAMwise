@@ -1177,7 +1177,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
 function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][] {
   const closed = ring.length > 0 && dist(segEnd(ring[ring.length - 1]), segStart(ring[0])) < 1e-9;
   const dense: Pt[] = [];
-  for (const s of ring) {
+  ring.forEach((s, si) => {
     if (s.kind === "line") {
       const len = segLength(s);
       const n = Math.max(1, Math.ceil(len / stepMm));
@@ -1189,7 +1189,32 @@ function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][
       const sp = segPoints(s, 2);
       dense.push(...sp.slice(0, -1));
     }
-  }
+    // Gap chord (v426clipringgapchord): a gapped ring (a dropped
+    // bay arc leaves the join arc's end 6.180 mm from the next
+    // segment's start at wallOff = r) flies the chord between
+    // consecutive segments, but seg-only sampling never
+    // keep-tested the chord interior — an island near the chord
+    // with every seg sample keeping returned the whole ring,
+    // failed the exact verification, re-clipped identically at
+    // 0.25 mm, and the ring was dropped whole instead of
+    // clipping at the chord crossings. Sample the chord at the
+    // clip step (segment end included, next start excluded —
+    // it is the next segment's first sample). Ungapped rings
+    // insert nothing and stay byte-identical; an all-keep
+    // gapped ring still returns itself unchanged below.
+    const next = ring[si + 1];
+    if (next) {
+      const a = segEnd(s), b = segStart(next);
+      const gap = dist(a, b);
+      if (gap > 1e-9 && Number.isFinite(gap)) {
+        const n = Math.max(1, Math.ceil(gap / stepMm));
+        for (let i = 0; i < n; i++) {
+          const t = i / n;
+          dense.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+        }
+      }
+    }
+  });
   // The loop above drops each segment's end point (the next segment's
   // start is the same point) — for an open run the final end point
   // has no next segment, so append it.
