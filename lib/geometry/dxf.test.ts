@@ -1096,3 +1096,100 @@ describe("DXF signature — INSERT forms (v426siginsertexpand)", () => {
     expect(dxfSignature(writeDxf(ents, ["WALL"]))).toBe(LINE_ONLY);
   });
 });
+
+// v426sigattribseqend — ATTRIB/SEQEND signature tuples.
+// Decision (siginsertexpand §4.2): ATTRIB/SEQEND sign
+// (layer, type) unconditionally; ezdxf consumes them into
+// an INSERT only under 66=1, and dropping them oracle-style
+// is a signature-content version decision for stack, not a
+// standalone change. Around that decision the lib must
+// agree with the checker: an ATTRIB code 2 is its tag and
+// a SEQEND code 2 is never a section name, missing layer
+// defaults "0", explicit layer is verbatim. Pin literals
+// computed independently in CPython hashlib over the
+// canonical payload (sorted tuples + {0, Defpoints, WALL}).
+describe("ATTRIB/SEQEND tuples (v426sigattribseqend)", () => {
+  const P = (...pairs: [number, string][]) =>
+    pairs.map(([c, v]) => `${c}\n${v}`).join("\n") + "\n";
+  const wrap = (body: string) =>
+    P([0, "SECTION"], [2, "TABLES"], [0, "TABLE"], [2, "LAYER"],
+      [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"], [0, "ENDSEC"],
+      [0, "SECTION"], [2, "ENTITIES"]) + body + P([0, "ENDSEC"], [0, "EOF"]);
+  const LINE: [number, string][] = [[0, "LINE"], [8, "WALL"], [10, "0"], [20, "0"], [11, "10"], [21, "0"]];
+  const INS66: [number, string][] = [[0, "INSERT"], [8, "WALL"], [2, "BLK"], [66, "1"], [10, "0"], [20, "0"]];
+  const attrib = (tag = "TAG1", layer: string | null = "WALL", val = "hello"): [number, string][] =>
+    [[0, "ATTRIB"], ...(layer === null ? [] : [[8, layer]] as [number, string][]),
+     [10, "0"], [20, "0"], [40, "2.5"], [1, val], [2, tag], [70, "0"]];
+  const seqend = (layer: string | null = "WALL"): [number, string][] =>
+    [[0, "SEQEND"], ...(layer === null ? [] : [[8, layer]] as [number, string][])];
+  const LWPL: [number, string][] = [[0, "LWPOLYLINE"], [8, "WALL"], [90, "2"], [70, "0"],
+    [10, "0"], [20, "0"], [10, "10"], [20, "0"]];
+
+  test("INSERT(66)+ATTRIB+SEQEND+LINE signs all four tuples", () => {
+    const text = wrap(P(...INS66, ...attrib(), ...seqend(), ...LINE));
+    expect(parseDxf(text).map((e) => [e.layer, e.ent])).toEqual(
+      [["WALL", "INSERT"], ["WALL", "ATTRIB"], ["WALL", "SEQEND"], ["WALL", "LINE"]]);
+    expect(dxfSignature(text)).toBe(
+      "62f89a7b977578bcfb5d5509cfe03d5faffeaf3fc46745d3fcb2990ab0b5cc18");
+    // Typed stream drops the unknown complex, keeps the LINE.
+    expect(extractEntities(text).map((e) => e.type)).toEqual(["LINE"]);
+  });
+
+  test("neighbours survive ATTRIB tag / SEQEND code 2", () => {
+    expect(dxfSignature(wrap(P(...attrib(), ...LINE)))).toBe(
+      "b1bf8e67bf447a6306202d4d0eb56f39e44915df9ff0ad74f752784601934cf9");
+    expect(dxfSignature(wrap(P(...attrib("TABLES"), ...LINE)))).toBe(
+      "b1bf8e67bf447a6306202d4d0eb56f39e44915df9ff0ad74f752784601934cf9");
+    expect(dxfSignature(wrap(P([0, "SEQEND"], [8, "WALL"], [2, "TABLES"], ...LINE)))).toBe(
+      "09cc79aa04c42ee062c7f33a8e0439116412eb461d5c925316f768fbfd279f99");
+    expect(dxfSignature(wrap(P(...attrib(), ...attrib("TAG2"))))).toBe(
+      "da15b7e0bc89659c055f0c2d41fdd32fafbaf3123e09a6d3e93acef81398cc56");
+  });
+
+  test("LWPOLYLINE neighbours survive ATTRIB/SEQEND code 2", () => {
+    const a = wrap(P(...attrib(), ...LWPL));
+    expect(parseLwpl(a)).toHaveLength(1);
+    expect(dxfSignature(a)).toBe(
+      "3e6241a4864b27cd87ded8c539f9bb06b966edf3e672b73d547a084005e0ff44");
+    const s = wrap(P([0, "SEQEND"], [8, "WALL"], [2, "TABLES"], ...LWPL));
+    expect(parseLwpl(s)).toHaveLength(1);
+    expect(dxfSignature(s)).toBe(
+      "a2d1978df410386a69a64217e70cc91c54156c1bcbf984c35b1f78d333ead97e");
+  });
+
+  test("missing layer defaults 0, explicit layer verbatim", () => {
+    expect(dxfSignature(wrap(P(...seqend(null))))).toBe(
+      "0eb86f81dc2baa75e1b5f9df06534daf35f6dd19a13bc06e03bb844795a8beb5");
+    expect(dxfSignature(wrap(P(...seqend(""))))).toBe(
+      "00bb3b69eee3fab3bce2f832e317c8987afac3e7ed300493ff0e0dbbdd7ab6f9");
+    expect(dxfSignature(wrap(P(...seqend(" WALL "))))).toBe(
+      "886c67ca3afc065bbb5750f0b6729ecba15283b863cf7469afb58f68d58235c9");
+    expect(dxfSignature(wrap(P(...attrib("TAG1", null))))).toBe(
+      "03633929ed4b8d74f16a61bd4705c6b13c6997f7888fb9d2cd8828dd6eb661f4");
+    expect(dxfSignature(wrap(P(...attrib("TAG1", " WALL "))))).toBe(
+      "87ec65455afbce76f0dc0fbd5d0f5eb7ee73ba4cf1186323d64148fab4259de6");
+  });
+
+  test("decision pins: tag/content invisible, count signs, controls exact", () => {
+    const A = "4d2ede0d5fc7dc4c8e33fbcc68a6dfdba5f824d78fb3e9624d8e395a6d06b324";
+    expect(dxfSignature(wrap(P(...attrib())))).toBe(A);
+    expect(dxfSignature(wrap(P(...attrib("TAG2", "WALL", "goodbye"))))).toBe(A);
+    expect(dxfSignature(wrap(P(...seqend())))).toBe(
+      "257d76e988ae50efacf215fb547c5a6823e7f3debccb5d309c7a998062942e72");
+    expect(dxfSignature(wrap(P(...seqend(), ...LINE)))).toBe(
+      "09cc79aa04c42ee062c7f33a8e0439116412eb461d5c925316f768fbfd279f99");
+    expect(dxfSignature(wrap(P(...LINE)))).toBe(
+      "bee50ce6ef1f68d0488aadddb818b1397abfbd7da71a76746f601f46c7d002da");
+    // Duplicate layer code: last wins, both signers.
+    expect(parseDxf(wrap(P([0, "SEQEND"], [8, "A"], [8, "B"]))).map((e) => e.layer))
+      .toEqual(["B"]);
+  });
+
+  test("cross-shift: extract->write->re-sign fixed point, repeat identical", () => {
+    const text = wrap(P(...INS66, ...attrib(), ...seqend(), ...LINE));
+    const written = writeDxf(extractEntities(text), dxfLayers(text));
+    const resigned = dxfSignature(written);
+    expect(resigned).toBe(dxfSignature(writeDxf(extractEntities(written), dxfLayers(written))));
+    expect(dxfSignature(text)).toBe(dxfSignature(text));
+  });
+});

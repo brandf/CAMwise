@@ -600,3 +600,40 @@ describe("dxfSignature — INSERT forms (v426siginsertexpand)", () => {
     ))).toBe("b77568c3b4d8cdfe1eae78b8595b7a7c57b29c9a70e8a3523ee23ee9928d491b");
   });
 });
+
+// v426sigattribseqend — checker side of the ATTRIB/SEQEND
+// decision pins (same CPython-computed literals as
+// lib/geometry/dxf.test.ts; the checker already signs these
+// forms, so these are agreement controls).
+describe("ATTRIB/SEQEND tuples (v426sigattribseqend)", () => {
+  const P = (...pairs: [number, string][]) =>
+    pairs.map(([c, v]) => `${c}\n${v}`).join("\n") + "\n";
+  const wrap = (body: string) =>
+    P([0, "SECTION"], [2, "TABLES"], [0, "TABLE"], [2, "LAYER"],
+      [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"], [0, "ENDSEC"],
+      [0, "SECTION"], [2, "ENTITIES"]) + body + P([0, "ENDSEC"], [0, "EOF"]);
+  const LINE: [number, string][] = [[0, "LINE"], [8, "WALL"], [10, "0"], [20, "0"], [11, "10"], [21, "0"]];
+  const INS66: [number, string][] = [[0, "INSERT"], [8, "WALL"], [2, "BLK"], [66, "1"], [10, "0"], [20, "0"]];
+  const ATTRIB: [number, string][] = [[0, "ATTRIB"], [8, "WALL"], [10, "0"], [20, "0"],
+    [40, "2.5"], [1, "hello"], [2, "TAG1"], [70, "0"]];
+  const SEQEND: [number, string][] = [[0, "SEQEND"], [8, "WALL"]];
+
+  test("INSERT(66)+ATTRIB+SEQEND+LINE signs all four tuples", () => {
+    const text = wrap(P(...INS66, ...ATTRIB, ...SEQEND, ...LINE));
+    expect(parseDxf(text).entities.map((e) => [e.layer, e.type])).toEqual(
+      [["WALL", "INSERT"], ["WALL", "ATTRIB"], ["WALL", "SEQEND"], ["WALL", "LINE"]]);
+    expect(dxfSignatureText(text)).toBe(
+      "62f89a7b977578bcfb5d5509cfe03d5faffeaf3fc46745d3fcb2990ab0b5cc18");
+  });
+
+  test("layer default/verbatim and neighbour pins", () => {
+    expect(dxfSignatureText(wrap(P([0, "SEQEND"])))).toBe(
+      "0eb86f81dc2baa75e1b5f9df06534daf35f6dd19a13bc06e03bb844795a8beb5");
+    expect(dxfSignatureText(wrap(P([0, "SEQEND"], [8, " WALL "])))).toBe(
+      "886c67ca3afc065bbb5750f0b6729ecba15283b863cf7469afb58f68d58235c9");
+    expect(dxfSignatureText(wrap(P(...ATTRIB, ...LINE)))).toBe(
+      "b1bf8e67bf447a6306202d4d0eb56f39e44915df9ff0ad74f752784601934cf9");
+    expect(dxfSignatureText(wrap(P(...SEQEND, ...LINE)))).toBe(
+      "09cc79aa04c42ee062c7f33a8e0439116412eb461d5c925316f768fbfd279f99");
+  });
+});
