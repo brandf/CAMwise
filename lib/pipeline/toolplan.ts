@@ -4565,6 +4565,20 @@ function filledChildContour(
  * perimeter + rect-corner start, no child outers; rings are
  * the generator's offset primitives per d_k/r regime
  * (classifyBay), chord keep-tested at d_k >= r.
+ * The perim proof cannot tell a rectangle from an L (same
+ * bbox, same perim for every notch size), but the record
+ * proves concavity where contour_factor sits below the
+ * 2*pi cap or a kink_joins_out entry exists — then the
+ * rect clip is only a lower bound (its keep zone contains
+ * the island's) and the caller prices max(clip, fallback):
+ * census (v426ringclipconcaveveto) showed both bounds
+ * underprice the flown cut and the closer one flips with
+ * geometry (large outer clip -5.65 vs fallback -11.14;
+ * tight outer -7.04 vs -4.96), so a plain veto to the
+ * fallback loses the common case. concaveClipBound marks
+ * that form; absent/hostile factor, a child outer (the
+ * fallback prices no child set), or a layer area outside
+ * the honest pocket-area band keeps the clip price alone.
  *
  * Rings: ring k of a circular set sits at radius R - d_k
  * (d_k = wallOff + k*pitch, pitch the generator's ring pitch below), length perim - sFactor*d_k
@@ -4594,7 +4608,7 @@ function estPocketIsland(
   st: ToolplanSettings,
   overcutMm: number,
   allowance: number,
-): number | null {
+): { t: number; concaveClipBound: boolean } | null {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   if (perim <= 0) return null;
@@ -6292,7 +6306,7 @@ function estPocketIsland(
   // Rectangular outer with no traversed ring and no child
   // entries: the generator flies nothing (above), exact 0 —
   // the MRR fallback would price 10.634 on rect 80x6.
-  if (!entries.length) return rectOuter || bayOuter ? 0 : null;
+  if (!entries.length) return rectOuter || bayOuter ? { t: 0, concaveClipBound: false } : null;
 
   // Price the entries per level: feed + one plunge feed +
   // one retract + one horizontal rapid per entry per level.
@@ -6342,7 +6356,33 @@ function estPocketIsland(
       prevEnd = en.end;
     }
   }
-  return total;
+  // Proven-concave rect-admitted island (see header): the
+  // clip price is a lower bound, maxed against the fallback
+  // by the caller. The area band is the honest pocket area
+  // (outer rect minus an island inside its bbox); outside
+  // it the fallback's MRR would price an invented area.
+  const cf = isl.contour_factor;
+  const provenNotRect =
+    (typeof cf === "number" && Number.isFinite(cf) && cf > 0 && cf < 6.2825) ||
+    (Array.isArray(isl.kink_joins_out) &&
+      isl.kink_joins_out.some(
+        (kj) =>
+          Array.isArray(kj) &&
+          Number.isFinite(kj[0]) && kj[0] > 0 && kj[0] < Math.PI &&
+          Number.isFinite(kj[1]) && Number.isFinite(kj[2]),
+      ));
+  const outerArea = outerW * outerH;
+  const layerArea = e.area_mm2;
+  const concaveClipBound =
+    rectOuter !== null &&
+    rectOuter.islRect &&
+    provenNotRect &&
+    childOuters.length === 0 &&
+    typeof layerArea === "number" &&
+    Number.isFinite(layerArea) &&
+    layerArea >= outerArea - islW * islH - Math.max(0.01, 0.001 * outerArea) &&
+    layerArea < outerArea;
+  return { t: total, concaveClipBound };
 }
 /** Facing clearance gap (V4.24 E1): the generator's clearance
  * plane sits stockTop + 5.0 mm (toolpaths.ts cmdToolpaths) and a
@@ -7718,8 +7758,12 @@ export function estPocket(
   // by its entries, never by the slot/MRR area sweep — the
   // MRR charges the uncut island disc and prices every ring
   // once. Guards fail safe to the slot/MRR path below.
-  const islandT = estPocketIsland(layer, tool, st, overcutMm, allowance);
-  if (islandT !== null) return islandT;  // cutting time: MRR, or the ring sum for a slot-like pocket.
+  const island = estPocketIsland(layer, tool, st, overcutMm, allowance);
+  if (island !== null && !island.concaveClipBound) return island.t;
+  // Proven-concave rect clip (v426ringclipconcaveveto): fall
+  // through to the fallback below and price the max of the
+  // two lower bounds at the end.
+  const islandClipBound = island?.t ?? null;
   // The MRR prices WHOLE levels (V4.24 slice 5, V3 gap-check
   // fix): passes x area / (feed x pitch), pitch the generator's
   // ring pitch (estPocketPitchMm, v426bullmrrpitch) — the rings
@@ -8251,7 +8295,7 @@ export function estPocket(
     );
     total += ring0Len / feed;
   }
-  return total;
+  return islandClipBound !== null ? Math.max(total, islandClipBound) : total;
 }
 
 /** Band proof (v426pinchbandrecord): true iff plan offset d
