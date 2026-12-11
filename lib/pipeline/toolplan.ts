@@ -22267,9 +22267,13 @@ function islandFinishClip(
   // record is the proof bbox fields cannot give (pentagon
   // sibling point-touching the wall carries no pair and
   // refuses; triangle base on the wall flies 34). A
-  // qualifying deeper/profile sibling must be present
-  // containing the segment, with the extent bounded by
-  // its bbox (a hand-written extent past the sibling is
+  // qualifying deeper/profile siblings must be present
+  // whose bboxes jointly cover the segment (one sibling
+  // containing it, or several each sharing part of the
+  // face — v426partialshareunion; the classifier measures
+  // pairs on the union of the deeper regions), with the
+  // extent bounded by every covering sibling's bbox (a
+  // hand-written extent past a covering sibling is
   // refused; an understated record is trusted exactly as
   // an understated wall_gap_mm). The loop's inner ring
   // must form at this pitch (collapse above toolR +
@@ -22359,8 +22363,10 @@ function islandFinishClip(
         const s1 = Math.max(proj(x1, y1), proj(x2, y2));
         if (s1 - s0 <= TOL || s0 < -TOL || s1 > faceLen + TOL) continue;
         if (t0 - s0 < margin || s1 - t1 < margin) continue;
-        // Qualifying sibling present containing the segment,
-        // extent bounded by its bbox on the outward side.
+        // Qualifying siblings present jointly covering the
+        // segment, extent bounded by each covering sibling's
+        // bbox on the outward side (the bound is invariant
+        // along the face line: n is perpendicular to u).
         const midX = (x1 + x2) / 2;
         const midY = (y1 + y2) / 2;
         const islCx = (ib[0] + ib[2]) / 2;
@@ -22368,6 +22374,7 @@ function islandFinishClip(
         let nx = -uy;
         let ny = ux;
         if ((midX - islCx) * nx + (midY - islCy) * ny < 0) { nx = -nx; ny = -ny; }
+        const covers: { lo: number; hi: number; layer: string }[] = [];
         for (const other of siblings) {
           if (other.layer === layer.layer) continue;
           if ((other.part ?? null) !== (layer.part ?? null)) continue;
@@ -22381,17 +22388,47 @@ function islandFinishClip(
           if (other.operation === "profile" && lb !== null &&
               sb[0] < lb[0] - TOL && sb[1] < lb[1] - TOL &&
               sb[2] > lb[2] + TOL && sb[3] > lb[3] + TOL) continue;
-          const inside = (x: number, y: number) =>
-            x >= sb[0] - TOL && x <= sb[2] + TOL &&
-            y >= sb[1] - TOL && y <= sb[3] + TOL;
-          if (!inside(x1, y1) || !inside(x2, y2)) continue;
           const bound = Math.max(
             ...[[sb[0], sb[1]], [sb[2], sb[1]], [sb[0], sb[3]], [sb[2], sb[3]]]
               .map(([cx, cy]) => (cx! - midX) * nx + (cy! - midY) * ny),
           );
           if (extent > bound + TOL) continue;
-          return other.layer;
+          // Subsegment of [s0, s1] inside this bbox (slab
+          // clip of the face line against the box).
+          let lo = s0;
+          let hi = s1;
+          let ok = true;
+          for (const [origin, dir, boxLo, boxHi] of [
+            [face[0], ux, sb[0], sb[2]],
+            [face[1], uy, sb[1], sb[3]],
+          ] as const) {
+            if (Math.abs(dir) < 1e-12) {
+              if (origin < boxLo - TOL || origin > boxHi + TOL) ok = false;
+            } else {
+              const a = (boxLo - TOL - origin) / dir;
+              const b = (boxHi + TOL - origin) / dir;
+              lo = Math.max(lo, Math.min(a, b));
+              hi = Math.min(hi, Math.max(a, b));
+            }
+          }
+          if (ok && hi > lo) covers.push({ lo, hi, layer: other.layer });
         }
+        // Greedy cover of [s0, s1]; a coverage hole wider
+        // than the record tolerance refuses. The single-
+        // sibling form names that sibling exactly as before.
+        const names: string[] = [];
+        let cur = s0;
+        while (cur < s1 - TOL) {
+          let best: { lo: number; hi: number; layer: string } | null = null;
+          for (const c of covers) {
+            if (c.lo <= cur + TOL && c.hi > cur + TOL &&
+                (best === null || c.hi > best.hi)) best = c;
+          }
+          if (best === null) break;
+          if (!names.includes(best.layer)) names.push(best.layer);
+          cur = best.hi;
+        }
+        if (cur >= s1 - TOL && names.length > 0) return names.join(" + ");
       }
       return null;
     };
@@ -22946,7 +22983,11 @@ function islandStepRescue(
       ? Math.sqrt(Math.max(0, (toolR - 0.01) ** 2 - (gap - toolR) ** 2))
       : toolR - 0.01;
     const margin = toolR + dx + TOL;
-    let found: string | null = null;
+    // Adjacent rect siblings each sharing part of the side
+    // jointly cover the attaining interval plus margin
+    // (v426partialshareunion) — spans union, each depth
+    // proven on its own; a coverage hole refuses.
+    const spans: { lo: number; hi: number; layer: string }[] = [];
     for (const other of siblings) {
       if (other.layer === layer.layer) continue;
       if ((other.part ?? null) !== (layer.part ?? null)) continue;
@@ -22986,12 +23027,25 @@ function islandStepRescue(
         Math.max(span[0], hostSpan[0]),
         Math.min(span[1], hostSpan[1]),
       ];
-      if (proj[0] - shared[0] < margin || shared[1] - proj[1] < margin) continue;
-      found = other.layer;
-      break;
+      if (shared[1] > shared[0]) {
+        spans.push({ lo: shared[0], hi: shared[1], layer: other.layer });
+      }
     }
-    if (found === null) return null;
-    rescuedBy ??= found;
+    const names: string[] = [];
+    let cur = proj[0] - margin;
+    const needHi = proj[1] + margin;
+    while (cur < needHi - TOL) {
+      let best: { lo: number; hi: number; layer: string } | null = null;
+      for (const s of spans) {
+        if (s.lo <= cur + TOL && s.hi > cur + TOL &&
+            (best === null || s.hi > best.hi)) best = s;
+      }
+      if (best === null) break;
+      if (!names.includes(best.layer)) names.push(best.layer);
+      cur = best.hi;
+    }
+    if (cur < needHi - TOL || names.length === 0) return null;
+    rescuedBy ??= names.join(" + ");
   }
   return rescuedBy;
 }

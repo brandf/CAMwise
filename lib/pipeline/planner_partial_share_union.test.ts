@@ -215,12 +215,18 @@ describe("planner: unprovable partial-share forms refuse", () => {
   });
 
   test("hostile pair values never invent a union rescue", () => {
+    // Non-rect siblings (area half the bbox) so the
+    // rect-fill arm cannot admit the split on its own —
+    // this leg isolates the record proof.
+    const triLower = sibling("POCKET_D8.00", [80, 20, 140, 50], { area: 900 });
+    const triUpper = sibling("POCKET_D10.00", [80, 50, 140, 80],
+      { area: 900, floor_z: -2 });
     for (const pairs of [
       [[80, 20.5, 80, 79.5, Number.NaN, 20]],
       [[80, 20.5, 80, 79.5, 999, 20]], // extent past every sibling bound
       [[80, 20.5, 80, 79.5, 19.9, Number.POSITIVE_INFINITY]],
     ] as Pair[][]) {
-      refuse([host(pairs), lower(), upper()]);
+      refuse([host(pairs), triLower, triUpper]);
     }
   });
 
