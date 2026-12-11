@@ -108,6 +108,7 @@ import {
 } from "./toolplan.ts";
 import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
 import { translateBboxMm } from "./descriptors.ts";
+import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 /** What every stage receives: the kernel (classify and orient
  * — orient re-imports the STEP for the search), the resolved
@@ -767,6 +768,13 @@ export function translateOutlineSegs(
  * re-check against the CHOSEN plan is plan()'s job; layout()
  * records check: null. */
 export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
+  // v426descriptorproducerstats: hostile vcarve stats on a
+  // stored/hand record drop to the absent fallback before
+  // the facing fix-up and pre-plan price them; the est
+  // spreads below would otherwise carry them verbatim into
+  // sheet frame. Legit stats are translation-invariant
+  // lengths/counts and stand byte-identical.
+  for (const L of job.layers) sanitizeVCarveStatsInPlace(L.est);
   const config = ctx.config;
   const partsCfg = opts.partsCfg ?? null;
   const cfgFile = opts.cfgFile ?? null;

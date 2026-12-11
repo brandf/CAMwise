@@ -234,21 +234,36 @@ describe("mergeLayerEstimate vcarve stats fold", () => {
     expect(e0.flat_strip_feed_mm).toBe(250);
   });
 
-  test("depth sum past 1000/run drops the subordinate alone", () => {
-    const e0: LayerEstimate = {
+  test("depth cap scales with runs: 900+900 stands, 1500/1run drops", () => {
+    const legit: LayerEstimate = {
       centerline_feed_mm: 10,
       centerline_runs: 1,
       centerline_first_depth_mm: 900,
     };
-    mergeLayerEstimate(e0, {
+    mergeLayerEstimate(legit, {
       centerline_feed_mm: 10,
       centerline_runs: 1,
       centerline_first_depth_mm: 900,
     });
-    // 1800 > 1000 * 2 runs.
-    expect(e0.centerline_feed_mm).toBe(20);
-    expect(e0.centerline_runs).toBe(2);
-    expectNoStats(e0, ["centerline_first_depth_mm"]);
+    // 1800 <= 1000 * 2 merged runs: the summed depth stands.
+    expect(legit.centerline_feed_mm).toBe(20);
+    expect(legit.centerline_runs).toBe(2);
+    expect(legit.centerline_first_depth_mm).toBe(1800);
+
+    const hostile: LayerEstimate = {
+      centerline_feed_mm: 10,
+      centerline_runs: 1,
+      centerline_first_depth_mm: 1500,
+    };
+    mergeLayerEstimate(hostile, {
+      centerline_feed_mm: 10,
+      centerline_runs: 1,
+      centerline_first_depth_mm: 5,
+    });
+    // 1500 > 1000 * its own 1 run: subordinate drops alone.
+    expect(hostile.centerline_feed_mm).toBe(20);
+    expect(hostile.centerline_runs).toBe(2);
+    expectNoStats(hostile, ["centerline_first_depth_mm"]);
   });
 
   test("merged sums past caps drop the group; at caps they stand", () => {

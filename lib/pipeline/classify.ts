@@ -93,6 +93,7 @@ import { orderEntries } from "./toolplan.ts";
 import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts";
 import { sanitizeLoopRings, sanitizeNotches } from "./nested_bbox.ts";
 import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
+import { mergeVCarveStats } from "./vcarve_stats_sanitize.ts";
 import type {
   Job,
   JobLayer,
@@ -1801,6 +1802,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   if (e0.loop_rings !== undefined) e0.loop_rings = sanitizeLoopRings(e0.loop_rings);
   if (incoming.notches !== undefined) incoming.notches = sanitizeNotches(incoming.notches);
   if (incoming.loop_rings !== undefined) incoming.loop_rings = sanitizeLoopRings(incoming.loop_rings);
+  // v426descriptorproducerstats: the vcarve stat groups fold
+  // outside the per-key loop below (which has no stat cases):
+  // legit groups sum, hostile/one-sided groups drop to the
+  // absent fallback instead of propagating or vanishing.
+  mergeVCarveStats(e0, incoming);
   // V4.26 facingexitchord: the outline set is all-or-nothing
   // — if either side lacks facing_outlines_mm (an old
   // estimate, or a degenerate wire), the merged
