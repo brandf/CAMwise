@@ -1961,3 +1961,93 @@ describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
     expect(contourFactors(slant).shortSegments).toEqual([]);
   });
 });
+
+// contourFactors arcBites (v426arcbitemouth, concavearcbite
+// §4.2): the per-arc neighbour record for a semicircular
+// concave bite with line neighbours/far neighbours —
+// [r, turnA, turnB, L1, L2, farPrev, farNext] in CCW
+// traversal. Past d = r the flown outward form depends on
+// that geometry (angled mouths miter-trim, flat/slanted
+// fly a join arc + moves diagonal, short neighbours
+// shorten it), so [theta, r] alone cannot price it:
+// east-angled residual +1.02..+3.75 mm after the bounded
+// bite term at d = 6.35, short west under by 0.62,
+// symmetric exact (battery §0 sweep). A bite sharing a
+// neighbour line with another bite (far neighbour is an
+// arc) carries no record and keeps the bound.
+describe("contourFactors arcBites (v426arcbitemouth)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  const bite: ClassSeg[] = [
+    line(0, 0, 40, 0),
+    line(40, 0, 40, 20),
+    line(40, 20, 25, 20),
+    arc(20, 20, 5, 180, 0),
+    line(15, 20, 0, 20),
+    line(0, 20, 0, 0),
+  ];
+
+  test("symmetric bite records [5, pi/2, pi/2, 15, 15, pi/2, pi/2]", () => {
+    const rec = contourFactors(bite).arcBites;
+    expect(rec.length).toBe(1);
+    expect(rec[0]![0]).toBe(5);
+    expect(rec[0]![1]).toBeCloseTo(Math.PI / 2, 9);
+    expect(rec[0]![2]).toBeCloseTo(Math.PI / 2, 9);
+    expect(rec[0]![3]).toBeCloseTo(15, 9);
+    expect(rec[0]![4]).toBeCloseTo(15, 9);
+    expect(rec[0]![5]).toBeCloseTo(Math.PI / 2, 9);
+    expect(rec[0]![6]).toBeCloseTo(Math.PI / 2, 9);
+  });
+
+  test("east-angled mouth records the angled turnA, CW listing reads the same", () => {
+    const h = (225 * Math.PI) / 180;
+    const ex = 25 - 18 * Math.cos(h);
+    const ey = 20 - 18 * Math.sin(h);
+    const east: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, ex, ey),
+      line(ex, ey, 25, 20),
+      arc(20, 20, 5, 180, 0),
+      line(15, 20, 0, 20),
+      line(0, 20, 0, 0),
+    ];
+    const rec = contourFactors(east).arcBites;
+    expect(rec.length).toBe(1);
+    expect(rec[0]![1]).toBeCloseTo(Math.PI / 4, 9);
+    expect(rec[0]![3]).toBeCloseTo(18, 9);
+    expect(rec[0]![5]).toBeCloseTo(2.287, 3);
+    const cw = [...east].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).arcBites).toEqual(rec);
+  });
+
+  test("two bites sharing a neighbour line carry no record (bound stands)", () => {
+    const two: ClassSeg[] = [
+      line(0, 0, 80, 0),
+      line(80, 0, 80, 20),
+      line(80, 20, 63, 20),
+      arc(60, 20, 3, 180, 0),
+      line(57, 20, 25, 20),
+      arc(20, 20, 5, 180, 0),
+      line(15, 20, 0, 20),
+      line(0, 20, 0, 0),
+    ];
+    expect(contourFactors(two).arcBites).toEqual([]);
+  });
+
+  test("no bite, no record", () => {
+    const rect: ClassSeg[] = [line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 0, 20), line(0, 20, 0, 0)];
+    expect(contourFactors(rect).arcBites).toEqual([]);
+  });
+});

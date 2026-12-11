@@ -1343,3 +1343,109 @@ describe("estProfile/estFinish short mixed segment (v426shortsegmentrecord)", ()
     ).toBeCloseTo(37.191, 3);
   });
 });
+
+// v426arcbitemouth (concavearcbite §4.2): semicircular bite
+// exact form from the per-arc neighbour record
+// contour_arc_bites [r, turnA, turnB, L1, L2, farPrev,
+// farNext]. Past d = r the bite drops outward; angled
+// mouths miter-trim at the offset neighbour lines'
+// intersection, flat/slanted mouths fly a join arc at the
+// entry mouth plus the moves diagonal to the next line's
+// far end (short west neighbour shortens the diagonal),
+// reflex far junctions trim the neighbour far ends. The
+// bounded bite term (v426concavearcbite, awaiting stack)
+// leaves east-angled +1.02..+3.75 mm at d = 6.35 and
+// short-west -0.62; the record prices all three exact
+// (sweep 20 shapes x d in [r, 2r], resid <= 0.001 mm on
+// exact fields, battery §0). Fixtures carry
+// classifier-rounded (3 dp) fields. RED on the base: no
+// record is read, every pin below reads the cap price
+// (symmetric EM12.70 estProfile 21.518 / estFinish 12.007).
+describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemouth)", () => {
+  const sym = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.142, 5]],
+      contour_arc_bites: [[5, 1.571, 1.571, 15, 15, 1.571, 1.571]],
+      ...extra,
+    });
+
+  test("symmetric bite exact stands: EM10 20.041/11.143, EM12.70 21.068/11.707", () => {
+    expect(estProfile(sym(), makeEndmill(10, st), st)).toBeCloseTo(20.041, 3);
+    expect(estFinish(sym(), makeEndmill(10, st), st)).toBeCloseTo(11.143, 3);
+    expect(estProfile(sym(), makeEndmill(12.7, st), st)).toBeCloseTo(21.068, 3);
+    expect(estFinish(sym(), makeEndmill(12.7, st), st)).toBeCloseTo(11.707, 3);
+  });
+
+  test("short west neighbour (L2=2) corrects less: EM12.70 21.109/11.734", () => {
+    const L = sym({ contour_arc_bites: [[5, 1.571, 1.571, 28, 2, 1.571, 1.571]] });
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.109, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.734, 3);
+  });
+
+  test("east-angled range: east225 EM12.70 22.499/12.660, east270 23.043/13.023", () => {
+    const east225 = layer({
+      perimeter_mm: 141.515, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.364, contour_round: 17.604,
+      contour_round_joins: [[1.64, 11.668], [2.287, 9.032], [1.571, 7.525], [1.571, 10.025]],
+      contour_arcs: [[-3.142, 5]],
+      contour_arc_bites: [[5, 0.785, 1.571, 18, 15, 2.287, 1.571]],
+    });
+    expect(estProfile(east225, makeEndmill(12.7, st), st)).toBeCloseTo(22.499, 3);
+    expect(estFinish(east225, makeEndmill(12.7, st), st)).toBeCloseTo(12.66, 3);
+    const east270 = layer({
+      perimeter_mm: 149.561, depth_mm: 8, loop_count: 1,
+      contour_sharp: 19.453, contour_round: 25.307,
+      contour_round_joins: [[1.947, 11.67], [2.766, 9.026], [1.571, 7.525], [1.571, 10.025]],
+      contour_arcs: [[-3.142, 5]],
+      contour_arc_bites: [[5, 0, 1.571, 18, 15, 2.766, 1.571]],
+    });
+    expect(estProfile(east270, makeEndmill(12.7, st), st)).toBeCloseTo(23.043, 3);
+    expect(estFinish(east270, makeEndmill(12.7, st), st)).toBeCloseTo(13.023, 3);
+  });
+
+  test("reflex-elsewhere stair bite: EM12.70 33.725/19.743", () => {
+    const L = layer({
+      perimeter_mm: 255.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 24.996,
+      contour_round_joins: [[1.571, 7.525], [1.571, 7.525], [1.571, 5.025], [1.571, 5.025], [1.571, 5.025], [1.571, 12.525], [1.571, 21.532]],
+      contour_arcs: [[-3.142, 5]],
+      contour_arc_bites: [[5, 1.571, 0, 15, 10, 1.571, 1.571]],
+    });
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(33.725, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(19.743, 3);
+  });
+
+  test("slanted mouth: EM12.70 21.099/11.728", () => {
+    const L = layer({
+      perimeter_mm: 125.86, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12.062, contour_round: 14.283,
+      contour_round_joins: [[1.571, 10.459], [1.571, 7.54], [1.571, 7.563], [1.571, 9.591]],
+      contour_arcs: [[-3.142, 5]],
+      contour_arc_bites: [[5, 1.745, 1.396, 15.076, 15.076, 1.571, 1.571]],
+    });
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.099, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.728, 3);
+  });
+
+  test("record inert below r and past 2r: EM6.35 19.100, EM25.4 26.354 (bound stands)", () => {
+    expect(estProfile(sym(), tool, st)).toBeCloseTo(19.1, 3);
+    expect(estProfile(sym(), makeEndmill(25.4, st), st)).toBeCloseTo(26.354, 3);
+  });
+
+  test("hostile/unmatched records price nothing: cap price 21.518/12.007 stands", () => {
+    for (const rec of [
+      [5, Number.NaN, 1.571, 15, 15, 1.571, 1.571],
+      [-5, 1.571, 1.571, 15, 15, 1.571, 1.571],
+      [5, 3.14, 1.571, 15, 15, 1.571, 1.571],
+      [5, 1.571, 1.571, -15, 15, 1.571, 1.571],
+      [3, 1.571, 1.571, 15, 15, 1.571, 1.571],
+    ]) {
+      const L = sym({ contour_arc_bites: [rec] });
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(12.007, 3);
+    }
+  });
+});
