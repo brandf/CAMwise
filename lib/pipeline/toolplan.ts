@@ -20299,7 +20299,9 @@ export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [
  * object + tool: entryExit runs per candidate plan, the
  * replication is per (layer, tool) — the est objects are
  * shared across candidates, and a translated/cloned est is
- * a new cache key, never a stale hit. The cache also carries
+ * a new cache key, never a stale hit; in-place outline
+ * mutation is caught by the entry's outlines snapshot
+ * (v426replicationstalecache). The cache also carries
  * the flown line/run counts AND raster cutting length
  * summed per outer (linecount + perouterentry +
  * rasterexactlen union; well-formed guard covers all). */
@@ -20314,8 +20316,55 @@ type FacingRasterReplication = {
 };
 const facingEndsCache = new WeakMap<
   object,
-  Map<string, FacingRasterReplication>
+  Map<string, { snap: number[][][]; value: FacingRasterReplication }>
 >();
+
+/** Outlines snapshot for cache validation
+ * (v426replicationstalecache): the facing caches are keyed
+ * by est-object identity, so an in-place mutation of
+ * facing_outlines_mm after a call (field replacement, push,
+ * tuple edit) would serve stale geometry. Each entry carries
+ * a deep copy of the outlines it was computed from; a hit
+ * requires elementwise equality (Object.is, so NaN tuples
+ * compare equal to themselves and a bogus snapshot never
+ * false-hits a different bogus form). O(segs) per hit —
+ * the replication it guards is O(area / stepover / 0.5).
+ * Null snapshot (non-array outline/seg) never hits. */
+function facingOutlinesSnapshot(
+  outlines: NonNullable<PlanInputLayer["est"]["facing_outlines_mm"]>,
+): number[][][] | null {
+  const snap: number[][][] = [];
+  for (const outline of outlines) {
+    if (!Array.isArray(outline)) return null;
+    const o: number[][] = [];
+    for (const seg of outline) {
+      if (!Array.isArray(seg)) return null;
+      o.push([...seg]);
+    }
+    snap.push(o);
+  }
+  return snap;
+}
+
+function facingOutlinesMatch(
+  snap: number[][][] | null,
+  outlines: NonNullable<PlanInputLayer["est"]["facing_outlines_mm"]>,
+): boolean {
+  if (snap === null || snap.length !== outlines.length) return false;
+  for (let i = 0; i < snap.length; i++) {
+    const so = snap[i]!;
+    const oo = outlines[i]!;
+    if (!Array.isArray(oo) || so.length !== oo.length) return false;
+    for (let j = 0; j < so.length; j++) {
+      const ss = so[j]!;
+      const os = oo[j]!;
+      if (!Array.isArray(os) || ss.length !== os.length) return false;
+      for (let k = 0; k < ss.length; k++)
+        if (!Object.is(ss[k], os[k])) return false;
+    }
+  }
+  return true;
+}
 
 /** Well-formed facing_outlines_mm: every seg tuple a finite
  * line (kind 0, >= 5 numbers) or arc (kind 1, >= 7 numbers,
@@ -20609,7 +20658,8 @@ function facingRasterReplication(
     facingEndsCache.set(est, perEst);
   }
   const hit = perEst.get(key);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined && facingOutlinesMatch(hit.snap, outlines))
+    return hit.value;
   if (!facingOutlinesWellFormed(outlines)) return null;
   let first: [number, number] | null = null;
   let last: [number, number] | null = null;
@@ -20818,7 +20868,8 @@ function facingRasterReplication(
         : [l.runs[0]![0], l.y];
   }
   const result: FacingRasterReplication = { first, last, lineCount, rasterLen, runCount, connectPasses, connectLen };
-  perEst.set(key, result);
+  const snap = facingOutlinesSnapshot(outlines);
+  if (snap !== null) perEst.set(key, { snap, value: result });
   return result;
 }
 
@@ -20869,7 +20920,10 @@ export function facingFlownRasterLength(
  * stands). Null when no outlines / bogus outline record.
  * Cached per est object + toolR, same discipline as
  * facingRasterEnds. */
-const facingContourCountCache = new WeakMap<object, Map<number, number>>();
+const facingContourCountCache = new WeakMap<
+  object,
+  Map<number, { snap: number[][][]; value: number }>
+>();
 
 function facingFlownContourCount(
   est: PlanInputLayer["est"],
@@ -20883,7 +20937,8 @@ function facingFlownContourCount(
     facingContourCountCache.set(est, perEst);
   }
   const hit = perEst.get(toolR);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined && facingOutlinesMatch(hit.snap, outlines))
+    return hit.value;
   if (!facingOutlinesWellFormed(outlines)) return null;
   let contours = 0;
   for (const outline of outlines) {
@@ -20904,7 +20959,8 @@ function facingFlownContourCount(
     });
     if (off !== null && off.length > 0) contours++;
   }
-  perEst.set(toolR, contours);
+  const snap = facingOutlinesSnapshot(outlines);
+  if (snap !== null) perEst.set(toolR, { snap, value: contours });
   return contours;
 }
 
@@ -21025,7 +21081,7 @@ export function facingConnectFeed(
  * facingRasterEnds. */
 const facingContourCache = new WeakMap<
   object,
-  Map<number, [number, number] | null>
+  Map<number, { snap: number[][][] | null; value: [number, number] | null }>
 >();
 
 export function facingContourStart(
@@ -21046,7 +21102,8 @@ export function facingContourStart(
     facingContourCache.set(est, perEst);
   }
   const hit = perEst.get(toolR);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined && facingOutlinesMatch(hit.snap, outlines))
+    return hit.value;
   let result: [number, number] | null = null;
   for (const outline of outlines) {
     const segs: Seg[] = outline.map((s) =>
@@ -21070,7 +21127,7 @@ export function facingContourStart(
       break;
     }
   }
-  perEst.set(toolR, result);
+  perEst.set(toolR, { snap: facingOutlinesSnapshot(outlines), value: result });
   return result;
 }
 
