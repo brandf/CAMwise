@@ -144,6 +144,14 @@ export function translateNotches(
   return out;
 }
 
+// wall_gap_clip_mm needs no translation: it is relative
+// along wall_gap_face_mm (attaining interval + face-end
+// trims), so the spread carries it byte-identical while
+// bbox/start/face shift (v426facesharingshortisland
+// decision pin: the interval proof survives layout shift,
+// short island still prices; a hostile clip carried raw is
+// refused by the estimator's interval validation, never
+// sanitized into a proof here).
 export function translateIslands(
   islands: IslandRecord[],
   dx: number,
