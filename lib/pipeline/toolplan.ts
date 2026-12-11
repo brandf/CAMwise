@@ -8904,6 +8904,27 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       aggregateTrimContour(layer, contours, wallOff) ??
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours);
   } else {
+    // No outward-failure record (v426outeroutwardfail
+    // decision, offsetfailedwire \xc2\xa74.3): the generator's
+    // trimming offsetLoopAll(loop, +toolR+allowance)
+    // recovers the outer lobe of every simple outline
+    // (census: 960 fuzz outlines + 15 fresh-classified
+    // bench PROFILE_THRU outlines, 0 empty), so there is
+    // no flown-0 outer form to price down. The
+    // non-trimming loopOutwardMaxMm DOES vanish on
+    // notched outlines the generator flies (U-notch4 max
+    // 2.000 < R 3.175, 1 lobe flown) -- that is the
+    // island form, whose generator uses offsetLoop;
+    // gating here on it would zero flown contours, and a
+    // record bisected on offsetLoopAll would read
+    // never-empty on every producer form (PROFILE_THRU
+    // is one simple face silhouette per part, merge
+    // concatenates). Empty outward is degenerate-only
+    // (bowtie/collinear, signed area 0, no producer).
+    // Pinned in profile_outer_outward_fail.test.ts;
+    // revisit if a producer emits a non-simple outer
+    // wire or a simple outline with an empty trimming
+    // outward offset.
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
   const origContours = contours;
