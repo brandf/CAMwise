@@ -123,6 +123,10 @@ describe("angle shape proof (v426angleshapeproof)", () => {
     const cases: [string, (l: PlanInputLayer) => void, number][] = [
       ["perim integer-rounded 188", (l) => (l.est.perimeter_mm = 188), 34.226762],
       ["shrink 6.28", (l) => (l.est.shrink = 6.28), 34.312537],
+      // Legacy stored form: pre-slice-6 loopShrink read a
+      // circle's 12-gon per-vertex sum 6.431 (the real
+      // annulus record); current emission is 2*pi.
+      ["legacy shrink 6.431", (l) => (l.est.shrink = 6.431), 34.155928],
       ["bbox 3dp H 60.001", (l) => (l.est.bbox_mm = [20, 20, 80, 80.001]), 34.309426],
       ["north start", (l) => (l.est.start_mm = [50, 80]), 34.81766],
       [
@@ -155,9 +159,10 @@ describe("angle shape proof (v426angleshapeproof)", () => {
     ["[] NaN start", () => { const l = circle(); l.est.start_mm = [NaN, 50]; return l; }],
     ["[] NaN bbox", () => { const l = circle(); l.est.bbox_mm = [NaN, 20, 80, 80]; return l; }],
     ["[] NaN perim", () => { const l = circle(); l.est.perimeter_mm = NaN; return l; }],
-    ["[] NaN shrink", () => { const l = circle(); l.est.shrink = NaN; return l; }],
     ["[] huge perim", () => { const l = circle(); l.est.perimeter_mm = 1e9; return l; }],
-    ["[] negative shrink", () => { const l = circle(); l.est.shrink = -6.283; return l; }],
+    ["[] triangle shrink 10.392", () => { const l = circle(); l.est.shrink = 10.392; return l; }],
+    ["[] shrink 4 below 2pi", () => { const l = circle(); l.est.shrink = 4; return l; }],
+    ["[] shrink 0", () => { const l = circle(); l.est.shrink = 0; return l; }],
   ];
   for (const [name, make] of impossible) {
     test(`impossible ${name}: refuses to absent-field twin`, () => {
@@ -209,6 +214,26 @@ describe("angle shape proof (v426angleshapeproof)", () => {
     const l = circle();
     l.est.area_mm2 = 3600 - Math.PI * 225;
     expect(price(l)).toBeCloseTo(34.309426, 6);
+  });
+
+  // Composition pin: degenerate / large-plausible shrink is
+  // shrinkguard's domain (Steiner / trimmed-Steiner pricing
+  // on the island model, byte-identical to base) — the shape
+  // proof does not pre-empt it. Shrink 20 (sharp-corner
+  // polygon band above the proof's cap, below the trimmed
+  // threshold for this tool) still prices as-is: residual
+  // filed in the battery log §4.
+  test("standing: degenerate/large shrink keeps shrinkguard pricing", () => {
+    for (const [s, pin] of [
+      [NaN, 34.309234],
+      [-6.283, 34.309234],
+      [124.066, 34.309234],
+      [20, 20.996387],
+    ] as [number, number][]) {
+      const l = circle();
+      l.est.shrink = s;
+      expect(price(l)).toBeCloseTo(pin, 6);
+    }
   });
 
   test("poly outline legit angles: island twin, ring feed factor stands", () => {

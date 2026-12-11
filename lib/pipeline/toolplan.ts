@@ -4300,7 +4300,9 @@ function filledChildContour(
  * list, every record complete with a unit outward normal;
  * outer `start_mm` + `winding_ccw` present; every child-outer
  * record complete; CIRCULAR or exact-RECTANGULAR outer
- * (corner_angles_deg == [], or four 90-degree corners with
+ * (corner_angles_deg == [] with square bbox, perim ~=
+ * pi*W, shrink ~= 2*pi and a start on the bbox circle —
+ * v426angleshapeproof — or four 90-degree corners with
  * perim == 2(W+H), shrink == 8 and a corner start —
  * v426islandouterrect; the rectangular construction had no
  * live instance in the five jobs and fell to the MRR, est
@@ -4366,7 +4368,18 @@ function estPocketIsland(
   // alone: four right angles, perim the bbox perimeter,
   // shrink the rectangle's 8, start on a bbox corner (the
   // ring starts are the inset corners, and the inter-ring
-  // feed is the corner diagonal ringFeedFactor prices).
+  // feed is the corner diagonal ringFeedFactor prices). The
+  // circular admission proves it the same way
+  // (v426angleshapeproof): [] alone admitted any record —
+  // a rectangular record with [] priced the circular model
+  // (67.849 vs the 84.865 rectangular price) — so [] now
+  // also requires a square bbox, perim ~= pi*W, shrink ~=
+  // 2*pi, and the start on the bbox circle. Tolerances are
+  // wide against the rect/circle gaps (perim 4W vs pi*W,
+  // shrink 8 vs 2*pi, corner start at R*sqrt2) so
+  // hand-rounded legit records stay admitted; anything
+  // impossible (NaN fields included — every comparison
+  // fails) refuses to the MRR, never invented.
   const angles = plausibleCornerAngles(e.corner_angles_deg) ? e.corner_angles_deg : null;
   if (angles === null) return null;
   const outerW = bbox[2] - bbox[0];
@@ -4491,6 +4504,33 @@ function estPocketIsland(
     const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
     if (!islCircle && !islRect) return null;
     rectOuter.islRect = islRect && !islCircle;
+  } else {
+    const r = outerW / 2;
+    const startDist = Math.hypot(
+      outerStart[0] - (bbox[0] + bbox[2]) / 2,
+      outerStart[1] - (bbox[1] + bbox[3]) / 2,
+    );
+    if (
+      !(outerW > 0) ||
+      !(Math.abs(outerW - outerH) <= Math.max(0.01, 0.01 * outerW)) ||
+      !(Math.abs(perim - Math.PI * outerW) <= Math.max(0.05, 0.01 * perim)) ||
+      // Shrink, read through shrinkFactor: a degenerate
+      // shrink already prices Steiner 2*pi (shrinkguard),
+      // and a large-plausible spike shrink prices the
+      // trimmed Steiner set — both are that guard's domain,
+      // not this proof's. What refuses is a plausible
+      // shrink in the simple-polygon band that a circle
+      // cannot have (rect 8, triangle 10.392, below-2*pi
+      // forms): the island model would price it as-is on
+      // circular rings. Tolerance covers the legacy stored
+      // form: pre-slice-6 loopShrink read a circle's 12-gon
+      // per-vertex sum 6.431, current emission 2*pi (6.283).
+      (shrinkFactor(shrink) < 2 * Math.PI - 0.2 ||
+        (shrinkFactor(shrink) > 2 * Math.PI + 0.2 && shrinkFactor(shrink) <= 16)) ||
+      !(Math.abs(startDist - r) <= Math.max(0.01, 0.01 * r))
+    ) {
+      return null;
+    }
   }
   const childOuters =
     e.child_outers === undefined ? []
