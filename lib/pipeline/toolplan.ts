@@ -6723,76 +6723,120 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
   const origContours = contours;
-  // Offset-failed wires (v426offsetfailedwire,
-  // tabbedlobesplit §4.2): a through-cut wire whose inward
-  // offsetLoopAll(loop, -wallOff) is empty flies nothing —
-  // no contour, entry, rapids, bottom or tabs — but every
-  // term below charged the merged contour for it (kookabus
-  // P02 EM1.59 + overcut 0.075: all four wires failed,
-  // flown nothing, est 384.093 s fresh-classify; one-fail
-  // synthetic over-price 18.003 s). loop_rings[]
-  // .lobe_collapse_mm is the smallest wall offset proven
-  // empty on offsetLoopAll itself (classifier bisection,
-  // ceil 3 dp — the collapse_mm convention mirrored to the
-  // trimming offsetter; collapse_mm alone must never zero a
-  // wire, a pinched wire flies lobes past it). A wire with
-  // a valid record at or below wallOff drops from every
-  // term: contours and contourPerim recompute over the
-  // survivors (per-wire contour_i, the helical form), the
-  // helical sum and the rapids starts filter to survivors,
-  // and the tab distribution / reposition / placed-0 forms
-  // below read the survivor count — exactly the layer the
-  // generator flies. All wires failed prices 0. The record
-  // prices only when complete and consistent (one record
-  // per wire, perim/shrink sums matching the merged est
-  // within 3 dp rounding — the helical guard); an absent,
-  // hostile (non-finite / <= 0) or inconsistent record
-  // prices as today, so stored/hand plans without the field
-  // are byte-identical. Outer profiles never read the
-  // inward record (outward offset failure is its own form).
-  // Composition: tabbedlobesplit's lobe distribution and
-  // tabbedlobeentry's per-lobe terms read the same survivor
-  // set — a failed wire contributes no lobe to either.
-  let failedWires: Set<number> | null = null;
-  if (isThroughCut(layer) && wallOff > 0 && contours > 0) {
+  // Vanishing wires, two proofs composed drop-once
+  // (v426offsetfailedwire + v426profilevanishbundle +
+  // v426profilehelicalvanish): a through-cut wire proven to
+  // fly no lobe drops out of every term below — flat/entry/
+  // tab bundle, helical delta, rapids starts, tab
+  // distribution, bottom reposition — via effContours /
+  // effContourPerim / flyingIdx over the ORIGINAL wire
+  // indices (contours/contourPerim stay the merged record
+  // form every other guard reads). Proofs, on complete
+  // consistent loop_rings (length == loop_count, perim/
+  // shrink sums matching the merged est within 3 dp):
+  // (a) offset-failed: loop_rings[].lobe_collapse_mm, the
+  // smallest wall offset proven empty on offsetLoopAll
+  // itself (classifier bisection, ceil 3 dp), at or below
+  // wallOff — collapse_mm alone must never zero a wire, a
+  // pinched wire flies lobes past it; (b) collapse +
+  // min-width: 0 <= collapse_mm <= wallOff AND
+  // 0 < loops[].min_width_mm < 2*wallOff (no wallOff disc
+  // fits the bbox, so offsetLoopAll recovers nothing),
+  // additionally requiring complete consistent loops[]
+  // (perimeters matching positionally, well-formed
+  // notches). A wire proven by both drops once. Pinch-form
+  // wires without min-width proof, the sliver band
+  // (wallOff, wallOff+~0.03], hostile/absent/inconsistent
+  // records, and outer profiles price exactly as before.
+  // effContourPerim: bundle-only keeps the merged form's
+  // own terms (linear contour_i share, or the Steiner
+  // share under the Steiner fallback); any offset-failed
+  // wire present prices survivors by their own
+  // loopContourLen (trim/tip-aware), the offset-failed
+  // form. All wires proven vanishing prices 0.
+  let effContours = contours;
+  let effContourPerim = contourPerim;
+  let vanishing: boolean[] | null = null;
+  if (isThroughCut(layer) && wallOff > 0 && contours >= 1) {
     const rings = e.loop_rings;
+    const loopRecs = e.loops;
     const tol = 0.0015 * contours + 0.001;
-    if (
+    const ringsOk =
       Array.isArray(rings) &&
       rings.length === contours &&
       rings.every(
         (r) =>
-          r.perim_mm > 0 &&
-          Number.isFinite(r.perim_mm) &&
-          Number.isFinite(r.shrink),
+          r !== null && typeof r === "object" &&
+          typeof r.perim_mm === "number" && Number.isFinite(r.perim_mm) && r.perim_mm > 0 &&
+          typeof r.shrink === "number" && Number.isFinite(r.shrink),
       ) &&
       Math.abs(rings.reduce((s, r) => s + r.perim_mm, 0) - perim) <= tol &&
       (e.shrink === undefined ||
         (Number.isFinite(e.shrink) &&
-          Math.abs(rings.reduce((s, r) => s + r.shrink, 0) - e.shrink) <=
-            tol))
-    ) {
-      const failed = new Set<number>();
-      rings.forEach((r, i) => {
+          Math.abs(rings.reduce((s, r) => s + r.shrink, 0) - e.shrink) <= tol));
+    if (ringsOk) {
+      const failed = rings.map((r) => {
         const lobe = r.lobe_collapse_mm;
-        if (
+        return (
           typeof lobe === "number" &&
           Number.isFinite(lobe) &&
           lobe > 0 &&
           lobe <= wallOff
-        ) {
-          failed.add(i);
-        }
+        );
       });
-      if (failed.size === contours) return 0;
-      if (failed.size > 0) {
-        failedWires = failed;
-        contours -= failed.size;
-        contourPerim = rings.reduce((s, r, i) => {
-          if (failed.has(i)) return s;
-          const c = loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs);
-          return s + (c > 0 ? c : r.perim_mm - 2 * Math.PI * wallOff);
-        }, 0);
+      const loopsOk =
+        Array.isArray(loopRecs) && loopRecs.length === contours &&
+        rings.every(
+          (r, i) =>
+            Array.isArray(r.notches) &&
+            r.notches.every(
+              (n) =>
+                n !== null && typeof n === "object" &&
+                Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+            ) &&
+            loopRecs[i] !== null && typeof loopRecs[i] === "object" &&
+            typeof loopRecs[i]!.perimeter_mm === "number" &&
+            Number.isFinite(loopRecs[i]!.perimeter_mm) &&
+            loopRecs[i]!.perimeter_mm > 0 &&
+            Math.abs(loopRecs[i]!.perimeter_mm - r.perim_mm) <= 0.002,
+        );
+      const bundle = loopsOk
+        ? rings.map((r, i) => {
+            const c = r.collapse_mm;
+            const mw = loopRecs![i]!.min_width_mm;
+            return (
+              typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= wallOff &&
+              typeof mw === "number" && Number.isFinite(mw) && mw > 0 && mw < 2 * wallOff
+            );
+          })
+        : rings.map(() => false);
+      const flags = rings.map((_, i) => failed[i]! || bundle[i]!);
+      if (flags.some(Boolean)) {
+        if (flags.every(Boolean)) return 0;
+        vanishing = flags;
+        effContours = contours - flags.filter(Boolean).length;
+        if (failed.some(Boolean)) {
+          effContourPerim = rings.reduce((s, r, i) => {
+            if (flags[i]) return s;
+            const c = loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs);
+            return s + (c > 0 ? c : r.perim_mm - 2 * Math.PI * wallOff);
+          }, 0);
+        } else {
+          const linearForm =
+            plausibleShrink(e.shrink, contours) && perim - e.shrink * wallOff > 0;
+          effContourPerim =
+            contourPerim -
+            rings.reduce(
+              (s, r, i) =>
+                flags[i]
+                  ? s +
+                    (linearForm
+                      ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
+                      : r.perim_mm - 2 * Math.PI * wallOff)
+                  : s,
+              0,
+            );
+        }
       }
     }
   }
@@ -6813,15 +6857,22 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // below reads lobeRecord.perims ungated (see helper).
   const lobePerims =
     lobeRecord !== null &&
-    lobeRecord.perims.length > contours &&
-    lobeRecord.survivingWires === contours
+    lobeRecord.perims.length > effContours &&
+    lobeRecord.survivingWires === effContours
       ? lobeRecord.perims
       : null;
-  const flown = lobePerims !== null ? lobePerims.length : contours;
-  const extraLobes = flown - contours;
+  const flown = lobePerims !== null ? lobePerims.length : effContours;
+  const extraLobes = flown - effContours;
+  // Flying wire indices (all wires without a vanishing
+  // proof): tab distribution and coincident-start reads
+  // run over these, never a vanishing wire
+  // (v426profilevanishbundle §4.1 composition).
+  const flyingIdx = Array.from({ length: contours }, (_, i) => i).filter(
+    (i) => !(vanishing?.[i] ?? false),
+  );
   // one contour traversal per level per loop (XY length; the
   // later-level helical correction follows)
-  let total = (contourPerim * levels) / feed;
+  let total = (effContourPerim * levels) / feed;
   // Later levels descend helically along the contour itself
   // (buildProfile contourMoves(prevZ, bottomZ), z linear in
   // arc length), so each flies hypot(perim_i, drop_i), not
@@ -6892,13 +6943,15 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     const rings = e.loop_rings;
-    if (failedWires !== null && rings !== undefined) {
-      // Offset-failed wires contribute no helical length;
-      // survivors price their own contour_i (validated
-      // complete/consistent in the failed-wire block above).
-      loopContours = rings
-        .filter((_, i) => !failedWires!.has(i))
-        .map((r) => loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs));
+    if (vanishing !== null && rings !== undefined) {
+      // Vanishing wires contribute no helical length;
+      // loopContours stays in original wire order (the
+      // helical loop and tab distribution skip vanishing
+      // indices), survivors price their own contour_i
+      // (validated complete/consistent above).
+      loopContours = rings.map((r) =>
+        loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs),
+      );
     }
     let ringsConsistent = false;
     if (contours >= 1 && rings !== undefined && rings.length === contours) {
@@ -6934,7 +6987,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     // single-loop form reads here only; loopContours stays
     // multi-loop, so a non-vanishing single ring prices
     // the even split exactly as before.
-    let vanishing: boolean[] | null = null;
+    let helicalVanishing: boolean[] | null = null;
     if (
       isThroughCut(layer) &&
       lobePerims === null &&
@@ -6949,7 +7002,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
           Math.abs(l.perimeter_mm - rings[i]!.perim_mm) <= 0.0015,
       )
     ) {
-      vanishing = rings.map((r, i) => {
+      helicalVanishing = rings.map((r, i) => {
         const w = e.loops![i]!.min_width_mm;
         const trimProves =
           plausibleTrimEvents(r.trim_events, r.perim_mm) &&
@@ -6985,14 +7038,19 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
       }
     }
+    // Helical skip is the union: bundle/offset-failed
+    // proof above, or the helical-only proof here (records
+    // the bundle guard rejects, e.g. malformed notches).
+    const helicalSkip = (i: number) =>
+      vanishing?.[i] === true || helicalVanishing?.[i] === true;
     for (let li = 1; li < levels; li++) {
       const drop = Math.min((li + 1) * stepdown, roughDepth) - li * stepdown;
       if (loopContours !== null) {
         for (let i = 0; i < loopContours.length; i++) {
           const c = loopContours[i]!;
-          if (c > 0 && vanishing?.[i] !== true) total += (Math.hypot(c, drop) - c) / feed;
+          if (c > 0 && !helicalSkip(i)) total += (Math.hypot(c, drop) - c) / feed;
         }
-      } else if (contourPerim > 0 && vanishing?.[0] !== true) {
+      } else if (contourPerim > 0 && !helicalSkip(0)) {
         const perContour = contourPerim / contours;
         total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
       }
@@ -7021,29 +7079,35 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // estimator (E3's domain — the through-cut carries no
   // bbox_mm in V4, so E3's travel proxy skips it). Without
   // the starts (or when their count disagrees with the loop
-  // count) the nominal stands. Offset-failed wires fly no
-  // rapids: their starts drop from path/ret (loops[] is
-  // positional against loop_rings, both wire order).
-  const loops =
-    failedWires !== null &&
-    Array.isArray(e.loops) &&
-    e.loops.length === contours + failedWires.size
-      ? e.loops.filter((_, i) => !failedWires!.has(i))
-      : e.loops;
+  // count) the nominal stands. Vanishing wires fly no
+  // rapids: path/ret run over the flying starts only
+  // (loops[] is positional against loop_rings, both wire
+  // order); malformed/implausible flying starts fall back
+  // to the nominal approach per flying loop.
+  const loops = e.loops;
+  const flyingStarts =
+    vanishing !== null && Array.isArray(loops)
+      ? loops.filter((_, i) => !vanishing![i]).map((l) => l.start_mm)
+      : null;
   const hasStarts =
-    Array.isArray(loops) && loops.length === contours && contours > 0 &&
-    loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
+    flyingStarts !== null
+      ? effContours > 0 &&
+        flyingStarts.length === effContours &&
+        flyingStarts.every((s) => plausibleRecordPoint(s))
+      : Array.isArray(loops) && loops.length === contours && contours > 0 &&
+        loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
+  const starts = flyingStarts ?? (hasStarts ? loops!.map((l) => l.start_mm) : []);
   let path = 0;
   let ret = 0;
   if (hasStarts) {
-    for (let i = 1; i < loops!.length; i++) {
+    for (let i = 1; i < starts.length; i++) {
       path += Math.hypot(
-        loops![i]!.start_mm[0] - loops![i - 1]!.start_mm[0],
-        loops![i]!.start_mm[1] - loops![i - 1]!.start_mm[1],
+        starts[i]![0] - starts[i - 1]![0],
+        starts[i]![1] - starts[i - 1]![1],
       );
     }
-    const first = loops![0]!.start_mm;
-    const last = loops![loops!.length - 1]!.start_mm;
+    const first = starts[0]!;
+    const last = starts[starts.length - 1]!;
     ret = Math.hypot(last[0] - first[0], last[1] - first[1]);
   }
   // Lobe-split contours (v426lobestartrecord): when
@@ -7059,7 +7123,10 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // lobePath null, byte-identical.
   let lobePath: number | null = null;
   let lobeRet = 0;
-  if (isThroughCut(layer)) {
+  // A vanishing wire's outline start is phantom (it flies
+  // no lobe); lobe starts price only with no vanishing
+  // proof, the wire-form path/ret above otherwise.
+  if (isThroughCut(layer) && vanishing === null) {
     const starts = lobeContourStarts(e, contours, wallOff);
     if (starts !== null) {
       lobePath = 0;
@@ -7178,8 +7245,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // correction fullLoops*tabThick*(1/RAPID + 1/plunge);
   // placed-0 / skipped loops excluded from both counts).
   {
-    total += contourPerim / feed;
-   // Coincident return pair (v426tabstartdrop): when the
+    total += effContourPerim / feed;
+    // Coincident return pair (v426tabstartdrop): when the
     // first contour's start coincides with the last descent
     // contour's start, the bottom pass does not reposition
     // it and tabbedContourMoves starts at the descent's
@@ -7199,17 +7266,19 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     const startDropPair = (v: unknown): v is [number, number] =>
       Array.isArray(v) && v.length === 2 &&
       Number.isFinite(v[0]) && Number.isFinite(v[1]);
+    const firstFlying = flyingIdx[0] ?? 0;
+    const lastFlying = flyingIdx[flyingIdx.length - 1] ?? 0;
     const coincidentReturn =
-      contours > 1 && flown === contours && hasStarts &&
-      startDropPair(loops![0]!.start_mm) &&
-      startDropPair(loops![contours - 1]!.start_mm) &&
-      startDropPair(loops![0]!.offset_mm) &&
-      startDropPair(loops![contours - 1]!.offset_mm) &&
-      loops![0]!.start_mm[0] === loops![contours - 1]!.start_mm[0] &&
-      loops![0]!.start_mm[1] === loops![contours - 1]!.start_mm[1] &&
-      loops![0]!.offset_mm![0] === loops![contours - 1]!.offset_mm![0] &&
-      loops![0]!.offset_mm![1] === loops![contours - 1]!.offset_mm![1];
-    if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 &&
+      effContours > 1 && flown === effContours && hasStarts &&
+      startDropPair(loops![firstFlying]!.start_mm) &&
+      startDropPair(loops![lastFlying]!.start_mm) &&
+      startDropPair(loops![firstFlying]!.offset_mm) &&
+      startDropPair(loops![lastFlying]!.offset_mm) &&
+      loops![firstFlying]!.start_mm[0] === loops![lastFlying]!.start_mm[0] &&
+      loops![firstFlying]!.start_mm[1] === loops![lastFlying]!.start_mm[1] &&
+      loops![firstFlying]!.offset_mm![0] === loops![lastFlying]!.offset_mm![0] &&
+      loops![firstFlying]!.offset_mm![1] === loops![lastFlying]!.offset_mm![1];
+    if (useTabs && (lobePerims !== null || effContourPerim > 0) && tabThick > 0 &&
         tabs!.length_mm <= 0.01 && (flown === 1 || coincidentReturn)) {
       // Single contour: exact first-seg record when present
       // (v426tabbedfirstseg); coincident return pair: bound
@@ -7218,7 +7287,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         ? placed0DiagonalS(
             e,
             isThroughCut(layer) ? wallOff : toolR + allowance,
-            contourPerim,
+            effContourPerim,
             tabThick,
             feed,
           )
@@ -7237,17 +7306,28 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     // An empty perims list is an offset-failed wire: tab
     // distribution over no flown contours prices no tab
     // verticals (tabbedlobesplit vert-0 form).
-    const tabPerims = lobeRecord?.perims ?? null;
+    // With a vanishing proof, lobeRecord.perims is the
+    // flying list only when its surviving-wire count
+    // matches the flying count (a null-outline vanishing
+    // wire could otherwise re-enter via its linear
+    // contour); else distribute over the flying per-loop
+    // contours / even split (v426profilevanishbundle
+    // §4.1: tabs distribute over flying loops only).
+    const tabPerims =
+      lobeRecord !== null &&
+      (vanishing === null || lobeRecord.survivingWires === effContours)
+        ? lobeRecord.perims
+        : null;
     if (
       useTabs &&
       tabs!.length_mm > 0.01 &&
-      (tabPerims !== null || contourPerim > 0)
+      (tabPerims !== null || effContourPerim > 0)
     ) {
       const perims =
         tabPerims ??
-        (loopContours !== null
-          ? loopContours.filter((c) => c > 0)
-          : Array.from({ length: contours }, () => contourPerim / contours));
+        (loopContours !== null && loopContours !== lobePerims
+          ? loopContours.filter((c, i) => c > 0 && !(vanishing?.[i] ?? false))
+          : Array.from({ length: effContours }, () => effContourPerim / effContours));
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
       tabPerimCount = perims.length;
@@ -7290,7 +7370,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // contours — and no positive-filter shift).
       if (
         coincidentReturn &&
-        perims.length === contours &&
+        perims.length === effContours &&
         placed[0]! > 0 &&
         perims[0]! / placed[0]! > length + 2 * toolR
       ) {
@@ -7300,13 +7380,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       if (
         tabThick > 0 &&
         placed[0] === 0 &&
-        (perims.length === 1 || (coincidentReturn && perims.length === contours))
+        (perims.length === 1 || (coincidentReturn && perims.length === effContours))
       ) {
         total += perims.length === 1
           ? placed0DiagonalS(
               e,
               isThroughCut(layer) ? wallOff : toolR + allowance,
-              contourPerim,
+              effContourPerim,
               tabThick,
               feed,
             )
@@ -7342,10 +7422,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // shortens no retract that never happens) when the
       // tab perim list aligns with the contours.
       const coincidentSkipIdx = new Set<number>();
-      if (hasStarts && contourPerim > 0 && flown === contours) {
-        for (let i = 0; i < contours; i++) {
-          const a = loops![(i + contours - 1) % contours]!;
-          const b = loops![i]!;
+      if (hasStarts && effContourPerim > 0 && flown === effContours) {
+        for (let pos = 0; pos < flyingIdx.length; pos++) {
+          const i = pos;
+          const a = loops![flyingIdx[(pos + flyingIdx.length - 1) % flyingIdx.length]!]!;
+          const b = loops![flyingIdx[pos]!]!;
           const ao = a.offset_mm;
           const bo = b.offset_mm;
           if (
@@ -7361,7 +7442,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         }
       }
       const coincidentSkips = coincidentSkipIdx.size;
-      const repositionedFullLoops = tabPerimCount === contours
+      const repositionedFullLoops = tabPerimCount === effContours
         ? [...fullLoopIdx].filter((i) => !coincidentSkipIdx.has(i)).length
         : fullLoops;
       total +=

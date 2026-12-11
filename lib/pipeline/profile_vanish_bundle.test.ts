@@ -75,10 +75,15 @@ const tool = makeEndmill(6.35, stOff);
 // Vanishing wire: perim 52, shrink 8, contour_i 26.6,
 // min_width 6. Flown wire: perim 215.4, shrink 8,
 // contour_i 190, min_width 20.
+const ABSENT = Symbol("absent");
 const ring = (perim_mm: number, shrink: number, collapse_mm: unknown = 9999) =>
-  ({ perim_mm, shrink, notches: [], collapse_mm }) as never;
+  (collapse_mm === ABSENT
+    ? { perim_mm, shrink, notches: [] }
+    : { perim_mm, shrink, notches: [], collapse_mm }) as never;
 const loop = (perimeter_mm: number, min_width_mm: unknown, start_mm: unknown = [0, 0]) =>
-  ({ perimeter_mm, min_width_mm, start_mm }) as never;
+  (min_width_mm === ABSENT
+    ? { perimeter_mm, start_mm }
+    : { perimeter_mm, min_width_mm, start_mm }) as never;
 
 function layer(name: string, est: PlanInputLayer["est"], depth = 6): PlanInputLayer {
   return {
@@ -92,6 +97,8 @@ function layer(name: string, est: PlanInputLayer["est"], depth = 6): PlanInputLa
 }
 
 const partialEst = (collapse: unknown, mw: unknown = 6, vanishStart: unknown = [0, 0], flownStart: unknown = [0, 0]) => ({
+  // (mw/collapse ABSENT sentinel: explicit undefined would
+  // hit the default parameter and never reach the estimator)
   perimeter_mm: 267.4,
   loop_count: 2,
   shrink: 16,
@@ -224,10 +231,10 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
       expect(estProfile(layer("THROUGH_CUT", partialEst(3.026, mw)), tool, stOff)).toBe(control);
     }
     // Hostile collapse / min_width values never invent a skip.
-    for (const c of [NaN, -1, 1e308, "3", null, undefined]) {
+    for (const c of [NaN, -1, 1e308, "3", null, ABSENT]) {
       expect(estProfile(layer("THROUGH_CUT", partialEst(c)), tool, stOff)).toBe(control);
     }
-    for (const mw of [NaN, -6, 0, 1e308, "6", null, undefined]) {
+    for (const mw of [NaN, -6, 0, 1e308, "6", null, ABSENT]) {
       expect(estProfile(layer("THROUGH_CUT", partialEst(3.026, mw)), tool, stOff)).toBe(control);
     }
     // Malformed notches on the vanishing record.
