@@ -986,6 +986,18 @@ export interface PlanLayer {
   tool_id: string;
   seconds: number;
   allowance_mm: number;
+  /** Rough-only per-loop wall allowance (v426loopisland
+   * roughallow): one entry per pocket outer loop (the
+   * generator's skipped-record loop numbering), overriding
+   * allowance_mm loop by loop — rough to design (0) on a
+   * loop whose finish is clipped by an island, allowance
+   * only where the finish flies. Absent = allowance_mm on
+   * every loop. A bogus record (wrong length, non-finite or
+   * negative entry) reads as absent in the generator, never
+   * a partial bogus read. The planner emits it only with
+   * partial island-finish admission; stored/hand records
+   * may carry it today. */
+  allowance_by_loop_mm?: number[];
   /** Deliberate wall overcut in mm/side (B24): 0 when the
    * tool fits the pocket/slot, > 0 when it overcuts the
    * walls to avoid adding a tool. */

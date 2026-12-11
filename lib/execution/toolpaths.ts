@@ -570,7 +570,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -1274,6 +1274,21 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // floor and shapes the fillet + the wall in one revolution.
   const zBot = zBotBase + (!isFinish ? (plan.floor_stock_mm ?? 0) : 0);
   const geom = pocketGeometry(loops);
+  // Per-loop rough allowance (v426loopislandroughallow): a
+  // partial island finish flies only the clean loops, so the
+  // scalar allowance would strand stock on the clipped loop.
+  // allowance_by_loop_mm overrides it loop by loop (outer-loop
+  // index, the skipped-record numbering): 0 roughs that loop
+  // to design. Absent, or bogus in any entry (not an array,
+  // length != flown outer loops, non-finite/negative), reads
+  // as the scalar on every loop — never a partial bogus read.
+  // Finish entries ignore it (their rings sit at toolR today).
+  const byLoop = plan.allowance_by_loop_mm;
+  const loopAllowances: number[] =
+    !isFinish && Array.isArray(byLoop) && byLoop.length === geom.outers.length &&
+    byLoop.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)
+      ? (byLoop as number[])
+      : geom.outers.map(() => allowance);
   const entries: ToolpathEntry[] = [];
   const skipped = [...geom.skipped];
   // Per-loop cut direction (V4.21c), decided per pocket outer loop
@@ -1315,7 +1330,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     // finish rings never carry an overcut (the finish variant
     // skips overcut pockets).
     const overcut = plan.overcut_mm_per_side ?? 0;
-    const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
+    const loopAllowance = loopAllowances[oi]!;
+    const wallOff = toolR + loopAllowance - overcut - (overcut > 0 ? 0.01 : 0);
     const rough = pocketRings(o, wallOff, stepover, toolR, floorR, deeper);
     const finishRings = isFinish ? pocketRings(o, toolR, stepover, toolR, floorR, deeper) : null;
     // Per-loop direction (V4.21c): a conventional outer loop's
@@ -1370,6 +1386,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     return {
       outer: o,
       wallOff,
+      allowance: loopAllowance,
       rough,
       finish: finishRings,
       runs,
@@ -1589,8 +1606,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // edge, B17). Ramping in is the same entry a ring or run
         // re-entry uses, so it never plunges either.
         for (const isl of rs.outer.islands) {
-          const ic = offsetLoop(isl.loop, toolR + allowance);
-          if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
+          const ic = offsetLoop(isl.loop, toolR + rs.allowance);
+          if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
           const rev = islandContour(ic, oi);
           const ns = segStart(rev[0]);
           if (cur && dist(cur, ns) > 0.001) {
@@ -1691,8 +1708,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // clearance with a ramp, as in the unfilled branch: a feed at
       // depth to the contour start can cross an island (B17).
       for (const isl of rs.outer.islands) {
-        const ic = offsetLoop(isl.loop, toolR + allowance);
-        if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
+        const ic = offsetLoop(isl.loop, toolR + rs.allowance);
+        if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
         if (cur && dist(cur, ns) > 0.001) {

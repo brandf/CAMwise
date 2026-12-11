@@ -5515,6 +5515,13 @@ export interface AssignedEntry {
    * rough stops at — the fillet zone for a bull-nose finish.
    * Carried onto the PlanLayer by planTools. */
   floor_stock_mm?: number;
+  /** Rough-only per-loop wall allowance
+   * (v426loopislandroughallow): carried onto the PlanLayer
+   * when set; absent keeps plans byte-identical. No planner
+   * path sets it until partial island-finish admission
+   * stacks — the clipped loop then roughs to design (0)
+   * while flown loops keep allowance_mm. */
+  allowance_by_loop_mm?: number[];
   /** Outer-profile only (v426outlinethread): the capped
    * level-0 lead-in length planTools computed from the
    * neighbour outlines (est.outline_segs) on a placed plan —
@@ -8254,6 +8261,11 @@ export function planTools(
             // (V4.17 bull-nose) — absent keeps other plans
             // byte-identical.
             ...(e.floor_stock_mm ? { floor_stock_mm: pyRound(e.floor_stock_mm, 3) } : {}),
+            // Per-loop rough allowance (v426loopislandroughallow):
+            // only when set — absent keeps plans byte-identical.
+            ...(e.allowance_by_loop_mm
+              ? { allowance_by_loop_mm: e.allowance_by_loop_mm.map((v) => pyRound(v, 3)) }
+              : {}),
             // F11: only present when the resolved config names a
             // cut direction — absent keeps plans without a
             // configured direction byte-identical (climb by
