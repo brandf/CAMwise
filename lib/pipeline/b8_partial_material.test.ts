@@ -38,6 +38,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import type { Job } from "../model/job.ts";
@@ -111,6 +112,10 @@ const BASE_CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 beforeAll(async () => {
   kernel = await createKernel();
@@ -119,7 +124,7 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 /** Run classify -> orient -> layout -> plan on a fixture
@@ -129,11 +134,15 @@ async function runStages(tag: string, step: string, material: string): Promise<J
   const config: ResolvedConfig = { ...BASE_CONFIG, material };
   const ctx: StageContext = { kernel, config, dir };
   const opts: PipelineOptions = { auto: true, material };
-  let job = await classify(ctx, join(REPO, step), { mode: "full" });
-  job = await orient(ctx, job, opts);
-  job = layout(ctx, job, opts);
-  job = plan(ctx, job, opts);
-  return job;
+  return teardown.track(
+    (async (): Promise<Job> => {
+      let job = await classify(ctx, join(REPO, step), { mode: "full" });
+      job = await orient(ctx, job, opts);
+      job = layout(ctx, job, opts);
+      job = plan(ctx, job, opts);
+      return job;
+    })(),
+  );
 }
 
 describe("corpus-b8: partial material fit", () => {
@@ -181,10 +190,10 @@ describe("corpus-b8: partial material fit", () => {
     const dir = jobDirFromPath(join(TMP, "single-30x30x5"));
     let err: unknown = null;
     try {
-      await classifyStep(kernel, join(REPO, "test/test_part.step"), BASE_CONFIG, dir, {
+      await teardown.track(classifyStep(kernel, join(REPO, "test/test_part.step"), BASE_CONFIG, dir, {
         mode: "full",
         material: "30x30x5",
-      });
+      }));
     } catch (e) {
       err = e;
     }
@@ -207,7 +216,7 @@ describe("corpus-b8: partial material fit", () => {
     const sha = createHash("sha256").update(readFileSync(step)).digest("hex");
     expect(sha).toBe("717f2d989f4b80ee7e94071b8f2c9a78d24d0dc50b6448436d6c25acc89b6a8c");
     const dir = jobDirFromPath(join(TMP, "bartop-match"));
-    const res = await classifyStep(kernel, step, BASE_CONFIG, dir, { mode: "manifest" });
+    const res = await teardown.track(classifyStep(kernel, step, BASE_CONFIG, dir, { mode: "manifest" }));
     expect(res.job.parts.length).toBe(18);
     const data = readFileSync(step);
     const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;

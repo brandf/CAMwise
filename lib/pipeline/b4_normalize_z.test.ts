@@ -11,6 +11,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -61,6 +62,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
 // createKernel first call 7.8-8.0 s under parallel load vs
@@ -70,7 +75,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 async function classify(
@@ -81,7 +86,7 @@ async function classify(
   const jobDir = join(TMP, tag);
   rmSync(jobDir, { recursive: true, force: true });
   mkdirSync(jobDir, { recursive: true });
-  const result = await classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir), opts);
+  const result = await teardown.track(classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir), opts));
   const man = result.parts[0]!;
   const stem = stepPath.replace(/\.step$/i, "").split("/").pop()!;
   // Single-solid parts are named by the STEP stem; multi-solid
@@ -166,13 +171,13 @@ describe("corpus-b4: classifyStep normalizeZ", () => {
     const jobDir = join(TMP, "container-norm");
     rmSync(jobDir, { recursive: true, force: true });
     mkdirSync(jobDir, { recursive: true });
-    const result = await classifyStep(
+    const result = await teardown.track(classifyStep(
       kernel,
       join(REPO, "test/container.step"),
       CONFIG,
       jobDirFromPath(jobDir),
       { normalizeZ: true },
-    );
+    ));
     // The second solid spans raw z 12..22; the flag must not move
     // it (translating each solid would destroy their shared frame).
     expect(result.parts[1]!.z_top).toBe(22);

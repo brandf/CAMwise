@@ -11,11 +11,16 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createKernel, type Kernel } from "./index.ts";
+import { createKernelTeardown } from "../pipeline/kernel_teardown.ts";
 import type { ShapeHandle } from "./types.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
 // createKernel first call 7.8-8.0 s under parallel load vs
@@ -25,7 +30,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 /** Run fn with process.stdout.write intercepted; returns the

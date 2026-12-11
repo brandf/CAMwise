@@ -28,6 +28,7 @@ import {
   type Vec3,
 } from "./nurbs.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "../pipeline/kernel_teardown.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 
@@ -242,6 +243,10 @@ describe("finish raster", () => {
 
 describe("nurbs evaluator: sculpted dome vs the kernel", () => {
   let kernel: Kernel;
+  // Leg-timeout-safe teardown (v426dispose16suites): a
+  // timed-out leg keeps a live kernel until it settles;
+  // normal teardown still disposes synchronously.
+  const teardown = createKernelTeardown();
   let data: NurbsSurfaceData;
   let uv: [number, number, number, number];
 
@@ -269,7 +274,7 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
   }, 60_000);
 
   afterAll(() => {
-    kernel?.[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   test("points and normals agree with the kernel", () => {

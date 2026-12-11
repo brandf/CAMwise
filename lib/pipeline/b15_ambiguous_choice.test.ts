@@ -16,6 +16,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -72,6 +73,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 beforeAll(async () => {
   kernel = await createKernel();
@@ -80,15 +85,15 @@ beforeAll(async () => {
 }, 180000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 async function classify(stepRel: string, tag: string, opts: { autoOrientChoice?: string } = {}) {
-  return classifyStep(kernel, join(REPO, stepRel), CONFIG, jobDirFromPath(join(TMP, tag)), {
+  return teardown.track(classifyStep(kernel, join(REPO, stepRel), CONFIG, jobDirFromPath(join(TMP, tag)), {
     mode: "manifest",
     autoOrient: true,
     ...opts,
-  });
+  }));
 }
 
 /** The thrown error, unwrapped to its CamwiseError name + message. */

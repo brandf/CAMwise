@@ -15,6 +15,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -68,6 +69,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
 // createKernel first call 7.8-8.0 s under parallel load vs
@@ -77,14 +82,14 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 async function classify(tag: string, stepPath: string): Promise<PartManifest> {
   const jobDir = join(TMP, tag);
   rmSync(jobDir, { recursive: true, force: true });
   mkdirSync(jobDir, { recursive: true });
-  const result = await classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir));
+  const result = await teardown.track(classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir)));
   return result.parts[0]!;
 }
 

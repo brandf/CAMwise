@@ -44,6 +44,7 @@ import {
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -297,13 +298,17 @@ describe("classifier: THROUGH_CUT est carries loop_rings", () => {
   // hooks (b8 60000): createKernel alone is 2.6 s solo
   // and overruns bun's 5 s hook default under parallel
   // load — see the decision pin at the end of this file.
+  // Leg-timeout-safe teardown (v426dispose16suites): a
+  // timed-out leg keeps a live kernel until it settles;
+  // normal teardown still disposes synchronously.
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   }, 60_000);
   afterAll(() => {
     // Guarded: if the hook ever fails, dispose must not
     // mask it with a secondary undefined-kernel failure.
-    kernel?.[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   test("machined THROUGH_CUT loop_rings = [{perim 68, shrink 8}]", async () => {
@@ -311,12 +316,12 @@ describe("classifier: THROUGH_CUT est carries loop_rings", () => {
     const dir = join(repo, "..", "tmp-scratch", "v426helicalunequal", "classify-test");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    const r = await classifyStep(
+    const r = await teardown.track(classifyStep(
       kernel,
       join(repo, "test/machined.step"),
       CONFIG,
       jobDirFromPath(dir),
-    );
+    ));
     const tc = r.parts[0]!.layers.find((l) => l.layer === "THROUGH_CUT")!;
     expect(tc.est.loop_rings).toHaveLength(1);
     expect(tc.est.loop_rings![0]!.perim_mm).toBe(68);

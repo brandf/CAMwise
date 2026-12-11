@@ -23,6 +23,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel, type ShapeHandle } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import {
   analyzeOrientation,
@@ -89,6 +90,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
 // createKernel first call 7.8-8.0 s under parallel load vs
@@ -100,7 +105,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 /** Solids of a STEP, sorted by bbox min rounded 0.1 mm — the
@@ -216,7 +221,7 @@ describe("analyzeOrientation vs Python analyze_orientation", () => {
   for (const c of cases) {
     test(`${c.step} solid ${c.idx + 1}: axis ${c.axis}, flip ${c.flip}, ambiguous ${c.ambiguous}`, async () => {
       const solid = sortedSolids(join(REPO, c.step))[c.idx]!;
-      const a = await analyzeOrientation(kernel, solid);
+      const a = await teardown.track(analyzeOrientation(kernel, solid));
       expect(a.axis).toBe(c.axis);
       expect(a.axis_share).toBe(c.share);
       expect(a.dominant).toBe(c.dominant);
@@ -283,7 +288,7 @@ describe("searchOrientations on container (Python reference)", () => {
     test(`container ${name}: best ${exp.best} at ${exp.bestScore}`, async () => {
       const idx = name === "P01" ? 0 : 1;
       const solid = sortedSolids(join(REPO, "test/container.step"))[idx]!;
-      const res = await searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
+      const res = await teardown.track(searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle }));
       expect(res.error).toBeNull();
       const job = toOrientationSearchResult(res);
       expect(job.best).toBe(exp.best);
@@ -322,7 +327,7 @@ describe("searchOrientations determinism (v424orientdet)", () => {
     test(`container ${name}: two identical searches agree exactly`, async () => {
       const run = async () => {
         const solid = sortedSolids(join(REPO, "test/container.step"))[idx]!;
-        const res = await searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
+        const res = await teardown.track(searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle }));
         expect(res.error).toBeNull();
         const job = toOrientationSearchResult(res);
         if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
@@ -376,11 +381,11 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   const solid1 = () => sortedSolids(join(REPO, "test/eight_parts.step"))[0]!;
   const grainCfg = (g: "x" | "y" | null): ResolvedConfig => ({ ...CONFIG, grain_direction: g });
   const run = async (g: "x" | "y" | null) => {
-    const res = await searchOrientations(kernel, solid1(), {
+    const res = await teardown.track(searchOrientations(kernel, solid1(), {
       config: grainCfg(g),
       material: null,
       oracle,
-    });
+    }));
     expect(res.error).toBeNull();
     const job = toOrientationSearchResult(res);
     if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
@@ -439,27 +444,27 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
 describe("classifyStep autoOrient", () => {
   test("container P02 alone: flip removes the pocket-not-from-top flag", async () => {
     const step = join(REPO, "test/container-p02.step");
-    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-plain")), {
+    const plain = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-plain")), {
       mode: "manifest",
-    });
+    }));
     expect(plain.parts[0]!.layers.length).toBe(1);
     expect(plain.parts[0]!.flags).toEqual([
       "POCKET NOT FROM TOP (cavity opens downward): floor Z 17.00, depth 5.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
     ]);
-    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
+    const oriented = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
       mode: "manifest",
       autoOrient: true,
-    });
+    }));
     expect(oriented.parts[0]!.layers.length).toBe(2);
     expect(oriented.parts[0]!.flags).toEqual([]);
   }, 60_000);
 
   test("eight_parts P07 alone: ambiguous seeds the AUTO-ORIENT flag first", async () => {
     const step = join(REPO, "test/eight-parts-p07.step");
-    const res = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p07-auto")), {
+    const res = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p07-auto")), {
       mode: "manifest",
       autoOrient: true,
-    });
+    }));
     expect(res.parts[0]!.flags[0]).toBe(
       "AUTO-ORIENT AMBIGUOUS — classified as-is (GUESS — no orientation choice recorded), check orientation: no dominant prismatic axis (best X 49% of face area) — part is not clearly 2.5D along one axis; answer with --orient-choice +X | -X | +Y | -Y | +Z | -Z | as-is",
     );
@@ -467,13 +472,13 @@ describe("classifyStep autoOrient", () => {
 
   test("container as-is: solids[0] needs no flip, so autoOrient is a no-op", async () => {
     const step = join(REPO, "test/container.step");
-    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-plain")), {
+    const plain = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-plain")), {
       mode: "manifest",
-    });
-    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-auto")), {
+    }));
+    const oriented = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-auto")), {
       mode: "manifest",
       autoOrient: true,
-    });
+    }));
     expect(oriented.parts.map((p: PartManifest) => p.layers.length)).toEqual(
       plain.parts.map((p: PartManifest) => p.layers.length),
     );

@@ -11,6 +11,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, type PartManifest, type PostProcessEntry } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -61,6 +62,10 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 let manifest: PartManifest;
 
 beforeAll(async () => {
@@ -68,17 +73,17 @@ beforeAll(async () => {
   const jobDir = join(TMP, "slingshot");
   rmSync(jobDir, { recursive: true, force: true });
   mkdirSync(jobDir, { recursive: true });
-  const result = await classifyStep(
+  const result = await teardown.track(classifyStep(
     kernel,
     join(REPO, "test/external/SlingShot.step"),
     CONFIG,
     jobDirFromPath(jobDir),
-  );
+  ));
   manifest = result.parts[0]!;
 }, 180000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 function facesOf(e: PostProcessEntry): number {

@@ -29,6 +29,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import { buildReport } from "./multipart.ts";
@@ -88,13 +89,17 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+// Leg-timeout-safe teardown (v426dispose16suites): a
+// timed-out leg keeps a live kernel until it settles;
+// normal teardown still disposes synchronously.
+const teardown = createKernelTeardown();
 
 beforeAll(async () => {
   kernel = await createKernel();
 }, 180000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 /** Minimal buildReport args: no material, no placements, no parts,
@@ -205,7 +210,7 @@ describe("B14 absurd suggested material", () => {
       const dir = join(TMP, "p07");
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      await classifyStep(kernel, BARTOP_P07, CONFIG, jobDirFromPath(dir));
+      await teardown.track(classifyStep(kernel, BARTOP_P07, CONFIG, jobDirFromPath(dir)));
       const report = readFileSync(join(dir, "parts", "P07_P07", "report.md"), "utf8");
       expect(report).toContain("Material: none given — suggested");
       expect(report).toContain("277 mm");
@@ -222,7 +227,7 @@ describe("B14 absurd suggested material", () => {
       const dir = join(TMP, "p07-bed");
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      await classifyStep(kernel, BARTOP_P07, CONFIG, jobDirFromPath(dir), { bed: FOREMAN });
+      await teardown.track(classifyStep(kernel, BARTOP_P07, CONFIG, jobDirFromPath(dir), { bed: FOREMAN }));
       const report = readFileSync(join(dir, "parts", "P07_P07", "report.md"), "utf8");
       expect(report).toContain("Material: none given — suggested 470 x 140 x 277 mm");
       expect(report).toContain("277 mm is thicker than sane sheet stock (50 mm)");
@@ -237,7 +242,7 @@ describe("B14 absurd suggested material", () => {
       const dir = join(TMP, "machined");
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      await classifyStep(kernel, join(REPO, "test/machined.step"), CONFIG, jobDirFromPath(dir));
+      await teardown.track(classifyStep(kernel, join(REPO, "test/machined.step"), CONFIG, jobDirFromPath(dir)));
       const report = readFileSync(join(dir, "parts", "machined", "report.md"), "utf8");
       expect(report).toContain("Material: none given — suggested 120 x 80 x 15 mm");
       expect(report).not.toContain("WARNING");

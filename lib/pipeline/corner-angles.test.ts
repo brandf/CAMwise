@@ -11,6 +11,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, pocketCornerAngles, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -139,6 +140,10 @@ describe("pocketCornerAngles (V3 _pocket_corner_angles port)", () => {
 
 describe("classifier emission (end to end)", () => {
   let kernel: Kernel;
+  // Leg-timeout-safe teardown (v426dispose16suites): a
+  // timed-out leg keeps a live kernel until it settles;
+  // normal teardown still disposes synchronously.
+  const teardown = createKernelTeardown();
 
   // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
   // createKernel first call 7.8-8.0 s under parallel load vs
@@ -148,19 +153,19 @@ describe("classifier emission (end to end)", () => {
   }, 60_000);
 
   afterAll(() => {
-    kernel?.[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   async function layerEst(fixture: string, stepPath: string, layerName: string) {
     const jobDir = join(TMP, fixture);
     rmSync(jobDir, { recursive: true, force: true });
     mkdirSync(jobDir, { recursive: true });
-    const result: { parts: PartManifest[] } = await classifyStep(
+    const result: { parts: PartManifest[] } = await teardown.track(classifyStep(
       kernel,
       stepPath,
       CONFIG,
       jobDirFromPath(jobDir),
-    );
+    ));
     const layer = result.parts
       .flatMap((p) => p.layers)
       .find((l) => l.layer === layerName);

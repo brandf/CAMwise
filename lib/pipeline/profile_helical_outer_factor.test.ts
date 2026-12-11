@@ -53,6 +53,7 @@ import {
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -250,11 +251,15 @@ const CONFIG: ResolvedConfig = {
 
 describe("classifier: PROFILE_THRU is single-loop, no per-loop records", () => {
   let kernel: Kernel;
+  // Leg-timeout-safe teardown (v426dispose16suites): a
+  // timed-out leg keeps a live kernel until it settles;
+  // normal teardown still disposes synchronously.
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   }, 60_000);
   afterAll(() => {
-    kernel?.[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   test("machined PROFILE_THRU loop_count 1, loop_rings/loops absent, one outline", async () => {
@@ -262,12 +267,12 @@ describe("classifier: PROFILE_THRU is single-loop, no per-loop records", () => {
     const dir = join(repo, "..", "tmp-scratch", "v426helicalouterfactor", "classify-test");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    const r = await classifyStep(
+    const r = await teardown.track(classifyStep(
       kernel,
       join(repo, "test/machined.step"),
       CONFIG,
       jobDirFromPath(dir),
-    );
+    ));
     const prof = r.parts[0]!.layers.find((l) => l.layer === "PROFILE_THRU")!;
     expect(prof.est.loop_count).toBe(1);
     expect(prof.est.loop_rings).toBeUndefined();
