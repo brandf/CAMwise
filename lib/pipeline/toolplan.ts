@@ -4659,7 +4659,15 @@ function estPocketIsland(
   // unpriced; falling through to the slot/MRR path prices
   // the area instead. Unlike estFinish attribution, where
   // a non-host child still prices in the fallthrough,
-  // there is no per-child fallthrough term here.
+  // there is no per-child fallthrough term here. A NaN /
+  // non-finite child bbox is this guard's form, not a NaN
+  // price (islandnotchcircularassign §4.4 residual,
+  // v426nanchildbbox census on ce75833: corner/genuine/
+  // straddle forms price the finite 75.398 fallback,
+  // estFinish prices the contour by perimeter at 29.740
+  // with the child a non-host, layout drops the record —
+  // decision-pinned in nan_child_bbox.test.ts; no second
+  // guard, it would duplicate this one).
   for (const c of childOuters) {
     if (!plausibleChildRecord(c)) return null;
   }
