@@ -37,9 +37,10 @@
 // coincident neighbours (4 loops) -3.600 horiz only
 // (correct -5.400; tab-less -4.800 -> -6.600); phantom
 // pair naming the degenerate loop -6.600 (correct
-// -4.800 horiz only); single survivor -4.200 (correct
-// -6.000, the cyclic self-pair skips — the descent ends
-// at its start); loop_rings form -6.000 -> -7.800;
+// -4.800 horiz only); single survivor 0.000 vs the
+// absent-offset same-starts control (correct -1.800, the
+// cyclic self-pair skips — the descent ends at its
+// start); loop_rings form -6.000 -> -7.800;
 // degenerate run between neighbours -3.000 -> -4.800;
 // all-coincident with degenerate third -13.800 (three
 // wire skips, flown two, correct -12.000). The degenerate
@@ -153,10 +154,14 @@ describe("flown adjacency across a degenerate loop skips", () => {
   });
 
   test("single survivor: cyclic self-pair skips", () => {
+    // Same starts, offsets absent in the control: horiz
+    // identical, only the self-pair skip moves. (A
+    // distinct-start control also has one survivor and
+    // self-skips too, so it cannot isolate the term.)
     const single = layer(45, [rec(40, [0, 0], [1, 1]), rec(5, [30, 0], [1, 1])]);
-    const ctrl = layer(45, [rec(40, [0, 0], [1, 1]), rec(5, [60, 0], [1, 1])]);
+    const ctrl = layer(45, [rec(40, [0, 0]), rec(5, [30, 0])]);
     expect(estProfile(single, tool, stTabs) - estProfile(ctrl, tool, stTabs))
-      .toBeCloseTo(-4.2 - SKIP, 9);
+      .toBeCloseTo(-SKIP, 9);
   });
 
   test("loop_rings degenerate form: same adjacency", () => {

@@ -12878,12 +12878,40 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       // coincidence has no sound stored proof (3dp anchors,
       // tie-flip starts 31.459 apart); nominal stands, safe
       // over-price. Pinned profile_outer_coincident_start.
+      // Degenerate adjacency (v426degenerateadjacency): a
+      // per-loop contour_i <= 0 through-cut loop is
+      // generator-skipped (the tab/helical reads above
+      // already treat it so), so the cyclic pairs are the
+      // FLOWN adjacency over the positive-contour indices
+      // — coincident neighbours of a degenerate loop skip,
+      // a pair naming the degenerate loop itself does not,
+      // and a single survivor's self-pair skips (the
+      // descent ends at its start). Skip indices stay in
+      // contour space. Gated on no lobe record: split/
+      // vanish lobe adjacency is the derived lobe-start
+      // form (v426lobestartskip), and the degenerate
+      // loop's own reposition count is the partial-vanish
+      // composition — flown still charges contours here.
+      // No per-loop contours (even split) or an outer
+      // profile (offset outward, nothing vanishes): wire
+      // adjacency, byte-identical.
       const coincidentSkipIdx = new Set<number>();
       if (hasStarts && effContourPerim > 0 && flown === effContours) {
-        for (let pos = 0; pos < flyingIdx.length; pos++) {
+        // Union adjacency: flying wires (vanish proofs)
+        // further filtered to positive per-loop contours
+        // on the degenerate gate (through-cut, no lobe
+        // record, per-loop contours known); skip index is
+        // the adjacency rank (= tab perims rank), so count
+        // and full-coverage exclusion stay aligned.
+        const adjacency =
+          isThroughCut(layer) && lobeRecord === null &&
+          loopContours !== null && loopContours.length === contours
+            ? flyingIdx.filter((i) => loopContours![i]! > 0)
+            : flyingIdx;
+        for (let pos = 0; pos < adjacency.length; pos++) {
           const i = pos;
-          const a = loops![flyingIdx[(pos + flyingIdx.length - 1) % flyingIdx.length]!]!;
-          const b = loops![flyingIdx[pos]!]!;
+          const a = loops![adjacency[(pos + adjacency.length - 1) % adjacency.length]!]!;
+          const b = loops![adjacency[pos]!]!;
           const ao = a.offset_mm;
           const bo = b.offset_mm;
           if (
