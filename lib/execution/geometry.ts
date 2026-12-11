@@ -263,10 +263,18 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const cutLoops = loops ?? [];
     // Floor-fillet radius from the layer estimate (the
     // classifier's detected floor-wall fillet, V4.17 slice 1).
-    // A non-finite or non-positive value is no fillet.
+    // Plausibility (v426floorfilletguard): finite, >0, no wider
+    // than the layer's own depth span (the fillet's wall tangent
+    // sits rc above the floor — past the span the intended
+    // solid rises above the part top and excuses uncut stock
+    // as fillet material) and <= 1000 (the estimator depth
+    // cap, bounding a hostile floor_z that widens the span).
+    // Anything else is no fillet (the absent-field sharp floor).
     const est = (jl.est ?? null) as { floor_fillet_radius_mm?: unknown } | null;
-    const rc = est && typeof est.floor_fillet_radius_mm === "number" && Number.isFinite(est.floor_fillet_radius_mm) && est.floor_fillet_radius_mm > 0
-      ? est.floor_fillet_radius_mm as number
+    const rcRaw = est?.floor_fillet_radius_mm;
+    const rc = typeof rcRaw === "number" && Number.isFinite(rcRaw) && rcRaw > 0
+      && rcRaw <= zTop - floorZ && rcRaw <= 1000
+      ? rcRaw
       : null;
     for (const loop of cutLoops) {
       for (const p of loopPoints(loop)) {

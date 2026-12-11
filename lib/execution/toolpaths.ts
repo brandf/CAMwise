@@ -4302,7 +4302,17 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // names one and the chosen plan carries it — else the V-bit
         // contour family clears the whole flat (F4 §4; a stale plan
         // that names none still cuts).
-        const flatDia = typeof jl.est?.flat_endmill_dia_mm === "number" ? jl.est.flat_endmill_dia_mm : null;
+        // Plausibility (v426floorfilletguard): finite, >0 and no
+        // wider than the V-bit (the producer invariant — largest
+        // standard endmill <= bit, +1e-9). A negative/zero dia
+        // matching a same-dia plan tool would shrink the flat
+        // inset below the bit radius and raster into the slope;
+        // an unbounded dia makes strip-contour generation
+        // unbounded. Implausible = no flat tool (the fallback).
+        const flatRaw = jl.est?.flat_endmill_dia_mm;
+        const flatDia = typeof flatRaw === "number" && Number.isFinite(flatRaw)
+          && flatRaw > 0 && flatRaw <= tool.dia_mm + 1e-9
+          ? flatRaw : null;
         let flatTool: JobTool | undefined;
         if (flatDia !== null) {
           for (const t of tools.values()) {
