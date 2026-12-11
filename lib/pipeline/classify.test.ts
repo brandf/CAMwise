@@ -466,8 +466,11 @@ describe("canonical signature corners (v426classifylocal)", () => {
     expect(dxfSignature(ent("  0\nSPLINE\n  8\nL\n 70\n8\n" + line("5")))).toBe(
       "6016ca428454564d1dfb2428aa2c22bd5f3c93e23e52a3307ea77407ef5425f9",
     );
+    // v426sighostile: Python repr switches to double quotes
+    // for a lone single quote (oracle-measured); the prior
+    // pin ba604ed9... was the escaped-single-quote form.
     expect(dxfSignature(ent(line("5")).replaceAll("\nL\n", "\nO'Brien\n"))).toBe(
-      "ba604ed9225a394ecc3c096bfeb1dd6baaa47bc87c191bc8f08626a4c53db36c",
+      "8ad12313df567f2b574274e568904e4ee1bd840953b03fe5bc87e2e4ebdb8f93",
     );
   });
 });

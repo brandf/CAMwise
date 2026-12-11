@@ -83,12 +83,14 @@ export function parseDxf(text: string): RawDxfEntity[] {
       }
       if (inEntities) {
         flush();
-        cur = { layer: "", ent: val, vals: new Map() };
+        // Layer defaults "0" when code 8 is absent (ezdxf);
+        // a present code 8 is verbatim, never trimmed.
+        cur = { layer: "0", ent: val, vals: new Map() };
         continue;
       }
     }
     if (cur) {
-      if (code === 8) cur.layer = val.trim();
+      if (code === 8) cur.layer = val;
       else cur.vals.set(code, val);
     }
   }
@@ -121,14 +123,14 @@ export function parseLwpl(text: string): RawLwPolyline[] {
       }
       if (inEntities) {
         if (cur) out.push(cur);
-        cur = val === "LWPOLYLINE" ? { layer: "", pts: [], closed: false, bulges: [] } : null;
+        cur = val === "LWPOLYLINE" ? { layer: "0", pts: [], closed: false, bulges: [] } : null;
         px = null;
         pendingBulge = null;
         continue;
       }
     }
     if (!cur) continue;
-    if (code === 8) cur.layer = val.trim();
+    if (code === 8) cur.layer = val; // verbatim, as parseDxf
     else if (code === 70) cur.closed = (parseInt(val, 10) & 1) === 1;
     else if (code === 10) px = parseFloat(val);
     else if (code === 20 && px !== null) {

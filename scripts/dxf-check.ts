@@ -20,7 +20,16 @@
 // the oracle defines the canonical list that way and this
 // checker always signed with the pair (the recorded pin is
 // this checker's hash), so zero-bulge tuples and every
-// pinned golden stand unchanged. The signature is
+// pinned golden stand unchanged. Hostile corners
+// (v426sighostile, no version change): layer names
+// verbatim (never trimmed; absent code 8 defaults "0"),
+// missing group codes sign with the ezdxf defaults —
+// point x absent defaults the whole point to (0.0, 0.0),
+// missing radius is the int 1, missing ARC angles the
+// ints 0/360; where ezdxf refuses the file (y absent,
+// unparseable numeric) y defaults 0.0 and unparseable
+// reads as absent. Corpus: 251 DXFs, zero hostile
+// files, no recorded hash moves. The signature is
 // the sha256 of the sorted
 // modelspace entities (layer, type, geometry rounded to 4 decimals,
 // formatted exactly as Python str() of the tuple) plus the sorted
@@ -200,9 +209,26 @@ export function pyFloatStr(x: number): string {
   return sign + out;
 }
 
-/** Python str() of a string element inside a tuple: single quotes. */
+/** Python repr() of a string element inside a tuple:
+ * quote choice and escapes as CPython (tab padding in a
+ * layer name escapes; a lone single quote switches to
+ * double quotes). */
 function pyStr(s: string): string {
-  return `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+  // Python repr: double quotes when the string carries a
+  // single quote but no double quote; backslash, the quote
+  // char, and \n/\r/\t escaped; other control chars \xNN.
+  const q = s.includes("'") && !s.includes('"') ? '"' : "'";
+  let out = q;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    if (ch === "\\" || ch === q) out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp < 0x20 || cp === 0x7f) out += "\\x" + cp.toString(16).padStart(2, "0");
+    else out += ch;
+  }
+  return out + q;
 }
 
 /** Python str() of a tuple whose elements are strings, numbers, or
@@ -232,26 +258,32 @@ function codeValue(e: DxfEntity, code: number, nth = 0): number | null {
 function entityTuple(e: DxfEntity): string {
   const layer = e.layer;
   const t = e.type;
+  // Missing/unparseable group codes sign with the ezdxf
+  // defaults (v426sighostile, header): point x absent ->
+  // whole point (0.0, 0.0), y discarded; y absent -> 0.0;
+  // radius -> int 1; ARC angles -> ints 0/360.
+  const pt = (xc: number, yc: number): string => {
+    const x = codeValue(e, xc);
+    return x === null
+      ? "0.0, 0.0"
+      : `${pyFloatStr(roundPy4(x))}, ${pyFloatStr(roundPy4(codeValue(e, yc) ?? 0))}`;
+  };
+  const radius = (): string => {
+    const r = codeValue(e, 40);
+    return r === null ? "1" : pyFloatStr(roundPy4(r));
+  };
+  const angle = (c: number, dflt: string): string => {
+    const a = codeValue(e, c);
+    return a === null ? dflt : pyFloatStr(roundPy4(a));
+  };
   if (t === "CIRCLE") {
-    const cx = codeValue(e, 10) ?? 0;
-    const cy = codeValue(e, 20) ?? 0;
-    const r = codeValue(e, 40) ?? 0;
-    return pyTuple([layer, t, roundPy4(cx), roundPy4(cy), roundPy4(r)]);
+    return `(${pyStr(layer)}, ${pyStr(t)}, ${pt(10, 20)}, ${radius()})`;
   }
   if (t === "LINE") {
-    const x1 = codeValue(e, 10) ?? 0;
-    const y1 = codeValue(e, 20) ?? 0;
-    const x2 = codeValue(e, 11) ?? 0;
-    const y2 = codeValue(e, 21) ?? 0;
-    return pyTuple([layer, t, roundPy4(x1), roundPy4(y1), roundPy4(x2), roundPy4(y2)]);
+    return `(${pyStr(layer)}, ${pyStr(t)}, ${pt(10, 20)}, ${pt(11, 21)})`;
   }
   if (t === "ARC") {
-    const cx = codeValue(e, 10) ?? 0;
-    const cy = codeValue(e, 20) ?? 0;
-    const r = codeValue(e, 40) ?? 0;
-    const a0 = codeValue(e, 50) ?? 0;
-    const a1 = codeValue(e, 51) ?? 0;
-    return pyTuple([layer, t, roundPy4(cx), roundPy4(cy), roundPy4(r), roundPy4(a0), roundPy4(a1)]);
+    return `(${pyStr(layer)}, ${pyStr(t)}, ${pt(10, 20)}, ${radius()}, ${angle(50, "0")}, ${angle(51, "360")})`;
   }
   if (t === "LWPOLYLINE") {
     // Per-vertex walk: a code 42 belongs to the vertex whose

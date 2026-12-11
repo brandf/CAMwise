@@ -30,6 +30,19 @@
 // moves to the checker golden and no checker/oracle hash
 // moves. The independent checker (scripts/dxf-check.ts)
 // implements version 2 separately, as it did version 1.
+// Hostile corners (v426sighostile, no version change, same
+// framing): layer names are verbatim (code 8 / table name
+// never trimmed; absent code 8 defaults layer "0"), and a
+// missing group code signs with the ezdxf default — a point
+// whose x code is absent defaults whole to (0.0, 0.0), the
+// y discarded; missing radius is the int 1, missing ARC
+// angles the ints 0/360 (tuple reprs "1"/"0"/"360"). Where
+// ezdxf refuses the file (y absent with x present,
+// unparseable numeric) the decision is y = 0.0 /
+// unparseable reads as absent, keeping lib == checker.
+// Corpus census: 251 DXFs, zero hostile files, so no
+// recorded hash moves; both signers were nonconformant
+// only where no corpus file goes.
 //
 // The two joins are concatenated with NO separator between
 // them — that is the harness's exact hash input, kept so
@@ -152,11 +165,24 @@ export function pyFloatRepr(v: number): string {
   return sign + mantOut + "e" + expSign + expDigits;
 }
 
-/** Python repr() of a string: single quotes, with backslash
- * and quote escaped. (Layer names never contain either in
- * this domain, but the rule is the rule.) */
+/** Python repr() of a string (layer names, hostile ones
+ * included — tab padding escapes, quotes switch). */
 function pyStrRepr(s: string): string {
-  return "'" + s.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+  // Python repr: double quotes when the string carries a
+  // single quote but no double quote; backslash, the quote
+  // char, and \n/\r/\t escaped; other control chars \xNN.
+  const q = s.includes("'") && !s.includes('"') ? '"' : "'";
+  let out = q;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    if (ch === "\\" || ch === q) out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp < 0x20 || cp === 0x7f) out += "\\x" + cp.toString(16).padStart(2, "0");
+    else out += ch;
+  }
+  return out + q;
 }
 
 /** One rounded geometry value as Python's str() prints it. */
@@ -271,13 +297,32 @@ export function dxfSignature(text: string): string {
   for (const e of raw) {
     const v = e.vals;
     const layer = pyStrRepr(e.layer);
-    const num = (c: number) => r4(parseFloat(v.get(c) ?? "NaN"));
+    // Missing/unparseable group codes sign with the ezdxf
+    // defaults (v426sighostile, header): point x absent ->
+    // whole point (0.0, 0.0); y absent -> 0.0; radius ->
+    // int 1; ARC angles -> ints 0/360.
+    const raw = (c: number): number | null => {
+      const n = parseFloat(v.get(c) ?? "NaN");
+      return Number.isNaN(n) ? null : n;
+    };
+    const pt = (xc: number, yc: number): string => {
+      const x = raw(xc);
+      return x === null ? "0.0, 0.0" : `${r4(x)}, ${r4(raw(yc) ?? 0)}`;
+    };
+    const radius = (): string => {
+      const r = raw(40);
+      return r === null ? "1" : r4(r);
+    };
+    const angle = (c: number, dflt: string): string => {
+      const a = raw(c);
+      return a === null ? dflt : r4(a);
+    };
     if (e.ent === "CIRCLE") {
-      tuples.push(`(${layer}, 'CIRCLE', ${num(10)}, ${num(20)}, ${num(40)})`);
+      tuples.push(`(${layer}, 'CIRCLE', ${pt(10, 20)}, ${radius()})`);
     } else if (e.ent === "LINE") {
-      tuples.push(`(${layer}, 'LINE', ${num(10)}, ${num(20)}, ${num(11)}, ${num(21)})`);
+      tuples.push(`(${layer}, 'LINE', ${pt(10, 20)}, ${pt(11, 21)})`);
     } else if (e.ent === "ARC") {
-      tuples.push(`(${layer}, 'ARC', ${num(10)}, ${num(20)}, ${num(40)}, ${num(50)}, ${num(51)})`);
+      tuples.push(`(${layer}, 'ARC', ${pt(10, 20)}, ${radius()}, ${angle(50, "0")}, ${angle(51, "360")})`);
     } else if (e.ent === "LWPOLYLINE") {
       const p = pls[pi++];
       if (!p) throw new Error(`LWPOLYLINE without parseLwpl entry on layer ${e.layer}`);
