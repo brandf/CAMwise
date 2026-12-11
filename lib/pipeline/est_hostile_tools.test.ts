@@ -31,9 +31,8 @@ import {
   makeEndmill,
   toolplanSettings,
   type PlanInputLayer,
-  type PlanTool,
 } from "./toolplan.ts";
-import type { ToolplanConfig } from "../model/index.ts";
+import type { PlanTool, ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -56,7 +55,7 @@ const st = toolplanSettings(CFG);
 st._part_z_top = {};
 const base = makeEndmill(6.35, st); // feed30 plunge10 stepdown3 stepover2.54
 
-function rect(layer: string, operation: string): PlanInputLayer {
+function rect(layer: string, operation: PlanInputLayer["operation"]): PlanInputLayer {
   return {
     layer, part: "P", operation, start_depth: 0, cut_depth: 6,
     est: {

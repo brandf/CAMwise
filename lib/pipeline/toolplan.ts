@@ -584,6 +584,47 @@ function estPocketPitchMm(tool: PlanTool, stepover: number): number {
   return floorR > 0 && floorR < stepover ? floorR : stepover;
 }
 
+/** Hostile-tool guard for the non-pocket estimators
+ * (v426esthostiletools, ringcounthostiletool §4.4): the
+ * ring-count guard covered estPocket only, and its facing
+ * dispatch sits deliberately before that guard, so
+ * estFacing/estProfile/estFinish/estBore each guard at
+ * their own entry (dispatch order unchanged; when the
+ * pocket guard lands there is no double guard — facing
+ * never reaches it). Forms mirror the ring-count slice:
+ * dia non-finite/<=0 is null (price 0 — profileForPlanTool
+ * refuses such a tool outright); dia/stepover clamp at
+ * the 10000 sheet cap; stepover <=0/NaN prices the
+ * generator form dia*0.4 (buildFacing/buildPocket
+ * stepover>0 ? it : dia*0.4); feed/plunge/stepdown
+ * non-finite price 0 into the existing Math.max(., 0.1)
+ * floors (Math.max(NaN, 0.1) is NaN, so a hostile rate
+ * poisoned every estimator) and clamp at 10000. The
+ * sanitized copy flows to every sub-read (ramp length,
+ * bull stepdown, clip proofs); the caller's tool is
+ * never mutated. Legit tools (planner or stored) are
+ * byte-identical: every field passes through unchanged. */
+function guardedEstTool(tool: PlanTool): PlanTool | null {
+  const dia = tool.dia_mm;
+  if (typeof dia !== "number" || !Number.isFinite(dia) || dia <= 0) {
+    return null;
+  }
+  const clampedDia = Math.min(dia, 10000);
+  const rate = (v: number): number =>
+    Number.isFinite(v) ? Math.min(v, 10000) : 0;
+  return {
+    ...tool,
+    dia_mm: clampedDia,
+    stepover_mm:
+      tool.stepover_mm > 0
+        ? Math.min(tool.stepover_mm, 10000)
+        : clampedDia * 0.4,
+    feed_mm_s: rate(tool.feed_mm_s),
+    plunge_mm_s: rate(tool.plunge_mm_s),
+    stepdown_mm: rate(tool.stepdown_mm),
+  };
+}
+
 // ---------------------------------------------------------------------
 // Estimators (mirror ts/toolpaths.ts move for move)
 // ---------------------------------------------------------------------
@@ -2336,7 +2377,9 @@ function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): 
  * depended-on pocket's cut region the generator falls
  * back to the full-depth helix and runs slower than
  * estimated (safe direction, bounded by the void depth). */
-export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+export function estBore(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSettings): number {
+  const tool = guardedEstTool(toolIn);
+  if (tool === null) return 0;
   const e = layer.est;
   const centres = sortedCentres(layer);
   const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
@@ -2379,7 +2422,18 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   if (rh > toolR) {
     const pillarR = rh - toolR;
     const step = tool.dia_mm * 0.8;
-    const kMax = Math.max(0, ceilEps((pillarR - 2 * toolR) / step));
+    // Work bound (v426esthostiletools): a tiny-dia tool
+    // tiles the pillar at step dia*0.8, so the radii count
+    // is unbounded as dia -> 0 (dia 0 hung outright before
+    // the entry guard; dia 0.0001 priced ~125k helices).
+    // Cap the count like the pocket ring cap; legit bore
+    // tools (dia >= 0.3 custom, hole dia sheet-bounded)
+    // never reach it. The generator flies the same
+    // unbounded tiling — filed, not priced here.
+    const kMax = Math.min(
+      9999,
+      Math.max(0, ceilEps((pillarR - 2 * toolR) / step)),
+    );
     for (let k = 0; k <= kMax; k++) radii.push(toolR + k * step);
   }
   const feed = Math.max(tool.feed_mm_s, 0.1);
@@ -2413,7 +2467,7 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
     const b = centres[i + 1]!;
     total += Math.hypot(b[0] - a[0], b[1] - a[1]) / RAPID_MM_S;
   }
-  return total;
+  return Math.max(0, total);
 }
 
 interface FilledRing {
@@ -5447,9 +5501,11 @@ export function facingLineYs(
 
 export function estFacing(
   layer: PlanInputLayer,
-  tool: PlanTool,
+  toolIn: PlanTool,
   st: ToolplanSettings,
 ): number {
+  const tool = guardedEstTool(toolIn);
+  if (tool === null) return 0;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const area = e.area_mm2 ?? 0;
@@ -5884,12 +5940,18 @@ export function estFacing(
     rapidLen += (entries + 1) * (FACING_CLEARANCE_MM + c);
     rapidLen +=
       APPROACH_MM +
+      // Traverse between raster lines stays inside the bbox
+      // height (v426esthostiletools): a stepover wider than
+      // h leaves only the boundary lines, whose traverse is
+      // h - 2*toolR, not stepover — uncapped, stepover 1e9
+      // invented 40000027.7 s of rapid. Legit stepover
+      // (40% of a dia that fits the outline) is below h.
       (hasContour
-        ? (entries - 2) * stepover + (h - 2 * toolR)
-        : (entries - 1) * stepover);
+        ? (entries - 2) * Math.min(stepover, h) + (h - 2 * toolR)
+        : (entries - 1) * Math.min(stepover, h));
   }
   const rapidT = rapidLen / RAPID_MM_S;
-  return cutT + plungeT + rapidT;
+  return Math.max(0, cutT + plungeT + rapidT);
 }
 
 /** Validated multi-loop loop_rings records
@@ -8992,7 +9054,18 @@ function lobeContourStarts(
  * so no extra length there), and the bottom traversal
  * (flat at zBot tab-less; tabbed, flat either side of
  * each span with vertical lift/drop at plunge rate). */
-export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0, leadInTotalMm?: number): number {
+export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSettings, overcutIn = 0.0, allowanceIn = 0.0, leadInTotalMm?: number): number {
+  const tool = guardedEstTool(toolIn);
+  if (tool === null) return 0;
+  // Allowance/overcut hostile forms (v426esthostiletools,
+  // ring-count forms): allowance prices the generator
+  // allowance>0 ? it : 0, clamped at the sheet cap;
+  // overcut non-finite prices 0 (the generator offset at
+  // a NaN wallOff forms no loop), finite clamps +-10000.
+  const allowance = allowanceIn > 0 ? Math.min(allowanceIn, 10000) : 0;
+  const overcut = Number.isFinite(overcutIn)
+    ? Math.max(-10000, Math.min(10000, overcutIn))
+    : 0;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -9955,7 +10028,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       total += (lobePath + lobeRet) / RAPID_MM_S;
     }
   }
-  return total;
+  // Never negative seconds (v426esthostiletools): a
+  // degenerate contour term can pull the total below 0
+  // (through-cut dia 10000 clamp form -2080.252 on base);
+  // the generator skips such a loop, pricing nothing.
+  return Math.max(0, total);
 }
 
 /** Island host inference by strict ring-bbox containment
@@ -10395,7 +10472,9 @@ function inferredIslandHost(
  * bogus loop_index present never completes). The island
  * then rides the child-hosted paths below unchanged;
  * attributed forms are byte-identical. */
-export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
+export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
+  const tool = guardedEstTool(toolIn);
+  if (tool === null) return 0;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   // Loops the clip proof below removes from the price: index
@@ -12069,7 +12148,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // cut a diagonal from the finish depth. One vertical retract
   // per entry.
   total += (gap + depth) / RAPID_MM_S;
-  return total;
+  return Math.max(0, total);
 }
 
 /** The sculpted-surface finish estimate (V4.15) — NOT the
