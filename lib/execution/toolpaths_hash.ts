@@ -80,16 +80,209 @@ export function toolpathsIdentityBytes(
   return canonicalJsonBytes(stripped);
 }
 
+/** Stream the canonical identity bytes of `root` (already stripped
+ * of the motion fields) into `hash`, byte-identical to
+ * canonicalJsonBytes(root) but without materialising the sortDeep
+ * copy or the whole string, and without recursion (v426hashstream,
+ * simverifyspread §4.4: at 650k entries the copy + string added
+ * ~515 MB RSS; 25k-deep nesting threw RangeError). Semantics mirror
+ * sortDeep + JSON.stringify exactly: sorted keys (integer-like keys
+ * first, numeric — the engine's own order on the sortDeep copy),
+ * undefined/function/symbol object values dropped, array holes and
+ * such values null, NaN/Infinity null, BigInt throws. An own
+ * enumerable toJSON is copied by sortDeep and then called by
+ * JSON.stringify, whose return value is stringified UNSORTED — the
+ * `raw` frame mode replicates that subtree. */
+function streamCanonicalJson(
+  hash: ReturnType<typeof createHash>,
+  root: Record<string, unknown>,
+): void {
+  let buf = "";
+  const emit = (text: string): void => {
+    buf += text;
+    if (buf.length >= 65536) {
+      hash.update(buf, "utf-8");
+      buf = "";
+    }
+  };
+  const keyJson = new Map<string, string>();
+  const emitKey = (k: string): void => {
+    let j = keyJson.get(k);
+    if (j === undefined) {
+      j = `${JSON.stringify(k)}: `;
+      keyJson.set(k, j);
+    }
+    emit(j);
+  };
+  let spaces = " ".repeat(1024);
+  const indents: string[] = [""];
+  const indent = (depth: number): string => {
+    let s = indents[depth];
+    if (s === undefined) {
+      const n = depth * 2;
+      while (spaces.length < n) spaces += spaces;
+      s = spaces.slice(0, n);
+      indents[depth] = s;
+    }
+    return s;
+  };
+  const isIndexKey = (k: string): boolean => {
+    if (k === "") return false;
+    const n = Number(k);
+    return Number.isInteger(n) && n >= 0 && n < 4294967295 && String(n) === k;
+  };
+  const orderedKeys = (obj: Record<string, unknown>, raw: boolean): string[] => {
+    // sortDeep assigns into a plain {}: "__proto__" sets the copy's
+    // prototype (or no-ops) and never reaches JSON.stringify.
+    const keys = Object.keys(obj).filter((k) => raw || k !== "__proto__");
+    if (!raw) keys.sort();
+    if (!keys.some(isIndexKey)) return keys;
+    const index = keys.filter(isIndexKey).sort((a, b) => Number(a) - Number(b));
+    return index.concat(keys.filter((k) => !isIndexKey(k)));
+  };
+  type Frame = {
+    value: unknown;
+    key: string;
+    depth: number;
+    raw: boolean;
+    state: "enter" | "children";
+    keys: string[];
+    next: number;
+    emitted: number;
+  };
+  // The stripped section itself: sortDeep copies an own enumerable
+  // toJSON onto the root copy and JSON.stringify fires it once with
+  // key "" — resolve it here, subtree raw (unsorted).
+  let rootValue: unknown = root;
+  let rootRaw = false;
+  const rootToJson = root.toJSON;
+  if (typeof rootToJson === "function") {
+    rootValue = (rootToJson as (key: string) => unknown).call(root, "");
+    rootRaw = true;
+  }
+  if (rootValue === undefined || typeof rootValue === "function" || typeof rootValue === "symbol") {
+    hash.update("undefined\n", "utf-8");
+    return;
+  }
+  if (typeof rootValue === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (rootValue === null || typeof rootValue !== "object") {
+    hash.update(`${JSON.stringify(rootValue)}\n`, "utf-8");
+    return;
+  }
+  const stack: Frame[] = [
+    { value: rootValue, key: "", depth: 0, raw: rootRaw, state: "enter", keys: [], next: 0, emitted: 0 },
+  ];
+  while (stack.length > 0) {
+    const f = stack[stack.length - 1]!;
+    if (f.state === "enter") {
+      // toJSON was already resolved by the parent frame (exactly
+      // one firing, as JSON.stringify does — a Date returned from
+      // toJSON serialises as {} because its own toJSON is not
+      // re-checked); the root is the plain stripped section.
+      const v = f.value;
+      if (v === null || typeof v === "number" || typeof v === "boolean" || typeof v === "string") {
+        emit(JSON.stringify(v) as string);
+        stack.pop();
+        continue;
+      }
+      if (typeof v === "bigint") {
+        throw new TypeError("Do not know how to serialize a BigInt");
+      }
+      if (typeof v !== "object") {
+        // undefined / function / symbol reaching here is an array
+        // element (object values are filtered by the parent): null.
+        emit("null");
+        stack.pop();
+        continue;
+      }
+      f.keys = Array.isArray(v) ? [] : orderedKeys(v as Record<string, unknown>, f.raw);
+      f.state = "children";
+      emit(Array.isArray(v) ? "[" : "{");
+      continue;
+    }
+    const v = f.value as Record<string, unknown> | unknown[];
+    const total = Array.isArray(v) ? v.length : f.keys.length;
+    let pushed = false;
+    while (f.next < total) {
+      const i = f.next++;
+      const childKey = Array.isArray(v) ? String(i) : f.keys[i]!;
+      let child = Array.isArray(v) ? v[i] : (v as Record<string, unknown>)[childKey];
+      let childRaw = f.raw;
+      if (typeof child === "object" && child !== null && !Array.isArray(child)) {
+        const toJson = (child as Record<string, unknown>).toJSON;
+        if (
+          typeof toJson === "function" &&
+          (f.raw || Object.prototype.propertyIsEnumerable.call(child, "toJSON"))
+        ) {
+          child = (toJson as (key: string) => unknown).call(child, childKey);
+          childRaw = true;
+        }
+      }
+      if (
+        !Array.isArray(v) &&
+        (child === undefined || typeof child === "function" || typeof child === "symbol")
+      ) {
+        continue;
+      }
+      emit(f.emitted === 0 ? "\n" : ",\n");
+      emit(indent(f.depth + 1));
+      if (!Array.isArray(v)) emitKey(childKey);
+      f.emitted++;
+      if (child === null || typeof child !== "object") {
+        if (typeof child === "bigint") {
+          throw new TypeError("Do not know how to serialize a BigInt");
+        }
+        emit(
+          child === undefined || typeof child === "function" || typeof child === "symbol"
+            ? "null"
+            : (JSON.stringify(child) as string),
+        );
+        continue;
+      }
+      stack.push({
+        value: child,
+        key: childKey,
+        depth: f.depth + 1,
+        raw: childRaw,
+        state: "enter",
+        keys: [],
+        next: 0,
+        emitted: 0,
+      });
+      pushed = true;
+      break;
+    }
+    if (pushed) continue;
+    if (f.emitted > 0) {
+      emit("\n");
+      emit(indent(f.depth));
+    }
+    emit(Array.isArray(v) ? "]" : "}");
+    stack.pop();
+  }
+  emit("\n");
+  if (buf.length > 0) hash.update(buf, "utf-8");
+}
+
 /** sha256 of the toolpaths identity bytes (B17 verified-gate): the
  * fingerprint of the toolpaths as they sit in the job. Null when
- * the job carries no toolpaths section. */
+ * the job carries no toolpaths section. Streamed (see
+ * streamCanonicalJson) — same fingerprint, no deep copy. */
 export function toolpathsSha256(toolpaths: unknown): string | null {
   if (typeof toolpaths !== "object" || toolpaths === null || Array.isArray(toolpaths)) {
     return null;
   }
-  return createHash("sha256")
-    .update(toolpathsIdentityBytes(toolpaths as Record<string, unknown>), "utf-8")
-    .digest("hex");
+  const stripped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(toolpaths as Record<string, unknown>)) {
+    if (!(TOOLPATHS_MOTION_KEYS as readonly string[]).includes(k)) {
+      stripped[k] = v;
+    }
+  }
+  const hash = createHash("sha256");
+  streamCanonicalJson(hash, stripped);
+  return hash.digest("hex");
 }
 
 /** Why the gate is closed. `sim_missing`: no sim section at all;

@@ -45,7 +45,7 @@ describe("toolpathsSha256 streaming", () => {
     const h = createHash("sha256");
     const spaces = " ".repeat(2 * depth);
     for (let i = 0; i < depth; i++) {
-      h.update(spaces.slice(0, 2 * i)); h.update("{\n");
+      h.update("{\n");
       h.update(spaces.slice(0, 2 * i + 2)); h.update('"a": ');
     }
     h.update("1");
