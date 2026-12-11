@@ -5084,6 +5084,25 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * contour with entered terms recomputed. Absent or
  * incomplete attribution prices exactly as today.
  *
+ * Vanishing-loop islands (helicalvanishfinish §4.2,
+ * v426islandvanishloopattr): the generator flies an island
+ * finish contour only inside a flown outer — a loop with no
+ * k=0 ring at the wall offset is continued past before its
+ * island contours, clip or vanish alike. An island attributed
+ * to a collapse-proven vanishing loop (loop_rings collapse_mm
+ * in [0, toolR], not filled — a ledge notch fills and the
+ * ring forms, the pocketCuttingRings exception) therefore
+ * prices no contour and no entry, on complete, consistent
+ * attribution only (perim/shrink sums matching the merged est,
+ * island_count matching, every island attributed; a single
+ * loop attributes implicitly). The same holds for an island
+ * whose geometric child host vanishes (child collapse_mm in
+ * [0, toolR], not filled — its contour already drops). The
+ * vanishing loop's own flat/entry is the adjacent vanishing-
+ * finish form; this drops only the island, composing with
+ * both it and the clip subtraction above. Absent/incomplete/
+ * inconsistent/hostile records price as today.
+ *
  * Hairline islands (wallgapsubr §4.1, v426hairlinisland):
  * the clip premise is not monotone at the low end. The ring
  * sits toolR from the wall and clips only within toolR - 0.01
@@ -5251,6 +5270,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // to a clipped loop.
   const clippedLoops = new Set<number>();
   const clippedIslands = new Set<number>();
+  // Island-record indices attributed to a vanishing loop or
+  // child host (v426islandvanishloopattr, see doc): priced
+  // nothing in either island-pricing path below.
+  const vanishIslands = new Set<number>();
   if (
     layer.operation === "pocket" &&
     tool.dia_mm > 0 &&
@@ -5736,6 +5759,69 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         clippedChildren.add(host);
       }
     });
+    // Vanishing-loop islands (v426islandvanishloopattr, see
+    // doc): a child-hosted island drops with its vanishing
+    // child; a loop-attributed island drops with its
+    // collapse-proven vanishing loop. Filled hosts form a
+    // ring and their islands stand; hostile collapse values
+    // (negative/NaN/non-finite) are no proof and stand.
+    const vanishToolR = tool.dia_mm / 2.0;
+    islands.forEach((isl, ii) => {
+      const hostChild = islandChild.get(ii);
+      if (hostChild === undefined) return;
+      const child = (e.child_outers ?? [])[hostChild]!;
+      if (
+        !childFilledPerim(child, vanishToolR).filled &&
+        typeof child.collapse_mm === "number" &&
+        Number.isFinite(child.collapse_mm) &&
+        child.collapse_mm >= 0 && child.collapse_mm <= vanishToolR
+      ) {
+        vanishIslands.add(ii);
+      }
+    });
+    const vRings = e.loop_rings;
+    const vLoops = e.loop_count;
+    if (
+      Array.isArray(vRings) && vLoops !== undefined &&
+      plausibleLoopCount(vLoops) && vRings.length === vLoops &&
+      e.island_count === islands.length &&
+      islands.every((isl) =>
+        plausibleRecordPerim(isl.perim_mm) &&
+        (vLoops === 1
+          ? isl.loop_index === undefined || isl.loop_index === 0
+          : Number.isInteger(isl.loop_index) &&
+            isl.loop_index! >= 0 && isl.loop_index! < vLoops))
+    ) {
+      const vTol = 0.0015 * vLoops + 0.001; // 3 dp rounding per record + merged
+      const vConsistent =
+        vRings.every((r) =>
+          r !== null && typeof r === "object" &&
+          typeof r.perim_mm === "number" && r.perim_mm > 0 &&
+          Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink) &&
+          Array.isArray(r.notches)) &&
+        typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
+        Math.abs(vRings.reduce((sum, r) => sum + r.perim_mm, 0) - e.perimeter_mm) <= vTol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) &&
+            Math.abs(vRings.reduce((sum, r) => sum + r.shrink, 0) - e.shrink) <= vTol));
+      if (vConsistent) {
+        islands.forEach((isl, ii) => {
+          // A child-hosted island belongs to its child (above),
+          // never to its loop_index loop.
+          if (islandChild.has(ii)) return;
+          const ring = vRings[vLoops === 1 ? 0 : isl.loop_index!]!;
+          if (
+            typeof ring.collapse_mm === "number" &&
+            Number.isFinite(ring.collapse_mm) &&
+            ring.collapse_mm >= 0 && ring.collapse_mm <= vanishToolR &&
+            !ring.notches.some((n) =>
+              n !== null && typeof n === "object" && isLedgeNotch(n, vanishToolR))
+          ) {
+            vanishIslands.add(ii);
+          }
+        });
+      }
+    }
     // Single loop, no child outer: a proven clip flies no
     // moves at all, so the price is 0 (approach/retract
     // terms included). No attribution needed — there is
@@ -5804,6 +5890,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             entered += 1;
           });
           islands.forEach((isl, ii) => {
+            if (vanishIslands.has(ii)) return;
             const hostChild = islandChild.get(ii);
             if (
               hostChild !== undefined
@@ -5917,6 +6004,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       }
     }
+    for (const ii of vanishIslands) clippedIslands.add(ii);
   }
   const perim = e.perimeter_mm ?? 0;
   const depth = depthMm(layer);

@@ -80,7 +80,8 @@ function island(perim: number, bbox: Bbox, extra: Record<string, unknown> = {}) 
     outward_mm: [1, 0] as [number, number], ...extra,
   };
 }
-function ring(perim: number, shrink: number, collapse: number, bbox?: Bbox, notches: unknown[] = []) {
+type Notch = { width_mm: number; mouth_mm: number; orig_mm: number; bbox_mm: Bbox };
+function ring(perim: number, shrink: number, collapse: number, bbox?: Bbox, notches: Notch[] = []) {
   return {
     perim_mm: perim, shrink, notches, collapse_mm: collapse,
     ...(bbox ? { bbox_mm: bbox } : {}),
@@ -202,7 +203,7 @@ describe("estFinish: vanishing-island controls price as today", () => {
   });
 
   test("filled-notch vanishing loop forms: island stands", () => {
-    const notch = { width_mm: 4, mouth_mm: 4, orig_mm: 1, bbox_mm: [8, 0, 12, 6] };
+    const notch: Notch = { width_mm: 4, mouth_mm: 4, orig_mm: 1, bbox_mm: [8, 0, 12, 6] };
     const est = {
       ...A,
       loop_rings: [ring(52, 8, 3.0, [0, 0, 20, 6], [notch]), A.loop_rings[1]!],
@@ -266,7 +267,7 @@ describe("estFinish: vanishing-island controls price as today", () => {
       ...H,
       child_outers: [{
         ...H.child_outers[0]!,
-        notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [48, 47, 52, 53] }],
+        notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [48, 47, 52, 53] as Bbox }],
       }],
     };
     const noIsl = { ...est, island_count: 1, islands: [H.islands[0]!] };
