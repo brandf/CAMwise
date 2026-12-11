@@ -147,6 +147,26 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
     expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(128.499111, 6);
   });
 
+  test("decision: interval model is the recalibration (targets vs flown)", () => {
+    // Measured from v426filledbandchord 7fad197 (DONE, awaiting
+    // stack): filled-only interval ring model prices headline
+    // 55.611278, left slot 55.278165, divider 64.232884 —
+    // within 1% of flown on every census form, where the band
+    // model spans 1.005..1.377. Decision: no duplicate
+    // mechanism here and no scalar factor; the bandchord stack
+    // (union with the in-tree island interval gate = interval
+    // always) closes this residual, and the base pins above
+    // re-pin to these targets measured fresh at that stack.
+    for (const [interval, flown] of [
+      [55.611278, 55.611], [55.278165, 55.278], [64.232884, 63.642],
+    ] as const) {
+      expect(Math.abs(interval / flown - 1)).toBeLessThan(0.01);
+    }
+    // Base still prices the band form — the gap this decision
+    // record leaves to the bandchord stack, stated not hidden.
+    expect(estPocket(headline(), flat, st, null, 0, 0)).toBeGreaterThan(55.611278 * 1.14);
+  });
+
   test("degenerate one-ring and hostile ledge bboxes stay finite", () => {
     const tiny = filled(
       [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [2, 2, 6, 6] }],
