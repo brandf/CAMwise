@@ -7391,23 +7391,26 @@ function estPocketIsland(
             },
           }
         : {}),
-      // Host bbox (v426nonrectchildbbox): a non-rect child's
-      // setBbox is its outline bbox — bbox_mm already is the
+      // Host bbox: every child's setBbox is its outline
+      // bbox. Non-rect children landed first
+      // (v426nonrectchildbbox: bbox_mm already is the
       // outline min/max the classifier emitted, so no shape
       // proof is needed for the bbox-containment rule or
-      // the smallest-host area. The r-square (cr = cw/2)
-      // phantom-hosted an island above a wide child and
-      // refused one inside a tall child's top. A proven-
-      // rect child keeps the r-square here
-      // (v426nonsquarerectchild owns that half; stacked,
-      // every child reads outline); a square child is
-      // identical either way. Ring classify stays the disc
-      // model — shape-true classify/containment for
-      // polygon/rounded outlines needs a proven outline
-      // model the record does not carry (filed).
-      setBbox: isRectChild
-        ? [ccx - cr, ccy - cr, ccx + cr, ccy + cr]
-        : [c.bbox_mm[0], c.bbox_mm[1], c.bbox_mm[2], c.bbox_mm[3]],
+      // the smallest-host area). A proven-rect child now
+      // reads outline too (v426nonsquarerectchild): the
+      // r-square (cw x cw) overstates a wide child's height
+      // and understates a tall child's, so host assignment,
+      // the smallest-host area, and the rect cross-clip read
+      // a phantom outline — an island above a wide child was
+      // child-hosted (outer rings unclipped, est 119.443 vs
+      // flown 125.703), an island inside a tall child's top
+      // was outer-hosted (child rings unclipped, 126.890 vs
+      // flown 111.211). A square child is identical either
+      // way. Ring classify stays the disc model — shape-true
+      // classify/containment for polygon/rounded outlines
+      // needs a proven outline model the record does not
+      // carry (filed).
+      setBbox: [c.bbox_mm[0], c.bbox_mm[1], c.bbox_mm[2], c.bbox_mm[3]],
       ...(c.tip_arcs !== undefined ? { tipArcs: c.tip_arcs } : {}),
       trimmed:
         !childFilledPerim(c, toolR).filled &&
