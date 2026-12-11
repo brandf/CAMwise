@@ -27,8 +27,15 @@
 
 import type { Pt } from "./loops.ts";
 
-/** One DXF entity as the pipeline emits it (the four types
- * only). The reader in ts/offset.ts produces the same union. */
+/** One DXF entity as the pipeline emits it (the four types),
+ * plus the reader-only UNKNOWN form: an entity type outside
+ * the four, carried as (layer, ent) with no geometry so the
+ * typed signature records it exactly as the text signers do
+ * (v426sigunknowntyped). Geometry consumers ignore UNKNOWN;
+ * writeDxf drops it — the writer emits the four pipeline
+ * types only, and a bare unknown (SPLINE/HATCH with no
+ * subclass codes) is refused by ezdxf, so preserving it
+ * through the writer could emit an unloadable file. */
 export type DxfEntity =
   | { layer: string; type: "LINE"; x1: number; y1: number; x2: number; y2: number }
   | { layer: string; type: "CIRCLE"; cx: number; cy: number; r: number }
@@ -36,7 +43,8 @@ export type DxfEntity =
   // bulges: per-vertex code-42 values (bulge of the segment
   // leaving that vertex), present only when some bulge is
   // nonzero; absent/short reads as zeros.
-  | { layer: string; type: "LWPOLYLINE"; pts: Pt[]; closed: boolean; bulges?: number[] };
+  | { layer: string; type: "LWPOLYLINE"; pts: Pt[]; closed: boolean; bulges?: number[] }
+  | { layer: string; type: "UNKNOWN"; ent: string };
 
 const fmt = (n: number) => {
   if (Object.is(n, -0)) n = 0;
@@ -284,6 +292,10 @@ export function writeDxf(ents: DxfEntity[], layers: string[]): string {
   // ---- ENTITIES ----
   w.section("ENTITIES");
   for (const e of ents) {
+    // UNKNOWN is reader-only (see DxfEntity): dropped here,
+    // before handle allocation, so known entities keep the
+    // exact handles/bytes they had without it.
+    if (e.type === "UNKNOWN") continue;
     const eh = h.next();
     w.g(0, e.type);
     w.g(5, eh);

@@ -414,10 +414,13 @@ export function extractEntities(text: string): DxfEntity[] {
     }
     const typed = rawSegEntity(e);
     if (typed) out.push(typed);
-    // Any other entity type is ignored by the pipeline writer
-    // and by the signature (which records it as (layer, type)
-    // only) — the fixture DXFs contain only the four types
-    // above.
+    // Any other entity type carries no pipeline geometry, but
+    // the signature records it as (layer, type) — carry it as
+    // UNKNOWN in file order so the typed signature equals the
+    // text signature (v426sigunknowntyped). Geometry paths
+    // (segOfEntity, entitiesToSegs, dxfEntitiesToLoops) ignore
+    // it exactly as they ignored the dropped form.
+    else out.push({ layer: e.layer, type: "UNKNOWN", ent: e.ent });
   }
   if (pi !== pls.length) throw new Error(`parseLwpl entries left over: ${pls.length - pi}`);
   return out;
@@ -432,7 +435,11 @@ export function entityLayers(ents: DxfEntity[]): string[] {
 
 export function countByType(ents: DxfEntity[]): Record<string, number> {
   const c: Record<string, number> = {};
-  for (const e of ents) c[e.type] = (c[e.type] ?? 0) + 1;
+  // UNKNOWN counts under its real entity type, not the tag.
+  for (const e of ents) {
+    const t = e.type === "UNKNOWN" ? e.ent : e.type;
+    c[t] = (c[t] ?? 0) + 1;
+  }
   return c;
 }
 

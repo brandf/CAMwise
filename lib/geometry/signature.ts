@@ -274,6 +274,9 @@ export function entityTupleString(e: DxfEntity): string {
     const a1 = Number.isNaN(e.a1) ? "360" : r4(e.a1);
     return `(${layer}, 'ARC', ${pt(e.cx, e.cy)}, ${radius(e.r)}, ${a0}, ${a1})`;
   }
+  if (e.type === "UNKNOWN") {
+    return `(${layer}, ${pyStrRepr(e.ent)})`;
+  }
   return lwplTupleString(layer, e.pts, e.bulges);
 }
 
