@@ -5515,8 +5515,8 @@ function estPocketIsland(
   // guardedDescriptorLayer. Composes with the queued
   // areawitnessproof interval gate below that loop: its
   // lower bound plus this tighter upper bound.
-  const areaWitness = e.area_mm2;
-  if (areaWitness !== undefined && areaWitness !== 0) {
+  const childAreaWitness = e.area_mm2;
+  if (childAreaWitness !== undefined && childAreaWitness !== 0) {
     if (!(outerW > 0) || !(outerH > 0)) return null;
     let childBound = 0;
     let childBoundKnown = true;
@@ -5539,7 +5539,7 @@ function estPocketIsland(
     }
     if (childBoundKnown) {
       const hi = (rectOuter ? outerW * outerH : (Math.PI / 4) * outerW * outerH) + childBound;
-      if (!Number.isFinite(areaWitness) || areaWitness > hi + Math.max(0.01 * hi, 0.5)) {
+      if (!Number.isFinite(childAreaWitness) || childAreaWitness > hi + Math.max(0.01 * hi, 0.5)) {
         return null;
       }
     }
