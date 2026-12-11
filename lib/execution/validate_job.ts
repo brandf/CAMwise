@@ -186,7 +186,15 @@ function validateToolpaths(
     for (const l of job.layers) {
       if (isObj(l) && typeof l.layer === "string") {
         layerNames.add(l.layer);
-        if (isObj(l.est) && isFiniteNumber(l.est.depth_mm))
+        // Plausible depth only (the estimator's cap, toolplan
+        // plausibleDepth: finite 0..1000; bench max 30). An
+        // absent/implausible depth stays out of the map and the
+        // z_bottom check fails closed below instead of skipping
+        // (v426nontoolplanconsumers: absent/NaN depth validated
+        // any z_bottom, depth 1e9 widened the vcarve range to
+        // z_bottom -50).
+        if (isObj(l.est) && isFiniteNumber(l.est.depth_mm) &&
+            l.est.depth_mm >= 0 && l.est.depth_mm <= 1000)
           layerDepths.set(l.layer, l.est.depth_mm);
       }
       else if (typeof l === "string") layerNames.add(l);
@@ -389,8 +397,15 @@ function validateToolpaths(
             const expTop = isFacing ? topBase : isDrillBore ? topBase : topBase - start;
             if (!approx(entry.z_top_mm, expTop))
               { fail(`${where}.z_top`, `z_top_mm is ${entry.z_top_mm} but the model gives ${expTop} (${isFacing ? `stock top ${topBase}` : isDrillBore ? `part top ${topBase}` : `part top ${topBase} − start_depth ${start}`})`); opBad = true; }
-            if (estDepth !== null) {
-              if (isVcarve) {
+            if (estDepth === null && !isFacing) {
+              // Fail closed: without a plausible est.depth_mm the
+              // cut floor cannot be verified, so no z_bottom
+              // validates. Facing is exempt — its floor is the
+              // part top, checked below without the depth.
+              fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but layer ${entry.layer} carries no plausible est.depth_mm (finite 0..1000 expected), so the cut floor cannot be verified`);
+              opBad = true;
+            } else {
+              if (isVcarve && estDepth !== null) {
                 // A V-carve entry cuts one centerline run or one flat
                 // pass: its bottom is the run's own max depth (z_top
                 // minus the depth at the deepest point of that run),
@@ -403,7 +418,14 @@ function validateToolpaths(
                 // demand every run reach the layer floor, which no
                 // V-carve run does except a flat pass.
                 const lo = expTop - estDepth;
-                if (entry.z_bottom_mm < lo - 0.001 || entry.z_bottom_mm > expTop + 0.001) {
+                // A depth deeper than the part puts the range
+                // floor below the stock bottom (Z=0): the
+                // descriptor is inconsistent even when the entry
+                // bottom sits inside the widened range.
+                if (lo < -0.001) {
+                  fail(`${where}.z_bottom`, `est.depth_mm ${estDepth} puts the vcarve floor at ${lo}, below the stock bottom (z_top_mm ${expTop} − est.depth_mm ${estDepth})`);
+                  opBad = true;
+                } else if (entry.z_bottom_mm < lo - 0.001 || entry.z_bottom_mm > expTop + 0.001) {
                   fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the vcarve range is [${lo}, ${expTop}] (z_top_mm ${expTop} − est.depth_mm ${estDepth} to z_top_mm)`);
                   opBad = true;
                 }
@@ -425,7 +447,7 @@ function validateToolpaths(
                 const floorStock = isObj(passObj) && typeof passObj.kind === "string" && typeof entry.layer === "string"
                   ? (planFloorStock.get(`${entry.layer}|${passObj.kind}`) ?? 0)
                   : 0;
-                const floorZ = isFacing ? partZ : (isDrillBore ? topBase - start : expTop) - estDepth;
+                const floorZ = isFacing ? partZ : (isDrillBore ? topBase - start : expTop) - (estDepth ?? 0);
                 // A rough entry whose level sits below the stock is
                 // the floor level (inner rings only, V4.17) — it
                 // reaches the floor; a level at/above the stock
@@ -434,7 +456,12 @@ function validateToolpaths(
                 // the floor, so the rule is unchanged.
                 const reachesFloor = isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001;
                 const expBot = floorZ + (reachesFloor ? 0 : floorStock);
-                if (!approx(entry.z_bottom_mm, expBot))
+                // Same stock-bottom bound as the vcarve range: a
+                // depth deeper than the part is inconsistent even
+                // when z_bottom matches the below-bed expectation.
+                if (floorZ < -0.001 && !isFacing)
+                  { fail(`${where}.z_bottom`, `est.depth_mm ${estDepth} puts the cut floor at ${floorZ}, below the stock bottom`); opBad = true; }
+                else if (!approx(entry.z_bottom_mm, expBot))
                   { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `part top ${partZ} (facing cuts to the part top)` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`}${floorStock > 0 ? (reachesFloor ? ` (floor level; floor stock ${floorStock} not applied)` : ` + floor stock ${floorStock}`) : ""})`); opBad = true; }
               }
             }

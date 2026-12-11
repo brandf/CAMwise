@@ -1054,7 +1054,9 @@ export async function cmdGeometry(
   for (const layer of layers) {
     lines.push(
       `  ${layer["layer"]} — Z ${layer["z_top_mm"]} -> ${layer["z_bottom_mm"]} mm, ` +
-        `${layer["loop_count"]} loop(s)`,
+        // Derive from the loops array (geometryEnvelope sets
+        // loop_count = loops.length; legit output identical).
+        `${Array.isArray(layer["loops"]) ? (layer["loops"] as unknown[]).length : layer["loop_count"]} loop(s)`,
     );
   }
   return {

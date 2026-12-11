@@ -460,7 +460,10 @@ export function layerPlanes(geometry: unknown): LayerPlane[] {
         if (!Array.isArray(loop.points)) throw new Error(`geometry layer ${l.layer} has a loop with no points`);
         return (loop.points as number[][]).map((p) => [p[0], p[1]]);
       }),
-      loopCount: (l.loop_count as number) ?? loops.length,
+      // The loops array is the count (geometry.ts sets
+      // loop_count = loops.length by construction); a hostile
+      // descriptor (NaN/-5/1e9/string) never reaches the label.
+      loopCount: loops.length,
     };
   });
 }
