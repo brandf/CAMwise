@@ -3046,6 +3046,117 @@ export function profileFirstSegRevRecord(
   }
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   return [r3(Math.max(0, a)), r3(b), Math.floor(dMax * 1000) / 1000];
+/** The piecewise first-segment record
+ * (v426firstsegpiecewise, tabbedfirstseg §4.2 +
+ * grainfirstseg §4.2): pieces [dLo, dHi, a, b] with
+ * seg(d) = a + b*d on [dLo, dHi], measured on the
+ * generator contour at ascending sample radii (standard
+ * tool radii and between). seg(d) is linear within a
+ * regime; where the regime breaks (through rounded rect
+ * corner arcs vanish at d > r: 30 const, then 40 - 2d)
+ * a new piece starts — the boundary is bisected between
+ * the last on-old-line and first on-new-line probes, and
+ * any unresolved interval stays a gap (bound). Where a
+ * single sample jumps off the regime line and the next
+ * returns (the outer farthest-point selection alternates
+ * corners in narrow d bands: outer rounded rect climb
+ * seg 9.988 at d = 3.175 vs regime 2.854), the sample is
+ * recorded as a degenerate point piece [d, d, seg, 0]
+ * and the interval piece continues under it; the
+ * estimator prices point pieces first. Tolerance
+ * 0.02 mm of seg (price error < 0.02/feed s). At most 8
+ * pieces; coverage stops at the first vanished/split
+ * sample or implausible fit (|b| > 7 — a circle's 2*pi
+ * is the legit extreme). Null when the first window does
+ * not verify. a/b/seg round to 3 dp; dHi floors and
+ * regime dLo ceils to 3 dp so a piece never claims
+ * unverified d. */
+export function profileFirstSegPwRecord(
+  loop: Loop,
+  outer: boolean,
+  rev: boolean,
+): [number, number, number, number][] | null {
+  const SAMPLES = [
+    0.25, 0.5, 0.794, 1, 1.588, 2, 2.381, 3.175, 4, 4.763,
+    5, 6.35, 7.5, 8, 9.525, 10, 12,
+  ];
+  const TOL = 0.02;
+  const cache = new Map<number, number | null>();
+  const at = (d: number): number | null => {
+    if (!cache.has(d)) cache.set(d, profileFirstSegAt(loop, d, outer, rev));
+    return cache.get(d)!;
+  };
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const pieces: [number, number, number, number][] = [];
+  let i = 0;
+  let nextDLo: number | null = null;
+  while (i + 1 < SAMPLES.length && pieces.length < 8) {
+    const d0 = SAMPLES[i]!, d1 = SAMPLES[i + 1]!;
+    const s0 = at(d0), s1 = at(d1);
+    if (s0 === null || s1 === null) break;
+    const b = (s1 - s0) / (d1 - d0);
+    const a = s0 - b * d0;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) break;
+    if (Math.abs(b) > 7 || a < -0.02 || a > 10000) break;
+    const piece: [number, number, number, number] = [
+      nextDLo ?? (i === 0 ? 0 : Math.ceil(d0 * 1000) / 1000),
+      d1,
+      r3(Math.max(0, a)),
+      r3(b),
+    ];
+    nextDLo = null;
+    pieces.push(piece);
+    let lastVerified = d1;
+    let restart = -1;
+    for (let j = i + 2; j < SAMPLES.length; j++) {
+      const d = SAMPLES[j]!;
+      const s = at(d);
+      if (s === null) break;
+      if (Math.abs(s - (a + b * d)) <= TOL) {
+        lastVerified = d;
+        continue;
+      }
+      const dNext = SAMPLES[j + 1];
+      const sNext = dNext !== undefined ? at(dNext) : null;
+      if (
+        sNext !== null && dNext !== undefined &&
+        Math.abs(sNext - (a + b * dNext)) <= TOL
+      ) {
+        // Isolated jump sample: point knot, piece continues.
+        if (pieces.length < 8 && s <= 10000) {
+          pieces.push([d, d, r3(s), 0]);
+        }
+        continue;
+      }
+      // Regime break (or unverifiable tail): close this
+      // piece; restart at j when a new fit is possible,
+      // bisecting the boundary between the lines. A probe
+      // on neither line stops the bisection (gap stands).
+      if (sNext !== null && dNext !== undefined) {
+        const b2 = (sNext - s) / (dNext - d);
+        const a2 = s - b2 * d;
+        if (Math.abs(b2) <= 7 && a2 >= -0.02 && a2 <= 10000) {
+          let lo = lastVerified, hi = d;
+          for (let k = 0; k < 5 && hi - lo > 0.01; k++) {
+            const mid = (lo + hi) / 2;
+            const sm = at(mid);
+            if (sm === null) break;
+            if (Math.abs(sm - (a + b * mid)) <= TOL) lo = mid;
+            else if (Math.abs(sm - (a2 + b2 * mid)) <= TOL) hi = mid;
+            else break;
+          }
+          lastVerified = lo;
+          nextDLo = Math.ceil(hi * 1000) / 1000;
+          restart = j;
+        }
+      }
+      break;
+    }
+    piece[1] = Math.floor(lastVerified * 1000) / 1000;
+    if (restart < 0) break;
+    i = restart;
+  }
+  return pieces.length ? pieces : null;
 }
 
 export {

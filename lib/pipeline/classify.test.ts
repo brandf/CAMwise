@@ -48,6 +48,10 @@
 // firstSegGeomSegs superset as the climb record, so the
 // r50 circle emits both (identical), measured fresh —
 // the only diffs.) The reference DXF
+// (v426firstsegpiecewise): first_seg_pw_mm +
+// first_seg_rev_pw_mm on the fixtures' PROFILE_THRU /
+// THROUGH_CUT ests (+ loop_long_axis x on machined),
+// measured fresh — the only diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);

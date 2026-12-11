@@ -9893,6 +9893,78 @@ function lobeContourStarts(
 }
 
 
+/** The placed-0 diagonal extra from the piecewise
+ * first-segment record (v426firstsegpiecewise,
+ * tabbedfirstseg §4.2 + grainfirstseg §4.2): a single
+ * contour placing no tab flies its first bottom segment
+ * diagonal from tabHeight to zBot, extra
+ * hypot(seg, tabThick) - seg at feed. The flipped form
+ * (conventional layer default or grain-aligned long
+ * axis, decideLoopCutDirection's mirror) reads
+ * first_seg_rev_pw_mm, else first_seg_pw_mm — the climb
+ * seg is never priced for a flipped loop (it
+ * under-prices), and a stored rev record without
+ * loop_long_axis never invents a grain flip. Within the
+ * record, a degenerate point piece [d, d, seg, 0] (a
+ * sampled farthest-point jump) prices ahead of any
+ * interval piece covering d (match tolerance 0.002 mm
+ * for 3 dp record rounding); an interval piece prices
+ * seg = a + b*d on [dLo, dHi]. A gap between pieces,
+ * absent, or any hostile piece (non-finite, inverted,
+ * a < 0, |b| > 7, dHi > 25, more than 8 pieces,
+ * seg > contour perim — invented geometry is not a
+ * discount) prices the bound tabThick/feed
+ * byte-identical to base. Composition at the stack
+ * merge: single-window first_seg_mm / first_seg_rev_mm
+ * fall back between this record and the bound (flipped
+ * rev-pw, else rev, else bound; climb pw, else climb,
+ * else bound). */
+function placed0PwDiagonalS(
+  e: LayerEstimate,
+  st: ToolplanSettings,
+  d: number,
+  contourPerim: number,
+  tabThick: number,
+  feed: number,
+): number {
+  const flipped =
+    st.cut_direction === "conventional" ||
+    (st.grain_direction != null && e.loop_long_axis === st.grain_direction);
+  const rec = flipped ? e.first_seg_rev_pw_mm : e.first_seg_pw_mm;
+  if (Array.isArray(rec) && rec.length >= 1 && rec.length <= 8 && d > 0) {
+    let pointSeg: number | null = null;
+    let intervalSeg: number | null = null;
+    for (const piece of rec) {
+      if (
+        !Array.isArray(piece) || piece.length !== 4 ||
+        !piece.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) {
+        return tabThick / feed;
+      }
+      const [dLo, dHi, a, b] = piece as [number, number, number, number];
+      if (
+        dLo < 0 || dHi < dLo || dHi > 25 ||
+        a < 0 || a > 10000 || Math.abs(b) > 7
+      ) {
+        return tabThick / feed;
+      }
+      if (dLo === dHi) {
+        if (Math.abs(d - dLo) <= 0.002) pointSeg = a;
+      } else if (d >= dLo && d <= dHi && intervalSeg === null) {
+        intervalSeg = a + b * d;
+      }
+    }
+    const seg = pointSeg ?? intervalSeg;
+    if (seg !== null && seg > 0 && seg <= contourPerim + 0.01) {
+      return (Math.hypot(seg, tabThick) - seg) / feed;
+    }
+  }
+  // One decision (stack composition): absent / gap pw
+  // falls back to the single-window record for the same
+  // direction, else the bound (placed0DiagonalS).
+  return placed0DiagonalS(e, st, d, contourPerim, tabThick, feed);
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
  * length), plus an entry plunge from clearance at every
@@ -10689,7 +10761,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       // bound only — the records are not loop 0's segment
       // there.
       total += flown === 1
-        ? placed0DiagonalS(
+        ? placed0PwDiagonalS(
             e,
             st,
             isThroughCut(layer) ? wallOff : toolR + allowance,
@@ -10789,7 +10861,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
         (perims.length === 1 || (coincidentReturn && perims.length === effContours))
       ) {
         total += perims.length === 1
-          ? placed0DiagonalS(
+          ? placed0PwDiagonalS(
               e,
               st,
               isThroughCut(layer) ? wallOff : toolR + allowance,

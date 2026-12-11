@@ -88,6 +88,7 @@ import {
   profileFirstSegRecord,
   profileFirstSegRevRecord,
   loopInwardMaxMm,
+  profileFirstSegPwRecord,
   loopPoints,
   dist,
   areaOf,
@@ -2083,8 +2084,24 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   // a merged layer is multi-loop and the estimator's bay
   // admission is single-loop only — drop it at the fold.
   delete e0.bay_outer_mm;
+  // v426firstsegpiecewise: the piecewise first-segment
+  // records + long axis describe a SINGLE contour's
+  // placed-0 diagonal; a merged layer is multi-contour
+  // (placed-0 loops reposition/plunge to zBot and fly
+  // flat exact), so all three drop on any merge. The
+  // incoming keys are likewise not copied (the skip in
+  // the loop; the default case must not resurrect them).
+  // Composition: first_seg_mm / first_seg_rev_mm
+  // (tabbed/grainfirstseg) drop alongside at the merge.
+  delete e0.first_seg_pw_mm;
+  delete e0.first_seg_rev_pw_mm;
+  delete e0.loop_long_axis;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
-    if (k === "first_seg_mm" || k === "first_seg_rev_mm" || k === "loop_long_axis") {
+    if (
+      k === "first_seg_mm" || k === "first_seg_rev_mm" ||
+      k === "first_seg_pw_mm" || k === "first_seg_rev_pw_mm" ||
+      k === "loop_long_axis"
+    ) {
       continue;
     } else if (k === "perimeter_mm" || k === "area_mm2") {
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
@@ -7282,6 +7299,25 @@ async function classifySolid(
         ? profileFirstSegRevRecord({ layer: "", segs: geom, closed: true }, false)
         : null;
       if (rev !== null) tcEst.first_seg_rev_mm = rev;
+    }
+    // Piecewise first-segment records + long axis
+    // (v426firstsegpiecewise): this wire's placed-0
+    // diagonal segment form per regime, climb and
+    // reversed, measured on the generator contour
+    // (profileFirstSegPwRecord). A merge of wires drops
+    // all three (mergeLayerEstimate) — a multi-contour
+    // layer's placed-0 loops fly flat. Long axis mirrors
+    // decideLoopCutDirection (bbox extents, 0.05 mm
+    // square tolerance).
+    {
+      const geom = firstSegGeomSegs(tc.segs, tc.poly);
+      if (geom) {
+        const loop = { layer: "", segs: geom, closed: true };
+        const pw = profileFirstSegPwRecord(loop, false, false);
+        if (pw !== null) tcEst.first_seg_pw_mm = pw;
+        const revPw = profileFirstSegPwRecord(loop, false, true);
+        if (revPw !== null) tcEst.first_seg_rev_pw_mm = revPw;
+      }
       const dx = tbb[2] - tbb[0], dy = tbb[3] - tbb[1];
       if (Math.abs(dx - dy) >= 0.05) tcEst.loop_long_axis = dx >= dy ? "x" : "y";
     }
@@ -7612,6 +7648,23 @@ async function classifySolid(
       ? profileFirstSegRevRecord({ layer: "", segs: geom, closed: true }, true)
       : null;
     if (rev !== null) profEst.first_seg_rev_mm = rev;
+  }
+  // Piecewise first-segment records + long axis
+  // (v426firstsegpiecewise): the outer contour's
+  // placed-0 diagonal form per regime, climb (reversed
+  // offset + farthest rotation) and flipped (unreversed
+  // + farthest rotation). The facing est does not carry
+  // them (fixFacingLayers copies fields explicitly; a
+  // facing layer prices no tabbed bottom diagonal).
+  {
+    const geom = firstSegGeomSegs(profileSegs, profilePoly);
+    if (geom) {
+      const loop = { layer: "", segs: geom, closed: true };
+      const pw = profileFirstSegPwRecord(loop, true, false);
+      if (pw !== null) profEst.first_seg_pw_mm = pw;
+      const revPw = profileFirstSegPwRecord(loop, true, true);
+      if (revPw !== null) profEst.first_seg_rev_pw_mm = revPw;
+    }
     if (profilePoly.length) {
       const pxs = profilePoly.map((q) => q.x);
       const pys = profilePoly.map((q) => q.y);
