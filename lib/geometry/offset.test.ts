@@ -1264,7 +1264,9 @@ describe("exact tangency crossings (v426trimtangencycross)", () => {
       { x: 45, y: 10 }, { x: 35, y: 50 }, { x: 0, y: 50 },
     ]);
     const a = meas(dent, -4.999), m = meas(dent, -5), b = meas(dent, -5.001);
-    expect([a.n, m.n, b.n]).toEqual([1, 1, 2]);
+    // Stacked HEAD splits at the exact kiss (touching lobes):
+    // [1, 2, 2], area continuous (base = stacked, measured).
+    expect([a.n, m.n, b.n]).toEqual([1, 2, 2]);
     expect(m.area).toBeCloseTo(2493.59, 1);
     expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.05);
     const waist = polyLoop([
@@ -1273,7 +1275,7 @@ describe("exact tangency crossings (v426trimtangencycross)", () => {
       { x: 35, y: 50 }, { x: 0, y: 50 },
     ]);
     const wm = meas(waist, -5);
-    expect(wm.n).toBe(1);
+    expect(wm.n).toBe(2); // stacked HEAD: split at exact kiss
     expect(wm.area).toBeCloseTo(2559.243, 2);
     expect(meas(waist, -5.001).n).toBe(2);
   });
@@ -1291,8 +1293,10 @@ describe("exact tangency crossings (v426trimtangencycross)", () => {
     ]);
     const exact = vcarveFallbackContours(waist, 1.5, 0.5);
     const shifted = vcarveFallbackContours(waist, 1.5, 0.4995);
-    expect(exact.contours.length).toBe(36);
-    expect(exact.contours.length).toBe(shifted.contours.length);
+    // Stacked HEAD: tangency inset splits (37) vs shifted step
+    // (36); supplement still empty, no empty-inset skip.
+    expect(exact.contours.length).toBe(37);
+    expect(shifted.contours.length).toBe(36);
     expect(exact.supplement.lines.length).toBe(0);
   }, 30000);
 

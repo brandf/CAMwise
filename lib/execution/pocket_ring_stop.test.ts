@@ -101,7 +101,10 @@ describe("pocketRings marches past the first offsetLoop-null ring (v426genringst
   test("dumbbell EM6.35: two lobes per resumed k, resumed lobes keep wall clearance", () => {
     const o = pocketGeometry([loopFromPts("P", dumbbell)]).outers[0]!;
     const r = pocketRings(o, 3.675, 2.54, 3.175);
-    expect(r.rings.map((item) => item.k)).toEqual([0, 1, 1, 2, 2, 3, 3, 4, 4]);
+    // Stacked HEAD offsetLoop splits at k0 too (neck 4 < 2*wallOff):
+    // two lobes per k from k0 (measured 90.830 each), not one
+    // spurious connected ring through the neck.
+    expect(r.rings.map((item) => item.k)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
     const m = perK(r);
     [140.8, 100.0, 59.4, 18.8].forEach((len, i) =>
       expect(Math.abs(m.get(i + 1)! - len)).toBeLessThan(0.25));

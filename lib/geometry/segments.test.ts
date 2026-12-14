@@ -1112,6 +1112,8 @@ describe("contourFactors outerBottomNotches (v426shallowbottomtrim)", () => {
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(overhang).outerVNotches).toEqual([]);
+  });
+
   // 50x50, quad excursion [w,x1,h1,x2,h2] centred on top.
   const quad = (rec: [number, number, number, number, number]): ClassSeg[] => {
     const [w, x1, h1, x2, h2] = rec;
@@ -1794,15 +1796,14 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
     expect(ch[0]![3]).toBeLessThan(2.15);
   });
 
-  test("unequal-sided channel w4 h20/10 reads [4, 40.770, -7.629, ~2.03]", () => {
+  test("unequal-sided channel w4 h20/10 reads bottom-notch record, no channel (shallowbottomtrim exclusion)", () => {
     const uneq = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[23,40],[23,50],[0,50]]);
+    // Stack composition: the three-seg bottom-notch chain is
+    // owned by outerBottomNotches [4,2,20,2,10]; the channel
+    // scan excludes it or the bridged correction double-counts.
+    expect(contourFactors(uneq).outerBottomNotches).toEqual([[4, 2, 20, 2, 10]]);
     const ch = contourFactors(uneq).outerChannels;
-    expect(ch.length).toBe(1);
-    expect(ch[0]![0]).toBeCloseTo(4, 6);
-    expect(ch[0]![1]).toBeCloseTo(40.77, 3);
-    expect(ch[0]![2]).toBeCloseTo(-7.629, 3);
-    expect(ch[0]![3]).toBeGreaterThan(1.95);
-    expect(ch[0]![3]).toBeLessThan(2.15);
+    expect(ch.length).toBe(0);
     expect(contourFactors(uneq).outerNotches).toEqual([]);
   });
 

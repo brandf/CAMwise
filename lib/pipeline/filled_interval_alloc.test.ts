@@ -105,7 +105,7 @@ describe("intervalRing allocation census pins (v426intervalringalloc)", () => {
     expect(estPocket(withIsland(NaN, [20, 10, 40, 30], [40, 20]),
       makeEndmill(6.35, st), st)).toBe(filledOnly);
     expect(estPocket(withIsland(200, [0, 0, 60, 40], [60, 20]),
-      makeEndmill(6.35, st), st)).toBe(31.007912335125457);
+      makeEndmill(6.35, st), st)).toBe(15.043274223353013); // stacked HEAD analytic island clip (base=stacked measured)
     for (const perim of [0.001, 10000, -5]) {
       const got = estPocket(withIsland(perim, [8, 8, 20, 20], [20, 14]),
         makeEndmill(6.35, st), st);

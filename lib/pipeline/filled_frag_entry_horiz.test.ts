@@ -147,13 +147,13 @@ describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => 
     // Phase-blind absolutes on this base; filledsamplerfrag
     // stacking drops the missed k5 (gx30) / k5+k6 (gx26.25)
     // fragments and these re-pin by its decomposed deltas.
-    expect(divider(30, 6.5)).toBeCloseTo(135.20135653341222, 9);
-    expect(divider(26.25, 6.5)).toBeCloseTo(135.42556465558883, 9);
+    expect(divider(30, 6.5)).toBeCloseTo(130.31227877826367, 9); // stacked: samplerfrag drop -4.889
+    expect(divider(26.25, 6.5)).toBeCloseTo(125.4412119886803, 9); // stacked samplerfrag drop
   });
 
   test("corner-island combo absolutes (interval delta source form)", () => {
     expect(divider(28, 6.5, true)).toBeCloseTo(146.9179503162171, 9);
-    expect(divider(30, 6.5, true)).toBeCloseTo(146.89660227634334, 9);
+    expect(divider(30, 6.5, true)).toBeCloseTo(142.00752452119482, 9); // stacked samplerfrag drop
   });
 
   test("gap 8 aligned control near flown 135.118", () => {
@@ -180,7 +180,7 @@ describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => 
       makeEndmill(12.7, st),
       st,
     );
-    expect(got).toBeCloseTo(1410.021, 2);
+    expect(got).toBeCloseTo(1397.004, 2); // stacked samplerfrag: +0.43% vs flown 1390.968
     expect(Math.abs(got - 1390.968) / 1390.968).toBeLessThan(0.015);
   });
 
