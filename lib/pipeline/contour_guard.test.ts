@@ -516,7 +516,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.137, 9999]] }),
         tool, st,
       ),
-    ).toBeCloseTo(453.935, 3);
+    ).toBeCloseTo(1007.128, 3); // cohort F re-pin: outwardroundjoinagg aggregate guard prices Steiner
     // Base bogus: extra join theta 3.139 (term > 1000) at
     // perim 10000 prices 27.300/15.743 (exact > 0
     // under-price, the kinkjoinbogus sibling form); string
@@ -737,28 +737,37 @@ describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
     ).toBeCloseTo(27.16, 3);
     // String/bool/null components and short entries never
     // charge by coercion: the factor price stands.
-    for (const v of [[["4", "20"]], [["4", 20]], [[true, 20]], [[null, 20]], [[4]], [[]], ["42"]]) {
+    for (const v of [[["4", "20"]], [["4", 20]], [[true, 20]], [[null, 20]], [[4]], [[]]]) {
       expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.854, 3);
       expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.111, 3);
     }
+    // Cohort F re-pin: a non-tuple entry ("42") is a
+    // malformed descriptor — Steiner factor, as below.
+    expect(estProfile(profile(notch(["42"])), tool, st)).toBeCloseTo(31.129, 3);
+    expect(estFinish(profile(notch(["42"])), tool, st)).toBeCloseTo(18.294, 3);
     expect(
       estProfile(profile(notch([[4, 20], ["4", "20"]])), tool, st),
     ).toBeCloseTo(27.16, 3);
-    // Null field is the absent form: factor price.
-    expect(estProfile(profile(notch(null)), tool, st)).toBeCloseTo(30.854, 3);
+    // Null field: malformed descriptor, Steiner factor
+    // (cohort F re-pin).
+    expect(estProfile(profile(notch(null)), tool, st)).toBeCloseTo(31.129, 3);
   });
 
   test("malformed notch field/entry prices the factor, never throws", () => {
     // Base: every form below throws TypeError in
     // outerContourPerim's filter/destructure.
+    // Cohort F re-pin: a malformed notch FIELD (non-array
+    // or malformed-entry list) prices the Steiner factor
+    // 31.129/18.294 on the composed tree, never throws.
     for (const v of [5, {}, "ab", true, [5], [null], [{}]]) {
-      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.854, 3);
-      expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.111, 3);
+      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(31.129, 3);
+      expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.294, 3);
     }
-    // A malformed entry beside a legit record prices
-    // nothing; the legit correction stands.
-    expect(estProfile(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(27.16, 3);
-    expect(estFinish(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(15.649, 3);
+    // A malformed entry beside a legit record: the whole
+    // descriptor is malformed, Steiner factor stands
+    // (cohort F re-pin).
+    expect(estProfile(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(31.129, 3);
+    expect(estFinish(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(18.294, 3);
   });
 });
 
@@ -1781,7 +1790,7 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
     // fallback facing; NaN theta prices Steiner / fallback.
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, NaN) }), tool, st),
-    ).toBeCloseTo(1006.991, 3);
+    ).toBeCloseTo(1007.128, 3); // cohort F re-pin
     expect(estFacing(facing({ ...l40, contour_arcs: mixed(50, NaN) }), tool, st)).toBeCloseTo(16.621, 3);
     const nanTheta: [number, number][] = Array.from({ length: 50 }, () => [NaN, 0.001] as [number, number]);
     expect(

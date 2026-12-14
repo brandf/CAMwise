@@ -578,7 +578,7 @@ describe("estFinish: kinked-junction child prices the flown contour", () => {
           ],
         }),
       ),
-    ).toBeCloseTo(8.852, 3);
+    ).toBeCloseTo(9.383, 3); // cohort F re-pin: filled-island composition
   });
 
   test("absent field: linear/Steiner stands (stored record)", () => {
@@ -1008,14 +1008,18 @@ describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
     expect(incr(stored)).toBeCloseTo(14.322, 3);
   });
 
-  test("controls: absent / signed-only / tip-only / empty tip_arcs price as today", () => {
-    // Today linear-abs contour 83.436, incr 11.938. The
-    // single-field branches are the siblings' at stack.
+  test("controls: absent / signed-only / tip-only / empty tip_arcs composed", () => {
+    // Cohort F re-pin: siblings in tree. Absent linear-abs
+    // incr 11.938; signed-only baseline 13.250; tip-only
+    // (inconsistent record — classifier emits tip_arcs
+    // with the signed baseline for this form) prices the
+    // sibling tip branch 2.019; empty tip list is the
+    // signed-only form.
     expect(incr(mk())).toBeCloseTo(11.938, 3);
-    expect(incr(mk({ signed_shrink: 25.174 }))).toBeCloseTo(11.938, 3);
-    expect(incr(mk({ tip_arcs: TIP }))).toBeCloseTo(11.938, 3);
+    expect(incr(mk({ signed_shrink: 25.174 }))).toBeCloseTo(13.25, 3);
+    expect(incr(mk({ tip_arcs: TIP }))).toBeCloseTo(2.019, 3);
     expect(incr(mk({ signed_shrink: 25.174, tip_arcs: [] })))
-      .toBeCloseTo(11.938, 3);
+      .toBeCloseTo(13.25, 3);
   });
 
   test("hairpin factor keeps precedence over composition", () => {
@@ -1029,10 +1033,14 @@ describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
     }))).toBeCloseTo(17.99, 3);
   });
 
-  test("hostile composition fields fall back to today's pricing", () => {
+  test("hostile composition fields fall back to the surviving branch", () => {
+    // Cohort F re-pin: hostile signed_shrink leaves the
+    // tip branch (2.019); hostile tip_arcs leaves the
+    // signed baseline (13.250). Neither invents a contour
+    // beyond its sibling branch.
     for (const bad of [Number.NaN, -5, 0, 1001, Number.POSITIVE_INFINITY]) {
       expect(incr(mk({ signed_shrink: bad, tip_arcs: TIP })))
-        .toBeCloseTo(11.938, 3);
+        .toBeCloseTo(2.019, 3);
     }
     for (const badTip of [
       [[Math.PI, 0.5]], [[-Math.PI, 0.5]], [[0, 0.5]],
@@ -1043,7 +1051,7 @@ describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
       "nope", 42, [null], [[2.942255]],
     ]) {
       expect(incr(mk({ signed_shrink: 25.174, tip_arcs: badTip })))
-        .toBeCloseTo(11.938, 3);
+        .toBeCloseTo(13.25, 3);
     }
   });
 
