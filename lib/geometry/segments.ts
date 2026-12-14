@@ -3289,6 +3289,13 @@ export function contourFactors(segs: ClassSeg[]): {
           if (md > best) best = md;
         }
       }
+      // Far-join exclusion (v426farshadowtrim): junctions
+      // from mouth A through mouth D are inside the channel
+      // excursion whose trim this record prices exact — the
+      // roundJoinsOut scan below must not add their refused-
+      // join excess on top (chanstep +4.071 at d3.175).
+      notchMouthJunctions.add((c.i + n - 1) % n);
+      for (const k of c.idx) notchMouthJunctions.add(k);
       outerChannels.push([c.w, c.len, c.factor, best + step * 0.75]);
     }
   }

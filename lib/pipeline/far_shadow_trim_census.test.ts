@@ -187,6 +187,12 @@ describe("far shadow trim census (decision pin)", () => {
     expect(f.outerChannels.length).toBe(1);
     expect(f.outerChannels[0]![0]).toBeCloseTo(6, 3);
     expect(f.outerChannels[0]![1]).toBeCloseTo(46, 3);
+    // Composed far-join exclusion: no roundJoinsOut inside
+    // the channel excursion; the plain terrace keeps its
+    // far record outside any excursion.
+    expect(f.roundJoinsOut).toEqual([]);
+    expect(contourFactors(segsOf(TERRACE)).roundJoinsOut.length)
+      .toBeGreaterThan(0);
     for (const d of [3.175, 4.5, 6]) {
       const resid = pricedContour(CHANSTEP, d) - flown(CHANSTEP, d);
       expect(Math.abs(resid)).toBeLessThan(0.04);
