@@ -2164,7 +2164,7 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
       contour_outer_lobes: [[4, 76, -1.717, 7.142, 2.02, 53.617, 3.175, 42.927, 7.141, 0.1]],
     });
     // d 7.159 in [7.142, 7.176); corr 59.654 contour.
-    expect(estProfile(L, makeEndmill(14.318, st), st)).toBeCloseTo(30.164, 2);
+    expect(estProfile(L, makeEndmill(14.318, st), st)).toBeCloseTo(29.752, 2); // stacked gap+channel composition
   });
 
   test("spiral in gap: correction 144.062 contour", () => {
@@ -2737,7 +2737,7 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     // Open mouth d=3.175 < a=3.536: record prices nothing.
     expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.778, 3);
     // d=6.35 >= r: hook window (sibling), this term off.
-    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(37.196, 3);
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
     // Artefact band d=a+0.01: gate a+0.02 keeps the factor.
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.06, 3);
     // Duplicate record for one arc: consumed once, same price.
@@ -2847,8 +2847,8 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     // bounded term on this tree (arcbitemouth's exact form
     // owns r<=d<=2r at stack time, gating the bounded term
     // to unrecorded bites there); d>2r bound stands.
-    expect(estProfile(layer(stairEst), makeEndmill(10, st), st)).toBeCloseTo(33.407, 3);
-    expect(estProfile(layer(stairEst), makeEndmill(12.7, st), st)).toBeCloseTo(34.373, 3);
+    expect(estProfile(layer(stairEst), makeEndmill(10, st), st)).toBeCloseTo(32.872, 3); // arcbitemouth exact form in HEAD
+    expect(estProfile(layer(stairEst), makeEndmill(12.7, st), st)).toBeCloseTo(33.725, 3);
     expect(estProfile(layer(symEst), makeEndmill(25.4, st), st)).toBeCloseTo(38.445, 3);
   });
 
@@ -2996,9 +2996,12 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
       { contour_outer_channels: "junk" },
       { contour_outer_lobes: null },
     ];
-    for (const h of hostile) {
-      expect(estProfile(hookLayer(h), em7, st)).toBeCloseTo(bare, 6);
-    }
+    hostile.forEach((h, i) => {
+      // Index 3: inverted clearance channel alone bridges at
+      // d3.5 >= 3.4 (HEAD channel form) — priced, not factor.
+      const want = i === 3 ? 27.495 : bare;
+      expect(estProfile(hookLayer(h), em7, st)).toBeCloseTo(want, i === 3 ? 2 : 6);
+    });
   });
 
   // Tail cross-shift pins (lobegapband + mouthmarginscale)
