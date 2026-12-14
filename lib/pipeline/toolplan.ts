@@ -10557,6 +10557,33 @@ function ring0LoopLens(
   return rings.map((r) => Math.max(0.0, loopContourLen(r.perim_mm, r.shrink, offset, r.trim_events, r.tip_arcs)));
 }
 
+/** Contours estPocket prices (v426estnocount, anchornocount
+ * §4.5): an absent/implausible loop_count read as 1 even when
+ * loop_rings was a validated multi-record set, so the ramp /
+ * tail / entry terms priced the merged form for loops the
+ * records prove (census: 132.111 vs the explicit-count twin's
+ * 159.778, EM6.35). The set carries its own count claim —
+ * judged at records.length, pocketLoopRings validation (perim
+ * sum vs merged, shrink distribution, field forms) is the
+ * proof, and a validated count-less set prices exactly as
+ * its explicit twin. Bogus/unvalidated sets, a single record,
+ * and every plausible explicit count (incl. mismatch) keep
+ * the loopCount reading, byte-identical to base. estPocket
+ * only: the anchor is anchornocount's consumer, other
+ * loopCount readers are untouched. */
+function pocketContours(layer: PlanInputLayer): number {
+  if (plausibleLoopCount(layer.est.loop_count)) return layer.est.loop_count;
+  const rings = layer.est.loop_rings;
+  if (
+    Array.isArray(rings) &&
+    rings.length > 1 &&
+    rings.length <= 1000 &&
+    pocketLoopRings(layer, rings.length) !== null
+  ) {
+    return rings.length;
+  }
+  return 1;
+}
 
 
 /** Bay outer form (v426bayhostcompose): a rectangle W x H
@@ -10943,7 +10970,7 @@ export function estPocket(
   // is perim - shrink*(toolR + k*pitch). The ring0 tail
   // below already used it; the slot branch did not.
   const shrink0 = e.shrink ?? null;
-  const contours = loopCount(layer);
+  const contours = pocketContours(layer);
   // The generator's wall offset (buildPocket), needed here
   // for the trimmed-spike fallback and below for the no-ring
   // guard: toolR + allowance - overcutMm - 0.01 (the 0.01
