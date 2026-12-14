@@ -1112,7 +1112,7 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
 // the clip clearance from the pocket wall as well as from
 // every island. A chord that exited the pocket would cross
 // the boundary, so this distance is 0 there.
-function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
+export function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
   let md = Infinity;
   for (const s of loop.segs) {
     const pts = segPoints(s, 2);
