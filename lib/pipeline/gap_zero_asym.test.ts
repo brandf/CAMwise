@@ -274,18 +274,27 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
     }));
     expect(hairline.length).toBeGreaterThan(0);
     expect(hairline.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
-    expect(finishes(layer({
+    // Post-C composition: the wide recorded / absent
+    // sibling resolves its host (recordedgapinfer /
+    // islandhostinfer) and does not clip, so the gap-0
+    // partial admission stands beside it.
+    const wide = finishes(layer({
       islands: [
         island([60, 40, 80, 60], { wall_gap_mm: 0 }),
         island([160, 40, 180, 60], { wall_gap_mm: 20 }),
       ],
-    }))).toEqual([]);
-    expect(finishes(layer({
+    }));
+    expect(wide.length).toBeGreaterThan(0);
+    expect(wide.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
+    const absentSibling = finishes(layer({
       islands: [
         island([60, 40, 80, 60], { wall_gap_mm: 0 }),
         island([160, 40, 180, 60]),
       ],
-    }))).toEqual([]);
+    }));
+    // Absent sibling: absentProofGap requires attribution,
+    // so the partial gate still refuses whole.
+    expect(absentSibling).toEqual([]);
     // Absent alone: no clip recorded, finish stands full.
     const absent = finishes(layer({ islands: [island([60, 40, 80, 60])] }));
     expect(absent.some((f) => f.tool_id === "EM6.35" && !f.note.includes("clips"))).toBe(true);

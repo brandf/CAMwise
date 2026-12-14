@@ -2031,6 +2031,8 @@ export function loopInwardMaxMm(loop: Loop, pts: Pt[]): number {
     if (hi - lo < 1e-4) break;
   }
   return hi;
+}
+
 /** Fill narrow slot notches (moved verbatim from
  * execution/toolpaths.ts, v426filledtrimknots): a notch is
  * three consecutive line segments A->B, B->C, C->D where AB
@@ -2076,7 +2078,9 @@ export function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; led
       segs.splice(i, 3, { kind: "line", p1: A, p2: D });
       filled = true;
       break;
+    }
     if (!filled) break;
+  }
   // Merge consecutive collinear line segments: filling a slot leaves
   // the mouth collinear with the wall on both sides, and at large
   // offsets the short mouth segment spikes out of the shrunken ring
@@ -2097,10 +2101,13 @@ export function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; led
         out.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
         merged = true;
         break;
+      }
       if (!merged) break;
+    }
     return out;
   };
   return { loop: { layer: loop.layer, segs: mergeCollinear(segs), closed: loop.closed }, ledges };
+}
 
 /** One filled set's trim record (v426filledtrimknots): the
  * filled outline a tool of dia >= min_dia_mm (and below the
@@ -2116,6 +2123,7 @@ export interface FilledTrimRecord {
   min_dia_mm: number;
   perim_mm: number;
   events: [number, number, number][];
+}
 
 /** Measure filled-loop trim knots for every filled set of a
  * loop's notches (v426filledtrimknots, trimregimepiecewise
@@ -2155,6 +2163,7 @@ export function filledTrimEvents(
       !Number.isFinite(n.orig_mm) || n.width_mm < 0 || n.mouth_mm < 0 ||
       n.orig_mm < n.mouth_mm || n.orig_mm > 1e6
     ) return null;
+  }
   const rawPerim = loop.segs.reduce((s, seg) => s + segLength(seg), 0);
   if (!(rawPerim > 0) || !Number.isFinite(rawPerim)) return null;
   const sorted = [...notches]
@@ -2181,6 +2190,7 @@ export function filledTrimEvents(
           0,
         );
         contourCache.set(key, v);
+      }
       return v;
     };
     const screen = [0.8, 1.5875, 3.175, 6.35, 12.7];
@@ -2192,6 +2202,7 @@ export function filledTrimEvents(
     if (!deviates) {
       records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events: [] });
       continue;
+    }
     // Domain cap 12.7 (the largest priced contour offset;
     // deeper ring marches extrapolate the last slope, which
     // is the body shrink there). Vanish inside the cap:
@@ -2200,8 +2211,11 @@ export function filledTrimEvents(
     if (contourAt(12.7) <= 0) {
       let lo = 0, hi = 12.7;
       for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
         if (contourAt(mid) > 0) lo = mid; else hi = mid;
+      }
       dEnd = lo;
+    }
     const pts: [number, number][] = [[0, pFilled]];
     const subdivide = (a: number, pa: number, b: number, pb: number, depth: number) => {
       const m = (a + b) / 2;
@@ -2211,10 +2225,12 @@ export function filledTrimEvents(
         subdivide(m, pm, b, pb, depth + 1);
       } else {
         pts.push([m, pm], [b, pb]);
+      }
     };
     const bounds = [0, ...screen.filter((d) => d < dEnd), dEnd];
     for (let i = 0; i + 1 < bounds.length; i++) {
       subdivide(bounds[i]!, contourAt(bounds[i]!), bounds[i + 1]!, contourAt(bounds[i + 1]!), 0);
+    }
     pts.sort((a, b) => a[0] - b[0]);
     const dedup = pts.filter((p, i) => i === 0 || p[0] - pts[i - 1]![0] > 1e-9);
     // Douglas-Peucker at 0.03 mm contour deviation.
@@ -2229,6 +2245,7 @@ export function filledTrimEvents(
         const [x, y] = dedup[i]!;
         const dev = Math.abs(y - (ay + ((by - ay) * (x - ax)) / Math.max(bx - ax, 1e-12)));
         if (dev > worstDev) { worstDev = dev; worst = i; }
+      }
       if (worst > 0) { keep[worst] = true; dp(lo, worst); dp(worst, hi); }
     };
     dp(0, dedup.length - 1);
@@ -2250,6 +2267,7 @@ export function filledTrimEvents(
     });
     anyEvents = true;
     records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events });
+  }
   return anyEvents ? records : null;
 }
 

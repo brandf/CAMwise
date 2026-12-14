@@ -1838,24 +1838,30 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
 // the cap price; past 2r and below r the bound stands.
 describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () => {
   const both = (extra: object = {}) =>
+    layer({
       perimeter_mm: 247.699, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 14.283,
       contour_round_joins: joins(4),
       contour_arcs: [[1.571, 8], [-3.142, 5], [1.571, 6]],
       contour_arc_bite_both: [[5, 1.571, 8, 1.571, 6]],
+      ...extra,
+    });
 
   test("EM12.70: estProfile 33.531 / estFinish 19.613, not cap 34.314/20.135", () => {
     expect(estProfile(both(), makeEndmill(12.7, st), st)).toBeCloseTo(33.531, 3);
     expect(estFinish(both(), makeEndmill(12.7, st), st)).toBeCloseTo(19.613, 3);
+  });
 
   test("EM20 (d=2r): estProfile 35.994 / estFinish 20.930, not cap 37.093/21.663", () => {
     expect(estProfile(both(), makeEndmill(20, st), st)).toBeCloseTo(35.994, 3);
     expect(estFinish(both(), makeEndmill(20, st), st)).toBeCloseTo(20.930, 3);
+  });
 
   test("inert below r, at r (T=0) and past 2r: cap price stands", () => {
     expect(estProfile(both(), tool, st)).toBeCloseTo(31.897, 3);
     expect(estProfile(both(), makeEndmill(10, st), st)).toBeCloseTo(33.287, 3);
     expect(estProfile(both(), makeEndmill(25.4, st), st)).toBeCloseTo(39.149, 3);
+  });
 
   test("stored layer without the record keeps the cap price byte-identical", () => {
     // Cohort D composition: the unrecorded bite prices the
@@ -1863,8 +1869,6 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
     // bites without any record), so stored/hostile read
     // 33.846, not the base cap 34.314.
     const stored = both({ contour_arc_bite_both: undefined });
-    expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(34.314, 3);
-    expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(20.135, 3);
     expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(33.846, 3);
     expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(19.823, 3);
   });
@@ -1880,7 +1884,6 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
       [[5, 1.571, 9, 1.571, 6]],
     ]) {
       const L = both({ contour_arc_bite_both: rec });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(34.314, 3);
       expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(33.846, 3);
     }
   });
@@ -1889,14 +1892,18 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
     const L = both({
       contour_arcs: [[0.785, 8], [-3.142, 5], [0.785, 6]],
       contour_arc_bite_both: [[5, 0.785, 8, 0.785, 6]],
+    });
     expect(estProfile(L, makeEndmill(20, st), st)).toBeCloseTo(35.521, 3);
+  });
 
   test("two records: cap adjustment counted once, estProfile 68.852", () => {
     // Synthetic merged pair with Func 2.0 over the 4pi cap:
     // correction 2T + capAdj once (capAdj -12.656 at d6.35),
     // never twice.
+    const L = layer({
       perimeter_mm: 495.398, depth_mm: 8, loop_count: 2,
       contour_sharp: 18, contour_round: 28.566,
+      contour_round_joins: joins(8),
       contour_arcs: [
         [1.571, 8], [-3.142, 5], [1.571, 6],
         [1.571, 8], [-3.142, 5], [1.571, 6],
@@ -1905,7 +1912,9 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
         [5, 1.571, 8, 1.571, 6],
         [5, 1.571, 8, 1.571, 6],
       ],
+    });
     expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(68.852, 3);
+  });
 });
 
 // v426hookneighbourwall (hookarcbite §4.1): hook/keyhole
@@ -2275,4 +2284,5 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
       expect(estProfile(socket270(mouths), em8, st)).toBeCloseTo(factor, 3);
     }
   });
+});
 });

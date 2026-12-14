@@ -212,7 +212,11 @@ describe("planner: inferred-host step rescue admits the flying finish", () => {
     const at = layer({ island: { shared_step_mm: [[80, 20, 80, 80, 1.84, 20]] } });
     expect(em635([at, sibling()])).toBeDefined();
     const below = layer({ island: { shared_step_mm: [[80, 20, 80, 80, 1.8, 20]] } });
-    expect(em635([below, sibling()])).toBeUndefined();
+    // Post-C recordedgapinfer: no rescue, partial admission.
+    const belowFin = em635([below, sibling()]);
+    expect(belowFin).toBeDefined();
+    expect(belowFin!.note).toContain("clips loop 1 of 2");
+    expect(belowFin!.note).not.toContain("rescued");
   });
 });
 
@@ -304,12 +308,40 @@ describe("planner: no proof, no rescue (refuse/price as today)", () => {
       .toBeCloseTo(30.897, 3);
   });
   for (const [name, build] of refuse) {
-    test(name + ": EM6.35 refused, est full", () => {
+    // Post-C composition (v426recordedgapinfer): a consistent
+    // recorded gap resolves its host and admits the partial
+    // finish when the step rescue is unproven — no rescue,
+    // never full-silent. Ambiguous rings / bogus loop_index
+    // still refuse whole (no host proof).
+    const stillRefuses = name.startsWith("ambiguous") || name.startsWith("bogus loop_index");
+    test(name + (stillRefuses ? ": EM6.35 refused, est full" : ": no rescue, partial admission"), () => {
       const layers = build();
-      expect(em635(layers)).toBeUndefined();
+      const fin = em635(layers);
+      if (stillRefuses) {
+        expect(fin).toBeUndefined();
+      } else {
+        expect(fin).toBeDefined();
+        expect(fin!.note).toContain("clips loop 1 of 2");
+        expect(fin!.note).not.toContain("rescued");
+      }
       if (!name.startsWith("child")) {
+        // Step guard prices full only beside a qualifying
+        // reaching sibling; otherwise the recorded arm
+        // subtracts the clipped host (clean loop only).
+        const fullEst = [
+          "sibling but no record", "bogus extent NaN",
+          "bogus extent negative", "bogus extent huge (past sibling bound/cap)",
+          "segment off the proving wall",
+          "short segment (projection outside toolR+stepover shortening)",
+          "other_gap under dia - 0.01",
+          "ambiguous rings (island inside both)",
+          "bogus loop_index 2 never infers/rescues",
+          "bogus loop_index 0.5 never infers/rescues",
+          "no face, recorded gap 4.48 vs side gap 4.5 (past 3dp rounding)",
+          "malformed face present (NaN) refuses, never falls back to the bbox side",
+        ].includes(name);
         expect(estFinish(layers[0]!, makeEndmill(6.35, st), st, layers.slice(1)))
-          .toBeCloseTo(30.897, 3);
+          .toBeCloseTo(fullEst ? 30.897 : 12.203, 3);
       }
     });
   }

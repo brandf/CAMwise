@@ -316,27 +316,30 @@ describe("estFinish: bogus-wide recorded gap subtracts the proven host", () => {
 });
 
 describe("standing forms byte-identical (no host invented)", () => {
-  test("consistent recorded unattributed: refuse whole / est full (recordedgapinfer arm)", () => {
+  test("consistent recorded unattributed: recordedgapinfer arm admits partial (post-C composition)", () => {
     const L = layer({ islands: [island(MAIN, { wall_gap_mm: 4.5 })] });
-    expect(fin(L, "EM4.76")).toBeUndefined();
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
-    // Mixed bogus + consistent: consistent arm unresolved here.
+    expect(fin(L, "EM6.35")!.seconds).toBeCloseTo(12.2, 1);
+    expect(fin(L, "EM6.35")!.note).toContain("clips loop 1 of 2");
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
+    // Mixed bogus + consistent: both hosts proven, both clip.
     const mixed = layer({ islands: [
       island(MAIN, { wall_gap_mm: 20 }),
       island([175.5, 40, 195.5, 60], { wall_gap_mm: 4.5 }),
     ] });
     expect(finishes(mixed).filter((f) => f.dia > 4.51)).toEqual([]);
-    expect(estFinish(mixed, em635, st, [])).toBeCloseTo(37.389, 3);
+    expect(estFinish(mixed, em635, st, [])).toBeCloseTo(0, 3);
   });
 
   test("reentrant recorded 6 / narrow 2 / gap 0: never clamped away", () => {
     const reentrant = layer({ islands: [island([40, 40, 60, 60], { wall_gap_mm: 6 })] });
-    expect(fin(reentrant, "EM6.35")).toBeUndefined();
-    expect(fin(reentrant, "EM4.76")!.seconds).toBeCloseTo(39.0, 1);
-    expect(estFinish(reentrant, em635, st, [])).toBeCloseTo(30.897, 3);
+    // Post-C recordedgapinfer: consistent recorded gap is
+    // the clip proof for the inferred host (never clamped).
+    expect(fin(reentrant, "EM6.35")!.seconds).toBeCloseTo(12.2, 1);
+    expect(fin(reentrant, "EM6.35")!.note).toContain("island wall gap 6.00 mm clips loop 1 of 2");
+    expect(estFinish(reentrant, em635, st, [])).toBeCloseTo(12.203, 3);
     const narrow = layer({ islands: [island(MAIN, { wall_gap_mm: 2 })] });
-    expect(finishes(narrow).filter((f) => f.dia > 2.01)).toEqual([]);
-    expect(estFinish(narrow, em635, st, [])).toBeCloseTo(30.897, 3);
+    expect(fin(narrow, "EM6.35")!.seconds).toBeCloseTo(12.2, 1);
+    expect(estFinish(narrow, em635, st, [])).toBeCloseTo(12.203, 3);
     const zero = layer({ minWidth: 60, islands: [island(MAIN, { wall_gap_mm: 0 })] });
     // Cohort D composition (v426gapzeroasym, same stack):
     // gap 0 unattributed now resolves its host by unique

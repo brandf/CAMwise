@@ -1333,7 +1333,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     landRisers: [],
     kinkJoinsOut: [],
     arcBites: [],
-    islandShortSegments: [],  };
+    islandShortSegments: [],
     arcBiteChains: [],
     arcBiteBoth: [],
     arcHooks: [],
@@ -2530,12 +2530,16 @@ describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
   });
 });
 
+describe("arcBiteBoth (v426arcneighbourbite)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
   const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
     kind: "arc",
     c: { x: cx, y: cy },
     r,
     a0,
     a1,
+  });
   // R8 east + bite r5 + R6 west, tangent mouths, line far
   // neighbours (the twobiteshared arc-both shape).
   const both: ClassSeg[] = [
@@ -2548,12 +2552,15 @@ describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
     expect(contourFactors(both).arcBiteBoth).toEqual([
       [5, Math.PI / 2, 8, Math.PI / 2, 6],
     ]);
+  });
 
   test("CW-wound listing reads the same record", () => {
     const cw: ClassSeg[] = [...both].reverse().map((s) =>
+      s.kind === "line" ? line(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s);
     expect(contourFactors(cw).arcBiteBoth).toEqual([
       [5, Math.PI / 2, 8, Math.PI / 2, 6],
     ]);
+  });
 
   test("controls: line/one-sided/shared-line bites and rect carry no record", () => {
     const single = [
@@ -2578,6 +2585,8 @@ describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
     const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
     for (const cs of [single, arcWest, arcEast, twoBites, rect]) {
       expect(contourFactors(cs).arcBiteBoth).toEqual([]);
+    }
+  });
 
   test("kinked mouth (east arc exit tangent 30deg off) carries no record", () => {
     // East arc R8 ending at the bite entry (50, 20) heading
@@ -2945,4 +2954,5 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     expect(contourFactors(keyTilt(degForDx(0.00005), degForDx(0.00005))).arcMouths.length).toBe(1);
     expect(contourFactors(keyTilt(degForDx(0.00006), degForDx(0.00006))).arcMouths).toEqual([]);
   });
+});
 });

@@ -296,16 +296,20 @@ describe("standing: inference never fires outside its bounds", () => {
     expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
   };
 
-  test("recorded gap 0 / hairline: still refuses whole, prices full", () => {
+  test("recorded gap 0 / hairline: gapzero arm admits partial, est full (post-D composition)", () => {
     const zero = layer({
       minWidth: 60, islands: [isl([55.5, 40, 75.5, 60], { wall_gap_mm: 0 })],
     });
-    expect(finishes(zero)).toEqual([]);
+    const zeroFin = finishes(zero);
+    expect(zeroFin.length).toBeGreaterThan(0);
+    expect(zeroFin.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(estFinish(zero, em635, st, [])).toBeCloseTo(30.897, 3);
     const hair = layer({
       islands: [isl([55.5, 40, 75.5, 60], { wall_gap_mm: 0.004 })],
     });
-    expect(finishes(hair)).toEqual([]);
+    const hairFin = finishes(hair);
+    expect(hairFin.length).toBeGreaterThan(0);
+    expect(hairFin.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(estFinish(hair, em635, st, [])).toBeCloseTo(30.897, 3);
   });
 
@@ -328,16 +332,16 @@ describe("standing: inference never fires outside its bounds", () => {
     }
   });
 
-  test("recorded gap inconsistent with unique host: reads as today", () => {
-    // Recorded 6 > bbox side gap 4.5: cannot be the gap to
-    // loop 0; EM6.35 refused whole, EM4.76 full, est full.
+  test("recorded gap inconsistent with unique host: boguswide clamp partial (post-D composition)", () => {
+    // Recorded 6 > bbox side gap 4.5: bogus-wide, clamps to
+    // the proven host bound and admits partial.
     const L = layer({ islands: [isl([55.5, 40, 75.5, 60], { wall_gap_mm: 6 })] });
     const fin = finishes(L);
-    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(false);
-    const em4 = fin.find((f) => f.tool_id === "EM4.76");
-    expect(em4!.seconds).toBeCloseTo(39.0, 1);
-    expect(em4!.note).not.toContain("clips loop");
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
+    const em6 = fin.find((f) => f.tool_id === "EM6.35");
+    expect(em6).toBeDefined();
+    expect(em6!.seconds).toBeCloseTo(12.2, 1);
+    expect(em6!.note).toContain("clips loop 1 of 2");
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
   });
 
   test("absent / invalid wall_gap: islandhostinfer arm (composed)", () => {

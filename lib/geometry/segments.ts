@@ -2359,7 +2359,6 @@ export function contourFactors(segs: ClassSeg[]): {
   shortSegments: number[];
   outerLobes: number[][];
   outerTabs: [number, number][];
-  stairTreads: [number, number, number, number][];
   stairTreads: number[][];
   landRisers: [number, number, number, number][];
   kinkJoinsOut: [number, number, number][];
@@ -2389,13 +2388,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2416,38 +2409,14 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -2629,13 +2598,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -2758,9 +2721,6 @@ export function contourFactors(segs: ClassSeg[]): {
   // derived for; anything else prices the factor.
   const outerNotches: [number, number, number, number][] = [];
   const notchSegIdx = new Set<number>();
-  // Seg indices a recorded notch owns (mouth lands + sides)
-  // — the shortSegments scan below excludes them.
-  const notchOwned = new Set<number>();
   // Mouth-land indices of recorded notches — the island
   // short-segment scan below excludes them (a land1 beside
   // a shallow/deep notch adds no excursion; the notch
@@ -3241,7 +3201,278 @@ export function contourFactors(segs: ClassSeg[]): {
       if (len > 1e-9 && Number.isFinite(len)) islandShortSegments.push(len);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, islandShortSegments };
+  // Bite-chain records (v426twobiteshared, see the
+  // docstring): maximal bite clusters read off the chosen
+  // walk, normalised to CCW traversal (a CW-listed loop
+  // reverses the element order and negates the turns, like
+  // the swing neighbours above).
+  const arcBiteChains: number[][] = [];
+  // Arc-both bite records (v426arcneighbourbite, see the
+  // docstring): read off the chosen walk, normalised to
+  // CCW traversal (a CW-listed loop reverses the element
+  // order and negates the turns, like the swing
+  // neighbours above).
+  const arcBiteBoth: [number, number, number, number, number][] = [];
+  if (n >= 5) {
+    const thetaOf = new Map<number, number>();
+    result.arcs.forEach(([a], k) => {
+      const meta = result.arcMeta[k];
+      if (meta) thetaOf.set(meta.i, sign * a);
+    });
+    const ws = result.walkSegs;
+    let ok = true;
+    interface El { kind: number; size: number; theta: number; turn: number }
+    const els: El[] = [];
+    for (let j = 0; j < n; j++) {
+      // CCW element j is listed seg j (sign > 0) or listed
+      // seg n-1-j traversed backwards (sign < 0); its
+      // turnAfter is the listed turn at its exit junction,
+      // negated on a CW loop.
+      const i = sign > 0 ? j : n - 1 - j;
+      const seg = flat[i]!;
+      const turn = sign > 0 ? ws[i]!.turn : -ws[(i + n - 1) % n]!.turn;
+      if (seg.kind === "line") {
+        els.push({
+          kind: 0,
+          size: Math.hypot(ws[i]!.exit.x - ws[i]!.entry.x, ws[i]!.exit.y - ws[i]!.entry.y),
+          theta: 0,
+          turn,
+        });
+      } else if (seg.kind === "arc") {
+        els.push({ kind: 1, size: (seg as Extract<ClassSeg, { kind: "arc" }>).r, theta: thetaOf.get(i) ?? 0, turn });
+      } else {
+        els.push({ kind: 2, size: 0, theta: 0, turn });
+      }
+    }
+    const at = (j: number): El => els[((j % n) + n) % n]!;
+    const isBite = (e: El): boolean =>
+      e.kind === 1 && e.theta <= -Math.PI + 1e-9 && e.theta >= -Math.PI - 0.01;
+    const isArc = (e: El): boolean =>
+      e.kind === 1 && !isBite(e) && Math.abs(e.theta) > 0.01 &&
+      e.theta > -Math.PI + 0.01 && e.theta <= Math.PI + 0.01;
+    const tangent = (turn: number): boolean => Math.abs(turn) <= 0.02;
+    const seen = new Set<string>();
+    for (let seed = 0; seed < n; seed++) {
+      if (!isBite(at(seed))) continue;
+      let lo = seed;
+      let hi = seed;
+      // Expand right until a boundary line is included.
+      for (;;) {
+        if (hi - lo + 1 > n - 2) { ok = false; break; }
+        const next = at(hi + 1);
+        if (isBite(next)) { ok = false; break; } // arc-arc mouth
+        if (isArc(next)) {
+          if (!tangent(at(hi).turn) || !tangent(next.turn)) { ok = false; break; }
+          const beyond = at(hi + 2);
+          if (isBite(beyond)) { hi += 2; continue; }
+          if (beyond.kind !== 0) { ok = false; break; }
+          hi += 2; break;
+        }
+        if (next.kind !== 0) { ok = false; break; }
+        const beyond = at(hi + 2);
+        if (isBite(beyond)) { hi += 2; continue; }
+        if (isArc(beyond)) {
+          if (!tangent(next.turn) || !tangent(beyond.turn)) { ok = false; break; }
+          const beyond2 = at(hi + 3);
+          if (isBite(beyond2)) { hi += 3; continue; }
+          if (beyond2.kind !== 0) { ok = false; break; }
+          hi += 3; break;
+        }
+        hi += 1; break;
+      }
+      // Expand left, mirroring the right walk.
+      for (;;) {
+        if (hi - lo + 1 > n - 2) { ok = false; break; }
+        const prev = at(lo - 1);
+        if (isBite(prev)) { ok = false; break; }
+        if (isArc(prev)) {
+          if (!tangent(at(lo - 2).turn) || !tangent(prev.turn)) { ok = false; break; }
+          const beyond = at(lo - 2);
+          if (isBite(beyond)) { lo -= 2; continue; }
+          if (beyond.kind !== 0) { ok = false; break; }
+          lo -= 2; break;
+        }
+        if (prev.kind !== 0) { ok = false; break; }
+        const beyond = at(lo - 2);
+        if (isBite(beyond)) { lo -= 2; continue; }
+        if (isArc(beyond)) {
+          if (!tangent(at(lo - 3).turn) || !tangent(beyond.turn)) { ok = false; break; }
+          const beyond2 = at(lo - 3);
+          if (isBite(beyond2)) { lo -= 3; continue; }
+          if (beyond2.kind !== 0) { ok = false; break; }
+          lo -= 3; break;
+        }
+        lo -= 1; break;
+      }
+      if (!ok) continue;
+      const count = hi - lo + 1;
+      const key = `${((lo % n) + n) % n}:${count}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (count < 3 || count > 15) continue;
+      if (at(lo).kind !== 0 || at(hi).kind !== 0) continue;
+      if (at(lo - 1).kind !== 0 || at(hi + 1).kind !== 0) continue;
+      let bites = 0;
+      let arcEls = 0;
+      let valid = true;
+      for (let j = lo; j <= hi; j++) {
+        const e = at(j);
+        if (!(e.size > 0) || Math.abs(e.turn) > Math.PI - 0.05) valid = false;
+        if (isBite(e)) {
+          bites++;
+          // Arc neighbours on both sides: no record (the
+          // offset arc-arc join candidate flips — residual).
+          if (isArc(at(j - 1)) && isArc(at(j + 1))) valid = false;
+        } else if (isArc(e)) arcEls++;
+        else if (e.kind !== 0) valid = false;
+      }
+      if (!valid || bites === 0 || bites > 6) continue;
+      // Single line-neighbour bite: arcbitemouth owns it.
+      if (bites === 1 && arcEls === 0) continue;
+      const farPrev = at(lo - 1).turn;
+      if (Math.abs(farPrev) > Math.PI - 0.05) continue;
+      const rec: number[] = [farPrev];
+      for (let j = lo; j <= hi; j++) {
+        const e = at(j);
+        rec.push(e.kind, e.size, e.theta, e.turn);
+      }
+      arcBiteChains.push(rec);
+    }
+    for (let j = 0; j < n; j++) {
+      const bite = at(j);
+      if (bite.kind !== 1 || bite.theta > -Math.PI + 1e-9 || bite.theta < -Math.PI - 0.01) continue;
+      const prev = at(j - 1);
+      const next = at(j + 1);
+      const farPrev = at(j - 2);
+      const farNext = at(j + 2);
+      // Tangent convex arc neighbours, line far neighbours:
+      // anything else is another record family or the bound.
+      if (farPrev.kind !== 0 || farNext.kind !== 0) continue;
+      if (prev.kind !== 1 || next.kind !== 1) continue;
+      if (!(prev.theta > 0.01 && prev.theta <= Math.PI + 0.01)) continue;
+      if (!(next.theta > 0.01 && next.theta <= Math.PI + 0.01)) continue;
+      if (Math.abs(prev.turn) > 0.02 || Math.abs(bite.turn) > 0.02) continue;
+      if (Math.abs(farPrev.turn) > Math.PI - 0.05) continue;
+      if (Math.abs(next.turn) > Math.PI - 0.05) continue;
+      if (!(bite.size > 0 && prev.size > 0 && next.size > 0)) continue;
+      arcBiteBoth.push([bite.size, prev.theta, prev.size, next.theta, next.size]);
+    }
+  }
+  // Hook/keyhole neighbour records (v426hookneighbourwall,
+  // see the docstring): read off the chosen walk, normalised
+  // to CCW traversal (a CW-listed loop swaps the neighbours
+  // and negates the turns, like the swing neighbours above).
+  const arcHooks: [number, number, number, number, number, number, number, number][] = [];
+  if (n >= 5) {
+    const ws = result.walkSegs;
+    result.arcs.forEach(([a, r], k) => {
+      const theta = sign * a;
+      const meta = result.arcMeta[k];
+      if (!meta || theta >= -Math.PI - 0.01 || theta < -2 * Math.PI) return;
+      const i = meta.i;
+      const idx = [i - 2, i - 1, i + 1, i + 2].map((j) => ((j % n) + n) % n);
+      if (idx.some((j) => flat[j]!.kind !== "line")) return;
+      const [farPrevIdx, prevIdx, nextIdx, farNextIdx] = idx as [number, number, number, number];
+      const len = (j: number): number =>
+        Math.hypot(ws[j]!.exit.x - ws[j]!.entry.x, ws[j]!.exit.y - ws[j]!.entry.y);
+      const turnA = ws[prevIdx]!.turn;
+      const turnB = ws[i]!.turn;
+      const farPrev = ws[farPrevIdx]!.turn;
+      const farNext = ws[nextIdx]!.turn;
+      const L1 = len(prevIdx);
+      const L2 = len(nextIdx);
+      if (!(L1 > 0) || !(L2 > 0)) return;
+      if ([turnA, turnB, farPrev, farNext].some((t) => Math.abs(t) > Math.PI - 0.05)) return;
+      const phi = -theta;
+      arcHooks.push(
+        sign > 0
+          ? [phi, r, turnA, turnB, L1, L2, farPrev, farNext]
+          : [phi, r, -turnB, -turnA, L2, L1, -farNext, -farPrev],
+      );
+    });
+  }
+  // Mouth-closed records (v426mouthclosedbite): a concave arc
+  // past the bite (phi = -theta in (pi+0.01, 2pi-0.01)) whose
+  // mouth neighbours are canonical in the CCW-normalised
+  // traversal — socket (both neighbours along the mouth chord,
+  // wall 0) or keyhole (parallel walls perpendicular to the
+  // chord, equal length w, far neighbours parallel to the
+  // chord). Direction tolerance ~1.1deg, like outerNotches,
+  // EXCEPT diverging keyhole walls: net top widening beyond
+  // 0.0001mm carries no record (fix round — see the arcMouths
+  // docstring; the widening shifts closure by w*tan(tilt),
+  // unbounded in w, and under-prices flown). Anything else
+  // (angled/radial walls, kinked hook) likewise carries no
+  // record and prices the factor bound.
+  const arcMouths: [number, number, number][] = [];
+  if (n >= 5) {
+    const segNorm = (idx: number) => {
+      const m = result.segMeta[idx]!;
+      const entry = sign > 0 ? m.entry : m.exit;
+      const exit = sign > 0 ? m.exit : m.entry;
+      const len = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+      return {
+        kind: flat[idx]!.kind,
+        entry,
+        exit,
+        len,
+        dir: len > 0 ? { x: (exit.x - entry.x) / len, y: (exit.y - entry.y) / len } : { x: 0, y: 0 },
+      };
+    };
+    // CCW-normalised neighbour indices: on a CW listing the
+    // CCW prev/next are the listed next/prev.
+    const prevIdxOf = (i: number) => (sign > 0 ? (i + n - 1) % n : (i + 1) % n);
+    const nextIdxOf = (i: number) => (sign > 0 ? (i + 1) % n : (i + n - 1) % n);
+    const sameDir = (u: { x: number; y: number }, v: { x: number; y: number }) =>
+      u.x * v.x + u.y * v.y > Math.cos(0.02);
+    result.arcs.forEach(([listedTheta, r], k) => {
+      const theta = sign * listedTheta;
+      const phi = -theta;
+      const meta = result.arcMeta[k];
+      if (!meta || phi <= Math.PI + 0.01 || phi >= 2 * Math.PI - 0.01 || !(r > 0)) return;
+      const i = meta.i;
+      const entry = sign > 0 ? meta.entry : meta.exit;
+      const exit = sign > 0 ? meta.exit : meta.entry;
+      const chordLen = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+      if (Math.abs(chordLen - 2 * r * Math.sin(phi / 2)) > 0.01 + 0.001 * r) return;
+      const chord = { x: (exit.x - entry.x) / chordLen, y: (exit.y - entry.y) / chordLen };
+      const prev = segNorm(prevIdxOf(i));
+      const next = segNorm(nextIdxOf(i));
+      if (prev.kind !== "line" || next.kind !== "line" || prev.len <= 0 || next.len <= 0) return;
+      if (sameDir(prev.dir, chord) && sameDir(next.dir, chord)) {
+        arcMouths.push([theta, r, 0]);
+        return;
+      }
+      const perp = { x: -chord.y, y: chord.x };
+      const farPrev = segNorm(prevIdxOf(prevIdxOf(i)));
+      const farNext = segNorm(nextIdxOf(nextIdxOf(i)));
+      // Net top widening, signed: each wall's displacement
+      // along the chord (prev runs top->mouth, next runs
+      // mouth->top, and the chord runs mouth-entry->exit, so
+      // a wall whose top sits outward of its mouth end
+      // contributes +w*tan(tilt) on either side). Diverging
+      // beyond the displacement bound shifts the closure
+      // past the consumer's gate/form and under-prices
+      // flown (fix round); converging (negative) and
+      // slanted (net zero) walls are safe and keep it.
+      const netWidening =
+        prev.len * (prev.dir.x * chord.x + prev.dir.y * chord.y) +
+        next.len * (next.dir.x * chord.x + next.dir.y * chord.y);
+      if (
+        sameDir(prev.dir, perp) &&
+        sameDir(next.dir, { x: -perp.x, y: -perp.y }) &&
+        netWidening <= 0.0001 + 1e-12 &&
+        Math.abs(prev.len - next.len) <= 0.01 + 0.001 * prev.len &&
+        farPrev.kind === "line" &&
+        farNext.kind === "line" &&
+        sameDir(farPrev.dir, chord) &&
+        sameDir(farNext.dir, chord)
+      ) {
+        arcMouths.push([theta, r, (prev.len + next.len) / 2]);
+      }
+    });
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,
@@ -3445,263 +3676,6 @@ function outerLobeRecords(
     out.push([c.w, c.len, c.fexc, clear, ...knots.flatMap(([d, p]) => [d, p])]);
   }
   return out;
-  // Bite-chain records (v426twobiteshared, see the
-  // docstring): maximal bite clusters read off the chosen
-  // walk, normalised to CCW traversal (a CW-listed loop
-  // reverses the element order and negates the turns, like
-  // the swing neighbours above).
-  const arcBiteChains: number[][] = [];
-  // Arc-both bite records (v426arcneighbourbite, see the
-  // docstring): read off the chosen walk, normalised to
-  // CCW traversal (a CW-listed loop reverses the element
-  // order and negates the turns, like the swing
-  // neighbours above).
-  const arcBiteBoth: [number, number, number, number, number][] = [];
-  if (n >= 5) {
-    const thetaOf = new Map<number, number>();
-    result.arcs.forEach(([a], k) => {
-      const meta = result.arcMeta[k];
-      if (meta) thetaOf.set(meta.i, sign * a);
-    interface El { kind: number; size: number; theta: number; turn: number }
-    const els: El[] = [];
-    for (let j = 0; j < n; j++) {
-      // CCW element j is listed seg j (sign > 0) or listed
-      // seg n-1-j traversed backwards (sign < 0); its
-      // turnAfter is the listed turn at its exit junction,
-      // negated on a CW loop.
-      const i = sign > 0 ? j : n - 1 - j;
-      const seg = flat[i]!;
-      const turn = sign > 0 ? ws[i]!.turn : -ws[(i + n - 1) % n]!.turn;
-      if (seg.kind === "line") {
-        els.push({
-          kind: 0,
-          size: Math.hypot(ws[i]!.exit.x - ws[i]!.entry.x, ws[i]!.exit.y - ws[i]!.entry.y),
-          theta: 0,
-          turn,
-      } else if (seg.kind === "arc") {
-        els.push({ kind: 1, size: seg.r, theta: thetaOf.get(i) ?? 0, turn });
-      } else {
-        els.push({ kind: 2, size: 0, theta: 0, turn });
-    const at = (j: number): El => els[((j % n) + n) % n]!;
-    const isBite = (e: El): boolean =>
-      e.kind === 1 && e.theta <= -Math.PI + 1e-9 && e.theta >= -Math.PI - 0.01;
-    const isArc = (e: El): boolean =>
-      e.kind === 1 && !isBite(e) && Math.abs(e.theta) > 0.01 &&
-      e.theta > -Math.PI + 0.01 && e.theta <= Math.PI + 0.01;
-    const tangent = (turn: number): boolean => Math.abs(turn) <= 0.02;
-    const seen = new Set<string>();
-    for (let seed = 0; seed < n; seed++) {
-      if (!isBite(at(seed))) continue;
-      let lo = seed;
-      let hi = seed;
-      // Expand right until a boundary line is included.
-      for (;;) {
-        if (hi - lo + 1 > n - 2) { ok = false; break; }
-        const next = at(hi + 1);
-        if (isBite(next)) { ok = false; break; } // arc-arc mouth
-        if (isArc(next)) {
-          if (!tangent(at(hi).turn) || !tangent(next.turn)) { ok = false; break; }
-          const beyond = at(hi + 2);
-          if (isBite(beyond)) { hi += 2; continue; }
-          if (beyond.kind !== 0) { ok = false; break; }
-          hi += 2; break;
-        if (next.kind !== 0) { ok = false; break; }
-        const beyond = at(hi + 2);
-        if (isBite(beyond)) { hi += 2; continue; }
-        if (isArc(beyond)) {
-          if (!tangent(next.turn) || !tangent(beyond.turn)) { ok = false; break; }
-          const beyond2 = at(hi + 3);
-          if (isBite(beyond2)) { hi += 3; continue; }
-          if (beyond2.kind !== 0) { ok = false; break; }
-          hi += 3; break;
-        hi += 1; break;
-      // Expand left, mirroring the right walk.
-      for (;;) {
-        if (hi - lo + 1 > n - 2) { ok = false; break; }
-        const prev = at(lo - 1);
-        if (isBite(prev)) { ok = false; break; }
-        if (isArc(prev)) {
-          if (!tangent(at(lo - 2).turn) || !tangent(prev.turn)) { ok = false; break; }
-          const beyond = at(lo - 2);
-          if (isBite(beyond)) { lo -= 2; continue; }
-          if (beyond.kind !== 0) { ok = false; break; }
-          lo -= 2; break;
-        if (prev.kind !== 0) { ok = false; break; }
-        const beyond = at(lo - 2);
-        if (isBite(beyond)) { lo -= 2; continue; }
-        if (isArc(beyond)) {
-          if (!tangent(at(lo - 3).turn) || !tangent(beyond.turn)) { ok = false; break; }
-          const beyond2 = at(lo - 3);
-          if (isBite(beyond2)) { lo -= 3; continue; }
-          if (beyond2.kind !== 0) { ok = false; break; }
-          lo -= 3; break;
-        lo -= 1; break;
-      const count = hi - lo + 1;
-      const key = `${((lo % n) + n) % n}:${count}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (count < 3 || count > 15) continue;
-      if (at(lo).kind !== 0 || at(hi).kind !== 0) continue;
-      if (at(lo - 1).kind !== 0 || at(hi + 1).kind !== 0) continue;
-      let bites = 0;
-      let arcEls = 0;
-      let valid = true;
-      for (let j = lo; j <= hi; j++) {
-        const e = at(j);
-        if (!(e.size > 0) || Math.abs(e.turn) > Math.PI - 0.05) valid = false;
-        if (isBite(e)) {
-          bites++;
-          // Arc neighbours on both sides: no record (the
-          // offset arc-arc join candidate flips — residual).
-          if (isArc(at(j - 1)) && isArc(at(j + 1))) valid = false;
-        } else if (isArc(e)) arcEls++;
-        else if (e.kind !== 0) valid = false;
-      if (!valid || bites === 0 || bites > 6) continue;
-      // Single line-neighbour bite: arcbitemouth owns it.
-      if (bites === 1 && arcEls === 0) continue;
-      const farPrev = at(lo - 1).turn;
-      if (Math.abs(farPrev) > Math.PI - 0.05) continue;
-      const rec: number[] = [farPrev];
-      for (let j = lo; j <= hi; j++) {
-        const e = at(j);
-        rec.push(e.kind, e.size, e.theta, e.turn);
-      arcBiteChains.push(rec);
-    }
-    for (let j = 0; j < n; j++) {
-      const bite = at(j);
-      if (bite.kind !== 1 || bite.theta > -Math.PI + 1e-9 || bite.theta < -Math.PI - 0.01) continue;
-      const prev = at(j - 1);
-      const next = at(j + 1);
-      const farPrev = at(j - 2);
-      const farNext = at(j + 2);
-      // Tangent convex arc neighbours, line far neighbours:
-      // anything else is another record family or the bound.
-      if (farPrev.kind !== 0 || farNext.kind !== 0) continue;
-      if (prev.kind !== 1 || next.kind !== 1) continue;
-      if (!(prev.theta > 0.01 && prev.theta <= Math.PI + 0.01)) continue;
-      if (!(next.theta > 0.01 && next.theta <= Math.PI + 0.01)) continue;
-      if (Math.abs(prev.turn) > 0.02 || Math.abs(bite.turn) > 0.02) continue;
-      if (Math.abs(farPrev.turn) > Math.PI - 0.05) continue;
-      if (Math.abs(next.turn) > Math.PI - 0.05) continue;
-      if (!(bite.size > 0 && prev.size > 0 && next.size > 0)) continue;
-      arcBiteBoth.push([bite.size, prev.theta, prev.size, next.theta, next.size]);
-    }
-  }
-  // Hook/keyhole neighbour records (v426hookneighbourwall,
-  // see the docstring): read off the chosen walk, normalised
-  // to CCW traversal (a CW-listed loop swaps the neighbours
-  // and negates the turns, like the swing neighbours above).
-  const arcHooks: [number, number, number, number, number, number, number, number][] = [];
-  if (n >= 5) {
-    const ws = result.walkSegs;
-    result.arcs.forEach(([a, r], k) => {
-      const theta = sign * a;
-      const meta = result.arcMeta[k];
-      if (!meta || theta >= -Math.PI - 0.01 || theta < -2 * Math.PI) return;
-      const i = meta.i;
-      const idx = [i - 2, i - 1, i + 1, i + 2].map((j) => ((j % n) + n) % n);
-      if (idx.some((j) => flat[j]!.kind !== "line")) return;
-      const [farPrevIdx, prevIdx, nextIdx, farNextIdx] = idx as [number, number, number, number];
-      const len = (j: number): number =>
-        Math.hypot(ws[j]!.exit.x - ws[j]!.entry.x, ws[j]!.exit.y - ws[j]!.entry.y);
-      const turnA = ws[prevIdx]!.turn;
-      const turnB = ws[i]!.turn;
-      const farPrev = ws[farPrevIdx]!.turn;
-      const farNext = ws[nextIdx]!.turn;
-      const L1 = len(prevIdx);
-      const L2 = len(nextIdx);
-      if (!(L1 > 0) || !(L2 > 0)) return;
-      if ([turnA, turnB, farPrev, farNext].some((t) => Math.abs(t) > Math.PI - 0.05)) return;
-      const phi = -theta;
-      arcHooks.push(
-        sign > 0
-          ? [phi, r, turnA, turnB, L1, L2, farPrev, farNext]
-          : [phi, r, -turnB, -turnA, L2, L1, -farNext, -farPrev],
-      );
-    });
-  }
-  // Mouth-closed records (v426mouthclosedbite): a concave arc
-  // past the bite (phi = -theta in (pi+0.01, 2pi-0.01)) whose
-  // mouth neighbours are canonical in the CCW-normalised
-  // traversal — socket (both neighbours along the mouth chord,
-  // wall 0) or keyhole (parallel walls perpendicular to the
-  // chord, equal length w, far neighbours parallel to the
-  // chord). Direction tolerance ~1.1deg, like outerNotches,
-  // EXCEPT diverging keyhole walls: net top widening beyond
-  // 0.0001mm carries no record (fix round — see the arcMouths
-  // docstring; the widening shifts closure by w*tan(tilt),
-  // unbounded in w, and under-prices flown). Anything else
-  // (angled/radial walls, kinked hook) likewise carries no
-  // record and prices the factor bound.
-  const arcMouths: [number, number, number][] = [];
-  if (n >= 5) {
-    const segNorm = (idx: number) => {
-      const m = result.segMeta[idx]!;
-      const entry = sign > 0 ? m.entry : m.exit;
-      const exit = sign > 0 ? m.exit : m.entry;
-      const len = Math.hypot(exit.x - entry.x, exit.y - entry.y);
-      return {
-        kind: flat[idx]!.kind,
-        entry,
-        exit,
-        len,
-        dir: len > 0 ? { x: (exit.x - entry.x) / len, y: (exit.y - entry.y) / len } : { x: 0, y: 0 },
-      };
-    };
-    // CCW-normalised neighbour indices: on a CW listing the
-    // CCW prev/next are the listed next/prev.
-    const prevIdxOf = (i: number) => (sign > 0 ? (i + n - 1) % n : (i + 1) % n);
-    const nextIdxOf = (i: number) => (sign > 0 ? (i + 1) % n : (i + n - 1) % n);
-    const sameDir = (u: { x: number; y: number }, v: { x: number; y: number }) =>
-      u.x * v.x + u.y * v.y > Math.cos(0.02);
-    result.arcs.forEach(([listedTheta, r], k) => {
-      const theta = sign * listedTheta;
-      const phi = -theta;
-      const meta = result.arcMeta[k];
-      if (!meta || phi <= Math.PI + 0.01 || phi >= 2 * Math.PI - 0.01 || !(r > 0)) return;
-      const i = meta.i;
-      const entry = sign > 0 ? meta.entry : meta.exit;
-      const exit = sign > 0 ? meta.exit : meta.entry;
-      const chordLen = Math.hypot(exit.x - entry.x, exit.y - entry.y);
-      if (Math.abs(chordLen - 2 * r * Math.sin(phi / 2)) > 0.01 + 0.001 * r) return;
-      const chord = { x: (exit.x - entry.x) / chordLen, y: (exit.y - entry.y) / chordLen };
-      const prev = segNorm(prevIdxOf(i));
-      const next = segNorm(nextIdxOf(i));
-      if (prev.kind !== "line" || next.kind !== "line" || prev.len <= 0 || next.len <= 0) return;
-      if (sameDir(prev.dir, chord) && sameDir(next.dir, chord)) {
-        arcMouths.push([theta, r, 0]);
-        return;
-      }
-      const perp = { x: -chord.y, y: chord.x };
-      const farPrev = segNorm(prevIdxOf(prevIdxOf(i)));
-      const farNext = segNorm(nextIdxOf(nextIdxOf(i)));
-      // Net top widening, signed: each wall's displacement
-      // along the chord (prev runs top->mouth, next runs
-      // mouth->top, and the chord runs mouth-entry->exit, so
-      // a wall whose top sits outward of its mouth end
-      // contributes +w*tan(tilt) on either side). Diverging
-      // beyond the displacement bound shifts the closure
-      // past the consumer's gate/form and under-prices
-      // flown (fix round); converging (negative) and
-      // slanted (net zero) walls are safe and keep it.
-      const netWidening =
-        prev.len * (prev.dir.x * chord.x + prev.dir.y * chord.y) +
-        next.len * (next.dir.x * chord.x + next.dir.y * chord.y);
-      if (
-        sameDir(prev.dir, perp) &&
-        sameDir(next.dir, { x: -perp.x, y: -perp.y }) &&
-        netWidening <= 0.0001 + 1e-12 &&
-        Math.abs(prev.len - next.len) <= 0.01 + 0.001 * prev.len &&
-        farPrev.kind === "line" &&
-        farNext.kind === "line" &&
-        sameDir(farPrev.dir, chord) &&
-        sameDir(farNext.dir, chord)
-      ) {
-        arcMouths.push([theta, r, (prev.len + next.len) / 2]);
-      }
-    });
-  }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, stairTreads, landRisers, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths };
 }
 
 /** Tangent of a segment at one of its ends, in traversal
@@ -3763,10 +3737,6 @@ export interface PocketNotch {
  * mouth <= 2*toolR, and the filled outline's shrink equals the
  * original's (a notch's four corners cancel), so the shrink
  * comes from the original poly, not a spliced segment list. */
-function spliceCandidateNotches(
-  segs: ClassSeg[],
-  poly: Pt[],
-): { segs: ClassSeg[]; notches: PocketNotch[] } {
 export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
   return spliceCandidateNotches(segs, poly).notches;
 }
@@ -3776,6 +3746,9 @@ export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
  * when every candidate fills (filledKinkContour reads its
  * arc junctions). The notch list is byte-identical to
  * pocketNotches'. */
+function spliceCandidateNotches(
+  segs: ClassSeg[],
+  poly: Pt[],
 ): { notches: PocketNotch[]; spliced: ClassSeg[] } {
   // signed area of the densified poly (polyArea returns abs)
   let area2 = 0;
@@ -3845,12 +3818,9 @@ export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
     }
     if (!filled) break;
   }
-  return { segs: out, notches };
+  return { notches, spliced: out };
 }
 
-export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
-  return spliceCandidateNotches(segs, poly).notches;
-}
 
 /** The filled outline's tangent arcs (v426filledtipaddback):
  * [signed sweep, radius] per arc of the outline with every
@@ -3884,7 +3854,7 @@ export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
  * outlines, so a non-empty set has no notch-adjacent arc and
  * the same arcs fly whichever subset a tool fills. */
 export function filledTipArcs(segs: ClassSeg[], poly: Pt[]): [number, number][] {
-  const { segs: filled, notches } = spliceCandidateNotches(segs, poly);
+  const { spliced: filled, notches } = spliceCandidateNotches(segs, poly);
   if (notches.length === 0) return [];
   // Signed area of the densified poly gives the winding; the
   // walk's turns/sweeps are normalised to CCW-positive
@@ -3979,7 +3949,7 @@ export function filledTipArcs(segs: ClassSeg[], poly: Pt[]): [number, number][] 
   if (Math.abs(miter - rawWalk.miter) > 0.01) return [];
   if (Math.abs(miter - loopShrink(poly)) > 0.01) return [];
   return filledWalk.arcs;
-  return { notches, spliced: out };
+}
 
 /** The kinked filled-arc contour record (v426filledkinkedarc,
  * filledtipaddback §4.2): on the all-candidate-notches
@@ -4029,14 +3999,31 @@ export function filledKinkContour(
       if (!(s.r > 1e-12) || !Number.isFinite(s.r)) return null;
     } else {
       return null;
+    }
+  }
   if (!spliced.some((s) => s.kind === "arc")) return null;
+  const run = (firstEntryIsE0: boolean) => {
     const turns: number[] = [];
     const sweeps: number[] = [];
     const dens: Pt[] = [];
+    let cur: Pt | null = null;
+    let firstEntry: Pt | null = null;
+    let lastExit: Pt | null = null;
     let meets = true;
     for (let i = 0; i < n; i++) {
       const s = spliced[i]!;
+      const [e0, e1] = segEnds(s);
+      let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+      if (cur !== null) {
+        const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+        const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+        entryIsE0 = d0 <= d1 + 1e-9;
         if (Math.min(d0, d1) > 1e-6) meets = false;
+      }
+      const entry = entryIsE0 ? e0 : e1;
+      const exit = entryIsE0 ? e1 : e0;
+      if (i === 0) firstEntry = entry;
+      if (s.kind === "arc") {
         const sweepDeg = pyMod(s.a1 - s.a0, 360) || 360;
         const steps = Math.max(1, Math.ceil(sweepDeg / 15));
         const startAng = entryIsE0 ? s.a0 : s.a1;
@@ -4044,21 +4031,44 @@ export function filledKinkContour(
         for (let k = 0; k < steps; k++) {
           const a = ((startAng + (dir * sweepDeg * k) / steps) * Math.PI) / 180;
           dens.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+        }
       } else {
         dens.push(entry);
+      }
+      const exitTan = segTangent(s, exit, entryIsE0);
       const next = spliced[(i + 1) % n]!;
+      const [n0, n1] = segEnds(next);
+      const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+      const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+      const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+      const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
       turns.push(Math.atan2(
+        exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+        exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
       ));
+      if (s.kind === "arc") {
         const sweepDeg = pyMod(s.a1 - s.a0, 360) || 360;
         const rad = (sweepDeg * Math.PI) / 180;
         sweeps.push(entryIsE0 ? rad : -rad);
       } else {
         sweeps.push(0);
+      }
+      cur = exit;
+      lastExit = exit;
+    }
+    const closes =
       meets &&
+      firstEntry !== null &&
+      lastExit !== null &&
+      Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-6;
+    let area2 = 0;
     for (let i = 0; i < dens.length; i++) {
       const a = dens[i]!;
       const b = dens[(i + 1) % dens.length]!;
+      area2 += a.x * b.y - b.x * a.y;
+    }
     return { turns, sweeps, closes, area2 };
+  };
   const first = run(true);
   const result = first.closes ? first : run(false);
   if (!result.closes || Math.abs(result.area2) <= 1e-9) return null;
@@ -4067,6 +4077,7 @@ export function filledKinkContour(
   for (const t of result.turns) {
     if (Math.abs(t) > 2.214) return null;
     sharp += 2 * Math.tan((sign * t) / 2);
+  }
   const lineLen = (s: ClassSeg): number =>
     s.kind === "line" ? Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) : 0;
   const arcs: [number, number, number, number, number, number][] = [];
@@ -4090,15 +4101,20 @@ export function filledKinkContour(
     const arcRun = theta + dIn + dOut;
     if (theta > 0 && Math.abs(2 * Math.tan(arcRun / 2)) > DEGENERATE_SHRINK_CAP) {
       return null;
+    }
     base += theta - Math.tan(dIn / 2) - Math.tan(dOut / 2);
     arcs.push([theta, s.r, dIn, dOut, lenIn, lenOut]);
+  }
   const baseDelta = base - loopShrink(poly);
+  if (
     !kinked ||
     !Number.isFinite(base) ||
     Math.abs(base) > DEGENERATE_SHRINK_CAP ||
     !Number.isFinite(baseDelta) ||
     Math.abs(baseDelta) > DEGENERATE_SHRINK_CAP
+  ) {
     return null;
+  }
   return { baseDelta, arcs, spliced };
 }
 
@@ -4134,3 +4150,4 @@ export function sharesEdge(newSegs: ClassSeg[], existingSegs: ClassSeg[]): boole
   }
   return false;
 }
+

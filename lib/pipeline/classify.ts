@@ -2040,6 +2040,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         e0.filled_kink_arcs = [
           ...(e0.filled_kink_arcs ?? []),
           ...((v as [number, number, number, number, number, number][]) ?? []),
+        ];
       }
     } else if (k === "filled_kink_dmax_mm") {
       if (!kinkIncomplete) {
@@ -6540,6 +6541,7 @@ async function classifySolid(
               : {}),
             ...(reachWitness !== null
               ? { reach_witness_mm: reachWitness }
+              : {}),
             ...(curvedWitness !== null
               ? { curved_reach_witness_mm: curvedWitness }
               : {}),
@@ -7158,6 +7160,7 @@ async function classifySolid(
       convexFirst!,
       ...lens.map((l) => pyRound(l, 3)),
     ],
+  );
   const contourLandRisers: [number, number, number, number][] =
     contour.landRisers.map(([g, r, w, h]) => [
       pyRound(g, 3),

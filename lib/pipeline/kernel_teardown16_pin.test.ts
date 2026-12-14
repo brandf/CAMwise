@@ -81,6 +81,8 @@ const SIXTEEN: Record<string, number> = {
   "lib/pipeline/through_cut_ring_bbox.test.ts": 1,
   // Post-B: offsetfailedwire suite wired at cohort D stack.
   "lib/pipeline/profile_offset_failed_wire.test.ts": 1,
+  // Post-C: ringbboxemit suite wired at cohort D stack.
+  "lib/pipeline/ring_bbox_emit.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).

@@ -977,6 +977,174 @@ describe("contour guard: arc aggregate consistency", () => {
   });
 });
 
+describe("contour guard: arc aggregate consistency", () => {
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
+    };
+  }
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const l40 = {
+    contour_sharp: 8,
+    contour_round: 17.854,
+    contour_round_joins: joins(5),
+  };
+  const arcs = (n: number, theta: number, r: number): [number, number][] =>
+    Array.from({ length: n }, () => [theta, r]);
+  // Legit filleted comb fields (census above, 3 dp as emitted).
+  const comb = {
+    perimeter_mm: 4845.398,
+    contour_sharp: 208,
+    contour_round: 371.363,
+    contour_round_joins: Array.from(
+      { length: 104 },
+      () => [1.571, 9999] as [number, number],
+    ),
+    contour_arcs: arcs(100, -1.571, 5),
+  };
+
+  test("controls: legit comb / bump comb / single arc unmoved", () => {
+    expect(estProfile(profile(comb), tool, st)).toBeCloseTo(491.635, 3);
+    expect(estFinish(profile(comb), tool, st)).toBeCloseTo(325.294, 3);
+    // Merged comb x2: evidence and sweep both double.
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 9690.796,
+          loop_count: 2,
+          contour_sharp: 416,
+          contour_round: 742.726,
+          contour_round_joins: Array.from(
+            { length: 208 },
+            () => [1.571, 9999] as [number, number],
+          ),
+          contour_arcs: arcs(200, -1.571, 5),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(983.789, 3);
+    // Legit positive aggregate: 50 semicircular bumps.
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 2305.398,
+          contour_sharp: -192,
+          contour_round: 14.283,
+          contour_round_joins: joins(4),
+          contour_arcs: arcs(50, 3.142, 5),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(224.046, 3);
+    // Rounded rect: net sweep 6.284 on 3 dp fields, sharp/
+    // round 0 — the rounding slack must not trip the guard.
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 111.416,
+          contour_sharp: 0,
+          contour_round: 0,
+          contour_arcs: arcs(4, 1.571, 5),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(17.67, 3);
+    // Single-arc forms byte-identical, r huge-finite included.
+    for (const r of [5, 1e9]) {
+      expect(
+        estProfile(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
+      ).toBeCloseTo(22.492, 3);
+      expect(
+        estFinish(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
+      ).toBeCloseTo(12.539, 3);
+    }
+    // Legit comb on the facing consumer (its own fixture).
+    expect(
+      estFacing(
+        facing({
+          area_mm2: 30000,
+          perimeter_mm: 4845.398,
+          min_width_mm: 30,
+          bbox_mm: [0, 0, 1520, 30],
+          contour_sharp: comb.contour_sharp,
+          contour_round: comb.contour_round,
+          contour_round_joins: comb.contour_round_joins,
+          contour_arcs: comb.contour_arcs,
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(435.39, 3);
+  });
+
+  test("bogus aggregate prices Steiner outer / fallback facing", () => {
+    // Base: 957.111/635.612 (r 5), 943.482 (r 0.001 — the
+    // perimeter cannot acquit it), loop2 1914.743.
+    for (const r of [5, 0.001]) {
+      const est = { ...l40, perimeter_mm: 10000, contour_arcs: arcs(100, -1.571, r) };
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(1007.128, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(668.957, 3);
+    }
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 20000,
+          loop_count: 2,
+          contour_sharp: 16,
+          contour_round: 35.708,
+          contour_round_joins: joins(10),
+          contour_arcs: arcs(200, -1.571, 5),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(2014.777, 3);
+    // Facing twins: base 34.956 (concave aggregate) and
+    // 12.720 (convex aggregate clamps the contour to 0);
+    // fallback 16.621. A hostile scalar round under joins is
+    // not charged and must not acquit the aggregate either.
+    expect(
+      estFacing(facing({ ...l40, contour_arcs: arcs(100, -1.571, 5) }), tool, st),
+    ).toBeCloseTo(16.621, 3);
+    expect(
+      estFacing(
+        facing({
+          contour_sharp: 0,
+          contour_round: 0,
+          contour_arcs: arcs(100, 1.571, 50),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.621, 3);
+    expect(
+      estFacing(
+        facing({ ...l40, contour_round: D, contour_arcs: arcs(100, -1.571, 5) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.621, 3);
+  });
+});
+
 // Inward round-join aggregate (v426roundjoinagg,
 // inwardkinkagg §4.3): estFacing charges each
 // contour_round_joins term under the per-entry
@@ -1004,7 +1172,6 @@ describe("contour guard: arc aggregate consistency", () => {
 // from. Gated-off joins are not charged and do not
 // trigger; the outward consumer is untouched.
 describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => {
-      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
   function facing(est: PlanInputLayer["est"]): PlanInputLayer {
     return {
       layer: "FACING",
@@ -1240,100 +1407,6 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
       }),
       62.777, 36.588,
     );
-  const l40 = {
-    contour_round: 17.854,
-    contour_round_joins: joins(5),
-  const arcs = (n: number, theta: number, r: number): [number, number][] =>
-    Array.from({ length: n }, () => [theta, r]);
-  // Legit filleted comb fields (census above, 3 dp as emitted).
-  const comb = {
-    perimeter_mm: 4845.398,
-    contour_sharp: 208,
-    contour_round: 371.363,
-    contour_round_joins: Array.from(
-      { length: 104 },
-      () => [1.571, 9999] as [number, number],
-    contour_arcs: arcs(100, -1.571, 5),
-
-  test("controls: legit comb / bump comb / single arc unmoved", () => {
-    expect(estProfile(profile(comb), tool, st)).toBeCloseTo(491.635, 3);
-    expect(estFinish(profile(comb), tool, st)).toBeCloseTo(325.294, 3);
-    // Merged comb x2: evidence and sweep both double.
-      estProfile(
-        profile({
-          perimeter_mm: 9690.796,
-          loop_count: 2,
-          contour_sharp: 416,
-          contour_round: 742.726,
-          contour_round_joins: Array.from(
-            { length: 208 },
-            () => [1.571, 9999] as [number, number],
-          contour_arcs: arcs(200, -1.571, 5),
-    ).toBeCloseTo(983.789, 3);
-    // Legit positive aggregate: 50 semicircular bumps.
-      estProfile(
-        profile({
-          perimeter_mm: 2305.398,
-          contour_sharp: -192,
-          contour_round: 14.283,
-          contour_round_joins: joins(4),
-          contour_arcs: arcs(50, 3.142, 5),
-    ).toBeCloseTo(224.046, 3);
-    // Rounded rect: net sweep 6.284 on 3 dp fields, sharp/
-    // round 0 — the rounding slack must not trip the guard.
-      estProfile(
-        profile({
-          perimeter_mm: 111.416,
-          contour_sharp: 0,
-          contour_round: 0,
-          contour_arcs: arcs(4, 1.571, 5),
-    ).toBeCloseTo(17.67, 3);
-    // Single-arc forms byte-identical, r huge-finite included.
-    for (const r of [5, 1e9]) {
-        estProfile(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
-      ).toBeCloseTo(22.492, 3);
-        estFinish(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
-      ).toBeCloseTo(12.539, 3);
-    // Legit comb on the facing consumer (its own fixture).
-        facing({
-          area_mm2: 30000,
-          perimeter_mm: 4845.398,
-          min_width_mm: 30,
-          bbox_mm: [0, 0, 1520, 30],
-          contour_sharp: comb.contour_sharp,
-          contour_round: comb.contour_round,
-          contour_round_joins: comb.contour_round_joins,
-          contour_arcs: comb.contour_arcs,
-    ).toBeCloseTo(435.39, 3);
-
-  test("bogus aggregate prices Steiner outer / fallback facing", () => {
-    // Base: 957.111/635.612 (r 5), 943.482 (r 0.001 — the
-    // perimeter cannot acquit it), loop2 1914.743.
-    for (const r of [5, 0.001]) {
-      const est = { ...l40, perimeter_mm: 10000, contour_arcs: arcs(100, -1.571, r) };
-      expect(estProfile(profile(est), tool, st)).toBeCloseTo(1007.128, 3);
-      expect(estFinish(profile(est), tool, st)).toBeCloseTo(668.957, 3);
-      estProfile(
-        profile({
-          perimeter_mm: 20000,
-          loop_count: 2,
-          contour_sharp: 16,
-          contour_round: 35.708,
-          contour_round_joins: joins(10),
-          contour_arcs: arcs(200, -1.571, 5),
-    ).toBeCloseTo(2014.777, 3);
-    // Facing twins: base 34.956 (concave aggregate) and
-    // 12.720 (convex aggregate clamps the contour to 0);
-    // fallback 16.621. A hostile scalar round under joins is
-    // not charged and must not acquit the aggregate either.
-      estFacing(facing({ ...l40, contour_arcs: arcs(100, -1.571, 5) }), tool, st),
-    ).toBeCloseTo(16.621, 3);
-        facing({
-          contour_sharp: 0,
-          contour_round: 0,
-          contour_arcs: arcs(100, 1.571, 50),
-    ).toBeCloseTo(16.621, 3);
-        facing({ ...l40, contour_round: D, contour_arcs: arcs(100, -1.571, 5) }),
-    ).toBeCloseTo(16.621, 3);
   });
+});
 });

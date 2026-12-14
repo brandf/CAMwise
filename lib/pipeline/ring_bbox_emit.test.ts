@@ -34,6 +34,7 @@ import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import { estFinish, makeEndmill, toolplanSettings, type PlanInputLayer } from "./toolplan.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
@@ -68,6 +69,7 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+const teardown = createKernelTeardown();
 let f13: PartManifest;
 let machined: PartManifest;
 
@@ -75,9 +77,9 @@ async function classify(name: string, step: string): Promise<PartManifest> {
   const dir = join(TMP, name);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const r = await classifyStep(kernel, join(REPO, step), CONFIG, jobDirFromPath(dir), {
+  const r = await teardown.track(classifyStep(kernel, join(REPO, step), CONFIG, jobDirFromPath(dir), {
     normalizeZ: true,
-  });
+  }));
   return r.parts[0]!;
 }
 
@@ -88,7 +90,7 @@ beforeAll(async () => {
 }, 120000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 describe("fresh pocket loop_rings carry every loop's bbox_mm", () => {

@@ -390,8 +390,8 @@ export interface IslandRecord {
    * resolve it as attributed); or a child-hosted island
    * whose recorded gap is consistent with a unique
    * smallest child host (v426childhostattrib). A bogus
-   * present loop_index never infers. */
-   * inference (v426islandhostinfer): with wall_gap_mm
+   * present loop_index never infers.
+   * Inference (v426islandhostinfer): with wall_gap_mm
    * also absent/invalid and every loop_rings bbox present,
    * an island inside exactly one ring bbox belongs to
    * that loop by containment, and the planner/estimator
