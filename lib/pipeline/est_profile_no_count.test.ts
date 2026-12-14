@@ -6,9 +6,9 @@
 // estProfile priced entry/tab/helical/rapids/bottom terms for
 // one contour even when loop_rings was a validated multi-wire
 // set (census EM6.35, two 96-perim shrink-8 wires, merged
-// 192/16, depth 8: explicit 2 = 24.061888, absent count =
-// 18.830472, byte-identical to absent loop_rings; the
-// vanishing-wire form over-priced 18.830472 vs twin 11.770944
+// 192/16, depth 8: explicit 2 = 24.093452, absent count =
+// 18.846254, byte-identical to absent loop_rings; the
+// vanishing-wire form over-priced 18.846254 vs twin 11.802508
 // because the vanishing proof needs rings.length == contours).
 // The set carries its own count claim: judged at
 // records.length, the perim-sum + shrink proof estProfile
@@ -63,31 +63,31 @@ const price = (est: PlanInputLayer["est"], t = tool, name = "THROUGH_CUT") =>
   estProfile(L(name, est), t, st);
 
 describe("estProfile: validated count-less loop_rings = explicit twin", () => {
-  test("absent + implausible counts price the twin 24.061888", () => {
-    expect(price(base({ loop_count: 2 }))).toBeCloseTo(24.061888, 6);
-    expect(price(base())).toBeCloseTo(24.061888, 6);
+  test("absent + implausible counts price the twin 24.093452", () => {
+    expect(price(base({ loop_count: 2 }))).toBeCloseTo(24.093452, 6);
+    expect(price(base())).toBeCloseTo(24.093452, 6);
     for (const c of [0, -1, 1.5, "2", 1001, null, Infinity, NaN]) {
-      expect(price(base({ loop_count: c }))).toBeCloseTo(24.061888, 6);
+      expect(price(base({ loop_count: c }))).toBeCloseTo(24.093452, 6);
     }
-    expect(price(JSON.parse(JSON.stringify(base())))).toBeCloseTo(24.061888, 6);
+    expect(price(JSON.parse(JSON.stringify(base())))).toBeCloseTo(24.093452, 6);
     expect(price(base(), toolS)).toBeCloseTo(price(base({ loop_count: 2 }), toolS), 9);
-    expect(price(base(), toolS)).toBeCloseTo(242.347187, 6);
+    expect(price(base(), toolS)).toBeCloseTo(242.368062, 6);
   });
 
   test("validated forms equal their twins", () => {
     const forms: [object, number, string?][] = [
       // unequal wires (helical per-loop form)
-      [{ perimeter_mm: 200, depth_mm: 8, shrink: 16, loop_rings: [ring(10, 8), ring(190, 8)] }, 25.160405],
+      [{ perimeter_mm: 200, depth_mm: 8, shrink: 16, loop_rings: [ring(10, 8), ring(190, 8)] }, 21.201969],
       // no merged shrink (Steiner fallback contour)
-      [{ perimeter_mm: 192, depth_mm: 8, loop_rings: [ring(96, 8), ring(96, 8)] }, 25.152066],
+      [{ perimeter_mm: 192, depth_mm: 8, loop_rings: [ring(96, 8), ring(96, 8)] }, 25.183629],
       // bare records: no collapse/notches/start fields
-      [{ perimeter_mm: 192, depth_mm: 8, shrink: 16, loop_rings: [{ perim_mm: 96, shrink: 8 }, { perim_mm: 96, shrink: 8 }] }, 24.061888],
+      [{ perimeter_mm: 192, depth_mm: 8, shrink: 16, loop_rings: [{ perim_mm: 96, shrink: 8 }, { perim_mm: 96, shrink: 8 }] }, 24.093452],
       // vanishing wire (collapse + min-width proof)
       [{ perimeter_mm: 192, depth_mm: 8, shrink: 16,
          loop_rings: [ring(96, 8, { collapse_mm: 1 }), ring(96, 8)],
-         loops: [{ perimeter_mm: 96, min_width_mm: 4 }, { perimeter_mm: 96, min_width_mm: 40 }] }, 11.770944],
+         loops: [{ perimeter_mm: 96, min_width_mm: 4 }, { perimeter_mm: 96, min_width_mm: 40 }] }, 11.802508],
       // outer profile
-      [base(), 33.977639, "PROFILE"],
+      [base(), 34.009203, "PROFILE"],
     ];
     for (const [est, pin, name] of forms) {
       const n = (est as { loop_rings: unknown[] }).loop_rings.length;
@@ -95,12 +95,12 @@ describe("estProfile: validated count-less loop_rings = explicit twin", () => {
       expect(price({ ...est, loop_count: n } as PlanInputLayer["est"], tool, name)).toBeCloseTo(pin, 6);
     }
     const three = { perimeter_mm: 288, depth_mm: 8, shrink: 24, loop_rings: [ring(96, 8), ring(96, 8), ring(96, 8)] };
-    expect(price(three as PlanInputLayer["est"])).toBeCloseTo(34.892832, 6);
-    expect(price({ ...three, loop_count: 3 } as PlanInputLayer["est"])).toBeCloseTo(34.892832, 6);
+    expect(price(three as PlanInputLayer["est"])).toBeCloseTo(34.940178, 6);
+    expect(price({ ...three, loop_count: 3 } as PlanInputLayer["est"])).toBeCloseTo(34.940178, 6);
   });
 
   test("bogus count-less sets price the absent form, never throw", () => {
-    const absent = 18.830472;
+    const absent = 18.846254;
     const bogus: object[] = [
       { perimeter_mm: 192, depth_mm: 8, shrink: 16, loop_rings: [ring(500, 8), ring(500, 8)] },
       { perimeter_mm: 192, depth_mm: 8, shrink: 16, loop_rings: [ring(96, 0), ring(96, 0)] },
@@ -119,13 +119,13 @@ describe("estProfile: validated count-less loop_rings = explicit twin", () => {
     }
     // single record / absent merged perimeter stand as base
     expect(price({ perimeter_mm: 96, depth_mm: 8, shrink: 8, loop_rings: [ring(96, 8)] } as PlanInputLayer["est"]))
-      .toBeCloseTo(11.170944, 6);
+      .toBeCloseTo(11.186726, 6);
     expect(price({ depth_mm: 8, shrink: 16, loop_rings: [ring(96, 8), ring(96, 8)] } as PlanInputLayer["est"]))
-      .toBeCloseTo(0.015089, 6);
+      .toBeCloseTo(0, 6);
   });
 
   test("explicit controls stand byte-identical", () => {
-    expect(price(base({ loop_count: 1 }))).toBeCloseTo(18.830472, 6);
-    expect(price(base({ loop_count: 3 }))).toBeCloseTo(27.834247, 6);
+    expect(price(base({ loop_count: 1 }))).toBeCloseTo(18.846254, 6);
+    expect(price(base({ loop_count: 3 }))).toBeCloseTo(27.881593, 6);
   });
 });

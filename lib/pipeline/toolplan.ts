@@ -15934,6 +15934,47 @@ function outerCoincidentSkips(
   return skips;
 }
 
+/** Contours estProfile prices (v426profilenocount,
+ * estnocount \u00a74.2 profile arm): an absent/implausible
+ * loop_count read as 1 even when loop_rings was a validated
+ * multi-wire set, so entry/tab/helical/rapids/bottom terms
+ * priced one contour for wires the records prove (census
+ * 18.830 vs the explicit-count twin's 24.062, EM6.35; the
+ * vanishing-wire form over-priced, its proof needing
+ * rings.length == contours). The set carries its own count
+ * claim \u2014 judged at records.length, the perim-sum proof
+ * estProfile itself trusts (ringsOk tolerance, plausible
+ * record perimeters) plus loopRingsShrinkOk's shrink proof
+ * validate it, and a validated count-less set prices exactly
+ * as its explicit twin. Bogus/unvalidated sets, a single
+ * record, and every plausible explicit count (incl.
+ * mismatch) keep the loopCount reading, byte-identical to
+ * base. estProfile only: the anchor is anchornocount's
+ * consumer, estPocket is estnocount's, other loopCount
+ * readers are untouched. */
+function profileContours(layer: PlanInputLayer): number {
+  if (plausibleLoopCount(layer.est.loop_count)) return layer.est.loop_count;
+  const rings = layer.est.loop_rings;
+  const perim = layer.est.perimeter_mm;
+  if (
+    !Array.isArray(rings) ||
+    rings.length <= 1 ||
+    rings.length > 1000 ||
+    typeof perim !== "number" ||
+    !Number.isFinite(perim) ||
+    perim < 0
+  ) {
+    return 1;
+  }
+  let perimSum = 0;
+  for (const r of rings) {
+    if (!isRecord(r) || !plausibleRecordPerim(r.perim_mm)) return 1;
+    perimSum += r.perim_mm;
+  }
+  if (Math.abs(perimSum - perim) > 0.0015 * rings.length + 0.001) return 1;
+  return loopRingsShrinkOk(layer, rings.length) ? rings.length : 1;
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
  * length), plus an entry plunge from clearance at every
@@ -15962,7 +16003,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const gap = clearanceGapMm(layer, st);
-  let contours = loopCount(layer);
+  let contours = profileContours(layer);
   const tabs = tabsForLayer(layer, st);
   const useTabs = tabs !== null && tabs.thickness_mm < depth;
   const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
@@ -16644,7 +16685,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   if (isThroughCut(layer) && wallOff > 0 && Number.isFinite(wallOff)) {
     const rings = e.loop_rings;
     let allVanish = false;
-    if (rings !== undefined && rings.length === contours) {
+    if (Array.isArray(rings) && rings.length === contours) {
       const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
       const consistent =
         rings.every(
