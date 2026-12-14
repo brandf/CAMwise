@@ -95,7 +95,12 @@ describe("chevron multicomp (v426chevronmulticomp)", () => {
     const rect = polyCollapse([[0, 0], [60, 0], [60, 40], [0, 40]]);
     expect(Math.ceil(rect * 1000) / 1000).toBe(20.026);
     const rhombus = polyCollapse([[30, 0], [0, 10], [-30, 0], [0, -10]]);
-    expect(rhombus).toBeLessThanOrEqual(1.001);
+    // Composed with acutemiterloop (cohort B): the acute
+    // seam no longer nulls the inward offset at ~1 — the
+    // collapse reads the true inradius 300/sqrt(1000)=9.487
+    // plus sliver tolerance.
+    expect(rhombus).toBeGreaterThan(9.48);
+    expect(rhombus).toBeLessThanOrEqual(9.52);
     expect(rhombus).toBeGreaterThan(0.8);
   });
 
