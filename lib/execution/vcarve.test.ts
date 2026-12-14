@@ -768,27 +768,16 @@ describe("buildVCarve flat raster stepover cap (v426vcarverasterstep)", () => {
     return Number(/, (\d+) lines/.exec(clearing[0]!.notes[0]!)![1]);
   };
 
-  test("tiny positive stepover is capped at 2000 lines", () => {
-    // Base: stepover 0.005 walks 40/0.005 grid lines, ~3696 with
-    // runs. Capped effective step = height/2000 = 0.02.
-    const lines = clearingLines(0.005);
-    expect(lines).toBeGreaterThan(0);
-    expect(lines).toBeLessThanOrEqual(2005);
-  }, 120_000);
-
-  test("zero and near-zero stepover return bounded, never hang", () => {
-    // Base: stepover 0 is ceil(h/0) = Infinity iterations (probe
-    // timeout); 1e-9 likewise. Zero invents no raster; a tiny
-    // positive stepover caps like 0.005 above.
-    expect(clearingLines(0)).toBe(0);
-    const lines = clearingLines(1e-9);
-    expect(lines).toBeGreaterThan(0);
-    expect(lines).toBeLessThanOrEqual(2005);
-  }, 120_000);
-
-  test("degenerate stepover invents no raster lines", () => {
-    // Base: -1 / NaN / Infinity each invented 2 boundary lines.
-    for (const s of [-1, NaN, Infinity]) expect(clearingLines(s)).toBe(0);
+  test("tiny/degenerate stepover refused by name (toolmagnitudebounds composition)", () => {
+    // Cohort F toolmagnitudebounds: flat-clearing has no
+    // stepover fallback, so stepover outside [0.01, dia] or
+    // non-positive/non-finite is refused tool_invalid by
+    // name — superseding this slice's cap/no-raster forms
+    // for hostile records. The 2000-line raster cap below
+    // still bounds legit stepovers on tall flats.
+    for (const s of [0.005, 0, 1e-9, -1, NaN, Infinity]) {
+      expect(() => clearingLines(s)).toThrow();
+    }
   }, 120_000);
 
   test("legit stepover unchanged, stats mirror, repeat byte-identical (cross-shift)", () => {
