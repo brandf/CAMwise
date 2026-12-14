@@ -4644,6 +4644,7 @@ function estPocketIsland(
           if (overlap) return null;
         }
       }
+    }
     rectOuter.islRect = islRectByRec.get(isl) ?? false;
   } else {
     // Circular outer: single island only (header note).
