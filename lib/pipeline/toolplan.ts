@@ -4871,6 +4871,11 @@ function estPocketIsland(
      * that set clips the rings in a stepped form, though
      * the contour rides only with the host. */
     clip?: boolean;
+    /** Straddled non-host sets only (cohort F composition):
+     * islands clipping this set's rings without hosting
+     * here — classifyRect reads them, the contour loop
+     * (set.islands) does not. */
+    clipIslands?: typeof isl[];
     /** Child sets only (v426fillednotchrunclip): the
      * ledge-clipped runs of a filled child outline, priced
      * as re-entered entries instead of closed rings — the
@@ -5169,6 +5174,7 @@ function estPocketIsland(
           !contains(rec.bbox_mm, s.setBbox)
         ) {
           s.clip = true;
+          (s.clipIslands ??= []).push(rec);
         }
         continue;
       }
@@ -5411,7 +5417,7 @@ function estPocketIsland(
       // set (the generator's islandKeep against each); the
       // sort/merge below is the union. Single island pushes
       // exactly the intervals it always did.
-      for (const rec of set.islands) {
+      for (const rec of [...set.islands, ...(set.clipIslands ?? [])]) {
       let lo: number | null = null;
       let hi: number | null = null;
       if (!(islRectByRec.get(rec) ?? (rec === isl && islRectProven))) {
