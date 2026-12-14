@@ -5061,11 +5061,12 @@ function filledTrimContour(
  * partial fill flies a different outline). Malformed notch
  * data never fills, so it blocks the record too. */
 function childAllNotchesFill(child: ChildOuterRecord, toolR: number): boolean {
-  const notches = child.notches ?? [];
+  const notches = Array.isArray(child.notches) ? child.notches : [];
   return (
     notches.length > 0 &&
     notches.every(
       (n) =>
+        isRecord(n) &&
         Number.isFinite(n.width_mm) &&
         Number.isFinite(n.mouth_mm) &&
         Number.isFinite(n.orig_mm) &&
