@@ -5677,6 +5677,45 @@ function islandChildRescuePossible(
   });
 }
 
+/** Contours the island branch's single-loop guard reads
+ * (v426islandnocount, finishnocount §4.2 island arm): a
+ * plausible explicit loop_count stands; else a validated
+ * count-less multi-record loop_rings set — perim sum matching
+ * the merged perimeter at ringsOk tolerance with plausible
+ * record perimeters, shrink proof loopRingsShrinkOk at
+ * records.length — carries its own count claim, so the exact
+ * single-outer island model refuses it exactly as explicit
+ * loop_count >= 2 does (census: absent count priced the island
+ * model 42.011830, byte-identical to explicit 1; island-refused
+ * fallback 45.079706, explicit-2 twin 47.071772 once
+ * estnocount's pocket-contours arm composes at stack).
+ * Anything else returns 1 exactly as loopCount — bogus/absent
+ * sets keep the island model byte-identical. Keep-one
+ * candidate with the anchor/pocket/profile/finish gates
+ * (validatedContours) at union. */
+function islandContours(layer: PlanInputLayer): number {
+  if (plausibleLoopCount(layer.est.loop_count)) return layer.est.loop_count;
+  const rings = layer.est.loop_rings;
+  const perim = layer.est.perimeter_mm;
+  if (
+    !Array.isArray(rings) ||
+    rings.length <= 1 ||
+    rings.length > 1000 ||
+    typeof perim !== "number" ||
+    !Number.isFinite(perim) ||
+    perim < 0
+  ) {
+    return 1;
+  }
+  let perimSum = 0;
+  for (const r of rings) {
+    if (!isRecord(r) || !plausibleRecordPerim(r.perim_mm)) return 1;
+    perimSum += r.perim_mm;
+  }
+  if (Math.abs(perimSum - perim) > 0.0015 * rings.length + 0.001) return 1;
+  return loopRingsShrinkOk(layer, rings.length) ? rings.length : 1;
+}
+
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
  * actual island layers): price an island pocket the way
  * buildPocket's unfilled branch cuts it — entries (chains of
@@ -5762,7 +5801,7 @@ function estPocketIsland(
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   if (perim <= 0) return null;
-  if (loopCount(layer) !== 1) return null;
+  if (islandContours(layer) !== 1) return null;
   const bbox = e.bbox_mm ?? null;
   const shrink = e.shrink ?? null;
   if (bbox === null || shrink === null || shrink === undefined) return null;

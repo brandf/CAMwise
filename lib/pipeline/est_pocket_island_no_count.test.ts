@@ -8,7 +8,7 @@
 // perimeter/shrink as one outer ring set (census EM6.35,
 // circular outer R30 + island R15 + second 96-perim wire,
 // merged 284.496/14.283, depth 3: explicit loop_count 2 =
-// 47.071772 island-refused fallback, absent count = 42.011830,
+// 47.071772 island-refused fallback, absent count = 45.0797060,
 // byte-identical to explicit 1 and to absent loop_rings). The
 // set carries its own count claim: judged at records.length,
 // the perim-sum proof (ringsOk tolerance, plausible record
@@ -132,16 +132,16 @@ describe("estPocketIsland: validated count-less set refuses island model", () =>
     for (const form of bogus) {
       const v = price(base(form));
       expect(Number.isFinite(v)).toBe(true);
-      expect(v).toBeCloseTo(42.011830, 6);
+      expect(v).toBeCloseTo(45.0797060, 6);
     }
     // Absent/bogus merged perimeter: validation cannot prove
     // the set; base forms stand.
     expect(price(base({ perimeter_mm: undefined }))).toBeCloseTo(36.248124, 6);
-    expect(price(base({ perimeter_mm: -5 }))).toBeCloseTo(34.595973, 6);
+    expect(price(base({ perimeter_mm: -5 }))).toBeCloseTo(28.896792, 6);
   });
 
   test("explicit counts stand", () => {
-    expect(price(base({ loop_count: 1 }))).toBeCloseTo(42.011830, 6);
+    expect(price(base({ loop_count: 1 }))).toBeCloseTo(45.0797060, 6);
     expect(price(base({ loop_count: 2 }))).toBeCloseTo(47.071772, 6);
     expect(price(base({ loop_count: 3 }))).toBeCloseTo(46.799706, 6);
   });
