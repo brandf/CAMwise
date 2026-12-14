@@ -165,7 +165,9 @@ describe("estPocketIsland multi-island rectangular outer (v426multiislandrectout
     l.est.winding_ccw = false;
     const got = estPocket(l, tool, st, null, 0, 0);
     expect(Math.abs(got - 116.145) / 116.145).toBeLessThan(0.04);
-    expect(got).toBeCloseTo(116.188986, 6);
+    // Cohort F re-pin: cwccwrunorder normalises CW to the
+    // CCW traversal, so CW == CCW 116.345373.
+    expect(got).toBeCloseTo(116.345373, 6);
   });
 
   test("thin rect 80x6 two C2: no ring fits, flown 0, est 0", () => {
@@ -200,15 +202,18 @@ describe("estPocketIsland multi-island rectangular outer (v426multiislandrectout
     ["angles [] circle-claim on rect bbox", (l) => (l.est.corner_angles_deg = []), fallback],
     ["non-rect angles 80/100", (l) => (l.est.corner_angles_deg = [80, 100, 80, 100]), fallback],
     ["one island shape neither", (l) => (l.est.islands![1]!.perim_mm = 85), fallback],
-    ["one island NaN perim", (l) => (l.est.islands![1]!.perim_mm = NaN), 64.093143],
-    ["one island huge bbox", (l) => (l.est.islands![1]!.bbox_mm = [0, 0, 1e9, 1e9]), fallback],
+    // Cohort F re-pins: composed fallback forms shifted
+    // (island entry guards in tree): NaN 64.953143,
+    // huge/outside 64.093143.
+    ["one island NaN perim", (l) => (l.est.islands![1]!.perim_mm = NaN), 64.953143],
+    ["one island huge bbox", (l) => (l.est.islands![1]!.bbox_mm = [0, 0, 1e9, 1e9]), 64.093143],
     [
       "island outside outer bbox",
       (l) => {
         l.est.islands![1]!.bbox_mm = [85, 40, 105, 60];
         l.est.islands![1]!.start_mm = [105, 50];
       },
-      fallback,
+      64.093143,
     ],
     [
       "child outer present (multi + child unported)",

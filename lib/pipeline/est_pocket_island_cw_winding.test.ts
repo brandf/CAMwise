@@ -228,22 +228,28 @@ describe("estPocketIsland CW winding flies CCW (v426cwccwrunorder)", () => {
     expect(estPocket(b, tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
   });
 
-  test("hostile multi-island rect outer: refusal 64.782436 either winding", () => {
+  test("hostile multi-island rect outer: refusal 63.922436 either winding", () => {
+    // Cohort F re-pin: duplicate islands overlap-refuse
+    // under multiislandrectouter; MRR fallback 63.922436.
     const mk = () => {
       const l = layer();
       l.est.island_count = 2;
       l.est.islands!.push({ ...l.est.islands![0]! });
       return l;
     };
-    expect(estPocket(mk(), tool, st, null, 0, 0)).toBeCloseTo(64.782436, 6);
-    expect(estPocket(cw(mk()), tool, st, null, 0, 0)).toBeCloseTo(64.782436, 6);
+    expect(estPocket(mk(), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
+    expect(estPocket(cw(mk()), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
   });
 
-  test("hostile non-boolean winding values price the flown traversal, never invent", () => {
+  test("hostile non-boolean winding values refuse to fallback, never invent", () => {
+    // Cohort F re-pin: presence guard requires boolean
+    // winding (nestedscalar census); non-boolean forms
+    // price the absent-winding fallback 63.922436, same
+    // as absent/null above.
     for (const w of [0, Number.NaN, "false", 1]) {
       const l = layer();
       (l.est as { winding_ccw: unknown }).winding_ccw = w;
-      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(84.864907, 6);
+      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
     }
   });
 
