@@ -5164,6 +5164,7 @@ function estPocketIsland(
   // rounding against the rect/circle gap; a bbox-filling
   // island makes the conventions overlap and the witness
   // is silent (never a false refusal of a legit record).
+  let witnessRefusedClipBound = false;
   const areaWitness = e.area_mm2;
   if (areaWitness !== undefined && areaWitness !== 0) {
     if (!(outerW > 0) || !(outerH > 0)) return null;
@@ -5193,7 +5194,28 @@ function estPocketIsland(
       areaWitness < lo - Math.max(0.01 * Math.abs(lo), 0.5) ||
       areaWitness > hi + Math.max(0.01 * hi, 0.5)
     ) {
-      return null;
+      // Composition with ringclipconcaveveto: a proven-
+      // concave rect-island record's clip price is a lower
+      // bound the caller maxes against the fallback; a
+      // hostile area must not refuse the form outright and
+      // drop the price to the invented-area fallback
+      // (area 1e9 priced 8.186 vs clip 25.132). Price the
+      // clip and bound it; all other forms refuse as
+      // before.
+      const cfW = isl.contour_factor;
+      const provenNotRectW =
+        (typeof cfW === "number" && Number.isFinite(cfW) && cfW > 0 && cfW < 6.2825) ||
+        (Array.isArray(isl.kink_joins_out) &&
+          isl.kink_joins_out.some(
+            (kj) =>
+              Array.isArray(kj) &&
+              Number.isFinite(kj[0]) && kj[0] > 0 && kj[0] < Math.PI &&
+              Number.isFinite(kj[1]) && Number.isFinite(kj[2]),
+          ));
+      if (!(rectOuter?.islRect && provenNotRectW && childOuters.length === 0)) {
+        return null;
+      }
+      witnessRefusedClipBound = true;
     }
   }
 
@@ -6644,14 +6666,15 @@ function estPocketIsland(
   const outerArea = outerW * outerH;
   const layerArea = e.area_mm2;
   const concaveClipBound =
-    rectOuter !== null &&
+    witnessRefusedClipBound ||
+    (rectOuter !== null &&
     rectOuter.islRect &&
     provenNotRect &&
     childOuters.length === 0 &&
     typeof layerArea === "number" &&
     Number.isFinite(layerArea) &&
     layerArea >= outerArea - islW * islH - Math.max(0.01, 0.001 * outerArea) &&
-    layerArea < outerArea;
+    layerArea < outerArea);
   return { t: total, concaveClipBound };
 }
 /** Facing clearance gap (V4.24 E1): the generator's clearance
@@ -8133,16 +8156,10 @@ export function estPocket(
       const inner = ringLens.slice(1).reduce((s, x) => s + x, 0);
       cutT = (inner * nPasses + ring0Ramp) / feed;
       // Ring starts march the start corner's bisector: a
-      // bbox-corner start connects over sqrt(2)*pitch
-      // (ringFeedFactor reads 1 here — five 90s do not sum
-      // to the bay shrink); any other start keeps pitch.
-      const start = e.start_mm ?? null;
-      const cornerStart =
-        start !== null &&
-        bbox !== null &&
-        (Math.abs(start[0] - bbox[0]) <= 0.01 || Math.abs(start[0] - bbox[2]) <= 0.01) &&
-        (Math.abs(start[1] - bbox[1]) <= 0.01 || Math.abs(start[1] - bbox[3]) <= 0.01);
-      const fac = cornerStart ? Math.SQRT2 : 1.0;
+      // rect-corner start (bbox or land corner,
+      // v426baymouthconnect scalar proof) connects over
+      // sqrt(2)*pitch; mouth/other starts keep pitch.
+      const fac = bayRectCornerStart(e) ? Math.SQRT2 : 1.0;
       const gapSum = traversedRingGaps(ringLens.length, pitch, toolR).reduce((a, b) => a + b, 0);
       spanMm = gapSum * pitch * fac;
       feedT = (gapSum * pitch * fac * nPasses) / feed;

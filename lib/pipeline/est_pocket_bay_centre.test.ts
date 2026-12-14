@@ -131,21 +131,23 @@ function bay(W: number, H: number, r: number, collapse: number): PlanInputLayer 
 }
 
 describe("bay centre offset (v426baycentreoffset)", () => {
-  // Decision pins (M2): no bay form / centre record in this
-  // base, so estPocket prices every bay form at the scalar
-  // MRR/shrink price — exact pins, flown deltas in the header.
-  // Centre-correct pricing lands at stack composition via
-  // bayGapRingMm below + bay_outer_mm; re-measure there.
+  // Decision pins composed with bayhostcompose (cohort G
+  // stack): bayRingLen prices the centred form bounded by
+  // the shorter-land collapse — centred/trailing forms now
+  // price near flown, leading-short forms under-price whole
+  // rings (cx55/cx65/40x40) until bay_outer_mm (bayclipmirror,
+  // cohort E) supplies the centre and bayGapRingMm wires in;
+  // re-measure again on the E+F+G tree.
   const forms: [string, PlanInputLayer, number, number][] = [
-    ["80x80 r5 cx40 centred", bay(80, 80, 5, 35.051), 131.157, 96.647662],
-    ["80x80 r5 cx25 trailing-short", bay(80, 80, 5, 20.051), 79.607, 96.647662],
-    ["80x80 r5 cx55 leading-short", bay(80, 80, 5, 20.051), 115.798, 96.647662],
-    ["80x80 r5 cx65 leading-short", bay(80, 80, 5, 10.051), 80.765, 96.647662],
-    ["80x60 r8 cx55 leading-short", bay(80, 60, 8, 17.001), 98.665, 75.065737],
-    ["40x40 r5 cx25 leading-short", bay(40, 40, 5, 10.051), 38.169, 26.723241],
+    ["80x80 r5 cx40 centred", bay(80, 80, 5, 35.051), 131.157, 131.753498],
+    ["80x80 r5 cx25 trailing-short", bay(80, 80, 5, 20.051), 79.607, 79.959519],
+    ["80x80 r5 cx55 leading-short", bay(80, 80, 5, 20.051), 115.798, 79.959519],
+    ["80x80 r5 cx65 leading-short", bay(80, 80, 5, 10.051), 80.765, 42.225458],
+    ["80x60 r8 cx55 leading-short", bay(80, 60, 8, 17.001), 98.665, 60.790377],
+    ["40x40 r5 cx25 leading-short", bay(40, 40, 5, 10.051), 38.169, 20.892592],
   ];
   for (const [name, l, flown, pin] of forms) {
-    test(`${name}: decision pin (flown ${flown}, no centre record in base)`, () => {
+    test(`${name}: decision pin (flown ${flown}, shorter-land bound, no centre record yet)`, () => {
       expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
     });
   }
@@ -197,7 +199,7 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     const a = estPocket(bay(80, 80, 5, 20.051), tool, st, null, 0, 0);
     const b = estPocket(bay(80, 80, 5, 20.051), tool, st, null, 0, 0);
     expect(a).toBe(b);
-    expect(a).toBeCloseTo(96.647662, 6);
+    expect(a).toBeCloseTo(79.959519, 6);
   });
 
   // Hostile + cross-shift: absent/hostile records never invent
@@ -208,7 +210,7 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     return estPocket(l, tool, st, null, 0, 0);
   };
   test("cross-shift: no loop_rings (old stored) byte-identical", () => {
-    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(96.647662, 6);
+    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(97.138643, 6);
   });
   test("cross-shift: repeat plan byte-identical", () => {
     const l = bay(80, 80, 5, 20.051);
@@ -217,14 +219,14 @@ describe("bay centre offset (v426baycentreoffset)", () => {
   test("hostile: bay_outer_mm present/hostile ignored on base", () => {
     const l: any = bay(80, 80, 5, 35.051);
     l.est.bay_outer_mm = [0, 55, 5];
-    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(96.647662, 6);
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
     l.est.bay_outer_mm = [9, NaN, -5];
-    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(96.647662, 6);
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
     l.est.bay_outer_mm = "bogus";
-    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(96.647662, 6);
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
   });
   test("hostile: collapse negative/huge bounded finite, unchanged", () => {
-    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = -5))).toBeCloseTo(96.647662, 6);
-    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(96.647662, 6);
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = -5))).toBeCloseTo(97.138643, 6);
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(131.753498, 6);
   });
 });

@@ -141,19 +141,19 @@ describe("bay mouth/land-corner connectors (v426baymouthconnect)", () => {
     expect(ringFeedFactor(bay(40, 40, 5, 15.051, [40, 40]))).toBeCloseTo(Math.SQRT2, 9);
   });
 
-  // Priced delta in the base else-branch model: 14 gaps,
-  // feed 30, span rapid 50 on the 2 level boundaries at
-  // depth 8 (3 passes). Mouth-east start is the fac-1
-  // control at the exact base price.
+  // Priced delta composed with bayhostcompose (cohort G):
+  // the bay branch prices 12 ring gaps, feed 30, span rapid
+  // 50 on the 2 level boundaries at depth 8 (3 passes).
+  // Mouth-east start is the fac-1 control at the bay price.
   test("bay80 land-corner est delta = diagonal feed (+span at depth 8)", () => {
     const mouth = estPocket(bay(80, 80, 5, 35.051, [45, 80]), tool, st, null, 0, 0);
-    expect(mouth).toBeCloseTo(96.647662, 6);
+    expect(mouth).toBeCloseTo(131.332657, 6);
     const land = estPocket(bay(80, 80, 5, 35.051, [80, 80]), tool, st, null, 0, 0);
-    expect(land - mouth).toBeCloseTo((14 * 2.54 * (Math.SQRT2 - 1)) / 30, 6);
+    expect(land - mouth).toBeCloseTo((12 * 2.54 * (Math.SQRT2 - 1)) / 30, 6);
     const mouth8 = estPocket(bay(80, 80, 5, 35.051, [45, 80], 8), tool, st, null, 0, 0);
     const land8 = estPocket(bay(80, 80, 5, 35.051, [80, 80], 8), tool, st, null, 0, 0);
     expect(land8 - mouth8).toBeCloseTo(
-      (3 * 14 * 2.54 * (Math.SQRT2 - 1)) / 30 + (2 * 14 * 2.54 * (Math.SQRT2 - 1)) / 50,
+      (3 * 12 * 2.54 * (Math.SQRT2 - 1)) / 30 + (2 * 12 * 2.54 * (Math.SQRT2 - 1)) / 50,
       6,
     );
   });
@@ -173,7 +173,7 @@ describe("bay mouth/land-corner connectors (v426baymouthconnect)", () => {
     test(`bay80 ${name} start: factor 1 (decision pin)`, () => {
       const l = bay(80, 80, 5, 35.051, s);
       expect(ringFeedFactor(l)).toBe(1);
-      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(96.647662, 6);
+      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.332657, 6);
     });
   }
 

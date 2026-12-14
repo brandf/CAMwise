@@ -219,7 +219,9 @@ describe("bay host composition (v426bayhostcompose)", () => {
     return estPocket(l, tool, st, null, 0, 0);
   };
   test("cross-shift: no loop_rings (old stored record) byte-identical", () => {
-    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(96.647662, 6);
+    // Composed with baymouthconnect: else-branch price +
+    // land-corner diagonal delta 0.490981.
+    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(97.138643, 6);
   });
   test("cross-shift: no corner angles byte-identical", () => {
     expect(mut((l) => delete l.est.corner_angles_deg)).toBeCloseTo(96.647662, 6);
@@ -233,7 +235,7 @@ describe("bay host composition (v426bayhostcompose)", () => {
     expect(mut((l) => (l.est.corner_angles_deg = [90, 90, 90, 90]))).toBeCloseTo(96.647662, 6);
   });
   test("hostile: collapse below wall offset prices no bay rings", () => {
-    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1))).toBeCloseTo(96.647662, 6);
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1))).toBeCloseTo(97.138643, 6);
   });
   test("hostile: huge collapse capped at centred land, same price", () => {
     expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(131.753498, 6);

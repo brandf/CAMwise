@@ -200,10 +200,13 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
     expect(est(80, 12, 3, 0, -1e6)).toBeCloseTo(0.96, 6);
   });
 
-  test("non-finite overcut: no hang, upstream class unchanged (guard is ringcounthostiletool's)", () => {
-    expect(Number.isNaN(est(80, 12, 3, 0, NaN))).toBe(true);
-    expect(est(80, 12, 3, 0, Infinity)).toBe(Infinity);
-    expect(est(80, 12, 3, 0, -Infinity)).toBeCloseTo(0.96, 6);
+  test("non-finite overcut: hostile-tool guard prices 0, no hang", () => {
+    // Composed with ringcounthostiletool (cohort D): the
+    // upstream guard this pin waited for now prices
+    // non-finite overcut as zero moves.
+    expect(est(80, 12, 3, 0, NaN)).toBe(0);
+    expect(est(80, 12, 3, 0, Infinity)).toBe(0);
+    expect(est(80, 12, 3, 0, -Infinity)).toBe(0);
   });
 
   test("old stored record (no angles/notches/start/bbox): oc0 pin, oc1 moves", () => {
