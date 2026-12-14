@@ -1064,6 +1064,9 @@ describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
       signed_shrink: 25.174,
       tip_arcs: TIP,
     }))).toBeCloseTo(4.024, 3);
+  });
+});
+
 // hostiletiparcbound §4.1 (v426tiparcshrink): shrink-consistency
 // of tip_arcs — DECISION PIN, census-refuted as a shrink-only
 // cross-check. Measured §0 (battery v426tiparcshrink, probe
