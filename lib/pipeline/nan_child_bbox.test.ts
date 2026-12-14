@@ -166,10 +166,12 @@ describe("nan child bbox: decision pins (premise refuted on ce75833)", () => {
     expect(
       estPocket(layer(isl([57, 57, 63, 63]), [child(LEGIT)]), tool, st),
     ).toBeCloseTo(118.78, 3);
-    // Straddling island hosts outer (circularassign pin).
+    // Straddling island hosts outer; cohort F re-pin:
+    // straddle cross-clip prices the outer runs
+    // 131.671 -> 139.468.
     expect(
       estPocket(layer(isl([64, 64, 70, 70]), [child(LEGIT)]), tool, st),
-    ).toBeCloseTo(131.671, 3);
+    ).toBeCloseTo(139.468, 3);
     expect(estPocket(corner([]), tool, st)).toBeCloseTo(110.129, 3);
     expect(estFinish(corner([child(LEGIT)]), tool, st)).toBeCloseTo(29.74, 3);
     expect(estFinish(corner([]), tool, st)).toBeCloseTo(19.736, 3);

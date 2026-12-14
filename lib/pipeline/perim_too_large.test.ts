@@ -194,7 +194,9 @@ describe("perim too large: no bbox cap separates comb from hostile (decision pin
     expect(filled({ ...ISL, perim_mm: 1e6 })).toBeGreaterThan(100000);
     expect(filled({ ...ISL, perim_mm: 1e6 + 1 })).toBeCloseTo(filledOnly, 9);
     expect(annulus({ ...A, perim_mm: 1e6 })).toBeGreaterThan(60000);
-    expect(annulus({ ...A, perim_mm: 1e6 + 1 })).toBeCloseTo(26.767, 3);
+    // Cohort F re-pin: fallthroughentries entry guard
+    // re-prices the dropped annulus 26.767 -> 25.937.
+    expect(annulus({ ...A, perim_mm: 1e6 + 1 })).toBeCloseTo(25.937, 3);
     expect(finish({ ...F, perim_mm: 1e6 })).toBeGreaterThan(60000);
     expect(finish({ ...F, perim_mm: 1e6 + 1 })).toBeCloseTo(finishOnly, 9);
   });
@@ -211,10 +213,13 @@ describe("perim too large: no bbox cap separates comb from hostile (decision pin
 describe("perim too large: covered vanishing-runs branch guard hole (RED)", () => {
   test("honest covered record unmoved", () => {
     expect(covered(C_ISL)).toBeCloseTo(4.715, 3);
-    // Slit bbox (one span zero) stands as today.
+    // Cohort F re-pin: slit bbox (one span zero) now
+    // drops under the composed island entry guard
+    // (fallthroughentries/islandEntryConsistent) — 0,
+    // never a phantom covered term.
     expect(covered({
       perim_mm: 24.1, bbox_mm: [24, 18, 24, 30], start_mm: [24, 30], outward_mm: [0, 1],
-    })).toBeCloseTo(4.647, 3);
+    })).toBe(0);
   });
 
   test("huge perim above the absolute cap drops, as everywhere else", () => {
