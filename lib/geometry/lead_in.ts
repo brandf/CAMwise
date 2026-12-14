@@ -57,8 +57,10 @@ export type LeadInKeepOut = {
  * endpoint-to-segment candidates already cover the constrained
  * optimum there. No chording: a chorded concave arc understates
  * the clearance by up to the sagitta and reintroduces the
- * over-cap this exists to remove. */
-function segOutlineSegDist(a: Pt, b: Pt, s: Seg): number {
+ * over-cap this exists to remove. Shared with the generator's
+ * chord/ledge gap checks (v426chordgap) — one exact line-arc
+ * distance, never a second chorded model. */
+export function segOutlineSegDist(a: Pt, b: Pt, s: Seg): number {
   if (s.kind === "line") return segSegDist(a, b, s.p1, s.p2);
   const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
   const inSpan = (p: Pt): boolean => {

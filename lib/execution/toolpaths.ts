@@ -100,7 +100,7 @@ import {
   offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
-  capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots,
+  capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
@@ -1104,21 +1104,19 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
   return md;
 }
 
-// Exact distance from a chord segment to a loop's boundary
-// (arcs chorded at 2 deg, as in ringIslandGap). Unlike
-// ringIslandGap this does not return 0 for a chord inside the
-// loop — it is the outer-wall side of the island-chord check
+// Exact distance from a chord segment to a loop's boundary.
+// Unlike ringIslandGap this does not return 0 for a chord inside
+// the loop — it is the outer-wall side of the island-chord check
 // in buildPocket's unfilled branch, where the chord must keep
 // the clip clearance from the pocket wall as well as from
 // every island. A chord that exited the pocket would cross
-// the boundary, so this distance is 0 there.
+// the boundary, so this distance is 0 there. Arcs are measured
+// exactly (segOutlineSegDist), never chorded: 2deg chording
+// shifted the gap by the sagitta R(1-cos1deg), reading a wall
+// bulging into the tool disc as clear (v426chordgap).
 export function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
   let md = Infinity;
-  for (const s of loop.segs) {
-    const pts = segPoints(s, 2);
-    for (let i = 0; i + 1 < pts.length; i++)
-      md = Math.min(md, segSegDist(a, b, pts[i]!, pts[i + 1]!));
-  }
+  for (const s of loop.segs) md = Math.min(md, segOutlineSegDist(a, b, s));
   return md;
 }
 
@@ -1599,36 +1597,55 @@ function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][
  * of segments) to a ledge rect; 0 if any segment enters a rect.
  * Exact (segment-to-rect), unlike the sampled keep test in ringRuns
  * — a sub-step DROP zone between two samples is invisible to the
- * sampler but not to this check. Lines sampled at 2 mm, arcs chorded
- * at 2 deg, as in ringIslandGap. A bounding-box pre-filter keeps the
- * common far-apart case O(1). (V3 ringLedgeGap, ported; V4.24 slice
+ * sampler but not to this check. Arcs are measured exactly against
+ * the rect edges (segOutlineSegDist), never chorded: 2deg chording
+ * shifted the gap by the sagitta and the sampled-point bbox
+ * pre-filter returned Infinity for an arc bulging into the tool
+ * disc (v426chordgap). The pre-filter bbox is the true segment
+ * bbox (arc cardinal extremes included), so skipping still proves
+ * clearance. (V3 ringLedgeGap, ported; V4.24 slice
  * 12g — V3's ledgeDropped recording was not in the V4 port.)
  * Exported for the skip-surfacing tests, which pin the verification
  * primitive the ledge-drop recorder is built on. */
 export function ringLedgeGap(segs: Seg[], ledges: { x0: number; y0: number; x1: number; y1: number }[], toolR: number): number {
-  const sampleSeg = (s: Seg): Pt[] => {
-    if (s.kind === "line") {
-      const len = segLength(s);
-      const n = Math.max(1, Math.ceil(len / 2));
-      const pts: Pt[] = [];
-      for (let i = 0; i <= n; i++) {
-        pts.push({ x: s.p1.x + ((s.p2.x - s.p1.x) * i) / n, y: s.p1.y + ((s.p2.y - s.p1.y) * i) / n });
-      }
-      return pts;
-    }
-    return segPoints(s, 2);
+  if (!segs.length || !ledges.length) return Infinity;
+  // True bbox of the segment set: endpoints plus arc cardinal
+  // extremes inside the span (a sampled bbox understates the
+  // bulge by the sagitta and must not gate the exact check).
+  const rb = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const grow = (p: Pt) => {
+    rb.x0 = Math.min(rb.x0, p.x); rb.y0 = Math.min(rb.y0, p.y);
+    rb.x1 = Math.max(rb.x1, p.x); rb.y1 = Math.max(rb.y1, p.y);
   };
-  const pts: Pt[] = [];
-  segs.forEach((s, i) => {
-    const sp = sampleSeg(s);
-    pts.push(...(i === segs.length - 1 ? sp : sp.slice(0, -1)));
-  });
+  for (const s of segs) {
+    grow(segStart(s)); grow(segEnd(s));
+    if (s.kind === "arc") {
+      const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+      for (const ang of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+        const rel = s.ccw ? norm(ang - s.a0) : norm(s.a0 - ang);
+        if (rel <= span) grow({ x: s.c.x + s.r * Math.cos(ang), y: s.c.y + s.r * Math.sin(ang) });
+      }
+    }
+  }
   let md = Infinity;
   for (const ledge of ledges) {
-    const rb = { x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) };
     const dx = Math.max(rb.x0 - ledge.x1, ledge.x0 - rb.x1, 0), dy = Math.max(rb.y0 - ledge.y1, ledge.y0 - rb.y1, 0);
     if (Math.hypot(dx, dy) >= toolR - 0.01) continue;
-    for (let i = 0; i + 1 < pts.length; i++) md = Math.min(md, segRectDist(pts[i]!, pts[i + 1]!, ledge));
+    const corners = [
+      { x: ledge.x0, y: ledge.y0 }, { x: ledge.x1, y: ledge.y0 },
+      { x: ledge.x1, y: ledge.y1 }, { x: ledge.x0, y: ledge.y1 },
+    ];
+    for (const s of segs) {
+      if (s.kind === "line") {
+        md = Math.min(md, segRectDist(s.p1, s.p2, ledge));
+      } else {
+        const st = segStart(s);
+        if (st.x >= ledge.x0 && st.x <= ledge.x1 && st.y >= ledge.y0 && st.y <= ledge.y1) return 0;
+        for (let i = 0; i < 4; i++)
+          md = Math.min(md, segOutlineSegDist(corners[i]!, corners[(i + 1) % 4]!, s));
+      }
+      if (md === 0) return 0;
+    }
   }
   return md;
 }
