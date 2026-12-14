@@ -6436,17 +6436,20 @@ export function estFacing(
   // form — each join term capped at the plausible-join bound
   // so a bogus theta cannot inflate the evidence — else the
   // scalar round.
-  const arcRoundEvidence =
-    e.contour_round_joins !== undefined
-      ? e.contour_round_joins.reduce(
-          (s, [theta]) =>
+  const arcRoundEvidence = Array.isArray(e.contour_round_joins)
+    ? e.contour_round_joins.reduce(
+        (s, entry) => {
+          const theta = Array.isArray(entry) ? entry[0] : Number.NaN;
+          return (
             s +
             (Number.isFinite(theta) && theta >= 0 && theta < Math.PI
               ? Math.min(theta + 2 * Math.tan(theta / 2), 1000)
-              : 0),
-          0,
-        )
-      : (e.contour_round ?? 0);
+              : 0)
+          );
+        },
+        0,
+      )
+    : (e.contour_round ?? 0);
   const degenerateFactors =
     e.contour_sharp !== undefined &&
     (!plausibleSharp(e.contour_sharp, contourLoops) ||
