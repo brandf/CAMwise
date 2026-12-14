@@ -1304,6 +1304,9 @@ describe("estFinish: corner margin + shallow step extent", () => {
     expect(moves).toBe(0);
     expect(skipped).toContain("finish_clipped_by_island");
     expect(estS).toBeCloseTo(26.467, 3);
+  });
+});
+
 // Decision pin (v426facesharingshortisland, wallgapface §4.1
 // re-primed): premise REFUTED on base ce75833 — the exact
 // interval model (v426facesharingexact, ancestor of base)
