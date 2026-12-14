@@ -5748,6 +5748,15 @@ function islandContours(layer: PlanInputLayer): number {
  * exact-circle or exact-rectangle by perim/bbox (its clip
  * construction); anything else fails safe to the MRR,
  * never invented.
+ * exactly one island, or >= 2 proven-rect islands in a
+ * CIRCULAR outer with no child outers
+ * (v426circouterrectmulti: the per-island exact keep zones
+ * union per ring; exact-circle multi, rect/bay multi, mixed
+ * rect+circle and child-host multi are their own cells,
+ * refused). A rectangular
+ * outer also requires the island to read exact-circle or
+ * exact-rectangle by perim/bbox (its clip construction);
+ * anything else fails safe to the MRR, never invented.
  * BAY outer (v426bayclipmirror): rect + semicircular bay
  * proven by bay_outer_mm + five right angles + bay
  * perimeter + rect-corner start, no child outers; rings are
@@ -5809,6 +5818,14 @@ function estPocketIsland(
   if (!(islandCount >= 1)) return null;
   const islands = Array.isArray(e.islands) ? e.islands : null;
   if (islands === null || islands.length !== islandCount) return null;
+  // Multi-island (v426circouterrectmulti): >= 2 islands
+  // admit only in the circular-outer proven-rect cell proven
+  // below (every island proven-rect, corners inside the
+  // outer disc, pairwise separated, no child outers);
+  // rect/bay multi and mixed shapes refuse there. Every
+  // record must be plausible and entry-consistent, single
+  // or multi.
+  const rectMulti = islands.length !== 1;
   const isl = islands[0]!;
   for (const rec of islands) {
     if (!plausibleIslandRecord(rec) || !islandEntryConsistent(rec)) return null;
@@ -6137,8 +6154,7 @@ function estPocketIsland(
     }
     rectOuter.islRect = islRectByRec.get(isl) ?? false;
   } else {
-    // Circular outer: single island only (header note).
-    if (islands.length !== 1) return null;
+    // Circular outer: single island, or rectMulti proven below.
     const r = outerW / 2;
     const startDist = Math.hypot(
       outerStart[0] - (bbox[0] + bbox[2]) / 2,
@@ -6489,6 +6505,53 @@ function estPocketIsland(
       const hi = (Math.PI / 4) * outerW * outerH + childBboxSum;
       if (area < lo - Math.max(0.01 * Math.abs(lo), 0.5) || area > hi + Math.max(0.01 * hi, 0.5)) {
         return null;
+      }
+    }
+  }
+  // Multi rect-island proof (v426circouterrectmulti):
+  // circular outer only (rect multi is
+  // v426multiislandrectouter's cell, bay multi unmodelled,
+  // exact-circle multi v426circoutermultiisland's), no child
+  // outers (host assignment across sets is the
+  // single-island form), and every island proven-rect by
+  // the rectislandkeepzone proof (perim 2(w+h)), every
+  // corner inside the outer disc, and pairwise separated —
+  // overlap is undefined nesting and exact tangency (shared
+  // edge/point) diverges in the generator's nesting read
+  // (tangent 8x8 pair flown 42.494 in 55 moves, the pair
+  // reads as one loop; gap 0.01 flies the union model), so
+  // separation < 0.005 (3dp record resolution) refuses.
+  // Anything else keeps the MRR.
+  if (rectMulti) {
+    if (rectOuter || bayOuter || childOuters.length > 0) return null;
+    const ocx = (bbox[0] + bbox[2]) / 2;
+    const ocy = (bbox[1] + bbox[3]) / 2;
+    const oR = outerW / 2;
+    for (let i = 0; i < islands.length; i++) {
+      const b = islands[i]!.bbox_mm;
+      const w = b[2] - b[0];
+      const h = b[3] - b[1];
+      if (
+        !(w > 0) ||
+        !(h > 0) ||
+        Math.abs(islands[i]!.perim_mm - 2 * (w + h)) >
+          Math.max(0.01, 0.002 * islands[i]!.perim_mm)
+      ) {
+        return null;
+      }
+      for (const [px, py] of [
+        [b[0], b[1]],
+        [b[0], b[3]],
+        [b[2], b[1]],
+        [b[2], b[3]],
+      ] as [number, number][]) {
+        if (Math.hypot(px - ocx, py - ocy) > oR + 0.01) return null;
+      }
+      for (let j = i + 1; j < islands.length; j++) {
+        const o = islands[j]!.bbox_mm;
+        const dx = Math.max(b[0] - o[2], o[0] - b[2], 0);
+        const dy = Math.max(b[1] - o[3], o[1] - b[3], 0);
+        if (Math.hypot(dx, dy) < 0.005) return null;
       }
     }
   }
@@ -7323,6 +7386,20 @@ function estPocketIsland(
   // refuses the branch whole. Multi-island rectangular
   // admission above already proved outer containment with
   // no child sets, so those all host on the outer set.
+  // A non-host set the island STRADDLES clips its rings by
+  // the island part inside it (v426islanddiscassign): the
+  // straddle hosts outer, but the child rings fly clipped
+  // in a stepped form, not unclipped through the island.
+  // The contour still rides only with the host. No clip
+  // where the island is wholly inside the set (genuine /
+  // nested child island — the outer and big-child rings
+  // fly unclipped), where the set is wholly inside the
+  // island (annulus host — the child rings fly inside the
+  // host island), or where the discs are disjoint (corner
+  // island). Rect sets read the same three conditions off
+  // the bboxes; circular sets off the discs, the island
+  // disc being the classify model (centre + bbox
+  // half-width) the ring clip itself prices.
   const overlaps = (a: [number, number, number, number], b: [number, number, number, number]) =>
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   for (const rec of islands) {
@@ -8308,6 +8385,15 @@ function estPocketIsland(
     // outline/rect/disc forms (v426siblingflip).
     const sib = set.siblingIsland;
     if (!sib && (clipPoly !== null || clipArcPrims !== null)) return classifyOutline(set, rK);
+    // Multi rect islands: union of per-island exact keep
+    // zones (v426circouterrectmulti).
+    if (!sib && rectMulti) {
+      return classifyRectIslandRing(
+        set,
+        rK,
+        islands.map((rec) => rec.bbox_mm),
+      );
+    }
     if (!sib && rectIslProven) return classifyRectIslandRing(set, rK);
     const discCx = sib ? (sib.bbox_mm[0] + sib.bbox_mm[2]) / 2 : islandCx;
     const discCy = sib ? (sib.bbox_mm[1] + sib.bbox_mm[3]) / 2 : islandCy;
@@ -8357,16 +8443,27 @@ function estPocketIsland(
   // non-quarter arcs, inside the blocked zone) split an
   // interval without changing its status; same-status
   // neighbours merge back.
-  const classifyRectIslandRing = (set: RingSet, rK: number): RingClass => {
+  const classifyRectIslandRing = (
+    set: RingSet,
+    rK: number,
+    boxes: [number, number, number, number][] = [isl.bbox_mm],
+  ): RingClass => {
     const g = wallOff - 0.01;
-    const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
     const blockedAt = (theta: number): boolean => {
       const x = set.cx + rK * Math.cos(theta);
       const y = set.cy + rK * Math.sin(theta);
-      if (g <= 0) return x > ix0 && x < ix1 && y > iy0 && y < iy1;
-      const dx = x < ix0 ? ix0 - x : x > ix1 ? x - ix1 : 0;
-      const dy = y < iy0 ? iy0 - y : y > iy1 ? y - iy1 : 0;
-      return Math.hypot(dx, dy) < g;
+      // Blocked by ANY island's keep zone (the multi union;
+      // one box is the single-island form byte-identical).
+      for (const [ix0, iy0, ix1, iy1] of boxes) {
+        if (g <= 0) {
+          if (x > ix0 && x < ix1 && y > iy0 && y < iy1) return true;
+          continue;
+        }
+        const dx = x < ix0 ? ix0 - x : x > ix1 ? x - ix1 : 0;
+        const dy = y < iy0 ? iy0 - y : y > iy1 ? y - iy1 : 0;
+        if (Math.hypot(dx, dy) < g) return true;
+      }
+      return false;
     };
     const angles: number[] = [];
     const pushAngle = (theta: number) => {
@@ -8374,46 +8471,48 @@ function estPocketIsland(
       if (a < 0) a += 2 * Math.PI;
       angles.push(a);
     };
-    // Offset edge lines (the outline itself when g <= 0),
-    // crossings kept within the segment's span.
-    const e = g > 0 ? g : 0;
-    for (const x of [ix0 - e, ix1 + e]) {
-      const c = (x - set.cx) / rK;
-      if (Math.abs(c) > 1) continue;
-      const s = Math.sqrt(Math.max(0, 1 - c * c));
-      for (const sgn of [1, -1]) {
-        const y = set.cy + sgn * s * rK;
-        if (y >= iy0 - 1e-9 && y <= iy1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
-      }
-    }
-    for (const y of [iy0 - e, iy1 + e]) {
-      const s = (y - set.cy) / rK;
-      if (Math.abs(s) > 1) continue;
-      const c = Math.sqrt(Math.max(0, 1 - s * s));
-      for (const sgn of [1, -1]) {
-        const x = set.cx + sgn * c * rK;
-        if (x >= ix0 - 1e-9 && x <= ix1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
-      }
-    }
-    // Corner arcs: circle-circle crossings, radius g about
-    // each island corner.
-    if (g > 0) {
-      for (const [px, py] of [
-        [ix0, iy0],
-        [ix1, iy0],
-        [ix1, iy1],
-        [ix0, iy1],
-      ] as [number, number][]) {
-        const dx = px - set.cx;
-        const dy = py - set.cy;
-        const d = Math.hypot(dx, dy);
-        if (d <= 1e-12 || d > rK + g || d < Math.abs(rK - g)) continue;
-        const a = (rK * rK - g * g + d * d) / (2 * d);
-        const h = Math.sqrt(Math.max(0, rK * rK - a * a));
-        const bx = set.cx + (a * dx) / d;
-        const by = set.cy + (a * dy) / d;
+    for (const [ix0, iy0, ix1, iy1] of boxes) {
+      // Offset edge lines (the outline itself when g <= 0),
+      // crossings kept within the segment's span.
+      const e = g > 0 ? g : 0;
+      for (const x of [ix0 - e, ix1 + e]) {
+        const c = (x - set.cx) / rK;
+        if (Math.abs(c) > 1) continue;
+        const s = Math.sqrt(Math.max(0, 1 - c * c));
         for (const sgn of [1, -1]) {
-          pushAngle(Math.atan2(by + (sgn * h * dx) / d - set.cy, bx - (sgn * h * dy) / d - set.cx));
+          const y = set.cy + sgn * s * rK;
+          if (y >= iy0 - 1e-9 && y <= iy1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
+        }
+      }
+      for (const y of [iy0 - e, iy1 + e]) {
+        const s = (y - set.cy) / rK;
+        if (Math.abs(s) > 1) continue;
+        const c = Math.sqrt(Math.max(0, 1 - s * s));
+        for (const sgn of [1, -1]) {
+          const x = set.cx + sgn * c * rK;
+          if (x >= ix0 - 1e-9 && x <= ix1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
+        }
+      }
+      // Corner arcs: circle-circle crossings, radius g about
+      // each island corner.
+      if (g > 0) {
+        for (const [px, py] of [
+          [ix0, iy0],
+          [ix1, iy0],
+          [ix1, iy1],
+          [ix0, iy1],
+        ] as [number, number][]) {
+          const dx = px - set.cx;
+          const dy = py - set.cy;
+          const d = Math.hypot(dx, dy);
+          if (d <= 1e-12 || d > rK + g || d < Math.abs(rK - g)) continue;
+          const a = (rK * rK - g * g + d * d) / (2 * d);
+          const h = Math.sqrt(Math.max(0, rK * rK - a * a));
+          const bx = set.cx + (a * dx) / d;
+          const by = set.cy + (a * dy) / d;
+          for (const sgn of [1, -1]) {
+            pushAngle(Math.atan2(by + (sgn * h * dx) / d - set.cy, bx - (sgn * h * dy) / d - set.cx));
+          }
         }
       }
     }

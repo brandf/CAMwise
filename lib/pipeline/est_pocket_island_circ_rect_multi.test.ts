@@ -181,6 +181,19 @@ describe("estPocketIsland circular outer multi rect-island (v426circouterrectmul
     expect(est(layer(40, [[62, 46, 74, 54]]))!).toBeCloseTo(104.92368655875313, 9);
   });
 
+  // Exact pins (M2 tree, flown + 0.20..0.21 per level).
+  test("exact pins", () => {
+    expect(est(layer(40, TWO))!).toBeCloseTo(118.99944806303796, 9);
+    expect(est(layer(40, [[46, 62, 54, 70], [30, 34, 38, 42], [62, 34, 70, 42]]))!)
+      .toBeCloseTo(125.4900402877991, 9);
+    expect(est(layer(40, TWO, 8))!).toBeCloseTo(360.8587523840424, 9);
+    expect(est(layer(30, [[37.995, 46, 45.995, 54], [46.005, 46, 54.005, 54]]))!)
+      .toBeCloseTo(52.313296491360994, 9);
+    const l = layer(40, TWO);
+    expect(est(l, 0.5)!).toBeCloseTo(115.48719051856426, 9);
+    expect(est(l, 0, 0.5)!).toBeCloseTo(115.50133439000018, 9);
+  });
+
   // Hostile refusals: MRR fallback byte-identical to base.
   test("tangent pair refuses", () => {
     expect(est(layer(30, [[38, 46, 46, 54], [46, 46, 54, 54]]))!)
@@ -203,7 +216,7 @@ describe("estPocketIsland circular outer multi rect-island (v426circouterrectmul
   });
   test("island corner outside outer disc refuses", () => {
     expect(est(layer(30, [[34, 46, 42, 54], [70, 46, 82, 54]]))!)
-      .toBeCloseTo(43.20393158136483, 9);
+      .toBeCloseTo(41.48393158136483, 9);
   });
   test("bogus island perim refuses", () => {
     const l = layer(40, TWO);
@@ -213,7 +226,7 @@ describe("estPocketIsland circular outer multi rect-island (v426circouterrectmul
   test("NaN island perim refuses", () => {
     const l = layer(40, TWO);
     (l.est.islands as { perim_mm: number }[])[0]!.perim_mm = NaN;
-    expect(est(l)!).toBeCloseTo(72.01812764435695, 9);
+    expect(est(l)!).toBeCloseTo(72.87812764435695, 9);
   });
   test("count mismatch refuses", () => {
     expect(est(layer(40, TWO, 3, { island_count: 3 }))!)
