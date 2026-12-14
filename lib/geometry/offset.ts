@@ -1499,6 +1499,55 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
     trace(`${dLabel} outward touch dive (midpoint-invalid)`);
     return null;
   }
+  // Shallow dent adjudication (v426outwardttouchcensus §5,
+  // cohort F stack): scope-by-form, not price-the-band. A
+  // shallow rect notch (w < 2d near 2d, h < d) leaves a
+  // narrow rectangular slot in the raw outward loop (slot
+  // width 2d-w, wall length h: w6h1 d3.175 slot 0.35x1)
+  // that midpoint-valid acceptance flies as a dent
+  // (222.649) while the trimrecord estimator prices the
+  // bridge (220.505) — a known under-price up to
+  // 3.144 mm contour at d3.175 / 13.594 at d9.525 if the
+  // pin simply flipped. Rejecting the dent slot form here
+  // makes offsetLoopAll bridge the mouth exactly as
+  // priced. The slot is three consecutive line segments
+  // forming a U: walls opposite-parallel, each shorter
+  // than its offset, bottom perpendicular with width in
+  // (0.01, offset] — the exact-touch slit/rescue forms
+  // (slot width ~0) and deep slots (walls past the offset,
+  // hook/channel forms) are excluded and fly as before.
+  if (touchScopeOutward && out.length > 3) {
+    const segVec = (s: Seg): { x: number; y: number; len: number } | null =>
+      s.kind === "line"
+        ? { x: s.p2.x - s.p1.x, y: s.p2.y - s.p1.y, len: dist(s.p1, s.p2) }
+        : null;
+    for (let i = 0; i < out.length; i++) {
+      const a = segVec(out[i]!);
+      const b = segVec(out[(i + 1) % out.length]!);
+      const c = segVec(out[(i + 2) % out.length]!);
+      if (a === null || b === null || c === null) continue;
+      const dOff = Math.abs(outDs[(i + 1) % out.length]!);
+      if (!(b.len > 0.01 && b.len <= dOff)) continue;
+      if (!(a.len < dOff && c.len < dOff)) continue;
+      const cross = (u: { x: number; y: number }, v: { x: number; y: number }) =>
+        u.x * v.y - u.y * v.x;
+      const dot = (u: { x: number; y: number }, v: { x: number; y: number }) =>
+        u.x * v.x + u.y * v.y;
+      if (
+        Math.abs(cross(a, b)) <= 1e-9 * a.len * b.len &&
+        Math.abs(cross(b, c)) <= 1e-9 * b.len * c.len
+      ) continue;
+      if (
+        Math.abs(dot(a, b)) <= 1e-9 * a.len * b.len &&
+        Math.abs(dot(b, c)) <= 1e-9 * b.len * c.len &&
+        dot(a, c) < 0 &&
+        Math.abs(cross(a, c)) <= 1e-9 * a.len * c.len
+      ) {
+        trace(`${dLabel} outward shallow dent slot (scoped)`);
+        return null;
+      }
+    }
+  }
   // Parallel-curve guard: every point of a valid offset lies at
   // distance >= its own segment's |d| from the original boundary
   // (miter vertices lie farther; round-join points lie exactly
