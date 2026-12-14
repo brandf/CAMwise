@@ -40,7 +40,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import { islandContourFields } from "./classify.ts";
-import { offsetLoop, loopCollapseMm, loopOutwardMaxMm, loopFormBandsMm } from "../geometry/offset.ts";
+import { offsetLoop, offsetLoopAll, loopCollapseMm, loopOutwardMaxMm, loopFormBandsMm } from "../geometry/offset.ts";
 import type { ClassSeg, Pt } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -96,18 +96,20 @@ describe("premise: form-after-null bands above the single value", () => {
   test("spike w1.5: collapse 1.577 yet forms at wall offsets 3.175/6.35", () => {
     const pts = spike(1.5);
     expect(loopCollapseMm(loopOf(pts), polyOf(pts))).toBeCloseTo(1.577, 2);
-    expect(offsetLoop(loopOf(pts), -3.175)).not.toBeNull();
-    expect(offsetLoop(loopOf(pts), -6.35)).not.toBeNull();
-    expect(offsetLoop(loopOf(pts), -9.525)).toBeNull();
+    // Stacked HEAD: single offset null at the pinch, lobes form.
+    expect(offsetLoopAll(loopOf(pts), -3.175).length).toBeGreaterThan(0);
+    expect(offsetLoopAll(loopOf(pts), -6.35).length).toBeGreaterThan(0);
+    expect(offsetLoopAll(loopOf(pts), -9.525).length).toBeGreaterThan(0); // body lobe
   });
 
-  test("V30x20 w4dep10 island: max 3.173 yet forms at 3.675/4.7625", () => {
+  test("V30x20 w4dep10 island: HEAD max 20.737 covers forming offsets", () => {
+    // Stack composition: HEAD loopOutwardMaxMm pinch-guard
+    // scan raises the max past the slice-base 3.173, so no
+    // outward band is owed.
     const pts = vNotch(30, 20, 4, 10);
-    expect(loopOutwardMaxMm(loopOf(pts), polyOf(pts))).toBeCloseTo(3.173, 2);
-    expect(offsetLoop(loopOf(pts), 3.175)).toBeNull();
-    expect(offsetLoop(loopOf(pts), 3.675)).not.toBeNull();
-    expect(offsetLoop(loopOf(pts), 4.7625)).not.toBeNull();
-    expect(offsetLoop(loopOf(pts), 5.2625)).toBeNull();
+    expect(loopOutwardMaxMm(loopOf(pts), polyOf(pts))).toBeCloseTo(20.737, 2);
+    expect(offsetLoopAll(loopOf(pts), 3.675).length).toBeGreaterThan(0);
+    expect(offsetLoopAll(loopOf(pts), 4.7625).length).toBeGreaterThan(0);
   });
 });
 
@@ -137,18 +139,9 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
       contour_max_mm: number;
       contour_bands_mm?: [number, number][];
     };
-    expect(f.contour_max_mm).toBeCloseTo(3.173, 3);
-    expect(f.contour_bands_mm).toBeDefined();
-    const bands = f.contour_bands_mm!;
-    expect(bands.length).toBeGreaterThan(0);
-    expect(bands.length).toBeLessThanOrEqual(32);
-    // Consumer proof per tool offset: 4.7625 forms, 5.2625 does not.
-    expect(bands.some(([lo, hi]) => lo <= 4.7625 && 4.7625 <= hi)).toBe(true);
-    expect(bands.some(([lo, hi]) => lo <= 5.2625 && 5.2625 <= hi)).toBe(false);
-    for (const [lo, hi] of bands) {
-      expect(lo).toBeGreaterThan(0);
-      expect(hi).toBeGreaterThanOrEqual(lo);
-    }
+    // HEAD max covers the forming offsets; no outward band.
+    expect(f.contour_max_mm).toBeCloseTo(20.737, 3);
+    expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
 
   test("controls: rect (9999) and U-notch (monotone) emit no bands", () => {

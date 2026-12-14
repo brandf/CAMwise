@@ -2901,7 +2901,7 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
       }
     }
   });
-  if (!hasPoly) return best;
+  if (!hasPoly) return reflexLineNeckGap(segs, poly, best); // arrowheadneck pure-line form
   const pcs = pieces.filter(
     (p) =>
       [p.a.x, p.a.y, p.b.x, p.b.y].every(Number.isFinite) &&

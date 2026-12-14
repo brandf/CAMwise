@@ -2160,6 +2160,7 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
       perimeter_mm: 274, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 35.714,
       contour_round_joins: joins(10),
+      contour_outer_channels: [[4, 76, -1.717, 7.176]],
       contour_outer_lobes: [[4, 76, -1.717, 7.142, 2.02, 53.617, 3.175, 42.927, 7.141, 0.1]],
     });
     // d 7.159 in [7.142, 7.176); corr 59.654 contour.
@@ -2179,7 +2180,9 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
       contour_sharp: 8, contour_round: 39.279,
       contour_round_joins: joins(11),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(estProfile(bare, tool, st), 6);
+    // At tool d3.175 > channel clearance 2.455 the channel
+    // bridged form prices (nonrecttrimrecord in HEAD).
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.158, 2);
     // EM4.8: feed 24, stepdown 2.4 -> 4 contour charges.
     const t48 = makeEndmill(4.8, st);
     expect(estProfile(bare, t48, st) - estProfile(L, t48, st))
@@ -2686,6 +2689,8 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     // d=6.35 >= r: mouth term off; the hookarcbite socket bound
     // prices it (cohort D composition, fresh pin).
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
+  });
+
   test("large r gate phi240 r20 d17.342: scaled margin 0.348, not 0.02", () => {
     // Exact-phi S = 3.454; fixed margin subtracts 3.434
     // (under flown by 0.168), scaled margin
@@ -2754,7 +2759,6 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
       expect(estProfile(socket270(mouths), em8, st)).toBeCloseTo(factor, 3);
     }
   });
-});
 });
 // Pre-vanish asymmetric bite mouth (v426asymmouthjoin,
 // arcbitemouth §4.4+§4.5): at d < r the bite arc survives

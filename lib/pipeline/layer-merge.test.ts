@@ -73,6 +73,8 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     const both: LayerEstimate = { contour_arc_bites: [rec] };
     mergeLayerEstimate(both, { contour_arc_bites: [rec] });
     expect(both.contour_arc_bites).toEqual([rec, rec]);
+  });
+
   test("bottom-notch records concatenate (v426shallowbottomtrim)", () => {
     const e0: LayerEstimate = {
       contour_outer_bottom_notches: [[4, 1, 20, 1, 20]],
@@ -143,7 +145,6 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     expect(fresh.contour_stair_treads).toEqual(stair);
     expect(fresh.contour_land_risers).toEqual(land);
   });
-});
 });
 
 // v426trimmergedloopnotch: contour_outer_notches records

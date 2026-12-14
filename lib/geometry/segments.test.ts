@@ -1188,7 +1188,6 @@ describe("contourFactors outerBottomNotches (v426shallowbottomtrim)", () => {
     expect(contourFactors(rect).outerBottomNotches).toEqual([]);
   });
 });
-});
 
 // contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
 // §4.3): the OUTWARD form of the kink junction. On the

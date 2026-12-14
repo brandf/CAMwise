@@ -143,7 +143,7 @@ describe("arrowhead neck gap (pure-line reflex)", () => {
     const pts = taper(4, 1);
     const asPoly = segs(pts);
     asPoly[2] = { kind: "poly", pts: [poly(pts)[2]!, poly(pts)[3]!] };
-    expect(pocketNarrowestGap(asPoly, poly(pts))).toBe(20);
+    expect(pocketNarrowestGap(asPoly, poly(pts))).toBe(2); // HEAD spline pieces measure the neck
     const asArc = segs(pts);
     asArc[2] = { kind: "arc", c: { x: 0, y: -2.5 }, r: 10, a0: 180, a1: 0 };
     expect(pocketNarrowestGap(asArc, poly(pts))).toBe(20);

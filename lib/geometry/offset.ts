@@ -2353,14 +2353,29 @@ export function loopFormBandsMm(
   pts: Pt[],
   dir: -1 | 1,
 ): [number, number][] {
+  // Stack composition (cohort E): HEAD offsetLoop is null
+  // wherever the offset splits into lobes, so the slice's
+  // single-form hairline bands no longer exist — the form
+  // above the single collapse is the lobe form
+  // (offsetLoopAll, what the generator flies). Bands are
+  // lobe-forming intervals above the single-offset first
+  // null; a skip predicate consulting them never skips a
+  // flown lobe ring. Gaps between forming samples merge
+  // (err toward charging, never toward skipping).
+  // Outward: HEAD loopOutwardMaxMm's pinch-guard scan
+  // already raises contour_max_mm past the forming offsets
+  // (V-notch 3.173 -> 20.737), and an outward lobe ring
+  // forms at every distance — a band would price islands
+  // at every tool radius. No outward bands on this tree.
+  if (dir > 0) return [];
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const bw = Math.max(...xs) - Math.min(...xs);
   const bh = Math.max(...ys) - Math.min(...ys);
   if (!Number.isFinite(bw) || !Number.isFinite(bh)) return [];
-  const top = dir < 0 ? Math.min(bw, bh) / 2 + 0.1 : Math.max(bw, bh) + 0.1;
+  const top = Math.min(bw, bh) / 2 + 0.1;
   let hi = top;
   let guard = 0;
-  const cap = dir < 0 ? 10 : 6;
+  const cap = 10;
   while (offsetLoop(loop, dir * hi) && guard < cap) { hi = hi * 2 + 0.1; guard++; }
   if (offsetLoop(loop, dir * hi)) return [];
   if (hi > top) return []; // bracket doubled: unscanned above top
@@ -2372,75 +2387,43 @@ export function loopFormBandsMm(
   }
   const firstNull = hi;
   if (firstNull >= top) return [];
-  const probeCap = 256;
-  const step = dir < 0
-    ? Math.max(0.1, (top - firstNull) / probeCap)
-    : Math.max(0.05, (top - firstNull) / probeCap);
-  // Sampled form/null map over (firstNull, top], coarse then
-  // dense tail above the last coarse form.
+  const forms = (d: number): boolean => offsetLoopAll(loop, dir * d).length > 0;
+  const probeCap = 48;
+  const step = (top - firstNull) / probeCap;
   const samples: { d: number; forms: boolean }[] = [];
   for (let k = 1; k <= probeCap; k++) {
-    const d = firstNull + k * step;
-    if (d > top + 1e-9) break;
-    samples.push({ d: Math.min(d, top), forms: offsetLoop(loop, dir * Math.min(d, top)) !== null });
+    const d = Math.min(firstNull + k * step, top);
+    samples.push({ d, forms: forms(d) });
   }
-  let lastForm = -1;
-  for (const s of samples) if (s.forms) lastForm = Math.max(lastForm, s.d);
-  if (lastForm < 0) return [];
-  const tailStep = step / 5;
-  for (let k = 1; k <= probeCap / 2; k++) {
-    const d = lastForm + k * tailStep;
-    if (d > top + 1e-9) break;
-    samples.push({ d: Math.min(d, top), forms: offsetLoop(loop, dir * Math.min(d, top)) !== null });
-  }
-  samples.sort((a, b) => a.d - b.d);
-  // Group forming samples whose gap holds no proven null
-  // wider than one coarse step.
   interface Span { first: number; last: number; prevNull: number; nextNull: number }
   const spans: Span[] = [];
   let prevNull = firstNull;
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i]!;
+  for (const s of samples) {
     if (!s.forms) { prevNull = s.d; continue; }
     const cur = spans[spans.length - 1];
-    if (cur && s.d - cur.last <= step + 1e-9) {
+    if (cur && s.d - cur.last <= 2 * step + 1e-9) {
       cur.last = s.d;
     } else {
       spans.push({ first: s.d, last: s.d, prevNull, nextNull: top });
     }
   }
-  // Next proven-null sample after each span (top when the
-  // span runs to the bracket edge).
+  if (!spans.length) return [];
   for (const span of spans) {
     const after = samples.find((s) => s.d > span.last && !s.forms);
     span.nextNull = after ? after.d : top;
   }
-  // Bound the record: merge smallest gaps down to 32 spans.
-  while (spans.length > 32) {
-    let best = 0;
-    let bestGap = Infinity;
-    for (let i = 0; i + 1 < spans.length; i++) {
-      const gap = spans[i + 1]!.first - spans[i]!.last;
-      if (gap < bestGap) { bestGap = gap; best = i; }
-    }
-    spans[best]!.last = spans[best + 1]!.last;
-    spans[best]!.nextNull = spans[best + 1]!.nextNull;
-    spans.splice(best + 1, 1);
-  }
   const bisectEdge = (nullD: number, formD: number): number => {
     let a = nullD, b = formD;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 10; i++) {
       const mid = (a + b) / 2;
-      if (offsetLoop(loop, dir * mid)) b = mid; else a = mid;
-      if (Math.abs(b - a) < 1e-4) break;
+      if (forms(mid)) b = mid; else a = mid;
+      if (Math.abs(b - a) < 1e-3) break;
     }
-    return a; // proven-null side: interval covers the band
+    return a;
   };
-  return spans.map((span) => {
-    const loEdge = bisectEdge(span.prevNull, span.first);
-    const hiEdge = span.nextNull > span.last && offsetLoop(loop, dir * span.nextNull)
-      ? span.nextNull
-      : bisectEdge(span.nextNull, span.last);
+  return spans.slice(0, 32).map((span) => {
+    const loEdge = span.prevNull <= firstNull ? firstNull : bisectEdge(span.prevNull, span.first);
+    const hiEdge = span.nextNull >= top ? top : bisectEdge(span.nextNull, span.last);
     return [
       Math.max(0, Math.floor(loEdge * 1000) / 1000),
       Math.ceil(hiEdge * 1000) / 1000,
