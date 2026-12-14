@@ -65,12 +65,16 @@ function prefsCfg(job: any): any {
 // kookabus 5364.5 -> 5366.7 (three 1.5 mm slot layers on
 // EM1.59 overcut 0.044: D12.20 +0.9, D9.70 +0.7, D4.20 +0.6;
 // other four jobs identical, measured fresh branch vs base).
+// Cohort G stacked re-pin (measured fresh on the composed
+// tree): kookabus 5358.1 -> 5360.3 (slotovercut +2.2 exact,
+// filledreclipphase net 0 on EM9.53 plan A); other four
+// jobs identical.
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
   machined: { stored: [228.7, 120], replan: [210.3, 120] },
   eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5358.1, 360] },
+  kookabus: { stored: [15296.3, 480], replan: [5360.3, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
