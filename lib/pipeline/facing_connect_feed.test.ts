@@ -302,17 +302,20 @@ describe("facingconnectfeed", () => {
       ...base,
       facing_outlines_mm: [[[0, 0, 0, Number.NaN, 0]]],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(nanEst), tool635, SETTINGS)).toBe(28.885173913854164);
+    // v426facingabovebandmeanrun: rect scalars price the
+    // exact replicated flown form (= outlines price),
+    // hostile outlines refused whole invent nothing.
+    expect(estFacing(layer(nanEst), tool635, SETTINGS)).toBe(29.026638020833335);
     // Cohort D composition: the replication well-formed
     // guard refuses hostile outlines whole, so the term is
     // null (caller prices zero connect) and estFacing keeps
-    // the candidate price.
+    // the scalar-rect price above.
     expect(connectFeed!(nanEst, 3.175, tool635.stepover_mm)).toBeNull();
     const negEst = {
       ...base,
       facing_outlines_mm: [[[1, 20, 15, -5, 0, 6.28, 1]]],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(negEst), tool635, SETTINGS)).toBe(28.885173913854164);
+    expect(estFacing(layer(negEst), tool635, SETTINGS)).toBe(29.026638020833335);
     expect(connectFeed!(negEst, 3.175, tool635.stepover_mm)).toBeNull();
   });
 });

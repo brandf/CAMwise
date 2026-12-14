@@ -9582,6 +9582,13 @@ export function estFacing(
 ): number {
   const tool = guardedEstTool(toolIn);
   if (tool === null) return 0;
+  // Raw area/perimeter before the guard's cross-checks can
+  // clobber hostile scalars: the above-band gate below
+  // corroborates the bbox against the record as written
+  // (the facing pricing siblings' rawArea hoist — keep
+  // once at union).
+  const rawArea = layer.est.area_mm2;
+  const rawPerim = layer.est.perimeter_mm;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const area = e.area_mm2 ?? 0;
@@ -9659,7 +9666,157 @@ export function estFacing(
   let h = 0;
   if (bbox !== null) h = Math.max(0, bbox[3] - bbox[1]);
   const nLines = facingLineYs(bbox, e.edge_ys_mm ?? [], toolR, stepover).length;
-  const entryLines = facingFlownLineCount(e, toolR, stepover) ?? nLines;
+  const flownLines = facingFlownLineCount(e, toolR, stepover);
+  const entryLines = flownLines ?? nLines;
+  // Above-band inset>0 meanRun underprice at h > 2*toolR,
+  // w >= h (v426facingabovebandmeanrun,
+  // facingabovebandmiss §4.2 first residual): a wide/square
+  // full rectangle above one tool diameter tall whose
+  // Steiner inset no longer clamps,
+  // (w-2toolR)(h-2toolR) > (4-pi)toolR^2, prices rasterLen
+  // candidate lines x meanRun with meanRun =
+  // inset/(h-2toolR) = (w-2toolR) - (4-pi)toolR^2/(h-2toolR)
+  // while the generator flies snapped runs of
+  // w-2toolR+0.02 — a per-line deficit of
+  // (4-pi)toolR^2/(h-2toolR)+0.02, huge just past the clamp
+  // edge and decaying to a constant (4-pi)toolR^2/stepover
+  // raster deficit at large h (census EM6.35 depth5: rect
+  // 40x6.61 outlines 16.362656 vs model 11.922419;
+  // 40x6.7 16.378256 vs 13.079111; 40x10 21.456518 vs
+  // 20.978381; 100x6.5 32.343590 vs 24.649127; 10x10
+  // 11.456518 vs 10.978381). Candidate entries can miss
+  // too (extra edge_ys overcount), so both rasterLen and
+  // entries take the replicated flown form: generator line
+  // collection for a rect (grid y0+k*stepover with runs in
+  // the keep band, yBot/yTop boundary dedupe 0.05 in
+  // generator order, rect edge lines y0/y1 +- toolR
+  // dedupe) times the snapped run length (0.5-grid
+  // sampling from bbox x0, keep wall-distance >=
+  // toolR-0.01, 10-iteration snap bisection; no sampled x
+  // is runs 0), entries flown lines + 1 contour entry (the
+  // rect inset w-2toolR by h-2toolR survives h > 2toolR;
+  // hasContour scalar untouched for the rapid traverse,
+  // sharp-absent/inward-max contour forms match their
+  // outlines price). Shape-dependent above band too
+  // (L/chamfer/notch candidate prices stand), so the gate
+  // proves the full rectangle from raw area AND perimeter.
+  // Disjoint from aboveBandMiss (inset-clamp <=),
+  // transposed below-band (h < 2toolR), wide/square
+  // degenerate (h = 2toolR), tall degenerate/boundary/
+  // strip/narrowband (w-side, h > w), discband (proven
+  // disc); at union OR the gates over the same raster/entry
+  // floor, rawArea/rawPerim/flownLines hoists once. With
+  // outlines the flown counts already price this,
+  // untouched. Hostile scalars keep the candidate price;
+  // tall meanRun underprice stays residual.
+  const bboxW = bbox !== null ? bbox[2] - bbox[0] : 0;
+  const aboveBandMeanRun =
+    flownLines === null &&
+    bbox !== null &&
+    plausibleBbox(bbox) &&
+    toolR > 0.01 &&
+    h > 2 * toolR + 1e-9 &&
+    bboxW >= h - 1e-9 &&
+    (bboxW - 2 * toolR) * (h - 2 * toolR) > (4 - Math.PI) * toolR * toolR &&
+    h / stepover <= 100_000 &&
+    loopCount(layer) === 1 &&
+    typeof rawArea === "number" &&
+    Number.isFinite(rawArea) &&
+    Math.abs(rawArea - bboxW * h) <= 0.001 * (bboxW + h) + 0.01 &&
+    typeof rawPerim === "number" &&
+    Number.isFinite(rawPerim) &&
+    Math.abs(rawPerim - 2 * (bboxW + h)) <= 0.01 &&
+    (e.min_width_mm === undefined ||
+      (typeof e.min_width_mm === "number" &&
+        Number.isFinite(e.min_width_mm) &&
+        Math.abs(e.min_width_mm - h) <= 0.01)) &&
+    // Contour fields consistent with a full rectangle
+    // (sharp 8, round 0, no arcs/joins) or wholly absent
+    // (sharp-absent fallback): an arc-bearing rounded form
+    // can carry rect area/perimeter scalars synthetically
+    // (swing-interval fixture 40x20 area800 perim120 with
+    // four r4 arcs) and is not this cell.
+    (e.contour_arcs === undefined || e.contour_arcs.length === 0) &&
+    (e.contour_round_joins === undefined ||
+      e.contour_round_joins.length === 0) &&
+    (e.contour_kink_joins === undefined ||
+      e.contour_kink_joins.length === 0) &&
+    (e.contour_sharp === undefined ||
+      (typeof e.contour_sharp === "number" &&
+        Math.abs(e.contour_sharp - 8) <= 0.01)) &&
+    (e.contour_round === undefined ||
+      (typeof e.contour_round === "number" &&
+        Math.abs(e.contour_round) <= 0.01));
+  let aboveBandLines = 0;
+  let aboveBandRasterLen = 0;
+  if (aboveBandMeanRun && bbox !== null) {
+    const [x0, y0, x1, y1] = bbox;
+    // keep(x) on a run line: wall distance >= toolR-0.01
+    // (the y band is checked per line below).
+    const keepX = (x: number): boolean =>
+      Math.min(x - x0, x1 - x) >= toolR - 0.01;
+    let mFirst = Math.max(0, Math.ceil((x0 + toolR - 0.01 - x0) * 2));
+    while (mFirst > 0 && keepX(x0 + (mFirst - 1) * 0.5)) mFirst--;
+    while (x0 + mFirst * 0.5 <= x1 + 1e-9 && !keepX(x0 + mFirst * 0.5)) mFirst++;
+    const firstSample = x0 + mFirst * 0.5;
+    let mLast = Math.floor((x1 - (toolR - 0.01) - x0) * 2);
+    while (keepX(x0 + (mLast + 1) * 0.5) && x0 + (mLast + 1) * 0.5 <= x1 + 1e-9) mLast++;
+    while (mLast >= 0 && !keepX(x0 + mLast * 0.5)) mLast--;
+    const lastSample = x0 + mLast * 0.5;
+    const sampleOk =
+      firstSample <= x1 + 1e-9 && mLast >= mFirst && keepX(firstSample) && keepX(lastSample);
+    let runLen = 0;
+    if (sampleOk) {
+      let lo = Math.max(x0, firstSample - 0.5);
+      let hi = firstSample;
+      let left = lo;
+      if (!keepX(lo)) {
+        for (let i = 0; i < 10; i++) {
+          const mid = (lo + hi) / 2;
+          if (keepX(mid)) hi = mid;
+          else lo = mid;
+        }
+        left = hi;
+      }
+      lo = lastSample;
+      hi = Math.min(x1, lastSample + 0.5);
+      let right = hi;
+      if (!keepX(hi)) {
+        for (let i = 0; i < 10; i++) {
+          const mid = (lo + hi) / 2;
+          if (keepX(mid)) lo = mid;
+          else hi = mid;
+        }
+        right = lo;
+      }
+      runLen = Math.max(0, right - left);
+    }
+    const runsAt = (y: number): boolean =>
+      sampleOk && y >= y0 + toolR - 0.01 && y <= y1 - toolR + 0.01;
+    const lineYs: number[] = [];
+    const nGrid = Math.max(0, Math.ceil(h / stepover));
+    for (let k = 0; k <= nGrid; k++) {
+      const y = Math.min(y0 + k * stepover, y1);
+      if (runsAt(y)) lineYs.push(y);
+    }
+    const yBot = y0 + toolR;
+    const yTop = y1 - toolR;
+    if (lineYs.length === 0 || lineYs[0]! > yBot + 0.05) {
+      if (runsAt(yBot)) lineYs.unshift(yBot);
+    }
+    if (lineYs.length === 0 || lineYs[lineYs.length - 1]! < yTop - 0.05) {
+      if (runsAt(yTop)) lineYs.push(yTop);
+    }
+    for (const ey of [y0, y1]) {
+      for (const y of [ey + toolR, ey - toolR]) {
+        if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+        if (lineYs.some((l) => Math.abs(l - y) <= 0.05)) continue;
+        if (runsAt(y)) lineYs.push(y);
+      }
+    }
+    aboveBandLines = lineYs.length;
+    aboveBandRasterLen = aboveBandLines * runLen;
+  }
   // Contour pass (V4.14): one inset contour per outer loop per
   // level. The contour length is the generator's
   // offsetLoop(loop, -toolR, { join: "round" }) length, priced
@@ -10014,7 +10171,9 @@ export function estFacing(
   // count (v426facinglinecount) + contour.
   const inset = Math.max(0, area - perim * toolR + Math.PI * toolR * toolR);
   const meanRun = h > 2 * toolR ? inset / (h - 2 * toolR) : 0;
-  const rasterLen = facingFlownRasterLength(e, toolR, stepover) ?? nLines * meanRun;
+  const rasterLen = aboveBandMeanRun
+    ? aboveBandRasterLen
+    : (facingFlownRasterLength(e, toolR, stepover) ?? nLines * meanRun);
   // Entries union (linecount + perouterentry + connectfeed):
   // flown runs + max(hasContour, surviving contours) minus
   // connectSafe passes (a pass feeds at depth between runs,
@@ -10029,7 +10188,13 @@ export function estFacing(
   const baseEntries = flown === null
     ? entryLines + hasContour
     : flown.runs + Math.max(hasContour, flown.contours);
-  const entries = Math.max(baseEntries > 0 ? 1 : 0, baseEntries - connectPasses);
+  // Above-band inset>0 meanRun: replicated flown lines +
+  // the surviving contour entry, exact (candidate lines
+  // can over/under-count; connect passes are 0 without
+  // outlines). Else the entries union above.
+  const entries = aboveBandMeanRun
+    ? aboveBandLines + 1
+    : Math.max(baseEntries > 0 ? 1 : 0, baseEntries - connectPasses);
   if (entries <= 0) return 0;
   // Cutting feed: raster runs + contour, every level. Both are
   // FLAT at levelZ (the entry plunge to levelZ is priced below),

@@ -179,7 +179,9 @@ describe("nGrid bare ceil: no hair-over phantom line (decision pin)", () => {
       },
     } as PlanInputLayer, tool, st);
     const exact = secs(8 * 5.08);
-    expect(exact).toBeCloseTo(24.97200449584899, 9);
+    // v426facingabovebandmeanrun: exact replicated flown
+    // rect price (= outlines), was meanRun 24.97200449584899.
+    expect(exact).toBeCloseTo(25.265578385416667, 9);
     // A phantom line would add entry + cut, ~2.8 s. Hair over
     // moves the price by <1e-6 s (continuous terms only).
     expect(Math.abs(secs(8 * 5.08 + 1e-9) - exact)).toBeLessThan(1e-6);
