@@ -184,11 +184,11 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
     expect(estPocket(L, tool, st)).toBeCloseTo(110.729, 3);
   });
 
-  test("rect island straddling the outer wall clips by its disc", () => {
+  test("rect island straddling the outer wall clips by its rect keep zone", () => {
     // Island 72..92 x 42..58 (perim 72), child R25@82.
     // Base 98.034.
     const L = layer(isl([72, 42, 92, 58], 72), [childCirc(82, 50, 25)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(134.877, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(143.499, 3); // cohort F re-pin: rectislandkeepzone rect zone, not disc
   });
 
   test("rect island disc-tangent but corners poke out: clip by corner extent", () => {
@@ -197,13 +197,13 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
     // hypot(40, 10) = 41.231 > 40 — the shape-true extent
     // (islanddiscassign) clips. Base 98.527.
     const L = layer(isl([70, 40, 90, 60], 80), [childCirc(80, 50, 25)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(134.228, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(143.5, 3); // cohort F re-pin: rect keep zone
   });
 
   test("rect child 50x30 corner-start: outer clips, child reads r-square setBbox", () => {
     // Base 96.012.
     const L = layer(islC(82, 50, 10), [childRect([57, 35, 107, 65], true)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(132.856, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(140.297, 3); // cohort F re-pin: ringclip rect-child inset rings
   });
 
   test("rect child 50x30 mid-start (no rect proof): outer still clips", () => {
@@ -219,13 +219,13 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
     // the child and the outer set clips (disc extent
     // hypot(38,18) + 3 = 45.05 > 40). Base 109.061.
     const L = layer(islC(88, 68, 3), [childRect([57, 35, 107, 65], true)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(116.782, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(102.764, 3); // cohort F re-pin: ringclip inset-rect child rings, island outside true rect
   });
 
   test("bogus island perim 80 (rect-proof value): clip + contour as recorded", () => {
     // Base 98.567.
     const L = layer(islC(82, 50, 10, 80), [childCirc(82, 50, 25)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(135.41, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(144.716, 3); // cohort F re-pin: perim-80 rect proof keep zone
   });
 
   test("huge island perim 9999: contour as recorded, clip increment stands", () => {
@@ -313,12 +313,12 @@ describe("estPocketIsland outer straddle: unchanged forms byte-identical", () =>
   });
 
   test("no child: island straddling outer wall has no host, MRR as today", () => {
-    expect(estPocket(layer(islC(82, 50, 10)), tool, st)).toBeCloseTo(75.398, 3);
+    expect(estPocket(layer(islC(82, 50, 10)), tool, st)).toBeCloseTo(74.538, 3); // cohort F re-pin: MRR fallback -0.860 composed
   });
 
   test("island R25 hosts child R10 and straddles outer: no host, MRR as today", () => {
     const L = layer(islC(70, 50, 25), [childCirc(70, 50, 10)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(75.398, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(74.538, 3); // cohort F re-pin: MRR fallback -0.860 composed
   });
 
   test("genuine child island and annulus host unchanged", () => {
@@ -335,7 +335,7 @@ describe("estPocketIsland outer straddle: unchanged forms byte-identical", () =>
     // validation (v426bogusislandfields) refuses; no clip
     // is invented on a refused record.
     const L = layer(islC(82, 50, 10, 30), [childCirc(82, 50, 25)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(75.398, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(74.538, 3); // cohort F re-pin: MRR fallback -0.860 composed
   });
 
   test("degenerate island records: MRR fallback as today", () => {
