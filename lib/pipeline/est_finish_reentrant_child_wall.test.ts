@@ -144,13 +144,17 @@ describe("reentrant child wall: hand bogus wall_gap bounded", () => {
     const bogus = island(90, [49, 55, 79, 70], {
       wall_gap_mm: 5, wall_gap_face_mm: [49, 75, 70, 75] as B,
     });
-    // Sibling touching the bbox proving (left) side: bbox
-    // arm guarded, wall arm refused as bogus — full price.
+    // Cohort F stack re-pin: islandoutsidechild (same
+    // cohort) refutes the child host — wall_gap 5 exceeds
+    // the 4 mm child bbox gap, so the island attributes
+    // to the parent and wg < dia clips the parent ring
+    // (12.606, the wg3 parent-clip form); the left sibling
+    // does not reach the top face interval. Known-none
+    // reads the same parent-clip price.
     expect(estFinish(childRe(bogus), tool, st, [sibling([20, 55, 45, 70])]))
-      .toBeCloseTo(67.802, 3);
-    // Known-none siblings: the bbox arm alone subtracts.
+      .toBeCloseTo(12.606, 3);
     expect(estFinish(childRe(bogus), tool, st, []))
-      .toBeCloseTo(46.896, 3);
+      .toBeCloseTo(12.606, 3);
     // Consistent twin (min bbox gap 10, same wall_gap/face
     // shape): the wall proof subtracts past a reaching
     // sibling that misses the face.

@@ -242,7 +242,11 @@ describe("estPocketIsland ring clip: rect island is not its bbox circle (v426rin
     expect(fallback).toBeCloseTo(43.58364, 6);
     const huge = estPocket(layer({ ...rectIsl(40, 40, 30, 20), perim_mm: 1e9 }), tool, st, null, 0, 0);
     expect(Number.isFinite(huge)).toBe(true);
-    expect(huge).toBeCloseTo(44.44364, 6); // measured base fallback
+    // Cohort F stack re-pin: huge-perim fallback now reads
+    // the NaN fallback 43.58364 (multi-island rect outer
+    // admission in tree; the 0.860 outer-rect hostile drift
+    // §5 noted is gone on the composed tree).
+    expect(huge).toBeCloseTo(43.58364, 6);
   });
 
   test("facing island contours carry no term here (residual stands)", () => {

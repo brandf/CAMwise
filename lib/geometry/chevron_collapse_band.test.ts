@@ -92,10 +92,15 @@ describe("chevron collapse band", () => {
     expect(ceil3(loopCollapseMm({ layer: "", closed: true, segs }, pts))).toBe(20.0);
   });
 
-  test("acute-start forms unmoved (not this band)", () => {
-    expect(ceil3(collapse([[0, 0], [40, 20], [0, 40], [10, 20]]))).toBe(1.001);
-    expect(ceil3(collapse([[30, 0], [0, 10], [-30, 0], [0, -10]]))).toBe(1.001);
-    expect(ceil3(collapse([[50, 15], [0, 30], [15, 15], [0, 0]]))).toBe(0.751);
+  test("acute-start forms composed (acutemiterloop + band)", () => {
+    // Cohort F stack re-pin (§5 stack-order flag): with
+    // acutemiterloop in tree the acute-start single bound
+    // reads 8.957 (not 1.001) and the band extension then
+    // gives the inradius 9.271, all rotations; the other
+    // acute forms compose likewise (measured on stack).
+    expect(ceil3(collapse([[0, 0], [40, 20], [0, 40], [10, 20]]))).toBe(9.271);
+    expect(ceil3(collapse([[30, 0], [0, 10], [-30, 0], [0, -10]]))).toBe(9.512);
+    expect(ceil3(collapse([[50, 15], [0, 30], [15, 15], [0, 0]]))).toBe(7.813);
   });
 
   test("hostile inputs invent no bound; cross-shift deterministic", () => {

@@ -156,9 +156,11 @@ describe("pocket rapid systematic: one nominal approach, E3-netted (decision pin
   test("else: +0.202 flat; tiny-floorR excess is cut/feed, rapid still 0.200", () => {
     expect(estPocket(elsePocket(3), flat, st, null, 0, 0) - 69.390224).toBeCloseTo(0.201741, 5);
     expect(estPocket(elsePocket(3), bull2, st, null, 0, 0) - 134.329597).toBeCloseTo(0.203794, 5);
-    // Pinned, not hidden: rc3.0 else over-prices by 1.539 s
-    // beyond the approach (MRR/feed form — battery §4).
-    expect(estPocket(elsePocket(3), bullTiny, st, null, 0, 0) - 823.422459).toBeCloseTo(1.738533, 5);
+    // Cohort F stack re-pin: bullmrrwallband's pure-MRR
+    // tile (same cohort) prices the rc3.0 else traversal,
+    // so the excess over flown is 0.223 — the 0.200
+    // approach plus 0.023 residual (was 1.739 pre-tile).
+    expect(estPocket(elsePocket(3), bullTiny, st, null, 0, 0) - 823.422459).toBeCloseTo(0.223136, 5);
   });
 
   test("hostile descriptor: absent/NaN corner radius invents no rapid", () => {

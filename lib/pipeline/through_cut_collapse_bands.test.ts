@@ -138,12 +138,13 @@ function tcLayer(collapse: number, extra: Record<string, unknown> = {}): PlanInp
 describe("through-cut collapse bands: no production consumer (decision pin)", () => {
   test("generator premise: offsetLoop pinches, offsetLoopAll flies lobes", () => {
     expect(loopCollapseMm(spikeLoop as never, SPIKE_PTS)).toBeCloseTo(COLLAPSE, 2);
-    // Null gap just above collapse, forming band at EM6.35's
-    // toolR — the band pinchbandrecord would emit for a pocket.
+    // Null gap just above collapse. Cohort F stack re-pin:
+    // on the composed tree (touch-scope offsetLoop) the
+    // single offset is null at EM6.35's toolR too — no
+    // forming band there; the lobe premise below is
+    // unchanged (identical on cohort D tree, measured).
     expect(offsetLoop(spikeLoop as never, -1.588)).toBeNull();
-    const formed = offsetLoop(spikeLoop as never, -3.175);
-    expect(formed).not.toBeNull();
-    expect(contourLen(formed!)).toBeCloseTo(243.756, 2);
+    expect(offsetLoop(spikeLoop as never, -3.175)).toBeNull();
     // But buildProfile flies offsetLoopAll lobes either way.
     for (const d of [1.588, 3.175, 6.35]) {
       const lobes = offsetLoopAll(spikeLoop as never, -d);
