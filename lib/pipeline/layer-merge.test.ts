@@ -144,6 +144,7 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     expect(fresh.contour_land_risers).toEqual(land);
   });
 });
+});
 
 // v426trimmergedloopnotch: contour_outer_notches records
 // carry a loop tag ([w, h, loop]); the merge offsets the
@@ -298,6 +299,9 @@ describe("mergeLayerEstimate contour_arc_mouths (v426mouthclosedbite)", () => {
     expect(
       (fresh as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
     ).toEqual([[-4.712, 5, 15]]);
+  });
+});
+
 describe("mergeLayerEstimate contour_arc_bites (v426asymmouthjoin)", () => {
   test("records concatenate; hostile non-array side contributes nothing", () => {
     const rec: [number, number, number, number, number, number, number] =
@@ -317,6 +321,9 @@ describe("mergeLayerEstimate contour_arc_bites (v426asymmouthjoin)", () => {
     };
     mergeLayerEstimate(e2, { loop_count: 1, contour_arc_bites: [rec] });
     expect(e2.contour_arc_bites).toEqual([rec]);
+  });
+});
+
 // v426unequalvtrim cross-shift: unequal-V records
 // [w, h, minArm] carried in a stored est concatenate
 // verbatim on merge (per outline), like symmetric pairs —

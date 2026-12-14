@@ -2312,6 +2312,8 @@ export function filledTrimEvents(
     records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events });
   }
   return anyEvents ? records : null;
+}
+
 /** Forming intervals above the first proven null
  * (v426pinchbandrecord): offsetLoop null-ness is non-monotone
  * for pinched loops/islands — hairline form bands (<=0.02 mm
@@ -3221,6 +3223,8 @@ export function profileFirstSegRevRecord(
   }
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   return [r3(Math.max(0, a)), r3(b), Math.floor(dMax * 1000) / 1000];
+}
+
 /** The piecewise first-segment record
  * (v426firstsegpiecewise, tabbedfirstseg §4.2 +
  * grainfirstseg §4.2): pieces [dLo, dHi, a, b] with
@@ -3258,7 +3262,7 @@ export function profileFirstSegPwRecord(
   const TOL = 0.02;
   const cache = new Map<number, number | null>();
   const at = (d: number): number | null => {
-    if (!cache.has(d)) cache.set(d, profileFirstSegAt(loop, d, outer, rev));
+    if (!cache.has(d)) cache.set(d, rev ? profileFirstSegRevAt(loop, d, outer) : profileFirstSegAt(loop, d, outer));
     return cache.get(d)!;
   };
   const r3 = (v: number) => Math.round(v * 1000) / 1000;

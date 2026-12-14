@@ -3063,6 +3063,8 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
       }
       if (!inside) continue;
       best = d;
+    }
+  }
   // v426arrowheadneck: pure-line reflex necks (tapered
   // dumbbell, triangular-notch hourglass, arrowhead shaft)
   // have no parallel pair across the neck — the reflex
@@ -4885,11 +4887,6 @@ export function islandContourFields(
       if (idx >= 0) shortSegs.splice(idx, 1);
     }
   }
-  return {
-    contour_factor: pyRound(factor, 3),
-    contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
-    ...(shortSegs.length ? { short_segments: shortSegs } : {}),
-    ...(shallow.length ? { contour_shallow_excursions: shallow } : {}),
   // v426pinchbandrecord: forming intervals above the first
   // proven null (pinched V-notch islands band outward).
   // Emitted only when detected — monotone/never-vanish
@@ -4902,6 +4899,8 @@ export function islandContourFields(
   return {
     contour_factor: pyRound(factor, 3),
     contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
+    ...(shortSegs.length ? { short_segments: shortSegs } : {}),
+    ...(shallow.length ? { contour_shallow_excursions: shallow } : {}),
     ...(bands.length ? { contour_bands_mm: bands } : {}),
   };
 }
@@ -7513,6 +7512,7 @@ async function classifySolid(
       pyRound(r, 3),
       pyRound(w, 3),
       pyRound(h, 3),
+    ]);
   // Outer bottom-notch trim records (v426shallowbottomtrim):
   // [mouth, x1, h1, x2, h2] per quad excursion, rounded
   // like the other est fields.

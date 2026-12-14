@@ -1209,7 +1209,6 @@ export interface LayerEstimate {
    * spiral 220.276 vs 362.410 at d 3.175). Emitted only
    * when non-empty, like `contour_outer_notches`; the
    * merge case concatenates per outline. */
-  contour_outer_channels?: [number, number, number, number][];
   /** Short mixed-segment records (v426shortsegmentrecord,
    * trimnotchpairinteract §4.1): one length (mm) per line
    * segment between concave/convex right-angle corners,
@@ -1235,7 +1234,6 @@ export interface LayerEstimate {
    * disjoint by gate); below the band the factor stands.
    * Absent field prices the factor. Emitted only when
    * non-empty; the merge case concatenates per outline. */
-  contour_outer_lobes?: number[][];
   /** Outer bottom-notch trim records (v426shallowbottomtrim,
    * nonrecttrimrecord §4.2): one [mouth_mm, x1_mm, h1_mm,
    * x2_mm, h2_mm] tuple per three-line-seg excursion in the
@@ -1712,7 +1710,6 @@ export interface LayerEstimate {
    * conventional/reversed). Classify frame is the final
    * rotated frame (pack rotation precedes classification),
    * layout only translates. Merge drops it. */
-  loop_long_axis?: "x" | "y";
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

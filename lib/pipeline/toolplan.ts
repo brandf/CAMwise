@@ -7448,6 +7448,8 @@ function bandFormsAt(bands: unknown, d: number): boolean {
     if (d >= lo && d <= hi) return true;
   }
   return false;
+}
+
 /** Bottom-notch chain correction (v426shallowbottomtrim):
  * the flown offset form of one three-line-seg excursion
  * A->B->C->D in its mouth frame (A=(w/2,0), B=(x1,-h1),
@@ -8460,7 +8462,7 @@ function hookLocalCorrectionOnce(
   return Number.isFinite(corr) ? { corr, segs: lobe.length } : null;
 }
 
- * Pre-vanish bite mouth (v426asymmouthjoin, arcbitemouth
+/** Pre-vanish bite mouth (v426asymmouthjoin, arcbitemouth
  * §4.4+§4.5): at d < r the bite arc survives (offset
  * radius r-d) and each mouth junction with turn in
  * [0, pi) flies a join arc of sweep = turn (turn 0 is
@@ -8494,7 +8496,7 @@ function hookLocalCorrectionOnce(
  * no far clearance, so that excess stands as a bounded
  * residual against this term; a filled-notch trim-path
  * switch leaves the mouth form exact (resid 0.002 after
- * the notch terms), so no gate is owed there. */
+ * the notch terms), so no gate is owed there.
  * Mouth-closed d<r (v426mouthclosedbite, margin scaling
  * v426mouthmarginscale): a canonical socket/keyhole mouth
  * (contour_arc_mouths [theta, r, w], theta < -pi) closes at
@@ -8681,7 +8683,6 @@ function outerContourPerim(
   // not exceeding the mouth or the perimeter, clearance
   // not past the band, knots unsorted / rising / out of
   // bounds) price nothing.
-  const lobes = (Array.isArray(e.contour_outer_lobes)
   // Lobe/channel clearance gap band (v426lobegapband,
   // elbowlobeband §4.1+§4.3): the channel record
   // (v426nonrecttrimrecord contour_outer_channels
@@ -8749,6 +8750,7 @@ function outerContourPerim(
     }
     return true;
   });
+  const lobes = gapLobes;
   const gapCorr: number[] = [];
   {
     const usedLobes = new Set<number>();
@@ -9107,6 +9109,7 @@ function outerContourPerim(
       }
       exact += target - already;
     }
+  }
   // Bottom-notch corrections (v426shallowbottomtrim, see
   // the docstring): after the cap like the notch
   // corrections. On a single-loop layer a trim trigger
@@ -13110,7 +13113,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             if (
               !filledChild.filled &&
               plausibleCollapse(child.collapse_mm) &&
-              child.collapse_mm <= toolR
+              child.collapse_mm <= toolR &&
               !bandFormsAt(child.collapse_bands_mm, toolR)
             ) {
               continue;
@@ -13614,7 +13617,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       if (
         !filledChild.filled &&
         plausibleCollapse(child.collapse_mm) &&
-        child.collapse_mm <= toolR
+        child.collapse_mm <= toolR &&
         !bandFormsAt(child.collapse_bands_mm, toolR)
       ) {
         continue;

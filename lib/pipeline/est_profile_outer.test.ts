@@ -474,6 +474,9 @@ describe("estProfile unequal V-notch trim (v426unequalvtrim)", () => {
       ],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(25.321, 3);
+  });
+});
+
 // Bottom-notch trim records (v426shallowbottomtrim,
 // nonrecttrimrecord §4.2): 50x50 outlines, quad excursion
 // [mouth,x1,h1,x2,h2] centred on the top edge,
@@ -1196,6 +1199,7 @@ describe("merged filled+shallow notch interaction (v426trimmergedloopnotch)", ()
       contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(33.215, 3); // stacked measured: 33.359 additive - delta/feed 0.144
+  });
 });
 
 // Notch-land interaction (v426trimnotchpairinteract,
@@ -1274,7 +1278,6 @@ describe("notch-land interaction (v426trimnotchpairinteract)", () => {
     expect(estProfile(L2, tool, st)).toBeCloseTo(30.854, 3);
   });
 });
-});
 
 // v426nonrecttrimrecord (trimrecord §4.1 / trimvnotch
 // §4.4): the general outer-channel trim record
@@ -1349,6 +1352,9 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
   });
 
   test("bulb chamber: clearance gates the correction off, factor 33.781 stands", () => {
+  });
+});
+
 // Lobe/channel clearance gap band (v426lobegapband,
 // elbowlobeband §4.1+§4.3): the channel record
 // (v426nonrecttrimrecord) gates the bridged price at
@@ -1419,6 +1425,15 @@ describe("estProfile/estFinish lobe/channel gap band (v426lobegapband)", () => {
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(33.781, 3);
   });
+
+  const hookEst = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 264, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.996,
+      contour_round_joins: joins(7),
+      ...extra,
+    });
+  const hookChannel = [[4, 68, -1.288, 2.406]] as [number, number, number, number][];
 
   test("hostile channel records price the factor, never invent a contour", () => {
     const hostile = [
@@ -2126,6 +2141,25 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
 
   test("guard: d >= clearance prices nothing (bridged regime unmoved)", () => {
     // Spiral record at d 3.175: clearance 2.343 < d, factor stands.
+    const L = layer({
+      perimeter_mm: 352, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 39.279,
+      contour_round_joins: joins(11),
+      contour_outer_lobes: [[4, 156, -3.004, 2.343, 2.02, 27.664, 2.342, 0]],
+    });
+    const bare = layer({
+      perimeter_mm: 352, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 39.279,
+      contour_round_joins: joins(11),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(estProfile(bare, tool, st), 9);
+  });
+
+  test("bulb gap: correction at d in [7.142, 7.176)", () => {
+    const L = layer({
+      perimeter_mm: 274, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
       contour_outer_lobes: [[4, 76, -1.717, 7.142, 2.02, 53.617, 3.175, 42.927, 7.141, 0.1]],
     });
     // d 7.159 in [7.142, 7.176); corr 59.654 contour.
@@ -2137,7 +2171,6 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
       perimeter_mm: 352, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 39.279,
       contour_round_joins: joins(11),
-      contour_outer_lobes: [[4, 156, -3.004, 2.343, 2.02, 27.664, 2.342, 0]],
       contour_outer_channels: [[4, 156, -3.004, 2.455]],
       contour_outer_lobes: [[4, 156, -3.004, 2.342, 2.02, 27.664, 2.341, 0]],
     });
@@ -2147,6 +2180,10 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
       contour_round_joins: joins(11),
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(estProfile(bare, tool, st), 6);
+    // EM4.8: feed 24, stepdown 2.4 -> 4 contour charges.
+    const t48 = makeEndmill(4.8, st);
+    expect(estProfile(bare, t48, st) - estProfile(L, t48, st))
+      .toBeCloseTo((4 * 144.062) / 24, 2);
   });
 
   test("guard: absent record prices the factor (stored est)", () => {
@@ -2173,6 +2210,8 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
         .toBeCloseTo(factorEst, 6);
     }
   });
+});
+
 // v426arcneighbourbite (twobiteshared §4.2): bite with
 // tangent convex arc neighbours BOTH sides. Flown
 // (offsetLoopAll moves, probe §0): R8+r5+R6 factor over
@@ -2528,6 +2567,8 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
 // records all keep the factor price. RED on the base: the
 // record is ignored and the closed pins read the factor.
 describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
+});
+
 // v426mouthmarginscale (mouthclosedbite §5.2 residual): the
 // canonical mouth-closed consumer subtracts S + 2w - margin in
 // a+0.02 < d < r, S = phi*d - 2d*(asin(a/d) + beta),
@@ -2574,8 +2615,6 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     expect(estFinish(L, em8, st)).toBeCloseTo(20.554, 3);
   });
 
-  test("socket270 EM9.8 (d=4.9): estProfile 34.595, estFinish 20.451", () => {
-    const L = socket270([[-4.712, 5, 0]]);
   test("keep-form socket270 EM8/EM9.8: margin stays 0.02, pins unmoved", () => {
     const L = socket270([[-4.712, 5, 0]]);
     expect(estProfile(L, em8, st)).toBeCloseTo(34.63, 3);
@@ -2584,7 +2623,6 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     expect(estFinish(L, em98, st)).toBeCloseTo(20.451, 3);
   });
 
-  test("keyhole270 wall15 EM8: walls drop out, same flown as socket270", () => {
   test("keep-form keyhole270 wall15 EM8: same flown as socket270", () => {
     const L = layer({
       perimeter_mm: 306.491, depth_mm: 8, loop_count: 1,
@@ -2856,13 +2894,12 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     };
     expect(estProfile(layer(est), tool, st)).toBeCloseTo(65.370, 3);
     expect(estFinish(layer(est), tool, st)).toBeCloseTo(38.316, 3);
-    // EM4.8: feed 24, stepdown 2.4 -> 4 contour charges.
-    const t = makeEndmill(4.8, st);
-    expect(estProfile(bare, t, st) - estProfile(L, t, st))
-      .toBeCloseTo((4 * 144.062) / 24, 2);
   });
 
   test("two gap pairs: correction twice through the cap", () => {
+    const hookChan: [number, number, number, number] = [6, 66, -1.288, 3.609];
+    const hookLobe = [6, 66, -1.288, 3.479, 3.02, 8.75, 3.175, 4.734, 3.478, 0.423];
+    const em7 = makeEndmill(7, st);
     const L = layer({
       perimeter_mm: 360, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 35.714,
@@ -2960,6 +2997,30 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     }
   });
 
+  // Tail cross-shift pins (lobegapband + mouthmarginscale)
+  // landed after the asymmouthjoin describe at stack merge;
+  // helpers re-declared locally (same fixtures).
+  const hookLayer = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 260, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.996,
+      contour_round_joins: joins(7),
+      contour_outer_channels: [[6, 66, -1.288, 3.609]],
+      contour_outer_lobes: [[6, 66, -1.288, 3.479, 3.02, 8.75, 3.175, 4.734, 3.478, 0.423]],
+      ...extra,
+    });
+  const em7 = makeEndmill(7, st);
+  const socket270 = (mouths?: unknown) =>
+    layer({
+      perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 17.657, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-4.712, 5]],
+      ...(mouths !== undefined ? { contour_arc_mouths: mouths } : {}),
+    } as PlanInputLayer["est"]);
+  const em8 = makeEndmill(8, st);
+  const em98 = makeEndmill(9.8, st);
+
   test("cross-shift: stored pair reprices identically, records unmutated", () => {
     const L = hookLayer();
     const snapshot = JSON.stringify(L.est);
@@ -2967,6 +3028,7 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     estFinish(L, em7, st);
     expect(estProfile(L, em7, st)).toBe(first);
     expect(JSON.stringify(L.est)).toBe(snapshot);
+  });
 
   test("cross-shift: stored record survives JSON round-trip, prices at gate and mid tools", () => {
     const stored = JSON.parse(

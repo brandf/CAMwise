@@ -1056,6 +1056,8 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
 // foot outside the mouth carry no record. RED on the
 // base: unequal reads [].
 describe("contourFactors outerVNotches unequal (v426unequalvtrim)", () => {
+});
+
 // contourFactors outerBottomNotches (v426shallowbottomtrim,
 // nonrecttrimrecord §4.2): three-line-seg excursions with
 // concave bottom corners and a non-widening bottom — the
@@ -1183,6 +1185,7 @@ describe("contourFactors outerBottomNotches (v426shallowbottomtrim)", () => {
     const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
     expect(contourFactors(rect).outerBottomNotches).toEqual([]);
   });
+});
 });
 
 // contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
@@ -3105,6 +3108,20 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
   });
 });
 });
+
+describe("contourFactors arcBites (v426asymmouthjoin)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
   const stair: ClassSeg[] = [
     line(0, 0, 80, 0), line(80, 0, 80, 15), line(80, 15, 65, 15),
     line(65, 15, 65, 25), line(65, 25, 50, 25), arc(45, 25, 5, 180, 0),
@@ -3139,6 +3156,11 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
   });
 
   test("two bites sharing a neighbour line / arc neighbour / rect: no record", () => {
+    const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+      kind: "line",
+      p1: { x: x1, y: y1 },
+      p2: { x: x2, y: y2 },
+    });
     const two: ClassSeg[] = [
       line(0, 0, 100, 0), line(100, 0, 100, 40), line(100, 40, 73, 40),
       arc(70, 40, 3, 180, 0), line(67, 40, 35, 40), arc(30, 40, 5, 180, 0),
@@ -3158,4 +3180,5 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     ];
     expect(contourFactors(rect).arcBites).toEqual([]);
   });
+});
 });

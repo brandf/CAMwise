@@ -1182,6 +1182,9 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
 // decision pins. Premise (trimoffsetd4 §4.1): an arc kissing a
 // line/arc at a non-sampled angle (zero determinant, no shared
 // vertex) gets no split cut in splitPiecesAtIntersections, so the
+});
+});
+
 // contour might drop to the empty-inset skip backstop. Census on
 // base 22204d8 (56-case grid: waist/dent/teeth/notch/tooth/arc-
 // notch sweeps) refutes the drop: at a tangency both branches are

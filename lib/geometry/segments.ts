@@ -2376,7 +2376,6 @@ export function contourFactors(segs: ClassSeg[]): {
   outerTabs: [number, number][];
   stairTreads: number[][];
   landRisers: [number, number, number, number][];
-  outerVNotches: [number, number][];
   outerBottomNotches: [number, number, number, number, number][];
   kinkJoinsOut: [number, number, number][];
   arcBites: [number, number, number, number, number, number, number][];
@@ -2976,9 +2975,9 @@ export function contourFactors(segs: ClassSeg[]): {
   // notch is excluded (outerNotches owns it); overlapping
   // chains keep the first record only.
   const outerBottomNotches: [number, number, number, number, number][] = [];
+  const bottomUsed = new Set<number>();
   if (n >= 5) {
     const ws = result.walkSegs;
-    const bottomUsed = new Set<number>();
     for (let i = 0; i < n; i++) {
       const prev = ws[(i + n - 1) % n]!;
       const s0 = ws[i]!;
