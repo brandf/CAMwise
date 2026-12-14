@@ -2524,10 +2524,6 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       const cur = Array.isArray(e0.contour_arc_mouths) ? e0.contour_arc_mouths : [];
       const inc = Array.isArray(v) ? (v as [number, number, number][]) : [];
       e0.contour_arc_mouths = [...cur, ...inc];
-    } else if (k === "contour_kink_joins_out") {
-      // v426kinkfinish: outward kink-join records concatenate
-      // (per outline), like contour_kink_joins.
-      e0.contour_kink_joins_out = [...tupleRecords<[number, number, number]>(e0.contour_kink_joins_out), ...tupleRecords<[number, number, number]>(v)];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -8053,7 +8049,7 @@ async function classifySolid(
   // symmetric V-notch, [width, depth, minArm] per unequal
   // one, [width, depth] legacy, rounded like the other
   // est fields.
-  const contourOuterVNotches: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number, number])[] =
+  const contourOuterVNotches: ([number, number] | [number, number, number] | [number, number, number, number, number, number])[] =
     contour.outerVNotches.map((r) =>
       r.length === 6
         ? [
@@ -8064,14 +8060,7 @@ async function classifySolid(
             r[4] < 0 ? -1 : pyRound(r[4], 3),
             r[5] < 0 ? -1 : pyRound(r[5], 3),
           ]
-        : r.length === 4
-          ? [
-              pyRound(r[0], 3),
-              pyRound(r[1], 3),
-              r[2] < 0 ? -1 : pyRound(r[2], 3),
-              r[3] < 0 ? -1 : pyRound(r[3], 3),
-            ]
-          : r.length === 3
+        : r.length === 3
             ? [pyRound(r[0], 3), pyRound(r[1], 3), pyRound(r[2], 3)]
             : [pyRound(r[0], 3), pyRound(r[1], 3)],
     );

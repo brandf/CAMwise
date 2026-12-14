@@ -6070,10 +6070,11 @@ function estPocketIsland(
       prims.push(
         { kind: "line", ax: W - d, ay: H - d, bx: c + r, by: H - d, sc: 2 },
         { kind: "arc", cx: c + r, cy: H, R: d, a0: -Math.PI / 2, sweep: 2 * Math.PI - alpha },
-        // The gap chord: join-arc end to the west north
-        // line's start, flown as a straight feed.
-        { kind: "line", ax: ex, ay: ey, bx: c - r, by: H - d },
-        { kind: "line", ax: c - r, ay: H - d, bx: d, by: H - d, ec: 3 },
+        // The flown diagonal (v426baycentreoffset): join-arc
+        // end straight to the west inset corner — chord to
+        // the west mouth line + west north line are never
+        // flown separately.
+        { kind: "line", ax: ex, ay: ey, bx: d, by: H - d, ec: 3 },
       );
     }
     prims.push({ kind: "line", ax: d, ay: H - d, bx: d, by: d, sc: 3, ec: 0 });
@@ -6416,12 +6417,19 @@ function estPocketIsland(
       // would price vanished rings of a wide-but-thin outer.
       const rectA = set.rect ? set.rect.hw - dK : 0;
       const rectB = set.rect ? set.rect.hh - dK : 0;
-      // Bay outer: ring forms iff dK < min(W,H)/2 and dK
-      // <= the shorter mouth land (classifyBay header).
+      // Bay outer: ring forms iff dK < min(W,H)/2 and, in
+      // the d >= r diagonal regime, dK <= min(trailing land,
+      // leading land + 2r) (v426baycentreoffset bound —
+      // leading-short rings form past the shorter land);
+      // d < r keeps the shorter-land bound.
       const bayForms =
         !set.bay ||
         (dK < Math.min(set.bay.W, set.bay.H) / 2 &&
-          dK <= Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c - set.bay.r) + 1e-9);
+          dK <=
+            (dK >= set.bay.r
+              ? Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c + set.bay.r)
+              : Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c - set.bay.r)) +
+              1e-9);
       if (set.bay ? !bayForms : set.rect ? rectA <= 0 || rectB <= 0 : rK <= 0) break;
       // Child collapse cap (v426islandcollapse, steinerchild
       // §4.4): the bbox half-width bounds a circular child's
@@ -7681,6 +7689,11 @@ interface BayForm {
   H: number;
   r: number;
   collapse: number | null;
+  /** Canonical bay centre (bay on north edge, u along it)
+   * from bay_outer_mm [side, centreOffset, radius]
+   * (v426baycentreoffset stack wiring); null when the
+   * record is absent/hostile — centred form stands. */
+  c: number | null;
 }
 function bayOuterForm(e: PlanInputLayer["est"], grossArea?: number): BayForm | null {
   const angles = e.corner_angles_deg ?? null;
@@ -7721,7 +7734,28 @@ function bayOuterForm(e: PlanInputLayer["est"], grossArea?: number): BayForm | n
     const c = rings[0]?.collapse_mm;
     if (typeof c === "number" && Number.isFinite(c) && c > 0) collapse = c;
   }
-  return { W, H, r, collapse };
+  // Centre record (bayclipmirror): canonical c as in
+  // estPocketIsland's bay proof. Present-but-invalid
+  // records carry no centre (scalar centred form stands,
+  // never invented).
+  let c: number | null = null;
+  const rec = e.bay_outer_mm;
+  if (
+    Array.isArray(rec) && rec.length === 3 &&
+    rec.every((v) => Number.isFinite(v)) &&
+    Number.isInteger(rec[0]) && rec[0]! >= 0 && rec[0]! <= 3 &&
+    Math.abs(rec[2]! - r) <= 0.01
+  ) {
+    const side = rec[0]!;
+    const horiz = side === 0 || side === 2;
+    const recW = horiz ? bw : bh;
+    const recH = (horiz ? bh : bw) - rec[2]!;
+    if (Math.abs(recW - W) <= 0.01 && Math.abs(recH - H) <= 0.01) {
+      const cand = side === 0 || side === 3 ? rec[1]! : W - rec[1]!;
+      if (cand - r > 0.01 && W - cand - r > 0.01) c = cand;
+    }
+  }
+  return { W, H, r, collapse, c };
 }
 
 /** True offset-ring length of a bay outline at inset d
@@ -7735,6 +7769,13 @@ function bayOuterForm(e: PlanInputLayer["est"], grossArea?: number): BayForm | n
  * bound (collapse / centred land / min(W,H)/2). */
 function bayRingLen(bay: BayForm, d: number): number {
   const { W, H, r } = bay;
+  // Centre-known d >= r: exact diagonal form
+  // (v426baycentreoffset); null (past its bound) falls
+  // back to the centred form below.
+  if (d >= r && bay.c !== null) {
+    const exact = bayGapRingMm(W, H, r, bay.c, d);
+    if (exact !== null) return exact;
+  }
   if (d <= r / 2) {
     const lines = 2 * (W + H) - 8 * d - 2 * Math.sqrt(Math.max(0, r * r - 2 * r * d));
     const arc = (r - d) * (Math.PI + 2 * Math.asin(Math.min(1, d / Math.max(r - d, 1e-9))));
@@ -8134,9 +8175,11 @@ export function estPocket(
       ? bayOuterForm(e)
       : null;
   const bayBound =
-    bay !== null && bay.collapse !== null
-      ? Math.min(bay.collapse, bay.W / 2 - bay.r + 0.1)
-      : null;
+    bay !== null && bay.c !== null
+      ? Math.min(bay.c - bay.r, bay.W - bay.c + bay.r) + 0.1
+      : bay !== null && bay.collapse !== null
+        ? Math.min(bay.collapse, bay.W / 2 - bay.r + 0.1)
+        : null;
   if (bay !== null && bayBound !== null && genWallOff > 0 && genWallOff < bayBound) {
     const ringLens: number[] = [];
     for (let k = 0; ; k++) {
@@ -8590,30 +8633,6 @@ export function estPocket(
   return islandClipBound !== null ? Math.max(total, islandClipBound) : total;
 }
 
-/** Band proof (v426pinchbandrecord): true iff plan offset d
- * lies inside a classifier-emitted forming interval
- * (collapse_bands_mm / contour_bands_mm — form-after-null
- * bands above the single collapse/max value, loopFormBandsMm).
- * A skip predicate must not skip at such a d whatever the
- * single value says; bands never create a skip (null gaps
- * between bands are sampled null, not proven null).
- * Hostile/stored records: non-array, non-pair, non-finite,
- * negative, inverted, or >9999 intervals are ignored (price
- * as absent, never invented); at most 64 intervals read, so
- * a hostile record's over-charge is bounded by the one
- * contour/ring it can resurrect. */
-function bandFormsAt(bands: unknown, d: number): boolean {
-  if (!Array.isArray(bands) || !Number.isFinite(d) || d < 0) return false;
-  for (const b of bands.slice(0, 64)) {
-    if (!Array.isArray(b) || b.length !== 2) continue;
-    const [lo, hi] = b as [unknown, unknown];
-    if (typeof lo !== "number" || typeof hi !== "number") continue;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-    if (lo < 0 || hi < lo || hi > 9999) continue;
-    if (d >= lo && d <= hi) return true;
-  }
-  return false;
-}
 
 /** Bottom-notch chain correction (v426shallowbottomtrim):
  * the flown offset form of one three-line-seg excursion
@@ -10112,7 +10131,6 @@ function outerContourPerim(
   ) {
     return steiner;
   }
-  const anyFilled = notchRecords.some(([w]) => d > w / 2);
   // Bottom-notch records (v426shallowbottomtrim): priced
   // per record by bottomNotchCorrection; a trimming
   // bottom notch switches the loop to the trimming
@@ -15019,9 +15037,12 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       const bay = bayOuterForm(e, gross);
       if (
         bay !== null &&
-        toolR < bay.W / 2 - bay.r + 0.1 &&
+        toolR <
+          (bay.c !== null
+            ? Math.min(bay.c - bay.r, bay.W - bay.c + bay.r) + 0.1
+            : bay.W / 2 - bay.r + 0.1) &&
         toolR < Math.min(bay.W, bay.H) / 2 &&
-        (bay.collapse === null || toolR < bay.collapse)
+        (bay.c !== null || bay.collapse === null || toolR < bay.collapse)
       ) {
         contourPerim = bayRingLen(bay, toolR);
       }

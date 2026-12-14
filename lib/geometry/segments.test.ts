@@ -1213,31 +1213,31 @@ describe("contourFactors outerVNotches lands (v426twonotchinteract)", () => {
     loop([[0, 0], [120, 0], [120, 50], [40 + g + w, 50],
       [40 + g + w / 2, 50 - h], [40 + g, 50], [40, 50], [40, 80], [0, 80]]);
 
-  test("V8x10 2 mm from riser reads [8, 10, -1, 2]", () => {
-    expect(contourFactors(step(8, 10, 2)).outerVNotches).toEqual([[8, 10, -1, 2]]);
+  test("V8x10 2 mm from riser reads [8, 10, -1, 2, -1, 30]", () => {
+    expect(contourFactors(step(8, 10, 2)).outerVNotches).toEqual([[8, 10, -1, 2, -1, 30]]);
   });
 
-  test("channel V, land 2 both sides, reads [8, 10, 2, 2]", () => {
+  test("channel V, land 2 both sides, reads [8, 10, 2, 2, 30, 30]", () => {
     const ch = loop([[0, 0], [120, 0], [120, 80], [52, 80], [52, 50],
       [50, 50], [46, 40], [42, 50], [40, 50], [40, 80], [0, 80]]);
-    expect(contourFactors(ch).outerVNotches).toEqual([[8, 10, 2, 2]]);
+    expect(contourFactors(ch).outerVNotches).toEqual([[8, 10, 2, 2, 30, 30]]);
   });
 
   test("pair gap and convex-corner land carry -1 (additive-exact)", () => {
     const pair = loop([[0, 0], [120, 0], [120, 50], [56, 50], [54, 30],
       [52, 50], [50, 50], [48, 30], [46, 50], [0, 50]]);
     expect(contourFactors(pair).outerVNotches).toEqual(
-      [[4, 20, -1, -1], [4, 20, -1, -1]]);
+      [[4, 20, -1, -1, -1, -1], [4, 20, -1, -1, -1, -1]]);
     const corner = loop([[0, 0], [120, 0], [120, 50], [118, 50],
       [116, 30], [114, 50], [0, 50]]);
-    expect(contourFactors(corner).outerVNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(corner).outerVNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
   });
 
   test("CW-wound step V swaps the land sides", () => {
     const cw: ClassSeg[] = [...step(8, 10, 2)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerVNotches).toEqual([[8, 10, 2, -1]]);
+    expect(contourFactors(cw).outerVNotches).toEqual([[8, 10, 2, -1, 30, -1]]);
   });
 });
 
@@ -3232,7 +3232,6 @@ describe("contourFactors arcBites (v426asymmouthjoin)", () => {
     ];
     expect(contourFactors(rect).arcBites).toEqual([]);
   });
-});
 });
 
 describe("roundJoinsOut far-join clearance records (v426farjoinland)", () => {

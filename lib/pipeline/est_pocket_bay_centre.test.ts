@@ -152,6 +152,30 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     });
   }
 
+
+  // Stack wiring (cohort G rebase onto bayclipmirror):
+  // bay_outer_mm [0, cx, r] supplies the centre; est =
+  // flown + 0.200 approach on every censused form,
+  // leading-short included (bound min(trailing,
+  // leading+2r), diagonal ring form).
+  const centred: [string, number, number, number, number, number, number, number][] = [
+    ["80x80 r5 cx40", 80, 80, 5, 40, 35.051, 131.157, 131.357215],
+    ["80x80 r5 cx25", 80, 80, 5, 25, 20.051, 79.607, 79.807015],
+    ["80x80 r5 cx55", 80, 80, 5, 55, 20.051, 115.798, 115.997757],
+    ["80x80 r5 cx65", 80, 80, 5, 65, 10.051, 80.765, 80.964796],
+    ["80x60 r8 cx40", 80, 60, 8, 40, 32.001, 96.597, 96.79724],
+    ["80x60 r8 cx55", 80, 60, 8, 55, 17.001, 98.665, 98.864952],
+    ["40x40 r5 cx20", 40, 40, 5, 20, 15.051, 29.162, 29.362218],
+    ["40x40 r5 cx25", 40, 40, 5, 25, 10.051, 38.169, 38.368805],
+  ];
+  for (const [name, W, H, r, cx, collapse, flown, pin] of centred) {
+    test(`centre-wired ${name}: est = flown ${flown} + 0.200`, () => {
+      const l: any = bay(W, H, r, collapse);
+      l.est.bay_outer_mm = [0, cx, r];
+      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
+    });
+  }
+
   // bayGapRingMm: exact flown ring lengths (pocketRings segs
   // with west line replaced by the flown diagonal, probe3
   // 960-case grid). Centre moves the length; leading-short
@@ -216,10 +240,10 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     const l = bay(80, 80, 5, 20.051);
     expect(estPocket(l, tool, st, null, 0, 0)).toBe(estPocket(l, tool, st, null, 0, 0));
   });
-  test("hostile: bay_outer_mm present/hostile ignored on base", () => {
+  test("hostile: bay_outer_mm hostile ignored, valid centre wires in", () => {
     const l: any = bay(80, 80, 5, 35.051);
     l.est.bay_outer_mm = [0, 55, 5];
-    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(115.997757, 6);
     l.est.bay_outer_mm = [9, NaN, -5];
     expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
     l.est.bay_outer_mm = "bogus";
