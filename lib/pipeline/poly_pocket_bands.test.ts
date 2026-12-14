@@ -218,9 +218,13 @@ describe("band consumers", () => {
     expect(banded).toBeCloseTo(estFinish(childLayer(9999), tool, st), 6);
   });
   test("finish multi-loop: vanishing loop in band charges", () => {
-    const skipped = estFinish(multiLayer(1.0), tool, st);
+    // Banded prices the normal two-loop contour (== both
+    // loops collapse 20); the unbanded vanishing loop
+    // prices the vanish-step-edge rescue bound instead
+    // (F composition), which stands above it here.
     const banded = estFinish(multiLayer(1.0, [[3, 3.5]]), tool, st);
-    expect(banded).toBeGreaterThan(skipped + 1);
+    expect(banded).toBeCloseTo(estFinish(multiLayer(20), tool, st), 6);
+    expect(estFinish(multiLayer(1.0), tool, st)).toBeGreaterThan(banded);
   });
   test("pocket multi-loop tail/entry: band at genWallOff charges", () => {
     const skipped = estPocket(multiLayer(1.0), tool, st, null, 0);

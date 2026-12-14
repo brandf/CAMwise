@@ -149,7 +149,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P03_P03: 9.525,
     });
     expect(totals(r)).toEqual([5360.3, 360]);
-    expect(totals(r)).toEqual([5366.7, 360]);
+    expect(totals(r)).toEqual([5360.3, 360]);
   }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db

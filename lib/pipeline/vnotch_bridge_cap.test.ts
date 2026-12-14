@@ -83,8 +83,9 @@ describe("v426vnotchbridgecap: charged V-notch correction bound", () => {
     expect(estProfile(layer([[4, 20]]), tool, st)).toBeCloseTo(27.160, 3);
     expect(estFinish(layer([[4, 20]]), tool, st)).toBeCloseTo(15.649, 3);
     expect(estProfile(layer(), tool, st)).toBeCloseTo(ABSENT_P, 3);
-    // Unequal cohort form [w,h,minArm] rides verbatim.
-    expect(estProfile(layer([[4, 20, 1.5]]), tool, st)).toBeCloseTo(27.160, 3);
+    // Unequal cohort form [w,h,minArm] rides verbatim
+    // (F unequal pricing: 27.163 composed).
+    expect(estProfile(layer([[4, 20, 1.5]]), tool, st)).toBeCloseTo(27.163, 3);
     expect(estProfile(layer([[0, 20], [4, -1], [Number.NaN, 20],
       [4, Number.POSITIVE_INFINITY]]), tool, st)).toBeCloseTo(ABSENT_P, 3);
     // Wide-shallow / huge-square already price the absent form.
@@ -123,12 +124,13 @@ describe("v426vnotchbridgecap: charged V-notch correction bound", () => {
       .toBeCloseTo(STEINER_P, 3);
   });
 
-  test("RED malformed field/entry prices absent form, never throws", () => {
-    expect(estProfile(layer(42), tool, st)).toBeCloseTo(ABSENT_P, 3);
-    expect(estProfile(layer([null]), tool, st)).toBeCloseTo(ABSENT_P, 3);
-    expect(estProfile(layer([["4", "20"]]), tool, st)).toBeCloseTo(ABSENT_P, 3);
-    // Malformed sibling does not kill the legit record.
-    expect(estProfile(layer([[4, 20], null, "x"]), tool, st)).toBeCloseTo(27.160, 3);
+  test("RED malformed field/entry prices Steiner, never throws", () => {
+    // F plausibleTupleList guard: a malformed whole field
+    // or entry is a bogus record, Steiner per loop.
+    expect(estProfile(layer(42), tool, st)).toBeCloseTo(STEINER_P, 3);
+    expect(estProfile(layer([null]), tool, st)).toBeCloseTo(STEINER_P, 3);
+    expect(estProfile(layer([["4", "20"]]), tool, st)).toBeCloseTo(ABSENT_P, 3); // string entry filtered, absent form
+    expect(estProfile(layer([[4, 20], null, "x"]), tool, st)).toBeCloseTo(STEINER_P, 3);
   });
 
   test("cross-shift: stored round-trip and repeat plan identical", () => {

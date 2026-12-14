@@ -2616,11 +2616,149 @@ export function filledTrimEvents(
  * goes null. Classify cost bounded: <=256+256 inward /
  * <=512+512 outward probes plus <=64 edge bisections, and
  * the tail scan runs only when form-after-null was found. */
-export function loopFormBandsMm(
+function loopFormBandsScanZeroMm(
   loop: Loop,
   pts: Pt[],
   dir: -1 | 1,
 ): [number, number][] {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const bw = Math.max(...xs) - Math.min(...xs);
+  const bh = Math.max(...ys) - Math.min(...ys);
+  if (!Number.isFinite(bw) || !Number.isFinite(bh)) return [];
+  const top = dir < 0 ? Math.min(bw, bh) / 2 + 0.1 : Math.max(bw, bh) + 0.1;
+  let hi = top;
+  let guard = 0;
+  const cap = dir < 0 ? 10 : 6;
+  while (offsetLoop(loop, dir * hi) && guard < cap) { hi = hi * 2 + 0.1; guard++; }
+  if (offsetLoop(loop, dir * hi)) return [];
+  if (hi > top) return []; // bracket doubled: unscanned above top
+  // Scan from 0 for the first proven null, not bisection:
+  // a WIDE band (poly V-notch pocket [3.51,4.68] under a
+  // 15.1 bracket) catches the bisection midpoint inside the
+  // band and it converges to the band top, scanning above
+  // it finds nothing. Guard-step samples from 0 find the
+  // first null sample; forming samples after it are bands.
+  const probeCap = 256;
+  const step = dir < 0
+    ? Math.max(0.1, top / probeCap)
+    : Math.max(0.05, top / probeCap);
+  const samples: { d: number; forms: boolean }[] = [];
+  for (let k = 1; k <= probeCap; k++) {
+    const d = k * step;
+    if (d > top + 1e-9) break;
+    samples.push({ d: Math.min(d, top), forms: offsetLoop(loop, dir * Math.min(d, top)) !== null });
+  }
+  const firstNullIdx = samples.findIndex((s) => !s.forms);
+  if (firstNullIdx < 0) return [];
+  const firstNull = samples[firstNullIdx]!.d;
+  let lastForm = -1;
+  for (const s of samples.slice(firstNullIdx)) if (s.forms) lastForm = Math.max(lastForm, s.d);
+  if (lastForm < 0) return [];
+  const tailStep = step / 5;
+  for (let k = 1; k <= probeCap / 2; k++) {
+    const d = lastForm + k * tailStep;
+    if (d > top + 1e-9) break;
+    samples.push({ d: Math.min(d, top), forms: offsetLoop(loop, dir * Math.min(d, top)) !== null });
+  }
+  samples.sort((a, b) => a.d - b.d);
+  interface Span { first: number; last: number; prevNull: number; nextNull: number }
+  const spans: Span[] = [];
+  let prevNull = firstNull;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i]!.d <= firstNull) continue;
+    const s = samples[i]!;
+    if (!s.forms) { prevNull = s.d; continue; }
+    const cur = spans[spans.length - 1];
+    if (cur && s.d - cur.last <= step + 1e-9) {
+      cur.last = s.d;
+    } else {
+      spans.push({ first: s.d, last: s.d, prevNull, nextNull: top });
+    }
+  }
+  for (const span of spans) {
+    const after = samples.find((s) => s.d > span.last && !s.forms);
+    span.nextNull = after ? after.d : top;
+  }
+  while (spans.length > 32) {
+    let best = 0;
+    let bestGap = Infinity;
+    for (let i = 0; i + 1 < spans.length; i++) {
+      const gap = spans[i + 1]!.first - spans[i]!.last;
+      if (gap < bestGap) { bestGap = gap; best = i; }
+    }
+    spans[best]!.last = spans[best + 1]!.last;
+    spans[best]!.nextNull = spans[best + 1]!.nextNull;
+    spans.splice(best + 1, 1);
+  }
+  const bisectEdge = (nullD: number, formD: number): number => {
+    let a = nullD, b = formD;
+    for (let i = 0; i < 16; i++) {
+      const mid = (a + b) / 2;
+      if (offsetLoop(loop, dir * mid)) b = mid; else a = mid;
+      if (Math.abs(b - a) < 1e-4) break;
+    }
+    return a; // proven-null side: interval covers the band
+  };
+  return spans.map((span) => {
+    const loEdge = bisectEdge(span.prevNull, span.first);
+    const hiEdge = span.nextNull > span.last && offsetLoop(loop, dir * span.nextNull)
+      ? span.nextNull
+      : bisectEdge(span.nextNull, span.last);
+    return [
+      Math.max(0, Math.floor(loEdge * 1000) / 1000),
+      Math.ceil(hiEdge * 1000) / 1000,
+    ] as [number, number];
+  });
+}
+
+/** Forming intervals above the first proven null
+ * (v426pinchbandrecord): offsetLoop null-ness is non-monotone
+ * for pinched loops/islands — hairline form bands (<=0.02 mm
+ * wide at 0.01 mm census resolution, comb period ~0.02-0.08)
+ * hide above the collapse/max single value, and above the
+ * last band the pinch-guard scans detect (spike w3: guard
+ * return 15.847, bands to 17.32; V40x30 w14dep24 island:
+ * 20.967, form at 36.0). A single value cannot carry that:
+ * the classifier emits these intervals (collapse_bands_mm /
+ * contour_bands_mm) and every estimator skip predicate
+ * consults them — a plan offset inside a band forms,
+ * whatever the single value says. Bands never lower a price:
+ * null gaps between bands are sampled null at scan
+ * resolution, not proven null, so no skip is taken on band
+ * evidence below/inside the span beyond the single value's
+ * own test, and the raised single-value bound stands.
+ * Detection mirrors the guard scans' step floors (inward
+ * max(0.1, range/256), outward max(0.05, range/256) — half
+ * the outward guard's 512 cap, classify cost — over
+ * (firstNull, bracketTop]), then a denser tail scan (step/5,
+ * half the probe cap) above the last detected form, where the
+ * missed hairline bands hide. Forming samples closer than
+ * one coarse step merge into one interval (the gap holds no
+ * proven null wider than the step — err-toward-charging);
+ * interval edges bisect to the proven-null neighbour and
+ * round outward (lo floor / hi ceil, 3 dp). At most 32
+ * intervals (smallest gaps merge first — hostile records
+ * bounded). Empty when no form-after-null is detected (legit
+ * monotone loops: records byte-identical), when the bracket
+ * doubled past bracketTop (unscanned above it — the single
+ * value stays err-charging there), or when the offset never
+ * goes null. Classify cost bounded: <=256+256 inward /
+ * <=512+512 outward probes plus <=64 edge bisections, and
+ * the tail scan runs only when form-after-null was found. */
+
+export function loopFormBandsMm(
+  loop: Loop,
+  pts: Pt[],
+  dir: -1 | 1,
+  scanFromZero = false,
+): [number, number][] {
+  // Poly chord loops (cohort G polyislandbands/
+  // polypocketbands): scan-from-0 single-form bands —
+  // the wide band under the bracket (V pocket
+  // [3.51,4.68]) and monotone spline pockets (no band;
+  // the E lobe scan would emit a phantom wide band over
+  // a collapse the generator flies no ring past).
+  if (scanFromZero) return loopFormBandsScanZeroMm(loop, pts, dir);
   // Stack composition (cohort E): HEAD offsetLoop is null
   // wherever the offset splits into lobes, so the slice's
   // single-form hairline bands no longer exist — the form

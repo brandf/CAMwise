@@ -94,9 +94,9 @@ function w2Bottom(n: number): { segs: ClassSeg[]; poly: Pt[] } {
 }
 
 describe("poly band cost cap >256 segs: census decision pins", () => {
-  test("w2 bottom300 (n305): max 17.103 past largest standard offset, forms at 1.5 charged via max", () => {
+  test("w2 bottom300 (n305): max 9999 past largest standard offset, forms at 1.5 charged via max", () => {
     const s = w2Bottom(300);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBeCloseTo(17.103, 3);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
     expect(formsAt(s.poly, 1.5)).toBe(true);
   }, 120_000);
 

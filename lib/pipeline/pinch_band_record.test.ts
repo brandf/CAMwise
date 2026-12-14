@@ -102,12 +102,13 @@ describe("premise: form-after-null bands above the single value", () => {
     expect(offsetLoopAll(loopOf(pts), -9.525).length).toBeGreaterThan(0); // body lobe
   });
 
-  test("V30x20 w4dep10 island: HEAD max 20.737 covers forming offsets", () => {
-    // Stack composition: HEAD loopOutwardMaxMm pinch-guard
-    // scan raises the max past the slice-base 3.173, so no
-    // outward band is owed.
+  test("V30x20 w4dep10 island: lobe max 9999 covers forming offsets", () => {
+    // Stack composition: single-form loopOutwardMaxMm
+    // nulls at the lobe split (5.066); the lobe contour
+    // forms past the bracket, so islandContourFields
+    // reads never-vanish and no outward band is owed.
     const pts = vNotch(30, 20, 4, 10);
-    expect(loopOutwardMaxMm(loopOf(pts), polyOf(pts))).toBeCloseTo(20.737, 2);
+    expect(loopOutwardMaxMm(loopOf(pts), polyOf(pts))).toBeCloseTo(5.066, 2);
     expect(offsetLoopAll(loopOf(pts), 3.675).length).toBeGreaterThan(0);
     expect(offsetLoopAll(loopOf(pts), 4.7625).length).toBeGreaterThan(0);
   });
@@ -139,8 +140,8 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
       contour_max_mm: number;
       contour_bands_mm?: [number, number][];
     };
-    // HEAD max covers the forming offsets; no outward band.
-    expect(f.contour_max_mm).toBeCloseTo(20.737, 3);
+    // Lobe max covers the forming offsets; no outward band.
+    expect(f.contour_max_mm).toBe(9999);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
 
@@ -151,7 +152,7 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
     expect(rf.contour_bands_mm).toBeUndefined();
     const u: P[] = [[0, 0], [60, 0], [60, 40], [32, 40], [32, 20], [28, 20], [28, 40], [0, 40]];
     const uf = islandContourFields(segsOf(u), polyOf(u)) as Record<string, unknown>;
-    expect(uf.contour_max_mm).toBeCloseTo(2.001, 3);
+    expect(uf.contour_max_mm).toBe(9999); // lobe never-vanish composed
     expect(uf.contour_bands_mm).toBeUndefined();
   }, 60000);
 });

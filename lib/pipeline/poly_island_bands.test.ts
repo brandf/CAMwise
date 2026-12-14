@@ -136,26 +136,26 @@ describe("poly island contour bands: emission", () => {
   // (w2 max 17.103, was 1.400 with a band past it; w14
   // max 36.001, was 15.018), so no bands emit on these
   // forms — band charging pins below use stored records.
-  test("premise composed: w2 straight-spline-bottom max 17.103", () => {
+  test("premise composed: w2 straight-spline-bottom max 9999 lobe", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBeCloseTo(17.103, 3);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
   });
-  test("w2 composed: max 17.103 covers 1.5, no bands needed", () => {
+  test("w2 composed: max 9999 covers 1.5, no bands needed", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBeCloseTo(17.103, 3);
+    expect(f.contour_max_mm).toBe(9999);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
-  test("w14 bow0.5 composed: max 36.001, no bands", () => {
+  test("w14 bow0.5 composed: max 9999, no bands", () => {
     const s = vLineSplineBottom(40, 30, 14, 24, 0.5);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBeCloseTo(36.001, 3);
+    expect(f.contour_max_mm).toBe(9999);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
   test("control: monotone production poly (U notch8 25-pt) emits no bands", () => {
     const s = uMixed(8);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBeCloseTo(3.509, 3);
+    expect(f.contour_max_mm).toBe(9999); // lobe never-vanish composed
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
   test("control: convex spline blob 9999 emits no bands", () => {

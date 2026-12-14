@@ -151,7 +151,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
     // perim + cap*d - 2*36.947, only (cap-5.420)*d
     // above the below-cap two-correction price.
     const L = layer({
-      ...base, contour_round: 28.566,
+      ...base, contour_sharp: 16,
       contour_outer_notches: [[4, 20], [4, 20]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(23.739, 3);
