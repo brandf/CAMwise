@@ -1023,6 +1023,335 @@ function distToClassSeg(p: Pt, s: ClassSeg): number {
 }
 
 /**
+ * A prepared guard rest (v426guardringgrid, guardrestgrid
+ * §4.2 large-threshold form; supersedes the unmerged
+ * guardrestgrid/seggougescan scans on stack): every flat
+ * seg (or guard chord) with its bbox, shared by all
+ * junctions in one contourFactors call with incident-index
+ * skips, plus a bbox tree over the entries in wire order
+ * when the rest is large. The guard mirrors below read
+ * only the verdict guardD < threshold, so the scan is an
+ * exact threshold scan. A tree query expands best-first
+ * by bbox lower bound (ring expansion generalized: nearer
+ * child first, a node pruned when its bbox gap reaches
+ * the threshold): any seg closer than threshold sits in
+ * nodes whose bbox gap is below threshold, so pruning/
+ * ordering cannot drop a refusal, only find it earlier.
+ * Census drove the form: at large thresholds (blob dMax
+ * ~26.6, nearest rest seg ~threshold at the crossing) a
+ * coarse-grid square scan checks every candidate in the
+ * square, and a cell-ring expansion's cell machinery
+ * (pushCell/sort/map, ~55% of blob256 guard time in
+ * profile) costs more than its ordering saves; the tree
+ * keeps the ordering with typed-array nodes and no cells,
+ * and prunes far boundary arcs at high nodes on bracket-
+ * doubling probes. Below tree size the bbox lower-bound
+ * scan stands. Exactness needs every dist finite:
+ * preparation records all-finite-and-bounded (|v| <= 1e150,
+ * squared terms cannot overflow), and a non-finite/
+ * unbounded rest, sample point, or threshold falls back
+ * to the verbatim full-min scan — a NaN dist poisons
+ * Math.min to NaN and the sample never refuses, which is
+ * the generator's verdict bit-for-bit. The swing guard
+ * keeps its own prepared rest (swingPrepareRest).
+ */
+interface GuardEntry {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  seg: ClassSeg | null;
+  a: Pt | null;
+  b: Pt | null;
+}
+
+interface GuardRest {
+  entries: GuardEntry[];
+  minXs: Float64Array;
+  maxXs: Float64Array;
+  minYs: Float64Array;
+  maxYs: Float64Array;
+  finite: boolean;
+  // Bbox tree over entry index ranges [lo, hi) in wire
+  // order (balanced split-half, leaf <= 8 entries); empty
+  // below tree size. Node 0 is the root.
+  nodeMinX: Float64Array;
+  nodeMaxX: Float64Array;
+  nodeMinY: Float64Array;
+  nodeMaxY: Float64Array;
+  nodeLeft: Int32Array;
+  nodeRight: Int32Array;
+  nodeLo: Int32Array;
+  nodeHi: Int32Array;
+  stack: Int32Array;
+}
+
+const guardBounded = (v: number): boolean =>
+  Number.isFinite(v) && Math.abs(v) <= 1e150;
+
+function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
+  const rest: GuardRest = {
+    entries,
+    minXs: Float64Array.from(entries, (e) => e.minX),
+    maxXs: Float64Array.from(entries, (e) => e.maxX),
+    minYs: Float64Array.from(entries, (e) => e.minY),
+    maxYs: Float64Array.from(entries, (e) => e.maxY),
+    finite,
+    nodeMinX: new Float64Array(0),
+    nodeMaxX: new Float64Array(0),
+    nodeMinY: new Float64Array(0),
+    nodeMaxY: new Float64Array(0),
+    nodeLeft: new Int32Array(0),
+    nodeRight: new Int32Array(0),
+    nodeLo: new Int32Array(0),
+    nodeHi: new Int32Array(0),
+    stack: new Int32Array(128),
+  };
+  const n = entries.length;
+  if (!finite || n < 64) return rest;
+  const minX: number[] = [];
+  const maxX: number[] = [];
+  const minY: number[] = [];
+  const maxY: number[] = [];
+  const left: number[] = [];
+  const right: number[] = [];
+  const los: number[] = [];
+  const his: number[] = [];
+  const build = (lo: number, hi: number): number => {
+    const idx = los.length;
+    los.push(lo);
+    his.push(hi);
+    left.push(-1);
+    right.push(-1);
+    let a = Infinity;
+    let b = -Infinity;
+    let c = Infinity;
+    let d = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      a = Math.min(a, rest.minXs[i]!);
+      b = Math.max(b, rest.maxXs[i]!);
+      c = Math.min(c, rest.minYs[i]!);
+      d = Math.max(d, rest.maxYs[i]!);
+    }
+    minX.push(a);
+    maxX.push(b);
+    minY.push(c);
+    maxY.push(d);
+    if (hi - lo > 8) {
+      const mid = (lo + hi) >> 1;
+      left[idx] = build(lo, mid);
+      right[idx] = build(mid, hi);
+    }
+    return idx;
+  };
+  build(0, n);
+  rest.nodeMinX = Float64Array.from(minX);
+  rest.nodeMaxX = Float64Array.from(maxX);
+  rest.nodeMinY = Float64Array.from(minY);
+  rest.nodeMaxY = Float64Array.from(maxY);
+  rest.nodeLeft = Int32Array.from(left);
+  rest.nodeRight = Int32Array.from(right);
+  rest.nodeLo = Int32Array.from(los);
+  rest.nodeHi = Int32Array.from(his);
+  return rest;
+}
+
+function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
+  let finite = true;
+  const entries = flat.map((seg): GuardEntry => {
+    if (seg.kind === "arc" || seg.kind === "circle") {
+      finite &&=
+        guardBounded(seg.c.x) && guardBounded(seg.c.y) && guardBounded(seg.r);
+      if (seg.kind === "arc") {
+        finite &&= guardBounded(seg.a0) && guardBounded(seg.a1);
+      }
+      const ar = Math.abs(seg.r);
+      return {
+        seg,
+        a: null,
+        b: null,
+        minX: seg.c.x - ar,
+        maxX: seg.c.x + ar,
+        minY: seg.c.y - ar,
+        maxY: seg.c.y + ar,
+      };
+    }
+    const pts = seg.kind === "poly" ? seg.pts : [seg.p1, seg.p2];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const q of pts) {
+      finite &&= guardBounded(q.x) && guardBounded(q.y);
+      minX = Math.min(minX, q.x);
+      maxX = Math.max(maxX, q.x);
+      minY = Math.min(minY, q.y);
+      maxY = Math.max(maxY, q.y);
+    }
+    return { seg, a: null, b: null, minX, maxX, minY, maxY };
+  });
+  return guardFinishRest(entries, finite);
+}
+
+function guardPrepareChords(chords: [Pt, Pt][]): GuardRest {
+  let finite = true;
+  const entries = chords.map(([a, b]): GuardEntry => {
+    finite &&=
+      guardBounded(a.x) && guardBounded(a.y) &&
+      guardBounded(b.x) && guardBounded(b.y);
+    return {
+      seg: null,
+      a,
+      b,
+      minX: Math.min(a.x, b.x),
+      maxX: Math.max(a.x, b.x),
+      minY: Math.min(a.y, b.y),
+      maxY: Math.max(a.y, b.y),
+    };
+  });
+  return guardFinishRest(entries, finite);
+}
+
+/** Exact guard verdict at one sample point: is the min dist
+ * to the rest (skipping indices skipA/skipB, -1 for none)
+ * below threshold? See GuardRest for the exactness argument. */
+function guardRefusedAt(
+  rest: GuardRest,
+  p: Pt,
+  threshold: number,
+  skipA: number,
+  skipB: number,
+): boolean {
+  // threshold <= 0 or NaN never refuses (dist >= 0, and a
+  // NaN-poisoned min compares false either way).
+  if (!(threshold > 0)) return false;
+  const entries = rest.entries;
+  const dist = (e: GuardEntry): number =>
+    e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!);
+  if (
+    !rest.finite ||
+    !guardBounded(p.x) ||
+    !guardBounded(p.y) ||
+    !Number.isFinite(threshold)
+  ) {
+    let guardD = Infinity;
+    for (let i = 0; i < entries.length; i++) {
+      if (i === skipA || i === skipB) continue;
+      guardD = Math.min(guardD, dist(entries[i]!));
+    }
+    return guardD < threshold;
+  }
+  // Inflated so float rounding in the bbox gap / query
+  // square can only add candidates, never drop a refusal.
+  const inflated = threshold * (1 + 1e-12);
+  const inflated2 = inflated * inflated;
+  const { minXs, maxXs, minYs, maxYs } = rest;
+  const candidateRefuses = (i: number): boolean => {
+    const dx = Math.max(minXs[i]! - p.x, 0, p.x - maxXs[i]!);
+    if (dx >= inflated) return false;
+    const dy = Math.max(minYs[i]! - p.y, 0, p.y - maxYs[i]!);
+    if (dy >= inflated) return false;
+    if (dx > 0 && dy > 0 && dx * dx + dy * dy >= inflated2) return false;
+    return dist(entries[i]!) < threshold;
+  };
+  if (rest.nodeLo.length) {
+    const { nodeMinX, nodeMaxX, nodeMinY, nodeMaxY, nodeLeft, nodeRight, nodeLo, nodeHi, stack } =
+      rest;
+    const nodeGap2 = (node: number): number => {
+      const dx = Math.max(nodeMinX[node]! - p.x, 0, p.x - nodeMaxX[node]!);
+      const dy = Math.max(nodeMinY[node]! - p.y, 0, p.y - nodeMaxY[node]!);
+      return dx * dx + dy * dy;
+    };
+    let sp = 0;
+    if (nodeGap2(0) < inflated2) stack[sp++] = 0;
+    while (sp > 0) {
+      const node = stack[--sp]!;
+      const l = nodeLeft[node]!;
+      if (l < 0) {
+        for (let i = nodeLo[node]!; i < nodeHi[node]!; i++) {
+          if (i === skipA || i === skipB) continue;
+          if (candidateRefuses(i)) return true;
+        }
+      } else {
+        const r = nodeRight[node]!;
+        const gapL = nodeGap2(l);
+        const gapR = nodeGap2(r);
+        // Farther child pushed first, nearer popped first.
+        if (gapL < gapR) {
+          if (gapR < inflated2) stack[sp++] = r;
+          if (gapL < inflated2) stack[sp++] = l;
+        } else {
+          if (gapL < inflated2) stack[sp++] = l;
+          if (gapR < inflated2) stack[sp++] = r;
+        }
+      }
+    }
+    return false;
+  }
+  for (let i = 0; i < entries.length; i++) {
+    if (i === skipA || i === skipB) continue;
+    if (candidateRefuses(i)) return true;
+  }
+  return false;
+}
+
+/** Large-threshold bracket cap (v426guardringgrid §4.2
+ * form): for a guard whose sample points are p = v + d*u
+ * (unit u, one per sample direction) with threshold
+ * d - 0.05, if every rest point q has u.(q - v) <= 0.05
+ * for every direction, then |p - q| >= u.(p - q) =
+ * d - u.(q - v) >= d - 0.05 at every d — the guard never
+ * refuses, and the bracket-doubling probes (thresholds up
+ * to ~1000x the bbox, each a near-full candidate scan)
+ * are decided by this support bound
+ * instead. Arc/circle entries use the full-circle support
+ * (c - v).u + |r|, an overestimate, so the test only ever
+ * skips brackets it has proven never refuse; non-finite
+ * rests and non-unit directions never skip. The 1e-9
+ * margin keeps float rounding in the dot products from
+ * skipping a bracket that refuses within its range. */
+function guardNeverRefuses(
+  rest: GuardRest,
+  v: Pt,
+  dirs: [number, number][],
+  skipA: number,
+  skipB: number,
+): boolean {
+  if (!rest.finite || !guardBounded(v.x) || !guardBounded(v.y)) return false;
+  for (const [ux, uy] of dirs) {
+    if (Math.abs(Math.hypot(ux, uy) - 1) > 1e-9) return false;
+    let maxProj = -Infinity;
+    for (let i = 0; i < rest.entries.length; i++) {
+      if (i === skipA || i === skipB) continue;
+      const e = rest.entries[i]!;
+      if (e.seg) {
+        const s = e.seg;
+        if (s.kind === "arc" || s.kind === "circle") {
+          maxProj = Math.max(
+            maxProj,
+            (s.c.x - v.x) * ux + (s.c.y - v.y) * uy + Math.abs(s.r),
+          );
+        } else {
+          const pts = s.kind === "poly" ? s.pts : [s.p1, s.p2];
+          for (const q of pts) {
+            maxProj = Math.max(maxProj, (q.x - v.x) * ux + (q.y - v.y) * uy);
+          }
+        }
+      } else {
+        maxProj = Math.max(
+          maxProj,
+          (e.a!.x - v.x) * ux + (e.a!.y - v.y) * uy,
+          (e.b!.x - v.x) * ux + (e.b!.y - v.y) * uy,
+        );
+      }
+      if (maxProj > 0.05 - 1e-9) break;
+    }
+    if (maxProj > 0.05 - 1e-9) return false;
+  }
+  return true;
+}
+
+/**
  * The generator's round-join gouge guard, as a predicate (V4.14
  * follow-up (a)): does the join arc of radius d centred at
  * `vertex` — swinging from the incoming edge's inward normal
@@ -1030,7 +1359,8 @@ function distToClassSeg(p: Pt, s: ClassSeg): number {
  * boundary? A verbatim mirror of offsetLoopRaw's guard: the same
  * 5° sampling (steps = ceil(|turn| / (π/36))), the same threshold
  * (d − 0.05), the same rest set (every segment except the two
- * incident, passed in as `rest`). The sample directions are
+ * incident, skipped by index in the prepared rest). The
+ * sample directions are
  * d-independent (the arc spans the inward normals), so the
  * predicate is monotone in d: dist to a fixed set is 1-Lipschitz
  * along the arc ray, so dist − d is non-increasing per sample,
@@ -1041,7 +1371,15 @@ function distToClassSeg(p: Pt, s: ClassSeg): number {
  * either way — the predicate takes the min over samples, so the
  * traversal order does not matter.)
  */
-function joinArcGouges(vertex: Pt, turn: number, nIn: Pt, d: number, rest: ClassSeg[]): boolean {
+function joinArcGouges(
+  vertex: Pt,
+  turn: number,
+  nIn: Pt,
+  d: number,
+  rest: GuardRest,
+  skipA: number,
+  skipB: number,
+): boolean {
   const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
   for (let k = 0; k <= steps; k++) {
     const a = (turn * k) / steps;
@@ -1050,9 +1388,7 @@ function joinArcGouges(vertex: Pt, turn: number, nIn: Pt, d: number, rest: Class
     const ux = nIn.x * ca - nIn.y * sa;
     const uy = nIn.x * sa + nIn.y * ca;
     const p = { x: vertex.x + d * ux, y: vertex.y + d * uy };
-    let guardD = Infinity;
-    for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
-    if (guardD < d - 0.05) return true;
+    if (guardRefusedAt(rest, p, d - 0.05, skipA, skipB)) return true;
   }
   return false;
 }
@@ -1069,8 +1405,30 @@ function joinArcGouges(vertex: Pt, turn: number, nIn: Pt, d: number, rest: Class
  * refused (an upper bound on the true threshold, within ~1e-4);
  * callers round to 3 dp.
  */
-function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bboxMinSide: number): number {
-  const refused = (d: number): boolean => joinArcGouges(vertex, turn, nIn, d, rest);
+function roundJoinDMax(
+  vertex: Pt,
+  turn: number,
+  nIn: Pt,
+  rest: GuardRest,
+  skipA: number,
+  skipB: number,
+  bboxMinSide: number,
+): number {
+  const refused = (d: number): boolean =>
+    joinArcGouges(vertex, turn, nIn, d, rest, skipA, skipB);
+  // Support-bound bracket cap: never-refusing junctions
+  // read 9999 without the doubling probes.
+  {
+    const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
+    const dirs: [number, number][] = [];
+    for (let k = 0; k <= steps; k++) {
+      const a = (turn * k) / steps;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      dirs.push([nIn.x * ca - nIn.y * sa, nIn.x * sa + nIn.y * ca]);
+    }
+    if (guardNeverRefuses(rest, vertex, dirs, skipA, skipB)) return 9999;
+  }
   let lo = 0;
   let hi = bboxMinSide / 2 + 0.1;
   let guard = 0;
@@ -1747,6 +2105,7 @@ function kinkJoinWindows(
   flat: ClassSeg[],
   sign: number,
   bboxMinSide: number,
+  prepared: GuardRest,
 ): [number, number, number][] {
   const n = flat.length;
   const prev = flat[j.i]!;
@@ -1783,7 +2142,6 @@ function kinkJoinWindows(
     if (Math.hypot(m.x - j.v.x, m.y - j.v.y) <= R + 0.01) return false;
     return onOffsetDesc(m, po, 0.01) && onOffsetDesc(m, no, 0.01);
   };
-  const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
   const nPrev =
     sign > 0
       ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
@@ -1797,9 +2155,7 @@ function kinkJoinWindows(
       const ux = nPrev.x * ca - nPrev.y * sa;
       const uy = nPrev.x * sa + nPrev.y * ca;
       const p = { x: j.v.x + R * ux, y: j.v.y + R * uy };
-      let guardD = Infinity;
-      for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
-      if (guardD < R - 0.05) return true;
+      if (guardRefusedAt(prepared, p, R - 0.05, j.i, (j.i + 1) % n)) return true;
     }
     return false;
   };
@@ -1935,7 +2291,7 @@ function kinkJoinWindowsOut(
   flat: ClassSeg[],
   sign: number,
   bboxMinSide: number,
-  chords: [Pt, Pt][],
+  preparedChords: GuardRest,
 ): [number, number, number][] {
   const n = flat.length;
   const prev = flat[j.i]!;
@@ -1990,9 +2346,7 @@ function kinkJoinWindowsOut(
       const ux = -(nInPrev.x * ca - nInPrev.y * sa);
       const uy = -(nInPrev.x * sa + nInPrev.y * ca);
       const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
-      let guardD = Infinity;
-      for (const [a2, b2] of chords) guardD = Math.min(guardD, distToChord(p, a2, b2));
-      if (guardD < d - 0.05) return true;
+      if (guardRefusedAt(preparedChords, p, d - 0.05, -1, -1)) return true;
     }
     return false;
   };
@@ -2000,7 +2354,20 @@ function kinkJoinWindowsOut(
   // the guard never refuses. Returns the largest radius
   // proven passing (the kinkJoinWindows convention).
   let gougeMax = 9999;
+  const kinkOutDirs: [number, number][] = [];
   {
+    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
+    for (let k = 0; k <= steps; k++) {
+      const a = (j.turn * k) / steps;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      kinkOutDirs.push([
+        -(nInPrev.x * ca - nInPrev.y * sa),
+        -(nInPrev.x * sa + nInPrev.y * ca),
+      ]);
+    }
+  }
+  if (!guardNeverRefuses(preparedChords, j.v, kinkOutDirs, -1, -1)) {
     let lo = 0;
     let hi = bboxMinSide / 2 + 0.1;
     let guard = 0;
@@ -2841,13 +3208,25 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const bboxMinSide = Math.min(maxX - minX, maxY - minY);
+  // One prepared guard rest (segs + chords) shared by the
+  // round-join, kink, kink-out, and round-join-out guard
+  // mirrors below (v426guardringgrid).
+  const preparedFlat =
+    result.junctions.length || result.kinkJunctions.length
+      ? guardPrepareSegs(flat)
+      : guardPrepareSegs([]);
+  const preparedChords = guardPrepareChords(
+    result.junctions.length || result.kinkJunctions.length ? guardChords(flat) : [],
+  );
   const roundJoins: [number, number][] = result.junctions.map((j) => {
     const nIn =
       sign > 0
         ? { x: -j.exitTan.y, y: j.exitTan.x }
         : { x: j.exitTan.y, y: -j.exitTan.x };
-    const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
-    return [j.theta, roundJoinDMax(j.v, j.turn, nIn, rest, bboxMinSide)] as [number, number];
+    return [
+      j.theta,
+      roundJoinDMax(j.v, j.turn, nIn, preparedFlat, j.i, (j.i + 1) % n, bboxMinSide),
+    ] as [number, number];
   });
   // Per-arc swing emission interval (v426swingprice +
   // v426swingnontangent): [dMin, dMax] in tool radius where
@@ -2949,7 +3328,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // wire order. A junction whose window is empty (tangent
   // enough, or guard-refused throughout) carries no record.
   const kinkJoins: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
-    kinkJoinWindows(j, flat, sign, bboxMinSide),
+    kinkJoinWindows(j, flat, sign, bboxMinSide, preparedFlat),
   );
   // Rectangular outer notches (v426trimrecord): three
   // consecutive line segs A->B->C->D with winding-normalised
@@ -3148,9 +3527,8 @@ export function contourFactors(segs: ClassSeg[]): {
   // Per-junction OUTWARD kink-join windows (v426kinkfinish):
   // the same junctions on the outward offset, emission
   // predicate mirrored in kinkJoinWindowsOut, in wire order.
-  const chords = result.kinkJunctions.length ? guardChords(flat) : [];
   const kinkJoinsOut: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
-    kinkJoinWindowsOut(j, flat, sign, bboxMinSide, chords),
+    kinkJoinWindowsOut(j, flat, sign, bboxMinSide, preparedChords),
   );
   // V-notches (v426trimvnotch symmetric,
   // v426unequalvtrim unequal): two consecutive line segs
@@ -3463,7 +3841,7 @@ export function contourFactors(segs: ClassSeg[]): {
         }
         if (outside || maxDepth <= 0.05) continue;
         const fexc = factor + turnD;
-        if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
+        if (!Number.isFinite(fexc) || Math.abs(fexc) > 256) continue;
         if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k) || vNotchSegIdx.has(k))) continue; // channel scan excludes bottom-notch + V-notch chains
         cands.push({
           i,
@@ -4075,7 +4453,6 @@ export function contourFactors(segs: ClassSeg[]): {
   // gouge guard per convex line-line junction (notch
   // mouths excluded); carry only junctions the guard
   // refuses at some radius.
-  const outChords = result.junctions.length ? guardChords(flat) : [];
   const roundJoinsOut: [number, number][] = [];
   for (const j of result.junctions) {
     if (notchMouthJunctions.has(j.i)) continue;
@@ -4095,14 +4472,26 @@ export function contourFactors(segs: ClassSeg[]): {
         const ux = -(nIn.x * ca - nIn.y * sa);
         const uy = -(nIn.x * sa + nIn.y * ca);
         const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
-        let guardD = Infinity;
-        for (const [ca2, cb2] of outChords) {
-          guardD = Math.min(guardD, distToChord(p, ca2, cb2));
-        }
-        if (guardD < d - 0.05) return true;
+        if (guardRefusedAt(preparedChords, p, d - 0.05, -1, -1)) return true;
       }
       return false;
     };
+    // Support-bound bracket cap: never-refusing junctions
+    // carry no record, without the doubling probes.
+    {
+      const steps = Math.max(1, Math.ceil(j.theta / (Math.PI / 36)));
+      const dirs: [number, number][] = [];
+      for (let k = 0; k <= steps; k++) {
+        const a = (j.turn * k) / steps;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        dirs.push([
+          -(nIn.x * ca - nIn.y * sa),
+          -(nIn.x * sa + nIn.y * ca),
+        ]);
+      }
+      if (guardNeverRefuses(preparedChords, j.v, dirs, -1, -1)) continue;
+    }
     let lo = 0;
     let hi = bboxMinSide / 2 + 0.1;
     let guard = 0;
@@ -4453,7 +4842,7 @@ function outerLobeRecords(
         if (Math.abs(t) >= 3.0) { bad = true; break; }
         fexc += t > 0 ? t : 2 * Math.tan(t / 2);
       }
-      if (bad || Math.abs(fexc) > 100) continue;
+      if (bad || Math.abs(fexc) > 256) continue;
       // Simple void polygon: non-adjacent chain segs disjoint.
       const segInt = (a: Pt, b: Pt, c: Pt, d: Pt): boolean => {
         const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;

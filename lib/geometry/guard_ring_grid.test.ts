@@ -15,12 +15,14 @@
 // junctions x bisection probes x samples x rest, and at
 // large thresholds (blob dMax ~26.6) a plain coarse-grid
 // square scan still checks every candidate in the square
-// in cell order. Fix shape: exact threshold scan over a
-// shared prepared rest — uniform grids (fine/coarse/third
-// level) queried in ring-expansion order (nearest cells
-// first, cell-gap prune, stop when the ring lower bound
-// reaches the threshold; bbox scan below grid size / on
-// insertion blow-up), early exit on dist < threshold;
+// in cell order. Fix shape (census/profile-driven): exact
+// threshold scan over a shared prepared rest — a bbox
+// tree over wire-order entries queried best-first by bbox
+// lower bound (ring expansion generalized; cell-ring
+// machinery profiled at ~55% of blob guard time, the tree
+// keeps the ordering without cells; bbox scan below tree
+// size), a support-bound cap deciding never-refusing
+// bracket-doubling probes, early exit on dist < threshold;
 // non-finite/unbounded rest, sample, or threshold falls
 // back to the verbatim full-min scan (a NaN dist poisons
 // Math.min to NaN and the sample never refuses — the
