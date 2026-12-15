@@ -540,7 +540,7 @@ What it proves, and what it does not:
   longer emits. Canonical re-plan vs stored (cutting/change):
   container 240.6/120 vs 243.5/120, real_container_auto
   167.2/240 vs 215.6/240, machined 210.3/120 vs 228.7/120,
-  eight_parts 680.7/120 vs 674.0/120, kookabus 5358.1/360 vs
+  eight_parts 680.7/120 vs 674.0/120, kookabus 5368.8/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -572,7 +572,12 @@ What it proves, and what it does not:
   5364.5 → 5366.7 by v426slotovercut (slot-branch rings at
   genWallOff; three 1.5 mm slot layers on EM1.59 overcut
   0.044 +0.9/+0.7/+0.6, other four jobs identical, measured
-  fresh branch vs base).
+  fresh branch vs base), then 5358.1 → 5360.3 cohort G
+  stacked (slotovercut +2.2 exact), then 5360.3 → 5368.8 by
+  v426d1880clip (rectangle ring intercept in the filled
+  clip model; only D18.80 EM9.53 moved, 1972.8 → 1981.3,
+  +8.5, other four jobs identical, measured fresh branch
+  vs base archive).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.

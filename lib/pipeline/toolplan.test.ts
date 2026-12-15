@@ -1257,7 +1257,10 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // approach term alone. v426kookgougefix then restored the
     // ledge-safe divider chord to generator + estimator
     // (+213.56 here); with the clip corrections the pin is
-    // 1987.67 (base without them 1977.7).
+    // 1987.67 (base without them 1977.7). Upstream since:
+    // filledbandchord interval rings +1.44, filledfirstsegphase
+    // -6.36 — pin 1981.31 measured fresh (base 1972.8; the
+    // rectangle-intercept delta +8.5 stands).
     const layer: PlanInputLayer = {
       layer: "P01_P01__POCKET_D18.80",
       part: "P01_P01",
@@ -1280,7 +1283,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       },
     };
     const got = estPocket(layer, makeEndmill(9.525, SETTINGS), SETTINGS);
-    expect(got).toBeCloseTo(1987.67, 2);
+    expect(got).toBeCloseTo(1981.31, 2);
   });
 });
 

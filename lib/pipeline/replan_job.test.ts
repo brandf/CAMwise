@@ -69,12 +69,17 @@ function prefsCfg(job: any): any {
 // tree): kookabus 5358.1 -> 5360.3 (slotovercut +2.2 exact,
 // filledreclipphase net 0 on EM9.53 plan A); other four
 // jobs identical.
+// v426d1880clip re-pin: rectangle ring intercept in the
+// filled clip model, kookabus 5360.3 -> 5368.8 (only
+// D18.80 EM9.53 moved, 1972.8 -> 1981.3, +8.5; other four
+// jobs and every other kookabus layer identical, measured
+// fresh branch vs base archive).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
   machined: { stored: [228.7, 120], replan: [210.3, 120] },
   eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5360.3, 360] },
+  kookabus: { stored: [15296.3, 480], replan: [5368.8, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
