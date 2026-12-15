@@ -1051,37 +1051,83 @@ function distToClassSeg(p: Pt, s: ClassSeg): number {
 }
 
 /**
- * A prepared guard rest (v426guardringgrid, guardrestgrid
- * §4.2 large-threshold form; supersedes the unmerged
- * guardrestgrid/seggougescan scans on stack): every flat
- * seg (or guard chord) with its bbox, shared by all
- * junctions in one contourFactors call with incident-index
- * skips, plus a bbox tree over the entries in wire order
- * when the rest is large. The guard mirrors below read
- * only the verdict guardD < threshold, so the scan is an
- * exact threshold scan. A tree query expands best-first
- * by bbox lower bound (ring expansion generalized: nearer
- * child first, a node pruned when its bbox gap reaches
- * the threshold): any seg closer than threshold sits in
- * nodes whose bbox gap is below threshold, so pruning/
- * ordering cannot drop a refusal, only find it earlier.
- * Census drove the form: at large thresholds (blob dMax
- * ~26.6, nearest rest seg ~threshold at the crossing) a
- * coarse-grid square scan checks every candidate in the
- * square, and a cell-ring expansion's cell machinery
- * (pushCell/sort/map, ~55% of blob256 guard time in
- * profile) costs more than its ordering saves; the tree
- * keeps the ordering with typed-array nodes and no cells,
- * and prunes far boundary arcs at high nodes on bracket-
- * doubling probes. Below tree size the bbox lower-bound
- * scan stands. Exactness needs every dist finite:
- * preparation records all-finite-and-bounded (|v| <= 1e150,
- * squared terms cannot overflow), and a non-finite/
- * unbounded rest, sample point, or threshold falls back
- * to the verbatim full-min scan — a NaN dist poisons
- * Math.min to NaN and the sample never refuses, which is
- * the generator's verdict bit-for-bit. The swing guard
- * keeps its own prepared rest (swingPrepareRest).
+ * A prepared guard rest (v426guardbelowlong, guardringgrid
+ * §4.1 below-64/long-edge form; supersedes the unmerged
+ * guardringgrid/guardrestgrid/seggougescan scans on stack
+ * — keep one prepared-rest threshold scan, this form):
+ * every flat seg (or guard chord) with its bbox, shared by
+ * all junctions in one contourFactors call with
+ * incident-index skips, plus a bbox tree over the entries
+ * in wire order. The guard mirrors below read only the
+ * verdict guardD < threshold, so the scan is an exact
+ * threshold scan. A tree query expands best-first by bbox
+ * lower bound (ring expansion generalized: nearer child
+ * first, a node pruned when its bbox gap reaches the
+ * threshold): any seg closer than threshold sits in nodes
+ * whose bbox gap is below threshold, so pruning/ordering
+ * cannot drop a refusal, only find it earlier. Census
+ * drove the deltas over the guardringgrid form (tree only
+ * at >= 64 entries, arc bbox c±|r|): below-64 rests were
+ * its floor (star24/48seg 15.3, blob48 4.8 CPU-ms — every
+ * sample bbox-scanning every entry), so the tree now
+ * builds from 24 entries; a long-edge/huge-arc entry
+ * inflates its ancestors' bboxes (hugeArc256 25.3,
+ * comb64 58.4), so arc bboxes are the tight arc extent
+ * (endpoints + in-span cardinal extremes, not c±|r| — a
+ * shallow r=5000 arc's box shrinks from 10000 wide to its
+ * chord) and entries whose bbox dwarfs the lower-quartile
+ * entry (diag > 16x, few of them) sit in a side list
+ * bbox-checked per query instead of fattening every
+ * ancestor. Exactness needs every dist finite:
+ * preparation records finite-and-bounded per entry
+ * (|v| <= 1e150, squared terms cannot overflow;
+ * v426perentryfinite, preparedflatlazy §4.1 — the shared
+ * flag let one bad entry force the verbatim scan for
+ * every junction/swing arc, census n=1024 poison swing
+ * 3.4-4.5 CPU-ms vs good 0.02). The tree/side build over
+ * finite entries only; bad (non-finite/unbounded) entries
+ * sit in a side list scanned verbatim per query — a NaN
+ * dist poisons Math.min to NaN and the sample never
+ * refuses, a close bad dist refuses, else the finite
+ * scan decides: the generator's verdict bit-for-bit. A
+ * non-finite/unbounded sample point or threshold still
+ * falls back to the verbatim full-min scan. The swing
+ * guard reads this same shared prepared rest
+ * (v426swingrestunify, guardbelowlong §4.3: swing rest
+ * unified onto this scan, three incident-index skips;
+ * supersedes swingrestbbox's own c±|r| bbox rest as well
+ * as guardringgrid/guardbelowlong on stack — keep one
+ * prepared-rest threshold scan, this form).
+ * v426shuffledrest (swingrestunify §4.1) adds the
+ * coherence-gated median split in the tree build and
+ * supersedes swingrestunify on stack.
+ * v426perentryfinite adds the per-entry finite partition
+ * above and supersedes preparedflatlazy on stack.
+ * v426manybadrest (perentryfinite §4.3) partitions the bad
+ * entries themselves: k non-NaN bad entries scanned
+ * verbatim per sample O(k) (census k=512 far line cluster
+ * swing 1.594 CPU-ms vs good 0.010, far arc 5.695,
+ * Inf-centre arc 5.434, NaN-last 1.399). Inert bad entries
+ * (dist provably Inf at a bounded sample: arc/circle with
+ * an Inf centre component and finite r/angles, circle
+ * finite centre with Inf r) drop out of the refused scan.
+ * Prunable bad entries (every field finite, |field| <=
+ * 1e300, edge dx/dy finite) sit in their own median bbox
+ * tree; a node prunes when its max axis bbox gap — never
+ * squared, so the gap (<= ~2e300) cannot overflow — is
+ * >= threshold*(1+1e-4) and >= 1e-9 * the node's entry
+ * scale (computed-dist rounding is O(ulp(scale)), far
+ * under the gap) and the per-axis line-numerator bound
+ * holds (maxDx <= 1e307/(|px|+max|p1.x|), same for y;
+ * arc/circle carry maxDx=0), which together prove every
+ * dist in the node non-NaN and >= threshold: no poison
+ * and no refusal is dropped. Everything else (NaN/Inf
+ * fields that can poison, |field| > 1e300) stays verbatim,
+ * scanned first; a refusal from either bad part counts
+ * only after both are seen, so the close-bad + later-NaN
+ * ordering trap is preserved. Near-tangent forms (bbox
+ * gap << entry scale) descend to verbatim leaves.
+ * Supersedes perentryfinite on stack.
  */
 interface GuardEntry {
   minX: number;
@@ -1093,16 +1139,68 @@ interface GuardEntry {
   b: Pt | null;
 }
 
-interface GuardRest {
+export interface GuardRest {
   entries: GuardEntry[];
   minXs: Float64Array;
   maxXs: Float64Array;
   minYs: Float64Array;
   maxYs: Float64Array;
+  // Every entry finite-and-bounded (bad is empty).
   finite: boolean;
-  // Bbox tree over entry index ranges [lo, hi) in wire
-  // order (balanced split-half, leaf <= 8 entries); empty
-  // below tree size. Node 0 is the root.
+  // Bad (non-finite/unbounded) entry indices; excluded
+  // from tree/side/order. isBad is the same set for the
+  // flat scan. The refused scan partitions them
+  // (v426manybadrest): badVerbatim scanned per query,
+  // badInert counted only (dist provably Inf), the rest
+  // in the bad bbox tree below (badOrder/badNode*,
+  // median-partitioned, leaf <= 8; node aggregates are
+  // the entry scale and the line-numerator bound terms).
+  bad: Int32Array;
+  isBad: Uint8Array;
+  badVerbatim: Int32Array;
+  badInert: number;
+  badOrder: Int32Array;
+  badNodeMinX: Float64Array;
+  badNodeMaxX: Float64Array;
+  badNodeMinY: Float64Array;
+  badNodeMaxY: Float64Array;
+  badNodeLeft: Int32Array;
+  badNodeRight: Int32Array;
+  badNodeLo: Int32Array;
+  badNodeHi: Int32Array;
+  badNodeScale: Float64Array;
+  badNodeSx: Float64Array;
+  badNodeSy: Float64Array;
+  badNodeMaxDx: Float64Array;
+  badNodeMaxDy: Float64Array;
+  // Line/chord endpoints in typed arrays for the inlined
+  // candidate distance (identical arithmetic to
+  // distToClassSeg/distToChord); isLine 0 = arc/circle/poly.
+  isLine: Uint8Array;
+  lineAx: Float64Array;
+  lineAy: Float64Array;
+  lineBx: Float64Array;
+  lineBy: Float64Array;
+  // Long entries kept out of the tree (entry indices).
+  side: Int32Array;
+  // Bbox tree over non-side entries (balanced split-half
+  // in wire order, leaf <= 8 entries; nodeLo/nodeHi index
+  // into `order`, which holds entry indices — skip
+  // indices stay entry indices in either split); empty
+  // below tree size. Node 0 is the root. A spatially
+  // incoherent (shuffled) rest order instead median-
+  // partitions `order` by bbox centre at each split
+  // (v426shuffledrest, swingrestunify §4.1): split-half
+  // on a shuffled rest fattens every node bbox to the
+  // whole rest (census leaf entries 116732 vs wire 1236,
+  // rect40dens256 thr=2), median restores 1236 in every
+  // order, exact candidates unchanged. Gate: mean
+  // consecutive centre jump > 2 * diag/sqrt(n) — wire/
+  // reversed rests measure <= 1.28x that unit across
+  // rect/circle/comb/star forms, shuffled/bit-reversed
+  // >= 3.83x, so wire rests keep the split-half tree
+  // byte-for-byte and pay only the O(n) jump scan.
+  order: Int32Array;
   nodeMinX: Float64Array;
   nodeMaxX: Float64Array;
   nodeMinY: Float64Array;
@@ -1117,14 +1215,165 @@ interface GuardRest {
 const guardBounded = (v: number): boolean =>
   Number.isFinite(v) && Math.abs(v) <= 1e150;
 
-function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
+// Many-bad partition (v426manybadrest, see GuardRest):
+// classify one bad entry as inert (dist provably Inf at a
+// bounded sample), prunable (finite fields |v| <= 1e300 —
+// bbox finite, dist arithmetic tame under the node bounds)
+// or verbatim (everything else). Prunable metadata: entry
+// scale (rounding bound), max |edge-start| per axis and
+// max |edge delta| per axis (line-numerator bound; 0 for
+// arc/circle, whose dist has no numerator).
+const guardField = (v: number): boolean =>
+  Number.isFinite(v) && Math.abs(v) <= 1e300;
+interface GuardBadClass {
+  kind: "inert" | "prunable" | "verbatim";
+  scale: number;
+  sx: number;
+  sy: number;
+  maxDx: number;
+  maxDy: number;
+}
+const GUARD_VERBATIM: GuardBadClass = {
+  kind: "verbatim",
+  scale: 0,
+  sx: 0,
+  sy: 0,
+  maxDx: 0,
+  maxDy: 0,
+};
+const GUARD_INERT: GuardBadClass = { ...GUARD_VERBATIM, kind: "inert" };
+function guardBadClass(e: GuardEntry): GuardBadClass {
+  const lineClass = (a: Pt, b: Pt): GuardBadClass => {
+    if (!guardField(a.x) || !guardField(a.y) || !guardField(b.x) || !guardField(b.y))
+      return GUARD_VERBATIM;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return GUARD_VERBATIM;
+    return {
+      kind: "prunable",
+      scale: Math.max(Math.abs(a.x), Math.abs(a.y), Math.abs(b.x), Math.abs(b.y)),
+      sx: Math.abs(a.x),
+      sy: Math.abs(a.y),
+      maxDx: Math.abs(dx),
+      maxDy: Math.abs(dy),
+    };
+  };
+  if (!e.seg) return lineClass(e.a!, e.b!);
+  const seg = e.seg;
+  if (seg.kind === "line") return lineClass(seg.p1, seg.p2);
+  if (seg.kind === "poly") {
+    // No edges: dist stays Inf whatever the points are.
+    if (seg.pts.length < 2) return GUARD_INERT;
+    let scale = 0;
+    let sx = 0;
+    let sy = 0;
+    let maxDx = 0;
+    let maxDy = 0;
+    for (let i = 0; i < seg.pts.length; i++) {
+      const q = seg.pts[i]!;
+      if (!guardField(q.x) || !guardField(q.y)) return GUARD_VERBATIM;
+      scale = Math.max(scale, Math.abs(q.x), Math.abs(q.y));
+      if (i + 1 < seg.pts.length) {
+        const dx = seg.pts[i + 1]!.x - q.x;
+        const dy = seg.pts[i + 1]!.y - q.y;
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) return GUARD_VERBATIM;
+        sx = Math.max(sx, Math.abs(q.x));
+        sy = Math.max(sy, Math.abs(q.y));
+        maxDx = Math.max(maxDx, Math.abs(dx));
+        maxDy = Math.max(maxDy, Math.abs(dy));
+      }
+    }
+    return { kind: "prunable", scale, sx, sy, maxDx, maxDy };
+  }
+  // Arc/circle. An Inf centre component with finite r
+  // (and finite angles) makes both dist branches Inf:
+  // radial hypot Inf, endpoint hypot Inf, no NaN term.
+  const cInf =
+    (seg.c.x === Infinity || seg.c.x === -Infinity || seg.c.y === Infinity || seg.c.y === -Infinity) &&
+    !Number.isNaN(seg.c.x) &&
+    !Number.isNaN(seg.c.y) &&
+    (guardField(seg.c.x) || Math.abs(seg.c.x) === Infinity) &&
+    (guardField(seg.c.y) || Math.abs(seg.c.y) === Infinity);
+  if (seg.kind === "circle") {
+    if (cInf && guardField(seg.r)) return GUARD_INERT;
+    // Finite centre, Inf r: |hypot - Inf| is Inf.
+    if (guardField(seg.c.x) && guardField(seg.c.y) && Math.abs(seg.r) === Infinity)
+      return GUARD_INERT;
+    if (!guardField(seg.c.x) || !guardField(seg.c.y) || !guardField(seg.r))
+      return GUARD_VERBATIM;
+  } else {
+    if (cInf && guardField(seg.r) && guardField(seg.a0) && guardField(seg.a1))
+      return GUARD_INERT;
+    if (
+      !guardField(seg.c.x) ||
+      !guardField(seg.c.y) ||
+      !guardField(seg.r) ||
+      !guardField(seg.a0) ||
+      !guardField(seg.a1)
+    )
+      return GUARD_VERBATIM;
+  }
+  return {
+    kind: "prunable",
+    scale: Math.max(Math.abs(seg.c.x), Math.abs(seg.c.y)) + Math.abs(seg.r),
+    sx: 0,
+    sy: 0,
+    maxDx: 0,
+    maxDy: 0,
+  };
+}
+
+function guardFinishRest(
+  entries: GuardEntry[],
+  entryFinite: boolean[],
+): GuardRest {
+  const bad: number[] = [];
+  const good: number[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    (entryFinite[i] ? good : bad).push(i);
+  }
   const rest: GuardRest = {
     entries,
     minXs: Float64Array.from(entries, (e) => e.minX),
     maxXs: Float64Array.from(entries, (e) => e.maxX),
     minYs: Float64Array.from(entries, (e) => e.minY),
     maxYs: Float64Array.from(entries, (e) => e.maxY),
-    finite,
+    finite: bad.length === 0,
+    bad: Int32Array.from(bad),
+    isBad: Uint8Array.from(entries, (_, i) => (entryFinite[i] ? 0 : 1)),
+    badVerbatim: new Int32Array(0),
+    badInert: 0,
+    badOrder: new Int32Array(0),
+    badNodeMinX: new Float64Array(0),
+    badNodeMaxX: new Float64Array(0),
+    badNodeMinY: new Float64Array(0),
+    badNodeMaxY: new Float64Array(0),
+    badNodeLeft: new Int32Array(0),
+    badNodeRight: new Int32Array(0),
+    badNodeLo: new Int32Array(0),
+    badNodeHi: new Int32Array(0),
+    badNodeScale: new Float64Array(0),
+    badNodeSx: new Float64Array(0),
+    badNodeSy: new Float64Array(0),
+    badNodeMaxDx: new Float64Array(0),
+    badNodeMaxDy: new Float64Array(0),
+    isLine: Uint8Array.from(entries, (e) =>
+      !e.seg || e.seg.kind === "line" ? 1 : 0,
+    ),
+    lineAx: Float64Array.from(entries, (e) =>
+      e.seg ? (e.seg.kind === "line" ? e.seg.p1.x : 0) : e.a!.x,
+    ),
+    lineAy: Float64Array.from(entries, (e) =>
+      e.seg ? (e.seg.kind === "line" ? e.seg.p1.y : 0) : e.a!.y,
+    ),
+    lineBx: Float64Array.from(entries, (e) =>
+      e.seg ? (e.seg.kind === "line" ? e.seg.p2.x : 0) : e.b!.x,
+    ),
+    lineBy: Float64Array.from(entries, (e) =>
+      e.seg ? (e.seg.kind === "line" ? e.seg.p2.y : 0) : e.b!.y,
+    ),
+    side: new Int32Array(0),
+    order: new Int32Array(0),
     nodeMinX: new Float64Array(0),
     nodeMaxX: new Float64Array(0),
     nodeMinY: new Float64Array(0),
@@ -1135,8 +1384,221 @@ function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
     nodeHi: new Int32Array(0),
     stack: new Int32Array(128),
   };
-  const n = entries.length;
-  if (!finite || n < 64) return rest;
+  // Many-bad partition + bad bbox tree (v426manybadrest):
+  // built whatever the finite count, so a rest that is
+  // mostly bad still prunes. Median partition by bbox
+  // centre (clamped — the key only orders the split; node
+  // bboxes carry the exactness), leaf <= 8.
+  if (bad.length) {
+    const verbatim: number[] = [];
+    const prunable: number[] = [];
+    const metaScale = new Float64Array(entries.length);
+    const metaSx = new Float64Array(entries.length);
+    const metaSy = new Float64Array(entries.length);
+    const metaMaxDx = new Float64Array(entries.length);
+    const metaMaxDy = new Float64Array(entries.length);
+    for (const i of bad) {
+      const cls = guardBadClass(entries[i]!);
+      if (cls.kind === "inert") rest.badInert++;
+      else if (cls.kind === "prunable") {
+        prunable.push(i);
+        metaScale[i] = cls.scale;
+        metaSx[i] = cls.sx;
+        metaSy[i] = cls.sy;
+        metaMaxDx[i] = cls.maxDx;
+        metaMaxDy[i] = cls.maxDy;
+      } else verbatim.push(i);
+    }
+    rest.badVerbatim = Int32Array.from(verbatim);
+    if (prunable.length) {
+      const clampCentre = (v: number): number =>
+        Math.max(-1e300, Math.min(1e300, v));
+      const centreX = new Float64Array(entries.length);
+      const centreY = new Float64Array(entries.length);
+      for (const i of prunable) {
+        centreX[i] = clampCentre((rest.minXs[i]! + rest.maxXs[i]!) / 2);
+        centreY[i] = clampCentre((rest.minYs[i]! + rest.maxYs[i]!) / 2);
+      }
+      const order = prunable;
+      const minX: number[] = [];
+      const maxX: number[] = [];
+      const minY: number[] = [];
+      const maxY: number[] = [];
+      const left: number[] = [];
+      const right: number[] = [];
+      const los: number[] = [];
+      const his: number[] = [];
+      const scales: number[] = [];
+      const sxs: number[] = [];
+      const sys: number[] = [];
+      const maxDxs: number[] = [];
+      const maxDys: number[] = [];
+      const buildBad = (lo: number, hi: number): number => {
+        const idx = los.length;
+        los.push(lo);
+        his.push(hi);
+        left.push(-1);
+        right.push(-1);
+        let a = Infinity;
+        let b = -Infinity;
+        let c = Infinity;
+        let d = -Infinity;
+        let scale = 0;
+        let sx = 0;
+        let sy = 0;
+        let maxDx = 0;
+        let maxDy = 0;
+        for (let k = lo; k < hi; k++) {
+          const i = order[k]!;
+          a = Math.min(a, rest.minXs[i]!);
+          b = Math.max(b, rest.maxXs[i]!);
+          c = Math.min(c, rest.minYs[i]!);
+          d = Math.max(d, rest.maxYs[i]!);
+          scale = Math.max(scale, metaScale[i]!);
+          sx = Math.max(sx, metaSx[i]!);
+          sy = Math.max(sy, metaSy[i]!);
+          maxDx = Math.max(maxDx, metaMaxDx[i]!);
+          maxDy = Math.max(maxDy, metaMaxDy[i]!);
+        }
+        minX.push(a);
+        maxX.push(b);
+        minY.push(c);
+        maxY.push(d);
+        scales.push(scale);
+        sxs.push(sx);
+        sys.push(sy);
+        maxDxs.push(maxDx);
+        maxDys.push(maxDy);
+        if (hi - lo > 8) {
+          const mid = (lo + hi) >> 1;
+          let ca = Infinity;
+          let cb = -Infinity;
+          let cc = Infinity;
+          let cd = -Infinity;
+          for (let k = lo; k < hi; k++) {
+            const i = order[k]!;
+            ca = Math.min(ca, centreX[i]!);
+            cb = Math.max(cb, centreX[i]!);
+            cc = Math.min(cc, centreY[i]!);
+            cd = Math.max(cd, centreY[i]!);
+          }
+          const key = cb - ca >= cd - cc ? centreX : centreY;
+          let l = lo;
+          let r = hi - 1;
+          while (l < r) {
+            const pivot = key[order[(l + r) >> 1]!]!;
+            let i = l;
+            let j = r;
+            while (i <= j) {
+              while (key[order[i]!]! < pivot) i++;
+              while (key[order[j]!]! > pivot) j--;
+              if (i <= j) {
+                const tmp = order[i]!;
+                order[i] = order[j]!;
+                order[j] = tmp;
+                i++;
+                j--;
+              }
+            }
+            if (mid <= j) r = j;
+            else if (mid >= i) l = i;
+            else break;
+          }
+          left[idx] = buildBad(lo, mid);
+          right[idx] = buildBad(mid, hi);
+        }
+        return idx;
+      };
+      buildBad(0, order.length);
+      rest.badOrder = Int32Array.from(order);
+      rest.badNodeMinX = Float64Array.from(minX);
+      rest.badNodeMaxX = Float64Array.from(maxX);
+      rest.badNodeMinY = Float64Array.from(minY);
+      rest.badNodeMaxY = Float64Array.from(maxY);
+      rest.badNodeLeft = Int32Array.from(left);
+      rest.badNodeRight = Int32Array.from(right);
+      rest.badNodeLo = Int32Array.from(los);
+      rest.badNodeHi = Int32Array.from(his);
+      rest.badNodeScale = Float64Array.from(scales);
+      rest.badNodeSx = Float64Array.from(sxs);
+      rest.badNodeSy = Float64Array.from(sys);
+      rest.badNodeMaxDx = Float64Array.from(maxDxs);
+      rest.badNodeMaxDy = Float64Array.from(maxDys);
+    }
+  }
+  // Tree/side over finite entries only (bad entries'
+  // bboxes may be NaN/unbounded and would poison every
+  // ancestor); all-finite rests build exactly as before.
+  const n = good.length;
+  if (n < 24) return rest;
+  // Long-entry side list: an entry whose bbox diag dwarfs
+  // the lower-quartile entry would fatten every tree
+  // ancestor it sits under; keep the longest such entries
+  // out of the tree, capped at max(4, n/16) so the
+  // per-query side scan stays bounded — comb64's 240-wide
+  // spine leaves even though its 128 tooth verticals also
+  // clear the bar (all-or-nothing kept the spine in-tree
+  // and killed x-pruning for half the tree).
+  const diags = entries.map((e) =>
+    Math.hypot(e.maxX - e.minX, e.maxY - e.minY),
+  );
+  const sorted = good.map((i) => diags[i]!).sort((x, y) => x - y);
+  const q25 = sorted[Math.floor(n / 4)]!;
+  let side: number[] = [];
+  if (q25 > 0) {
+    side = good
+      .filter((i) => diags[i]! > 16 * q25)
+      .sort((x, y) => diags[y]! - diags[x]!)
+      .slice(0, Math.max(4, Math.floor(n / 16)));
+  }
+  const sideSet = new Set(side);
+  const order = good.filter((i) => !sideSet.has(i));
+  if (order.length < 24) return rest;
+  // Coherence gate (see GuardRest): a wire-ordered rest
+  // walks spatially, so consecutive bbox centres jump
+  // ~one seg length; a shuffled rest jumps ~the rest
+  // diag. Only the incoherent form pays the median
+  // partition (quickselect per split, ~0.19 CPU-ms at
+  // n=1028 census) — and only it needs it.
+  let median = false;
+  let centreX: Float64Array | null = null;
+  let centreY: Float64Array | null = null;
+  {
+    let a = Infinity;
+    let b = -Infinity;
+    let c = Infinity;
+    let d = -Infinity;
+    let jump = 0;
+    let px = 0;
+    let py = 0;
+    for (let k = 0; k < order.length; k++) {
+      const i = order[k]!;
+      a = Math.min(a, rest.minXs[i]!);
+      b = Math.max(b, rest.maxXs[i]!);
+      c = Math.min(c, rest.minYs[i]!);
+      d = Math.max(d, rest.maxYs[i]!);
+      const cx = (rest.minXs[i]! + rest.maxXs[i]!) / 2;
+      const cy = (rest.minYs[i]! + rest.maxYs[i]!) / 2;
+      if (k > 0) jump += Math.hypot(cx - px, cy - py);
+      px = cx;
+      py = cy;
+    }
+    const diag = Math.hypot(b - a, d - c);
+    median =
+      diag > 0 &&
+      jump / (order.length - 1) > (2 * diag) / Math.sqrt(order.length);
+    if (median) {
+      centreX = Float64Array.from(
+        entries,
+        (_, i) => (rest.minXs[i]! + rest.maxXs[i]!) / 2,
+      );
+      centreY = Float64Array.from(
+        entries,
+        (_, i) => (rest.minYs[i]! + rest.maxYs[i]!) / 2,
+      );
+    }
+  }
+  rest.side = Int32Array.from(side);
   const minX: number[] = [];
   const maxX: number[] = [];
   const minY: number[] = [];
@@ -1155,7 +1617,8 @@ function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
     let b = -Infinity;
     let c = Infinity;
     let d = -Infinity;
-    for (let i = lo; i < hi; i++) {
+    for (let k = lo; k < hi; k++) {
+      const i = order[k]!;
       a = Math.min(a, rest.minXs[i]!);
       b = Math.max(b, rest.maxXs[i]!);
       c = Math.min(c, rest.minYs[i]!);
@@ -1167,12 +1630,53 @@ function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
     maxY.push(d);
     if (hi - lo > 8) {
       const mid = (lo + hi) >> 1;
+      if (median) {
+        // Partition order[lo:hi] around the median bbox
+        // centre along the widest centre-spread axis
+        // (quickselect; equal keys split arbitrarily —
+        // the node bbox contains the whole slice either
+        // way, so the verdict is exact regardless).
+        let ca = Infinity;
+        let cb = -Infinity;
+        let cc = Infinity;
+        let cd = -Infinity;
+        for (let k = lo; k < hi; k++) {
+          const i = order[k]!;
+          ca = Math.min(ca, centreX![i]!);
+          cb = Math.max(cb, centreX![i]!);
+          cc = Math.min(cc, centreY![i]!);
+          cd = Math.max(cd, centreY![i]!);
+        }
+        const key = cb - ca >= cd - cc ? centreX! : centreY!;
+        let l = lo;
+        let r = hi - 1;
+        while (l < r) {
+          const pivot = key[order[(l + r) >> 1]!]!;
+          let i = l;
+          let j = r;
+          while (i <= j) {
+            while (key[order[i]!]! < pivot) i++;
+            while (key[order[j]!]! > pivot) j--;
+            if (i <= j) {
+              const tmp = order[i]!;
+              order[i] = order[j]!;
+              order[j] = tmp;
+              i++;
+              j--;
+            }
+          }
+          if (mid <= j) r = j;
+          else if (mid >= i) l = i;
+          else break;
+        }
+      }
       left[idx] = build(lo, mid);
       right[idx] = build(mid, hi);
     }
     return idx;
   };
-  build(0, n);
+  build(0, order.length);
+  rest.order = Int32Array.from(order);
   rest.nodeMinX = Float64Array.from(minX);
   rest.nodeMaxX = Float64Array.from(maxX);
   rest.nodeMinY = Float64Array.from(minY);
@@ -1184,24 +1688,98 @@ function guardFinishRest(entries: GuardEntry[], finite: boolean): GuardRest {
   return rest;
 }
 
-function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
-  let finite = true;
+// Build counters for the preparedFlat/preparedChords
+// lazy-gate censuses (v426preparedflatlazy,
+// v426lazychords): contourFactors forms that never read
+// a prepared rest must not pay its O(n log n) prepare.
+// Tests reset and read these; production never branches
+// on them.
+export const guardPrepareStats = { builds: 0, chordBuilds: 0 };
+
+// Per-entry finite-and-bounded (v426perentryfinite):
+// the same field set the shared flag recorded.
+function guardSegFinite(seg: ClassSeg): boolean {
+  if (seg.kind === "arc" || seg.kind === "circle") {
+    return (
+      guardBounded(seg.c.x) &&
+      guardBounded(seg.c.y) &&
+      guardBounded(seg.r) &&
+      (seg.kind === "circle" ||
+        (guardBounded(seg.a0) && guardBounded(seg.a1)))
+    );
+  }
+  const pts = seg.kind === "poly" ? seg.pts : [seg.p1, seg.p2];
+  return pts.every((q) => guardBounded(q.x) && guardBounded(q.y));
+}
+
+export function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
+  guardPrepareStats.builds++;
   const entries = flat.map((seg): GuardEntry => {
     if (seg.kind === "arc" || seg.kind === "circle") {
-      finite &&=
-        guardBounded(seg.c.x) && guardBounded(seg.c.y) && guardBounded(seg.r);
-      if (seg.kind === "arc") {
-        finite &&= guardBounded(seg.a0) && guardBounded(seg.a1);
+      if (seg.kind === "circle") {
+        const ar = Math.abs(seg.r);
+        return {
+          seg,
+          a: null,
+          b: null,
+          minX: seg.c.x - ar,
+          maxX: seg.c.x + ar,
+          minY: seg.c.y - ar,
+          maxY: seg.c.y + ar,
+        };
       }
-      const ar = Math.abs(seg.r);
+      if (seg.r < 0) {
+        // Negative radius (dropped upstream in
+        // contourFactors, direct-predicate hostile): the
+        // tight box below would sit opposite the span and
+        // could skip a refusal; c±|r| contains the centre,
+        // so its gap never exceeds the verbatim dist
+        // (swingrestbbox |r| form).
+        const ar = Math.abs(seg.r);
+        return {
+          seg,
+          a: null,
+          b: null,
+          minX: seg.c.x - ar,
+          maxX: seg.c.x + ar,
+          minY: seg.c.y - ar,
+          maxY: seg.c.y + ar,
+        };
+      }
+      // Tight arc bbox: the arc's own extent (endpoints +
+      // cardinal extremes inside the CCW span), padded so
+      // float rounding cannot shave the arc — not c±|r|,
+      // which a shallow huge-radius arc inflates to the
+      // full circle.
+      const span = pyMod(seg.a1 - seg.a0, 360) || 360;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      const eat = (angDeg: number): void => {
+        const a = (angDeg * Math.PI) / 180;
+        const x = seg.c.x + seg.r * Math.cos(a);
+        const y = seg.c.y + seg.r * Math.sin(a);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      };
+      eat(seg.a0);
+      eat(seg.a1);
+      for (const card of [0, 90, 180, 270]) {
+        if (pyMod(card - seg.a0, 360) <= span) eat(card);
+      }
+      const pad =
+        1e-12 * (1 + Math.abs(seg.c.x) + Math.abs(seg.c.y) + Math.abs(seg.r));
       return {
         seg,
         a: null,
         b: null,
-        minX: seg.c.x - ar,
-        maxX: seg.c.x + ar,
-        minY: seg.c.y - ar,
-        maxY: seg.c.y + ar,
+        minX: minX - pad,
+        maxX: maxX + pad,
+        minY: minY - pad,
+        maxY: maxY + pad,
       };
     }
     const pts = seg.kind === "poly" ? seg.pts : [seg.p1, seg.p2];
@@ -1210,7 +1788,6 @@ function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
     let minY = Infinity;
     let maxY = -Infinity;
     for (const q of pts) {
-      finite &&= guardBounded(q.x) && guardBounded(q.y);
       minX = Math.min(minX, q.x);
       maxX = Math.max(maxX, q.x);
       minY = Math.min(minY, q.y);
@@ -1218,15 +1795,12 @@ function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
     }
     return { seg, a: null, b: null, minX, maxX, minY, maxY };
   });
-  return guardFinishRest(entries, finite);
+  return guardFinishRest(entries, flat.map(guardSegFinite));
 }
 
 function guardPrepareChords(chords: [Pt, Pt][]): GuardRest {
-  let finite = true;
+  guardPrepareStats.chordBuilds++;
   const entries = chords.map(([a, b]): GuardEntry => {
-    finite &&=
-      guardBounded(a.x) && guardBounded(a.y) &&
-      guardBounded(b.x) && guardBounded(b.y);
     return {
       seg: null,
       a,
@@ -1237,7 +1811,14 @@ function guardPrepareChords(chords: [Pt, Pt][]): GuardRest {
       maxY: Math.max(a.y, b.y),
     };
   });
-  return guardFinishRest(entries, finite);
+  return guardFinishRest(
+    entries,
+    chords.map(
+      ([a, b]) =>
+        guardBounded(a.x) && guardBounded(a.y) &&
+        guardBounded(b.x) && guardBounded(b.y),
+    ),
+  );
 }
 
 /** Exact guard verdict at one sample point: is the min dist
@@ -1249,61 +1830,196 @@ function guardRefusedAt(
   threshold: number,
   skipA: number,
   skipB: number,
+  skipC: number,
 ): boolean {
   // threshold <= 0 or NaN never refuses (dist >= 0, and a
   // NaN-poisoned min compares false either way).
   if (!(threshold > 0)) return false;
   const entries = rest.entries;
-  const dist = (e: GuardEntry): number =>
-    e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!);
   if (
-    !rest.finite ||
     !guardBounded(p.x) ||
     !guardBounded(p.y) ||
-    !Number.isFinite(threshold)
+    !guardBounded(threshold)
   ) {
     let guardD = Infinity;
     for (let i = 0; i < entries.length; i++) {
-      if (i === skipA || i === skipB) continue;
-      guardD = Math.min(guardD, dist(entries[i]!));
+      if (i === skipA || i === skipB || i === skipC) continue;
+      const e = entries[i]!;
+      guardD = Math.min(
+        guardD,
+        e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!),
+      );
     }
     return guardD < threshold;
   }
+  // Bad entries first (v426perentryfinite partition,
+  // v426manybadrest prune): a NaN dist poisons the full
+  // min whatever the finite entries say, so it decides at
+  // once; a close bad dist refuses only after every bad
+  // dist that could poison is seen (verbatim scan, then
+  // bad-tree leaves — pruned nodes are proven non-NaN and
+  // far, inert entries are Inf); otherwise the finite
+  // scan below decides — finite dists at a bounded sample
+  // are never NaN, so min(minBad, minFinite) is
+  // reproduced.
+  if (rest.bad.length) {
+    const px0 = p.x;
+    const py0 = p.y;
+    let minBad = Infinity;
+    for (let k = 0; k < rest.badVerbatim.length; k++) {
+      const i = rest.badVerbatim[k]!;
+      if (i === skipA || i === skipB || i === skipC) continue;
+      const e = entries[i]!;
+      const d = e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!);
+      if (Number.isNaN(d)) return false;
+      if (d < minBad) minBad = d;
+    }
+    if (rest.badOrder.length) {
+      const {
+        badOrder,
+        badNodeMinX,
+        badNodeMaxX,
+        badNodeMinY,
+        badNodeMaxY,
+        badNodeLeft,
+        badNodeRight,
+        badNodeLo,
+        badNodeHi,
+        badNodeScale,
+        badNodeSx,
+        badNodeSy,
+        badNodeMaxDx,
+        badNodeMaxDy,
+        stack,
+      } = rest;
+      const pruneGap = threshold * (1 + 1e-4);
+      let sp = 0;
+      stack[sp++] = 0;
+      while (sp > 0) {
+        const node = stack[--sp]!;
+        // Axis bbox gap, never squared: bbox coords are
+        // <= ~2e300 and p/threshold bounded, so the gap
+        // arithmetic cannot overflow (v426manybadrest).
+        let gap = badNodeMinX[node]! - px0;
+        if (gap < 0) gap = px0 - badNodeMaxX[node]!;
+        let gapY = badNodeMinY[node]! - py0;
+        if (gapY < 0) gapY = py0 - badNodeMaxY[node]!;
+        if (gapY > gap) gap = gapY;
+        if (
+          gap >= pruneGap &&
+          gap >= 1e-9 * badNodeScale[node]! &&
+          badNodeMaxDx[node]! <= 1e307 / (Math.abs(px0) + badNodeSx[node]!) &&
+          badNodeMaxDy[node]! <= 1e307 / (Math.abs(py0) + badNodeSy[node]!)
+        )
+          continue;
+        const l = badNodeLeft[node]!;
+        if (l < 0) {
+          for (let k = badNodeLo[node]!; k < badNodeHi[node]!; k++) {
+            const i = badOrder[k]!;
+            if (i === skipA || i === skipB || i === skipC) continue;
+            const e = entries[i]!;
+            const d = e.seg
+              ? distToClassSeg(p, e.seg)
+              : distToChord(p, e.a!, e.b!);
+            if (Number.isNaN(d)) return false;
+            if (d < minBad) minBad = d;
+          }
+        } else {
+          stack[sp++] = l;
+          stack[sp++] = badNodeRight[node]!;
+        }
+      }
+    }
+    if (minBad < threshold) return true;
+  }
   // Inflated so float rounding in the bbox gap / query
   // square can only add candidates, never drop a refusal.
+  // The candidate check is inlined in each loop (profile:
+  // the closure form was ~1/3 of blob256 guard time).
   const inflated = threshold * (1 + 1e-12);
   const inflated2 = inflated * inflated;
+  const px = p.x;
+  const py = p.y;
   const { minXs, maxXs, minYs, maxYs } = rest;
-  const candidateRefuses = (i: number): boolean => {
-    const dx = Math.max(minXs[i]! - p.x, 0, p.x - maxXs[i]!);
-    if (dx >= inflated) return false;
-    const dy = Math.max(minYs[i]! - p.y, 0, p.y - maxYs[i]!);
-    if (dy >= inflated) return false;
-    if (dx > 0 && dy > 0 && dx * dx + dy * dy >= inflated2) return false;
-    return dist(entries[i]!) < threshold;
-  };
   if (rest.nodeLo.length) {
-    const { nodeMinX, nodeMaxX, nodeMinY, nodeMaxY, nodeLeft, nodeRight, nodeLo, nodeHi, stack } =
+    const { nodeMinX, nodeMaxX, nodeMinY, nodeMaxY, nodeLeft, nodeRight, nodeLo, nodeHi, order, side, stack } =
       rest;
-    const nodeGap2 = (node: number): number => {
-      const dx = Math.max(nodeMinX[node]! - p.x, 0, p.x - nodeMaxX[node]!);
-      const dy = Math.max(nodeMinY[node]! - p.y, 0, p.y - nodeMaxY[node]!);
-      return dx * dx + dy * dy;
-    };
     let sp = 0;
-    if (nodeGap2(0) < inflated2) stack[sp++] = 0;
+    {
+      let dx = nodeMinX[0]! - px;
+      if (dx < 0) {
+        dx = px - nodeMaxX[0]!;
+        if (dx < 0) dx = 0;
+      }
+      let dy = nodeMinY[0]! - py;
+      if (dy < 0) {
+        dy = py - nodeMaxY[0]!;
+        if (dy < 0) dy = 0;
+      }
+      if (dx * dx + dy * dy < inflated2) stack[sp++] = 0;
+    }
     while (sp > 0) {
       const node = stack[--sp]!;
       const l = nodeLeft[node]!;
       if (l < 0) {
-        for (let i = nodeLo[node]!; i < nodeHi[node]!; i++) {
-          if (i === skipA || i === skipB) continue;
-          if (candidateRefuses(i)) return true;
+        for (let k = nodeLo[node]!; k < nodeHi[node]!; k++) {
+          const i = order[k]!;
+          if (i === skipA || i === skipB || i === skipC) continue;
+          let dx = minXs[i]! - px;
+          if (dx < 0) {
+            dx = px - maxXs[i]!;
+            if (dx < 0) dx = 0;
+          }
+          if (dx < inflated) {
+            let dy = minYs[i]! - py;
+            if (dy < 0) {
+              dy = py - maxYs[i]!;
+              if (dy < 0) dy = 0;
+            }
+            if (
+              dy < inflated &&
+              !(dx > 0 && dy > 0 && dx * dx + dy * dy >= inflated2)
+            ) {
+              if (rest.isLine[i]) {
+                const ax = rest.lineAx[i]!;
+                const ay = rest.lineAy[i]!;
+                const ddx = rest.lineBx[i]! - ax;
+                const ddy = rest.lineBy[i]! - ay;
+                const l2 = ddx * ddx + ddy * ddy;
+                let t = l2 ? ((px - ax) * ddx + (py - ay) * ddy) / l2 : 0;
+                t = Math.max(0, Math.min(1, t));
+                if (Math.hypot(px - (ax + t * ddx), py - (ay + t * ddy)) < threshold)
+                  return true;
+              } else if (distToClassSeg(p, entries[i]!.seg!) < threshold) {
+                return true;
+              }
+            }
+          }
         }
       } else {
         const r = nodeRight[node]!;
-        const gapL = nodeGap2(l);
-        const gapR = nodeGap2(r);
+        let dxL = nodeMinX[l]! - px;
+        if (dxL < 0) {
+          dxL = px - nodeMaxX[l]!;
+          if (dxL < 0) dxL = 0;
+        }
+        let dyL = nodeMinY[l]! - py;
+        if (dyL < 0) {
+          dyL = py - nodeMaxY[l]!;
+          if (dyL < 0) dyL = 0;
+        }
+        const gapL = dxL * dxL + dyL * dyL;
+        let dxR = nodeMinX[r]! - px;
+        if (dxR < 0) {
+          dxR = px - nodeMaxX[r]!;
+          if (dxR < 0) dxR = 0;
+        }
+        let dyR = nodeMinY[r]! - py;
+        if (dyR < 0) {
+          dyR = py - nodeMaxY[r]!;
+          if (dyR < 0) dyR = 0;
+        }
+        const gapR = dxR * dxR + dyR * dyR;
         // Farther child pushed first, nearer popped first.
         if (gapL < gapR) {
           if (gapR < inflated2) stack[sp++] = r;
@@ -1314,67 +2030,199 @@ function guardRefusedAt(
         }
       }
     }
+    for (let sIdx = 0; sIdx < side.length; sIdx++) {
+      const i = side[sIdx]!;
+      if (i === skipA || i === skipB || i === skipC) continue;
+      let dx = minXs[i]! - px;
+      if (dx < 0) {
+        dx = px - maxXs[i]!;
+        if (dx < 0) dx = 0;
+      }
+      if (dx < inflated) {
+        let dy = minYs[i]! - py;
+        if (dy < 0) {
+          dy = py - maxYs[i]!;
+          if (dy < 0) dy = 0;
+        }
+        if (
+          dy < inflated &&
+          !(dx > 0 && dy > 0 && dx * dx + dy * dy >= inflated2)
+        ) {
+          if (rest.isLine[i]) {
+            const ax = rest.lineAx[i]!;
+            const ay = rest.lineAy[i]!;
+            const ddx = rest.lineBx[i]! - ax;
+            const ddy = rest.lineBy[i]! - ay;
+            const l2 = ddx * ddx + ddy * ddy;
+            let t = l2 ? ((px - ax) * ddx + (py - ay) * ddy) / l2 : 0;
+            t = Math.max(0, Math.min(1, t));
+            if (Math.hypot(px - (ax + t * ddx), py - (ay + t * ddy)) < threshold)
+              return true;
+          } else if (distToClassSeg(p, entries[i]!.seg!) < threshold) {
+            return true;
+          }
+        }
+      }
+    }
     return false;
   }
+  // Flat scan (below tree size): bad entries already
+  // decided above, skip them here.
   for (let i = 0; i < entries.length; i++) {
-    if (i === skipA || i === skipB) continue;
-    if (candidateRefuses(i)) return true;
+    if (i === skipA || i === skipB || i === skipC || rest.isBad[i]) continue;
+    let dx = minXs[i]! - px;
+    if (dx < 0) {
+      dx = px - maxXs[i]!;
+      if (dx < 0) dx = 0;
+    }
+    if (dx < inflated) {
+      let dy = minYs[i]! - py;
+      if (dy < 0) {
+        dy = py - maxYs[i]!;
+        if (dy < 0) dy = 0;
+      }
+      if (
+        dy < inflated &&
+        !(dx > 0 && dy > 0 && dx * dx + dy * dy >= inflated2)
+      ) {
+        if (rest.isLine[i]) {
+          const ax = rest.lineAx[i]!;
+          const ay = rest.lineAy[i]!;
+          const ddx = rest.lineBx[i]! - ax;
+          const ddy = rest.lineBy[i]! - ay;
+          const l2 = ddx * ddx + ddy * ddy;
+          let t = l2 ? ((px - ax) * ddx + (py - ay) * ddy) / l2 : 0;
+          t = Math.max(0, Math.min(1, t));
+          if (Math.hypot(px - (ax + t * ddx), py - (ay + t * ddy)) < threshold)
+            return true;
+        } else if (distToClassSeg(p, entries[i]!.seg!) < threshold) {
+          return true;
+        }
+      }
+    }
   }
   return false;
 }
 
-/** Large-threshold bracket cap (v426guardringgrid §4.2
- * form): for a guard whose sample points are p = v + d*u
- * (unit u, one per sample direction) with threshold
- * d - 0.05, if every rest point q has u.(q - v) <= 0.05
- * for every direction, then |p - q| >= u.(p - q) =
- * d - u.(q - v) >= d - 0.05 at every d — the guard never
- * refuses, and the bracket-doubling probes (thresholds up
- * to ~1000x the bbox, each a near-full candidate scan)
- * are decided by this support bound
- * instead. Arc/circle entries use the full-circle support
- * (c - v).u + |r|, an overestimate, so the test only ever
- * skips brackets it has proven never refuse; non-finite
- * rests and non-unit directions never skip. The 1e-9
+/** Large-threshold bracket cap (guardringgrid §4.2 form,
+ * arc support tightened): for a guard whose sample points
+ * are p = v + d*u (unit u, one per sample direction) with
+ * threshold d - 0.05, if every rest point q has
+ * u.(q - v) <= 0.05 for every direction, then
+ * |p - q| >= u.(p - q) = d - u.(q - v) >= d - 0.05 at
+ * every d — the guard never refuses, and the
+ * bracket-doubling probes (thresholds up to ~1000x the
+ * bbox, each a near-full candidate scan) are decided by
+ * this support bound instead. Support per entry is exact
+ * for line/poly/chord (endpoint/vertex max) and circle
+ * ((c - v).u + |r|); an arc reads its tight-bbox corner
+ * support, an overestimate of the arc's own — the
+ * full-circle form read ~|r| for a shallow huge-radius
+ * arc and defeated the cap outright. The test only ever
+ * skips brackets it has proven never refuse; a
+ * non-skipped bad entry (v426perentryfinite) and
+ * non-unit directions never skip — all-bad-skipped
+ * reads the finite entries' support. The 1e-9
  * margin keeps float rounding in the dot products from
  * skipping a bracket that refuses within its range. */
 function guardNeverRefuses(
   rest: GuardRest,
   v: Pt,
-  dirs: [number, number][],
+  dirs: Float64Array,
   skipA: number,
   skipB: number,
 ): boolean {
-  if (!rest.finite || !guardBounded(v.x) || !guardBounded(v.y)) return false;
-  for (const [ux, uy] of dirs) {
+  if (!guardBounded(v.x) || !guardBounded(v.y)) return false;
+  for (let k = 0; k < rest.bad.length; k++) {
+    const i = rest.bad[k]!;
+    if (i !== skipA && i !== skipB) return false;
+  }
+  const bound = 0.05 - 1e-9;
+  // Exact support of one entry along (ux, uy), relative to v.
+  const entrySupport = (i: number, ux: number, uy: number, vu: number): number => {
+    const e = rest.entries[i]!;
+    if (!e.seg) {
+      return Math.max(
+        (e.a!.x - v.x) * ux + (e.a!.y - v.y) * uy,
+        (e.b!.x - v.x) * ux + (e.b!.y - v.y) * uy,
+      );
+    }
+    const seg = e.seg;
+    if (seg.kind === "circle") {
+      return (seg.c.x - v.x) * ux + (seg.c.y - v.y) * uy + Math.abs(seg.r);
+    }
+    if (seg.kind === "arc") {
+      return (
+        (ux > 0 ? e.maxX : e.minX) * ux + (uy > 0 ? e.maxY : e.minY) * uy - vu
+      );
+    }
+    if (seg.kind === "line") {
+      return Math.max(
+        (seg.p1.x - v.x) * ux + (seg.p1.y - v.y) * uy,
+        (seg.p2.x - v.x) * ux + (seg.p2.y - v.y) * uy,
+      );
+    }
+    let m = -Infinity;
+    for (const q of seg.pts) {
+      m = Math.max(m, (q.x - v.x) * ux + (q.y - v.y) * uy);
+    }
+    return m;
+  };
+  for (let dk = 0; dk < dirs.length; dk += 2) {
+    const ux = dirs[dk]!;
+    const uy = dirs[dk + 1]!;
     if (Math.abs(Math.hypot(ux, uy) - 1) > 1e-9) return false;
-    let maxProj = -Infinity;
-    for (let i = 0; i < rest.entries.length; i++) {
-      if (i === skipA || i === skipB) continue;
-      const e = rest.entries[i]!;
-      if (e.seg) {
-        const s = e.seg;
-        if (s.kind === "arc" || s.kind === "circle") {
-          maxProj = Math.max(
-            maxProj,
-            (s.c.x - v.x) * ux + (s.c.y - v.y) * uy + Math.abs(s.r),
-          );
+    const vu = v.x * ux + v.y * uy;
+    if (rest.nodeLo.length) {
+      // Tree-pruned form, same verdict as the flat scan: a
+      // node's bbox-corner support bounds every entry under
+      // it (arc support is its own bbox corner, circle/line/
+      // poly/chord exact support is inside its bbox), so a
+      // node at or under the bound needs no descent; leaves
+      // and the side list read exact entry support.
+      // Higher-support child popped first, so a violating
+      // entry surfaces early.
+      const { nodeMinX, nodeMaxX, nodeMinY, nodeMaxY, nodeLeft, nodeRight, nodeLo, nodeHi, order, side, stack } =
+        rest;
+      const nodeSupport = (node: number): number =>
+        (ux > 0 ? nodeMaxX[node]! : nodeMinX[node]!) * ux +
+        (uy > 0 ? nodeMaxY[node]! : nodeMinY[node]!) * uy -
+        vu;
+      let sp = 0;
+      if (nodeSupport(0) > bound) stack[sp++] = 0;
+      while (sp > 0) {
+        const node = stack[--sp]!;
+        const l = nodeLeft[node]!;
+        if (l < 0) {
+          for (let k = nodeLo[node]!; k < nodeHi[node]!; k++) {
+            const i = order[k]!;
+            if (i === skipA || i === skipB) continue;
+            if (entrySupport(i, ux, uy, vu) > bound) return false;
+          }
         } else {
-          const pts = s.kind === "poly" ? s.pts : [s.p1, s.p2];
-          for (const q of pts) {
-            maxProj = Math.max(maxProj, (q.x - v.x) * ux + (q.y - v.y) * uy);
+          const r = nodeRight[node]!;
+          const supL = nodeSupport(l);
+          const supR = nodeSupport(r);
+          if (supL < supR) {
+            if (supL > bound) stack[sp++] = l;
+            if (supR > bound) stack[sp++] = r;
+          } else {
+            if (supR > bound) stack[sp++] = r;
+            if (supL > bound) stack[sp++] = l;
           }
         }
-      } else {
-        maxProj = Math.max(
-          maxProj,
-          (e.a!.x - v.x) * ux + (e.a!.y - v.y) * uy,
-          (e.b!.x - v.x) * ux + (e.b!.y - v.y) * uy,
-        );
       }
-      if (maxProj > 0.05 - 1e-9) break;
+      for (let sIdx = 0; sIdx < side.length; sIdx++) {
+        const i = side[sIdx]!;
+        if (i === skipA || i === skipB) continue;
+        if (entrySupport(i, ux, uy, vu) > bound) return false;
+      }
+    } else {
+      for (let i = 0; i < rest.entries.length; i++) {
+        if (i === skipA || i === skipB) continue;
+        if (entrySupport(i, ux, uy, vu) > bound) return false;
+      }
     }
-    if (maxProj > 0.05 - 1e-9) return false;
   }
   return true;
 }
@@ -1401,24 +2249,44 @@ function guardNeverRefuses(
  */
 function joinArcGouges(
   vertex: Pt,
-  turn: number,
-  nIn: Pt,
+  dirs: Float64Array,
   d: number,
   rest: GuardRest,
   skipA: number,
   skipB: number,
 ): boolean {
-  const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
+  for (let k = 0; k < dirs.length; k += 2) {
+    const p = { x: vertex.x + d * dirs[k]!, y: vertex.y + d * dirs[k + 1]! };
+    if (guardRefusedAt(rest, p, d - 0.05, skipA, skipB, -1)) return true;
+  }
+  return false;
+}
+
+/** The guard's 5-degree sample directions for one junction:
+ * the inward normal `nIn` rotated through the signed turn,
+ * optionally negated (outward guards). Computed once per
+ * junction and reused across every bisection probe and the
+ * support-bound cap — the same cos/sin doubles the
+ * per-probe form recomputed. */
+function guardDirs(
+  turn: number,
+  nIn: Pt,
+  negate: boolean,
+  stepsOverride?: number,
+): Float64Array {
+  const steps =
+    stepsOverride ?? Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
+  const dirs = new Float64Array(2 * (steps + 1));
   for (let k = 0; k <= steps; k++) {
     const a = (turn * k) / steps;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     const ux = nIn.x * ca - nIn.y * sa;
     const uy = nIn.x * sa + nIn.y * ca;
-    const p = { x: vertex.x + d * ux, y: vertex.y + d * uy };
-    if (guardRefusedAt(rest, p, d - 0.05, skipA, skipB)) return true;
+    dirs[2 * k] = negate ? -ux : ux;
+    dirs[2 * k + 1] = negate ? -uy : uy;
   }
-  return false;
+  return dirs;
 }
 
 /**
@@ -1442,21 +2310,12 @@ function roundJoinDMax(
   skipB: number,
   bboxMinSide: number,
 ): number {
+  const dirs = guardDirs(turn, nIn, false);
   const refused = (d: number): boolean =>
-    joinArcGouges(vertex, turn, nIn, d, rest, skipA, skipB);
+    joinArcGouges(vertex, dirs, d, rest, skipA, skipB);
   // Support-bound bracket cap: never-refusing junctions
   // read 9999 without the doubling probes.
-  {
-    const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
-    const dirs: [number, number][] = [];
-    for (let k = 0; k <= steps; k++) {
-      const a = (turn * k) / steps;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      dirs.push([nIn.x * ca - nIn.y * sa, nIn.x * sa + nIn.y * ca]);
-    }
-    if (guardNeverRefuses(rest, vertex, dirs, skipA, skipB)) return 9999;
-  }
+  if (guardNeverRefuses(rest, vertex, dirs, skipA, skipB)) return 9999;
   let lo = 0;
   let hi = bboxMinSide / 2 + 0.1;
   let guard = 0;
@@ -1478,74 +2337,52 @@ function roundJoinDMax(
  * The generator's vanished-arc swing gouge guard, as a
  * predicate (v426swingprice): does the swing arc of radius
  * rho = d - r around the dropped arc's centre `c` — starting
- * along `u0` (the incoming edge's inward normal, the natural
- * end's direction from `c`) and rotating clockwise through
- * sweep 2pi - theta, the long way through the corner side —
- * gouge the rest of the boundary at tool radius d? A mirror
- * of offsetLoopRaw's swing guard (swingArcGougesExact there;
- * exact form v426swingarcgougeexact): the same threshold
- * (d - 0.05) and rest set (every segment except the two
- * incident and the dropped arc, passed in as `rest`), on the
- * EXACT arc-to-true-segment minimum. The 5-degree-sampled
- * guard this replaces missed a mid-sample wall approach
- * (spike Rq=109.95 r40: sampled dMax 75.024490 vs exact
- * 75.000), so exacting it only refuses more swings —
- * dMax/windows only shrink. Candidate-complete: at an
- * interior minimum the connecting line is radial to `c` and
- * perpendicular to the boundary tangent, so the candidates
- * are the swing-arc ends, the boundary endpoints (direction
- * from `c`), the interior stationary pairs (radius
- * perpendicular to a line; c / arc-point / centre collinear
- * for an arc or circle), concentric-arc span angles, and
- * direct arc-seg intersections (distance 0); poly segs
- * decompose to their chords. The arc directions are
- * d-independent, and each arc point moves out along its ray
- * at rate 1 in rho while the threshold grows at rate 1 in
- * d, so dist minus threshold is non-increasing per
- * direction (dist is 1-Lipschitz along the ray) and the
- * exact min over the direction set preserves it — the
- * predicate is monotone in d, a single crossing, so
- * swingDMax can bisect on it. thr <= 0 or non-finite d
- * never refuses, as sampled; rho = 0 reads the centre
- * point, as sampled. The
- * rotation is clockwise in the plane either way the loop is
- * listed: the generator normalises to CCW before swinging
- * (ccw: false), and `u0` is taken from the CCW traversal's
- * entry end (see contourFactors).
+ * along `u0` and rotating clockwise through sweep
+ * 2pi - theta — gouge the rest of the boundary at tool
+ * radius d? Exact form (v426swingarcgougeexact, HEAD):
+ * EXACT arc-to-true-segment minimum, candidate-complete
+ * (arc ends, boundary endpoints, interior stationary pairs,
+ * concentric span angles, direct intersections; poly segs
+ * decompose to chords), threshold d - 0.05, monotone in d
+ * so swingDMax can bisect. Rest is the unified prepared
+ * GuardRest (v426swingrestunify) with incident/dropped
+ * indices skipped. thr <= 0 or non-finite d never refuses.
  */
-/** A rest seg with its bbox, for the guard's quick reject. */
-interface SwingRestSeg {
-  seg: ClassSeg;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-}
-
-function swingPrepareRest(rest: ClassSeg[]): SwingRestSeg[] {
-  return rest.map((seg) => {
-    if (seg.kind === "arc" || seg.kind === "circle") {
-      return { seg, minX: seg.c.x - seg.r, maxX: seg.c.x + seg.r, minY: seg.c.y - seg.r, maxY: seg.c.y + seg.r };
-    }
-    const pts = seg.kind === "poly" ? seg.pts : [seg.p1, seg.p2];
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const q of pts) {
-      minX = Math.min(minX, q.x);
-      maxX = Math.max(maxX, q.x);
-      minY = Math.min(minY, q.y);
-      maxY = Math.max(maxY, q.y);
-    }
-    return { seg, minX, maxX, minY, maxY };
-  });
-}
-
-function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest: SwingRestSeg[]): boolean {
+export function swingArcGouges(
+  c: Pt,
+  r: number,
+  theta: number,
+  u0: Pt,
+  d: number,
+  rest: GuardRest,
+  skipA: number,
+  skipB: number,
+  skipC: number,
+): boolean {
   const thr = d - 0.05;
   const rho = d - r;
   if (!(thr > 0) || !Number.isFinite(rho)) return false;
+  // Hostile rest (bad = non-finite/unbounded entry, not
+  // skipped): the sampled verbatim form stands — a NaN
+  // rest seg poisons the min and never refuses, a huge
+  // finite circle refuses verbatim (v426swingrestunify
+  // hostile pins). Exact form below is finite-bounded only.
+  for (const bi of rest.bad) {
+    if (bi === skipA || bi === skipB || bi === skipC) continue;
+    const sweep0 = 2 * Math.PI - theta;
+    const steps = Math.max(1, Math.ceil(sweep0 / (Math.PI / 36)));
+    for (let k = 0; k <= steps; k++) {
+      const a = -(sweep0 * k) / steps;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const p = {
+        x: c.x + rho * (u0.x * ca - u0.y * sa),
+        y: c.y + rho * (u0.x * sa + u0.y * ca),
+      };
+      if (guardRefusedAt(rest, p, thr, skipA, skipB, skipC)) return true;
+    }
+    return false;
+  }
   const TAU = 2 * Math.PI;
   const radius = Math.abs(rho);
   const sweep = Math.min(Math.max(TAU - theta, 0), TAU);
@@ -1644,12 +2481,18 @@ function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest
     }
     return false;
   };
-  for (const s of rest) {
+  // Unified prepared rest (v426swingrestunify): entries in
+  // wire order, incident/dropped indices skipped; a chord
+  // entry (seg null) checks as its line. Bad entries keep
+  // the sampled form's verdict: NaN distances never refuse.
+  for (let i = 0; i < rest.entries.length; i++) {
+    if (i === skipA || i === skipB || i === skipC) continue;
+    const s = rest.entries[i]!;
     // Bbox quick reject: min arc-to-seg >= dist(c, bbox) - radius.
     const dx = Math.max(s.minX - c.x, 0, c.x - s.maxX);
     const dy = Math.max(s.minY - c.y, 0, c.y - s.maxY);
     if (Math.hypot(dx, dy) > radius + thr + 1e-9) continue;
-    if (check(s.seg)) return true;
+    if (check(s.seg ?? { kind: "line", p1: s.a!, p2: s.b! })) return true;
   }
   return false;
 }
@@ -1859,7 +2702,13 @@ function swingInterval(
   u0: Pt,
   prev: SwingNeighbour,
   next: SwingNeighbour,
-  rest: ClassSeg[],
+  // Lazy rest thunk (v426preparedflatlazy): forced only
+  // after the analytic gate + cheap scan pass, so an arc
+  // every swing gate rejects never pays the prepare.
+  rest: () => GuardRest,
+  skipA: number,
+  skipB: number,
+  skipC: number,
   cosDeltas: [number, number],
 ): { dMin: number; dMax: number } | null {
   // Analytic natural-end gate: a kink delta at a junction
@@ -1936,8 +2785,9 @@ function swingInterval(
       dMax = b;
     }
   }
-  const prepared = swingPrepareRest(rest);
-  const refused = (d: number): boolean => swingArcGouges(c, r, theta, u0, d, prepared);
+  const preparedRest = rest();
+  const refused = (d: number): boolean =>
+    swingArcGouges(c, r, theta, u0, d, preparedRest, skipA, skipB, skipC);
   if (refused(dMin)) return null;
   if (refused(dMax)) {
     let lo = dMin;
@@ -2133,7 +2983,7 @@ function kinkJoinWindows(
   flat: ClassSeg[],
   sign: number,
   bboxMinSide: number,
-  prepared: GuardRest,
+  prepared: () => GuardRest,
 ): [number, number, number][] {
   const n = flat.length;
   const prev = flat[j.i]!;
@@ -2170,26 +3020,18 @@ function kinkJoinWindows(
     if (Math.hypot(m.x - j.v.x, m.y - j.v.y) <= R + 0.01) return false;
     return onOffsetDesc(m, po, 0.01) && onOffsetDesc(m, no, 0.01);
   };
-  const nPrev =
-    sign > 0
-      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
-      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
-  const gougeRefused = (R: number): boolean => {
-    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
-    for (let k = 0; k <= steps; k++) {
-      const a = (j.turn * k) / steps;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const ux = nPrev.x * ca - nPrev.y * sa;
-      const uy = nPrev.x * sa + nPrev.y * ca;
-      const p = { x: j.v.x + R * ux, y: j.v.y + R * uy };
-      if (guardRefusedAt(prepared, p, R - 0.05, j.i, (j.i + 1) % n)) return true;
-    }
-    return false;
-  };
-  // Scan the cheap predicate for emitting runs, bisect the
-  // edges (dMin the smallest radius proven emitting, the cheap
-  // dMax the largest), then truncate at the guard threshold.
+  // Scan the cheap predicate for emitting runs and bisect
+  // the edges (dMin the smallest radius proven emitting,
+  // the cheap dMax the largest), like kinkJoinWindowsOut;
+  // then truncate at the guard threshold. The guard
+  // bracket is deferred until a candidate window exists
+  // (v426kinkjoininward): forcing preparedFlat at the
+  // call site before this scan made a kink form with no
+  // candidate window (stadium kink h = 0.5..2, theta = pi
+  // arcs swing-skipped, roundJoins empty, kinkJoins = [])
+  // pay the guard prepare for an empty list when nothing
+  // else read it. cheap/gouge are pure predicates over
+  // immutable state, so the reorder is verdict-identical.
   const grid = 1024;
   const runs: [number, number][] = [];
   let runStart: number | null = null;
@@ -2205,19 +3047,7 @@ function kinkJoinWindows(
     prevR = R;
   }
   if (runStart !== null) runs.push([runStart, cap]);
-  if (!runs.length) return [];
-  let gougeMax = Infinity;
-  if (gougeRefused(cap)) {
-    let lo = 0;
-    let hi = cap;
-    for (let it = 0; it < 24; it++) {
-      const mid = (lo + hi) / 2;
-      if (gougeRefused(mid)) hi = mid;
-      else lo = mid;
-    }
-    gougeMax = lo;
-  }
-  const out: [number, number, number][] = [];
+  const candidates: [number, number][] = [];
   for (const [a, b] of runs) {
     let lo = a;
     let hi = Math.min(cap, a + cap / grid);
@@ -2238,6 +3068,39 @@ function kinkJoinWindows(
       }
       dMaxCheap = lo2;
     }
+    if (dMaxCheap > dMin) candidates.push([dMin, dMaxCheap]);
+  }
+  if (!candidates.length) return [];
+  const nPrev =
+    sign > 0
+      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
+      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
+  const kinkDirs = guardDirs(
+    j.turn,
+    nPrev,
+    false,
+    Math.max(1, Math.ceil(j.delta / (Math.PI / 36))),
+  );
+  const gougeRefused = (R: number): boolean => {
+    for (let k = 0; k < kinkDirs.length; k += 2) {
+      const p = { x: j.v.x + R * kinkDirs[k]!, y: j.v.y + R * kinkDirs[k + 1]! };
+      if (guardRefusedAt(prepared(), p, R - 0.05, j.i, (j.i + 1) % n, -1)) return true;
+    }
+    return false;
+  };
+  let gougeMax = Infinity;
+  if (gougeRefused(cap)) {
+    let lo = 0;
+    let hi = cap;
+    for (let it = 0; it < 24; it++) {
+      const mid = (lo + hi) / 2;
+      if (gougeRefused(mid)) hi = mid;
+      else lo = mid;
+    }
+    gougeMax = lo;
+  }
+  const out: [number, number, number][] = [];
+  for (const [dMin, dMaxCheap] of candidates) {
     const dMax = Math.min(dMaxCheap, gougeMax);
     if (dMax > dMin) out.push([j.delta, dMin, dMax]);
   }
@@ -2319,7 +3182,7 @@ function kinkJoinWindowsOut(
   flat: ClassSeg[],
   sign: number,
   bboxMinSide: number,
-  preparedChords: GuardRest,
+  preparedChords: () => GuardRest,
 ): [number, number, number][] {
   const n = flat.length;
   const prev = flat[j.i]!;
@@ -2358,63 +3221,17 @@ function kinkJoinWindowsOut(
     // form, whose length the excess term does not price.
     return !(onOffsetDesc(m, po, 0.01) && onOffsetDesc(m, no, 0.01));
   };
-  const nInPrev =
-    sign > 0
-      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
-      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
-  const gougeRefused = (d: number): boolean => {
-    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
-    for (let k = 0; k <= steps; k++) {
-      const a = (j.turn * k) / steps;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      // Outward normal is the inward normal negated; rotating
-      // it through the signed turn sweeps the join arc either
-      // winding (the sample set is the same arc).
-      const ux = -(nInPrev.x * ca - nInPrev.y * sa);
-      const uy = -(nInPrev.x * sa + nInPrev.y * ca);
-      const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
-      if (guardRefusedAt(preparedChords, p, d - 0.05, -1, -1)) return true;
-    }
-    return false;
-  };
-  // Guard cap: bracket-double like roundJoinDMax; 9999 when
-  // the guard never refuses. Returns the largest radius
-  // proven passing (the kinkJoinWindows convention).
-  let gougeMax = 9999;
-  const kinkOutDirs: [number, number][] = [];
-  {
-    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
-    for (let k = 0; k <= steps; k++) {
-      const a = (j.turn * k) / steps;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      kinkOutDirs.push([
-        -(nInPrev.x * ca - nInPrev.y * sa),
-        -(nInPrev.x * sa + nInPrev.y * ca),
-      ]);
-    }
-  }
-  if (!guardNeverRefuses(preparedChords, j.v, kinkOutDirs, -1, -1)) {
-    let lo = 0;
-    let hi = bboxMinSide / 2 + 0.1;
-    let guard = 0;
-    while (!gougeRefused(hi) && guard < 10) {
-      hi = hi * 2 + 0.1;
-      guard++;
-    }
-    if (gougeRefused(hi)) {
-      for (let it = 0; it < 24; it++) {
-        const mid = (lo + hi) / 2;
-        if (gougeRefused(mid)) hi = mid;
-        else lo = mid;
-      }
-      gougeMax = lo;
-    }
-  }
   // Scan the cheap predicate for emitting runs and bisect
   // the edges, like kinkJoinWindows; a run reaching the
-  // scan cap extends to the guard cap.
+  // scan cap extends to the guard cap. The guard cap is
+  // deferred until a candidate window exists
+  // (v426kinkguarddefer): forcing preparedChords at
+  // guardNeverRefuses + the gouge bracket before this
+  // scan made a kink form with no emitting run (delta
+  // 1..5.5deg filleted form, kinkJoinsOut = []) pay
+  // guardChords + prepare + bracket for an empty list.
+  // cheap/gouge are pure predicates over immutable
+  // state, so the reorder is verdict-identical.
   const grid = 1024;
   const runs: [number, number][] = [];
   let runStart: number | null = null;
@@ -2430,7 +3247,7 @@ function kinkJoinWindowsOut(
     prevR = R;
   }
   if (runStart !== null) runs.push([runStart, cap]);
-  const out: [number, number, number][] = [];
+  const candidates: [number, number][] = [];
   for (const [a, b] of runs) {
     let lo = a;
     let hi = Math.min(cap, a + cap / grid);
@@ -2451,6 +3268,52 @@ function kinkJoinWindowsOut(
       }
       dMaxCheap = lo2;
     }
+    if (dMaxCheap > dMin) candidates.push([dMin, dMaxCheap]);
+  }
+  if (!candidates.length) return [];
+  const nInPrev =
+    sign > 0
+      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
+      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
+  // Outward normal is the inward normal negated; rotating
+  // it through the signed turn sweeps the join arc either
+  // winding (the sample set is the same arc).
+  const kinkOutDirs = guardDirs(
+    j.turn,
+    nInPrev,
+    true,
+    Math.max(1, Math.ceil(j.delta / (Math.PI / 36))),
+  );
+  const gougeRefused = (d: number): boolean => {
+    for (let k = 0; k < kinkOutDirs.length; k += 2) {
+      const p = { x: j.v.x + d * kinkOutDirs[k]!, y: j.v.y + d * kinkOutDirs[k + 1]! };
+      if (guardRefusedAt(preparedChords(), p, d - 0.05, -1, -1, -1)) return true;
+    }
+    return false;
+  };
+  // Guard cap: bracket-double like roundJoinDMax; 9999 when
+  // the guard never refuses. Returns the largest radius
+  // proven passing (the kinkJoinWindows convention).
+  let gougeMax = 9999;
+  if (!guardNeverRefuses(preparedChords(), j.v, kinkOutDirs, -1, -1)) {
+    let lo = 0;
+    let hi = bboxMinSide / 2 + 0.1;
+    let guard = 0;
+    while (!gougeRefused(hi) && guard < 10) {
+      hi = hi * 2 + 0.1;
+      guard++;
+    }
+    if (gougeRefused(hi)) {
+      for (let it = 0; it < 24; it++) {
+        const mid = (lo + hi) / 2;
+        if (gougeRefused(mid)) hi = mid;
+        else lo = mid;
+      }
+      gougeMax = lo;
+    }
+  }
+  const out: [number, number, number][] = [];
+  for (const [dMin, dMaxCheap] of candidates) {
     const dMax = Math.min(dMaxCheap, gougeMax);
     if (dMax > dMin) out.push([j.delta, dMin, dMax]);
   }
@@ -3238,14 +4101,33 @@ export function contourFactors(segs: ClassSeg[]): {
   const bboxMinSide = Math.min(maxX - minX, maxY - minY);
   // One prepared guard rest (segs + chords) shared by the
   // round-join, kink, kink-out, and round-join-out guard
-  // mirrors below (v426guardringgrid).
-  const preparedFlat =
-    result.junctions.length || result.kinkJunctions.length
-      ? guardPrepareSegs(flat)
-      : guardPrepareSegs([]);
-  const preparedChords = guardPrepareChords(
-    result.junctions.length || result.kinkJunctions.length ? guardChords(flat) : [],
-  );
+  // mirrors and the swing guard below (v426guardbelowlong
+  // + v426swingrestunify). Lazy (v426preparedflatlazy):
+  // built on first actual read only — a form with arcs
+  // but no junctions/kink whose swing gates all reject
+  // analytically/cheaply (or whose arcs sit outside
+  // (0, pi)) never reads it and skips the O(n log n)
+  // prepare; a form that reads it gets the identical
+  // GuardRest object, built once. Verdicts unchanged.
+  let preparedFlatCache: GuardRest | null = null;
+  const preparedFlat = (): GuardRest =>
+    (preparedFlatCache ??= guardPrepareSegs(flat));
+  // The chorded-boundary rest, lazy the same way
+  // (v426lazychords): its only readers are
+  // kinkJoinWindowsOut and the roundJoinsOut loop (which
+  // skips notch mouths), so a form with no kink whose
+  // junctions are all rect/V notch mouths never reads it
+  // and skips guardChords + the O(m log m) prepare; a
+  // form that reads it gets the identical GuardRest
+  // object, built once (flat/junctions/kink are immutable
+  // between here and any read). Verdicts unchanged.
+  let preparedChordsCache: GuardRest | null = null;
+  const preparedChords = (): GuardRest =>
+    (preparedChordsCache ??= guardPrepareChords(
+      result.junctions.length || result.kinkJunctions.length
+        ? guardChords(flat)
+        : [],
+    ));
   const roundJoins: [number, number][] = result.junctions.map((j) => {
     const nIn =
       sign > 0
@@ -3253,7 +4135,7 @@ export function contourFactors(segs: ClassSeg[]): {
         : { x: j.exitTan.y, y: -j.exitTan.x };
     return [
       j.theta,
-      roundJoinDMax(j.v, j.turn, nIn, preparedFlat, j.i, (j.i + 1) % n, bboxMinSide),
+      roundJoinDMax(j.v, j.turn, nIn, preparedFlat(), j.i, (j.i + 1) % n, bboxMinSide),
     ] as [number, number];
   });
   // Per-arc swing emission interval (v426swingprice +
@@ -3329,7 +4211,6 @@ export function contourFactors(segs: ClassSeg[]): {
       const next = neighbour(sign > 0 ? nextIdx : prevIdx);
       const entryNorm = sign > 0 ? meta.entry : meta.exit;
       const u0 = { x: -(entryNorm.x - seg.c.x) / r, y: -(entryNorm.y - seg.c.y) / r };
-      const rest = flat.filter((_, idx) => idx !== meta.i && idx !== prevIdx && idx !== nextIdx);
       // Kink cosines at the two junctions, CCW traversal: the
       // prev neighbour's exit tangent vs the arc's entry
       // tangent, the next neighbour's entry tangent vs the
@@ -3342,7 +4223,7 @@ export function contourFactors(segs: ClassSeg[]): {
         prev.exitTan.x * arcEntryTan.x + prev.exitTan.y * arcEntryTan.y,
         next.entryTan.x * arcExitTan.x + next.entryTan.y * arcExitTan.y,
       ];
-      const interval = swingInterval(seg.c, r, theta, u0, prev, next, rest, cosDeltas);
+      const interval = swingInterval(seg.c, r, theta, u0, prev, next, preparedFlat, prevIdx, meta.i, nextIdx, cosDeltas);
       if (!interval) return [theta, r, r] as [number, number, number];
       const { dMin, dMax } = interval;
       if (dMin <= r + 1e-9 && dMax >= 2 * r - 1e-9) return [theta, r] as [number, number];
@@ -3869,7 +4750,7 @@ export function contourFactors(segs: ClassSeg[]): {
         }
         if (outside || maxDepth <= 0.05) continue;
         const fexc = factor + turnD;
-        if (!Number.isFinite(fexc) || Math.abs(fexc) > 256) continue;
+        if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
         if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k) || vNotchSegIdx.has(k))) continue; // channel scan excludes bottom-notch + V-notch chains
         cands.push({
           i,
@@ -4488,38 +5369,25 @@ export function contourFactors(segs: ClassSeg[]): {
       sign > 0
         ? { x: -j.exitTan.y, y: j.exitTan.x }
         : { x: j.exitTan.y, y: -j.exitTan.x };
+    // Outward normal is the inward normal negated;
+    // rotating it through the signed turn sweeps the
+    // join arc either winding (the kinkJoinsOut form).
+    const dirs = guardDirs(
+      j.turn,
+      nIn,
+      true,
+      Math.max(1, Math.ceil(j.theta / (Math.PI / 36))),
+    );
     const refused = (d: number): boolean => {
-      const steps = Math.max(1, Math.ceil(j.theta / (Math.PI / 36)));
-      for (let k = 0; k <= steps; k++) {
-        const a = (j.turn * k) / steps;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        // Outward normal is the inward normal negated;
-        // rotating it through the signed turn sweeps the
-        // join arc either winding (the kinkJoinsOut form).
-        const ux = -(nIn.x * ca - nIn.y * sa);
-        const uy = -(nIn.x * sa + nIn.y * ca);
-        const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
-        if (guardRefusedAt(preparedChords, p, d - 0.05, -1, -1)) return true;
+      for (let k = 0; k < dirs.length; k += 2) {
+        const p = { x: j.v.x + d * dirs[k]!, y: j.v.y + d * dirs[k + 1]! };
+        if (guardRefusedAt(preparedChords(), p, d - 0.05, -1, -1, -1)) return true;
       }
       return false;
     };
     // Support-bound bracket cap: never-refusing junctions
     // carry no record, without the doubling probes.
-    {
-      const steps = Math.max(1, Math.ceil(j.theta / (Math.PI / 36)));
-      const dirs: [number, number][] = [];
-      for (let k = 0; k <= steps; k++) {
-        const a = (j.turn * k) / steps;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        dirs.push([
-          -(nIn.x * ca - nIn.y * sa),
-          -(nIn.x * sa + nIn.y * ca),
-        ]);
-      }
-      if (guardNeverRefuses(preparedChords, j.v, dirs, -1, -1)) continue;
-    }
+    if (guardNeverRefuses(preparedChords(), j.v, dirs, -1, -1)) continue;
     let lo = 0;
     let hi = bboxMinSide / 2 + 0.1;
     let guard = 0;
@@ -4870,7 +5738,7 @@ function outerLobeRecords(
         if (Math.abs(t) >= 3.0) { bad = true; break; }
         fexc += t > 0 ? t : 2 * Math.tan(t / 2);
       }
-      if (bad || Math.abs(fexc) > 256) continue;
+      if (bad || Math.abs(fexc) > 100) continue;
       // Simple void polygon: non-adjacent chain segs disjoint.
       const segInt = (a: Pt, b: Pt, c: Pt, d: Pt): boolean => {
         const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
