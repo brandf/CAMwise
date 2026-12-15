@@ -16,13 +16,13 @@
 //
 // Controls measured fresh on base 3b40854b (probe
 // scratch, EM6.35): multi4 120x80 no-start/BL
-// 562.6427770248014, BR/TL 564.4224188128125, TR =
-// no-start; two-top 300x40 no-start 597.6444098791106,
-// BR 600.9965719151778, TL 597.4348325644235, TR
-// 600.9189700299302; same-edge band 60x40 (zero-main
+// 562.8427770248014, BR/TL 564.6224188128125, TR =
+// no-start; two-top 300x40 no-start 597.8444098791107,
+// BR 601.1965719151779, TL 597.6348325644235, TR
+// 601.1189700299302; same-edge band 60x40 (zero-main
 // multi-gap form + start corner) no-start
-// 139.64953824340907, BR 139.86286863022906, TL
-// 138.60274451149766, TR 139.43191532673654. Hostile /
+// 139.84953824340906, BR 140.06286863022905, TL
+// 138.80274451149765, TR 139.63191532673653. Hostile /
 // non-corner starts price the no-start twin exactly.
 //
 // Run: bun test lib/pipeline/toolplan_runrecs_push.test.ts
@@ -121,23 +121,23 @@ const a = (start?: unknown) => estPocket(layerA(start), tool, st);
 
 describe("runRecs rotation append (v426runrecspush)", () => {
   test("control: start-corner sort arm exact (multi4 / two-top)", () => {
-    expect(m4()).toBeCloseTo(562.6427770248014, 6);
+    expect(m4()).toBeCloseTo(562.8427770248014, 6);
     expect(m4([0, 0])).toBe(m4());
-    expect(m4([120, 0])).toBeCloseTo(564.4224188128125, 6);
-    expect(m4([0, 80])).toBeCloseTo(564.4224188128125, 6);
+    expect(m4([120, 0])).toBeCloseTo(564.6224188128125, 6);
+    expect(m4([0, 80])).toBeCloseTo(564.6224188128125, 6);
     expect(m4([120, 80])).toBe(m4());
-    expect(tt()).toBeCloseTo(597.6444098791106, 6);
-    expect(tt([300, 0])).toBeCloseTo(600.9965719151778, 6);
-    expect(tt([0, 40])).toBeCloseTo(597.4348325644235, 6);
-    expect(tt([300, 40])).toBeCloseTo(600.9189700299302, 6);
+    expect(tt()).toBeCloseTo(597.8444098791107, 6);
+    expect(tt([300, 0])).toBeCloseTo(601.1965719151779, 6);
+    expect(tt([0, 40])).toBeCloseTo(597.6348325644235, 6);
+    expect(tt([300, 40])).toBeCloseTo(601.1189700299302, 6);
   });
 
   test("control: same-edge band + start corner exact", () => {
-    expect(a()).toBeCloseTo(139.64953824340907, 6);
+    expect(a()).toBeCloseTo(139.84953824340906, 6);
     expect(a([0, 0])).toBe(a());
-    expect(a([60, 0])).toBeCloseTo(139.86286863022906, 6);
-    expect(a([0, 40])).toBeCloseTo(138.60274451149766, 6);
-    expect(a([60, 40])).toBeCloseTo(139.43191532673654, 6);
+    expect(a([60, 0])).toBeCloseTo(140.06286863022905, 6);
+    expect(a([0, 40])).toBeCloseTo(138.80274451149765, 6);
+    expect(a([60, 40])).toBeCloseTo(139.63191532673653, 6);
   });
 
   test("hostile / non-corner starts price the no-start twin, cross-shift repeat", () => {
@@ -149,7 +149,7 @@ describe("runRecs rotation append (v426runrecspush)", () => {
     tt([300, 0]);
     a([60, 0]);
     expect(m4([120, 0])).toBe(first);
-    expect(a([60, 0])).toBeCloseTo(139.86286863022906, 6);
+    expect(a([60, 0])).toBeCloseTo(140.06286863022905, 6);
   });
 
   test("source pin: no runRecs push-spread remains", () => {

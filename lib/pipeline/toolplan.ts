@@ -4281,7 +4281,10 @@ function estPocketFilled(
           const wi = runRecs.indexOf(wrap.r);
           const rotated = [...runRecs.slice(wi + 1), ...runRecs.slice(0, wi + 1)];
           runRecs.length = 0;
-          runRecs.push(...rotated);
+          // Iterative append (v426runrecspush): the run
+          // pool is record-unbounded; a push-spread throws
+          // RangeError past ~700k records.
+          for (const r of rotated) runRecs.push(r);
         } else {
           const rest = norm
             .filter((n) => n !== wrap)
@@ -4290,7 +4293,9 @@ function estPocketFilled(
               (((b.sv - s0) % rectPerim) + rectPerim) % rectPerim)
             .map((n) => n.r);
           runRecs.length = 0;
-          runRecs.push(...rest, ...(wrap ? [wrap.r] : []));
+          // Iterative append (v426runrecspush), as above.
+          for (const r of rest) runRecs.push(r);
+          if (wrap) runRecs.push(wrap.r);
         }
       }
     }
