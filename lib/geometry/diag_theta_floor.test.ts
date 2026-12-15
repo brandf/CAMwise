@@ -43,6 +43,14 @@
 // k = 64/100/256, diamond k = 100, CW twin FAILS
 // (115/170/364/148/... spurious entries).
 // M2: theta > 1e-9 gate in the contourFactors walk.
+// Paired verdict battery vs kinkjoininward tree: 48
+// checks (rotRect 6 ang x k 1/3/10/64/100, diamond,
+// shallow eps 0..2, notch, CW, fillet/concave-arc),
+// 0 mismatches — 26 byte-identical; the rest differ
+// only by 1584 spurious theta <= 1e-9 roundJoins
+// entries removed and round delta <= 3.7e-12 (bound
+// 2e-9/dropped). Paired CPU rotRect k = 256
+// (interleaved min): old 237.1 new 13.3 ms (0.056).
 import { describe, expect, test } from "bun:test";
 import { contourFactors, type ClassSeg } from "./segments.ts";
 

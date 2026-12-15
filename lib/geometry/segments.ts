@@ -3989,10 +3989,23 @@ export function contourFactors(segs: ClassSeg[]): {
       // contour, longer than the miter by θ + 2·tan(θ/2) — see
       // the docstring. θ is the winding-normalised turn
       // (positive convex); `sign` is the loop's winding, computed
-      // above.
+      // above. The 1e-9 rad floor (v426diagthetafloor) keeps
+      // float-noise turns out: densifying a slanted neighbour
+      // splits it into collinear pieces whose endpoints round
+      // at ulp(coord), so consecutive tangents differ by
+      // ~ulp(coord)/segLen (measured <= 1e-13 at k = 256
+      // splits/side, ~1e-11 at k = 65536) and every positive
+      // split otherwise became a spurious junction paying a
+      // roundJoinDMax bisection + roundJoinsOut scan (rotated
+      // rect k = 256: 360 spurious of 364). The floor sits
+      // 1e4x below the smallest real shallow corner censused
+      // (theta 1e-5) and the kink floor (1e-4); a dropped
+      // junction's round term is <= 2e-9 and the aggregate
+      // <= ~2x the total dropped turn. sharp still sums the
+      // turn verbatim.
       if (s.kind === "line" && next.kind === "line") {
         const theta = sign * turn;
-        if (theta > 0) {
+        if (theta > 1e-9) {
           round += theta + 2 * Math.tan(theta / 2);
           junctions.push({ i, v: exit, turn, theta, exitTan });
         }
