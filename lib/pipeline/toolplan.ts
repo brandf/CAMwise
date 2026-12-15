@@ -8497,81 +8497,6 @@ function ring0LoopLens(
   return rings.map((r) => Math.max(0.0, loopContourLen(r.perim_mm, r.shrink, offset, r.trim_events, r.tip_arcs)));
 }
 
-/** Step-edge rescue of a vanishing loop, sibling evidence
- * (v426pocketvanishsibling, vanishstepedge §4.2/§4.3): the
- * F13 step overcut flies an offset ring on a whole-arc
- * vanishing loop surrounded by a deeper annulus (circle r3
- * at EM6.35 flies the offset-0 ring, length = perim), so a
- * vanish drop (estPocket rough guards, estFinish child
- * collapse) must not fire when a qualifying sibling can
- * share the loop's boundary. Qualifying mirrors the
- * generator's deeperFor: same part, a profile, or a pocket
- * with a strictly lower floor_z (both floors known).
- * Rescue is priced only on positive evidence: siblings
- * undefined (not threaded — hand/stored calls) never
- * guards, byte-identical to before (the leadInTotalMm
- * precedent); production call sites thread the layer set.
- * A qualifying sibling with no valid bbox guards (its
- * boundary could be anywhere); otherwise its bbox must
- * touch/overlap/contain the loop bbox (no loop bbox
- * guards). Two exemptions, the estFinish clip guard's: the
- * loop's own deeper layer (bbox equal + loop_count 1 +
- * perim/shrink identity — the march exits it, generator
- * flies 0) and an outline profile strictly containing the
- * merged bbox (the part outline, not a step edge). The
- * guarded price is the offset-0 bound (ring length at most
- * perim): exact for the full-extent circle, phantom cap
- * for rect/polygon forms the records cannot distinguish. */
-function vanishStepRescuePossible(
-  layer: PlanInputLayer,
-  siblings: PlanInputLayer[] | undefined,
-  loopBb: [number, number, number, number] | null,
-  identity: { perim?: number; shrink?: number } | undefined,
-  mergedBb: [number, number, number, number] | null,
-): boolean {
-  if (siblings === undefined) return false;
-  const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
-  return siblings.some((other) => {
-    if (other.layer === layer.layer) return false;
-    if ((other.part ?? null) !== (layer.part ?? null)) return false;
-    const qualifying =
-      other.operation === "profile" ||
-      (other.operation === "pocket" &&
-        other.floor_z != null && layer.floor_z != null &&
-        Number.isFinite(other.floor_z) && Number.isFinite(layer.floor_z) &&
-        other.floor_z < layer.floor_z);
-    if (!qualifying) return false;
-    const sb = other.est.bbox_mm;
-    if (!plausibleRecordBox(sb)) return true;
-    if (loopBb !== null && identity !== undefined && other.operation === "pocket") {
-      const oe = other.est;
-      const match = (a: number | undefined, b: number | undefined): boolean =>
-        typeof a === "number" && Number.isFinite(a) && a > 0 &&
-        typeof b === "number" && Number.isFinite(b) &&
-        Math.abs(a - b) <= 0.002; // both 3 dp rounded
-      if (
-        oe.loop_count === 1 &&
-        sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
-        match(identity.perim, oe.perimeter_mm) &&
-        match(identity.shrink, oe.shrink)
-      ) {
-        return false;
-      }
-    }
-    if (
-      other.operation === "profile" && mergedBb !== null &&
-      sb[0] < mergedBb[0] - TOL && sb[1] < mergedBb[1] - TOL &&
-      sb[2] > mergedBb[2] + TOL && sb[3] > mergedBb[3] + TOL
-    ) {
-      return false;
-    }
-    if (loopBb === null) return true;
-    return (
-      sb[0] <= loopBb[2] + TOL && loopBb[0] <= sb[2] + TOL &&
-      sb[1] <= loopBb[3] + TOL && loopBb[1] <= sb[3] + TOL
-    );
-  });
-}
 
 
 /** Bay outer form (v426bayhostcompose): a rectangle W x H
@@ -8718,9 +8643,9 @@ function bayRingLen(bay: BayForm, d: number): number {
  * the loop's own deeper layer (bbox equal + loop_count 1 +
  * perim/shrink identity) and an outline profile strictly
  * containing the merged bbox. Hostile sibling entries
- * (non-array, null, est-less) prove nothing. Same name /
- * semantics as pocketvanishsibling's READY helper (single-
- * loop form, not in this tree) — stack owner dedups. */
+ * (non-array, null, est-less) prove nothing. One helper
+ * for pocketvanishsibling + pocketvanishloops (cohort H
+ * dedupe). */
 function vanishStepRescuePossible(
   layer: PlanInputLayer,
   siblings: PlanInputLayer[] | undefined,
@@ -16508,16 +16433,18 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     // does not form and the shrink-form stands (the
     // vanishing logic below zeroes a proven-vanished loop).
     if (layer.operation === "pocket" && contours === 1 && toolR > 0) {
-      // Gross outline area: net area + island discs (pi/4 of
-      // bbox; a rect island misses the proof and refuses).
-      let gross = e.area_mm2 ?? 0;
+      // Gross outline area: net area + provable island areas
+      // (v426bayislandfinish wiring into bayhostcompose:
+      // disc pi/4*bbox / convex-rect w*h via
+      // islandGrossAreaMm2; null refuses the bay proof —
+      // never an invented area).
+      let gross: number | null = e.area_mm2 ?? 0;
       for (const isl of e.islands ?? []) {
-        const ib = isl.bbox_mm;
-        if (Array.isArray(ib) && ib.every(Number.isFinite)) {
-          gross += (Math.PI / 4) * (ib[2] - ib[0]) * (ib[3] - ib[1]);
-        }
+        const ia = islandGrossAreaMm2(isl);
+        if (ia === null) { gross = null; break; }
+        gross += ia;
       }
-      const bay = bayOuterForm(e, gross);
+      const bay = gross === null ? null : bayOuterForm(e, gross);
       if (
         bay !== null &&
         toolR <
