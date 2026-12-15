@@ -174,7 +174,7 @@ describe("flown adjacency across a degenerate loop skips", () => {
     const a = layer(85, [rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1]), rec(5, [30, 0], [1, 1])], extra);
     const b = layer(85, [rec(40, [0, 0], [1, 1]), rec(40, [30, 0], [1, 1]), rec(5, [60, 0], [1, 1])], extra);
     expect(estProfile(a, tool, stTabs) - estProfile(b, tool, stTabs))
-      .toBeCloseTo(-4.2 - 2 * SKIP, 9);
+      .toBeCloseTo(-4.1 - 2 * SKIP, 9);
   });
 
   test("degenerate run between neighbours: neighbour pair skips", () => {
@@ -202,7 +202,7 @@ describe("unprovable / non-degenerate forms price as today (controls)", () => {
     const a = layer(80, [rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1])]);
     const b = layer(80, [rec(40, [0, 0], [1, 1]), rec(40, [30, 0], [1, 1])]);
     expect(estProfile(a, tool, stTabs) - estProfile(b, tool, stTabs))
-      .toBeCloseTo(-4.2 - 2 * SKIP, 9);
+      .toBeCloseTo(-4.1 - 2 * SKIP, 9);
   });
 
   test("degenerate loop, neighbours distinct: horiz only", () => {

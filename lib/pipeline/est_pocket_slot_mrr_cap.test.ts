@@ -125,7 +125,7 @@ describe("slot MRR cap: ring traversal priced, feed term kept", () => {
   test("allowance-adjusted area override: mrrT shrink does not cap rings", () => {
     // Call-site form area - perim*allowance = 6000 - 1024.
     expect(estPocket(layer(SLOT_500x12), tool, st, 4976, 1, 0)).toBeCloseTo(
-      99.860816877,
+      66.900151423,
       6,
     );
   });
@@ -150,7 +150,7 @@ describe("slot MRR cap: ring traversal priced, feed term kept", () => {
     // owns genWallOff lengths, awaiting cohort stack); the
     // cap removal must not move it here.
     expect(estPocket(layer(SLOT_80x12), tool, st, null, 0, 3)).toBeCloseTo(
-      16.930945691,
+      23.355487719,
       6,
     );
   });

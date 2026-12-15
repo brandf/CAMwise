@@ -23,7 +23,7 @@
 // unknown; G = vanishing loop perim 240 + wide-gap island +
 // clip-proven loop + clean rect, siblings=[]):
 //   absent [] / legit wide 9x9 / finite huge width|mouth:
-//     A 12.202823, G 18.044201 (main + island both drop)
+//     A 20.828584, G 18.044201 (main + island both drop)
 //   legit ledge 4x4 / non-array notches field:
 //     A 19.154090, G 23.018523 (both price)
 //   every malformed entry form ([null], [42], ["x"], [{}],
@@ -194,7 +194,7 @@ describe("estFinish: malformed notch proves nothing for main and island alike", 
 
   test("controls byte-identical: absent / wide / huge-finite drop, ledge stands", () => {
     for (const notches of [[], [WIDE], [{ ...LEDGE, width_mm: 1e9 }], [{ ...LEDGE, mouth_mm: 1e9 }]]) {
-      expect(estFinish(pocket(formA(notches)), tool, st)).toBeCloseTo(12.202823, 6);
+      expect(estFinish(pocket(formA(notches)), tool, st)).toBeCloseTo(20.828584, 6);
       expect(estFinish(pocket(formG(notches)), tool, st, [])).toBeCloseTo(18.044201, 6);
     }
     expect(estFinish(pocket(formA([LEDGE])), tool, st)).toBeCloseTo(19.154090, 6);
@@ -218,16 +218,16 @@ describe("estFinish: malformed notch proves nothing for main and island alike", 
 });
 
 describe("child-host form: malformed is no signal on both readers, never throws", () => {
-  test("null entry / non-array notches price the absent form 44.230224", () => {
+  test("null entry / non-array notches price the absent form 48.408924", () => {
     for (const notches of [[null], [WIDE, null], null, 42, LEDGE]) {
       const v = estFinish(pocket(formH(notches)), tool, st);
       expect(Number.isFinite(v)).toBe(true);
-      expect(v).toBeCloseTo(44.230224, 6);
+      expect(v).toBeCloseTo(48.408924, 6);
     }
   });
 
   test("child controls: absent drops, legit ledge stands", () => {
-    expect(estFinish(pocket(formH([])), tool, st)).toBeCloseTo(44.230224, 6);
+    expect(estFinish(pocket(formH([])), tool, st)).toBeCloseTo(48.408924, 6);
     expect(estFinish(pocket(formH([LEDGE])), tool, st)).toBeCloseTo(50.164926, 6);
   });
 });

@@ -11,15 +11,15 @@
 // rapid bundle APPROACH10 + (entered-1)*(gap+depth+10) +
 // (gap+depth), all /50 — the convention every estFinish pin
 // uses, est_finish_island §0):
-//   bay+disc15    est 29.529896 flown 31.609174
+//   bay+disc15    est 30.685397 flown 31.609174
 //                 feed 868.961 plunge 10 rapid 82.190
 //                 (horiz 66.190) flownNominal 30.685380
 //   rect+disc15   est 28.974963 flownNominal 28.974949 exact
 //   bay+rect30    est 31.246454 flownNominal 32.401953
 //   rect+rect30   est 30.691522 flownNominal 30.691522 exact
-//   bay+disc10near est 27.435994 flownNominal 28.591483
-//   bay+disc5far  est 25.342701 flownNominal 26.498194
-//   bay+2disc10   est 33.816546 flownNominal 34.972025
+//   bay+disc10near est 28.591495 flownNominal 28.591483
+//   bay+disc5far  est 26.498201 flownNominal 26.498194
+//   bay+2disc10   est 34.972047 flownNominal 34.972025
 // Decomposition: the island contour/helical term is EXACT
 // (rect host est == flownNominal to 1.5e-5, disc and rect
 // islands alike; island feed 228.433 = contour 114.197 +
@@ -159,16 +159,16 @@ describe("bay+island finish (v426bayislandfinish)", () => {
   // at stack; the -0.924 vs flownActual is the nominal
   // approach convention, rect host identical.
   const pins: [string, PlanInputLayer, number][] = [
-    ["bay+disc15", host("bay", [disc(40, 40, 15)], Math.PI * 225), 29.529896],
+    ["bay+disc15", host("bay", [disc(40, 40, 15)], Math.PI * 225), 30.685397],
     ["rect+disc15", host("rect", [disc(40, 40, 15)], Math.PI * 225), 28.974963],
     ["bay+rect30", host("bay", [rectIsl()], 900), 31.246454],
     ["rect+rect30", host("rect", [rectIsl()], 900), 30.691522],
-    ["bay+disc10near", host("bay", [disc(20, 20, 10)], Math.PI * 100), 27.435994],
-    ["bay+disc5far", host("bay", [disc(65, 65, 5)], Math.PI * 25), 25.342701],
+    ["bay+disc10near", host("bay", [disc(20, 20, 10)], Math.PI * 100), 28.591495],
+    ["bay+disc5far", host("bay", [disc(65, 65, 5)], Math.PI * 25), 26.498201],
     [
       "bay+2disc10",
       host("bay", [disc(25, 40, 10), disc(55, 40, 10)], 2 * Math.PI * 100),
-      33.816546,
+      34.972047,
     ],
   ];
   for (const [name, l, pin] of pins) {

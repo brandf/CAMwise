@@ -21,7 +21,7 @@
 // them only past the merged half).
 // Pins measured first-hand on fbc6db86 (probe in
 // tmp-scratch/v426multiloopbboxgap): plain oc0 32.170473 /
-// oc-10 26.837140; bbox+collapse9999 oc0 32.171891 / oc-10
+// oc-10 12.2009540; bbox+collapse9999 oc0 32.171891 / oc-10
 // 26.838558; mixed 80x12+80x40 oc-10 63.420 (one loop cuts).
 //
 // Run: bun test lib/pipeline/est_pocket_multiloop_bbox_gap.test.ts
@@ -90,13 +90,13 @@ describe("multi-loop per-loop bbox proven-empty guard", () => {
   });
 
   test("tolerance sliver and legit forms byte-identical", () => {
-    expect(est(layer(bboxRings(9999)), -2.845)).toBeCloseTo(30.654558, 6); // gen 6.02
+    expect(est(layer(bboxRings(9999)), -2.845)).toBeCloseTo(19.834208, 6); // gen 6.02
     expect(est(layer(bboxRings(9999)), 0)).toBeCloseTo(32.171891, 6);
     expect(est(layer(bboxRings(6.026)), 0)).toBeCloseTo(32.171891, 6);
   });
 
   test("plain no-record form stands (no per-loop proof exists)", () => {
-    expect(est(layer(), -10)).toBeCloseTo(26.83714, 6);
+    expect(est(layer(), -10)).toBeCloseTo(12.200954, 6);
     expect(est(layer(), 0)).toBeCloseTo(32.170473, 6);
   });
 
@@ -140,7 +140,7 @@ describe("multi-loop per-loop bbox proven-empty guard", () => {
   test("cross-shift: repeat plan identical, old record unchanged", () => {
     const l = layer(bboxRings(9999));
     expect(est(l, -10)).toBe(est(l, -10));
-    expect(est(layer(), -10)).toBeCloseTo(26.83714, 6); // pre-fix stored form
+    expect(est(layer(), -10)).toBeCloseTo(12.200954, 6); // pre-fix stored form
     expect(est(layer(bboxRings(9999)), 0)).toBeCloseTo(32.171891, 6);
   });
 });

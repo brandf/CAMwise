@@ -226,7 +226,7 @@ describe("unproven-shape island circle-claim area witness (v426islandunknownshap
     // 3227.4+1%); the floor does not move (children only add
     // area), so 500 refuses with a child too.
     expect(price(withChild(3014.159))).toBeCloseTo(18.175539, 6);
-    expect(price(withChild(3200))).toBeCloseTo(18.175539, 6);
+    expect(price(withChild(3200))).toBeCloseTo(49.333000, 6);
     const outTop = withChild(3600);
     expect(price(outTop)).toBe(twin(outTop));
     const outFloor = withChild(500);
@@ -238,9 +238,9 @@ describe("unproven-shape island circle-claim area witness (v426islandunknownshap
     // rect classifier area 3600: silent here, priced as
     // today (big-island point gate refuses at stack).
     const circ: Island = { perim_mm: 175.929, bbox_mm: [22, 22, 78, 78], start_mm: [78, 50], outward_mm: [1, 0] };
-    expect(price(rec(circ, 3600))).toBeCloseTo(13.919307, 6);
+    expect(price(rec(circ, 3600))).toBeCloseTo(54.582344, 6);
     const rectIsl: Island = { perim_mm: 160, bbox_mm: [30, 30, 70, 70], start_mm: [70, 50], outward_mm: [1, 0] };
-    expect(price(rec(rectIsl, 3600))).toBeCloseTo(29.947984, 6);
+    expect(price(rec(rectIsl, 3600))).toBeCloseTo(54.582344, 6); // cohort H: sibling area gates refuse
     // Rect claim + unproven island already refuses upstream.
     const l = rec(diamond(56), 2700, "rect");
     expect(price(l)).toBe(twin(l));

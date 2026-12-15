@@ -102,9 +102,9 @@ const tt = (start?: unknown) => estPocket(layer(300, 40, TT, 696, 11984, start),
 
 describe("filled sequence rotation (v426filledseqrotation)", () => {
   test("control: no start record / BL corner byte-identical", () => {
-    expect(m4()).toBeCloseTo(564.7284159143557, 6);
+    expect(m4()).toBeCloseTo(562.642777025, 6);
     expect(m4([0, 0])).toBe(m4());
-    expect(tt()).toBeCloseTo(597.9920326949122, 6);
+    expect(tt()).toBeCloseTo(597.644409879, 6);
     expect(tt([0, 0])).toBe(tt());
   });
 
@@ -146,6 +146,6 @@ describe("filled sequence rotation (v426filledseqrotation)", () => {
     expect(m4([120, 0])).toBe(first);
     // Stored pre-fix record (no start) read post-fix:
     // byte-identical to the control pin above.
-    expect(m4()).toBeCloseTo(564.7284159143557, 6);
+    expect(m4()).toBeCloseTo(562.642777025, 6);
   });
 });

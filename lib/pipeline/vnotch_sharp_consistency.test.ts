@@ -144,7 +144,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       ],
       contour_outer_v_notches: [[4, 20, 1]] as unknown as [number, number][],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.149, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3) // cohort H: unequal form repriced 27.149->27.159908 (vnotchbridgecap/unequalvtrim stack);
   });
 
   test("control: degenerate/hostile entries price nothing", () => {

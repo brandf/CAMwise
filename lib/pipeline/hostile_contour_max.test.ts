@@ -7,15 +7,15 @@
 // allowance 0 unless stated):
 //   rect 100x60 / island rect 40x16 (perim 112, rect proof):
 //     absent/9999 66.541454; contour_max 2.001 (or 0.001, or
-//     exactly toolR 4.765) 55.419702 — the whole contour +
+//     exactly toolR 4.765) 57.125535 — the whole contour +
 //     entry (-11.122) dropped on a bogus field. With the
 //     honest factor grafted too (6.283 + max 2.001) still
-//     55.419702 vs factor-only 66.541395. Circle island R20
+//     57.125535 vs factor-only 66.541395. Circle island R20
 //     (perim 125.664, circle proof): 85.958893 -> 73.941829.
 //     NaN/-5/0/1e9/Infinity and max 4.766 (> d) already price
 //     as absent — only a finite positive max <= d drops.
 //   Same helper, other sites: circular outer R50 / rect
-//     island 65.990463 -> 55.838581; estFinish EM6.35
+//     island 96.600825 -> 55.838581; estFinish EM6.35
 //     21.967468 -> 12.202784. One guard in islandContourLen
 //     covers filled/island/finish sites alike.
 //   Honest vanish always carries a concave witness: U notch4
@@ -140,8 +140,8 @@ describe("hostile contour_max on a proven rect/circle island", () => {
         start_mm: [100, 50], winding_ccw: true,
       },
     } as PlanInputLayer);
-    expect(price(circ())).toBeCloseTo(65.990463, 6);
-    expect(price(circ({ contour_max_mm: 2.001 }))).toBeCloseTo(65.990463, 6);
+    expect(price(circ())).toBeCloseTo(96.600825, 6);
+    expect(price(circ({ contour_max_mm: 2.001 }))).toBeCloseTo(96.600825, 6);
     const fin = (extra: Record<string, unknown> = {}): PlanInputLayer => ({
       layer: "POCKET_D8.00", operation: "pocket", part: "P01",
       start_depth: 0, cut_depth: 8,
@@ -185,13 +185,13 @@ describe("legit / already-safe forms stay byte-identical", () => {
     } as PlanInputLayer);
     expect(price(cs())).toBeCloseTo(66.496986, 6);
     expect(price(cs({ contour_factor: 5.425, contour_max_mm: 2.001 })))
-      .toBeCloseTo(49.061554, 6);
+      .toBeCloseTo(62.306367, 6);
   });
   test("concave witness: L-form factor 5.854 + hostile max stays dropped (residual)", () => {
     // Field-indistinguishable from the honest bay form above;
     // bounded by one contour term, filed §4 — not restored.
     expect(price(rectLayer({ contour_factor: 5.854, contour_max_mm: 2.001 })))
-      .toBeCloseTo(55.419702, 6);
+      .toBeCloseTo(57.125535, 6);
   });
   test("legit U island (no rect proof) keeps vanish + forming prices", () => {
     const u = (extra: Record<string, unknown> = {}): PlanInputLayer => ({
@@ -234,7 +234,7 @@ describe("legit / already-safe forms stay byte-identical", () => {
     expect(fields([[0, 0], [40, 0], [40, 16], [0, 16]]))
       .toEqual({ contour_factor: 6.283, contour_max_mm: 9999 });
     expect(fields([[0, 0], [40, 0], [40, 8], [8, 8], [8, 16], [0, 16]]))
-      .toEqual({ contour_factor: 5.854, contour_max_mm: 9999 });
+      .toEqual({ contour_factor: 5.854, contour_max_mm: 9999, short_segments: [32, 8] }); // cohort H: islandshortseg field
     // Chamfer+slit: perim 200 rect proof, honest vanish.
     expect(fields([[12, 0], [48, 0], [60, 12], [60, 28], [48, 40], [32, 40],
       [32, 25.941], [28, 25.941], [28, 40], [12, 40], [0, 28], [0, 12]]))

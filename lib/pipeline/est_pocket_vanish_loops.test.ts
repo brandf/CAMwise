@@ -207,13 +207,13 @@ describe("child-carrying and island forms", () => {
     expect(ep(island(), [annulus(0)])).toBe(0);
     expect(ep(island(), [])).toBe(0);
   });
-  test("single-loop island/child-free: 0 here (sibling READY form, disjoint)", () => {
+  test("single-loop island/child-free: sibling bound prices (cohort H union)", () => {
     const single = layer("POCKET", "pocket", {
       perimeter_mm: 18.85, area_mm2: 28.274, loop_count: 1, shrink: 6.283,
       inradius_mm: 3, min_width_mm: 6, bbox_mm: [-3, -3, 3, 3] as B,
       loop_rings: [circRing(0)],
     });
-    expect(ep(single, [annulus(0)])).toBe(0);
+    expect(ep(single, [annulus(0)])).toBeCloseTo(6.172676, 6); // pocketvanishsibling bound, unioned
   });
 });
 

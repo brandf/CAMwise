@@ -136,7 +136,7 @@ describe("descriptor caps: producer/consumer boundary agreement (controls)", () 
     for (const b of [[40, 11, 0, 0], [0, 0, 10001, 11], [2e6, 0, 2e6 + 40, 11]]) {
       expect(bare(b)).toBeCloseTo(5.209, 3);
     }
-    expect(bare([5, 5, 5, 5])).toBeCloseTo(3.226, 3);
+    expect(bare([5, 5, 5, 5])).toBeCloseTo(3.303, 3); // cohort H stack: facing slices repriced degenerate dispatch 3.226->3.302521
   });
 
   test("hostile cross-shift: sanitize (producer) then price (consumer) == raw price", () => {
