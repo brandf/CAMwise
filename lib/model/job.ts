@@ -865,6 +865,8 @@ export interface ChildOuterRecord {
    * (wallOff-0.01, wallOff+0.036]. Absent means not a
    * square / predating record: price as today. */
   sqdiscsplit_width_mm?: number;
+  /** Multi-split square width (v426sqdiscmultisplit): >=2 collinear split vertices, same degenerate-window drop. */
+  sqdiscmultisplit_width_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
@@ -911,6 +913,8 @@ export interface ThroughCutLoopRecord {
    * (wallOff-0.01, wallOff+0.036]. Absent means not a
    * square / predating record: price as today. */
   sqdiscsplit_width_mm?: number;
+  /** Multi-split square width (v426sqdiscmultisplit): >=2 collinear split vertices, same degenerate-window drop. */
+  sqdiscmultisplit_width_mm?: number;
 }
 
 /** One facing outline segment (V4.26 facingexitchord): a
@@ -1115,6 +1119,8 @@ export interface LoopRingFit {
    * (wallOff-0.01, wallOff+0.036]. Absent means not a
    * square / predating record: price as today. */
   sqdiscsplit_width_mm?: number;
+  /** Multi-split square width (v426sqdiscmultisplit): >=2 collinear split vertices, same degenerate-window drop. */
+  sqdiscmultisplit_width_mm?: number;
 }
 
 /** One segment of a part's outer outline (v426outlinethread):

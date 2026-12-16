@@ -1742,6 +1742,26 @@ export function sqdiscsplitWidthMm(segs: ClassSeg[]): number | null {
   const width = 2 * r * Math.cos(Math.PI / 4);
   if (!(width > 0) || width > 25.4) return null;
   return pyRound(width, 6);
+/** Multi-split square width (= side) (v426sqdiscmultisplit,
+ * sqdiscsplit §4.3): a true square carrying >=2 collinear
+ * split vertices on its edges (6+ vertices, lines/poly
+ * only — the 4-vertex square is sqdiscwindow's class, the
+ * 5-vertex exactly-one-split square sqdiscsplit's,
+ * non-square rectangle rectexactwindow's, regular pentagon
+ * pentdiscwindow's). Removing every split vertex leaves a
+ * square: concyclic equal chords in angular order. Returns
+ * side 2*R*cos(pi/4) at 6 dp, only width <= 25.4 (wider
+ * needs EM > 25.399, past the standard catalogue);
+ * hostile/irregular geometry null. In the degenerate
+ * window (2*wallOff, 2*wallOff+0.00099] the generator
+ * flies nothing at any split count/position/rotation
+ * (census 6-20 pts, rot 0/0.3/1.0) while midpoint-split /
+ * poly-merged producer collapse reads wallOff+0.026 and
+ * hand collapse ~= apothem (off-midpoint geom producer
+ * collapse reads the min segment <= wallOff, already
+ * vanishing). */
+export function sqdiscmultisplitWidthMm(_segs: ClassSeg[]): number | null {
+  return null; // M1 stub: RED pins
 }
 
 /** Start point [x, y] (mm) of a loop's entry point — the point
@@ -8367,6 +8387,9 @@ async function classifySolid(
             ...(sqdiscsplitWidthMm(segs) !== null
               ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(segs)! }
               : {}),
+            ...(sqdiscmultisplitWidthMm(segs) !== null
+              ? { sqdiscmultisplit_width_mm: sqdiscmultisplitWidthMm(segs)! }
+              : {}),
             // Subset-filled collapse steps
             // (v426partialfillcollapse): one collapse per
             // diameter boundary at which a notch joins the
@@ -9015,6 +9038,9 @@ async function classifySolid(
             ...(sqdiscsplitWidthMm(q.segs) !== null
               ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(q.segs)! }
               : {}),
+            ...(sqdiscmultisplitWidthMm(q.segs) !== null
+              ? { sqdiscmultisplit_width_mm: sqdiscmultisplitWidthMm(q.segs)! }
+              : {}),
             // v426fillednotchchild: the child's own notches —
             // the generator fills a slot narrower than the tool
             // before offsetting, so a ring can form on the
@@ -9333,6 +9359,9 @@ async function classifySolid(
           ...(sqdiscsplitWidthMm(tc.segs) !== null
             ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(tc.segs)! }
             : {}),
+          ...(sqdiscmultisplitWidthMm(tc.segs) !== null
+            ? { sqdiscmultisplit_width_mm: sqdiscmultisplitWidthMm(tc.segs)! }
+            : {}),
           // Lobe collapse (v426offsetfailedwire,
           // tabbedlobesplit §4.2): the wall offset at which
           // the trimming offsetter stops producing any lobe
@@ -9396,6 +9425,9 @@ async function classifySolid(
           shrink: pyRound(loopShrink(tc.poly), 3),
           ...(sqdiscsplitWidthMm(tc.segs) !== null
             ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(tc.segs)! }
+            : {}),
+          ...(sqdiscmultisplitWidthMm(tc.segs) !== null
+            ? { sqdiscmultisplit_width_mm: sqdiscmultisplitWidthMm(tc.segs)! }
             : {}),
         },
       ];
