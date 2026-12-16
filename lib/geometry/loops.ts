@@ -137,10 +137,67 @@ export function loopIsCcw(loop: Loop): boolean {
  * layer "" — the caller stamps the layer name on. */
 export function assemble(segs: Seg[]): Loop[] {
   const loops: Loop[] = [];
-  const unused = [...segs];
-  while (unused.length) {
-    const first = unused.shift()!;
-    const chain: Seg[] = [first];
+  // Candidate generation (v426assemblegrid): the historical
+  // per-step scan of every unused segment (plus shift/splice
+  // removals) is O(n^2) per layer. A segment is a candidate
+  // iff an endpoint lies within 0.01 of the chain end, so a
+  // uniform endpoint grid (cell 0.02 > 0.01: any endpoint
+  // within 0.01 sits in the 3x3 cells around the chain end)
+  // is a candidate superset; the exact dist filter, family
+  // (original-index) candidate order, straightest sort and
+  // first-unused chain order are verbatim, so the loops are
+  // identical. Small / non-finite / huge-coordinate inputs
+  // keep the verbatim scan (NaN poison semantics included).
+  const starts = segs.map(segStart);
+  const ends = segs.map(segEnd);
+  const gridOk = segs.length > 64 && starts.every((p, i) =>
+    Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    Number.isFinite(ends[i]!.x) && Number.isFinite(ends[i]!.y) &&
+    Math.abs(p.x) <= 1e7 && Math.abs(p.y) <= 1e7 &&
+    Math.abs(ends[i]!.x) <= 1e7 && Math.abs(ends[i]!.y) <= 1e7);
+  const cell = 0.02;
+  const buckets = new Map<string, number[]>();
+  if (gridOk) {
+    const put = (p: Pt, i: number): void => {
+      const k = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
+      const b = buckets.get(k);
+      if (b) b.push(i); else buckets.set(k, [i]);
+    };
+    for (let i = 0; i < segs.length; i++) { put(starts[i]!, i); put(ends[i]!, i); }
+  }
+  const used = new Array<boolean>(segs.length).fill(false);
+  const seen = new Int32Array(segs.length);
+  let seenStamp = 0;
+  let remaining = segs.length;
+  let firstUnused = 0;
+  const assembleCandidates = (end: Pt): number[] => {
+    const cands: number[] = [];
+    if (!gridOk) {
+      for (let i = 0; i < segs.length; i++) {
+        if (!used[i] && (dist(starts[i]!, end) < 0.01 || dist(ends[i]!, end) < 0.01)) cands.push(i);
+      }
+      return cands;
+    }
+    seenStamp++;
+    const cx = Math.floor(end.x / cell), cy = Math.floor(end.y / cell);
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cy - 1; j <= cy + 1; j++) {
+        for (const idx of buckets.get(`${i},${j}`) ?? []) {
+          if (used[idx] || seen[idx] === seenStamp) continue;
+          seen[idx] = seenStamp;
+          if (dist(starts[idx]!, end) < 0.01 || dist(ends[idx]!, end) < 0.01) cands.push(idx);
+        }
+      }
+    }
+    cands.sort((a, b) => a - b);
+    return cands;
+  };
+  while (remaining > 0) {
+    while (used[firstUnused]) firstUnused++;
+    const firstIdx = firstUnused;
+    used[firstIdx] = true;
+    remaining--;
+    const chain: Seg[] = [segs[firstIdx]!];
     let closed = false;
     for (let guard = 0; guard < 10000; guard++) {
       const end = segEnd(chain[chain.length - 1]!);
@@ -148,22 +205,22 @@ export function assemble(segs: Seg[]): Loop[] {
         closed = true;
         break;
       }
-      const cands: number[] = [];
-      unused.forEach((s, i) => {
-        if (dist(segStart(s), end) < 0.01 || dist(segEnd(s), end) < 0.01) cands.push(i);
-      });
+      const cands = assembleCandidates(end);
       if (!cands.length) break;
       const dir = segDirEnd(chain[chain.length - 1]!);
       cands.sort((a, b) => {
-        const sa = unused[a]!;
-        const sb = unused[b]!;
-        const da = dist(segStart(sa), end) < 0.01 ? segDirStart(sa) : { x: -segDirEnd(sa).x, y: -segDirEnd(sa).y };
-        const db = dist(segStart(sb), end) < 0.01 ? segDirStart(sb) : { x: -segDirEnd(sb).x, y: -segDirEnd(sb).y };
+        const sa = segs[a]!;
+        const sb = segs[b]!;
+        const da = dist(starts[a]!, end) < 0.01 ? segDirStart(sa) : { x: -segDirEnd(sa).x, y: -segDirEnd(sa).y };
+        const db = dist(starts[b]!, end) < 0.01 ? segDirStart(sb) : { x: -segDirEnd(sb).x, y: -segDirEnd(sb).y };
         // straightest = largest dot product with current direction
         return db.x * dir.x + db.y * dir.y - (da.x * dir.x + da.y * dir.y);
       });
-      const s = unused.splice(cands[0]!, 1)[0]!;
-      chain.push(dist(segStart(s), end) < 0.01 ? s : segReverse(s));
+      const pick = cands[0]!;
+      used[pick] = true;
+      remaining--;
+      const s = segs[pick]!;
+      chain.push(dist(starts[pick]!, end) < 0.01 ? s : segReverse(s));
     }
     loops.push({ layer: "", segs: chain, closed });
   }
