@@ -192,6 +192,19 @@ describe("child tangent island wall: nesting flip contour form", () => {
     test(name, () => expect(est(l)).toBeCloseTo(want, 6));
   }
 
+  // Exact post-fix pins (M2): flipped contour form.
+  const flippedExact: [string, PlanInputLayer, number][] = [
+    ["east exact", layer("rect", [C(15, 40, 40)], [C(10, 45, 40, 0)]), 98.4644686994],
+    ["north exact", layer("rect", [C(15, 40, 40)], [C(10, 40, 45, 90)]), 102.399717187],
+    ["diag exact", layer("rect", [C(15, 40, 40)], [C(10, 40 + d, 40 + d, 45)]), 102.163865491],
+    ["rectIsl east exact", layer("rect", [Rc(36, 28, 40, 40)], [C(8, 50, 40, 0)]), 91.7512147338],
+    ["circ east exact", layer("circ", [C(15, 40, 40)], [C(10, 45, 40, 0)]), 67.023183388],
+    ["depth8 exact", layer("rect", [C(15, 40, 40)], [C(10, 45, 40, 0)], 8), 287.70071252],
+  ];
+  for (const [name, l, want] of flippedExact) {
+    test(name, () => expect(est(l)).toBeCloseTo(want, 6));
+  }
+
   test("NaN child start refuses in kind", () => {
     const l = layer("rect", [C(15, 40, 40)], [C(10, 45, 40, 0)]);
     (l.est.child_outers![0] as { start_mm: [number, number] }).start_mm = [NaN, 40];

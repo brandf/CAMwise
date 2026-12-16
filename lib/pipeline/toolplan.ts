@@ -4913,6 +4913,12 @@ interface IslandEntry {
    * firstSeg instead of len, ending at the run end. The
    * excess chord - firstSeg rides here; absent = backward. */
   flatExtra?: number;
+  /** Chained island contour (v426childwallgapclip): the
+   * contour start coincides with the previous contour's
+   * start (dist <= 0.001), so the generator flies it
+   * single-flat at depth — no re-entry ramp, plunge,
+   * retract or rapid. Absent: re-entered as today. */
+  chained?: boolean;
   /** Entry start = the first item's start; entry end = where
    * the traversal leaves the tool: the last item's start for
    * a closed loop or a backward-flattening run, the run's
@@ -5997,6 +6003,95 @@ function estPocketIsland(
     e.child_outers === undefined ? []
     : Array.isArray(e.child_outers) ? e.child_outers
     : [{} as ChildRec];
+  // Child tangent to the island wall, nesting flip
+  // (v426childwallgapclip, baychildadmit §4.4): the
+  // classifier emits a child record by centre-in-island,
+  // but the generator groups loops by nestingDepth — a
+  // loop's FIRST point tested pointInLoop against the
+  // chorded outline of every other loop. A proven-circle
+  // child contained in a proven circle/rect island whose
+  // start_mm lies exactly on the island boundary (wall
+  // gap 0, 3dp record rounding) can read OUTSIDE the
+  // island there (east/north/south/diag tangency; west
+  // and rect-south read inside), flipping it to a second
+  // island of the outer loop: no child rings fly, one
+  // extra island contour (perim + 2pi*(toolR+allowance))
+  // flies, and the outer rings clip against both keep
+  // zones (the child's is inside the island's for a
+  // circle island). Census: east C15+childC10 est
+  // 100.857 vs flown 98.264; gap 0.001 and start-elsewhere
+  // forms fly child rings byte-identical to today, as do
+  // straddle/outside/two-child forms (containment is
+  // tight, 0.002, so a real straddle never flips here;
+  // the two-child flip interaction stays unmodelled).
+  // Mirror the generator's test from stored fields: the
+  // island outline chorded as segPoints chords it (arc
+  // 5-degree steps from the island start vertex, 72-gon;
+  // rect corners), pointInLoop ray-cast verbatim. Bay
+  // outer refuses child outers above, so the bay form
+  // composes at stack with baychildadmit.
+  const flippedChildContour: IslandRec | null = (() => {
+    if (bayOuter || islands.length !== 1 || childOuters.length !== 1) return null;
+    if (!islCircleProven && !islRectProven) return null;
+    const c = childOuters[0]!;
+    if (!plausibleChildRecord(c)) return null;
+    const cw = c.bbox_mm[2] - c.bbox_mm[0];
+    const ch = c.bbox_mm[3] - c.bbox_mm[1];
+    if (!(cw > 0) || Math.abs(cw - ch) > 0.01) return null;
+    if (Math.abs(c.perimeter_mm - Math.PI * cw) > 0.05) return null;
+    const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
+    const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
+    const cr = cw / 2;
+    const [sx, sy] = c.start_mm;
+    if (Math.abs(Math.hypot(sx - ccx, sy - ccy) - cr) > 0.01) return null;
+    const icx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
+    const icy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
+    let poly: { x: number; y: number }[];
+    if (islCircleProven) {
+      const ir = islW / 2;
+      if (Math.hypot(ccx - icx, ccy - icy) + cr > ir + 0.002) return null;
+      if (Math.abs(Math.hypot(sx - icx, sy - icy) - ir) > 0.002) return null;
+      if (Math.abs(Math.hypot(isl.start_mm[0] - icx, isl.start_mm[1] - icy) - ir) > 0.01) {
+        return null;
+      }
+      const a0 = Math.atan2(isl.start_mm[1] - icy, isl.start_mm[0] - icx);
+      poly = Array.from({ length: 72 }, (_, i) => {
+        const a = a0 + (i * 5 * Math.PI) / 180;
+        return { x: icx + ir * Math.cos(a), y: icy + ir * Math.sin(a) };
+      });
+    } else {
+      const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+      if (
+        c.bbox_mm[0] < ix0 - 0.002 || c.bbox_mm[1] < iy0 - 0.002 ||
+        c.bbox_mm[2] > ix1 + 0.002 || c.bbox_mm[3] > iy1 + 0.002
+      ) {
+        return null;
+      }
+      const edgeDist = Math.min(sx - ix0, ix1 - sx, sy - iy0, iy1 - sy);
+      if (Math.abs(edgeDist) > 0.002) return null;
+      poly = [
+        { x: ix0, y: iy0 }, { x: ix1, y: iy0 },
+        { x: ix1, y: iy1 }, { x: ix0, y: iy1 },
+      ];
+    }
+    // pointInLoop (geometry/loops ray cast) verbatim.
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i]!;
+      const b = poly[j]!;
+      if (a.y > sy !== b.y > sy && sx < ((b.x - a.x) * (sy - a.y)) / (b.y - a.y) + a.x) {
+        inside = !inside;
+      }
+    }
+    if (inside) return null;
+    return {
+      perim_mm: c.perimeter_mm,
+      bbox_mm: c.bbox_mm,
+      start_mm: c.start_mm,
+      outward_mm: [(sx - ccx) / cr, (sy - ccy) / cr],
+    } as IslandRec;
+  })();
+  const ringChildOuters = flippedChildContour ? [] : childOuters;
   // Child-sum area witness, upper bound (v426childarea-
   // witness, areawitnessproof §4.3): merged child pockets
   // sum their outer area into area_mm2, so a circle claim
@@ -6451,7 +6546,7 @@ function estPocketIsland(
     tipRaw: plausibleShrink(shrink) && sFactorOuter === shrink,
     trimmed: outerEvents !== undefined,
   });
-  for (const c of childOuters) {
+  for (const c of ringChildOuters) {
     const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
     const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
     const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
@@ -6855,6 +6950,12 @@ function estPocketIsland(
       s.filledRuns = filledChildRuns(s.childRec, toolR, wallOff, stepover, isl);
     }
   }
+  // Flipped tangent child (above): a second island of the
+  // outer set — its contour prices in the contour loop
+  // below and classifyRect unions its keep zone; the disc
+  // classify reads the real island only, whose expanded
+  // disc contains the child's (internal tangency).
+  if (flippedChildContour) sets[0]!.islands.push(flippedChildContour);
 
   // Classify one ring against one island: CLOSED when every
   // point clears the island, EMPTY when no point does, else
@@ -8162,17 +8263,22 @@ function estPocketIsland(
         x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
         y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
       };
-      const prev = entries[entries.length - 1];
-      const coincident =
-        !firstItem &&
-        prev !== undefined &&
-        Math.hypot(cStart.x - prev.end.x, cStart.y - prev.end.y) <= 0.001;
+      // Flipped tangent child contour chained onto the
+      // island contour (v426childwallgapclip): both circle
+      // contours start at the tangent point offset outward,
+      // so the generator's cur already sits at this
+      // contour's start and flies it single-flat. A rect
+      // island's contour start is its offset corner arc,
+      // never coincident — re-entered as today.
+      const prevEnd = entries.length ? entries[entries.length - 1]!.end : null;
+      const chained =
+        island === flippedChildContour &&
+        islCircleProven &&
+        prevEnd !== null &&
+        Math.hypot(cStart.x - prevEnd.x, cStart.y - prevEnd.y) <= 0.001;
       entries.push({
-        firstLen: contourLen,
-        firstKind: coincident ? "coincident-flat" : "reentered",
-        chain: [],
-        start: cStart,
-        end: cStart,
+        firstLen: contourLen, firstKind: (!firstItem && island !== flippedChildContour && prevEnd !== null && Math.hypot(cStart.x - prevEnd.x, cStart.y - prevEnd.y) <= 0.001) ? "coincident-flat" : "reentered", chain: [],
+        start: cStart, end: cStart, ...(chained ? { chained: true } : {}),
       });
     }
   }
@@ -8203,8 +8309,9 @@ function estPocketIsland(
       // rings are flat at levelZ.
       const firstDrop = levelDepth - Math.min(li * stepdown, depth);
       const reDrop = Math.max(0.0, Math.min(stepdown, depth));
-      let feedLen =
-        en.firstKind === "first-ring"
+      let feedLen = en.chained
+        ? en.firstLen
+        : en.firstKind === "first-ring"
           ? Math.hypot(en.firstLen, firstDrop) + (isBottom ? en.firstLen : 0)
           : en.firstKind === "coincident-flat"
             ? en.firstLen
@@ -8226,8 +8333,10 @@ function estPocketIsland(
       // Same entryDepth form as estPocketFilled.
       const prevDepth = li === 0 ? 0.0 : Math.min(li * stepdown, depth);
       const entryDepth = Math.min(prevDepth, Math.max(0.0, levelDepth - stepdown));
-      total += (gap + (en.firstKind === "first-ring" ? prevDepth : entryDepth)) / plunge;
-      total += (gap + levelDepth) / RAPID_MM_S;
+      if (!en.chained) {
+        total += (gap + (en.firstKind === "first-ring" ? prevDepth : entryDepth)) / plunge;
+        total += (gap + levelDepth) / RAPID_MM_S;
+      }
       const horiz =
         li === 0 && ei === 0
           ? APPROACH_MM
