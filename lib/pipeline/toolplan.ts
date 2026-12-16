@@ -6359,6 +6359,191 @@ function estPocketIsland(
       ? outerRing.trim_events
       : undefined;
 
+
+  // Sibling flips to island of an even child
+  // (v426siblingflip, twochildtangent 34298ca7 section 4.2):
+  // the generator groups loops by nestingDepth -- each loop's
+  // FIRST point ray-cast (pointInLoop) against the chorded
+  // outline of every other loop; even depth is an outer
+  // (child pocket), odd an island of the smallest even loop
+  // containing its first point. With exactly two proven-circle
+  // children contained in a proven circle/rect island, a
+  // sibling whose start reads inside the other child while
+  // that child reads inside the island (even) flips to an
+  // island OF THE EVEN CHILD's pocket (depth 3: outer +
+  // island + sibling): no rings for the flipped sibling, one
+  // contour in the even child's set, and the even child's
+  // rings clip against the flipped sibling's keep zone.
+  // Census: gap0.5 C20 + childC5@35 + childC10@49.5 est
+  // 105.247 vs flown 108.083 (order swap flown identical),
+  // tangent start90 childC10@50 start 90 (sibling start on
+  // its boundary) est 105.154 vs flown 106.510. Mirror the
+  // parity test from stored fields: chorded outlines as
+  // segPoints chords them (arc 5-degree steps from the loop's
+  // start vertex, 72-gon; rect corners), pointInLoop ray-cast
+  // verbatim, 3dp record starts snapped/projected as in
+  // twochildtangent. Scope is exactly this parity form --
+  // both children reading in outer + island, exactly one
+  // reading in its sibling. The single-child form is
+  // childwallgapclip's, the odd-child-parented-to-outer form
+  // twochildtangent's (both odd / tangent start reading
+  // outside the chorded island refuses here, byte-identical);
+  // three-plus, rect-child, concave/multi-island and bay
+  // forms stay unmodelled (bay child outers refuse above, so
+  // the bay form composes at stack with baychildadmit).
+  // Straddling/outside/hostile records prove nothing and keep
+  // today's pricing. The gap0.5 headline children overlap by
+  // 0.5 mm -- the first-point parity form is the generator's
+  // grouping whatever the lens overlap; overlap forms failing
+  // the parity/containment proof refuse.
+  const siblingFlip: {
+    flipped: ChildRec;
+    host: ChildRec;
+    rec: IslandRec;
+  } | null = (() => {
+    if (bayOuter || islands.length !== 1 || childOuters.length !== 2) return null;
+    if (!islCircleProven && !islRectProven) return null;
+    const icx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
+    const icy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
+    const kids = childOuters.map((c) => {
+      if (!plausibleChildRecord(c)) return null;
+      const cw = c.bbox_mm[2] - c.bbox_mm[0];
+      const ch = c.bbox_mm[3] - c.bbox_mm[1];
+      if (!(cw > 0) || !(Math.abs(cw - ch) <= 0.01)) return null;
+      if (!(Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05)) return null;
+      if (!(Math.abs(c.shrink - 2 * Math.PI) <= 0.01)) return null;
+      const cx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
+      const cy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
+      const r = cw / 2;
+      const [sx, sy] = c.start_mm;
+      if (!(Math.abs(Math.hypot(sx - cx, sy - cy) - r) <= 0.01)) return null;
+      if (islCircleProven) {
+        if (Math.hypot(cx - icx, cy - icy) + r > islW / 2 + 0.002) return null;
+      } else if (
+        c.bbox_mm[0] < isl.bbox_mm[0] - 0.002 || c.bbox_mm[1] < isl.bbox_mm[1] - 0.002 ||
+        c.bbox_mm[2] > isl.bbox_mm[2] + 0.002 || c.bbox_mm[3] > isl.bbox_mm[3] + 0.002
+      ) {
+        return null;
+      }
+      return { c, cx, cy, r, sx, sy };
+    });
+    if (kids.some((k) => k === null)) return null;
+    const ks = kids as NonNullable<(typeof kids)[number]>[];
+    const circlePoly = (cx: number, cy: number, r: number, sx: number, sy: number) => {
+      const a0 = Math.atan2(sy - cy, sx - cx);
+      return Array.from({ length: 72 }, (_, i) => {
+        const a = a0 + (i * 5 * Math.PI) / 180;
+        return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+      });
+    };
+    let islPoly: { x: number; y: number }[];
+    if (islCircleProven) {
+      if (Math.abs(Math.hypot(isl.start_mm[0] - icx, isl.start_mm[1] - icy) - islW / 2) > 0.01) {
+        return null;
+      }
+      islPoly = circlePoly(icx, icy, islW / 2, isl.start_mm[0], isl.start_mm[1]);
+    } else {
+      const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+      islPoly = [
+        { x: ix0, y: iy0 }, { x: ix1, y: iy0 },
+        { x: ix1, y: iy1 }, { x: ix0, y: iy1 },
+      ];
+    }
+    const outerPoly = rectOuter
+      ? [
+          { x: bbox[0], y: bbox[1] }, { x: bbox[2], y: bbox[1] },
+          { x: bbox[2], y: bbox[3] }, { x: bbox[0], y: bbox[3] },
+        ]
+      : circlePoly(
+          (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2, outerW / 2,
+          outerStart[0], outerStart[1],
+        );
+    // pointInLoop (geometry/offset ray cast) verbatim.
+    const pointIn = (sx: number, sy: number, poly: { x: number; y: number }[]) => {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i]!;
+        const b = poly[j]!;
+        if (a.y > sy !== b.y > sy && sx < ((b.x - a.x) * (sy - a.y)) / (b.y - a.y) + a.x) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+    const kidPolys = ks.map((k) => circlePoly(k.cx, k.cy, k.r, k.sx, k.sy));
+    // Record starts are 3dp-rounded; the generator tests the
+    // exact boundary point. A start within rounding of a
+    // chorded polygon vertex snaps to that vertex, and a start
+    // within rounding of the circle projects onto it, before
+    // the ray cast (twochildtangent's snap).
+    const pointInCircle = (
+      sx: number, sy: number,
+      cx: number, cy: number, r: number,
+      poly: { x: number; y: number }[],
+    ) => {
+      let px = sx;
+      let py = sy;
+      let best = Infinity;
+      for (const v of poly) {
+        const dd = Math.hypot(sx - v.x, sy - v.y);
+        if (dd < best) {
+          best = dd;
+          if (dd <= 0.002) {
+            px = v.x;
+            py = v.y;
+          }
+        }
+      }
+      if (best > 0.002) {
+        const dc = Math.hypot(sx - cx, sy - cy);
+        if (dc > 1e-9 && Math.abs(dc - r) <= 0.002) {
+          px = cx + ((sx - cx) / dc) * r;
+          py = cy + ((sy - cy) / dc) * r;
+        }
+      }
+      return pointIn(px, py, poly);
+    };
+    const reads = ks.map((k, i) => ({
+      inOuter: rectOuter
+        ? pointIn(k.sx, k.sy, outerPoly)
+        : pointInCircle(
+            k.sx, k.sy, (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2,
+            outerW / 2, outerPoly,
+          ),
+      inIsl: islCircleProven
+        ? pointInCircle(k.sx, k.sy, icx, icy, islW / 2, islPoly)
+        : pointIn(k.sx, k.sy, islPoly),
+      inSib: pointInCircle(
+        k.sx, k.sy, ks[1 - i]!.cx, ks[1 - i]!.cy, ks[1 - i]!.r,
+        kidPolys[1 - i]!,
+      ),
+    }));
+    if (!reads.every((r) => r.inOuter && r.inIsl)) return null;
+    const fi = reads.findIndex((r) => r.inSib);
+    if (fi < 0 || reads[1 - fi]!.inSib) return null;
+    const flipped = ks[fi]!;
+    const host = ks[1 - fi]!;
+    // The host pocket must form a ring at this wall offset;
+    // a vanishing host flies no set for the contour to ride.
+    if (!(host.r > wallOff)) return null;
+    return {
+      flipped: flipped.c,
+      host: host.c,
+      rec: {
+        perim_mm: flipped.c.perimeter_mm,
+        bbox_mm: flipped.c.bbox_mm,
+        start_mm: flipped.c.start_mm,
+        outward_mm: [
+          (flipped.sx - flipped.cx) / flipped.r,
+          (flipped.sy - flipped.cy) / flipped.r,
+        ],
+      } as IslandRec,
+    };
+  })();
+  const ringChildOuters = siblingFlip
+    ? childOuters.filter((c) => c !== siblingFlip.flipped)
+    : childOuters;
+
   // Ring sets: the outer set plus one per child outer. A set's
   // centre/radius come from its bbox (a circle's bbox is its
   // diameter square). The island belongs to the smallest set
@@ -6451,6 +6636,11 @@ function estPocketIsland(
      * here — classifyRect reads them, the contour loop
      * (set.islands) does not. */
     clipIslands?: typeof isl[];
+    /** Sibling-flip host set only (v426siblingflip): the
+     * flipped sibling as this set's island -- its rings clip
+     * against this disc keep zone (classify), not the host
+     * island's, and its contour rides in set.islands. */
+    siblingIsland?: typeof isl;
     /** Child sets only (v426fillednotchrunclip): the
      * ledge-clipped runs of a filled child outline, priced
      * as re-entered entries instead of closed rings — the
@@ -6956,6 +7146,18 @@ function estPocketIsland(
   // classify reads the real island only, whose expanded
   // disc contains the child's (internal tangency).
   if (flippedChildContour) sets[0]!.islands.push(flippedChildContour);
+  // Sibling flip (above): the flipped sibling is an island
+  // of the even host child's set -- no ring set of its own
+  // (ringChildOuters), its contour rides with the host set,
+  // and the host rings clip against its keep zone. Generator
+  // order is outer set, then host set, whatever the record
+  // order (flown order swap identical).
+  if (siblingFlip) {
+    const hostSet = sets[1 + ringChildOuters.indexOf(siblingFlip.host)]!;
+    hostSet.islands.push(siblingFlip.rec);
+    hostSet.clip = true;
+    hostSet.siblingIsland = siblingFlip.rec;
+  }
 
   // Classify one ring against one island: CLOSED when every
   // point clears the island, EMPTY when no point does, else
@@ -7625,26 +7827,25 @@ function estPocketIsland(
   };
   const classify = (set: RingSet, rK: number): RingClass => {
     if (wallOff < 0.01) return { kind: "closed" }; // discdeepovercut: gate never fires, outline/rect paths too
-    if (clipPoly !== null || clipArcPrims !== null) return classifyOutline(set, rK);
-    if (rectIslProven) return classifyRectIslandRing(set, rK);
-    const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
+    // Sibling-flip host rings clip against the flipped
+    // sibling's disc keep zone, not the host island's
+    // outline/rect/disc forms (v426siblingflip).
+    const sib = set.siblingIsland;
+    if (!sib && (clipPoly !== null || clipArcPrims !== null)) return classifyOutline(set, rK);
+    if (!sib && rectIslProven) return classifyRectIslandRing(set, rK);
+    const discCx = sib ? (sib.bbox_mm[0] + sib.bbox_mm[2]) / 2 : islandCx;
+    const discCy = sib ? (sib.bbox_mm[1] + sib.bbox_mm[3]) / 2 : islandCy;
+    const discT = sib ? (sib.bbox_mm[2] - sib.bbox_mm[0]) / 2 + wallOff - 0.01 : t;
+    const dCI = Math.hypot(discCx - set.cx, discCy - set.cy);
     const minD = Math.abs(rK - dCI);
     const maxD = rK + dCI;
-    // The 1e-9 absorbs float summation at exact tangency
-    // (v426channelsliver): Ro40/Ri25 at allowance 4.33 has
-    // minD - t = -7e-15 in floating point, dropping the
-    // tangency ring the generator keeps (islandKeep >=
-    // wallOff - 0.01) and pricing contour-only 14.476
-    // against the flown ring+contour. Record fields are
-    // 3dp, so no real channel sits within 1e-9 of the
-    // threshold on the wrong side.
-    if (minD >= t - 1e-9) return { kind: "closed" };
-    if (maxD < t - 1e-9) return { kind: "empty" };
+    if (minD >= discT - 1e-9) return { kind: "closed" }; // channelsliver tangency float
+    if (maxD < discT - 1e-9) return { kind: "empty" };
     // Blocked where dist(P, island centre) < t: by the law of
     // cosines, cos(alpha) = (rK^2 + dCI^2 - t^2) / (2 rK dCI).
-    const cosA = Math.max(-1, Math.min(1, (rK * rK + dCI * dCI - t * t) / (2 * rK * dCI)));
+    const cosA = Math.max(-1, Math.min(1, (rK * rK + dCI * dCI - discT * discT) / (2 * rK * dCI)));
     const alpha = Math.acos(cosA);
-    const phi = Math.atan2(islandCy - set.cy, islandCx - set.cx);
+    const phi = Math.atan2(discCy - set.cy, discCx - set.cx);
     // The kept arc's first point in traversal order: the
     // blocked interval is (phi - alpha, phi + alpha) and the
     // traversal is always CCW — offsetLoopRawDetailed

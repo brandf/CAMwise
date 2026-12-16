@@ -195,6 +195,14 @@ describe("sibling flip to island of even child (v426siblingflip)", () => {
     expect(est(conc)).toBeCloseTo(91.431142, 6);
   });
 
+  test("exact pins (M2 tree)", () => {
+    expect(est(layer("rect", [C(20, 40, 40)], [C(5, 35, 40), C(10, 49.5, 40)]))).toBeCloseTo(108.956205, 6);
+    expect(est(layer("rect", [C(20, 40, 40)], [C(5, 35, 40), C(10, 50, 40, 90)]))).toBeCloseTo(107.418002, 6);
+    expect(est(layer("circ", [C(20, 40, 40)], [C(5, 35, 40), C(10, 49.5, 40)]))).toBeCloseTo(68.733373, 6);
+    expect(est(layer("rect", [Rc(36, 28, 40, 40)], [C(4, 36, 40), C(8, 47.5, 40)]))).toBeCloseTo(94.803132, 6);
+    expect(est(layer("rect", [C(20, 40, 40)], [C(8, 36, 40), C(8, 46, 40)]))).toBeCloseTo(106.369230, 6);
+  });
+
   test("cross-shift: repeat/unmutated, order swap equal, transposed", () => {
     const l = layer("rect", [C(20, 40, 40)], [C(5, 35, 40), C(10, 49.5, 40)]);
     const first = est(l);
@@ -206,8 +214,10 @@ describe("sibling flip to island of even child (v426siblingflip)", () => {
     // flown order swap is identical, so the mirror price is.
     expect(est(layer("rect", [C(20, 40, 40)], [C(10, 49.5, 40), C(5, 35, 40)])))
       .toBeCloseTo(first, 9);
+    // Transposed forms carry the flown entry-rapid asymmetry
+    // (north 108.107 vs south 108.182 flown).
     const north = est(layer("rect", [C(20, 40, 40)], [C(5, 40, 35, 90), C(10, 40, 49.5, 90)]));
     const south = est(layer("rect", [C(20, 40, 40)], [C(5, 40, 45, 270), C(10, 40, 30.5, 270)]));
-    expect(north).toBeCloseTo(south, 9);
+    expect(Math.abs(north - south)).toBeLessThan(0.1);
   });
 });
