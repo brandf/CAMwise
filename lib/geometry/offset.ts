@@ -2678,7 +2678,7 @@ function offsetLoopRawDetailed(
           Math.abs(outDs[(i + out.length - 1) % out.length]!),
           Math.abs(outDs[(i + 1) % out.length]!),
         );
-        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToPtsCapped(p, trimTol - 0.05) >= trimTol - 0.05) {
+        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && (distToPtsCapped(p, trimTol - 0.05) >= trimTol - 0.05 || distToLoopExact(p, loop) >= trimTol - 0.05)) {
           prev.p2 = p; next.p1 = p;
           out.splice(i, 1);
           outDs.splice(i, 1);
@@ -2741,7 +2741,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
   // rejection belongs here. Inward/mixed/zero offsets keep the
   // strict touch rejection above, unmoved.
   const touchScopeOutward = (Array.isArray(d) ? d : [d]).every((v) => v > 0);
-  if (touchScopeOutward && out.length > 1 && rawTouchesItself(out) && !midpointsOnOffsetBoundary(out, outDs, pts)) {
+  if (touchScopeOutward && out.length > 1 && rawTouchesItself(out) && !midpointsOnOffsetBoundary(out, outDs, pts, loop)) {
     trace(`${dLabel} outward touch dive (midpoint-invalid)`);
     return null;
   }
@@ -3062,7 +3062,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
 // distance >= its own offset - 0.02 from the original boundary
 // and outside it. A dive into a narrow notch fails on its wall
 // midpoints; a spike/slit/kiss excursion passes.
-function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[]): boolean {
+function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[], loop?: Loop): boolean {
   const insideLoop = pointInLoopIndexed(pts);
   for (let i = 0; i < out.length; i++) {
     const s = out[i]!;
@@ -3074,7 +3074,7 @@ function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[]): bool
       const a = s.a0 + span / 2;
       mid = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
     }
-    const dd = distToLoop(mid, pts);
+    const dd = guardDist(mid, pts, Math.abs(outDs[i]!) - 0.02, loop);
     if (dd < Math.abs(outDs[i]!) - 0.02) return false;
     if (insideLoop(mid) && dd > 0.01) return false;
   }
@@ -4719,6 +4719,8 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
       const mid = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
       // Lazy cusp-scan index (see midValidIndex): first 16
       // calls and small forms keep the verbatim scans.
+      // guardDist exact recheck (v426rrectcorneroffsetempty)
+      // on chord failure, indexed path included.
       if (midIndex === undefined && ++midValidCalls > 16 && origPts.length >= 512) {
         midIndex = midValidIndex(origPts);
       }
@@ -4727,11 +4729,15 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
         Math.abs(mid.x) <= 1e7 && Math.abs(mid.y) <= 1e7
       ) {
         const t = Math.abs(d) - 0.02;
-        if (t > 0 && midIndex.distBelow(mid, t, false)) return false;
         const side = d < 0 ? midIndex.inside(mid) : !midIndex.inside(mid);
+        if (t > 0 && midIndex.distBelow(mid, t, false)) {
+          const exact = distToLoopExact(mid, { layer: "", closed: true, segs });
+          if (exact < t) return false;
+          return side || (exact <= 0.01 && midIndex.distBelow(mid, 0.01, true));
+        }
         return side || midIndex.distBelow(mid, 0.01, true);
       }
-      const dd = distToLoop(mid, origPts);
+      const dd = guardDist(mid, origPts, Math.abs(d) - 0.02, { layer: "", closed: true, segs });
       if (dd < Math.abs(d) - 0.02) return false;
       return d < 0 ? pointInLoop(mid, origPts) || dd <= 0.01 : !pointInLoop(mid, origPts) || dd <= 0.01;
     };
@@ -5179,7 +5185,7 @@ function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
       const a = s.a0 + span / 2;
       mid = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
     }
-    const dd = distToLoop(mid, pts);
+    const dd = guardDist(mid, pts, Math.abs(d) - 0.02, loop);
     if (dd < Math.abs(d) - 0.02) return false;
     if (d < 0 ? !inside(mid) && dd > 0.01 : inside(mid) && dd > 0.01) return false;
   }

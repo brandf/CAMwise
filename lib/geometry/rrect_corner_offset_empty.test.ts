@@ -57,14 +57,14 @@ function flown(loop: Loop, dia = 6.35) {
 
 describe("rounded-rect large corner offset forms at standard radii", () => {
   test("headline 200x200 r60/r80 EM6.35: rings fly, no tool_too_large", () => {
-    for (const r of [60, 80]) {
+    for (const [r, feed] of [[60, 14349.8], [80, 13038.5]] as const) {
       const loop = rrect(200, 200, r);
       const outer = pocketGeometry([loop]).outers[0]!;
       const pr = pocketRings(outer, 3.175, 2.54, 3.175);
-      expect(pr.rings.length).toBeGreaterThanOrEqual(35);
+      expect(pr.rings.length).toBe(39);
       const f = flown(loop);
       expect(f.skipped).toEqual([]);
-      expect(f.feed).toBeGreaterThan(10000);
+      expect(f.feed).toBeCloseTo(feed, 0);
     }
   });
 
