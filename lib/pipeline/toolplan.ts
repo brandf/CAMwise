@@ -7066,6 +7066,110 @@ function estPocketIsland(
     }
     return pts;
   })();
+  // Analytic arc outline (v426outlinearcanalytic,
+  // bayoutlineintervals §4.4): an arc-bearing clip_outline
+  // prices its exact prims, not the sampled polygon. A
+  // concave arc's CCW record direction opposes the loop
+  // traversal (a semicircular bite in the top edge), so the
+  // sampled point sequence jumps across the bite mouth
+  // twice, its perimeter disagrees with the record, and
+  // the outline was rejected whole — the bite island
+  // priced as a disc (98.632 vs flown 114.542). Prims chain
+  // by endpoints (either direction, 0.02 record-rounding
+  // tolerance) into the loop; exact perimeter (arc length
+  // r*span) and bbox (arc cardinal extrema) must agree
+  // with the record at the sampled path's tolerances, else
+  // null — disc byte-identical, never invented. Line/poly-
+  // only outlines return null here and keep the sampled
+  // path byte-identical.
+  type OutlinePrim =
+    | { kind: "line"; ax: number; ay: number; bx: number; by: number }
+    | { kind: "arc"; cx: number; cy: number; R: number; a0: number; span: number; rev: boolean };
+  const clipArcPrims: OutlinePrim[] | null = (() => {
+    const recs = isl.clip_outline;
+    if (!Array.isArray(recs) || recs.length === 0 || recs.length > 64) return null;
+    if (!recs.some((r) => Array.isArray(r) && r[0] === "A")) return null;
+    const fin = (...vs: number[]) =>
+      vs.every((v) => typeof v === "number" && Number.isFinite(v));
+    const raw: OutlinePrim[] = [];
+    for (const r of recs) {
+      if (!Array.isArray(r)) return null;
+      if (r[0] === "L") {
+        if (r.length !== 5 || !fin(r[1], r[2], r[3], r[4])) return null;
+        raw.push({ kind: "line", ax: r[1], ay: r[2], bx: r[3], by: r[4] });
+      } else if (r[0] === "A") {
+        if (r.length !== 6 || !fin(r[1], r[2], r[3], r[4], r[5]) || r[3] <= 0) return null;
+        const a0 = (r[4] * Math.PI) / 180;
+        let span = ((r[5] - r[4]) * Math.PI) / 180;
+        span = ((span % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        raw.push({ kind: "arc", cx: r[1], cy: r[2], R: r[3], a0, span, rev: false });
+      } else if (r[0] === "P") {
+        const vs = r.slice(1) as number[];
+        if (vs.length < 6 || vs.length > 1024 || vs.length % 2 !== 0 || !fin(...vs)) return null;
+        for (let i = 0; i + 3 < vs.length; i += 2) {
+          raw.push({ kind: "line", ax: vs[i]!, ay: vs[i + 1]!, bx: vs[i + 2]!, by: vs[i + 3]! });
+        }
+      } else {
+        return null;
+      }
+      if (raw.length > 1024) return null;
+    }
+    const primStart = (q: OutlinePrim): [number, number] =>
+      q.kind === "line"
+        ? [q.ax, q.ay]
+        : q.rev
+          ? [q.cx + q.R * Math.cos(q.a0 + q.span), q.cy + q.R * Math.sin(q.a0 + q.span)]
+          : [q.cx + q.R * Math.cos(q.a0), q.cy + q.R * Math.sin(q.a0)];
+    const primEnd = (q: OutlinePrim): [number, number] =>
+      q.kind === "line"
+        ? [q.bx, q.by]
+        : q.rev
+          ? [q.cx + q.R * Math.cos(q.a0), q.cy + q.R * Math.sin(q.a0)]
+          : [q.cx + q.R * Math.cos(q.a0 + q.span), q.cy + q.R * Math.sin(q.a0 + q.span)];
+    const flip = (q: OutlinePrim): OutlinePrim =>
+      q.kind === "line"
+        ? { kind: "line", ax: q.bx, ay: q.by, bx: q.ax, by: q.ay }
+        : { ...q, rev: !q.rev };
+    const near = (a: [number, number], b: [number, number]) =>
+      Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.02;
+    const prims: OutlinePrim[] = [raw[0]!];
+    for (let i = 1; i < raw.length; i++) {
+      const prevEnd = primEnd(prims[prims.length - 1]!);
+      const q = raw[i]!;
+      if (near(primStart(q), prevEnd)) prims.push(q);
+      else if (near(primEnd(q), prevEnd)) prims.push(flip(q));
+      else return null;
+    }
+    if (!near(primEnd(prims[prims.length - 1]!), primStart(prims[0]!))) return null;
+    let per = 0;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const eat = (x: number, y: number) => {
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    };
+    for (const q of prims) {
+      if (q.kind === "line") {
+        per += Math.hypot(q.bx - q.ax, q.by - q.ay);
+        eat(q.ax, q.ay); eat(q.bx, q.by);
+      } else {
+        per += q.R * q.span;
+        eat(...primStart(q)); eat(...primEnd(q));
+        for (const card of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+          const rel = ((card - q.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+          if (rel <= q.span) eat(q.cx + q.R * Math.cos(card), q.cy + q.R * Math.sin(card));
+        }
+      }
+    }
+    const bb = isl.bbox_mm;
+    if (
+      Math.abs(x0 - bb[0]) > 0.02 || Math.abs(y0 - bb[1]) > 0.02 ||
+      Math.abs(x1 - bb[2]) > 0.02 || Math.abs(y1 - bb[3]) > 0.02 ||
+      Math.abs(per - isl.perim_mm) > Math.max(0.1, 0.01 * isl.perim_mm)
+    ) {
+      return null;
+    }
+    return prims;
+  })();
   // Kept arcs of a circular ring against the outline keep
   // zone: candidate angles where the ring crosses the zone
   // boundary (edge offset lines, vertex circles of radius
@@ -7086,6 +7190,7 @@ function estPocketIsland(
           flatExtra: number;
         }[];
       } => {
+    if (clipArcPrims !== null) return classifyOutlineArc(set, rK);
     const poly = clipPoly!;
     const g = wallOff - 0.01;
     const cand: number[] = [0];
@@ -7157,6 +7262,69 @@ function estPocketIsland(
       }
       return !inside;
     };
+    return assembleOutlineRuns(set, rK, cand, keptAt, (end, second, need) => {
+      const segSegDist = (
+        a: { x: number; y: number }, b: { x: number; y: number },
+        c: { x: number; y: number }, d: { x: number; y: number },
+      ): number => {
+        const ptSeg = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) => {
+          const ex = v.x - u.x;
+          const ey = v.y - u.y;
+          const el2 = ex * ex + ey * ey;
+          const t = el2 > 0 ? Math.max(0, Math.min(1, ((p.x - u.x) * ex + (p.y - u.y) * ey) / el2)) : 0;
+          return Math.hypot(p.x - (u.x + t * ex), p.y - (u.y + t * ey));
+        };
+        const orient = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) =>
+          (u.x - p.x) * (v.y - p.y) - (u.y - p.y) * (v.x - p.x);
+        if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return 0;
+        return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+      };
+      for (let i = 0; i < poly.length; i++) {
+        if (segSegDist(end, second, poly[i]!, poly[(i + 1) % poly.length]!) < need - 0.02) {
+          return false;
+        }
+      }
+      const mx = (end.x + second.x) / 2;
+      const my = (end.y + second.y) / 2;
+      let inside = false;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        if (a.y > my !== b.y > my && mx < ((b.x - a.x) * (my - a.y)) / (b.y - a.y) + a.x) {
+          inside = !inside;
+        }
+      }
+      return !inside;
+    });
+  };
+  // Shared kept-interval assembly for the sampled-polygon
+  // and analytic-arc outline forms: candidate angles +
+  // midpoint keep test -> merged kept intervals -> runs in
+  // generator order, with the forward-chord gate delegated
+  // to chordClear (form-specific exact/sampled distance).
+  const assembleOutlineRuns = (
+    set: RingSet,
+    rK: number,
+    cand: number[],
+    keptAt: (th: number) => boolean,
+    chordClear: (
+      end: { x: number; y: number },
+      second: { x: number; y: number },
+      need: number,
+    ) => boolean,
+  ):
+    | { kind: "closed" }
+    | { kind: "empty" }
+    | {
+        kind: "runs";
+        runs: {
+          len: number;
+          start: { x: number; y: number };
+          end: { x: number; y: number };
+          flatExtra: number;
+        }[];
+      } => {
+    cand.sort((m, n) => m - n);
     const intervals: [number, number][] = [];
     for (let i = 0; i < cand.length; i++) {
       const s0 = cand[i]!;
@@ -7204,22 +7372,6 @@ function estPocketIsland(
     // exactly need by construction (run endpoints are keep-
     // boundary crossings) and the generator forwards them.
     const contourVanished = islandContourLen(isl, toolR + allowance) === null;
-    const segSegDist = (
-      a: { x: number; y: number }, b: { x: number; y: number },
-      c: { x: number; y: number }, d: { x: number; y: number },
-    ): number => {
-      const ptSeg = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) => {
-        const ex = v.x - u.x;
-        const ey = v.y - u.y;
-        const el2 = ex * ex + ey * ey;
-        const t = el2 > 0 ? Math.max(0, Math.min(1, ((p.x - u.x) * ex + (p.y - u.y) * ey) / el2)) : 0;
-        return Math.hypot(p.x - (u.x + t * ex), p.y - (u.y + t * ey));
-      };
-      const orient = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) =>
-        (u.x - p.x) * (v.y - p.y) - (u.y - p.y) * (v.x - p.x);
-      if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return 0;
-      return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
-    };
     const runs = merged.map(([s0, s1]) => {
       const entry = windingCcw ? s0 : s1;
       const exit = windingCcw ? s1 : s0;
@@ -7242,25 +7394,7 @@ function estPocketIsland(
           y: set.cy + rK * Math.sin(th2),
         };
         const need = toolR + allowance - 0.01;
-        let clear = true;
-        for (let i = 0; i < poly.length && clear; i++) {
-          if (segSegDist(end, second, poly[i]!, poly[(i + 1) % poly.length]!) < need - 0.02) {
-            clear = false;
-          }
-        }
-        if (clear) {
-          const mx = (end.x + second.x) / 2;
-          const my = (end.y + second.y) / 2;
-          let inside = false;
-          for (let i = 0; i < poly.length; i++) {
-            const a = poly[i]!;
-            const b = poly[(i + 1) % poly.length]!;
-            if (a.y > my !== b.y > my && mx < ((b.x - a.x) * (my - a.y)) / (b.y - a.y) + a.x) {
-              inside = !inside;
-            }
-          }
-          clear = !inside;
-        }
+        const clear = chordClear(end, second, need);
         if (clear) {
           flatExtra = Math.max(0, Math.hypot(end.x - second.x, end.y - second.y) - firstSeg);
           runEnd = end;
@@ -7281,9 +7415,217 @@ function estPocketIsland(
       runs: runs.map(({ len, start, end, flatExtra }) => ({ len, start, end, flatExtra })),
     };
   };
+  // Analytic-arc outline form (v426outlinearcanalytic):
+  // kept arcs of a circular ring against the exact prim
+  // keep zone. Candidates: line offset lines + vertex
+  // circles (sampled form), arc offset circles (R +/- g
+  // about the arc centre, angle-in-span) and arc-endpoint
+  // circles of radius g (g <= 0: the arc circle itself);
+  // plus ring angles whose ray passes an arc endpoint or
+  // tangent, so midpoint inside tests never sit on a
+  // degenerate ray. Midpoint test: exact inside (ray cast
+  // over line + arc prims) and exact distance to every
+  // prim >= g.
+  const classifyOutlineArc = (
+    set: RingSet,
+    rK: number,
+  ): ReturnType<typeof assembleOutlineRuns> => {
+    const prims = clipArcPrims!;
+    const g = wallOff - 0.01;
+    const cand: number[] = [0];
+    const addAngle = (a: number) =>
+      cand.push(((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
+    const inSpan = (q: Extract<OutlinePrim, { kind: "arc" }>, ang: number) => {
+      const rel = ((ang - q.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      return rel <= q.span + 1e-9 || rel >= 2 * Math.PI - 1e-9;
+    };
+    const arcPt = (q: Extract<OutlinePrim, { kind: "arc" }>, ang: number) => ({
+      x: q.cx + q.R * Math.cos(ang),
+      y: q.cy + q.R * Math.sin(ang),
+    });
+    const distToPrim = (px: number, py: number, q: OutlinePrim): number => {
+      if (q.kind === "line") {
+        const ex = q.bx - q.ax;
+        const ey = q.by - q.ay;
+        const el2 = ex * ex + ey * ey;
+        const t = el2 > 0 ? Math.max(0, Math.min(1, ((px - q.ax) * ex + (py - q.ay) * ey) / el2)) : 0;
+        return Math.hypot(px - (q.ax + t * ex), py - (q.ay + t * ey));
+      }
+      const dx = px - q.cx;
+      const dy = py - q.cy;
+      const dc = Math.hypot(dx, dy);
+      if (dc > 1e-12 && inSpan(q, Math.atan2(dy, dx))) return Math.abs(dc - q.R);
+      if (dc <= 1e-12) return q.R;
+      const a = arcPt(q, q.a0);
+      const b = arcPt(q, q.a0 + q.span);
+      return Math.min(Math.hypot(px - a.x, py - a.y), Math.hypot(px - b.x, py - b.y));
+    };
+    const insideAt = (px: number, py: number): boolean => {
+      let inside = false;
+      for (const q of prims) {
+        if (q.kind === "line") {
+          if (
+            q.ay > py !== q.by > py &&
+            px < ((q.bx - q.ax) * (py - q.ay)) / (q.by - q.ay) + q.ax
+          ) {
+            inside = !inside;
+          }
+        } else {
+          const dy = py - q.cy;
+          if (Math.abs(dy) < q.R) {
+            const dx = Math.sqrt(q.R * q.R - dy * dy);
+            for (const x of [q.cx - dx, q.cx + dx]) {
+              if (x <= px) continue;
+              const rel =
+                ((Math.atan2(dy, x - q.cx) - q.a0) % (2 * Math.PI) + 2 * Math.PI) %
+                (2 * Math.PI);
+              if (rel > 1e-12 && rel < q.span - 1e-12) inside = !inside;
+            }
+          }
+        }
+      }
+      return inside;
+    };
+    // Ring-circle / circle intersections as candidate angles.
+    const circleCand = (cx: number, cy: number, q: number, spanOf?: Extract<OutlinePrim, { kind: "arc" }>) => {
+      const dx = cx - set.cx;
+      const dy = cy - set.cy;
+      const d = Math.hypot(dx, dy);
+      if (d < 1e-12 || d > rK + q || d < Math.abs(rK - q)) return;
+      const a = (rK * rK - q * q + d * d) / (2 * d);
+      const h = Math.sqrt(Math.max(rK * rK - a * a, 0));
+      const mx = set.cx + (a * dx) / d;
+      const my = set.cy + (a * dy) / d;
+      for (const sgn of [1, -1]) {
+        const px = mx + (sgn * h * -dy) / d;
+        const py = my + (sgn * h * dx) / d;
+        if (spanOf && !inSpan(spanOf, Math.atan2(py - spanOf.cy, px - spanOf.cx))) continue;
+        addAngle(Math.atan2(py - set.cy, px - set.cx));
+      }
+    };
+    for (const q of prims) {
+      if (q.kind === "line") {
+        const ex = q.bx - q.ax;
+        const ey = q.by - q.ay;
+        const el = Math.hypot(ex, ey);
+        if (el > 1e-12) {
+          const nx = -ey / el;
+          const ny = ex / el;
+          for (const d of g > 0 ? [g, -g] : [0]) {
+            const rhs = d + (q.ax - set.cx) * nx + (q.ay - set.cy) * ny;
+            if (Math.abs(rhs) > rK) continue;
+            const base = Math.atan2(ny, nx);
+            const off = Math.acos(Math.max(-1, Math.min(1, rhs / rK)));
+            for (const th of [base + off, base - off]) {
+              const px = set.cx + rK * Math.cos(th);
+              const py = set.cy + rK * Math.sin(th);
+              const t = ((px - q.ax) * ex + (py - q.ay) * ey) / el;
+              if (t >= -1e-9 && t <= el + 1e-9) addAngle(th);
+            }
+          }
+        }
+        if (g > 0) circleCand(q.ax, q.ay, g);
+      } else {
+        if (g > 0) {
+          circleCand(q.cx, q.cy, q.R + g, q);
+          circleCand(q.cx, q.cy, Math.abs(q.R - g), q);
+          const a = arcPt(q, q.a0);
+          const b = arcPt(q, q.a0 + q.span);
+          circleCand(a.x, a.y, g);
+          circleCand(b.x, b.y, g);
+        } else {
+          circleCand(q.cx, q.cy, q.R, q);
+        }
+        // Degenerate-ray avoidance for the inside test.
+        const a = arcPt(q, q.a0);
+        const b = arcPt(q, q.a0 + q.span);
+        for (const y of [a.y, b.y, q.cy - q.R, q.cy + q.R]) {
+          const sv = (y - set.cy) / rK;
+          if (Math.abs(sv) <= 1) {
+            addAngle(Math.asin(sv));
+            addAngle(Math.PI - Math.asin(sv));
+          }
+        }
+      }
+    }
+    const keptAt = (th: number): boolean => {
+      const px = set.cx + rK * Math.cos(th);
+      const py = set.cy + rK * Math.sin(th);
+      if (g > 0) {
+        for (const q of prims) {
+          if (distToPrim(px, py, q) < g - 1e-9) return false;
+        }
+      }
+      return !insideAt(px, py);
+    };
+    const segPrimDist = (
+      u: { x: number; y: number },
+      v: { x: number; y: number },
+      q: OutlinePrim,
+    ): number => {
+      const ptSeg = (p: { x: number; y: number }) => {
+        const ex = v.x - u.x;
+        const ey = v.y - u.y;
+        const el2 = ex * ex + ey * ey;
+        const t = el2 > 0 ? Math.max(0, Math.min(1, ((p.x - u.x) * ex + (p.y - u.y) * ey) / el2)) : 0;
+        return Math.hypot(p.x - (u.x + t * ex), p.y - (u.y + t * ey));
+      };
+      if (q.kind === "line") {
+        const orient = (p: { x: number; y: number }, m: { x: number; y: number }, n: { x: number; y: number }) =>
+          (m.x - p.x) * (n.y - p.y) - (m.y - p.y) * (n.x - p.x);
+        const c = { x: q.ax, y: q.ay };
+        const d = { x: q.bx, y: q.by };
+        if (orient(u, v, c) * orient(u, v, d) < 0 && orient(c, d, u) * orient(c, d, v) < 0) return 0;
+        const ptSegQ = (p: { x: number; y: number }) => {
+          const ex = q.bx - q.ax;
+          const ey = q.by - q.ay;
+          const el2 = ex * ex + ey * ey;
+          const t = el2 > 0 ? Math.max(0, Math.min(1, ((p.x - q.ax) * ex + (p.y - q.ay) * ey) / el2)) : 0;
+          return Math.hypot(p.x - (q.ax + t * ex), p.y - (q.ay + t * ey));
+        };
+        return Math.min(ptSeg(c), ptSeg(d), ptSegQ(u), ptSegQ(v));
+      }
+      let best = Math.min(distToPrim(u.x, u.y, q), distToPrim(v.x, v.y, q));
+      const a = arcPt(q, q.a0);
+      const b = arcPt(q, q.a0 + q.span);
+      best = Math.min(best, ptSeg(a), ptSeg(b));
+      // Segment / arc-circle crossings inside the span.
+      const ex = v.x - u.x;
+      const ey = v.y - u.y;
+      const fx = u.x - q.cx;
+      const fy = u.y - q.cy;
+      const A = ex * ex + ey * ey;
+      if (A > 1e-12) {
+        const B = 2 * (ex * fx + ey * fy);
+        const C = fx * fx + fy * fy - q.R * q.R;
+        const disc = B * B - 4 * A * C;
+        if (disc >= 0) {
+          for (const sgn of [1, -1]) {
+            const t = (-B + sgn * Math.sqrt(disc)) / (2 * A);
+            if (t < 0 || t > 1) continue;
+            const px = u.x + t * ex;
+            const py = u.y + t * ey;
+            if (inSpan(q, Math.atan2(py - q.cy, px - q.cx))) return 0;
+          }
+        }
+        // Arc points whose tangent is parallel to the segment.
+        const dir = Math.atan2(ey, ex);
+        for (const ang of [dir + Math.PI / 2, dir - Math.PI / 2]) {
+          if (inSpan(q, ang)) best = Math.min(best, ptSeg(arcPt(q, ang)));
+        }
+      }
+      return best;
+    };
+    return assembleOutlineRuns(set, rK, cand, keptAt, (end, second, need) => {
+      for (const q of prims) {
+        if (segPrimDist(end, second, q) < need - 0.02) return false;
+      }
+      return !insideAt((end.x + second.x) / 2, (end.y + second.y) / 2);
+    });
+  };
   const classify = (set: RingSet, rK: number): RingClass => {
     if (wallOff < 0.01) return { kind: "closed" }; // discdeepovercut: gate never fires, outline/rect paths too
-    if (clipPoly !== null) return classifyOutline(set, rK);
+    if (clipPoly !== null || clipArcPrims !== null) return classifyOutline(set, rK);
     if (rectIslProven) return classifyRectIslandRing(set, rK);
     const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
     const minD = Math.abs(rK - dCI);

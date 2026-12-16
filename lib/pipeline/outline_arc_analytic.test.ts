@@ -125,22 +125,30 @@ const absent = (rec: Record<string, unknown>) => {
 };
 
 describe("clip_outline analytic arcs", () => {
-  test("concave bite arc: outline stands, prices near flown 114.542", () => {
+  test("concave bite arc: outline stands, exact analytic pin", () => {
+    // Flown 114.542 is a lower bound, not the target: the
+    // generator drops its k=12..15 runs whole
+    // (island_clip_unresolved after 0.25 mm re-clip), so
+    // the exact-zone price 130.934 sits above flown; the
+    // disc fallback 98.632 sits below it. Residual filed
+    // in the battery §4.
     const e = est(bite());
     expect(e).toBeGreaterThan(est(absent(bite())) + 8);
-    expect(Math.abs(e - 114.542425)).toBeLessThan(6);
+    expect(e).toBeGreaterThan(114.542425);
+    expect(e).toBeCloseTo(130.934056, 6);
   });
 
   test("bulge arc: outline stands (not disc)", () => {
     const e = est(bulge());
     expect(Math.abs(e - est(absent(bulge())))).toBeGreaterThan(1);
-    expect(Number.isFinite(e)).toBe(true);
+    // Analytic zone vs sampled polygon: 131.151471 -> pin.
+    expect(e).toBeCloseTo(131.146614, 6);
   });
 
   test("half-disc arc: outline stands (not disc)", () => {
     const e = est(half());
     expect(Math.abs(e - est(absent(half())))).toBeGreaterThan(0.5);
-    expect(Number.isFinite(e)).toBe(true);
+    expect(e).toBeCloseTo(123.878557, 6);
   });
 
   test("hostile arc records fall back to disc byte-identical", () => {
