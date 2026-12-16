@@ -171,8 +171,9 @@ describe("clipRing closing-arc interval graze (v426clipringclosingarc)", () => {
   test("flown: no island_clip_unresolved, time rejoins clipped neighbour", () => {
     const f = flown(0.05, -1);
     expect(f.skipped).toEqual([]);
-    // Base 162.992 (k0+k4 dropped); ang10 clipped form 207.656.
-    expect(f.t).toBeGreaterThan(200);
+    // Base 162.992 (k0+k4 dropped); post-fix 207.510,
+    // continuous with ang10 clipped form 207.664.
+    expect(f.t).toBe(207.51);
   });
 
   test("controls: clear / no island / centre / hostile huge unchanged in kind", () => {

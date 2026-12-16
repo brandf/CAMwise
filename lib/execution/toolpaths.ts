@@ -1622,7 +1622,23 @@ function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][
         dense.push({ x: s.p1.x + (s.p2.x - s.p1.x) * t, y: s.p1.y + (s.p2.y - s.p1.y) * t });
       }
     } else {
-      const sp = segPoints(s, 2);
+      // Arc step (v426clipringclosingarc): arcs were sampled at
+      // a fixed 2 degrees, ignoring stepMm, so every arc
+      // interval — the closing last-sample -> first-sample
+      // interval included — was 2deg of arc (1.984 mm at ring
+      // r56.825) at BOTH the first lattice and the 0.25 mm
+      // re-clip. An island graze inside one interval returned
+      // the whole ring, failed exact verification, re-clipped
+      // on the identical lattice, and the ring was dropped
+      // whole. Sample arcs at the clip step like lines and gap
+      // chords, capped at the old 2deg so small arcs keep
+      // byte-identical sampling; the re-clip then truly
+      // refines. A non-positive/non-finite radius keeps 2deg
+      // and invents no samples.
+      const stepDeg = s.r > 0 && Number.isFinite(s.r)
+        ? Math.min(2, (stepMm / s.r) * (180 / Math.PI))
+        : 2;
+      const sp = segPoints(s, stepDeg);
       dense.push(...sp.slice(0, -1));
     }
     // Gap chord (v426clipringgapchord): a gapped ring (a dropped
