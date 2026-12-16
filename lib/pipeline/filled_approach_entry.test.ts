@@ -313,6 +313,31 @@ describe("filled pocket approach: E3 anchor = flown first/last run (v426filledap
       expect(ee!.exit[0]).toBeCloseTo(anchor[0], 3);
       expect(ee!.exit[1]).toBeCloseTo(anchor[1], 3);
     }
+    // Outward disagreeing with the offset/edge: the
+    // record does not prove the edge form.
+    const outwardBad = actualEst();
+    (outwardBad.loop_rings as Record<string, unknown>[])[0]!.outward_mm = [0, -1];
+    expect(entryExit(filledEntry(outwardBad))!.entry)
+      .toEqual([32.2875, 28.525]);
+    // Island-carrying: island clip phase is outside the
+    // identity proof.
+    const island = actualEst([27.525, 28.525], [-1, 0], {
+      island_count: 1,
+      islands: [{ bbox_mm: [60, 50, 70, 60] }],
+    });
+    expect(entryExit(filledEntry(island))!.entry)
+      .toEqual([32.2875, 28.525]);
+    // Ledge clip zone touching the start spur (slot from
+    // the left edge at y35..36.6): identity unproven by
+    // the gate, anchor stands (conservative refusal).
+    const spurLedge = actualEst([27.525, 28.525], [-1, 0], {
+      notches: [{
+        bbox_mm: [27.525, 35, 88.025, 36.6],
+        mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6,
+      }],
+    });
+    expect(entryExit(filledEntry(spurLedge))!.entry)
+      .toEqual([32.2875, 28.525]);
   });
 
   test("unprovable forms keep today's anchor (nominal residual filed)", () => {

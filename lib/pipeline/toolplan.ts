@@ -2630,6 +2630,18 @@ interface FilledRing {
   // (single subtraction). Subtracted from the ring's cutting
   // length; 0 for backward/closed runs.
   phase_excess?: number;
+  // Edge-start identity (v426filledapproach fix round):
+  // true iff this ring's run order under a BL-incident
+  // edge start (left/bottom edge, offset = that edge's
+  // outward) is the unrotated BL order — the start point
+  // and the BL corner lie in the same surviving run or
+  // the same forbidden gap on this ring (whole ring:
+  // start within the ring inset of BL, so the flown
+  // closed ring still starts/ends at the inset corner).
+  // Capture only; the price never reads it. entryExit's
+  // filled gate admits an edge start only when every
+  // sequence ring is identity.
+  edge_identity?: boolean;
 }
 
 /** Band proof (v426polyislandbands; same helper/name as
@@ -3232,7 +3244,7 @@ function estPocketFilled(
   overcutMm = 0.0,
   trimRecords?: FilledTrimRecord[],
   trimShrink?: number,
-  seqOut?: { entry?: [number, number]; exit?: [number, number] },
+  seqOut?: { entry?: [number, number]; exit?: [number, number]; identity?: boolean },
 ): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -3606,7 +3618,48 @@ function estPocketFilled(
   // islands) sits on a bbox corner other than bottom-
   // left. Absent / non-corner / hostile starts, and a
   // clockwise winding (conventional flip unmodelled),
-  // price byte-identical to the unrotated order.
+  // price byte-identical to the unrotated order. An
+  // edge start on a BL-incident edge (the production
+  // D18.80 form: left edge 1.0 mm above BL, offset
+  // [-1, 0], winding absent) also prices unrotated;
+  // whether that order is the flown order is captured
+  // per ring as edge_identity for entryExit's gate
+  // (v426filledapproach fix round) — capture only, the
+  // price is unchanged either way.
+  const edgeStart = ((): { edge: "left" | "bottom"; delta: number } | null => {
+    if (e.winding_ccw === false) return null;
+    const ringsRec = e.loop_rings;
+    if (!Array.isArray(ringsRec) || ringsRec.length !== 1) return null;
+    const rec = ringsRec[0];
+    const s = rec?.start_mm;
+    if (
+      !Array.isArray(s) || s.length !== 2 ||
+      !s.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+      ![x0, y0, x1, y1].every(Number.isFinite) || !(x1 > x0) || !(y1 > y0)
+    ) return null;
+    // The offset direction must be the edge's outward
+    // normal (a collinear edge vertex's bisector), and
+    // a present outward must agree — a mismatched or
+    // absent direction does not prove the edge form.
+    const dirMatches = (v: unknown, ex: number, ey: number): boolean =>
+      Array.isArray(v) && v.length === 2 &&
+      typeof v[0] === "number" && typeof v[1] === "number" &&
+      Math.abs(v[0] - ex) <= 0.01 && Math.abs(v[1] - ey) <= 0.01;
+    const outwardOk = (ex: number, ey: number): boolean =>
+      dirMatches(rec?.offset_mm, ex, ey) &&
+      (rec?.outward_mm === undefined || dirMatches(rec.outward_mm, ex, ey));
+    if (
+      Math.abs(s[0]! - x0) <= 0.01 &&
+      s[1]! > y0 + 0.01 && s[1]! < y1 - 0.01 &&
+      outwardOk(-1, 0)
+    ) return { edge: "left", delta: s[1]! - y0 };
+    if (
+      Math.abs(s[1]! - y0) <= 0.01 &&
+      s[0]! > x0 + 0.01 && s[0]! < x1 - 0.01 &&
+      outwardOk(0, -1)
+    ) return { edge: "bottom", delta: s[0]! - x0 };
+    return null;
+  })();
   const startCorner = ((): { sx: boolean; sy: boolean } | null => {
     if (e.winding_ccw === false) return null;
     const ringsRec = e.loop_rings;
@@ -4092,6 +4145,87 @@ function estPocketFilled(
     }
     const firstStart = runRecs[0]?.start ?? null;
     const lastEnd = runRecs[runRecs.length - 1]?.prevEnd ?? null;
+    // Edge-start identity for this ring (capture only):
+    // the generator flies runs in ring order from the
+    // outline start vertex, wrap run last, so an edge
+    // start flies the unrotated BL order iff the start
+    // point and the BL corner (perimeter parameter 0)
+    // lie in the same surviving run or the same
+    // forbidden gap — no run boundary between them
+    // along the ring. The start point's ring parameter
+    // is delta-d past the corner along the bottom edge
+    // (bottom start) or d-delta past it (left start,
+    // whose traversal reaches the corner from above);
+    // a whole ring instead starts/ends at the start
+    // vertex's inset point, which is the BL inset
+    // corner only when delta <= d. A boundary within
+    // 0.01 of either point is ambiguous and refuses.
+    // Same-edge fragment rotation is a different order
+    // and refuses. Flown proof: D18.80 left y28.525/40/
+    // 60 + bottom x28.525/60 identity; left y80 (whole
+    // innermost ring, delta > d) exit moves, left y91
+    // (start in the ledge gap) entry moves.
+    const edgeIdentity = ((): boolean => {
+      if (edgeStart === null || sameEdgeRotated) return false;
+      if (kept.length === 0) return true;
+      if (whole) return edgeStart.delta <= d + 1e-9;
+      // Start beyond this ring's far corner (delta-d past
+      // the ring edge length) is a different rotation.
+      if (edgeStart.delta - d > (edgeStart.edge === "left" ? eh : ew)) {
+        return false;
+      }
+      // delta < d: the ring's start vertex sits on a spur
+      // segment past the inset corner (left: vertical at
+      // rx0 from y0+delta to ry0; bottom: horizontal at
+      // ry0 from x0+delta to rx0). Identity needs the
+      // spur itself unsplit by a ledge clip — entirely
+      // clear of every ledge's toolR-0.01 zone — and then
+      // the start point is cyclically just past (left) /
+      // just before (bottom) the corner. A spur touching
+      // the clip zone refuses (keep anchor).
+      if (edgeStart.delta < d) {
+        const spur: [[number, number], [number, number]] =
+          edgeStart.edge === "left"
+            ? [[rx0, y0 + edgeStart.delta], [rx0, ry0]]
+            : [[x0 + edgeStart.delta, ry0], [rx0, ry0]];
+        if (!ledgeBoxes.every((bb) =>
+          segRectDistEst(spur[0], spur[1], bb) >= toolR - 0.01 - 1e-9)) {
+          return false;
+        }
+      }
+      const s0raw = edgeStart.delta < d
+        ? (edgeStart.edge === "left" ? 0.02 : -0.02)
+        : edgeStart.edge === "left"
+          ? rectPerim + d - edgeStart.delta
+          : edgeStart.delta - d;
+      const s0 = ((s0raw % rectPerim) + rectPerim) % rectPerim;
+      const component = (p: number): string | null => {
+        for (let i = 0; i < kept.length; i += 2) {
+          for (const b of [kept[i]!, kept[i + 1]!]) {
+            const bb = ((b % rectPerim) + rectPerim) % rectPerim;
+            const dist = Math.min(
+              Math.abs(p - bb), rectPerim - Math.abs(p - bb),
+            );
+            if (dist <= 0.01) return null;
+          }
+        }
+        for (let i = 0; i < kept.length; i += 2) {
+          const sv = kept[i]!, ev = kept[i + 1]!;
+          for (const q of [p, p + rectPerim, p - rectPerim]) {
+            if (q > sv && q < ev) return `run${i / 2}`;
+          }
+        }
+        let best = Infinity, idx = -1;
+        for (let i = 0; i < kept.length; i += 2) {
+          const sv = ((kept[i]! % rectPerim) + rectPerim) % rectPerim;
+          const ahead = ((sv - p) % rectPerim + rectPerim) % rectPerim;
+          if (ahead < best) { best = ahead; idx = i / 2; }
+        }
+        return `gap${idx}`;
+      };
+      const c0 = component(0);
+      return c0 !== null && c0 === component(s0);
+    })();
     return {
       runs: runLens.length,
       clipped: Math.max(0.0, ringLen - runLens.reduce((a, b) => a + b, 0)),
@@ -4104,6 +4238,7 @@ function estPocketFilled(
       run_lens: runLens,
       horiz_within: horizWithin,
       phase_excess: phaseExcess,
+      edge_identity: edgeIdentity,
     };
   };
   // Ring inset is the generator's wall offset: overcut
@@ -4327,6 +4462,10 @@ function estPocketFilled(
       islandStarts.length > 0
         ? islandStarts[islandStarts.length - 1]!
         : seq[seq.length - 1]!.last_end;
+    // Edge-start identity proof (fix round): every
+    // sequence ring's order is the BL identity order
+    // under the edge start (see FilledRing.edge_identity).
+    seqOut.identity = seq.every((rec) => rec.edge_identity === true);
   }
   // Island contours follow the runs each level: horizontal
   // rapids last run end -> first contour -> ... in order.
@@ -17419,9 +17558,13 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   44-148 mm when it picks the wrong corner —
  *   machined/eight P04/kookabus P01+P02, measured Dec 9).
  *   Filled-pocket run ends price since v426filledapproach
- *   when the outline start corner is known (T24 D18.80 entry
- *   error was 141.619 mm); absent/non-corner/CW starts keep
- *   the ring/centroid anchor.
+ *   when the outline start corner is known, and since the
+ *   fix round for a BL-incident edge start whose run order
+ *   is provably the BL identity order on every ring (the
+ *   production T24 D18.80 form: left-edge start 1.0 mm
+ *   above BL, offset [-1, 0], winding absent; entry error
+ *   was 141.619 mm, exit 61.988 mm); absent/non-identity/
+ *   CW starts keep the ring/centroid anchor.
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -18092,16 +18235,22 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // E3 against the true jump, but the ring-0/centroid anchor
   // below is not where the approach lands — the generator
   // rapids to the first clipped run (D18.80 entry error
-  // 141.619 mm, exit 59.262 mm; true approach 281.587 mm vs
-  // nominal 10). When the single-loop filled dispatch form
-  // is provable AND the outline start corner is known (the
-  // interval sequence then flies in generator order), price
-  // the sequence's first run start / last item end, captured
+  // 141.619 mm; true approach 281.587 mm vs nominal 10).
+  // When the single-loop filled dispatch form is provable
+  // AND the run order is known — outline start on a bbox
+  // corner (seqrotation flies generator order), or on a
+  // BL-incident edge with offset = that edge's outward and
+  // identity order proven per ring inside estPocketFilled
+  // (the production D18.80 form: left-edge start
+  // [27.525, 28.525], offset [-1, 0], winding absent, exit
+  // error 61.988 mm before the fix round) — price the
+  // sequence's first run start / last item end, captured
   // from estPocketFilled itself so the anchor can never
   // drift from the priced runs. Settings only feed the
   // clearance gap, which the sequence never reads. Absent /
-  // non-corner / CW start, multi-loop, child-carrying, or
-  // hostile records keep the anchor below (residual filed).
+  // non-identity / CW start, multi-loop, child/island-
+  // carrying (edge form), or hostile records keep the
+  // anchor below (residual filed).
   if (
     op === "pocket" &&
     loopCount(L) === 1 &&
@@ -18115,10 +18264,34 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     plausibleRecordPoint(est.loop_rings[0]?.start_mm)
   ) {
     const bbox = est.bbox_mm;
-    const s = est.loop_rings[0]!.start_mm!;
+    const ring0 = est.loop_rings[0]!;
+    const s = ring0.start_mm!;
     const onCorner =
       (Math.abs(s[0] - bbox[0]) <= 0.01 || Math.abs(s[0] - bbox[2]) <= 0.01) &&
       (Math.abs(s[1] - bbox[1]) <= 0.01 || Math.abs(s[1] - bbox[3]) <= 0.01);
+    // BL-incident edge start (fix round): start strictly
+    // between BL and the far corner on the left/bottom
+    // edge, offset = that edge's outward normal, a
+    // present outward agreeing, no islands (their clip
+    // phase is outside the identity proof). Admission
+    // still requires seqOut.identity below.
+    const dirMatches = (v: unknown, ex: number, ey: number): boolean =>
+      Array.isArray(v) && v.length === 2 &&
+      typeof v[0] === "number" && typeof v[1] === "number" &&
+      Math.abs(v[0] - ex) <= 0.01 && Math.abs(v[1] - ey) <= 0.01;
+    const edgeDirOk = (ex: number, ey: number): boolean =>
+      dirMatches(ring0.offset_mm, ex, ey) &&
+      (ring0.outward_mm === undefined ||
+        dirMatches(ring0.outward_mm, ex, ey));
+    const onEdge =
+      (est.islands?.length ?? 0) === 0 &&
+      (est.island_count === undefined || est.island_count === 0) &&
+      ((Math.abs(s[0] - bbox[0]) <= 0.01 &&
+        s[1] > bbox[1] + 0.01 && s[1] < bbox[3] - 0.01 &&
+        edgeDirOk(-1, 0)) ||
+        (Math.abs(s[1] - bbox[1]) <= 0.01 &&
+          s[0] > bbox[0] + 0.01 && s[0] < bbox[2] - 0.01 &&
+          edgeDirOk(0, -1)));
     const perim = est.perimeter_mm ?? 0;
     const ledgeSet = (Array.isArray(est.notches) ? est.notches : [])
       .filter((n) => isLedgeNotch(n, toolR, perim));
@@ -18128,8 +18301,12 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       ledgeSet.reduce((sum, n) => sum + (n.orig_mm - n.mouth_mm), 0) < perim
         ? ledgeSet
         : [];
-    if (onCorner && ledges.length > 0) {
-      const seqOut: { entry?: [number, number]; exit?: [number, number] } = {};
+    if ((onCorner || onEdge) && ledges.length > 0) {
+      const seqOut: {
+        entry?: [number, number];
+        exit?: [number, number];
+        identity?: boolean;
+      } = {};
       estPocketFilled(
         L, e.tool, { _part_z_top: {} } as ToolplanSettings,
         ledges, bbox, shrinkFactor(est.shrink),
@@ -18139,7 +18316,8 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       );
       if (
         plausibleRecordPoint(seqOut.entry) &&
-        plausibleRecordPoint(seqOut.exit)
+        plausibleRecordPoint(seqOut.exit) &&
+        (onCorner || seqOut.identity === true)
       ) {
         return { entry: seqOut.entry, exit: seqOut.exit };
       }
@@ -18164,8 +18342,10 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // capped at the bull-nose floor radius when that is
   // smaller (pocketRings). No march when the layer has
   // islands (the last item is an island contour / clipped
-  // run) or the last loop is filled (its runs' ends are not
-  // derivable from the est — T24 D18.80 filed); exit then
+  // run) or the last loop is filled (its runs' ends price
+  // in the filled gate above when the start form proves
+  // the order; unprovable filled forms keep this anchor);
+  // exit then
   // stays the ring-0 anchor. wallOff is the generator's
   // (toolR + allowance - overcut, less the 0.01 centreline
   // nudge when an overcut applies).
