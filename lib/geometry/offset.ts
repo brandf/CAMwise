@@ -53,6 +53,63 @@ function pointInLoop(p: Pt, poly: Pt[]): boolean {
   }
   return inside;
 }
+
+/** Repeated-query form of pointInLoop for the dense offset guards
+ * (v426pointinloopgrid): a y-band index over the sampled edges,
+ * built once and queried per guard sample instead of an O(pts)
+ * ray-cast scan per sample. An edge toggles parity only when
+ * min(a.y,b.y) <= p.y < max(a.y,b.y) (horizontal edges never), so
+ * inserting each edge into every band from band(min) to band(max)
+ * inclusive and querying band(p.y) cannot miss a toggling edge:
+ * bandOf is monotone (subtract, divide by a positive, floor,
+ * clamp), hence band(min) <= band(p.y) <= band(max) whenever
+ * min <= p.y < max. Candidates are filtered by the verbatim
+ * predicate and parity is order-free, so the boolean is identical
+ * for every input. Edges spanning more than a quarter of the
+ * bands sit in an always-scanned list, bounding insertion blow-up
+ * on tall-toothed loops. Small polys, non-finite points and a
+ * zero/non-finite y extent keep the verbatim scan. */
+function pointInLoopIndexed(poly: Pt[]): (p: Pt) => boolean {
+  const n = poly.length;
+  if (n <= 32) return (p) => pointInLoop(p, poly);
+  let yMin = Infinity, yMax = -Infinity;
+  for (const q of poly) {
+    if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) return (p) => pointInLoop(p, poly);
+    if (q.y < yMin) yMin = q.y;
+    if (q.y > yMax) yMax = q.y;
+  }
+  const extent = yMax - yMin;
+  if (!(extent > 0) || !Number.isFinite(extent)) return (p) => pointInLoop(p, poly);
+  const nb = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const bandH = extent / nb;
+  if (!(bandH > 0) || !Number.isFinite(bandH)) return (p) => pointInLoop(p, poly);
+  const bandOf = (y: number): number =>
+    Math.max(0, Math.min(nb - 1, Math.floor((y - yMin) / bandH)));
+  const bands: number[][] = Array.from({ length: nb }, () => []);
+  const tall: number[] = [];
+  for (let i = 0; i < n; i++) {
+    // Endpoint order matches pointInLoop's (i, i-1) pairing: the
+    // intersection x rounds differently swapped, which flips
+    // parity for query points exactly on a vertex/edge.
+    const a = poly[i]!, b = poly[(i + n - 1) % n]!;
+    const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+    if (lo === hi) continue;
+    const b0 = bandOf(lo), b1 = bandOf(hi);
+    if (b1 - b0 > nb / 4) tall.push(i);
+    else for (let k = b0; k <= b1; k++) bands[k]!.push(i);
+  }
+  return (p) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return pointInLoop(p, poly);
+    let inside = false;
+    const test = (i: number): void => {
+      const a = poly[i]!, b = poly[(i + n - 1) % n]!;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    };
+    for (const i of bands[bandOf(p.y)]!) test(i);
+    for (const i of tall) test(i);
+    return inside;
+  };
+}
 function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
   let t = L2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2 : 0;
@@ -1758,7 +1815,8 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
   // (or the rect covers the grid) and md is identical to
   // the full scan. Fallback verbatim: small pts, non-finite
   // pts/p, zero extent, long-edge insertion blow-up, or p's
-  // cell far from the grid. pointInLoop stays a full scan.
+  // cell far from the grid. pointInLoop is indexed separately
+  // (v426pointinloopgrid, insideLoop below).
   const distGrid = ((): {
     minX: number; minY: number; cell: number; dimX: number; dimY: number;
     cells: Map<number, number[]>; seen: Int32Array; stamp: number;
@@ -1838,6 +1896,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       cx0--; cx1++; cy0--; cy1++;
     }
   };
+  const insideLoop = pointInLoopIndexed(pts);
   for (let i = 0; i < out.length; i++) {
     if (isJoinArc(i)) continue;
     const o = out[i]!;
@@ -1866,7 +1925,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       // inside the loop, which the inward neighbour allows and
       // the 0-offset segment alone would forbid).
       if (distBoundary > 0.01) {
-        const inside = pointInLoop(p, pts);
+        const inside = insideLoop(p);
         const sideOk = offs.some((v) => (v < 0 ? inside : !inside));
         if (!sideOk) {
           trace(`${dLabel} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`);
@@ -1884,6 +1943,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
 // and outside it. A dive into a narrow notch fails on its wall
 // midpoints; a spike/slit/kiss excursion passes.
 function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[]): boolean {
+  const insideLoop = pointInLoopIndexed(pts);
   for (let i = 0; i < out.length; i++) {
     const s = out[i]!;
     let mid: Pt;
@@ -1896,7 +1956,7 @@ function midpointsOnOffsetBoundary(out: Seg[], outDs: number[], pts: Pt[]): bool
     }
     const dd = distToLoop(mid, pts);
     if (dd < Math.abs(outDs[i]!) - 0.02) return false;
-    if (pointInLoop(mid, pts) && dd > 0.01) return false;
+    if (insideLoop(mid) && dd > 0.01) return false;
   }
   return true;
 }
