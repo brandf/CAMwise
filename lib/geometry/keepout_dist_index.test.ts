@@ -148,12 +148,18 @@ describe("keep-out guard is indexed (RED on base)", () => {
 
   test("dense-neighbour cap is no longer quadratic-priced", () => {
     const g = gon(4096, 30, 0, 15);
-    const t = performance.now();
-    for (let i = 0; i < 10; i++) {
-      expect(capLeadIn(START, 1, 0, 12.7, 3.175, [g])).toBe(CAP);
+    // Min-of-5 batches: wall time under fleet load varies 10x,
+    // the min batch is the price signal.
+    let best = Infinity;
+    for (let batch = 0; batch < 5; batch++) {
+      const t = performance.now();
+      for (let i = 0; i < 10; i++) {
+        expect(capLeadIn(START, 1, 0, 12.7, 3.175, [g])).toBe(CAP);
+      }
+      best = Math.min(best, performance.now() - t);
     }
-    // Base: ~47ms per cap solo (~470ms here). Indexed guard
-    // is sub-ms per cap; bound is generous for load.
-    expect(performance.now() - t).toBeLessThan(250);
+    // Base: ~47ms per cap solo (~470ms per batch). Indexed
+    // guard ~1.7ms per cap solo; bound is generous for load.
+    expect(best).toBeLessThan(250);
   });
 });
