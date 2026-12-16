@@ -2397,13 +2397,15 @@ function offsetLoopRawDetailed(
       // arc needs no exclusion: its points sit outside the loop,
       // where the vertex is the nearest loop point, so they never
       // read closer than |d|.) The outward form likewise measures
-      // the TRUE segments (distToLoopExact, v426roundjoingougeexact):
-      // against the sampled polygon a concave large-radius bay
-      // wall reads up to a sagitta closer than it is (r600 span
-      // 12.5deg: 0.397), refusing joins whose arc clears the true
-      // wall — and a convex wall reads farther, passing joins
-      // that gouge it. The estimator mirror (segments.ts
-      // kinkJoinWindowsOut) measures exact in the same change.
+      // the TRUE segments (distToLoopExact, v426roundjoingougeexact,
+      // carried identical as enabling half of
+      // v426joinsoutgougeexact): against the sampled polygon a
+      // concave large-radius bay wall reads up to a sagitta closer
+      // than it is (r600 span 12.5deg: 0.397), refusing joins whose
+      // arc clears the true wall — and a convex wall reads farther,
+      // passing joins that gouge it. The estimator mirrors
+      // (segments.ts kinkJoinWindowsOut + roundJoinsOut) measure
+      // exact in the same change.
       const joinR = Math.min(Math.abs(dPrev), Math.abs(dCur));
       const pe = segEnd(prev), cs = segStart(cur);
       const v = vertex;

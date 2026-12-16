@@ -3105,8 +3105,10 @@ function kinkJoinWindows(
  * off the vertex by more than d + 0.01, and the join arc
  * passes the gouge guard (5° sampling against the TRUE
  * boundary — the generator's distToLoopExact, incident segs
- * included, v426roundjoingougeexact — threshold d − 0.05;
- * refusal is monotone in d, as in roundJoinDMax). Unlike the inward
+ * included, v426roundjoingougeexact carried identical as
+ * enabling half of v426joinsoutgougeexact — threshold
+ * d − 0.05; refusal is monotone in d, as in roundJoinDMax).
+ * Unlike the inward
  * window there is no vanish cap at a convex arc's radius
  * (the offset arc grows); an incident CONCAVE arc caps the
  * scan at its radius (past it the arc drops outward and
@@ -3502,7 +3504,13 @@ function kinkJoinWindowsOut(
  * record is [theta, dMaxOut], dMaxOut the largest d at
  * which the guard still admits the arc, bisected on the
  * guard predicate mirrored outward (sampled arc against
- * the chorded boundary, threshold d - 0.05); junctions the
+ * the TRUE boundary, distToClassSeg over all flat segs
+ * incident included, threshold d - 0.05 —
+ * v426joinsoutgougeexact: against the chorded boundary a
+ * concave bay wall read up to a sagitta closer and
+ * dMaxOut understated the exact threshold, pricing the
+ * miter excess where the generator admits the join);
+ * junctions the
  * guard never refuses (9999) carry no record, and neither
  * do junctions refused only past d 16 (beyond every tool
  * radius + allowance the estimator prices; at that radius
@@ -5300,8 +5308,10 @@ export function contourFactors(segs: ClassSeg[]): {
   // Per-junction OUTWARD round-join clearance
   // (v426farjoinland): bisect the generator's outward
   // gouge guard per convex line-line junction (notch
-  // mouths excluded); carry only junctions the guard
-  // refuses at some radius.
+  // mouths excluded) on the TRUE segments
+  // (v426joinsoutgougeexact, distToClassSeg incident
+  // included — the generator's distToLoopExact form);
+  // carry only junctions the guard refuses at some radius.
   const roundJoinsOut: [number, number][] = [];
   for (const j of result.junctions) {
     if (notchMouthJunctions.has(j.i)) continue;
