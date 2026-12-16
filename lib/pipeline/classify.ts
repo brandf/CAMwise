@@ -3765,6 +3765,198 @@ export function islandKinkJoinsOut(
   );
 }
 
+/** Exact sampled-gap distance index (v426wallgapdisttree):
+ * AABB tree over the flattened target items (poly chains
+ * become their subsegments, arcs get their tight
+ * endpoint/cardinal bbox) so islandWallGapMm stops paying
+ * O(samples x items) in each direction. The query takes
+ * the running best as a cap: node bbox distance
+ * lower-bounds every item in it, a node is pruned only
+ * when that bound clears the best-so-far by a rounding
+ * margin (admitted |coord|, r <= 1e7), and leaf distances
+ * are the verbatim distToClassSegs expressions — a query
+ * that cannot beat the cap returns the cap, so the
+ * caller's Math.min is unchanged and the sampled gap is
+ * identical on every input. Threshold + lazy build: the
+ * first 8 queries run verbatim (a touching sample still
+ * exits at gap 0 before any build, in sample order), and
+ * the tree builds only past 32 queries / 64 items /
+ * 16384 query-items. Verbatim fallback otherwise: few
+ * queries/items, any non-finite or huge coord/r/angle,
+ * negative radius, or a huge/non-finite query (NaN target
+ * segs keep their NaN-poison semantics; a NaN cap is
+ * absorbing under Math.min and returns NaN). */
+function wallGapDistTree(
+  segs: ClassSeg[],
+  queryCount: number,
+): (px: number, py: number, cap: number) => number {
+  const verbatim = (px: number, py: number) =>
+    distToClassSegs(px, py, segs);
+  if (queryCount < 32) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  type Item = {
+    seg: ClassSeg;
+    minX: number; minY: number; maxX: number; maxY: number;
+  };
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    leaf: Item[] | null; left: Node | null; right: Node | null;
+  };
+  const buildTree = (): Node | null => {
+    const items: Item[] = [];
+    for (const s of segs) {
+      if (s.kind === "line" || s.kind === "poly") {
+        const pts = s.kind === "line" ? [s.p1, s.p2] : s.pts;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const a = pts[i]!;
+          const b = pts[i + 1]!;
+          if (!ok(a.x) || !ok(a.y) || !ok(b.x) || !ok(b.y)) return null;
+          items.push({
+            seg: { kind: "line", p1: a, p2: b },
+            minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
+            maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y),
+          });
+        }
+      } else {
+        if (!ok(s.c.x) || !ok(s.c.y) || !ok(s.r) || s.r < 0) return null;
+        const pad = 1e-7 + 1e-9 * s.r;
+        let minX = s.c.x - s.r, maxX = s.c.x + s.r;
+        let minY = s.c.y - s.r, maxY = s.c.y + s.r;
+        if (s.kind === "arc") {
+          if (!ok(s.a0) || !ok(s.a1)) return null;
+          const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+          minX = Infinity; minY = Infinity;
+          maxX = -Infinity; maxY = -Infinity;
+          const eat = (x: number, y: number) => {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+          };
+          for (const a of [s.a0, s.a1]) {
+            eat(s.c.x + s.r * Math.cos((a * Math.PI) / 180),
+              s.c.y + s.r * Math.sin((a * Math.PI) / 180));
+          }
+          const cardinals: [number, number, number][] = [
+            [0, s.c.x + s.r, s.c.y], [90, s.c.x, s.c.y + s.r],
+            [180, s.c.x - s.r, s.c.y], [270, s.c.x, s.c.y - s.r],
+          ];
+          for (const [a, x, y] of cardinals) {
+            if (pyMod(a - s.a0, 360) <= sweep) eat(x, y);
+          }
+        }
+        items.push({
+          seg: s,
+          minX: minX - pad, minY: minY - pad,
+          maxX: maxX + pad, maxY: maxY + pad,
+        });
+      }
+    }
+    if (items.length <= 64 || queryCount * items.length < 16384) {
+      return null;
+    }
+    const build = (lo: number, hi: number): Node => {
+      let minX = Infinity, minY = Infinity;
+      let maxX = -Infinity, maxY = -Infinity;
+      let cMinX = Infinity, cMinY = Infinity;
+      let cMaxX = -Infinity, cMaxY = -Infinity;
+      for (let i = lo; i < hi; i++) {
+        const it = items[i]!;
+        minX = Math.min(minX, it.minX); maxX = Math.max(maxX, it.maxX);
+        minY = Math.min(minY, it.minY); maxY = Math.max(maxY, it.maxY);
+        const cx = (it.minX + it.maxX) / 2;
+        const cy = (it.minY + it.maxY) / 2;
+        cMinX = Math.min(cMinX, cx); cMaxX = Math.max(cMaxX, cx);
+        cMinY = Math.min(cMinY, cy); cMaxY = Math.max(cMaxY, cy);
+      }
+      if (hi - lo <= 8) {
+        return { minX, minY, maxX, maxY, leaf: items.slice(lo, hi), left: null, right: null };
+      }
+      const mid = (lo + hi) >> 1;
+      if (cMaxX > cMinX || cMaxY > cMinY) {
+        const byX = cMaxX - cMinX >= cMaxY - cMinY;
+        const part = items.slice(lo, hi).sort((a, b) => byX
+          ? (a.minX + a.maxX) - (b.minX + b.maxX)
+          : (a.minY + a.maxY) - (b.minY + b.maxY));
+        for (let i = 0; i < part.length; i++) items[lo + i] = part[i]!;
+      }
+      return {
+        minX, minY, maxX, maxY, leaf: null,
+        left: build(lo, mid), right: build(mid, hi),
+      };
+    };
+    return build(0, items.length);
+  };
+  const exact = (px: number, py: number, s: ClassSeg): number => {
+    if (s.kind === "line") {
+      const dx = s.p2.x - s.p1.x;
+      const dy = s.p2.y - s.p1.y;
+      const l2 = dx * dx + dy * dy;
+      let t = l2 === 0 ? 0 : ((px - s.p1.x) * dx + (py - s.p1.y) * dy) / l2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (s.p1.x + t * dx), py - (s.p1.y + t * dy));
+    }
+    if (s.kind === "arc") {
+      const a = (Math.atan2(py - s.c.y, px - s.c.x) * 180) / Math.PI;
+      const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+      if (pyMod(a - s.a0, 360) <= sweep + 1e-9) {
+        return Math.abs(Math.hypot(px - s.c.x, py - s.c.y) - s.r);
+      }
+      const e0x = s.c.x + s.r * Math.cos((s.a0 * Math.PI) / 180);
+      const e0y = s.c.y + s.r * Math.sin((s.a0 * Math.PI) / 180);
+      const e1x = s.c.x + s.r * Math.cos((s.a1 * Math.PI) / 180);
+      const e1y = s.c.y + s.r * Math.sin((s.a1 * Math.PI) / 180);
+      return Math.min(Math.hypot(px - e0x, py - e0y), Math.hypot(px - e1x, py - e1y));
+    }
+    if (s.kind === "circle") {
+      return Math.abs(Math.hypot(px - s.c.x, py - s.c.y) - s.r);
+    }
+    return distToClassSegs(px, py, [s]);
+  };
+  let seen = 0;
+  let tried = false;
+  let root: Node | null = null;
+  return (px: number, py: number, cap: number) => {
+    if (!tried) {
+      seen++;
+      if (seen <= 8) return verbatim(px, py);
+      tried = true;
+      root = buildTree();
+    }
+    if (root === null) return verbatim(px, py);
+    if (Number.isNaN(cap)) return NaN;
+    if (!ok(px) || !ok(py)) return verbatim(px, py);
+    let best = cap;
+    const boundOf = (b: { minX: number; minY: number; maxX: number; maxY: number }) =>
+      Math.hypot(
+        Math.max(b.minX - px, 0, px - b.maxX),
+        Math.max(b.minY - py, 0, py - b.maxY));
+    const stack: Node[] = [root];
+    const bounds: number[] = [boundOf(root)];
+    while (stack.length) {
+      const node = stack.pop()!;
+      const bound = bounds.pop()!;
+      if (bound >= best + 1e-7 + 1e-9 * best) continue;
+      if (node.leaf) {
+        for (const it of node.leaf) {
+          if (boundOf(it) >= best + 1e-7 + 1e-9 * best) continue;
+          best = Math.min(best, exact(px, py, it.seg));
+        }
+      } else {
+        // Nearer child last so it pops first and tightens best.
+        const leftBound = boundOf(node.left!);
+        const rightBound = boundOf(node.right!);
+        if (leftBound <= rightBound) {
+          stack.push(node.right!, node.left!);
+          bounds.push(rightBound, leftBound);
+        } else {
+          stack.push(node.left!, node.right!);
+          bounds.push(leftBound, rightBound);
+        }
+      }
+    }
+    return best;
+  };
+}
+
 /** True island-to-wall gap (mm, v426notchgap): the minimum
  * distance between the pocket outline boundary and an island
  * boundary — the channel width the finish ring must fit. The
@@ -3810,12 +4002,16 @@ export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): 
     return pts;
   };
   let best = Infinity;
-  for (const pt of samples(islandSegs)) {
-    best = Math.min(best, distToClassSegs(pt.x, pt.y, outerSegs));
+  const islandSamples = samples(islandSegs);
+  const distOuter = wallGapDistTree(outerSegs, islandSamples.length);
+  for (const pt of islandSamples) {
+    best = Math.min(best, distOuter(pt.x, pt.y, best));
     if (best <= 0) return 0;
   }
-  for (const pt of samples(outerSegs)) {
-    best = Math.min(best, distToClassSegs(pt.x, pt.y, islandSegs));
+  const outerSamples = samples(outerSegs);
+  const distIsland = wallGapDistTree(islandSegs, outerSamples.length);
+  for (const pt of outerSamples) {
+    best = Math.min(best, distIsland(pt.x, pt.y, best));
     if (best <= 0) return 0;
   }
   return best;
