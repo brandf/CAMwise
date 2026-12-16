@@ -110,6 +110,55 @@ function pointInLoopIndexed(poly: Pt[]): (p: Pt) => boolean {
     return inside;
   };
 }
+
+/** Ray casting against the loop's TRUE segments (arcs honoured):
+ * the sampled-polygon pointInLoop flips side inside the chord
+ * sagitta crescent (r60 at 5-degree sampling: 0.057 mm), so a
+ * shallow offset midpoint truly inside at full |d| clearance can
+ * read outside. Arcs split at their y-extrema into y-monotonic
+ * pieces and each piece takes pointInLoop's half-open vertex
+ * convention, so a vertex on the ray counts once and a tangent
+ * extremum counts no crossing. */
+function pointInLoopExact(p: Pt, loop: Loop): boolean {
+  let inside = false;
+  for (const s of loop.segs) {
+    if (s.kind === "line") {
+      const a = s.p1, b = s.p2;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      continue;
+    }
+    const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+    const aEnd = s.ccw ? s.a0 + span : s.a0 - span;
+    const lo = Math.min(s.a0, aEnd), hi = Math.max(s.a0, aEnd);
+    const cuts = [lo];
+    for (const base of [Math.PI / 2, (3 * Math.PI) / 2]) {
+      for (let k = Math.ceil((lo - base) / TAU); base + k * TAU < hi; k++) {
+        if (base + k * TAU > lo) cuts.push(base + k * TAU);
+      }
+    }
+    cuts.push(hi);
+    cuts.sort((x, y) => x - y);
+    const t = Math.max(-1, Math.min(1, (p.y - s.c.y) / s.r));
+    // Snap sin at multiples of pi: sin(2pi) = -2.4e-16 puts a
+    // full circle's joint a hair below its true height and the
+    // half-open rule then misses the crossing at ray height.
+    const sinSnap = (a: number): number => {
+      const v = Math.sin(a);
+      return Math.abs(v) < 1e-15 ? 0 : v;
+    };
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const y0 = s.c.y + s.r * sinSnap(cuts[i]!), y1 = s.c.y + s.r * sinSnap(cuts[i + 1]!);
+      if (y0 > p.y === y1 > p.y) continue;
+      for (const cand of [Math.asin(t), Math.PI - Math.asin(t)]) {
+        const a = cand + TAU * Math.round(((cuts[i]! + cuts[i + 1]!) / 2 - cand) / TAU);
+        if (a < cuts[i]! - 1e-12 || a > cuts[i + 1]! + 1e-12) continue;
+        if (p.x < s.c.x + s.r * Math.cos(a)) inside = !inside;
+        break;
+      }
+    }
+  }
+  return inside;
+}
 function distToSeg(p: Pt, a: Pt, b: Pt): number {
   const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
   let t = L2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2 : 0;
@@ -364,6 +413,27 @@ function distToLoopExact(p: Pt, loop: Loop): number {
   let md = Infinity;
   for (const s of loop.segs) md = Math.min(md, distToSegFull(p, s));
   return md;
+}
+
+/** Guard distance (v426rrectcorneroffsetempty): the offset
+ * guards measure a sample against the 5° chord polyline
+ * (loopPoints), whose sagitta r(1-cos2.5°) passes the guard
+ * tolerances (0.05 min-dist, 0.02 midpoint/piece) at corner
+ * r > ~52.5 / ~21 — a plain rounded-rect pocket r60/80 then
+ * read offset-empty at standard tool radii (sample/chord
+ * lattice alignment picks which radii fail) while its raw
+ * offset is exact and every sample's true distance is |d|.
+ * When the chord distance fails the guard threshold, recheck
+ * against the TRUE segments and keep the larger reading:
+ * a chord-deficit sample on a large convex arc is rescued,
+ * and no previously-accepted sample is newly rejected (the
+ * concave-arc chord reads long, and max() keeps it). The
+ * exact pass runs only on chord failures, so the common
+ * guard cost is unchanged. */
+function guardDist(p: Pt, pts: Pt[], threshold: number, loop?: Loop): number {
+  const dd = distToLoop(p, pts);
+  if (dd >= threshold || !loop) return dd;
+  return Math.max(dd, distToLoopExact(p, loop));
 }
 
 /** Segment length (verbatim port of execution/toolpaths.ts's
@@ -2752,7 +2822,8 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       const offs = endpoint ? incidentOffsets(p) : [outDs[i]!];
       if (!offs.length) offs.push(outDs[i]!);
       const threshold = Math.min(...offs.map((v) => Math.abs(v))) - 0.05;
-      const distBoundary = distToLoopGrid(p);
+      const chordD = distToLoopGrid(p);
+      const distBoundary = chordD >= threshold ? chordD : Math.max(chordD, distToLoopExact(p, loop)); // guardDist exact recheck on chord failure (v426sideguardchordempty), grid chord reading kept
       if (distBoundary < threshold) {
         trace(`${dLabel} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distBoundary)}`);
         return null;
@@ -2764,9 +2835,22 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       // segment's side allows it (the step onto a shared edge ends
       // inside the loop, which the inward neighbour allows and
       // the 0-offset segment alone would forbid).
+      // Side recheck (v426sideguardchordempty): the chord-polygon
+      // side flips inside the chord/arc lens, so at d below the
+      // sagitta r(1-cos2.5deg) a truly-inside sample on a large
+      // convex arc reads outside and the guard empties an exact
+      // offset (r200 d0.1, sagitta 0.190, after guardDist has
+      // already rescued its min-dist reading). When the chord
+      // side fails, recheck against the TRUE segments — rescue
+      // only, no previously-accepted sample is newly rejected,
+      // and the exact pass runs only on chord-side failures.
       if (distBoundary > 0.01) {
         const inside = insideLoop(p);
-        const sideOk = offs.some((v) => (v < 0 ? inside : !inside));
+        let sideOk = offs.some((v) => (v < 0 ? inside : !inside));
+        if (!sideOk) {
+          const exactInside = pointInLoopExact(p, loop);
+          sideOk = offs.some((v) => (v < 0 ? exactInside : !exactInside));
+        }
         if (!sideOk) {
           trace(`${dLabel} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`);
           return null;
@@ -4905,6 +4989,7 @@ export {
   offsetSeg,
   onSeg,
   pointInLoop,
+  pointInLoopExact,
   segIntersectCandidates,
   segsCross,
   selfIntersects,
