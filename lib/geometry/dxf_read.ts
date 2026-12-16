@@ -387,8 +387,54 @@ export function appendLwplSegs(
   for (const l of pls) {
     for (let i = 0; i + 1 < l.pts.length; i++) { addEnd(l.layer, l.pts[i]!); addEnd(l.layer, l.pts[i + 1]!); }
   }
-  const incident = (layer: string, p: Pt): number =>
-    (ends.get(layer) ?? []).filter((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.01).length;
+  // Incident count via a per-layer endpoint grid (built lazily
+  // on the layer's first query): cell 0.02, so an end within
+  // hypot < 0.01 of p has |dx|,|dy| < 0.01 and sits in p's cell
+  // or a neighbour — the 3x3 cells are a candidate superset and
+  // the exact hypot test decides, so the count is identical to
+  // scanning the whole list. Verbatim scan for small layers
+  // (<= 64 ends), layers holding a non-finite/huge end, and
+  // non-finite/huge queries, where cell arithmetic could lie.
+  const incidentGrid = new Map<string, Map<string, Pt[]> | null>();
+  const gridFor = (layer: string): Map<string, Pt[]> | null => {
+    if (!incidentGrid.has(layer)) {
+      const list = ends.get(layer) ?? [];
+      let grid: Map<string, Pt[]> | null = null;
+      if (list.length > 64 &&
+          list.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) &&
+            Math.abs(q.x) <= 1e7 && Math.abs(q.y) <= 1e7)) {
+        grid = new Map();
+        for (const q of list) {
+          const key = `${Math.floor(q.x / 0.02)},${Math.floor(q.y / 0.02)}`;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key)!.push(q);
+        }
+      }
+      incidentGrid.set(layer, grid);
+    }
+    return incidentGrid.get(layer)!;
+  };
+  const incident = (layer: string, p: Pt): number => {
+    const grid = gridFor(layer);
+    let n = 0;
+    if (grid && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+        Math.abs(p.x) <= 1e7 && Math.abs(p.y) <= 1e7) {
+      const cx = Math.floor(p.x / 0.02);
+      const cy = Math.floor(p.y / 0.02);
+      for (let ix = cx - 1; ix <= cx + 1; ix++) {
+        for (let iy = cy - 1; iy <= cy + 1; iy++) {
+          for (const q of grid.get(`${ix},${iy}`) ?? []) {
+            if (Math.hypot(q.x - p.x, q.y - p.y) < 0.01) n++;
+          }
+        }
+      }
+      return n;
+    }
+    for (const q of ends.get(layer) ?? []) {
+      if (Math.hypot(q.x - p.x, q.y - p.y) < 0.01) n++;
+    }
+    return n;
+  };
   for (const l of pls) {
     const segs: Seg[] = [];
     for (let i = 0; i + 1 < l.pts.length; i++) {
