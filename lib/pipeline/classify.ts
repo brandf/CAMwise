@@ -4101,6 +4101,157 @@ function wallGapDistTree(
     }
     return best;
   };
+/** Proving-gap / FaceSeg recompute memo
+ * (v426gapfacesegrecompute, secondarcdisttree §4.1): the
+ * classifier island sequence recomputes islandWallGapMm
+ * ~10x and islandLineFaceDistances ~10x on the same
+ * segs/innerSegs references (SecondArc provingGap +
+ * FaceSeg's internal gap/lineFace, Third/Second FaceSeg +
+ * direct lineFace, clip/shared/arc/faceOther FaceSeg
+ * each), and both scans are quadratic. This memoizes
+ * exactly those two scans by array identity, validated
+ * on every lookup against an exact flat snapshot of
+ * every numeric field the scans read (Object.is per
+ * element: NaN hits, -0 misses), so any mutation of the
+ * inputs between calls — coord, kind, poly pts, push,
+ * reorder — misses and recomputes verbatim; a result is
+ * stored only if a post-compute re-snapshot still
+ * matches. Returned lineFace rows are fresh copies and
+ * the stored copy is never the returned original, so
+ * caller mutation of results cannot corrupt the memo.
+ * Eligibility: outer.length >= 2 (SecondArc per-arc
+ * single-seg wrappers never repeat; memoizing them
+ * would add an O(island) snapshot per arc) and
+ * estimated scan work >= 16384 (samples/items mirror
+ * the scans); below that the verbatim scan runs with no
+ * snapshot. Entries are capped: at 512 the WeakMap is
+ * dropped whole (bounded memory, correctness-neutral).
+ * Tangent/clip/other-gap/per-arc scans are untouched. */
+type LineFaceDist = {
+  index: number; d: number; len: number; interior: boolean;
+  face: [number, number, number, number];
+};
+type GapFaceSegEntry = {
+  snapOuter: number[];
+  snapIsland: number[];
+  gap?: number;
+  lineFace?: LineFaceDist[];
+};
+let gapFaceSegMemo = new WeakMap<
+  ClassSeg[], WeakMap<ClassSeg[], GapFaceSegEntry>
+>();
+let gapFaceSegMemoEntries = 0;
+
+function gapFaceSegSnapshot(segs: ClassSeg[]): number[] {
+  const out: number[] = [segs.length];
+  for (const sg of segs) {
+    if (sg.kind === "line") {
+      out.push(0, sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y);
+    } else if (sg.kind === "arc") {
+      out.push(1, sg.c.x, sg.c.y, sg.r, sg.a0, sg.a1);
+    } else if (sg.kind === "circle") {
+      out.push(2, sg.c.x, sg.c.y, sg.r);
+    } else {
+      out.push(3, sg.pts.length);
+      for (const pt of sg.pts) out.push(pt.x, pt.y);
+    }
+  }
+  return out;
+}
+
+function gapFaceSegSnapEqual(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+function gapFaceSegCounts(segs: ClassSeg[]): {
+  samples: number; items: number; lines: number;
+} {
+  let samples = 0, items = 0, lines = 0;
+  for (const sg of segs) {
+    if (sg.kind === "line") {
+      samples += 2; items += 1; lines += 1;
+    } else if (sg.kind === "arc") {
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      samples += Math.max(1, Math.ceil(sweep / 2)) + 1;
+      items += 1;
+    } else if (sg.kind === "circle") {
+      samples += 180; items += 1;
+    } else {
+      samples += sg.pts.length;
+      items += Math.max(0, sg.pts.length - 1);
+    }
+  }
+  return { samples, items, lines };
+}
+
+type GapFaceSegCtx = {
+  entry: GapFaceSegEntry;
+  byIsland: WeakMap<ClassSeg[], GapFaceSegEntry>;
+  snapOuter: number[];
+  snapIsland: number[];
+};
+
+function gapFaceSegCtx(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  work: number,
+): GapFaceSegCtx | null {
+  if (outerSegs.length < 2 || !(work >= 16384)) return null;
+  let snapOuter: number[], snapIsland: number[];
+  try {
+    snapOuter = gapFaceSegSnapshot(outerSegs);
+    snapIsland = gapFaceSegSnapshot(islandSegs);
+  } catch {
+    return null;
+  }
+  let byIsland = gapFaceSegMemo.get(outerSegs);
+  if (byIsland === undefined) {
+    byIsland = new WeakMap();
+    gapFaceSegMemo.set(outerSegs, byIsland);
+  }
+  let entry = byIsland.get(islandSegs);
+  if (entry !== undefined &&
+      gapFaceSegSnapEqual(entry.snapOuter, snapOuter) &&
+      gapFaceSegSnapEqual(entry.snapIsland, snapIsland)) {
+    return { entry, byIsland, snapOuter, snapIsland };
+  }
+  if (entry === undefined) {
+    if (++gapFaceSegMemoEntries > 512) {
+      gapFaceSegMemo = new WeakMap();
+      gapFaceSegMemoEntries = 1;
+      byIsland = new WeakMap();
+      gapFaceSegMemo.set(outerSegs, byIsland);
+    }
+    entry = { snapOuter, snapIsland };
+    byIsland.set(islandSegs, entry);
+  } else {
+    entry.snapOuter = snapOuter;
+    entry.snapIsland = snapIsland;
+    delete entry.gap;
+    delete entry.lineFace;
+  }
+  return { entry, byIsland, snapOuter, snapIsland };
+}
+
+function gapFaceSegStoreOk(
+  ctx: GapFaceSegCtx,
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): boolean {
+  if (gapFaceSegMemo.get(outerSegs) !== ctx.byIsland) return false;
+  if (ctx.byIsland.get(islandSegs) !== ctx.entry) return false;
+  try {
+    return gapFaceSegSnapEqual(
+      gapFaceSegSnapshot(outerSegs), ctx.snapOuter) &&
+      gapFaceSegSnapEqual(
+        gapFaceSegSnapshot(islandSegs), ctx.snapIsland);
+  } catch {
+    return false;
+  }
 }
 
 /** True island-to-wall gap (mm, v426notchgap): the minimum
@@ -4124,6 +4275,24 @@ function wallGapDistTree(
  * the floor never guaranteed under-truth on arc sampling
  * anyway. Returns Infinity when either boundary is empty. */
 export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): number {
+  let ctx: GapFaceSegCtx | null = null;
+  try {
+    const o = gapFaceSegCounts(outerSegs);
+    const i = gapFaceSegCounts(islandSegs);
+    ctx = gapFaceSegCtx(outerSegs, islandSegs,
+      i.samples * o.items + o.samples * i.items);
+  } catch {
+    ctx = null;
+  }
+  if (ctx !== null && ctx.entry.gap !== undefined) return ctx.entry.gap;
+  const gap = islandWallGapMmScan(outerSegs, islandSegs);
+  if (ctx !== null && gapFaceSegStoreOk(ctx, outerSegs, islandSegs)) {
+    ctx.entry.gap = gap;
+  }
+  return gap;
+}
+
+function islandWallGapMmScan(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): number {
   const samples = (segs: ClassSeg[]): Pt[] => {
     const pts: Pt[] = [];
     for (const sg of segs) {
@@ -4363,7 +4532,32 @@ type FoundFace = {
 function islandLineFaceDistances(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
-): { index: number; d: number; len: number; interior: boolean; face: [number, number, number, number] }[] {
+): LineFaceDist[] {
+  let ctx: GapFaceSegCtx | null = null;
+  try {
+    const o = gapFaceSegCounts(outerSegs);
+    const i = gapFaceSegCounts(islandSegs);
+    ctx = gapFaceSegCtx(outerSegs, islandSegs,
+      o.lines * (2 * i.items + i.samples));
+  } catch {
+    ctx = null;
+  }
+  const copy = (rows: LineFaceDist[]): LineFaceDist[] =>
+    rows.map((c) => ({ ...c, face: [...c.face] as LineFaceDist["face"] }));
+  if (ctx !== null && ctx.entry.lineFace !== undefined) {
+    return copy(ctx.entry.lineFace);
+  }
+  const rows = islandLineFaceDistancesScan(outerSegs, islandSegs);
+  if (ctx !== null && gapFaceSegStoreOk(ctx, outerSegs, islandSegs)) {
+    ctx.entry.lineFace = copy(rows);
+  }
+  return rows;
+}
+
+function islandLineFaceDistancesScan(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): LineFaceDist[] {
   const islandPts: Pt[] = [];
   for (const sg of islandSegs) {
     if (sg.kind === "line") {
@@ -4384,7 +4578,7 @@ function islandLineFaceDistances(
       islandPts.push(...sg.pts);
     }
   }
-  const out: { index: number; d: number; len: number; interior: boolean; face: [number, number, number, number] }[] = [];
+  const out: LineFaceDist[] = [];
   for (let index = 0; index < outerSegs.length; index++) {
     const sg = outerSegs[index]!;
     if (sg.kind !== "line") continue;
