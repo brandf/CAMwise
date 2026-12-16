@@ -4435,11 +4435,30 @@ function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
  * >= |d| - 0.02 from the original boundary and on the right side
  * of it. A piece that leaves the loop between two inside vertices
  * (the snake's bridge edge) fails on its interior samples. */
-function pieceIsValid(piece: Pt[], origPts: Pt[], d: number): boolean {
+function pieceIsValid(piece: Pt[], origPts: Pt[], d: number, loop?: Loop): boolean {
   const check = (p: Pt): boolean => {
-    const dd = distToLoop(p, origPts);
+    // Chord recheck (v426piecesidechordempty): the 5-degree
+    // chord polygon flips side inside the chord/arc lens and
+    // dense piece samples cross the chords, so on a large arc
+    // an exact offset piece (true distance |d|, truly inside)
+    // fails both the chord-distance and chord-side terms and
+    // the split lobe drops (slit D r200 d=-0.25, sagitta
+    // 0.190). Distance goes through guardDist (max(chord,
+    // exact) only on chord failure) and a chord-side failure
+    // rechecks against the TRUE segments — rescue only, no
+    // previously-accepted sample is newly rejected (the
+    // chord dd > 0.01 gate keeps its original reading), and
+    // the exact passes run only on chord failures. Without
+    // a loop (exported signature) the sampled form stands.
+    const chordDd = distToLoop(p, origPts);
+    const dd = guardDist(p, origPts, Math.abs(d) - 0.02, loop);
     if (dd < Math.abs(d) - 0.02) return false;
-    if (d < 0 ? !pointInLoop(p, origPts) && dd > 0.01 : pointInLoop(p, origPts) && dd > 0.01) return false;
+    if (d < 0 ? !pointInLoop(p, origPts) && chordDd > 0.01 : pointInLoop(p, origPts) && chordDd > 0.01) {
+      if (!loop) return false;
+      if (distToLoopExact(p, loop) <= 0.01) return true;
+      const exactInside = pointInLoopExact(p, loop);
+      return d < 0 ? exactInside : !exactInside;
+    }
     return true;
   };
   for (let i = 0; i + 1 < piece.length; i++) {
@@ -4627,7 +4646,7 @@ function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
   const normLoop = ccw ? loop : { ...loop, segs: [...loop.segs].reverse().map(segReverse) };
   const origPts = loopPoints(normLoop);
   const split = splitPiecesAtIntersections(pieces);
-  const kept = split.filter((p) => pieceIsValid(p, origPts, d));
+  const kept = split.filter((p) => pieceIsValid(p, origPts, d, normLoop));
   const faces = extractFaces(kept);
   const lobes: Seg[][] = [];
   for (const face of faces) {
@@ -4649,12 +4668,26 @@ function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
     // Edge-midpoint side check (backstop — the piece filter
     // already checked these, but a chained face can join pieces
     // across a gap the pieces never saw).
+    // Chord recheck (v426facemidchordempty): face midpoints in
+    // the 5-degree chord/arc lens read chord-outside with
+    // chord dd > 0.01 though truly inside at exact |d|, so
+    // after the piece rescue the chained lobe still dropped
+    // (slit D r600 d=-0.25, sagitta 0.571; plain D r600
+    // span175 small d, D r200 span175 d=-0.1). A chord-side
+    // failure rechecks against the TRUE segments — rescue
+    // only, no previously-accepted face is newly rejected
+    // (the chord dd > 0.01 gate keeps its original reading),
+    // and the exact pass runs only on chord failures.
     let ok = true;
     for (let i = 0; i < face.length; i++) {
       const p = face[i]!, q = face[(i + 1) % face.length]!;
       const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
       const dd = distToLoop(mid, origPts);
-      if (d < 0 ? !pointInLoop(mid, origPts) && dd > 0.01 : pointInLoop(mid, origPts) && dd > 0.01) { ok = false; break; }
+      if (d < 0 ? !pointInLoop(mid, origPts) && dd > 0.01 : pointInLoop(mid, origPts) && dd > 0.01) {
+        if (distToLoopExact(mid, normLoop) <= 0.01) continue;
+        const exactInside = pointInLoopExact(mid, normLoop);
+        if (d < 0 ? !exactInside : exactInside) { ok = false; break; }
+      }
     }
     if (!ok) continue;
     lobes.push(face.map((p, i) => ({ kind: "line", p1: p, p2: face[(i + 1) % face.length]! }) as Seg));
