@@ -5683,6 +5683,544 @@ function islandWallGapArcClipForMm(
   return [raw0, raw1, trim0, trim1];
 }
 
+/** AABB index for islandWallGapSecondArcMm's own
+ * quadratic halves (v426secondarcdisttree,
+ * linefacedisttree 7ad9de93 §4.1): the per-arc
+ * islandWallGapMm([arc], island) calls — A arcs x (P
+ * island sample pts + arcSamples x I island items) —
+ * and the inline lineface rescan — L eligible lines x
+ * (2 endpoint queries x I + P sample scan). Census
+ * (battery §0): proving gap/face residual dominates
+ * (wallgap/lineface owners); this site is 22-43% of
+ * SecondArc total dense, small dead. The inline
+ * rescan's islandPts carry 181 circle pts, the
+ * per-arc first half 180 — the extra pt is flagged
+ * and skipped in per-arc leaves only, never blindly
+ * reused. One builder, two trees: point items are the
+ * flattened island boundary (line as-is, poly
+ * subsegments, arc tight bbox + pad, circle bbox +
+ * pad), sample items the islandPts181 point bboxes.
+ * Node bounds lower-bound every leaf under them
+ * (point-to-rect; arc: max of min rect-rect distance
+ * to subarc bboxes at <= 8-degree subarcs and the
+ * radial band bound; line: segment-to-rect), so
+ * pruning only past best + 1e-7 + 1e-9*best (line
+ * half + 0.0015 interior slack) cannot drop an
+ * attaining leaf, and leaf distances are the verbatim
+ * expressions — per-arc d, inline d/interior, and the
+ * early-return order are identical every input.
+ * arcGap preserves islandWallGapMm's half order: a
+ * first-half 0 returns before the second half is
+ * seen, NaN poisons via Math.min exactly. Verbatim
+ * fallback per half: point exact queries
+ * Qp = arcSamples + 2L < 32, items <= 64, or
+ * Qp x items < 16384; sample upfront P <= 64, A < 8,
+ * or A x P < 16384, lazy-inline P <= 64, L < 32, or
+ * L x P < 16384 (A = outer arc/circle r > 0 finite,
+ * L = exact eligible inline lines after proving/
+ * collinear skips; lazy builds on the 9th admitted
+ * line only when >= 16 eligible lines remain, so an
+ * early return before that pays no build); any
+ * non-finite/huge coord, negative/huge r, or
+ * |angle| > 36000 island seg (point half) or
+ * islandPt (sample half); non-admitted outer arc,
+ * line endpoints, point query, or NaN line d0 keep
+ * their verbatim scans. Empty/single-pt poly segs
+ * contribute no point item, matching Infinity. */
+function secondArcDistTree(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  provingLine: { index: number; face: [number, number, number, number] } | null,
+): {
+  islandPts: Pt[];
+  point: ((x: number, y: number) => number) | null;
+  arcGap: ((sg: Extract<ClassSeg, { kind: "arc" | "circle" }>) => number) | null;
+  lineSamples: ((
+    sg: { p1: Pt; p2: Pt },
+    dx: number,
+    dy: number,
+    len: number,
+    d0: number,
+  ) => { d: number; interior: boolean }) | null;
+} {
+  const admitted = (v: number): boolean =>
+    Number.isFinite(v) && Math.abs(v) <= 1e7;
+  // islandPts181 verbatim (the inline rescan form);
+  // extra[i] marks a circle's 181st pt, absent from
+  // the per-arc 180-pt set.
+  const islandPts: Pt[] = [];
+  const extra: boolean[] = [];
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") {
+      islandPts.push(sg.p1, sg.p2);
+      extra.push(false, false);
+    } else if (sg.kind === "poly") {
+      islandPts.push(...sg.pts);
+      for (let i = 0; i < sg.pts.length; i++) extra.push(false);
+    } else {
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const n = sg.kind === "arc" ? Math.max(1, Math.ceil(sweep / 2)) : 180;
+      for (let i = 0; i <= n; i++) {
+        const a0 = sg.kind === "arc" ? sg.a0 : 0;
+        const a = ((a0 + (sweep * i) / n) * Math.PI) / 180;
+        islandPts.push({
+          x: sg.c.x + sg.r * Math.cos(a),
+          y: sg.c.y + sg.r * Math.sin(a),
+        });
+        extra.push(sg.kind === "circle" && i === n);
+      }
+    }
+  }
+  // Exact query counts: A per-arc calls, their sample
+  // total, L eligible inline lines (proving/collinear
+  // skips replicated verbatim; early return only
+  // reduces L).
+  let arcCount = 0;
+  let arcSamples = 0;
+  let lineCount = 0;
+  for (let index = 0; index < outerSegs.length; index++) {
+    const sg = outerSegs[index]!;
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+      arcCount++;
+      arcSamples += sg.kind === "circle"
+        ? 180
+        : Math.max(1, Math.ceil((pyMod(sg.a1 - sg.a0, 360) || 360) / 2)) + 1;
+    } else if (sg.kind === "line") {
+      if (provingLine !== null && index === provingLine.index) continue;
+      const len = Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+      if (!(len > 0)) continue;
+      if (provingLine !== null) {
+        const [ax, ay, bx, by] = provingLine.face;
+        const pdx = bx - ax;
+        const pdy = by - ay;
+        const plen = Math.hypot(pdx, pdy);
+        if (plen > 0) {
+          const cross = (px: number, py: number) =>
+            Math.abs((px - ax) * pdy - (py - ay) * pdx) / plen;
+          if (cross(sg.p1.x, sg.p1.y) <= 0.002 &&
+              cross(sg.p2.x, sg.p2.y) <= 0.002) continue;
+        }
+      }
+      lineCount++;
+    }
+  }
+  type Item = {
+    x0: number; y0: number; x1: number; y1: number;
+    seg: ClassSeg | null;
+    pt: Pt | null;
+    extra: boolean;
+  };
+  type Node = {
+    x0: number; y0: number; x1: number; y1: number;
+    items: Item[] | null;
+    left: Node | null;
+    right: Node | null;
+  };
+  const build = (list: Item[]): Node => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const it of list) {
+      x0 = Math.min(x0, it.x0); y0 = Math.min(y0, it.y0);
+      x1 = Math.max(x1, it.x1); y1 = Math.max(y1, it.y1);
+    }
+    if (list.length <= 8) {
+      return { x0, y0, x1, y1, items: list, left: null, right: null };
+    }
+    const axisX = x1 - x0 >= y1 - y0;
+    const sorted = [...list].sort((a, b) =>
+      axisX
+        ? a.x0 + a.x1 - (b.x0 + b.x1)
+        : a.y0 + a.y1 - (b.y0 + b.y1));
+    const mid = sorted.length >> 1;
+    return {
+      x0, y0, x1, y1,
+      items: null,
+      left: build(sorted.slice(0, mid)),
+      right: build(sorted.slice(mid)),
+    };
+  };
+  // Point half: exact distToClassSegs(x, y, islandSegs).
+  let point: ((x: number, y: number) => number) | null = null;
+  let itemCount = 0;
+  for (const s of islandSegs) {
+    itemCount += s.kind === "poly" ? Math.max(0, s.pts.length - 1) : 1;
+  }
+  const pointQueries = arcSamples + 2 * lineCount;
+  if (pointQueries >= 32 && itemCount > 64 &&
+      pointQueries * itemCount >= 16384) {
+    const items: Item[] = [];
+    let ok = true;
+    for (const s of islandSegs) {
+      if (!ok) break;
+      if (s.kind === "line") {
+        if (!admitted(s.p1.x) || !admitted(s.p1.y) ||
+            !admitted(s.p2.x) || !admitted(s.p2.y)) { ok = false; break; }
+        items.push({
+          x0: Math.min(s.p1.x, s.p2.x), y0: Math.min(s.p1.y, s.p2.y),
+          x1: Math.max(s.p1.x, s.p2.x), y1: Math.max(s.p1.y, s.p2.y),
+          seg: s, pt: null, extra: false,
+        });
+      } else if (s.kind === "arc" || s.kind === "circle") {
+        if (!admitted(s.c.x) || !admitted(s.c.y) ||
+            !Number.isFinite(s.r) || s.r < 0 || s.r > 1e7) { ok = false; break; }
+        const pad = 1e-9 + s.r * 1e-12;
+        if (s.kind === "circle") {
+          items.push({
+            x0: s.c.x - s.r - pad, y0: s.c.y - s.r - pad,
+            x1: s.c.x + s.r + pad, y1: s.c.y + s.r + pad,
+            seg: s, pt: null, extra: false,
+          });
+          continue;
+        }
+        if (!Number.isFinite(s.a0) || !Number.isFinite(s.a1) ||
+            Math.abs(s.a0) > 36000 || Math.abs(s.a1) > 36000) { ok = false; break; }
+        const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        const eat = (aDeg: number): void => {
+          const a = (aDeg * Math.PI) / 180;
+          const x = s.c.x + s.r * Math.cos(a);
+          const y = s.c.y + s.r * Math.sin(a);
+          x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+          x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+        };
+        eat(s.a0);
+        eat(s.a0 + sweep);
+        for (const card of [0, 90, 180, 270]) {
+          if (pyMod(card - s.a0, 360) <= sweep) eat(card);
+        }
+        items.push({
+          x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad,
+          seg: s, pt: null, extra: false,
+        });
+      } else {
+        const pts = s.pts;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const a = pts[i]!, b = pts[i + 1]!;
+          if (!admitted(a.x) || !admitted(a.y) ||
+              !admitted(b.x) || !admitted(b.y)) { ok = false; break; }
+          items.push({
+            x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y),
+            x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y),
+            seg: { kind: "line", p1: a, p2: b }, pt: null, extra: false,
+          });
+        }
+      }
+    }
+    if (ok) {
+      const root = build(items);
+      const leafDist = (px: number, py: number, s: ClassSeg): number => {
+        if (s.kind === "line") {
+          const dx = s.p2.x - s.p1.x;
+          const dy = s.p2.y - s.p1.y;
+          const l2 = dx * dx + dy * dy;
+          let t = l2 === 0 ? 0 : ((px - s.p1.x) * dx + (py - s.p1.y) * dy) / l2;
+          t = Math.max(0, Math.min(1, t));
+          return Math.hypot(px - (s.p1.x + t * dx), py - (s.p1.y + t * dy));
+        }
+        if (s.kind === "arc") {
+          const a = (Math.atan2(py - s.c.y, px - s.c.x) * 180) / Math.PI;
+          const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+          if (pyMod(a - s.a0, 360) <= sweep + 1e-9) {
+            return Math.abs(Math.hypot(px - s.c.x, py - s.c.y) - s.r);
+          }
+          const e0x = s.c.x + s.r * Math.cos((s.a0 * Math.PI) / 180);
+          const e0y = s.c.y + s.r * Math.sin((s.a0 * Math.PI) / 180);
+          const e1x = s.c.x + s.r * Math.cos((s.a1 * Math.PI) / 180);
+          const e1y = s.c.y + s.r * Math.sin((s.a1 * Math.PI) / 180);
+          return Math.min(Math.hypot(px - e0x, py - e0y), Math.hypot(px - e1x, py - e1y));
+        }
+        // circle (poly items were flattened to lines above)
+        const c = s as { c: Pt; r: number };
+        return Math.abs(Math.hypot(px - c.c.x, py - c.c.y) - c.r);
+      };
+      point = (px: number, py: number): number => {
+        if (!admitted(px) || !admitted(py)) {
+          return distToClassSegs(px, py, islandSegs);
+        }
+        let best = Infinity;
+        const bound = (nd: Node): number => {
+          const dx = px < nd.x0 ? nd.x0 - px : px > nd.x1 ? px - nd.x1 : 0;
+          const dy = py < nd.y0 ? nd.y0 - py : py > nd.y1 ? py - nd.y1 : 0;
+          return Math.hypot(dx, dy);
+        };
+        const stack: Node[] = [root];
+        while (stack.length) {
+          const nd = stack.pop()!;
+          if (bound(nd) >= best + 1e-7 + 1e-9 * best) continue;
+          if (nd.items !== null) {
+            for (const it of nd.items) {
+              best = Math.min(best, leafDist(px, py, it.seg!));
+            }
+          } else {
+            const l = nd.left!, r = nd.right!;
+            if (bound(l) <= bound(r)) stack.push(r, l);
+            else stack.push(l, r);
+          }
+        }
+        return best;
+      };
+    }
+  }
+  // Sample half: islandPts181 tree, upfront for the
+  // per-arc queries or lazy for the inline rescan.
+  const ptsAdmitted = islandPts.every(
+    (pt) => admitted(pt.x) && admitted(pt.y));
+  const sampleUpfront = ptsAdmitted && islandPts.length > 64 &&
+    arcCount >= 8 && arcCount * islandPts.length >= 16384;
+  const sampleLazy = ptsAdmitted && islandPts.length > 64 &&
+    lineCount >= 32 && lineCount * islandPts.length >= 16384;
+  let sampleRoot: Node | null = null;
+  const buildSample = (): Node => {
+    if (sampleRoot === null) {
+      sampleRoot = build(islandPts.map((pt, i) => ({
+        x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y,
+        seg: null, pt, extra: extra[i]!,
+      })));
+    }
+    return sampleRoot;
+  };
+  if (sampleUpfront) buildSample();
+  // Exact min over the 180-pt set of dist(pt, [sg]).
+  const arcQuery = (
+    sg: Extract<ClassSeg, { kind: "arc" | "circle" }>,
+  ): number => {
+    const root = buildSample();
+    const a0 = sg.kind === "arc" ? sg.a0 : 0;
+    const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+    const pad = 1e-9 + sg.r * 1e-12;
+    const k = Math.max(1, Math.ceil(sweep / 8));
+    const subs: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    for (let j = 0; j < k; j++) {
+      const subA0 = a0 + (sweep * j) / k;
+      const subSweep = sweep / k;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      const eat = (aDeg: number): void => {
+        const a = (aDeg * Math.PI) / 180;
+        const x = sg.c.x + sg.r * Math.cos(a);
+        const y = sg.c.y + sg.r * Math.sin(a);
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      };
+      eat(subA0);
+      eat(subA0 + subSweep);
+      for (const card of [0, 90, 180, 270]) {
+        if (pyMod(card - subA0, 360) <= subSweep) eat(card);
+      }
+      subs.push({ x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad });
+    }
+    const bound = (nd: Node): number => {
+      let b = Infinity;
+      for (const sub of subs) {
+        const dx = Math.max(sub.x0 - nd.x1, nd.x0 - sub.x1, 0);
+        const dy = Math.max(sub.y0 - nd.y1, nd.y0 - sub.y1, 0);
+        b = Math.min(b, Math.hypot(dx, dy));
+        if (b === 0) break;
+      }
+      // Radial band: every pt under nd has |pt - c| in
+      // [dmin, dmax], and dist(pt, arc) >= ||pt-c| - r|.
+      const cdx = sg.c.x < nd.x0 ? nd.x0 - sg.c.x
+        : sg.c.x > nd.x1 ? sg.c.x - nd.x1 : 0;
+      const cdy = sg.c.y < nd.y0 ? nd.y0 - sg.c.y
+        : sg.c.y > nd.y1 ? sg.c.y - nd.y1 : 0;
+      const dmin = Math.hypot(cdx, cdy);
+      const dmax = Math.max(
+        Math.hypot(nd.x0 - sg.c.x, nd.y0 - sg.c.y),
+        Math.hypot(nd.x0 - sg.c.x, nd.y1 - sg.c.y),
+        Math.hypot(nd.x1 - sg.c.x, nd.y0 - sg.c.y),
+        Math.hypot(nd.x1 - sg.c.x, nd.y1 - sg.c.y),
+      );
+      const radial = sg.r < dmin ? dmin - sg.r
+        : sg.r > dmax ? sg.r - dmax : 0;
+      return Math.max(b, radial);
+    };
+    let best = Infinity;
+    const stack: [Node, number][] = [[root, bound(root)]];
+    while (stack.length) {
+      const [nd, ndBound] = stack.pop()!;
+      if (ndBound >= best + 1e-7 + 1e-9 * best) continue;
+      if (nd.items !== null) {
+        for (const it of nd.items) {
+          if (it.extra) continue;
+          best = Math.min(best, distToClassSegs(it.pt!.x, it.pt!.y, [sg]));
+        }
+      } else {
+        const l = nd.left!, r = nd.right!;
+        const bl = bound(l), br = bound(r);
+        if (bl <= br) stack.push([r, br], [l, bl]);
+        else stack.push([l, bl], [r, br]);
+      }
+    }
+    return best;
+  };
+  // Exact islandWallGapMm([sg], islandSegs), half
+  // order and NaN/0 semantics verbatim.
+  let arcGap: ((
+    sg: Extract<ClassSeg, { kind: "arc" | "circle" }>,
+  ) => number) | null = null;
+  if (point !== null || sampleUpfront) {
+    arcGap = (sg) => {
+      if (!admitted(sg.c.x) || !admitted(sg.c.y) || sg.r > 1e7 ||
+          (sg.kind === "arc" &&
+            (!Number.isFinite(sg.a0) || !Number.isFinite(sg.a1) ||
+              Math.abs(sg.a0) > 36000 || Math.abs(sg.a1) > 36000))) {
+        return islandWallGapMm([sg], islandSegs);
+      }
+      let best = Infinity;
+      if (sampleUpfront) {
+        best = arcQuery(sg);
+      } else {
+        for (let i = 0; i < islandPts.length; i++) {
+          if (extra[i]) continue;
+          const pt = islandPts[i]!;
+          best = Math.min(best, distToClassSegs(pt.x, pt.y, [sg]));
+          if (best <= 0) return 0;
+        }
+      }
+      if (best <= 0) return 0;
+      const samples: Pt[] = [];
+      if (sg.kind === "arc") {
+        const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+        const n = Math.max(1, Math.ceil(sweep / 2));
+        for (let i = 0; i <= n; i++) {
+          const a = ((sg.a0 + (sweep * i) / n) * Math.PI) / 180;
+          samples.push({
+            x: sg.c.x + sg.r * Math.cos(a),
+            y: sg.c.y + sg.r * Math.sin(a),
+          });
+        }
+      } else {
+        for (let i = 0; i < 180; i++) {
+          const a = (i * 2 * Math.PI) / 180;
+          samples.push({
+            x: sg.c.x + sg.r * Math.cos(a),
+            y: sg.c.y + sg.r * Math.sin(a),
+          });
+        }
+      }
+      for (const pt of samples) {
+        best = Math.min(best, point !== null
+          ? point(pt.x, pt.y)
+          : distToClassSegs(pt.x, pt.y, islandSegs));
+        if (best <= 0) return 0;
+      }
+      return best;
+    };
+  }
+  // Inline line sample scan, indexed or verbatim.
+  const verbatimLine = (
+    sg: { p1: Pt; p2: Pt }, dx: number, dy: number,
+    len: number, d0: number,
+  ): { d: number; interior: boolean } => {
+    let d = d0;
+    const samples: { tMm: number; dist: number }[] = [];
+    for (const pt of islandPts) {
+      const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
+      const t = Math.max(0, Math.min(1, tRaw));
+      const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
+      samples.push({ tMm: tRaw * len, dist });
+      d = Math.min(d, dist);
+    }
+    return {
+      d,
+      interior: samples.some(
+        (sm) => sm.tMm >= 0.002 && sm.tMm <= len - 0.002 && sm.dist <= d + 0.0015,
+      ),
+    };
+  };
+  const indexedLine = (
+    sg: { p1: Pt; p2: Pt }, dx: number, dy: number,
+    len: number, d0: number,
+  ): { d: number; interior: boolean } => {
+    const root = buildSample();
+    let best = d0;
+    const candidates: number[] = [];
+    // Segment-to-rect distance: a lower bound on every
+    // islandPt-to-segment distance under the node.
+    const bound = (nd: Node): number => {
+      let t0 = 0, t1 = 1;
+      if (dx === 0) {
+        if (sg.p1.x < nd.x0 || sg.p1.x > nd.x1) t0 = 2;
+      } else {
+        let ta = (nd.x0 - sg.p1.x) / dx;
+        let tb = (nd.x1 - sg.p1.x) / dx;
+        if (ta > tb) { const t = ta; ta = tb; tb = t; }
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      }
+      if (dy === 0) {
+        if (sg.p1.y < nd.y0 || sg.p1.y > nd.y1) t0 = 2;
+      } else {
+        let ta = (nd.y0 - sg.p1.y) / dy;
+        let tb = (nd.y1 - sg.p1.y) / dy;
+        if (ta > tb) { const t = ta; ta = tb; tb = t; }
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      }
+      if (t0 <= t1) return 0;
+      let b = Infinity;
+      for (const p of [sg.p1, sg.p2]) {
+        const ex = p.x < nd.x0 ? nd.x0 - p.x : p.x > nd.x1 ? p.x - nd.x1 : 0;
+        const ey = p.y < nd.y0 ? nd.y0 - p.y : p.y > nd.y1 ? p.y - nd.y1 : 0;
+        b = Math.min(b, Math.hypot(ex, ey));
+      }
+      for (const [cx, cy] of [
+        [nd.x0, nd.y0], [nd.x0, nd.y1], [nd.x1, nd.y0], [nd.x1, nd.y1],
+      ] as const) {
+        const tRaw = ((cx - sg.p1.x) * dx + (cy - sg.p1.y) * dy) / (len * len);
+        const t = Math.max(0, Math.min(1, tRaw));
+        b = Math.min(b, Math.hypot(cx - (sg.p1.x + t * dx), cy - (sg.p1.y + t * dy)));
+      }
+      return b;
+    };
+    const stack: [Node, number][] = [[root, bound(root)]];
+    while (stack.length) {
+      const [nd, ndBound] = stack.pop()!;
+      if (ndBound >= best + 0.0015 + 1e-7 + 1e-9 * best) continue;
+      if (nd.items !== null) {
+        for (const it of nd.items) {
+          const pt = it.pt!;
+          const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
+          const t = Math.max(0, Math.min(1, tRaw));
+          const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
+          best = Math.min(best, dist);
+          const tMm = tRaw * len;
+          if (tMm >= 0.002 && tMm <= len - 0.002 && dist <= best + 0.0015) {
+            candidates.push(dist);
+          }
+        }
+      } else {
+        const l = nd.left!, r = nd.right!;
+        const bl = bound(l), br = bound(r);
+        if (bl <= br) stack.push([r, br], [l, bl]);
+        else stack.push([l, bl], [r, br]);
+      }
+    }
+    return {
+      d: best,
+      interior: candidates.some((dist) => dist <= best + 0.0015),
+    };
+  };
+  let lineSamples: ((
+    sg: { p1: Pt; p2: Pt }, dx: number, dy: number,
+    len: number, d0: number,
+  ) => { d: number; interior: boolean }) | null = null;
+  if (sampleUpfront || sampleLazy) {
+    let admittedCalls = 0;
+    lineSamples = (sg, dx, dy, len, d0) => {
+      if (Number.isNaN(d0) ||
+          !admitted(sg.p1.x) || !admitted(sg.p1.y) ||
+          !admitted(sg.p2.x) || !admitted(sg.p2.y)) {
+        return verbatimLine(sg, dx, dy, len, d0);
+      }
+      if (sampleRoot !== null) return indexedLine(sg, dx, dy, len, d0);
+      admittedCalls++;
+      if (admittedCalls <= 8 || lineCount - admittedCalls < 16) {
+        return verbatimLine(sg, dx, dy, len, d0);
+      }
+      return indexedLine(sg, dx, dy, len, d0);
+    };
+  }
+  return { islandPts, point, arcGap, lineSamples };
+}
+
 /** Arc/circle second-channel record (secondchannelrecord
  * §4.2, v426arcsecondchannel): the narrowest outer
  * arc/circle segment that is not the proving wall, as
@@ -5720,13 +6258,20 @@ export function islandWallGapSecondArcMm(
   const provingGap = islandWallGapMm(outerSegs, islandSegs);
   if (!Number.isFinite(provingGap)) return null;
   const provingLine = islandWallGapFaceSeg(outerSegs, islandSegs);
+  // Exact AABB index over the per-arc + inline halves
+  // when the exact query counts clear the few/small
+  // thresholds; null per half keeps that half's
+  // verbatim scan (v426secondarcdisttree).
+  const distIndex = secondArcDistTree(outerSegs, islandSegs, provingLine);
   let best: { index: number; d: number } | null = null;
   let provingArcSkipped = false;
   for (let index = 0; index < outerSegs.length; index++) {
     const sg = outerSegs[index]!;
     if (sg.kind !== "arc" && sg.kind !== "circle") continue;
     if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
-    const d = islandWallGapMm([sg], islandSegs);
+    const d = distIndex.arcGap !== null
+      ? distIndex.arcGap(sg)
+      : islandWallGapMm([sg], islandSegs);
     if (!Number.isFinite(d)) continue;
     if (
       provingLine === null && !provingArcSkipped &&
@@ -5740,23 +6285,7 @@ export function islandWallGapSecondArcMm(
   if (best === null) return null;
   // A narrower interior-attaining line second channel is
   // secondchannelrecord's record, not this one.
-  const islandPts: Pt[] = [];
-  for (const sg of islandSegs) {
-    if (sg.kind === "line") islandPts.push(sg.p1, sg.p2);
-    else if (sg.kind === "poly") islandPts.push(...sg.pts);
-    else {
-      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
-      const n = sg.kind === "arc" ? Math.max(1, Math.ceil(sweep / 2)) : 180;
-      for (let i = 0; i <= n; i++) {
-        const a0 = sg.kind === "arc" ? sg.a0 : 0;
-        const a = ((a0 + (sweep * i) / n) * Math.PI) / 180;
-        islandPts.push({
-          x: sg.c.x + sg.r * Math.cos(a),
-          y: sg.c.y + sg.r * Math.sin(a),
-        });
-      }
-    }
-  }
+  const islandPts = distIndex.islandPts;
   for (let index = 0; index < outerSegs.length; index++) {
     const sg = outerSegs[index]!;
     if (sg.kind !== "line") continue;
@@ -5777,21 +6306,33 @@ export function islandWallGapSecondArcMm(
             cross(sg.p2.x, sg.p2.y) <= 0.002) continue;
       }
     }
-    let d = Math.min(
-      distToClassSegs(sg.p1.x, sg.p1.y, islandSegs),
-      distToClassSegs(sg.p2.x, sg.p2.y, islandSegs),
-    );
-    const samples: { tMm: number; dist: number }[] = [];
-    for (const pt of islandPts) {
-      const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
-      const t = Math.max(0, Math.min(1, tRaw));
-      const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
-      samples.push({ tMm: tRaw * len, dist });
-      d = Math.min(d, dist);
+    let d = distIndex.point !== null
+      ? Math.min(
+          distIndex.point(sg.p1.x, sg.p1.y),
+          distIndex.point(sg.p2.x, sg.p2.y),
+        )
+      : Math.min(
+          distToClassSegs(sg.p1.x, sg.p1.y, islandSegs),
+          distToClassSegs(sg.p2.x, sg.p2.y, islandSegs),
+        );
+    let interior: boolean;
+    if (distIndex.lineSamples !== null) {
+      const r = distIndex.lineSamples(sg, dx, dy, len, d);
+      d = r.d;
+      interior = r.interior;
+    } else {
+      const samples: { tMm: number; dist: number }[] = [];
+      for (const pt of islandPts) {
+        const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
+        const t = Math.max(0, Math.min(1, tRaw));
+        const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
+        samples.push({ tMm: tRaw * len, dist });
+        d = Math.min(d, dist);
+      }
+      interior = samples.some(
+        (sm) => sm.tMm >= 0.002 && sm.tMm <= len - 0.002 && sm.dist <= d + 0.0015,
+      );
     }
-    const interior = samples.some(
-      (sm) => sm.tMm >= 0.002 && sm.tMm <= len - 0.002 && sm.dist <= d + 0.0015,
-    );
     if (interior && d < best.d - 0.001) return null;
   }
   const face = islandWallGapTangentFaceMm(outerSegs, islandSegs, {
