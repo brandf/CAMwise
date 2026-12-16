@@ -1748,6 +1748,96 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
     for (const i of [...cand].sort((a, b) => a - b)) scan(i);
     return offs;
   };
+  // distToLoop grid (v426distloopgrid): the guard value is
+  // compared and traced, so the exact md is required — a
+  // uniform grid over sampled-edge bboxes, queried by
+  // expanding cell rings around p. An unseen edge's bbox is
+  // disjoint from the searched rect, so the edge lies
+  // outside it and its distance exceeds p's distance to the
+  // rect boundary; stop when best <= that boundary distance
+  // (or the rect covers the grid) and md is identical to
+  // the full scan. Fallback verbatim: small pts, non-finite
+  // pts/p, zero extent, long-edge insertion blow-up, or p's
+  // cell far from the grid. pointInLoop stays a full scan.
+  const distGrid = ((): {
+    minX: number; minY: number; cell: number; dimX: number; dimY: number;
+    cells: Map<number, number[]>; seen: Int32Array; stamp: number;
+  } | null => {
+    const n = pts.length;
+    if (n <= 32) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const q of pts) {
+      if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) return null;
+      if (q.x < minX) minX = q.x;
+      if (q.y < minY) minY = q.y;
+      if (q.x > maxX) maxX = q.x;
+      if (q.y > maxY) maxY = q.y;
+    }
+    const extent = Math.max(maxX - minX, maxY - minY);
+    if (!(extent > 0) || !Number.isFinite(extent)) return null;
+    const dim = Math.max(1, Math.ceil(Math.sqrt(n)));
+    const cell = extent / dim;
+    const dimX = Math.max(1, Math.ceil((maxX - minX) / cell));
+    const dimY = Math.max(1, Math.ceil((maxY - minY) / cell));
+    const cells = new Map<number, number[]>();
+    let insertions = 0;
+    for (let j = 0; j < n; j++) {
+      const a = pts[j]!, b = pts[(j + 1) % n]!;
+      const cx0 = Math.min(dimX - 1, Math.max(0, Math.floor((Math.min(a.x, b.x) - minX) / cell)));
+      const cx1 = Math.min(dimX - 1, Math.max(0, Math.floor((Math.max(a.x, b.x) - minX) / cell)));
+      const cy0 = Math.min(dimY - 1, Math.max(0, Math.floor((Math.min(a.y, b.y) - minY) / cell)));
+      const cy1 = Math.min(dimY - 1, Math.max(0, Math.floor((Math.max(a.y, b.y) - minY) / cell)));
+      insertions += (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
+      if (insertions > 16 * n) return null;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const key = cy * dimX + cx;
+          const bucket = cells.get(key);
+          if (bucket) bucket.push(j); else cells.set(key, [j]);
+        }
+      }
+    }
+    return { minX, minY, cell, dimX, dimY, cells, seen: new Int32Array(n), stamp: 0 };
+  })();
+  const distToLoopGrid = (p: Pt): number => {
+    if (!distGrid || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return distToLoop(p, pts);
+    const g = distGrid;
+    const pcx = Math.floor((p.x - g.minX) / g.cell);
+    const pcy = Math.floor((p.y - g.minY) / g.cell);
+    if (pcx < -g.dimX - 2 || pcx > 2 * g.dimX + 2 || pcy < -g.dimY - 2 || pcy > 2 * g.dimY + 2) {
+      return distToLoop(p, pts);
+    }
+    g.stamp++;
+    if (g.stamp === 2147483647) { g.seen.fill(0); g.stamp = 1; }
+    let md = Infinity;
+    let cx0 = pcx, cx1 = pcx, cy0 = pcy, cy1 = pcy;
+    for (;;) {
+      for (let cy = cy0; cy <= cy1; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          if (cx !== cx0 && cx !== cx1 && cy !== cy0 && cy !== cy1) continue;
+          if (cx < 0 || cy < 0 || cx >= g.dimX || cy >= g.dimY) continue;
+          const bucket = g.cells.get(cy * g.dimX + cx);
+          if (!bucket) continue;
+          for (const j of bucket) {
+            if (g.seen[j] === g.stamp) continue;
+            g.seen[j] = g.stamp;
+            md = Math.min(md, distToSeg(p, pts[j]!, pts[(j + 1) % pts.length]!));
+          }
+        }
+      }
+      if (md === 0) return md;
+      if (cx0 <= 0 && cy0 <= 0 && cx1 >= g.dimX - 1 && cy1 >= g.dimY - 1) return md;
+      const boundary = Math.min(
+        p.x - (g.minX + cx0 * g.cell), g.minX + (cx1 + 1) * g.cell - p.x,
+        p.y - (g.minY + cy0 * g.cell), g.minY + (cy1 + 1) * g.cell - p.y,
+      );
+      // Slack covers FP cancellation in the boundary at
+      // huge coordinates: near-equal expands one more ring.
+      const slack = 1e-9 * (1 + Math.abs(p.x) + Math.abs(p.y) + g.cell * Math.max(g.dimX, g.dimY));
+      if (md + slack <= boundary) return md;
+      cx0--; cx1++; cy0--; cy1++;
+    }
+  };
   for (let i = 0; i < out.length; i++) {
     if (isJoinArc(i)) continue;
     const o = out[i]!;
@@ -1763,7 +1853,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       const offs = endpoint ? incidentOffsets(p) : [outDs[i]!];
       if (!offs.length) offs.push(outDs[i]!);
       const threshold = Math.min(...offs.map((v) => Math.abs(v))) - 0.05;
-      const distBoundary = distToLoop(p, pts);
+      const distBoundary = distToLoopGrid(p);
       if (distBoundary < threshold) {
         trace(`${dLabel} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distBoundary)}`);
         return null;
