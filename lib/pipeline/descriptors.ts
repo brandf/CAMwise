@@ -179,14 +179,20 @@ export function translateBboxMm(
   bbox: BboxMm,
   dx: number,
   dy: number,
+  exact = false,
 ): BboxMm | undefined {
   if (!plausibleBbox(bbox)) return undefined;
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return undefined;
+  // `exact` (V4.26 facinganchor3dp, facing/profile layers):
+  // the placed box is the exact record shifted unrounded,
+  // like the facing outline tuples; other layers keep the
+  // 3 dp re-round.
+  const R = (v: number) => (exact ? v : pyRound(v, 3));
   const moved: BboxMm = [
-    pyRound(bbox[0] + dx, 3),
-    pyRound(bbox[1] + dy, 3),
-    pyRound(bbox[2] + dx, 3),
-    pyRound(bbox[3] + dy, 3),
+    R(bbox[0] + dx),
+    R(bbox[1] + dy),
+    R(bbox[2] + dx),
+    R(bbox[3] + dy),
   ];
   return plausibleBbox(moved) ? moved : undefined;
 }

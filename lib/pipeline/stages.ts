@@ -1033,7 +1033,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
           // sheet frame; a legit shift is byte-identical.
-          const moved = translateBboxMm(L.est.bbox_mm, dx, dy);
+          const moved = translateBboxMm(
+            L.est.bbox_mm, dx, dy,
+            L.operation === "facing" || L.operation === "profile",
+          );
           if (moved !== undefined) {
             L.est = { ...L.est, bbox_mm: moved };
           } else {
@@ -1050,7 +1053,14 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         if (L.est.edge_ys_mm !== undefined) {
           L.est = {
             ...L.est,
-            edge_ys_mm: L.est.edge_ys_mm.map((y) => pyRound(y + dy, 3)),
+            // Unrounded on facing/profile (V4.26
+            // facinganchor3dp): the 6 dp emission record
+            // shifted, not re-rounded to 3 dp.
+            edge_ys_mm: L.est.edge_ys_mm.map((y) =>
+              L.operation === "facing" || L.operation === "profile"
+                ? y + dy
+                : pyRound(y + dy, 3),
+            ),
           };
         }
         // The pocket notch bboxes are absolute XY too — and
@@ -1087,11 +1097,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
         }
         if (L.est.start_mm !== undefined) {
+          // Facing start exact/unrounded (V4.26
+          // facinganchor3dp); profile farthest + pocket
+          // starts stay 3 dp (separate residuals).
+          const R = (v: number) =>
+            L.operation === "facing" ? v : pyRound(v, 3);
           L.est = {
             ...L.est,
             start_mm: [
-              pyRound(L.est.start_mm[0] + dx, 3),
-              pyRound(L.est.start_mm[1] + dy, 3),
+              R(L.est.start_mm[0] + dx),
+              R(L.est.start_mm[1] + dy),
             ] as [number, number],
           };
         }
@@ -1102,9 +1117,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         if (L.est.facing_start_mm !== undefined) {
           L.est = {
             ...L.est,
+            // Exact/unrounded (V4.26 facinganchor3dp).
             facing_start_mm: [
-              pyRound(L.est.facing_start_mm[0] + dx, 3),
-              pyRound(L.est.facing_start_mm[1] + dy, 3),
+              L.est.facing_start_mm[0] + dx,
+              L.est.facing_start_mm[1] + dy,
             ] as [number, number],
           };
         }

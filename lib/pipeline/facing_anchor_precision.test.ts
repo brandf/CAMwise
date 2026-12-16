@@ -2,9 +2,9 @@
 // facing outline coords are exact (facingexactcoord), but
 // the facing est anchors — start_mm / outward_mm /
 // offset_mm (facing_start/outward/offset on the profile
-// est), bbox_mm, edge_ys_mm — remain 3 dp at emission
-// (edge_ys 6 dp) and layout() re-rounds every translated
-// anchor/bbox/edge_y to 3 dp.
+// est) and bbox_mm — remain 3 dp at emission, edge_ys_mm
+// is the generator's 6 dp collection, and layout()
+// re-rounds every translated anchor/bbox/edge_y to 3 dp.
 //
 // Consumers (census Dec 16, 2026, base 5bb10b1c; battery
 // log §0): with facing_outlines_mm present entryExit
@@ -42,8 +42,9 @@
 // can still produce (merge-dropped outlines, degenerate
 // wires) plus the phantom/thin fresh cases — the record
 // should carry exact geometry like the outlines do.
-// Fix (M2): exact facing anchors/bbox/edge_ys at
-// emission, unrounded layout translation for them,
+// Fix (M2): exact facing anchors/bbox at emission
+// (edge_ys keeps the generator's 6 dp collection),
+// unrounded layout translation for them,
 // unrounded merge bbox union; other layers' anchors
 // (pocket/profile/island) stay 3 dp. Old estimates
 // carrying 3 dp anchors price exactly as before (the
@@ -149,10 +150,15 @@ function facingEntry(diaMm: number, est: Record<string, unknown>): AssignedEntry
 describe("facing anchors exact (v426facinganchor3dp)", () => {
   test("exact start/outward/offset on a general-coordinate wire", () => {
     const { c, s, pts, segs } = rotWire();
-    const [start, outward] = (loopStartOutwardMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopStartOutwardMm>)(segs, pts, true);
+    const [start, outward] = loopStartOutwardMm(segs, pts, true);
     expect(start).toEqual([pts[0]!.x, pts[0]!.y]);
-    expect(outward).toEqual([s, -c]);
-    expect((loopOffsetDirMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopOffsetDirMm>)(segs, pts, true)).toEqual([s - c, -c - s]);
+    // Direction from the poly edge, normalized — exact
+    // geometry, not the analytic [s, -c] bit-for-bit.
+    expect(outward![0]).toBeCloseTo(s, 12);
+    expect(outward![1]).toBeCloseTo(-c, 12);
+    const v = loopOffsetDirMm(segs, pts, true)!;
+    expect(v[0]).toBeCloseTo(s - c, 12);
+    expect(v[1]).toBeCloseTo(-c - s, 12);
     // Default (every other layer) stays 3 dp.
     const [start3, outward3] = loopStartOutwardMm(segs, pts);
     expect(start3).toEqual([r3(pts[0]!.x), r3(pts[0]!.y)]);
@@ -167,10 +173,10 @@ describe("facing anchors exact (v426facinganchor3dp)", () => {
       { x: 18.777777877, y: 35.987654321 },
       { x: 40.123456789, y: 14.641975409 },
     ];
-    const [start, outward] = (loopStartOutwardMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopStartOutwardMm>)(circ, poly, true);
+    const [start, outward] = loopStartOutwardMm(circ, poly, true);
     expect(start).toEqual([40.123456789 + 21.345678912, 35.987654321]);
     expect(outward).toEqual([1, 0]);
-    expect((loopOffsetDirMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopOffsetDirMm>)(circ, poly, true)).toEqual([1, 0]);
+    expect(loopOffsetDirMm(circ, poly, true)).toEqual([1, 0]);
 
     // Rounded rect, start on the left edge below the top
     // arc: outward (-1, 0), offset v = (-1, sqrt2 - 1)
@@ -195,10 +201,10 @@ describe("facing anchors exact (v426facinganchor3dp)", () => {
       { x: x0, y: y1 - r }, { x: x0, y: y0 + r }, { x: x0 + r, y: y0 }, { x: x1 - r, y: y0 },
       { x: x1, y: y0 + r }, { x: x1, y: y1 - r }, { x: x1 - r, y: y1 }, { x: x0 + r, y: y1 },
     ];
-    const [rstart, routward] = (loopStartOutwardMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopStartOutwardMm>)(segs, rpoly, true);
+    const [rstart, routward] = loopStartOutwardMm(segs, rpoly, true);
     expect(rstart).toEqual([x0, y1 - r]);
     expect(routward).toEqual([-1, 0]);
-    const v = (loopOffsetDirMm as (a: ClassSeg[], b: Pt[], exact?: boolean) => ReturnType<typeof loopOffsetDirMm>)(segs, rpoly, true)!;
+    const v = loopOffsetDirMm(segs, rpoly, true)!;
     expect(v[0]).toBeCloseTo(-1, 12);
     expect(v[1]).toBeCloseTo(Math.SQRT2 - 1, 12);
   });

@@ -1674,17 +1674,23 @@ export function pocketCornerAngles(segs: ClassSeg[]): number[] {
  * all poly — a wire that opens with spline discretisations
  * starts at its first straight segment, not at its first point.
  * A circle's start is its east point (segEnds). null when the
- * wire has no segments. */
-export function loopStartMm(segs: ClassSeg[]): [number, number] | null {
+ * wire has no segments. 3 dp by default; `exact` emits the
+ * unrounded point (V4.26 facinganchor3dp: the facing anchor
+ * record carries exact geometry like facing_outlines_mm —
+ * at 3 dp the anchor-only raster line count flips on
+ * general coordinates, exit parity 56.007 mm on the census
+ * exemplar; pocket/profile/island anchors stay 3 dp). */
+export function loopStartMm(segs: ClassSeg[], exact = false): [number, number] | null {
+  const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
   if (!segs.length) return null;
   for (const s of segs) {
     if (s.kind !== "poly") {
       const p = segEnds(s)[0]!;
-      return [pyRound(p.x, 3), pyRound(p.y, 3)];
+      return [R(p.x), R(p.y)];
     }
   }
   const p = segEnds(segs[0]!)[0]!;
-  return [pyRound(p.x, 3), pyRound(p.y, 3)];
+  return [R(p.x), R(p.y)];
 }
 
 /** Winding of a loop: true when counter-clockwise, false when
@@ -1741,8 +1747,10 @@ export function loopCcw(segs: ClassSeg[], poly?: Pt[]): boolean | null {
 export function loopStartOutwardMm(
   segs: ClassSeg[],
   poly: Pt[],
+  exact = false,
 ): [[number, number] | null, [number, number] | null] {
-  const start = loopStartMm(segs);
+  const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
+  const start = loopStartMm(segs, exact);
   if (start === null) return [null, null];
   if (segs.length === 1 && segs[0]!.kind === "circle") {
     const { c, r } = segs[0]!;
@@ -1750,7 +1758,7 @@ export function loopStartOutwardMm(
     const dy = start[1] - c.y;
     const n = Math.hypot(dx, dy);
     if (n <= 1e-9) return [start, null];
-    return [start, [pyRound(dx / n, 3), pyRound(dy / n, 3)]];
+    return [start, [R(dx / n), R(dy / n)]];
   }
   if (!poly || poly.length < 3) return [start, null];
   let area2 = 0;
@@ -1796,8 +1804,8 @@ export function loopStartOutwardMm(
       if (m <= 1e-9) return [start, null];
       const ux = dx / m;
       const uy = dy / m;
-      if (ccw) return [start, [pyRound(uy, 3), pyRound(-ux, 3)]];
-      return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
+      if (ccw) return [start, [R(uy), R(-ux)]];
+      return [start, [R(-uy), R(ux)]];
     }
     if (sSeg.kind === "arc") {
       // Traversal sense: a convex arc (centre inside the loop)
@@ -1813,11 +1821,11 @@ export function loopStartOutwardMm(
       const ux = travCcw ? -Math.sin(a) : Math.sin(a);
       const uy = travCcw ? Math.cos(a) : -Math.cos(a);
       const entry: [number, number] = [
-        pyRound(sSeg.c.x + sSeg.r * Math.cos(a), 3),
-        pyRound(sSeg.c.y + sSeg.r * Math.sin(a), 3),
+        R(sSeg.c.x + sSeg.r * Math.cos(a)),
+        R(sSeg.c.y + sSeg.r * Math.sin(a)),
       ];
-      if (ccw) return [entry, [pyRound(uy, 3), pyRound(-ux, 3)]];
-      return [entry, [pyRound(-uy, 3), pyRound(ux, 3)]];
+      if (ccw) return [entry, [R(uy), R(-ux)]];
+      return [entry, [R(-uy), R(ux)]];
     }
     return [start, null];
   }
@@ -1835,8 +1843,8 @@ export function loopStartOutwardMm(
   // CW loop: outward is the left normal of travel; CCW loop:
   // the right normal (the void is on the loop's outside, and
   // the interior sits on the left for CCW, on the right for CW).
-  if (ccw) return [start, [pyRound(uy, 3), pyRound(-ux, 3)]];
-  return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
+  if (ccw) return [start, [R(uy), R(-ux)]];
+  return [start, [R(-uy), R(ux)]];
 }
 
 /** The offset direction vector v at a loop's start (V4.26
@@ -1865,8 +1873,9 @@ export function loopStartOutwardMm(
  * generator's offset trim keeps it; the cap bounds the
  * anchor error instead of pricing a phantom point). null
  * when even the outward normal is unknown. */
-export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] | null {
-  const [start, u] = loopStartOutwardMm(segs, poly);
+export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[], exact = false): [number, number] | null {
+  const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
+  const [start, u] = loopStartOutwardMm(segs, poly, exact);
   if (start === null || u === null) return null;
   if (segs.length === 1 && segs[0]!.kind === "circle") return u;
   if (!poly || poly.length < 3) return u;
@@ -1920,7 +1929,7 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
     vx *= 4 / vm;
     vy *= 4 / vm;
   }
-  return [pyRound(vx, 3), pyRound(vy, 3)];
+  return [R(vx), R(vy)];
 }
 
 /** The facing outline as seg tuples (V4.26 facingexitchord):
@@ -2379,11 +2388,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         e0.bbox_mm =
           curB === undefined || curB === null
             ? vb
-            : [
-                pyRound(Math.min(curB[0], vb[0]), 3),
-                pyRound(Math.min(curB[1], vb[1]), 3),
-                pyRound(Math.max(curB[2], vb[2]), 3),
-                pyRound(Math.max(curB[3], vb[3]), 3),
+            : // Unrounded union (V4.26 facinganchor3dp): min/max
+              // of 3 dp records is the same 3 dp record, and an
+              // exact facing/profile bbox survives the fold.
+              [
+                Math.min(curB[0], vb[0]),
+                Math.min(curB[1], vb[1]),
+                Math.max(curB[2], vb[2]),
+                Math.max(curB[3], vb[3]),
               ];
       }
     } else if (k === "shrink") {
@@ -8316,11 +8328,16 @@ async function classifySolid(
       Math.min(Math.max(...pxs) - Math.min(...pxs), Math.max(...pys) - Math.min(...pys)),
       3,
     );
+    // Exact bbox (V4.26 facinganchor3dp): the facing
+    // estimator's anchor-only line count / chord exit price
+    // from this box (fixFacingLayers copies it), and at
+    // 3 dp the grid phase flips the line count on general
+    // coordinates. Other layers' bboxes stay 3 dp.
     profEst.bbox_mm = [
-      pyRound(Math.min(...pxs), 3),
-      pyRound(Math.min(...pys), 3),
-      pyRound(Math.max(...pxs), 3),
-      pyRound(Math.max(...pys), 3),
+      Math.min(...pxs),
+      Math.min(...pys),
+      Math.max(...pxs),
+      Math.max(...pys),
     ];
   }
   if (edgeYsMm.length) profEst.edge_ys_mm = edgeYsMm;
@@ -8376,11 +8393,11 @@ async function classifySolid(
   // centroid. The facing contour starts at the design loop's
   // start shifted by -toolR*v (the miter point).
   {
-    const [fs, fu] = loopStartOutwardMm(profileSegs, profilePoly);
+    const [fs, fu] = loopStartOutwardMm(profileSegs, profilePoly, true);
     if (fs !== null && fu !== null) {
       profEst.facing_start_mm = fs;
       profEst.facing_outward_mm = fu;
-      const fv = loopOffsetDirMm(profileSegs, profilePoly);
+      const fv = loopOffsetDirMm(profileSegs, profilePoly, true);
       if (fv !== null) profEst.facing_offset_mm = fv;
     }
   }
@@ -8480,11 +8497,13 @@ async function classifySolid(
         ),
         depth_mm: pyRound(facingExcess, 3),
         perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
+        // Exact bbox, like the profile est's
+        // (V4.26 facinganchor3dp).
         bbox_mm: [
-          pyRound(Math.min(...fpx), 3),
-          pyRound(Math.min(...fpy), 3),
-          pyRound(Math.max(...fpx), 3),
-          pyRound(Math.max(...fpy), 3),
+          Math.min(...fpx),
+          Math.min(...fpy),
+          Math.max(...fpx),
+          Math.max(...fpy),
         ],
         loop_count: 1,
         ...(edgeYsMm.length ? { edge_ys_mm: edgeYsMm } : {}),
@@ -8518,9 +8537,9 @@ async function classifySolid(
         // normal cannot be determined (E3 falls back to the
         // centroid).
         ...(() => {
-          const [s, u] = loopStartOutwardMm(profileSegs, profilePoly);
+          const [s, u] = loopStartOutwardMm(profileSegs, profilePoly, true);
           if (s === null || u === null) return {};
-          const v = loopOffsetDirMm(profileSegs, profilePoly);
+          const v = loopOffsetDirMm(profileSegs, profilePoly, true);
           return v === null
             ? { start_mm: s, outward_mm: u }
             : { start_mm: s, outward_mm: u, offset_mm: v };

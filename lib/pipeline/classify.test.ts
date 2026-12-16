@@ -48,6 +48,10 @@
 // firstSegGeomSegs superset as the climb record, so the
 // r50 circle emits both (identical), measured fresh —
 // the only diffs.) The reference DXF
+// (v426facinganchor3dp): facing offset_mm/facing_offset_mm
+// exact on machined ([-1, 0.03273661041297386], was 3 dp
+// 0.033; container anchors/bboxes already exact), measured
+// fresh — the only diffs. Re-baselined 2026-12-10
 // (v426firstsegpiecewise): first_seg_pw_mm +
 // first_seg_rev_pw_mm on the fixtures' PROFILE_THRU /
 // THROUGH_CUT ests (+ loop_long_axis x on machined),

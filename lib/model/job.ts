@@ -1591,7 +1591,10 @@ export interface LayerEstimate {
    * (ey ± toolR) it cannot see from area/perimeter/bbox alone.
    * Emitted ONLY when non-empty (the V4.17 conditional-emission
    * pattern) — an absent field means no horizontal edges, so the
-   * estimator prices the grid+boundary lines only. Emitted on
+   * estimator prices the grid+boundary lines only. The 6 dp
+   * record shifts unrounded in layout on facing/profile
+   * layers (V4.26 facinganchor3dp; it re-rounded to 3 dp
+   * before). Emitted on
    * the profile est as well as the facing est (the facing fix-up
    * copies the profile est for an appended facing layer, so the
    * field must ride along — the B16 area_mm2 pattern). */
@@ -1629,7 +1632,14 @@ export interface LayerEstimate {
    * meanings do not collide — a layer is one operation, and
    * the island use is pocket-only. The layout translation
    * shifts `start_mm` into sheet frame on every layer that
-   * carries it. */
+   * carries it. On facing layers the anchor trio
+   * (start/outward/offset) and bbox_mm are exact/unrounded
+   * (V4.26 facinganchor3dp, like facing_outlines_mm; the
+   * profile est's bbox_mm + facing_* anchors likewise) —
+   * at 3 dp the anchor-only raster line count flips on
+   * general coordinates. Profile/pocket/island anchors and
+   * other layers' bboxes stay 3 dp; old 3 dp records price
+   * as before. */
   start_mm?: [number, number];
   /** Unit outward normal at `start_mm` (V4.24 E3 entry/exit
    * redesign): the direction from the loop centroid to the
