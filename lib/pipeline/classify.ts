@@ -5922,6 +5922,252 @@ export function triangleInradius(segs: ClassSeg[], poly: Pt[]): number | null {
   return Math.floor(((2.0 * area) / per) * 1000.0) / 1000.0;
 }
 
+/** Exact pocket-inradius grid indexes
+ * (v426pocketinradiusgridindex, curvedwitnessdisttree
+ * 1f9c7880 §4.3): the 0.1 mm grid in pocketInradius pays
+ * pointInPolygon O(poly) per cell plus distToClassSegs
+ * O(items) per interior cell — both halves quadratic at
+ * dense outlines, so both index at this one site (indexing
+ * only dist leaves the inside residual dominant). Keep-all:
+ * every cell still runs in the original order — only the
+ * two scans are indexed. Dist: one AABB tree over the
+ * flattened items (poly chains become their subsegments,
+ * arcs get their tight endpoint/cardinal bbox); a node is
+ * pruned only when its bbox distance clears the best exact
+ * distance by a rounding margin (admitted |coord|, r
+ * <= 1e7), leaf distances are the verbatim distToClassSegs
+ * expressions, min order-free => identical d. Inside:
+ * y-bucketed edges — an edge toggles pointInPolygon only
+ * when py lies in [min(yi, yj), max(yi, yj)) exactly
+ * (yi > py !== yj > py), long edges ride an always list,
+ * the toggle expression is verbatim (incl. the +1e-12
+ * denominator) and parity is xor order-free => identical
+ * inside. Allocation-lean (kernel_alloc_lean): one build
+ * per half, scalar per cell, reused dist stack.
+ * Verbatim fallback per half independently: few cells,
+ * few items/poly (few/small index that doesn't pay is
+ * dead), any non-finite or huge coord/r/angle, negative
+ * radius, huge/non-finite query, py outside the poly
+ * y-range. Guard grids keep-all and the wallgap /
+ * witnessdist / tangentface / curvedwitness dist sites
+ * are untouched; at stack keep ONE AABB builder across
+ * those helpers, keep each site's wiring/threshold. The
+ * inradiusgridcap cell cap composes: it coarsens the
+ * step over budget, this index sits inside the loop at
+ * any step. */
+function pocketInradiusDistTree(
+  segs: ClassSeg[],
+  cellCount: number,
+): (px: number, py: number) => number {
+  const verbatim = (px: number, py: number) =>
+    distToClassSegs(px, py, segs);
+  if (!(cellCount >= 256)) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  type Item = {
+    seg: ClassSeg;
+    minX: number; minY: number; maxX: number; maxY: number;
+  };
+  const items: Item[] = [];
+  for (const sg of segs) {
+    if (sg.kind === "line" || sg.kind === "poly") {
+      const pts = sg.kind === "line" ? [sg.p1, sg.p2] : sg.pts;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        if (!ok(a.x) || !ok(a.y) || !ok(b.x) || !ok(b.y)) return verbatim;
+        items.push({
+          seg: { kind: "line", p1: a, p2: b },
+          minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
+          maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y),
+        });
+      }
+    } else {
+      if (!ok(sg.c.x) || !ok(sg.c.y) || !ok(sg.r) || sg.r < 0) return verbatim;
+      const pad = 1e-7 + 1e-9 * sg.r;
+      let minX = sg.c.x - sg.r, maxX = sg.c.x + sg.r;
+      let minY = sg.c.y - sg.r, maxY = sg.c.y + sg.r;
+      if (sg.kind === "arc") {
+        if (!ok(sg.a0) || !ok(sg.a1)) return verbatim;
+        const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+        minX = Infinity; minY = Infinity;
+        maxX = -Infinity; maxY = -Infinity;
+        const eat = (x: number, y: number) => {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        };
+        for (const a of [sg.a0, sg.a1]) {
+          eat(sg.c.x + sg.r * Math.cos((a * Math.PI) / 180),
+            sg.c.y + sg.r * Math.sin((a * Math.PI) / 180));
+        }
+        const cardinals: [number, number, number][] = [
+          [0, sg.c.x + sg.r, sg.c.y], [90, sg.c.x, sg.c.y + sg.r],
+          [180, sg.c.x - sg.r, sg.c.y], [270, sg.c.x, sg.c.y - sg.r],
+        ];
+        for (const [a, x, y] of cardinals) {
+          if (pyMod(a - sg.a0, 360) <= sweep) eat(x, y);
+        }
+      }
+      items.push({
+        seg: sg,
+        minX: minX - pad, minY: minY - pad,
+        maxX: maxX + pad, maxY: maxY + pad,
+      });
+    }
+  }
+  if (items.length <= 64) return verbatim;
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    leaf: Item[] | null; left: Node | null; right: Node | null;
+  };
+  const build = (lo: number, hi: number): Node => {
+    let minX = Infinity, minY = Infinity;
+    let maxX = -Infinity, maxY = -Infinity;
+    let cMinX = Infinity, cMinY = Infinity;
+    let cMaxX = -Infinity, cMaxY = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      const it = items[i]!;
+      minX = Math.min(minX, it.minX); maxX = Math.max(maxX, it.maxX);
+      minY = Math.min(minY, it.minY); maxY = Math.max(maxY, it.maxY);
+      const cx = (it.minX + it.maxX) / 2;
+      const cy = (it.minY + it.maxY) / 2;
+      cMinX = Math.min(cMinX, cx); cMaxX = Math.max(cMaxX, cx);
+      cMinY = Math.min(cMinY, cy); cMaxY = Math.max(cMaxY, cy);
+    }
+    if (hi - lo <= 8) {
+      return { minX, minY, maxX, maxY, leaf: items.slice(lo, hi), left: null, right: null };
+    }
+    const mid = (lo + hi) >> 1;
+    if (cMaxX > cMinX || cMaxY > cMinY) {
+      const byX = cMaxX - cMinX >= cMaxY - cMinY;
+      const part = items.slice(lo, hi).sort((a, b) => byX
+        ? (a.minX + a.maxX) - (b.minX + b.maxX)
+        : (a.minY + a.maxY) - (b.minY + b.maxY));
+      for (let i = 0; i < part.length; i++) items[lo + i] = part[i]!;
+    }
+    return {
+      minX, minY, maxX, maxY, leaf: null,
+      left: build(lo, mid), right: build(mid, hi),
+    };
+  };
+  const root = build(0, items.length);
+  const exact = (px: number, py: number, sg: ClassSeg): number => {
+    if (sg.kind === "line") {
+      const dx = sg.p2.x - sg.p1.x;
+      const dy = sg.p2.y - sg.p1.y;
+      const l2 = dx * dx + dy * dy;
+      let t = l2 === 0 ? 0 : ((px - sg.p1.x) * dx + (py - sg.p1.y) * dy) / l2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (sg.p1.x + t * dx), py - (sg.p1.y + t * dy));
+    }
+    if (sg.kind === "arc") {
+      const a = (Math.atan2(py - sg.c.y, px - sg.c.x) * 180) / Math.PI;
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      if (pyMod(a - sg.a0, 360) <= sweep + 1e-9) {
+        return Math.abs(Math.hypot(px - sg.c.x, py - sg.c.y) - sg.r);
+      }
+      const e0x = sg.c.x + sg.r * Math.cos((sg.a0 * Math.PI) / 180);
+      const e0y = sg.c.y + sg.r * Math.sin((sg.a0 * Math.PI) / 180);
+      const e1x = sg.c.x + sg.r * Math.cos((sg.a1 * Math.PI) / 180);
+      const e1y = sg.c.y + sg.r * Math.sin((sg.a1 * Math.PI) / 180);
+      return Math.min(Math.hypot(px - e0x, py - e0y), Math.hypot(px - e1x, py - e1y));
+    }
+    if (sg.kind === "circle") {
+      return Math.abs(Math.hypot(px - sg.c.x, py - sg.c.y) - sg.r);
+    }
+    return distToClassSegs(px, py, [sg]);
+  };
+  const stack: Node[] = [];
+  return (px: number, py: number) => {
+    if (!ok(px) || !ok(py)) return verbatim(px, py);
+    let best = Infinity;
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length) {
+      const node = stack.pop()!;
+      const dx = Math.max(node.minX - px, 0, px - node.maxX);
+      const dy = Math.max(node.minY - py, 0, py - node.maxY);
+      if (Math.hypot(dx, dy) >= best + 1e-7 + 1e-9 * best) continue;
+      if (node.leaf) {
+        for (const it of node.leaf) {
+          best = Math.min(best, exact(px, py, it.seg));
+        }
+      } else {
+        // Nearer child last so it pops first and tightens best.
+        const l = node.left!;
+        const r = node.right!;
+        const lb = Math.hypot(
+          Math.max(l.minX - px, 0, px - l.maxX),
+          Math.max(l.minY - py, 0, py - l.maxY));
+        const rb = Math.hypot(
+          Math.max(r.minX - px, 0, px - r.maxX),
+          Math.max(r.minY - py, 0, py - r.maxY));
+        if (lb <= rb) {
+          stack.push(r, l);
+        } else {
+          stack.push(l, r);
+        }
+      }
+    }
+    return best;
+  };
+}
+
+function pocketInradiusInsideIndex(
+  poly: Pt[],
+  cellCount: number,
+): (px: number, py: number) => boolean {
+  const verbatim = (px: number, py: number) => pointInPolygon(px, py, poly);
+  if (!(cellCount >= 256) || poly.length <= 64) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  let y0 = Infinity, y1 = -Infinity;
+  for (const pt of poly) {
+    if (!ok(pt.x) || !ok(pt.y)) return verbatim;
+    y0 = Math.min(y0, pt.y);
+    y1 = Math.max(y1, pt.y);
+  }
+  if (!(y1 > y0)) return verbatim;
+  const nb = Math.min(256, Math.max(16, Math.ceil(Math.sqrt(poly.length) * 4)));
+  const h = (y1 - y0) / nb;
+  const buckets: number[][] = Array.from({ length: nb }, () => []);
+  const always: number[] = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const yi = poly[i]!.y;
+    const yj = poly[(i + n - 1) % n]!.y;
+    const lo = Math.min(yi, yj);
+    const hi = Math.max(yi, yj);
+    if (!(hi > lo)) continue;
+    if (hi - lo > (y1 - y0) / 2) {
+      always.push(i);
+      continue;
+    }
+    const first = Math.max(0, Math.min(nb - 1, Math.floor((lo - y0) / h)));
+    const last = Math.max(0, Math.min(nb - 1, Math.floor((hi - y0) / h)));
+    for (let b = first; b <= last; b++) buckets[b]!.push(i);
+  }
+  // Toggle state hoisted: no per-cell closure (alloc-lean).
+  let qx = 0, qy = 0, inside = false;
+  const toggle = (i: number) => {
+    const xi = poly[i]!.x;
+    const yi = poly[i]!.y;
+    const xj = poly[(i + n - 1) % n]!.x;
+    const yj = poly[(i + n - 1) % n]!.y;
+    if (yi > qy !== yj > qy && qx < ((xj - xi) * (qy - yi)) / (yj - yi + 1e-12) + xi) {
+      inside = !inside;
+    }
+  };
+  return (px: number, py: number) => {
+    if (!ok(px) || !(py >= y0 && py < y1)) return verbatim(px, py);
+    qx = px;
+    qy = py;
+    inside = false;
+    const b = Math.max(0, Math.min(nb - 1, Math.floor((py - y0) / h)));
+    for (const i of buckets[b]!) toggle(i);
+    for (const i of always) toggle(i);
+    return inside;
+  };
+}
+
 /** Largest inscribed circle radius (mm) of a pocket outline — the
  * pole of inaccessibility (V3's _pocket_inradius, F14 mismatch,
  * Kookabus D49.00). The planner's width rules assume a
@@ -5961,14 +6207,20 @@ export function pocketInradius(segs: ClassSeg[], poly: Pt[]): number | null {
   let best = 0.0;
   const nx = Math.floor((x1 - x0) / step);
   const ny = Math.floor((y1 - y0) / step);
+  // Exact grid indexes (v426pocketinradiusgridindex): one
+  // build per half shared by every cell; verbatim fallback
+  // few/small/non-finite/huge per half.
+  const cellCount = (nx + 1) * (ny + 1);
+  const inside = pocketInradiusInsideIndex(poly, cellCount);
+  const distSegs = pocketInradiusDistTree(segs, cellCount);
   for (let i = 0; i <= nx; i++) {
     let x = x0 + (i + 0.5) * step;
     if (x > x1) x = x1 - 1e-9;
     for (let j = 0; j <= ny; j++) {
       let y = y0 + (j + 0.5) * step;
       if (y > y1) y = y1 - 1e-9;
-      if (!pointInPolygon(x, y, poly)) continue;
-      const d = distToClassSegs(x, y, segs);
+      if (!inside(x, y)) continue;
+      const d = distSegs(x, y);
       if (d > best) best = d;
     }
   }
