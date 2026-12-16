@@ -1696,13 +1696,56 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
   for (let i = 0; i < out.length; i++) {
     if (isJoinArc(i)) joinPts.push(segStart(out[i]!), segEnd(out[i]!));
   }
+  // Incident lookup (v426incidentgrid): the verbatim scan is
+  // O(out) per endpoint sample (4n^2 hypot on dense loops).
+  // dist(p, q) < 0.01 implies |dx|, |dy| < 0.01, so q's
+  // 0.01-cell differs from p's by at most 1 per axis: the
+  // 3x3-cell candidates, deduped/sorted and put through the
+  // original exact dist test, yield the identical offs array
+  // in the identical order. Small out (<= 32 segs) keeps the
+  // verbatim scan (grid overhead not earned); a non-finite
+  // or huge p (|coord| > 1e7, where cell-index FP could
+  // straddle) falls back to it too. Non-finite endpoints
+  // never satisfy dist < 0.01 and are not bucketed; a
+  // matching endpoint of a grid-path p lies within 0.01 of
+  // it, hence inside the bucketed |coord| <= 1e7 + 1 bound.
+  const incidentGrid = new Map<string, number[]>();
+  if (out.length > 32) {
+    for (let i = 0; i < out.length; i++) {
+      for (const q of [segStart(out[i]!), segEnd(out[i]!)]) {
+        if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) continue;
+        if (Math.abs(q.x) > 1e7 + 1 || Math.abs(q.y) > 1e7 + 1) continue;
+        const key = `${Math.floor(q.x / 0.01)},${Math.floor(q.y / 0.01)}`;
+        const cell = incidentGrid.get(key);
+        if (cell) cell.push(i);
+        else incidentGrid.set(key, [i]);
+      }
+    }
+  }
   const incidentOffsets = (p: Pt): number[] => {
     const offs: number[] = [];
-    for (let i = 0; i < out.length; i++) {
+    const scan = (i: number): void => {
       if (dist(p, segStart(out[i]!)) < 0.01 || dist(p, segEnd(out[i]!)) < 0.01) {
         offs.push(outDs[i]!);
       }
+    };
+    if (
+      incidentGrid.size === 0 ||
+      !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+      Math.abs(p.x) > 1e7 || Math.abs(p.y) > 1e7
+    ) {
+      for (let i = 0; i < out.length; i++) scan(i);
+      return offs;
     }
+    const cx = Math.floor(p.x / 0.01), cy = Math.floor(p.y / 0.01);
+    const cand = new Set<number>();
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const cell = incidentGrid.get(`${cx + dx},${cy + dy}`);
+        if (cell) for (const i of cell) cand.add(i);
+      }
+    }
+    for (const i of [...cand].sort((a, b) => a - b)) scan(i);
     return offs;
   };
   for (let i = 0; i < out.length; i++) {
