@@ -284,6 +284,83 @@ function joinGuardClear(
   return true;
 }
 
+/** Repeated-query form of distToLoop for the midpoint guards
+ * (v426midpointsdisttree): an AABB tree over the sampled
+ * edges, built once and queried per segment midpoint instead
+ * of an O(pts) hypot scan per midpoint. A node's bbox
+ * distance lower-bounds the distance to every edge in it, so
+ * branch-and-bound pruning a node only when that bound is at
+ * least best + 1e-7 + 1e-9*best (a rounding margin over the
+ * bound's own error at the admitted coordinate scale) cannot
+ * skip an edge that would lower the minimum. Candidates go
+ * through the verbatim distToSeg and the min is order-free,
+ * so the returned distance is identical for every input.
+ * Small loops, few queries, non-finite or huge (>1e7)
+ * points and non-finite queries keep the verbatim scan. */
+function midpointDistTree(pts: Pt[], queries: number): (p: Pt) => number {
+  const n = pts.length;
+  if (n <= 64 || queries < 16) return (p) => distToLoop(p, pts);
+  for (const q of pts) {
+    if (!Number.isFinite(q.x) || !Number.isFinite(q.y) ||
+        Math.abs(q.x) > 1e7 || Math.abs(q.y) > 1e7) {
+      return (p) => distToLoop(p, pts);
+    }
+  }
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    left: Node | null; right: Node | null; edges: number[] | null;
+  };
+  const build = (edges: number[]): Node => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const e of edges) {
+      const a = pts[e]!, b = pts[(e + 1) % n]!;
+      minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
+      minY = Math.min(minY, a.y, b.y); maxY = Math.max(maxY, a.y, b.y);
+    }
+    if (edges.length <= 8) {
+      return { minX, minY, maxX, maxY, left: null, right: null, edges };
+    }
+    const axisX = maxX - minX >= maxY - minY;
+    const centroid = (e: number): number => axisX
+      ? pts[e]!.x + pts[(e + 1) % n]!.x
+      : pts[e]!.y + pts[(e + 1) % n]!.y;
+    const sorted = [...edges].sort((e1, e2) => centroid(e1) - centroid(e2));
+    const mid = sorted.length >> 1;
+    return {
+      minX, minY, maxX, maxY,
+      left: build(sorted.slice(0, mid)),
+      right: build(sorted.slice(mid)),
+      edges: null,
+    };
+  };
+  const root = build(Array.from({ length: n }, (_, i) => i));
+  return (p) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return distToLoop(p, pts);
+    const bound = (node: Node): number => Math.hypot(
+      Math.max(node.minX - p.x, 0, p.x - node.maxX),
+      Math.max(node.minY - p.y, 0, p.y - node.maxY),
+    );
+    let best = Infinity;
+    const stack: [Node, number][] = [[root, bound(root)]];
+    while (stack.length) {
+      const [node, lb] = stack.pop()!;
+      if (lb >= best + 1e-7 + best * 1e-9) continue;
+      if (node.edges) {
+        for (const e of node.edges) {
+          best = Math.min(best, distToSeg(p, pts[e]!, pts[(e + 1) % n]!));
+        }
+      } else {
+        const l = node.left!, r = node.right!;
+        const bl = bound(l), br = bound(r);
+        // Nearer child last: it pops first and tightens best.
+        if (bl <= br) stack.push([r, br], [l, bl]);
+        else stack.push([l, bl], [r, br]);
+      }
+    }
+    return best;
+  };
+}
+
 /** Distance from a point to one segment's TRUE shape (lines and
  * arcs honoured — the radial foot when the projection falls inside
  * the span, else the nearer endpoint). */
@@ -4705,25 +4782,88 @@ function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
  * >= |d| - 0.02 from the original boundary and on the right side
  * of it. A piece that leaves the loop between two inside vertices
  * (the snake's bridge edge) fails on its interior samples. */
-function pieceIsValid(piece: Pt[], origPts: Pt[], d: number, loop?: Loop): boolean {
+/** Shared repeated queries for pieceIsValid samples
+ * (v426piecevalidgrid): one lazy dist/point index over
+ * origPts for every split piece, instead of distToLoop +
+ * pointInLoop full scans per sample. Helpers are the
+ * guard-grid texts verbatim (midpointDistTree from
+ * midpointsdisttree, pointInLoopIndexed from
+ * pointinloopgrid/midpointspointgrid/midvalidpointgrid —
+ * keep ONE helper each at stack, keep all call sites):
+ * identical distance value and identical boolean for
+ * every input, verbatim predicate/candidates. Built
+ * lazily on first query so an early-exit piece pays
+ * nothing; gates keep few-check, small, non-finite,
+ * degenerate and tall-edge forms on the verbatim scans
+ * (the helpers' own fallbacks cover small/non-finite/
+ * zero-extent/huge; tall comb teeth degrade the y-band
+ * toward the scan, as at offsetMidpointsValid). */
+type PieceValidQueries = { dist: (p: Pt) => number; inside: (p: Pt) => boolean };
+function pieceCheckEstimate(pieces: Pt[][]): number {
+  let total = 0;
+  for (const piece of pieces) {
+    total += Math.max(0, piece.length - 2);
+    for (let i = 0; i + 1 < piece.length; i++) {
+      const len = dist(piece[i]!, piece[i + 1]!);
+      if (!Number.isFinite(len)) return NaN;
+      total += Math.max(1, Math.ceil(len / 0.25));
+      if (total > 1e9) return total;
+    }
+  }
+  return total;
+}
+function pieceValidQueries(origPts: Pt[], checks: number): PieceValidQueries {
+  let distQ: ((p: Pt) => number) | null = null;
+  let insideQ: ((p: Pt) => boolean) | null = null;
+  return {
+    dist: (p) => {
+      if (!distQ) {
+        distQ = checks >= 32
+          ? midpointDistTree(origPts, checks)
+          : (q) => distToLoop(q, origPts);
+      }
+      return distQ(p);
+    },
+    inside: (p) => {
+      if (!insideQ) {
+        let yMin = Infinity, yMax = -Infinity, finite = origPts.length > 0;
+        for (const q of origPts) {
+          if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) { finite = false; break; }
+          if (q.y < yMin) yMin = q.y;
+          if (q.y > yMax) yMax = q.y;
+        }
+        let tall = 0;
+        if (finite && yMax > yMin) {
+          for (let i = 0; i < origPts.length; i++) {
+            if (Math.abs(origPts[i]!.y - origPts[(i + 1) % origPts.length]!.y) > (yMax - yMin) / 4) tall++;
+          }
+        }
+        insideQ = finite && checks * 2 > Math.sqrt(origPts.length) + 4 && tall * 4 <= origPts.length
+          ? pointInLoopIndexed(origPts)
+          : (q) => pointInLoop(q, origPts);
+      }
+      return insideQ(p);
+    },
+  };
+}
+function pieceIsValid(
+  piece: Pt[], origPts: Pt[], d: number, loop?: Loop,
+  queries: PieceValidQueries = pieceValidQueries(origPts, pieceCheckEstimate([piece])),
+): boolean {
   const check = (p: Pt): boolean => {
-    // Chord recheck (v426piecesidechordempty): the 5-degree
-    // chord polygon flips side inside the chord/arc lens and
-    // dense piece samples cross the chords, so on a large arc
-    // an exact offset piece (true distance |d|, truly inside)
-    // fails both the chord-distance and chord-side terms and
-    // the split lobe drops (slit D r200 d=-0.25, sagitta
-    // 0.190). Distance goes through guardDist (max(chord,
-    // exact) only on chord failure) and a chord-side failure
-    // rechecks against the TRUE segments — rescue only, no
-    // previously-accepted sample is newly rejected (the
-    // chord dd > 0.01 gate keeps its original reading), and
-    // the exact passes run only on chord failures. Without
-    // a loop (exported signature) the sampled form stands.
-    const chordDd = distToLoop(p, origPts);
-    const dd = guardDist(p, origPts, Math.abs(d) - 0.02, loop);
-    if (dd < Math.abs(d) - 0.02) return false;
-    if (d < 0 ? !pointInLoop(p, origPts) && chordDd > 0.01 : pointInLoop(p, origPts) && chordDd > 0.01) {
+    // Chord recheck (v426piecesidechordempty, HEAD): chord
+    // polygon flips side inside the chord/arc lens; distance
+    // is max(chord, exact) only on chord failure and a
+    // chord-side failure rechecks TRUE segments — rescue
+    // only. Chord dist/inside read the shared indexed
+    // queries (v426piecevalidgrid, identical values).
+    const chordDd = queries.dist(p);
+    const thr = Math.abs(d) - 0.02;
+    const dd = chordDd >= thr || !loop
+      ? chordDd
+      : Math.max(chordDd, distToLoopExact(p, loop));
+    if (dd < thr) return false;
+    if (d < 0 ? !queries.inside(p) && chordDd > 0.01 : queries.inside(p) && chordDd > 0.01) {
       if (!loop) return false;
       if (distToLoopExact(p, loop) <= 0.01) return true;
       const exactInside = pointInLoopExact(p, loop);
@@ -4916,7 +5056,8 @@ function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
   const normLoop = ccw ? loop : { ...loop, segs: [...loop.segs].reverse().map(segReverse) };
   const origPts = loopPoints(normLoop);
   const split = splitPiecesAtIntersections(pieces);
-  const kept = split.filter((p) => pieceIsValid(p, origPts, d, normLoop));
+  const queries = pieceValidQueries(origPts, pieceCheckEstimate(split));
+  const kept = split.filter((p) => pieceIsValid(p, origPts, d, normLoop, queries));
   const faces = extractFaces(kept);
   const lobes: Seg[][] = [];
   for (const face of faces) {
