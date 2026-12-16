@@ -66,7 +66,7 @@ const CFG: ToolplanConfig = {
 };
 const st = toolplanSettings(CFG);
 st._part_z_top = {};
-const tool = makeEndmill(9.53, st);
+const tool = makeEndmill(9.525, st); // EM9.53
 
 const NOTCHES = [
   { bbox_mm: [100.025, 91.525, 160.525, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },

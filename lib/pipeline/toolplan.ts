@@ -3232,6 +3232,7 @@ function estPocketFilled(
   overcutMm = 0.0,
   trimRecords?: FilledTrimRecord[],
   trimShrink?: number,
+  seqOut?: { entry?: [number, number]; exit?: [number, number] },
 ): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -4313,6 +4314,19 @@ function estPocketFilled(
       const start = nxt.first_start;
       totalHoriz += Math.hypot(start[0] - end[0], start[1] - end[1]);
     }
+  }
+  // Flown entry/exit for E3 (v426filledapproach): the
+  // sequence flies in generator order (wrap run last), so
+  // the first run's start is where the approach rapid lands
+  // and the last item's end (last island contour start, else
+  // last ring's last run end) is where the motion ends.
+  // Captured only on request; the price is unchanged.
+  if (seqOut !== undefined && seq.length > 0) {
+    seqOut.entry = seq[0]!.first_start;
+    seqOut.exit =
+      islandStarts.length > 0
+        ? islandStarts[islandStarts.length - 1]!
+        : seq[seq.length - 1]!.last_end;
   }
   // Island contours follow the runs each level: horizontal
   // rapids last run end -> first contour -> ... in order.
@@ -17403,8 +17417,11 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   threaded to entryExit + estProfile on placed plans.
  *   Still filed: the profile farthest tie-break (exit error
  *   44-148 mm when it picks the wrong corner —
- *   machined/eight P04/kookabus P01+P02, measured Dec 9) and
- *   filled-pocket run ends (T24 D18.80 entry 141.619 mm).
+ *   machined/eight P04/kookabus P01+P02, measured Dec 9).
+ *   Filled-pocket run ends price since v426filledapproach
+ *   when the outline start corner is known (T24 D18.80 entry
+ *   error was 141.619 mm); absent/non-corner/CW starts keep
+ *   the ring/centroid anchor.
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -18069,6 +18086,64 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
         ? Math.max(0, Math.min(rampLen, e.lead_in_mm))
         : rampLen;
     return { entry: [exit[0] + leadIn * ux, exit[1] + leadIn * uy], exit };
+  }
+  // Filled pocket (v426filledapproach, d1880clip §0): the
+  // nominal APPROACH_MM inside estPocketFilled is netted by
+  // E3 against the true jump, but the ring-0/centroid anchor
+  // below is not where the approach lands — the generator
+  // rapids to the first clipped run (D18.80 entry error
+  // 141.619 mm, exit 59.262 mm; true approach 281.587 mm vs
+  // nominal 10). When the single-loop filled dispatch form
+  // is provable AND the outline start corner is known (the
+  // interval sequence then flies in generator order), price
+  // the sequence's first run start / last item end, captured
+  // from estPocketFilled itself so the anchor can never
+  // drift from the priced runs. Settings only feed the
+  // clearance gap, which the sequence never reads. Absent /
+  // non-corner / CW start, multi-loop, child-carrying, or
+  // hostile records keep the anchor below (residual filed).
+  if (
+    op === "pocket" &&
+    loopCount(L) === 1 &&
+    est.winding_ccw !== false &&
+    (est.child_outers?.length ?? 0) === 0 &&
+    plausibleRecordBox(est.bbox_mm) &&
+    plausibleShrink(est.shrink) &&
+    Number.isFinite(e.allowance_mm) && e.allowance_mm >= 0 &&
+    Number.isFinite(e.overcut_mm_per_side) && e.overcut_mm_per_side >= 0 &&
+    Array.isArray(est.loop_rings) && est.loop_rings.length === 1 &&
+    plausibleRecordPoint(est.loop_rings[0]?.start_mm)
+  ) {
+    const bbox = est.bbox_mm;
+    const s = est.loop_rings[0]!.start_mm!;
+    const onCorner =
+      (Math.abs(s[0] - bbox[0]) <= 0.01 || Math.abs(s[0] - bbox[2]) <= 0.01) &&
+      (Math.abs(s[1] - bbox[1]) <= 0.01 || Math.abs(s[1] - bbox[3]) <= 0.01);
+    const perim = est.perimeter_mm ?? 0;
+    const ledgeSet = (Array.isArray(est.notches) ? est.notches : [])
+      .filter((n) => isLedgeNotch(n, toolR, perim));
+    const ledges =
+      ledgeSet.length > 0 && ledgeSet.length <= 64 &&
+      plausibleLedgeSet(ledgeSet, perim) &&
+      ledgeSet.reduce((sum, n) => sum + (n.orig_mm - n.mouth_mm), 0) < perim
+        ? ledgeSet
+        : [];
+    if (onCorner && ledges.length > 0) {
+      const seqOut: { entry?: [number, number]; exit?: [number, number] } = {};
+      estPocketFilled(
+        L, e.tool, { _part_z_top: {} } as ToolplanSettings,
+        ledges, bbox, shrinkFactor(est.shrink),
+        e.allowance_mm, e.overcut_mm_per_side,
+        est.loop_rings[0]!.filled_trim_events,
+        shrinkFactor(est.shrink), seqOut,
+      );
+      if (
+        plausibleRecordPoint(seqOut.entry) &&
+        plausibleRecordPoint(seqOut.exit)
+      ) {
+        return { entry: seqOut.entry, exit: seqOut.exit };
+      }
+    }
   }
   // Pocket (V4.26 exitanchor): entry = the first CUTTING
   // loop's ring-0 start, start - wallOff*v (v the offset
