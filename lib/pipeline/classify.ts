@@ -4034,6 +4034,78 @@ export function islandWallGapFaceMm(
     islandWallGapTangentFaceMm(outerSegs, islandSegs);
 }
 
+/** Y-band point-in-polygon index for the witness interior
+ * grids (v426witnessgrid, distloopgrid §4.1): each grid
+ * cell otherwise pays pointInPolygon's O(pts) scan
+ * (~96x96 cells). pointInPolygon toggles edge j->i only
+ * when (yi>py)!==(yj>py), i.e. py in [min(yi,yj),
+ * max(yi,yj)); equal-y edges never toggle. Edges are
+ * bucketed into every y-band their interval intersects
+ * (the band function is monotone, so the query band is a
+ * superset of the toggling edges) and the query re-applies
+ * the verbatim toggle expression to that band only —
+ * parity is order-free, so the boolean is identical for
+ * every input. Small polys, any non-finite coordinate,
+ * zero height, or long-edge insertion blowup (>16n) keep
+ * the verbatim scan; py outside [minY, maxY) toggles no
+ * edge. */
+function witnessGridInside(
+  poly: Pt[],
+): (px: number, py: number) => boolean {
+  const n = poly.length;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+      return (px, py) => pointInPolygon(px, py, poly);
+    }
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (n <= 64 || !(maxY > minY)) {
+    return (px, py) => pointInPolygon(px, py, poly);
+  }
+  const bands = Math.min(256, Math.max(8, Math.ceil(Math.sqrt(n))));
+  const bandH = (maxY - minY) / bands;
+  if (!(bandH > 0) || !Number.isFinite(bandH)) {
+    return (px, py) => pointInPolygon(px, py, poly);
+  }
+  const bandOf = (y: number): number =>
+    Math.max(0, Math.min(bands - 1, Math.floor((y - minY) / bandH)));
+  const buckets: number[][] = Array.from({ length: bands }, () => []);
+  let insertions = 0;
+  for (let i = 0; i < n; i++) {
+    const yi = poly[i]!.y;
+    const yj = poly[(i + n - 1) % n]!.y;
+    if (yi === yj) continue;
+    const lo = Math.min(yi, yj);
+    const hi = Math.max(yi, yj);
+    for (let b = bandOf(lo); b <= bandOf(hi); b++) {
+      buckets[b]!.push(i);
+      insertions++;
+    }
+    if (insertions > 16 * n) {
+      return (px, py) => pointInPolygon(px, py, poly);
+    }
+  }
+  return (px, py) => {
+    if (!(py >= minY && py < maxY)) return false;
+    let inside = false;
+    for (const i of buckets[bandOf(py)]!) {
+      const xi = poly[i]!.x;
+      const yi = poly[i]!.y;
+      const j = (i + n - 1) % n;
+      const xj = poly[j]!.x;
+      const yj = poly[j]!.y;
+      if (yi > py !== yj > py &&
+          px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  };
+}
+
 /** Reach witness for a thick island at a hairline gap
  * (v426reachfaceproof): [px, py, fx1, fy1, fx2, fy2], an
  * island-REGION point P farthest (sampled) from the pocket
@@ -4104,9 +4176,10 @@ export function islandReachWitnessMm(
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const gStep = Math.max(0.25, Math.max(maxX - minX, maxY - minY) / 96);
+  const gridInside = witnessGridInside(islandPoly);
   for (let x = minX + gStep / 2; x < maxX; x += gStep) {
     for (let y = minY + gStep / 2; y < maxY; y += gStep) {
-      if (pointInPolygon(x, y, islandPoly)) candidates.push({ x, y });
+      if (gridInside(x, y)) candidates.push({ x, y });
     }
   }
   let best: Pt | null = null;
@@ -4551,10 +4624,11 @@ export function islandCurvedReachWitnessMm(
     const minX = Math.min(...xs), maxX = Math.max(...xs);
     const minY = Math.min(...ys), maxY = Math.max(...ys);
     const step = Math.max(0.1, Math.max(maxX - minX, maxY - minY) / 96);
+    const gridInside = witnessGridInside(islandPoly);
     let bestLocal = Infinity;
     for (let x = minX; x <= maxX; x += step) {
       for (let y = minY; y <= maxY; y += step) {
-        if (!pointInPolygon(x, y, islandPoly)) continue;
+        if (!gridInside(x, y)) continue;
         const r = reachOf({ x, y });
         if (r !== null && r.reach >= 0.01 && r.local <= 0.5 && r.local < bestLocal) {
           bestLocal = r.local;
