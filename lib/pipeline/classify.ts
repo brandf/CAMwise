@@ -5003,126 +5003,181 @@ function islandWallGapTangentFaceMm(
   return islandWallGapTangentFaceArcMm(outerSegs, islandSegs, only)?.face ?? null;
 }
 
+type TangentFaceArc = {
+  face: [number, number, number, number];
+  arc: [number, number, number, number, number] | null;
+};
+type TangentCandResult = {
+  d: number; p: Pt; tan: Pt;
+  arc: [number, number, number, number, number] | null;
+  endMarginMm: number;
+};
+
+/** Tangent-face golden-section recompute memo
+ * (v426tangentfacesegrecompute): the classifier island
+ * sequence runs the full coarse+golden tangent search
+ * twice identically (FaceMm tangent fallback + ArcMm),
+ * plus SecondArc's single-candidate search whose
+ * candidate the full search already evaluated and
+ * discarded — each candidate ~63+ distToClassSegs
+ * queries over all island items, arcs-heavy sequences
+ * tangent-bound (census in the brief). Identity memo
+ * keyed on the outer/island array pair, validated by an
+ * exact flat field snapshot (kind + every numeric field
+ * the search reads) compared Object.is on every lookup:
+ * any mutation misses and recomputes, a store happens
+ * only when a post-compute re-snapshot still matches,
+ * and returned face/arc arrays are fresh copies, so the
+ * result is byte-identical to the verbatim scan for
+ * every plain-data input. The full search's
+ * per-candidate proving records ride along, so an
+ * only={index,gap} lookup (SecondArc, after FaceMm in
+ * classifier order) finishes from the cached candidate
+ * through the same finish path instead of re-running
+ * its golden section; only-first runs verbatim. Below
+ * the estimated-work threshold the scan runs verbatim
+ * with no snapshot and no entry. Composition: the
+ * tangent-face distance tree indexes f(t) inside one
+ * search and the gap/FaceSeg memo removes repeated
+ * gap/lineFace scans — this wrapper sits around both,
+ * keep all three at stack. */
+const tangentFaceSegMemo = (() => {
+  type Entry = {
+    snapOuter: number[];
+    snapIsland: number[];
+    full: TangentFaceArc | null;
+    perCand: Map<number, TangentCandResult[]>;
+  };
+  let table = new WeakMap<ClassSeg[], WeakMap<ClassSeg[], Entry>>();
+  let entries = 0;
+  const snapshot = (segs: ClassSeg[]): number[] => {
+    const out: number[] = [];
+    for (const sg of segs) {
+      if (sg.kind === "line") {
+        out.push(0, sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y);
+      } else if (sg.kind === "arc") {
+        out.push(1, sg.c.x, sg.c.y, sg.r, sg.a0, sg.a1);
+      } else if (sg.kind === "circle") {
+        out.push(2, sg.c.x, sg.c.y, sg.r);
+      } else {
+        out.push(3, sg.pts.length);
+        for (const p of sg.pts) out.push(p.x, p.y);
+      }
+    }
+    return out;
+  };
+  const sameSnap = (a: number[], b: number[]): boolean =>
+    a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const copy = (r: TangentFaceArc | null): TangentFaceArc | null =>
+    r === null ? null : {
+      face: [...r.face] as TangentFaceArc["face"],
+      arc: r.arc === null ? null : [...r.arc] as TangentFaceArc["arc"],
+    };
+  // Estimated scan work: candidate queries (coarse n+1 +
+  // golden 62 + final f(t)) x island distance items.
+  const estimatedWork = (outerSegs: ClassSeg[], islandSegs: ClassSeg[]): number => {
+    let queries = 0;
+    for (const sg of outerSegs) {
+      if (sg.kind === "arc" || sg.kind === "circle") {
+        if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+        const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+        const step = Math.min(2, 180 / (Math.PI * sg.r));
+        queries += Math.max(1, Math.ceil(sweep / step)) + 1 + 63;
+      } else if (sg.kind === "poly") {
+        for (let i = 0; i + 1 < sg.pts.length; i++) {
+          const len = Math.hypot(
+            sg.pts[i + 1]!.x - sg.pts[i]!.x, sg.pts[i + 1]!.y - sg.pts[i]!.y);
+          if (!(len > 0)) continue;
+          const step = Math.min(1, 1 / len);
+          queries += Math.max(1, Math.ceil(1 / step)) + 1 + 63;
+        }
+      }
+    }
+    let items = 0;
+    for (const sg of islandSegs) {
+      items += sg.kind === "poly" ? Math.max(0, sg.pts.length - 1) : 1;
+    }
+    return queries * items;
+  };
+  return (
+    outerSegs: ClassSeg[],
+    islandSegs: ClassSeg[],
+    only: { index: number; gap: number } | undefined,
+    scan: () => { result: TangentFaceArc | null; perCand: Map<number, TangentCandResult[]> | null },
+    finish: (proving: TangentCandResult, gap: number) => TangentFaceArc | null,
+  ): TangentFaceArc | null => {
+    let snapOuter: number[];
+    let snapIsland: number[];
+    try {
+      if (!(estimatedWork(outerSegs, islandSegs) >= 16384)) {
+        return scan().result;
+      }
+      snapOuter = snapshot(outerSegs);
+      snapIsland = snapshot(islandSegs);
+    } catch {
+      return scan().result;
+    }
+    const entry = table.get(outerSegs)?.get(islandSegs);
+    if (entry !== undefined &&
+        sameSnap(entry.snapOuter, snapOuter) &&
+        sameSnap(entry.snapIsland, snapIsland)) {
+      if (only === undefined) return copy(entry.full);
+      const cands = entry.perCand.get(only.index);
+      if (cands === undefined || !cands.length) return null;
+      let winner = cands[0]!;
+      for (const cand of cands) if (cand.d < winner.d) winner = cand;
+      return finish(winner, only.gap);
+    }
+    const { result, perCand } = scan();
+    if (only === undefined && perCand !== null) {
+      try {
+        if (sameSnap(snapshot(outerSegs), snapOuter) &&
+            sameSnap(snapshot(islandSegs), snapIsland)) {
+          if (entries >= 512) {
+            table = new WeakMap();
+            entries = 0;
+          }
+          let inner = table.get(outerSegs);
+          if (inner === undefined) {
+            inner = new WeakMap();
+            table.set(outerSegs, inner);
+          }
+          if (inner.get(islandSegs) === undefined) entries++;
+          inner.set(islandSegs, {
+            snapOuter, snapIsland, full: copy(result), perCand,
+          });
+        }
+      } catch {
+        // Snapshot failure after compute: result stands,
+        // nothing is cached.
+      }
+    }
+    return result;
+  };
+})();
+
 function islandWallGapTangentFaceArcMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
   only?: { index: number; gap: number },
-): {
-  face: [number, number, number, number];
-  arc: [number, number, number, number, number] | null;
-} | null {
-  const gap = only?.gap ?? islandWallGapMm(outerSegs, islandSegs);
-  if (!Number.isFinite(gap)) return null;
-  // Curved/poly proving wall: find the proving point (the
-  // outer-boundary point attaining the gap) on each
-  // arc/circle/poly-edge, coarse-sampled at ~1 mm then
-  // golden-section refined on the exact distance to the
-  // island boundary, and emit the tangent segment there.
-  type Cand = {
-    at: (t: number) => Pt;
-    tangent: (t: number) => Pt;
-    t0: number;
-    t1: number;
-    step: number;
-    // Proving-arc record (v426arcsweepextent) when this
-    // candidate is an arc/circle segment; null for poly.
-    arc: [number, number, number, number, number] | null;
-  };
-  const cands: Cand[] = [];
-  for (let segIndex = 0; segIndex < outerSegs.length; segIndex++) {
-    if (only !== undefined && segIndex !== only.index) continue;
-    const sg = outerSegs[segIndex]!;
-    if (sg.kind === "arc" || sg.kind === "circle") {
-      if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
-      const a0 = sg.kind === "arc" ? sg.a0 : 0;
-      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
-      const at = (deg: number): Pt => {
-        const a = (deg * Math.PI) / 180;
-        return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
-      };
-      cands.push({
-        at,
-        tangent: (deg) => {
-          const a = (deg * Math.PI) / 180;
-          return { x: -Math.sin(a), y: Math.cos(a) };
-        },
-        t0: a0,
-        t1: a0 + sweep,
-        step: Math.min(2, 180 / (Math.PI * sg.r)),
-        arc: [sg.c.x, sg.c.y, sg.r, pyMod(a0, 360), sweep],
-      });
-    } else if (sg.kind === "poly") {
-      for (let i = 0; i + 1 < sg.pts.length; i++) {
-        const p1 = sg.pts[i]!;
-        const p2 = sg.pts[i + 1]!;
-        const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-        if (!(len > 0)) continue;
-        cands.push({
-          at: (t) => ({ x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t }),
-          tangent: () => ({ x: (p2.x - p1.x) / len, y: (p2.y - p1.y) / len }),
-          t0: 0,
-          t1: 1,
-          step: Math.min(1, 1 / len),
-          arc: null,
-        });
-      }
-    }
-  }
-  let proving: {
-    d: number; p: Pt; tan: Pt;
-    arc: [number, number, number, number, number] | null;
-    // Arc-length margin (mm) from the proving point to the
-    // nearer segment end; Infinity for a full circle. The
-    // arc record is emitted only at >= 1 mm: nearer an end
-    // the attaining direction need not be radial and the
-    // neighbouring segment's ring decides the clip.
-    endMarginMm: number;
-  } | null = null;
-  for (const cand of cands) {
-    const f = (t: number): number => {
-      const p = cand.at(t);
-      return distToClassSegs(p.x, p.y, islandSegs);
-    };
-    const n = Math.max(1, Math.ceil((cand.t1 - cand.t0) / cand.step));
-    let bt = cand.t0;
-    let bd = Infinity;
-    for (let i = 0; i <= n; i++) {
-      const t = cand.t0 + ((cand.t1 - cand.t0) * i) / n;
-      const d = f(t);
-      if (d < bd) { bd = d; bt = t; }
-    }
-    // Golden-section refinement on the coarse bracket; the
-    // distance is locally unimodal there, and a non-smooth
-    // minimum still shrinks the bracket onto it.
-    let lo = Math.max(cand.t0, bt - cand.step);
-    let hi = Math.min(cand.t1, bt + cand.step);
-    const gr = (Math.sqrt(5) - 1) / 2;
-    let x1 = hi - gr * (hi - lo);
-    let x2 = lo + gr * (hi - lo);
-    let f1 = f(x1);
-    let f2 = f(x2);
-    for (let i = 0; i < 60 && hi - lo > 1e-9; i++) {
-      if (f1 > f2) {
-        lo = x1; x1 = x2; f1 = f2;
-        x2 = lo + gr * (hi - lo); f2 = f(x2);
-      } else {
-        hi = x2; x2 = x1; f2 = f1;
-        x1 = hi - gr * (hi - lo); f1 = f(x1);
-      }
-    }
-    const t = (lo + hi) / 2;
-    const d = Math.min(bd, f(t));
-    const tt = f(t) <= bd ? t : bt;
-    if (proving === null || d < proving.d) {
-      proving = {
-        d, p: cand.at(tt), tan: cand.tangent(tt), arc: cand.arc,
-        endMarginMm: cand.arc === null || cand.arc[4] >= 360
-          ? Infinity
-          : cand.arc[2] * Math.min(tt - cand.t0, cand.t1 - tt) * Math.PI / 180,
-      };
-    }
-  }
-  if (proving === null || proving.d > gap + 0.001) return null;
+): TangentFaceArc | null {
+  return tangentFaceSegMemo(
+    outerSegs, islandSegs, only,
+    () => islandWallGapTangentFaceArcScan(outerSegs, islandSegs, only),
+    (proving, gap) => tangentFaceFinish(outerSegs, proving, gap),
+  );
+}
+
+/** Finish a proving candidate into the tangent face:
+ * attaining check, bbox-clamped half-length, arc record
+ * only at >= 1 mm end margin. Shared by the scan and
+ * the memo's only-candidate hit, verbatim arithmetic. */
+function tangentFaceFinish(
+  outerSegs: ClassSeg[],
+  proving: TangentCandResult,
+  gap: number,
+): TangentFaceArc | null {
+  if (proving.d > gap + 0.001) return null;
   // Tangent half-length: 1 mm, shortened to keep both
   // endpoints inside the outer bbox (the estimator rejects a
   // face outside the loop bbox and falls back to the reaching
@@ -5161,7 +5216,134 @@ function islandWallGapTangentFaceArcMm(
   if (!(h >= 0.02)) return null;
   return {
     face: [p.x - tan.x * h, p.y - tan.y * h, p.x + tan.x * h, p.y + tan.y * h],
-    arc: proving.arc !== null && proving.endMarginMm >= 1 ? proving.arc : null,
+    arc: proving.arc !== null && proving.endMarginMm >= 1
+      ? [...proving.arc] as TangentFaceArc["arc"]
+      : null,
+  };
+}
+
+function islandWallGapTangentFaceArcScan(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  only?: { index: number; gap: number },
+): { result: TangentFaceArc | null; perCand: Map<number, TangentCandResult[]> | null } {
+  const gap = only?.gap ?? islandWallGapMm(outerSegs, islandSegs);
+  if (!Number.isFinite(gap)) return { result: null, perCand: null };
+  // Curved/poly proving wall: find the proving point (the
+  // outer-boundary point attaining the gap) on each
+  // arc/circle/poly-edge, coarse-sampled at ~1 mm then
+  // golden-section refined on the exact distance to the
+  // island boundary, and emit the tangent segment there.
+  type Cand = {
+    index: number;
+    at: (t: number) => Pt;
+    tangent: (t: number) => Pt;
+    t0: number;
+    t1: number;
+    step: number;
+    // Proving-arc record (v426arcsweepextent) when this
+    // candidate is an arc/circle segment; null for poly.
+    arc: [number, number, number, number, number] | null;
+  };
+  const cands: Cand[] = [];
+  for (let segIndex = 0; segIndex < outerSegs.length; segIndex++) {
+    if (only !== undefined && segIndex !== only.index) continue;
+    const sg = outerSegs[segIndex]!;
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+      const a0 = sg.kind === "arc" ? sg.a0 : 0;
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const at = (deg: number): Pt => {
+        const a = (deg * Math.PI) / 180;
+        return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+      };
+      cands.push({
+        index: segIndex,
+        at,
+        tangent: (deg) => {
+          const a = (deg * Math.PI) / 180;
+          return { x: -Math.sin(a), y: Math.cos(a) };
+        },
+        t0: a0,
+        t1: a0 + sweep,
+        step: Math.min(2, 180 / (Math.PI * sg.r)),
+        arc: [sg.c.x, sg.c.y, sg.r, pyMod(a0, 360), sweep],
+      });
+    } else if (sg.kind === "poly") {
+      for (let i = 0; i + 1 < sg.pts.length; i++) {
+        const p1 = sg.pts[i]!;
+        const p2 = sg.pts[i + 1]!;
+        const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (!(len > 0)) continue;
+        cands.push({
+          index: segIndex,
+          at: (t) => ({ x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t }),
+          tangent: () => ({ x: (p2.x - p1.x) / len, y: (p2.y - p1.y) / len }),
+          t0: 0,
+          t1: 1,
+          step: Math.min(1, 1 / len),
+          arc: null,
+        });
+      }
+    }
+  }
+  let proving: TangentCandResult | null = null;
+  const perCand = new Map<number, TangentCandResult[]>();
+  for (const cand of cands) {
+    const f = (t: number): number => {
+      const p = cand.at(t);
+      return distToClassSegs(p.x, p.y, islandSegs);
+    };
+    const n = Math.max(1, Math.ceil((cand.t1 - cand.t0) / cand.step));
+    let bt = cand.t0;
+    let bd = Infinity;
+    for (let i = 0; i <= n; i++) {
+      const t = cand.t0 + ((cand.t1 - cand.t0) * i) / n;
+      const d = f(t);
+      if (d < bd) { bd = d; bt = t; }
+    }
+    // Golden-section refinement on the coarse bracket; the
+    // distance is locally unimodal there, and a non-smooth
+    // minimum still shrinks the bracket onto it.
+    let lo = Math.max(cand.t0, bt - cand.step);
+    let hi = Math.min(cand.t1, bt + cand.step);
+    const gr = (Math.sqrt(5) - 1) / 2;
+    let x1 = hi - gr * (hi - lo);
+    let x2 = lo + gr * (hi - lo);
+    let f1 = f(x1);
+    let f2 = f(x2);
+    for (let i = 0; i < 60 && hi - lo > 1e-9; i++) {
+      if (f1 > f2) {
+        lo = x1; x1 = x2; f1 = f2;
+        x2 = lo + gr * (hi - lo); f2 = f(x2);
+      } else {
+        hi = x2; x2 = x1; f2 = f1;
+        x1 = hi - gr * (hi - lo); f1 = f(x1);
+      }
+    }
+    const t = (lo + hi) / 2;
+    const ft = f(t);
+    const d = Math.min(bd, ft);
+    const tt = ft <= bd ? t : bt;
+    const candResult: TangentCandResult = {
+      d, p: cand.at(tt), tan: cand.tangent(tt), arc: cand.arc,
+      // Arc-length margin (mm) from the proving point to the
+      // nearer segment end; Infinity for a full circle. The
+      // arc record is emitted only at >= 1 mm: nearer an end
+      // the attaining direction need not be radial and the
+      // neighbouring segment's ring decides the clip.
+      endMarginMm: cand.arc === null || cand.arc[4] >= 360
+        ? Infinity
+        : cand.arc[2] * Math.min(tt - cand.t0, cand.t1 - tt) * Math.PI / 180,
+    };
+    const list = perCand.get(cand.index);
+    if (list === undefined) perCand.set(cand.index, [candResult]);
+    else list.push(candResult);
+    if (proving === null || d < proving.d) proving = candResult;
+  }
+  return {
+    result: proving === null ? null : tangentFaceFinish(outerSegs, proving, gap),
+    perCand,
   };
 }
 
