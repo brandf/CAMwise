@@ -1760,8 +1760,64 @@ export function sqdiscsplitWidthMm(segs: ClassSeg[]): number | null {
  * hand collapse ~= apothem (off-midpoint geom producer
  * collapse reads the min segment <= wallOff, already
  * vanishing). */
-export function sqdiscmultisplitWidthMm(_segs: ClassSeg[]): number | null {
-  return null; // M1 stub: RED pins
+export function sqdiscmultisplitWidthMm(segs: ClassSeg[]): number | null {
+  const raw: Pt[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") raw.push(s.p1);
+    else if (s.kind === "poly") raw.push(...s.pts);
+    else return null;
+  }
+  if (raw.length > 1) {
+    const a = raw[0]!, b = raw[raw.length - 1]!;
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-9) raw.pop();
+  }
+  if (raw.length < 6) return null;
+  if (!raw.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))) return null;
+  // Every split vertex strictly between its neighbours on
+  // their line; removing all of them leaves the square.
+  // Duplicate split/corner vertices are not strictly
+  // between, so they survive removal and fail the 4-corner
+  // check below.
+  const n = raw.length;
+  const splits = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    const a = raw[(i + n - 1) % n]!, q = raw[i]!, b = raw[(i + 1) % n]!;
+    const abx = b.x - a.x, aby = b.y - a.y;
+    const ab = Math.hypot(abx, aby);
+    if (!(ab > 0)) return null;
+    const dist = Math.abs((q.x - a.x) * aby - (q.y - a.y) * abx) / ab;
+    const along = ((q.x - a.x) * abx + (q.y - a.y) * aby) / ab;
+    if (dist <= Math.max(1e-6, ab * 1e-6) && along > 1e-9 && along < ab - 1e-9) {
+      splits.add(i);
+    }
+  }
+  if (splits.size < 2) return null;
+  const pts = raw.filter((_, i) => !splits.has(i));
+  if (pts.length !== 4) return null;
+  const cx = pts.reduce((t, q) => t + q.x, 0) / 4;
+  const cy = pts.reduce((t, q) => t + q.y, 0) / 4;
+  const radii = pts.map((q) => Math.hypot(q.x - cx, q.y - cy));
+  const r = radii[0]!;
+  if (!(r > 0)) return null;
+  const tol = Math.max(1e-6, r * 1e-6);
+  if (!radii.every((x) => Math.abs(x - r) <= tol)) return null;
+  const chord = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+  if (!(chord > 0)) return null;
+  let turnSign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i]!, b = pts[(i + 1) % 4]!;
+    if (Math.abs(Math.hypot(b.x - a.x, b.y - a.y) - chord) > tol) return null;
+    const cross =
+      (a.x - cx) * (b.y - cy) - (a.y - cy) * (b.x - cx);
+    const dot = (a.x - cx) * (b.x - cx) + (a.y - cy) * (b.y - cy);
+    const step = Math.atan2(cross, dot);
+    if (Math.abs(Math.abs(step) - (2 * Math.PI) / 4) > 1e-4) return null;
+    if (turnSign === 0) turnSign = Math.sign(step);
+    else if (Math.sign(step) !== turnSign) return null;
+  }
+  const width = 2 * r * Math.cos(Math.PI / 4);
+  if (!(width > 0) || width > 25.4) return null;
+  return pyRound(width, 6);
 }
 
 /** Start point [x, y] (mm) of a loop's entry point — the point

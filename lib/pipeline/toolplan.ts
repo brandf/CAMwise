@@ -1401,7 +1401,7 @@ function ringFilled(r: LoopRingFit, toolR: number): boolean {
  * are no proof. The child-host form keeps childFilledPerim's
  * separate no-signal semantics (its main and island readers
  * already share that one test). */
-function vanishingProven(collapse: unknown, notches: unknown, toolR: number, sqdiscsplitWidth?: unknown): boolean {
+function vanishingProven(collapse: unknown, notches: unknown, toolR: number, sqdiscsplitWidth?: unknown, sqdiscmultisplitWidth?: unknown): boolean {
   if (!Array.isArray(notches)) return false;
   if (
     !notches.every(
@@ -1418,7 +1418,7 @@ function vanishingProven(collapse: unknown, notches: unknown, toolR: number, sqd
     typeof collapse === "number" &&
     Number.isFinite(collapse) &&
     collapse >= 0 &&
-    (collapse <= toolR || sqdiscsplitDrops(collapse, sqdiscsplitWidth, toolR))
+    (collapse <= toolR || sqdiscsplitDrops(collapse, sqdiscsplitWidth, toolR) || sqdiscmultisplitDrops(collapse, sqdiscmultisplitWidth, toolR))
   );
 }
 
@@ -10534,6 +10534,9 @@ function filledMultiLoopDeltas(
  * field distinguishing the exact point, not a threshold. */
 /** Collinear-split square degenerate window
  * (v426sqdiscsplit, sqdiscwindow §4.3): a split square whose
+/** Multi-split square degenerate window
+ * (v426sqdiscmultisplit, sqdiscsplit §4.3): a multi-split
+ * square (6+ pts, >=2 collinear splits) whose
  * flat-equivalent width 2*apothem sits in
  * (2*wallOff, 2*wallOff+0.00099] flies nothing (offset
  * inset-area guard; measured no-fly width excess
@@ -10560,6 +10563,33 @@ function sqdiscsplitDrops(collapse: unknown, width: unknown, wallOff: number): b
   );
 }
 
+/** Multi-split variant (v426sqdiscmultisplit): same window,
+ * midpoint-split / poly-merged producer form.
+ * whose form already flies for a square) while
+ * midpoint-split / poly-merged producer collapse reads
+ * wallOff+0.026 and the hand form collapse~=apothem
+ * (off-midpoint geom producer collapse reads the min
+ * segment <= wallOff, already vanishing). Drop only with a collapse consistent
+ * with that producer/hand form (wallOff-0.01,
+ * wallOff+0.036]; absent/hostile/wide/inconsistent stands.
+ * Filled-notch, band-forming and trim-proven forms stand
+ * at callers. Stack: one veto family with sqdiscwindow
+ * (4-pt, form-disjoint), sqdiscsplit (5-pt exactly one
+ * split), tridiscwindow (n=3), pentdiscwindow (n=5),
+ * polydiscwindow (n>=6), irregdiscwindow (regular
+ * excluded), rectexactwindow (square producer-band
+ * overlap) — keep-both/unify at composition, shared
+ * vanishing sites overlap by design, subclass both
+ * records. */
+function sqdiscmultisplitDrops(collapse: unknown, width: unknown, wallOff: number): boolean {
+  return (
+    typeof width === "number" && Number.isFinite(width) &&
+    width > 2 * wallOff && width <= 2 * wallOff + 0.00099 &&
+    typeof collapse === "number" && Number.isFinite(collapse) &&
+    collapse > wallOff - 0.01 && collapse <= wallOff + 0.036
+  );
+}
+
 function pocketCuttingRings(
   layer: PlanInputLayer,
   toolR: number,
@@ -10572,7 +10602,8 @@ function pocketCuttingRings(
     const filled = ringFilled(r, toolR);
     return (
       (r.collapse_mm > genWallOff &&
-        !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff)) ||
+        !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) &&
+        !sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) ||
       bandFormsAt(r.collapse_bands_mm, genWallOff) || filled ||
       slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff) ||
       loopSlitStands(layer.est, i, contours, r, genWallOff)
@@ -11233,7 +11264,8 @@ export function estPocket(
     (Array.isArray(e.loop_rings) &&
       e.loop_rings.some((r) => plausibleCollapse(r?.collapse_mm) &&
         ((r.collapse_mm > genWallOff &&
-          !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff)) ||
+          !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) &&
+          !sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) ||
           bandFormsAt(r.collapse_bands_mm, genWallOff)))) ||
     (contours === 1 && e.inradius_mm !== undefined && e.inradius_mm > genWallOff) ||
     minWidth > 2 * (toolR + allowance) ||
@@ -11454,6 +11486,14 @@ export function estPocket(
     sqdiscsplitDrops(
       e.loop_rings[0]!.collapse_mm,
       e.loop_rings[0]!.sqdiscsplit_width_mm,
+  // Single-loop multi-split square in the degenerate
+  // window (v426sqdiscmultisplit): no ring flies.
+  if (
+    contours === 1 && (e.island_count ?? 0) === 0 && ledges.length === 0 &&
+    Array.isArray(e.loop_rings) && e.loop_rings.length === 1 &&
+    sqdiscmultisplitDrops(
+      e.loop_rings[0]!.collapse_mm,
+      e.loop_rings[0]!.sqdiscmultisplit_width_mm,
       genWallOff,
     ) &&
     !bandFormsAt(e.loop_rings[0]!.collapse_bands_mm, genWallOff)
@@ -12191,7 +12231,8 @@ export function estPocket(
       const filled = ringFilled(r, toolR);
       const skipped =
         (r.collapse_mm <= genWallOff ||
-          sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff)) &&
+          sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) ||
+          sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) &&
         !bandFormsAt(r.collapse_bands_mm, genWallOff) &&
         !slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff) &&
         !loopSlitStands(layer.est, i, contours, r, genWallOff);
@@ -19729,7 +19770,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         Number.isFinite(child.collapse_mm) &&
         child.collapse_mm >= 0 &&
         (child.collapse_mm <= vanishToolR ||
-          sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, vanishToolR)) &&
+          sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, vanishToolR) ||
+          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, vanishToolR)) &&
         !vanishRescuePossible(
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
@@ -19773,7 +19815,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           const ringIdx = vLoops === 1 ? 0 : isl.loop_index!;
           const ring = vRings[ringIdx]!;
           if (
-            vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm) &&
+            vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm, ring.sqdiscmultisplit_width_mm) &&
             !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
             !vanishRescuePossible(
               plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
@@ -19932,7 +19974,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               !filledChild.filled &&
               plausibleCollapse(child.collapse_mm) &&
               (child.collapse_mm <= toolR ||
-                sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR)) &&
+                sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR) ||
+                sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR)) &&
               !bandFormsAt(child.collapse_bands_mm, toolR) &&
               !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
               !childSlitStands(child, toolR)
@@ -20208,7 +20251,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
         const vanishing = rings.map((r, i) =>
-          vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm) &&
+          vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
             trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20336,7 +20379,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
           vanishing = rings.map((r, i) =>
-            vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm) &&
+            vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
               trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20488,7 +20531,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         !filledChild.filled &&
         plausibleCollapse(child.collapse_mm) &&
         (child.collapse_mm <= toolR ||
-          sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR)) &&
+          sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR) ||
+          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR)) &&
         !bandFormsAt(child.collapse_bands_mm, toolR) &&
         !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
         !childSlitStands(child, toolR)
