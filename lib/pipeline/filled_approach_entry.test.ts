@@ -18,9 +18,7 @@
 //   True approach from the previous op 281.587 mm
 //   (d1880clip §0) vs nominal 10 mm: the 5.432 s residual
 //   is E3's to price, and E3 prices it from the anchor.
-// - Anchor error today: fresh form entry/exit both the BL
-//   inset corner (32.29, 32.29) — entry error 141.619 mm,
-//   exit error 59.262 mm. Stored form (no loop_rings)
+// - Anchor error on base: stored form (no loop_rings)
 //   centroid (94.025, 77.275) — entry error 65.086 mm,
 //   exit error 20.064 mm; the stored form carries no
 //   outline start, so its run order is unprovable and it
@@ -31,9 +29,27 @@
 //   entry and the last ring's last_end (or last island
 //   contour start) the flown exit, when the outline
 //   start corner is known. M2 prices those points in
-//   entryExit; unprovable forms (absent/non-corner/CW
-//   start, multi-loop, hostile records) keep today's
-//   anchor and the nominal approach accounting.
+//   entryExit for corner starts.
+// - CORRECTION (verifier §5, Dec 16): the production
+//   fresh D18.80 est is NOT a BL-corner start. Its
+//   loop_rings[0].start_mm is [27.525, 28.525] — a
+//   left-edge point 1.0 mm above the BL corner, offset
+//   [-1, 0], winding_ccw absent — so the M2 corner gate
+//   never fires on it: anchor stays (32.2875, 28.525),
+//   entry error 141.619 mm, exit error 61.988 mm. The
+//   edge-start outline flies the identical sequence to
+//   the BL-corner outline (buildPocket entry/exit equal
+//   within 0.001 mm), so the sequence endpoints are
+//   provable for edge starts whose run order is the
+//   identity (BL) order. M3 pins the actual fresh est
+//   plus identity/non-identity edge forms (flown proof
+//   per admitted form, probe tmp-scratch/
+//   v426filledapproach-fix/edge_sweep.ts: left-edge
+//   y28.525/40/60 and bottom-edge x28.525/60 fly the BL
+//   entry+exit; left y80 exit moves, left y91+ entry
+//   moves, bottom x100 exit moves, right/top starts
+//   move entry and/or exit). Non-identity, CW, offset-
+//   mismatched, and hostile edge starts keep the anchor.
 //
 // Run: bun test lib/pipeline/filled_approach_entry.test.ts
 import { describe, test, expect } from "bun:test";
@@ -120,6 +136,47 @@ function freshEst(extra: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
+// The ACTUAL fresh D18.80 est from the gated T24 run
+// (verifier §5 job.json): left-edge start 1.0 mm above
+// BL, offset/outward [-1, 0], winding_ccw absent,
+// min_width 12, collapse 6.001, filled trim/collapse
+// records present. Overrides replace loop_rings[0]
+// start/offset for the edge-form matrix.
+function actualEst(
+  start: [number, number] = [27.525, 28.525],
+  offset: [number, number] | null = [-1, 0],
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    area_mm2: 13032.435,
+    bbox_mm: BBOX,
+    depth_mm: 18.8,
+    loop_count: 1,
+    min_width_mm: 12,
+    notches: NOTCHES,
+    perimeter_mm: 705.283,
+    shrink: 8,
+    loop_rings: [{
+      perim_mm: 705.283,
+      shrink: 8,
+      notches: NOTCHES,
+      collapse_mm: 6.001,
+      bbox_mm: BBOX,
+      start_mm: start,
+      ...(offset !== null
+        ? { offset_mm: offset, outward_mm: offset }
+        : {}),
+      filled_collapse_steps_mm: [[1.6, 0, 49.776]],
+      filled_trim_events: [{
+        events: [[0.997, 457.025, -8], [12.7, 363.4, -8]],
+        min_dia_mm: 1.601,
+        perim_mm: 463.283,
+      }],
+    }],
+    ...extra,
+  };
+}
+
 describe("filled pocket approach: E3 anchor = flown first/last run (v426filledapproach)", () => {
   test("D18.80 fresh form: entry first clipped run, exit innermost ring end", () => {
     const ee = entryExit(filledEntry(freshEst()));
@@ -184,6 +241,78 @@ describe("filled pocket approach: E3 anchor = flown first/last run (v426filledap
     // east of the flown filled exit (74.1975, 74.1975).
     const t = pricedTravelSeconds([filledEntry(freshEst()), next]);
     expect(t.travelMm).toBeCloseTo(100, 3);
+  });
+
+  test("actual fresh est (left-edge start, winding absent): entry/exit exact flown", () => {
+    // Production form: start [27.525, 28.525], offset
+    // [-1, 0], no winding_ccw. Flown buildPocket with
+    // the start vertex inserted on the left edge is
+    // identical to the BL-corner sequence: entry
+    // (155.763, 97.878), exit (74.198, 74.198). The
+    // corner-only gate leaves the anchor at
+    // (32.2875, 28.525) — entry error 141.619 mm,
+    // exit error 61.988 mm (verifier §5 BLOCKER).
+    const ee = entryExit(filledEntry(actualEst()));
+    expect(ee).not.toBeNull();
+    expect(ee!.entry[0]).toBeCloseTo(155.7625, 3);
+    expect(ee!.entry[1]).toBeCloseTo(97.8775, 3);
+    expect(ee!.exit[0]).toBeCloseTo(74.1975, 3);
+    expect(ee!.exit[1]).toBeCloseTo(74.1975, 3);
+  });
+
+  test("identity edge starts on BL-incident edges price the sequence", () => {
+    // Flown proof per form (edge_sweep probe): each of
+    // these start vertices inserted into the D18.80
+    // outline flies the BL entry+exit exactly, because
+    // no ring's run order rotates (identity sequence).
+    for (const [start, offset] of [
+      [[27.525, 40], [-1, 0]], // left edge, 12.475 above BL
+      [[27.525, 60], [-1, 0]], // left edge, 32.475 above BL
+      [[28.525, 27.525], [0, -1]], // bottom edge, 1.0 right of BL
+      [[60, 27.525], [0, -1]], // bottom edge, 32.475 right of BL
+    ] as [[number, number], [number, number]][]) {
+      const ee = entryExit(filledEntry(actualEst(start, offset)));
+      expect(ee!.entry[0]).toBeCloseTo(155.7625, 3);
+      expect(ee!.entry[1]).toBeCloseTo(97.8775, 3);
+      expect(ee!.exit[0]).toBeCloseTo(74.1975, 3);
+      expect(ee!.exit[1]).toBeCloseTo(74.1975, 3);
+    }
+  });
+
+  test("non-identity / hostile edge starts keep the ring anchor", () => {
+    // Each form's flown entry and/or exit differs from
+    // the BL sequence (edge_sweep), or the record does
+    // not prove the edge form: the anchor below (ring-0
+    // start inset along the offset) must stand, never
+    // the sequence endpoints.
+    const cases: [Record<string, unknown>, [number, number]][] = [
+      // Left y80: innermost ring ends at y80, not BL inset.
+      [actualEst([27.525, 80], [-1, 0]), [32.2875, 80]],
+      // Left y91: first run rotates (entry 32.288, 86.772).
+      [actualEst([27.525, 91], [-1, 0]), [32.2875, 91]],
+      // Bottom x100: innermost ring ends at x100.
+      [actualEst([100, 27.525], [0, -1]), [100, 32.2875]],
+      // Right/top edges are not BL-incident: order rotates.
+      [actualEst([160.525, 28.525], [1, 0]), [155.7625, 28.525]],
+      [actualEst([28.525, 127.025], [0, 1]), [28.525, 122.2625]],
+      // Offset does not match the left edge's outward.
+      [actualEst([27.525, 28.525], [0, -1]), [27.525, 33.2875]],
+      [actualEst([27.525, 28.525], [-1, -1]), [32.2875, 33.2875]],
+      // Offset absent: edge form unprovable.
+      [actualEst([27.525, 28.525], null), [94.025, 77.275]],
+      // Clockwise winding: rotation unmodelled.
+      [actualEst([27.525, 28.525], [-1, 0], { winding_ccw: false }), [32.2875, 28.525]],
+      // Interior start: not on any bbox edge.
+      [actualEst([60, 60], [-1, 0]), [64.7625, 60]],
+    ];
+    for (const [est, anchor] of cases) {
+      const ee = entryExit(filledEntry(est));
+      expect(ee).not.toBeNull();
+      expect(ee!.entry[0]).toBeCloseTo(anchor[0], 3);
+      expect(ee!.entry[1]).toBeCloseTo(anchor[1], 3);
+      expect(ee!.exit[0]).toBeCloseTo(anchor[0], 3);
+      expect(ee!.exit[1]).toBeCloseTo(anchor[1], 3);
+    }
   });
 
   test("unprovable forms keep today's anchor (nominal residual filed)", () => {
