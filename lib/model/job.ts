@@ -850,6 +850,21 @@ export interface ChildOuterRecord {
    * record predating the field) and the estimator prices
    * as before, never invented. */
   filled_collapse_mm?: number;
+  /** Collinear-split square width (= side)
+   * (v426sqdiscsplit, sqdiscwindow §4.3): a true square
+   * with exactly one collinear split vertex (5 pts,
+   * lines/poly only), width 2*R*cos(pi/4) at 6 dp, emitted
+   * only width<=25.4. In the degenerate window
+   * (2*wallOff, 2*wallOff+0.00099] the generator flies
+   * nothing (offset inset-area guard; measured no-fly width
+   * excess 0.001000000 at every wall/rotation, between the
+   * triangle and pentagon windows) while producer collapse
+   * reads wallOff+0.026 and the hand form
+   * collapse~=apothem, both above the wall offset — the
+   * estimator drops it there with collapse in
+   * (wallOff-0.01, wallOff+0.036]. Absent means not a
+   * square / predating record: price as today. */
+  sqdiscsplit_width_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
@@ -881,6 +896,21 @@ export interface ThroughCutLoopRecord {
    * contours 10/190, equal share 12.725/187.275). Absent
    * on old estimates (the equal share stands). */
   shrink?: number;
+  /** Collinear-split square width (= side)
+   * (v426sqdiscsplit, sqdiscwindow §4.3): a true square
+   * with exactly one collinear split vertex (5 pts,
+   * lines/poly only), width 2*R*cos(pi/4) at 6 dp, emitted
+   * only width<=25.4. In the degenerate window
+   * (2*wallOff, 2*wallOff+0.00099] the generator flies
+   * nothing (offset inset-area guard; measured no-fly width
+   * excess 0.001000000 at every wall/rotation, between the
+   * triangle and pentagon windows) while producer collapse
+   * reads wallOff+0.026 and the hand form
+   * collapse~=apothem, both above the wall offset — the
+   * estimator drops it there with collapse in
+   * (wallOff-0.01, wallOff+0.036]. Absent means not a
+   * square / predating record: price as today. */
+  sqdiscsplit_width_mm?: number;
 }
 
 /** One facing outline segment (V4.26 facingexitchord): a
@@ -1070,6 +1100,21 @@ export interface LoopRingFit {
    * (2*wallOff-0.021, 2*wallOff). Absent means not
    * slit-capable or a record predating the field. */
   min_width_mm?: number;
+  /** Collinear-split square width (= side)
+   * (v426sqdiscsplit, sqdiscwindow §4.3): a true square
+   * with exactly one collinear split vertex (5 pts,
+   * lines/poly only), width 2*R*cos(pi/4) at 6 dp, emitted
+   * only width<=25.4. In the degenerate window
+   * (2*wallOff, 2*wallOff+0.00099] the generator flies
+   * nothing (offset inset-area guard; measured no-fly width
+   * excess 0.001000000 at every wall/rotation, between the
+   * triangle and pentagon windows) while producer collapse
+   * reads wallOff+0.026 and the hand form
+   * collapse~=apothem, both above the wall offset — the
+   * estimator drops it there with collapse in
+   * (wallOff-0.01, wallOff+0.036]. Absent means not a
+   * square / predating record: price as today. */
+  sqdiscsplit_width_mm?: number;
 }
 
 /** One segment of a part's outer outline (v426outlinethread):

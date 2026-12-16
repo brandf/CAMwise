@@ -1675,6 +1675,24 @@ export function pocketCornerAngles(segs: ClassSeg[]): number[] {
   return angles;
 }
 
+/** Collinear-split square width (= side) (v426sqdiscsplit,
+ * sqdiscwindow §4.3): a true square carrying exactly one
+ * collinear split vertex on an edge (5 vertices, lines/poly
+ * only — the 4-vertex square is sqdiscwindow's class,
+ * non-square rectangle rectexactwindow's, regular pentagon
+ * pentdiscwindow's). Removing the split vertex leaves a
+ * square: concyclic equal chords in angular order. Returns
+ * side 2*R*cos(pi/4) at 6 dp, only width <= 25.4 (wider
+ * needs EM > 25.399, past the standard catalogue);
+ * hostile/irregular/multi-split geometry null. In the
+ * degenerate window (2*wallOff, 2*wallOff+0.00099] the
+ * generator flies nothing at any split position/rotation
+ * (census t=0.25/0.5/0.9, rot 0/0.3/1.0) while producer
+ * collapse reads wallOff+0.026 / hand ~= apothem. */
+export function sqdiscsplitWidthMm(_segs: ClassSeg[]): number | null {
+  return null; // M1 stub: RED pins
+}
+
 /** Start point [x, y] (mm) of a loop's entry point — the point
  * the generator rapids to for the contour's entry
  * (step_to_vcarve.py _loop_start_mm, finding-6 rapid
@@ -8295,6 +8313,9 @@ async function classifySolid(
             })(),
             ...trimEventsField(segs, poly),
             ...collapseBandsField(segs, poly),
+            ...(sqdiscsplitWidthMm(segs) !== null
+              ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(segs)! }
+              : {}),
             // Subset-filled collapse steps
             // (v426partialfillcollapse): one collapse per
             // diameter boundary at which a notch joins the
@@ -8940,6 +8961,9 @@ async function classifySolid(
             })(),
             ...collapseBandsField(q.segs, q.poly),
             ...(childMinWidthMm !== null ? { min_width_mm: childMinWidthMm } : {}),
+            ...(sqdiscsplitWidthMm(q.segs) !== null
+              ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(q.segs)! }
+              : {}),
             // v426fillednotchchild: the child's own notches —
             // the generator fills a slot narrower than the tool
             // before offsetting, so a ring can form on the
@@ -9255,6 +9279,9 @@ async function classifySolid(
               : { collapse_mm };
           })(),
           ...trimEventsField(tc.segs, tc.poly),
+          ...(sqdiscsplitWidthMm(tc.segs) !== null
+            ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(tc.segs)! }
+            : {}),
           // Lobe collapse (v426offsetfailedwire,
           // tabbedlobesplit §4.2): the wall offset at which
           // the trimming offsetter stops producing any lobe
@@ -9316,6 +9343,9 @@ async function classifySolid(
           // prices contour_i exactly instead of the equal
           // offset share when shrink_i are unequal.
           shrink: pyRound(loopShrink(tc.poly), 3),
+          ...(sqdiscsplitWidthMm(tc.segs) !== null
+            ? { sqdiscsplit_width_mm: sqdiscsplitWidthMm(tc.segs)! }
+            : {}),
         },
       ];
     }
