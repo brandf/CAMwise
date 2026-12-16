@@ -428,6 +428,176 @@ function orderContoursGreedy(contours: Seg[][]): Seg[][] {
   return ordered;
 }
 
+// Offset connect index (v426offsetconnectindex): the two
+// connectSafe sites below (vcarveContourTraversal,
+// vcarveFlatStats raster flatConnectSafe) pay pointInLoop
+// O(pts) + distToLoopExact O(segs) per connect sample.
+// Traversal links PASS their samples (passing-sample form:
+// samples = sum(ceil(link/0.5)+1) — strip step0.1 94,
+// nested340 678, long-link x100 13700), flatStats raster
+// connects fail at sample i=0 (samples = connects), so
+// the dense rescan is samples x items either way. These
+// two helpers index each half at these sites only, built
+// once per call and reused across every connect, with the
+// verbatim leaf/fallback so every verdict is identical:
+// dist needs only the boolean distToLoopExact < T (AABB
+// tree, prune only past T + margin, verbatim leaf), inside
+// is parity over y-bucket edges (verbatim toggle). Gate:
+// estSamples >= 64 and items > 64 per half per loop,
+// else the verbatim scan (few/small dead). Guard grids /
+// facing keep / replication / execution connect sites
+// keep-all/keep-one at stack; this wiring is disjoint
+// (offset connect only, supplement residual).
+function offsetConnectDistIndex(
+  loop: Loop,
+  estSamples: number,
+  threshold: number,
+): (x: number, y: number) => boolean {
+  const verbatim = (x: number, y: number) =>
+    distToLoopExact({ x, y }, loop) < threshold;
+  if (!(estSamples >= 64) || !(threshold > 0)) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  type Item = {
+    seg: Seg;
+    minX: number; minY: number; maxX: number; maxY: number;
+  };
+  const items: Item[] = [];
+  for (const sg of loop.segs) {
+    if (sg.kind === "line") {
+      if (!ok(sg.p1.x) || !ok(sg.p1.y) || !ok(sg.p2.x) || !ok(sg.p2.y)) return verbatim;
+      items.push({
+        seg: sg,
+        minX: Math.min(sg.p1.x, sg.p2.x), minY: Math.min(sg.p1.y, sg.p2.y),
+        maxX: Math.max(sg.p1.x, sg.p2.x), maxY: Math.max(sg.p1.y, sg.p2.y),
+      });
+    } else {
+      if (!ok(sg.c.x) || !ok(sg.c.y) || !ok(sg.r) || sg.r < 0 || !ok(sg.a0) || !ok(sg.a1)) return verbatim;
+      const pad = 1e-7 + 1e-9 * sg.r;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const eat = (x: number, y: number) => {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      };
+      const e0 = segStart(sg), e1 = segEnd(sg);
+      eat(e0.x, e0.y); eat(e1.x, e1.y);
+      const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+      const cardinals: [number, number, number][] = [
+        [0, sg.c.x + sg.r, sg.c.y], [Math.PI / 2, sg.c.x, sg.c.y + sg.r],
+        [Math.PI, sg.c.x - sg.r, sg.c.y], [(3 * Math.PI) / 2, sg.c.x, sg.c.y - sg.r],
+      ];
+      for (const [a, x, y] of cardinals) {
+        const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+        if (rel <= span) eat(x, y);
+      }
+      items.push({ seg: sg, minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
+    }
+  }
+  if (items.length <= 64) return verbatim;
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    leaf: Item[] | null; left: Node | null; right: Node | null;
+  };
+  const build = (lo: number, hi: number): Node => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let cMinX = Infinity, cMinY = Infinity, cMaxX = -Infinity, cMaxY = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      const it = items[i]!;
+      minX = Math.min(minX, it.minX); maxX = Math.max(maxX, it.maxX);
+      minY = Math.min(minY, it.minY); maxY = Math.max(maxY, it.maxY);
+      const cx = (it.minX + it.maxX) / 2, cy = (it.minY + it.maxY) / 2;
+      cMinX = Math.min(cMinX, cx); cMaxX = Math.max(cMaxX, cx);
+      cMinY = Math.min(cMinY, cy); cMaxY = Math.max(cMaxY, cy);
+    }
+    if (hi - lo <= 8) return { minX, minY, maxX, maxY, leaf: items.slice(lo, hi), left: null, right: null };
+    const mid = (lo + hi) >> 1;
+    if (cMaxX > cMinX || cMaxY > cMinY) {
+      const byX = cMaxX - cMinX >= cMaxY - cMinY;
+      const part = items.slice(lo, hi).sort((a, b) => byX
+        ? (a.minX + a.maxX) - (b.minX + b.maxX)
+        : (a.minY + a.maxY) - (b.minY + b.maxY));
+      for (let i = 0; i < part.length; i++) items[lo + i] = part[i]!;
+    }
+    return { minX, minY, maxX, maxY, leaf: null, left: build(lo, mid), right: build(mid, hi) };
+  };
+  const root = build(0, items.length);
+  const leafDist = (x: number, y: number, sg: Seg): number => {
+    // Verbatim distToSegFull leaf (above).
+    const p = { x, y };
+    if (sg.kind === "line") return distToSeg(p, sg.p1, sg.p2);
+    const a = Math.atan2(p.y - sg.c.y, p.x - sg.c.x);
+    const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+    const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+    if (rel <= span + 1e-9) return Math.abs(dist(p, sg.c) - sg.r);
+    return Math.min(dist(p, segStart(sg)), dist(p, segEnd(sg)));
+  };
+  const pruneAt = threshold + 1e-7 + 1e-9 * Math.abs(threshold);
+  const stack: Node[] = [];
+  return (x: number, y: number) => {
+    if (!ok(x) || !ok(y)) return verbatim(x, y);
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length) {
+      const node = stack.pop()!;
+      const dx = Math.max(node.minX - x, 0, x - node.maxX);
+      const dy = Math.max(node.minY - y, 0, y - node.maxY);
+      if (Math.hypot(dx, dy) >= pruneAt) continue;
+      if (node.leaf) {
+        for (const it of node.leaf) {
+          if (leafDist(x, y, it.seg) < threshold) return true;
+        }
+      } else {
+        stack.push(node.right!, node.left!);
+      }
+    }
+    return false;
+  };
+}
+
+function offsetConnectInsideIndex(
+  pts: Pt[],
+  estSamples: number,
+): (x: number, y: number) => boolean {
+  const verbatim = (x: number, y: number) => pointInLoop({ x, y }, pts);
+  if (!(estSamples >= 64) || pts.length <= 64) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  let y0 = Infinity, y1 = -Infinity;
+  for (const pt of pts) {
+    if (!ok(pt.x) || !ok(pt.y)) return verbatim;
+    y0 = Math.min(y0, pt.y);
+    y1 = Math.max(y1, pt.y);
+  }
+  if (!(y1 > y0)) return verbatim;
+  const nb = Math.min(256, Math.max(16, Math.ceil(Math.sqrt(pts.length) * 4)));
+  const h = (y1 - y0) / nb;
+  const buckets: number[][] = Array.from({ length: nb }, () => []);
+  const always: number[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const yi = pts[i]!.y;
+    const yj = pts[(i + n - 1) % n]!.y;
+    const lo = Math.min(yi, yj), hi = Math.max(yi, yj);
+    if (!(hi > lo)) continue;
+    if (hi - lo > (y1 - y0) / 2) { always.push(i); continue; }
+    const first = Math.max(0, Math.min(nb - 1, Math.floor((lo - y0) / h)));
+    const last = Math.max(0, Math.min(nb - 1, Math.floor((hi - y0) / h)));
+    for (let b = first; b <= last; b++) buckets[b]!.push(i);
+  }
+  let qx = 0, qy = 0, inside = false;
+  const toggle = (i: number) => {
+    const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+    // Verbatim pointInLoop toggle (above).
+    if (a.y > qy !== b.y > qy && qx < ((b.x - a.x) * (qy - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  };
+  return (x: number, y: number) => {
+    if (!ok(x) || !(y >= y0 && y < y1)) return verbatim(x, y);
+    qx = x; qy = y; inside = false;
+    const b = Math.max(0, Math.min(nb - 1, Math.floor((y - y0) / h)));
+    for (const i of buckets[b]!) toggle(i);
+    for (const i of always) toggle(i);
+    return inside;
+  };
+}
+
 /** Traversal of a contour-pass family at the flat depth (V4.26
  * pass-linking, f4stripmoves §4): consecutive passes LINK — feed
  * at depth from pass k's start (a closed contour ends where it
@@ -454,13 +624,27 @@ export function vcarveContourTraversal(
   linked: boolean[]; firstPt?: Pt; lastPt?: Pt;
 } {
   const pts = loopPoints(loop);
+  // Connect index (v426offsetconnectindex): one build per
+  // call, reused across every connect; estSamples is the
+  // exact passing-form sample count sum(n_i+1) over links.
+  // Hostile toolR fails at sample one — no index build.
+  const starts = contours.map((lobe) => segStart(lobe[0]!));
+  let estSamples = 0;
+  if (vcarvePlausibleMm(toolR)) {
+    for (let k = 1; k < starts.length; k++) {
+      estSamples += Math.max(1, Math.ceil(dist(starts[k - 1]!, starts[k]!) / 0.5)) + 1;
+    }
+  }
+  const connectInside = offsetConnectInsideIndex(pts, estSamples);
+  const connectNear = offsetConnectDistIndex(loop, estSamples, toolR - 0.005);
   const connectSafe = (from: Pt, to: Pt): boolean => {
     const n = Math.max(1, Math.ceil(dist(from, to) / 0.5));
     for (let i = 0; i <= n; i++) {
-      const p = { x: from.x + ((to.x - from.x) * i) / n, y: from.y + ((to.y - from.y) * i) / n };
-      if (!pointInLoop(p, pts)) return false;
+      const px = from.x + ((to.x - from.x) * i) / n;
+      const py = from.y + ((to.y - from.y) * i) / n;
+      if (!connectInside(px, py)) return false;
       // Hostile toolR: no link is provably in the flat region.
-      if (!vcarvePlausibleMm(toolR) || distToLoopExact(p, loop) < toolR - 0.005) return false;
+      if (!vcarvePlausibleMm(toolR) || connectNear(px, py)) return false;
     }
     return true;
   };
@@ -469,9 +653,10 @@ export function vcarveContourTraversal(
   let prev: Pt | undefined;
   let firstPt: Pt | undefined;
   let lastPt: Pt | undefined;
-  for (const lobe of contours) {
+  for (let li = 0; li < contours.length; li++) {
+    const lobe = contours[li]!;
     feedMm += flownLength(lobe);
-    const start = segStart(lobe[0]!);
+    const start = starts[li]!;
     if (!firstPt) firstPt = start;
     if (prev && connectSafe(prev, start)) {
       linked.push(true);
@@ -1083,13 +1268,20 @@ export function vcarveFlatStats(
   // line); between runs, feed at depth only while the straight path
   // stays inside the flat region (clearance >= R), else re-enter
   // from clearance (one plunge + one horizontal rapid at clearance).
+  // Connect index (v426offsetconnectindex): one build per
+  // call, reused across every connect; estSamples = total
+  // runs is a lower bound (interior samples only add).
+  const estSamples = lines.reduce((sum, l) => sum + l.runs.length, 0);
+  const connectInside = offsetConnectInsideIndex(pts, estSamples);
+  const connectNear = offsetConnectDistIndex(loop, estSamples, inset - 0.005);
   const flatConnectSafe = (from: Pt, to: Pt): boolean => {
     const d = dist(from, to);
     const m = Math.max(1, Math.ceil(d / 0.5));
     for (let i = 0; i <= m; i++) {
-      const p = { x: from.x + (to.x - from.x) * (i / m), y: from.y + (to.y - from.y) * (i / m) };
-      if (!pointInLoop(p, pts)) return false;
-      if (distToLoopExact(p, loop) < inset - 0.005) return false;
+      const px = from.x + (to.x - from.x) * (i / m);
+      const py = from.y + (to.y - from.y) * (i / m);
+      if (!connectInside(px, py)) return false;
+      if (connectNear(px, py)) return false;
     }
     return true;
   };
