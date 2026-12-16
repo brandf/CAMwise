@@ -821,11 +821,11 @@ export interface ThroughCutLoopRecord {
 /** One facing outline segment (V4.26 facingexitchord): a
  * compact tuple — line [0, x1, y1, x2, y2], arc
  * [1, cx, cy, r, a0, a1, ccw01] (angles radians, ccw01 1 =
- * counter-clockwise a0 -> a1). Coordinates/radius/angles
- * rounded 9 dp (V4.26 facingarc9dp + facingcoord3dp;
- * coarser rounding could vanish the replicated contour),
- * as the classifier emits them. Old estimates may carry
- * 6 dp angles / 3 dp coordinates. */
+ * counter-clockwise a0 -> a1). Coordinates/radius exact
+ * (unrounded, V4.26 facingexactcoord), angles rounded
+ * 9 dp (V4.26 facingarc9dp; hugeradiusangle owns exact
+ * angles), as the classifier emits them. Old estimates
+ * may carry 6 dp angles / 3 dp or 9 dp coordinates. */
 export type FacingSegTuple =
   | [0, number, number, number, number]
   | [1, number, number, number, number, number, 0 | 1];

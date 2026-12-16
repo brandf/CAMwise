@@ -221,23 +221,23 @@ function facingEntry(diaMm: number, est: Record<string, unknown>): AssignedEntry
 
 const err = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-describe("facingOutlinesMm: coords/radius 9 dp (V4.26 facingcoord3dp)", () => {
-  test("boundary wire: tuples carry 9 dp coords/radius", () => {
+describe("facingOutlinesMm: coords/radius exact (V4.26 facingcoord3dp, exact facingexactcoord)", () => {
+  test("boundary wire: tuples carry exact coords/radius", () => {
     expect(facingOutlinesMm(V.segs, ptsOf(V.pts))).toEqual([
       [
-        [0, 0.00049, 71.99951, 0.00049, 8.00098],
-        [1, 8.00098, 8.00098, 8.00049, 3.141592654, 4.71238898, 1],
-        [0, 8.00098, 0.00049, 111.99951, 0.00049],
-        [1, 111.99951, 8.00098, 8.00049, -1.570796327, 0, 1],
-        [0, 120, 8.00098, 120, 71.99951],
+        [0, 0.00049, 71.99951, 0.00049, 8.000979999999998],
+        [1, 8.000979999999998, 8.000979999999998, 8.00049, 3.141592654, 4.71238898, 1],
+        [0, 8.000979999999998, 0.00049, 111.99951, 0.00049],
+        [1, 111.99951, 8.000979999999998, 8.00049, -1.570796327, 0, 1],
+        [0, 120, 8.000979999999998, 120, 71.99951],
         [1, 111.99951, 71.99951, 8.00049, 0, 1.570796327, 1],
-        [0, 111.99951, 80, 8.00098, 80],
-        [1, 8.00098, 71.99951, 8.00049, 1.570796327, 3.141592654, 1],
+        [0, 111.99951, 80, 8.000979999999998, 80],
+        [1, 8.000979999999998, 71.99951, 8.00049, 1.570796327, 3.141592654, 1],
       ],
     ]);
   });
 
-  test("lone circle, line-only, wrap seam, tiny/huge radius: 9 dp coords", () => {
+  test("lone circle, line-only, wrap seam, tiny/huge radius: exact coords", () => {
     expect(
       facingOutlinesMm(
         [{ kind: "circle", c: { x: 50.00049, y: 50.00051 }, r: 50.00049 }],
@@ -277,7 +277,7 @@ describe("facingOutlinesMm: coords/radius 9 dp (V4.26 facingcoord3dp)", () => {
     expect(huge![0]![1]).toEqual([1, 400, 500.00049, 500.00049, -1.570796327, 0, 1]);
   });
 
-  test("poly-bearing wire: chord coords 9 dp", () => {
+  test("poly-bearing wire: chord coords exact", () => {
     const base = roundedRect(0.00049, 0.00051, 120.00049, 80.00051, 8.00049);
     const topPts: Pt[] = [
       { x: 112, y: 80.00051 },
@@ -290,7 +290,7 @@ describe("facingOutlinesMm: coords/radius 9 dp (V4.26 facingcoord3dp)", () => {
     // Seam rotation: first line/arc seg first, poly chords in place.
     expect(outlines[0]![6]).toEqual([0, 112, 80.00051, 80.123456, 80.00051]);
     expect(outlines[0]![7]).toEqual([0, 80.123456, 80.00051, 40.654321, 80.00051]);
-    expect(outlines[0]![1]).toEqual([1, 8.00098, 8.001, 8.00049, 3.141592654, 4.71238898, 1]);
+    expect(outlines[0]![1]).toEqual([1, 8.000979999999998, 8.001, 8.00049, 3.141592654, 4.71238898, 1]);
   });
 });
 
