@@ -787,7 +787,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // Cohort D stacked re-pin: 9527.1 -> 9535.5 (+8.4
       // composed estimator slices; measured fresh in the
       // cohort D stacked harness validation leg).
-      expect(planA.total_seconds).toBe(9535.5);
+      // v426facingexactcoord M3 re-pin: 9535.5 -> 9544.8
+      // (+9.3 pre-existing drift on base 5327669e, not this
+      // slice: all 168 kookabus outline coord/radius values
+      // 9dp-exact, so base emission/layout byte-identical on
+      // this job; measured fresh solo exact T24 recipe,
+      // verifier adjudicate3 job.json planA 9544.8).
+      expect(planA.total_seconds).toBe(9544.8);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
