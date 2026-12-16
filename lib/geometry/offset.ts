@@ -3601,6 +3601,37 @@ function extractFaces(pieces: Pt[][]): Pt[][] {
  * caller splits it instead. */
 function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
   const pts = loopPoints(loop);
+  // Indexed point query (v426midvalidpointgrid), built lazily
+  // on the first midpoint that reaches the side check so a
+  // dd-gate early exit pays nothing, and only when the query
+  // count amortises the band insertions (bound pts*(nb/4+1)
+  // with nb ~ sqrt(pts)): few-query shapes keep the verbatim
+  // scan. Both forms return the identical boolean.
+  let insideLoop: ((p: Pt) => boolean) | null = null;
+  const inside = (p: Pt): boolean => {
+    if (!insideLoop) {
+      // Tall-edge forms (comb teeth spanning most of the y
+      // extent) put a large fraction of edges on the index's
+      // always-scanned list and degrade toward the scan;
+      // keep those on the verbatim form.
+      let yMin = Infinity, yMax = -Infinity, finite = pts.length > 0;
+      for (const q of pts) {
+        if (!Number.isFinite(q.x) || !Number.isFinite(q.y)) { finite = false; break; }
+        if (q.y < yMin) yMin = q.y;
+        if (q.y > yMax) yMax = q.y;
+      }
+      let tall = 0;
+      if (finite && yMax > yMin) {
+        for (let i = 0; i < pts.length; i++) {
+          if (Math.abs(pts[i]!.y - pts[(i + 1) % pts.length]!.y) > (yMax - yMin) / 4) tall++;
+        }
+      }
+      insideLoop = finite && off.length * 2 > Math.sqrt(pts.length) + 4 && tall * 4 <= pts.length
+        ? pointInLoopIndexed(pts)
+        : (q) => pointInLoop(q, pts);
+    }
+    return insideLoop(p);
+  };
   for (const s of off) {
     let mid: Pt;
     if (s.kind === "line") {
@@ -3612,7 +3643,7 @@ function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
     }
     const dd = distToLoop(mid, pts);
     if (dd < Math.abs(d) - 0.02) return false;
-    if (d < 0 ? !pointInLoop(mid, pts) && dd > 0.01 : pointInLoop(mid, pts) && dd > 0.01) return false;
+    if (d < 0 ? !inside(mid) && dd > 0.01 : inside(mid) && dd > 0.01) return false;
   }
   return true;
 }
