@@ -3305,7 +3305,7 @@ export function vcarveFlatRidgeStepMm(angleDeg: number): number {
  * horizontal edge) — the same strips the facing validator caught
  * apply to a V-bit flat. No islands: a simple outline, the same
  * assumption the centerline makes. */
-function vcarveFlatRaster(
+export function vcarveFlatRaster(
   loop: Loop, insetMm: number, step: number,
 ): { y: number; runs: [number, number][] }[] {
   const pts = loopPoints(loop);
