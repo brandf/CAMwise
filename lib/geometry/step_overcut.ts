@@ -119,19 +119,251 @@ const STEP_OVERCUT_TOL_MM = 0.02;
 const STEP_OVERCUT_SAMPLE_MM = 1.0;
 const STEP_OVERCUT_MARCH_MM = 0.02;
 
+// Keep-all edge grid over one sampled polygon outline
+// (v426stepextentindex): stepExtent only ever asks threshold /
+// boolean questions of an outline — distToLoop(p, pts) <= tol
+// (or > tol) and pointInLoop(p, pts) — but answered them with
+// exact scans over every point, per sample x region x march
+// step. The grid answers the same booleans from candidate
+// edges only, replicating the exact per-edge arithmetic, so
+// results are byte-identical. Only dense outlines are indexed
+// (>= 64 pts, all coords finite within +-1e6); anything else
+// returns null and the caller keeps the exact base scan on the
+// live points, so hostile NaN/inf/extreme behaviour is
+// verbatim. Edges covering > 64 cells go to a big list scanned
+// on every query — keep-all, nothing dropped.
+interface StepExtentIndex {
+  // Edge j snapshot: pts[j] -> pts[(j + 1) % n] (distToLoop
+  // orientation), [x1, y1, x2, y2] per edge.
+  coords: Float64Array;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  nx: number;
+  ny: number;
+  cellW: number;
+  cellH: number;
+  // CSR cell lists of edge indices (near queries).
+  cellStart: Int32Array;
+  cellEdges: Int32Array;
+  big: number[];
+  // Separate CSR for ray-cast (inside) queries: an edge can
+  // toggle only for p.y in [minY, maxY), so horizontal edges
+  // are excluded and y-ranges are unexpanded — a subdivided
+  // rectangle's long horizontal sides then cost nothing per
+  // march step instead of filling every row cell.
+  insideCellStart: Int32Array;
+  insideCellEdges: Int32Array;
+  bigInside: number[];
+  stamp: Int32Array;
+  stampCur: number;
+}
+
+const STEP_EXTENT_INDEX_MIN_PTS = 64;
+const STEP_EXTENT_INDEX_CAP = 1e6;
+
+function stepExtentIndex(pts: Pt[]): StepExtentIndex | null {
+  const n = pts.length;
+  if (n < STEP_EXTENT_INDEX_MIN_PTS) return null;
+  const coords = new Float64Array(n * 4);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let j = 0; j < n; j++) {
+    const a = pts[j]!, b = pts[(j + 1) % n]!;
+    if (
+      !Number.isFinite(a.x) || !Number.isFinite(a.y) ||
+      Math.abs(a.x) > STEP_EXTENT_INDEX_CAP || Math.abs(a.y) > STEP_EXTENT_INDEX_CAP
+    ) {
+      return null;
+    }
+    coords[j * 4] = a.x;
+    coords[j * 4 + 1] = a.y;
+    coords[j * 4 + 2] = b.x;
+    coords[j * 4 + 3] = b.y;
+    if (a.x < minX) minX = a.x;
+    if (a.y < minY) minY = a.y;
+    if (a.x > maxX) maxX = a.x;
+    if (a.y > maxY) maxY = a.y;
+  }
+  const w = maxX - minX, h = maxY - minY;
+  const target = Math.min(n, 16384);
+  const aspect = w > 0 && h > 0 ? w / h : 1;
+  const nx = Math.max(1, Math.min(512, Math.round(Math.sqrt(target * aspect))));
+  const ny = Math.max(1, Math.min(512, Math.round(target / nx)));
+  const cellW = w > 0 ? w / nx : 1;
+  const cellH = h > 0 ? h / ny : 1;
+  // Insertion expands each edge AABB by the boundary tolerance
+  // (plus slack): a point within tol of the edge then lies in a
+  // cell the edge was inserted into, and a ray-cast straddling
+  // edge is in the query row at a column >= the query column.
+  const exp = STEP_OVERCUT_TOL_MM + 1e-6;
+  const colOf = (x: number): number =>
+    Math.max(0, Math.min(nx - 1, Math.floor((x - minX) / cellW)));
+  const rowOf = (y: number): number =>
+    Math.max(0, Math.min(ny - 1, Math.floor((y - minY) / cellH)));
+  const big: number[] = [];
+  const ranges = new Int32Array(n * 4);
+  for (let j = 0; j < n; j++) {
+    const x1 = coords[j * 4]!, y1 = coords[j * 4 + 1]!;
+    const x2 = coords[j * 4 + 2]!, y2 = coords[j * 4 + 3]!;
+    const c0 = colOf(Math.min(x1, x2) - exp), c1 = colOf(Math.max(x1, x2) + exp);
+    const r0 = rowOf(Math.min(y1, y2) - exp), r1 = rowOf(Math.max(y1, y2) + exp);
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 64) {
+      big.push(j);
+      ranges[j * 4] = -1;
+      continue;
+    }
+    ranges[j * 4] = c0;
+    ranges[j * 4 + 1] = r0;
+    ranges[j * 4 + 2] = c1;
+    ranges[j * 4 + 3] = r1;
+  }
+  const buildCsr = (
+    edgeRanges: Int32Array,
+  ): { start: Int32Array; edges: Int32Array } => {
+    const cnt = new Int32Array(nx * ny);
+    for (let j = 0; j < n; j++) {
+      const c0 = edgeRanges[j * 4]!;
+      if (c0 < 0) continue;
+      const r0 = edgeRanges[j * 4 + 1]!, c1 = edgeRanges[j * 4 + 2]!, r1 = edgeRanges[j * 4 + 3]!;
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) cnt[r * nx + c]!++;
+      }
+    }
+    const start = new Int32Array(nx * ny + 1);
+    for (let i = 0; i < nx * ny; i++) start[i + 1] = start[i]! + cnt[i]!;
+    const edges = new Int32Array(start[nx * ny]!);
+    const fill = Int32Array.from(start.subarray(0, nx * ny));
+    for (let j = 0; j < n; j++) {
+      const c0 = edgeRanges[j * 4]!;
+      if (c0 < 0) continue;
+      const r0 = edgeRanges[j * 4 + 1]!, c1 = edgeRanges[j * 4 + 2]!, r1 = edgeRanges[j * 4 + 3]!;
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) edges[fill[r * nx + c]!++] = j;
+      }
+    }
+    return { start, edges };
+  };
+  const nearCsr = buildCsr(ranges);
+  const insideRanges = new Int32Array(n * 4);
+  const bigInside: number[] = [];
+  for (let j = 0; j < n; j++) {
+    const x1 = coords[j * 4]!, y1 = coords[j * 4 + 1]!;
+    const x2 = coords[j * 4 + 2]!, y2 = coords[j * 4 + 3]!;
+    if (y1 === y2) {
+      insideRanges[j * 4] = -1;
+      continue;
+    }
+    const c0 = colOf(Math.min(x1, x2)), c1 = colOf(Math.max(x1, x2));
+    const r0 = rowOf(Math.min(y1, y2)), r1 = rowOf(Math.max(y1, y2));
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 64) {
+      bigInside.push(j);
+      insideRanges[j * 4] = -1;
+      continue;
+    }
+    insideRanges[j * 4] = c0;
+    insideRanges[j * 4 + 1] = r0;
+    insideRanges[j * 4 + 2] = c1;
+    insideRanges[j * 4 + 3] = r1;
+  }
+  const insideCsr = buildCsr(insideRanges);
+  return {
+    coords, minX, minY, maxX, maxY, nx, ny, cellW, cellH,
+    cellStart: nearCsr.start, cellEdges: nearCsr.edges, big,
+    insideCellStart: insideCsr.start, insideCellEdges: insideCsr.edges, bigInside,
+    stamp: new Int32Array(n), stampCur: 0,
+  };
+}
+
+// distToLoop(p, pts) <= STEP_OVERCUT_TOL_MM via the index, or
+// null when the query point is outside the indexed magnitude
+// cap (caller falls back to the exact scan). Per-candidate
+// arithmetic replicates offset.ts distToSeg verbatim.
+function stepExtentNear(idx: StepExtentIndex, p: Pt): boolean | null {
+  if (
+    !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+    Math.abs(p.x) > STEP_EXTENT_INDEX_CAP || Math.abs(p.y) > STEP_EXTENT_INDEX_CAP
+  ) {
+    return null;
+  }
+  const nearEdge = (j: number): boolean => {
+    const ax = idx.coords[j * 4]!, ay = idx.coords[j * 4 + 1]!;
+    const bx = idx.coords[j * 4 + 2]!, by = idx.coords[j * 4 + 3]!;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+    let t = L2 ? ((p.x - ax) * dx + (p.y - ay) * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - (ax + t * dx), p.y - (ay + t * dy)) <= STEP_OVERCUT_TOL_MM;
+  };
+  for (const j of idx.big) if (nearEdge(j)) return true;
+  const c = Math.max(0, Math.min(idx.nx - 1, Math.floor((p.x - idx.minX) / idx.cellW)));
+  const r = Math.max(0, Math.min(idx.ny - 1, Math.floor((p.y - idx.minY) / idx.cellH)));
+  const cell = r * idx.nx + c;
+  for (let k = idx.cellStart[cell]!; k < idx.cellStart[cell + 1]!; k++) {
+    if (nearEdge(idx.cellEdges[k]!)) return true;
+  }
+  return false;
+}
+
+// pointInLoop(p, pts) via the index, or null over the cap.
+// Candidates are the query row's cells from the query column
+// rightward plus the big list, stamp-deduped; the predicate
+// replicates offset.ts pointInLoop with its a=pts[j+1],
+// b=pts[j] orientation, and parity XOR is order-free.
+function stepExtentInside(idx: StepExtentIndex, p: Pt): boolean | null {
+  if (
+    !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+    Math.abs(p.x) > STEP_EXTENT_INDEX_CAP || Math.abs(p.y) > STEP_EXTENT_INDEX_CAP
+  ) {
+    return null;
+  }
+  // Outside the y-range (or right of every intersection) the
+  // base ray cast toggles nothing.
+  if (p.y < idx.minY || p.y >= idx.maxY || p.x > idx.maxX) return false;
+  let inside = false;
+  const testEdge = (j: number): void => {
+    const bx = idx.coords[j * 4]!, by = idx.coords[j * 4 + 1]!;
+    const ax = idx.coords[j * 4 + 2]!, ay = idx.coords[j * 4 + 3]!;
+    if (ay > p.y !== by > p.y && p.x < ((bx - ax) * (p.y - ay)) / (by - ay) + ax) {
+      inside = !inside;
+    }
+  };
+  for (const j of idx.bigInside) testEdge(j);
+  if (++idx.stampCur > 2_000_000_000) {
+    idx.stamp.fill(0);
+    idx.stampCur = 1;
+  }
+  const cur = idx.stampCur;
+  const c0 = Math.max(0, Math.min(idx.nx - 1, Math.floor((p.x - idx.minX) / idx.cellW)));
+  const r = Math.max(0, Math.min(idx.ny - 1, Math.floor((p.y - idx.minY) / idx.cellH)));
+  for (let c = c0; c < idx.nx; c++) {
+    const cell = r * idx.nx + c;
+    for (let k = idx.insideCellStart[cell]!; k < idx.insideCellStart[cell + 1]!; k++) {
+      const j = idx.insideCellEdges[k]!;
+      if (idx.stamp[j] === cur) continue;
+      idx.stamp[j] = cur;
+      testEdge(j);
+    }
+  }
+  return inside;
+}
+
 interface PreparedRegion {
   region: StepDeeperRegion;
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
+  // Snapshot sources the indexes were built from, for the
+  // cross-shift refresh in prepareRegion.
+  srcPts: Pt[];
+  srcIslands: Pt[][] | undefined;
+  outerIndex: StepExtentIndex | null;
+  islandIndexes: (StepExtentIndex | null)[];
 }
 
 const preparedCache = new WeakMap<StepDeeperRegion, PreparedRegion>();
 
-function prepareRegion(region: StepDeeperRegion): PreparedRegion {
-  let prepared = preparedCache.get(region);
-  if (prepared) return prepared;
+function buildPrepared(region: StepDeeperRegion): PreparedRegion {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const eat = (pts: Pt[]): void => {
     for (const p of pts) {
@@ -143,7 +375,60 @@ function prepareRegion(region: StepDeeperRegion): PreparedRegion {
   };
   eat(region.pts);
   for (const isl of region.islands ?? []) eat(isl);
-  prepared = { region, minX, minY, maxX, maxY };
+  return {
+    region, minX, minY, maxX, maxY,
+    srcPts: region.pts,
+    srcIslands: region.islands,
+    outerIndex: stepExtentIndex(region.pts),
+    islandIndexes: (region.islands ?? []).map((isl) => stepExtentIndex(isl)),
+  };
+}
+
+// True when a snapshot index still matches the live points
+// (in-place coord mutation check; unindexed outlines are read
+// live by the exact scan and always match).
+function indexMatches(idx: StepExtentIndex | null, pts: Pt[]): boolean {
+  if (!idx) return true;
+  if (pts.length * 4 !== idx.coords.length) return false;
+  for (let j = 0; j < pts.length; j++) {
+    if (pts[j]!.x !== idx.coords[j * 4] || pts[j]!.y !== idx.coords[j * 4 + 1]) return false;
+  }
+  return true;
+}
+
+// `near` bounds (the pocket loop's bounds expanded by the tool
+// radius, when known) gate the O(pts) in-place-mutation
+// validation: only a region already adjacent to the loop can
+// have its extent read, and base honours in-place mutation
+// there; a far region mutated into adjacency stays under the
+// pre-existing stale-bbox contract (base skips it too). Array
+// replacement / length change always rebuilds (cheap check).
+function prepareRegion(
+  region: StepDeeperRegion,
+  near?: { minX: number; minY: number; maxX: number; maxY: number },
+): PreparedRegion {
+  let prepared = preparedCache.get(region);
+  if (prepared) {
+    const islands = region.islands ?? [];
+    const srcIslands = prepared.srcIslands ?? [];
+    let stale =
+      region.pts !== prepared.srcPts ||
+      region.pts.length !== prepared.srcPts.length ||
+      region.islands !== prepared.srcIslands ||
+      islands.length !== srcIslands.length ||
+      islands.some((isl, i) => isl !== srcIslands[i] || isl.length !== srcIslands[i]!.length);
+    if (
+      !stale && near &&
+      prepared.maxX >= near.minX && prepared.minX <= near.maxX &&
+      prepared.maxY >= near.minY && prepared.minY <= near.maxY
+    ) {
+      stale =
+        !indexMatches(prepared.outerIndex, region.pts) ||
+        islands.some((isl, i) => !indexMatches(prepared!.islandIndexes[i]!, isl));
+    }
+    if (!stale) return prepared;
+  }
+  prepared = buildPrepared(region);
   preparedCache.set(region, prepared);
   return prepared;
 }
@@ -248,7 +533,26 @@ function criticalSamples(
       }
     }
   };
+  // Bbox guard: a vertex passing eat() lies within toolR of the
+  // segment, so a region whose bbox is disjoint from the
+  // segment bounds expanded by toolR contributes nothing. NaN
+  // bounds never skip (comparisons are false).
+  const segMinX = s.kind === "line"
+    ? Math.min(s.p1.x, s.p2.x) - toolR
+    : s.c.x - Math.abs(s.r) - toolR;
+  const segMaxX = s.kind === "line"
+    ? Math.max(s.p1.x, s.p2.x) + toolR
+    : s.c.x + Math.abs(s.r) + toolR;
+  const segMinY = s.kind === "line"
+    ? Math.min(s.p1.y, s.p2.y) - toolR
+    : s.c.y - Math.abs(s.r) - toolR;
+  const segMaxY = s.kind === "line"
+    ? Math.max(s.p1.y, s.p2.y) + toolR
+    : s.c.y + Math.abs(s.r) + toolR;
   for (const pr of prepared) {
+    if (pr.maxX < segMinX || pr.minX > segMaxX || pr.maxY < segMinY || pr.minY > segMaxY) {
+      continue;
+    }
     for (const v of pr.region.pts) eat(v);
     for (const isl of pr.region.islands ?? []) for (const v of isl) eat(v);
   }
@@ -309,16 +613,30 @@ function stepExtent(
     // march heading into it stops within one march step, which is
     // below the shared tolerance and cannot fire an overcut.
     const islands = region.islands ?? [];
+    const nearOf = (idx: StepExtentIndex | null, pts: Pt[], q: Pt): boolean =>
+      (idx ? stepExtentNear(idx, q) : null) ?? distToLoop(q, pts) <= STEP_OVERCUT_TOL_MM;
+    // distToLoop > tol is NOT !nearOf on the exact path: a NaN
+    // vertex poisons distToLoop's min to NaN, and both
+    // comparisons are false. Indexed outlines are finite/capped
+    // so their distance is finite and negation is exact there.
+    const farOf = (idx: StepExtentIndex | null, pts: Pt[], q: Pt): boolean => {
+      const near = idx ? stepExtentNear(idx, q) : null;
+      return near !== null ? !near : distToLoop(q, pts) > STEP_OVERCUT_TOL_MM;
+    };
+    const insideOf = (idx: StepExtentIndex | null, pts: Pt[], q: Pt): boolean =>
+      (idx ? stepExtentInside(idx, q) : null) ?? pointInLoop(q, pts);
     const onBoundary =
-      distToLoop(p, region.pts) <= STEP_OVERCUT_TOL_MM ||
-      islands.some((isl) => distToLoop(p, isl) <= STEP_OVERCUT_TOL_MM);
+      nearOf(prepared.outerIndex, region.pts, p) ||
+      islands.some((isl, i) => nearOf(prepared.islandIndexes[i]!, isl, p));
     if (!onBoundary) continue;
     const inRegion = (q: Pt): boolean => {
-      if (!pointInLoop(q, region.pts) && distToLoop(q, region.pts) > STEP_OVERCUT_TOL_MM) {
+      if (!insideOf(prepared.outerIndex, region.pts, q) && farOf(prepared.outerIndex, region.pts, q)) {
         return false;
       }
       return !islands.some(
-        (isl) => pointInLoop(q, isl) && distToLoop(q, isl) > STEP_OVERCUT_TOL_MM,
+        (isl, i) =>
+          insideOf(prepared.islandIndexes[i]!, isl, q) &&
+          farOf(prepared.islandIndexes[i]!, isl, q),
       );
     };
     let t = 0;
@@ -367,7 +685,27 @@ export function stepOvercutOffsets(
     into: [],
   });
   if (!deeper.length || !(toolR > 0) || !Number.isFinite(toolR)) return noCut();
-  const prepared = deeper.map(prepareRegion);
+  let loopMinX = Infinity, loopMinY = Infinity, loopMaxX = -Infinity, loopMaxY = -Infinity;
+  for (const s of segs) {
+    if (s.kind === "line") {
+      loopMinX = Math.min(loopMinX, s.p1.x, s.p2.x);
+      loopMaxX = Math.max(loopMaxX, s.p1.x, s.p2.x);
+      loopMinY = Math.min(loopMinY, s.p1.y, s.p2.y);
+      loopMaxY = Math.max(loopMaxY, s.p1.y, s.p2.y);
+    } else {
+      loopMinX = Math.min(loopMinX, s.c.x - Math.abs(s.r));
+      loopMaxX = Math.max(loopMaxX, s.c.x + Math.abs(s.r));
+      loopMinY = Math.min(loopMinY, s.c.y - Math.abs(s.r));
+      loopMaxY = Math.max(loopMaxY, s.c.y + Math.abs(s.r));
+    }
+  }
+  const near = {
+    minX: loopMinX - toolR - STEP_OVERCUT_TOL_MM,
+    minY: loopMinY - toolR - STEP_OVERCUT_TOL_MM,
+    maxX: loopMaxX + toolR + STEP_OVERCUT_TOL_MM,
+    maxY: loopMaxY + toolR + STEP_OVERCUT_TOL_MM,
+  };
+  const prepared = deeper.map((region) => prepareRegion(region, near));
   const outSegs: Seg[] = [];
   const outDepth: number[] = [];
   const intoSet = new Set<string>();
