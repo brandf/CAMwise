@@ -3359,19 +3359,171 @@ export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
  * never skips a flown lobe; the slack band stays priced.
  * Infinity when the bound exceeds cap (no proof to carry
  * at candidate wall offsets) or no interior cell is found. */
+// v426lobeinradiusindex: guard index for the lattice below.
+// ~5000 cells x pointInLoop O(pts) + distToLoopExact O(segs)
+// is quadratic in outline density (dense DXF: gon2000
+// qxe10.08M, subRect5000seg qxe25.44M, comb6492 qxe33.14M).
+// Both halves indexed, byte-identical, keep-all: pip edges
+// y-bucketed by [minY,maxY) (tall edges scanned per query,
+// verbatim toggle expression on snapshot coords, a/b order
+// preserved); dist segs in a uniform AABB grid (segs spanning
+// >256 cells scanned per query, ring expansion until the
+// padded visited-rect boundary lower bound >= bestD —
+// unvisited seg AABBs are disjoint from the visited rect and
+// distToSegFull >= dist to AABB, so the min is exact).
+// Gates independent per half (cells>=256, pts>=128 / segs>=64,
+// finite |coords|<=1e6, well-formed segs); a gated-out half
+// runs the verbatim base scan, so hostile NaN/null/huge
+// forms stand (null seg throws only if dist is reached).
+// Snapshot per call, no cross-call cache. Guard grids
+// keep-all; pointInLoopIndexed/dist-grid keep-one at stack.
+function lobeInradiusIndex(
+  loop: Loop,
+  pts: Pt[],
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  cells: number,
+): { pip: ((p: Pt) => boolean) | null; dist: ((p: Pt) => number) | null } {
+  const MAG = 1e6;
+  const finiteCap = (v: number) => Number.isFinite(v) && Math.abs(v) <= MAG;
+  let pip: ((p: Pt) => boolean) | null = null;
+  if (cells >= 256 && pts.length >= 128 && pts.every((q) => q && finiteCap(q.x) && finiteCap(q.y))) {
+    const n = pts.length;
+    const ax = new Float64Array(n), ay = new Float64Array(n);
+    const bx = new Float64Array(n), by = new Float64Array(n);
+    const rows = Math.min(512, Math.max(16, Math.round(Math.sqrt(n) * 4)));
+    const rowH = (y1 - y0) / rows;
+    const buckets: number[][] = Array.from({ length: rows }, () => []);
+    const tall: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+      ax[i] = a.x; ay[i] = a.y; bx[i] = b.x; by[i] = b.y;
+      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+      const r0 = Math.min(rows - 1, Math.max(0, Math.floor((lo - y0) / rowH)));
+      const r1 = Math.min(rows - 1, Math.max(0, Math.floor((hi - y0) / rowH)));
+      if (r1 - r0 + 1 > 64) tall.push(i);
+      else for (let r = r0; r <= r1; r++) buckets[r]!.push(i);
+    }
+    pip = (p: Pt): boolean => {
+      let inside = false;
+      const row = Math.min(rows - 1, Math.max(0, Math.floor((p.y - y0) / rowH)));
+      for (const list of [buckets[row]!, tall])
+        for (const i of list)
+          if (ay[i]! > p.y !== by[i]! > p.y && p.x < ((bx[i]! - ax[i]!) * (p.y - ay[i]!)) / (by[i]! - ay[i]!) + ax[i]!)
+            inside = !inside;
+      return inside;
+    };
+  }
+  let dist: ((p: Pt) => number) | null = null;
+  const segs = loop ? loop.segs : undefined;
+  if (cells >= 256 && Array.isArray(segs) && segs.length >= 64) {
+    const m = segs.length;
+    const sX0 = new Float64Array(m), sX1 = new Float64Array(m);
+    const sY0 = new Float64Array(m), sY1 = new Float64Array(m);
+    let ok = true;
+    let gx0 = x0, gx1 = x1, gy0 = y0, gy1 = y1;
+    for (let i = 0; i < m && ok; i++) {
+      const s = segs[i]!;
+      if (!s || typeof s !== "object") { ok = false; break; }
+      if (s.kind === "line") {
+        if (!s.p1 || !s.p2 || !finiteCap(s.p1.x) || !finiteCap(s.p1.y) || !finiteCap(s.p2.x) || !finiteCap(s.p2.y)) { ok = false; break; }
+        sX0[i] = Math.min(s.p1.x, s.p2.x); sX1[i] = Math.max(s.p1.x, s.p2.x);
+        sY0[i] = Math.min(s.p1.y, s.p2.y); sY1[i] = Math.max(s.p1.y, s.p2.y);
+      } else if (s.kind === "arc") {
+        if (!s.c || !finiteCap(s.c.x) || !finiteCap(s.c.y) || !finiteCap(s.r) || !Number.isFinite(s.a0) || !Number.isFinite(s.a1)) { ok = false; break; }
+        const ar = Math.abs(s.r);
+        sX0[i] = s.c.x - ar; sX1[i] = s.c.x + ar;
+        sY0[i] = s.c.y - ar; sY1[i] = s.c.y + ar;
+      } else { ok = false; break; }
+      gx0 = Math.min(gx0, sX0[i]!); gx1 = Math.max(gx1, sX1[i]!);
+      gy0 = Math.min(gy0, sY0[i]!); gy1 = Math.max(gy1, sY1[i]!);
+    }
+    if (ok) {
+      // Seg-AABB BVH (keep-all, leaf 8, centroid median split):
+      // branch-and-bound exact nearest — node lower bound
+      // padded >= bestD prunes, distToSegFull verbatim at
+      // leaves, exact same min as the full scan.
+      const order = Array.from({ length: m }, (_, i) => i);
+      const nX0: number[] = [], nX1: number[] = [], nY0: number[] = [], nY1: number[] = [];
+      const nL: number[] = [], nR: number[] = [], nS: number[] = [], nC: number[] = [];
+      const build = (lo: number, hi: number): number => {
+        const node = nX0.length;
+        nX0.push(0); nX1.push(0); nY0.push(0); nY1.push(0);
+        nL.push(-1); nR.push(-1); nS.push(lo); nC.push(hi - lo);
+        let x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+        let cx0 = Infinity, cx1 = -Infinity, cy0 = Infinity, cy1 = -Infinity;
+        for (let k = lo; k < hi; k++) {
+          const i = order[k]!;
+          x0b = Math.min(x0b, sX0[i]!); x1b = Math.max(x1b, sX1[i]!);
+          y0b = Math.min(y0b, sY0[i]!); y1b = Math.max(y1b, sY1[i]!);
+          const cx = (sX0[i]! + sX1[i]!) / 2, cy = (sY0[i]! + sY1[i]!) / 2;
+          cx0 = Math.min(cx0, cx); cx1 = Math.max(cx1, cx);
+          cy0 = Math.min(cy0, cy); cy1 = Math.max(cy1, cy);
+        }
+        nX0[node] = x0b; nX1[node] = x1b; nY0[node] = y0b; nY1[node] = y1b;
+        if (hi - lo > 8 && (cx1 > cx0 || cy1 > cy0)) {
+          const axisX = cx1 - cx0 >= cy1 - cy0;
+          const mid = (lo + hi) >> 1;
+          const slice = order.slice(lo, hi).sort((a, b) =>
+            axisX
+              ? sX0[a]! + sX1[a]! - (sX0[b]! + sX1[b]!)
+              : sY0[a]! + sY1[a]! - (sY0[b]! + sY1[b]!),
+          );
+          for (let k = lo; k < hi; k++) order[k] = slice[k - lo]!;
+          nL[node] = build(lo, mid);
+          nR[node] = build(mid, hi);
+          nC[node] = 0;
+        }
+        return node;
+      };
+      build(0, m);
+      const nodeLb = (node: number, p: Pt): number =>
+        Math.hypot(
+          Math.max(nX0[node]! - p.x, 0, p.x - nX1[node]!),
+          Math.max(nY0[node]! - p.y, 0, p.y - nY1[node]!),
+        );
+      dist = (p: Pt): number => {
+        let bestD = Infinity;
+        // Nearer child first: a tight bestD early is what
+        // makes the lower-bound prune bite.
+        const stack: [number, number][] = [[0, nodeLb(0, p)]];
+        while (stack.length) {
+          const [node, lb] = stack.pop()!;
+          if (lb * (1 - 1e-12) - 1e-9 >= bestD) continue;
+          if (nC[node]! > 0) {
+            for (let k = nS[node]!; k < nS[node]! + nC[node]!; k++)
+              bestD = Math.min(bestD, distToSegFull(p, segs[order[k]!]!));
+          } else {
+            const l = nL[node]!, r = nR[node]!;
+            const ll = nodeLb(l, p), lr = nodeLb(r, p);
+            if (ll <= lr) stack.push([r, lr], [l, ll]);
+            else stack.push([l, ll], [r, lr]);
+          }
+        }
+        return bestD;
+      };
+    }
+  }
+  return { pip, dist };
+}
+
 export function loopLobeInradiusMm(loop: Loop, pts: Pt[], cap = Infinity): number {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   if (!(x1 > x0) || !(y1 > y0)) return Infinity;
   const step = Math.max(0.05, Math.sqrt(((x1 - x0) * (y1 - y0)) / 5000));
+  const cells = Math.ceil((x1 - x0) / step) * Math.ceil((y1 - y0) / step);
+  const index = lobeInradiusIndex(loop, pts, x0, x1, y0, y1, cells);
   let best = 0;
   const p = { x: 0, y: 0 };
   for (let x = x0 + step / 2; x < x1; x += step) {
     for (let y = y0 + step / 2; y < y1; y += step) {
       p.x = x; p.y = y;
-      if (!pointInLoop(p, pts)) continue;
-      const d = distToLoopExact(p, loop);
+      if (!(index.pip ? index.pip(p) : pointInLoop(p, pts))) continue;
+      const d = index.dist ? index.dist(p) : distToLoopExact(p, loop);
       if (d > best) {
         best = d;
         if (best > cap) return Infinity;
