@@ -49,17 +49,28 @@
 // - Gate = descriptor-consistent rect-minus-slots
 //   stored form only: single loop, no loop_rings /
 //   islands / children, winding not CW, shrink ~8
-//   (sharp rectilinear), plausible ledge set, every
-//   notch axis-aligned touching exactly one bbox edge
-//   and inside the bbox, notches disjoint, orig =
-//   2*depth+width, area/perimeter matching the
-//   rect-minus-slots reconstruction within descriptor
-//   slack (D18.80: area diff 7.465 of 13039.9 recon,
-//   perim diff 1.717 of 707 recon). L-shape / arc-bulge
-//   / filleted outlines also flew ledge-centre-better
-//   (L1 44.77 vs 74.30, A1 24.78 vs 66.53) but their
-//   stored records cannot prove the class — they keep
-//   the centroid (filed boundary).
+//   (sharp rectilinear), corner_radius_mm <= tol, no
+//   start_mm / tip_arcs / filled_tip_arcs / angles
+//   record, plausible ledge set accounting for EVERY
+//   notch (extra non-ledge notch refuses), every notch
+//   axis-aligned touching exactly one bbox edge and
+//   inside the bbox, notches disjoint, depth = inward
+//   extent from the touched edge, thin (along-edge
+//   extent) == width_mm == mouth_mm, orig =
+//   2*depth+thin, area/perimeter matching the
+//   rect-minus-slots reconstruction over the full notch
+//   set within descriptor slack (D18.80: area diff
+//   7.465 of 13039.9 recon, perim diff 1.717 of 707
+//   recon). L-shape / arc-bulge / filleted outlines
+//   also flew ledge-centre-better (L1 44.77 vs 74.30,
+//   A1 24.78 vs 66.53) but their stored records cannot
+//   prove the class — they keep the centroid (filed
+//   boundary). (Gate corrected in the verifier-§5 fix
+//   round: as first landed it filtered non-ledge
+//   notches out instead of refusing, took depth =
+//   max(nw,nh) regardless of touched edge, and left
+//   corner_radius/start/tip_arcs/angles/mouth unchecked
+//   — hostile cases below pin each refusal.)
 //
 // Run: bun test lib/pipeline/filled_stored_anchor.test.ts
 import { describe, test, expect } from "bun:test";

@@ -18347,14 +18347,21 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // gate/ring anchors above), single loop, no islands/
   // children, winding not CW, shrink ~8 (sharp
   // rectilinear; filleted/arc outlines keep centroid),
-  // plausible ledge set whose every notch is axis-
-  // aligned, touches exactly one bbox edge, lies inside
-  // the bbox, is disjoint from the others, and carries
-  // orig = 2*depth+width, with area/perimeter matching
+  // no corner radius past tol, no start_mm / tip_arcs /
+  // filled_tip_arcs / angles record (a start or tangent-
+  // arc record is not this stored form), and a plausible
+  // ledge set accounting for EVERY notch on the record
+  // (an extra non-ledge notch breaks the descriptor
+  // proof — reconstruction runs over the full set), each
+  // notch axis-aligned, touching exactly one bbox edge,
+  // inside the bbox, disjoint from the others, depth =
+  // the inward extent from the touched edge, thin (the
+  // along-edge extent) == width_mm == mouth_mm, and
+  // orig = 2*depth+thin, with area/perimeter matching
   // the rect-minus-slots reconstruction within
   // descriptor slack (D18.80 diffs 7.465 mm2 / 1.717 mm).
-  // L-shape/arc/hostile records fail the reconstruction
-  // and keep the centroid below.
+  // L-shape/arc/hostile records fail the gate and keep
+  // the centroid below.
   if (
     op === "pocket" &&
     loopCount(L) === 1 &&
@@ -18363,6 +18370,15 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     (est.islands?.length ?? 0) === 0 &&
     (est.island_count === undefined || est.island_count === 0) &&
     (est.loop_rings === undefined || est.loop_rings.length === 0) &&
+    (est.corner_radius_mm === undefined || est.corner_radius_mm === null ||
+      (typeof est.corner_radius_mm === "number" &&
+        Number.isFinite(est.corner_radius_mm) &&
+        est.corner_radius_mm >= 0 && est.corner_radius_mm <= 0.01)) &&
+    est.start_mm === undefined &&
+    est.tip_arcs === undefined &&
+    est.filled_tip_arcs === undefined &&
+    est.corner_angles_deg === undefined &&
+    (est as { angles?: unknown }).angles === undefined &&
     plausibleRecordBox(est.bbox_mm) &&
     typeof est.shrink === "number" && Math.abs(est.shrink - 8) <= 0.05 &&
     typeof est.area_mm2 === "number" && Number.isFinite(est.area_mm2) &&
@@ -18370,10 +18386,11 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   ) {
     const bbox = est.bbox_mm;
     const perim = est.perimeter_mm;
-    const ledgeSet = (Array.isArray(est.notches) ? est.notches : [])
-      .filter((n) => isLedgeNotch(n, toolR, perim));
+    const notches = Array.isArray(est.notches) ? est.notches : [];
+    const ledgeSet = notches.filter((n) => isLedgeNotch(n, toolR, perim));
     if (
       ledgeSet.length > 0 && ledgeSet.length <= 64 &&
+      ledgeSet.length === notches.length &&
       plausibleLedgeSet(ledgeSet, perim) &&
       ledgeSet.reduce((sum, n) => sum + (n.orig_mm - n.mouth_mm), 0) < perim
     ) {
@@ -18386,23 +18403,30 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
         const nw = nb[2] - nb[0];
         const nh = nb[3] - nb[1];
         // Inside the bbox, touching exactly one edge; the
-        // inward extent is the slot depth, the thin
-        // dimension its width.
+        // inward extent from that edge is the slot depth,
+        // the along-edge extent its width — never
+        // max/min(nw,nh) regardless of orientation (a
+        // tall-thin left-edge record is not a deep slot).
+        const touchX =
+          Math.abs(nb[0] - bbox[0]) <= tol ||
+          Math.abs(nb[2] - bbox[2]) <= tol;
         const touches = [
           Math.abs(nb[0] - bbox[0]) <= tol,
           Math.abs(nb[2] - bbox[2]) <= tol,
           Math.abs(nb[1] - bbox[1]) <= tol,
           Math.abs(nb[3] - bbox[3]) <= tol,
         ].filter(Boolean).length;
-        const depth = Math.max(nw, nh);
-        const thin = Math.min(nw, nh);
+        const depth = touchX ? nw : nh;
+        const thin = touchX ? nh : nw;
         if (
           touches !== 1 ||
           nb[0] < bbox[0] - tol || nb[1] < bbox[1] - tol ||
           nb[2] > bbox[2] + tol || nb[3] > bbox[3] + tol ||
+          depth <= 0 || thin <= 0 ||
           Math.abs(thin - ledgeSet[i]!.width_mm) > tol ||
+          Math.abs(thin - ledgeSet[i]!.mouth_mm) > tol ||
           Math.abs(ledgeSet[i]!.orig_mm - (2 * depth + thin)) > tol ||
-          depth >= (nw >= nh ? bbox[2] - bbox[0] : bbox[3] - bbox[1])
+          depth >= (touchX ? bbox[2] - bbox[0] : bbox[3] - bbox[1])
         ) ok = false;
         for (let j = i + 1; j < ledgeSet.length && ok; j++) {
           const ob = ledgeSet[j]!.bbox_mm;
