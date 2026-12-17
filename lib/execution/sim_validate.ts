@@ -64,6 +64,7 @@ import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, 
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
+import { simLoopIndex, polyRowCrossings, insideCrossings } from "./sim_loop_index.ts";
 import {
   CHUNK_COLS, MAX_INTERVALS,
   gridColumnInterval,
@@ -1438,17 +1439,28 @@ export function buildStockOverlay(
         // polygons); only a boundary column could differ, and
         // those are excused by edgeAt.
         loMap = new Float32Array(nx * ny).fill(l.z_top_mm);
-        for (let col = 0; col < nx * ny; col++) {
-          if (!m[col]) continue;
-          const cx = x0 + ((col % nx) + 0.5) * pitchMm;
-          const cy = y0 + (Math.floor(col / nx) + 0.5) * pitchMm;
-          const p = { x: cx, y: cy };
-          for (let li = 0; li < l.loops.length; li++) {
-            const loop = l.loops[li]!;
-            if (!loop.closed) continue;
-            if (!pointInPolygon(cx, cy, loopPtsByLi[li]!)) continue;
-            loMap[col] = vcarveFloorMm(distToLoopExact(p, loop), prof.angleDeg, prof.diameterMm, l.z_top_mm);
-            break;
+        // v426simverifyindex: row crossings (pointInPolygon
+        // arithmetic verbatim) + capped-clearance index (the
+        // floor saturates at dia/2); null -> exact base scan.
+        const clearIndex = l.loops.map((loop) =>
+          simLoopIndex(loop.segs, prof.diameterMm / 2));
+        for (let j = 0; j < ny; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          const crossings = loopPtsByLi.map((pts) => polyRowCrossings(pts, cy));
+          for (let i = 0; i < nx; i++) {
+            const col = j * nx + i;
+            if (!m[col]) continue;
+            const cx = x0 + (i + 0.5) * pitchMm;
+            const p = { x: cx, y: cy };
+            for (let li = 0; li < l.loops.length; li++) {
+              const loop = l.loops[li]!;
+              if (!loop.closed) continue;
+              if (!insideCrossings(crossings[li]!, cx)) continue;
+              const clearance = clearIndex[li]?.capped(p, prof.diameterMm / 2)
+                ?? distToLoopExact(p, loop);
+              loMap[col] = vcarveFloorMm(clearance, prof.angleDeg, prof.diameterMm, l.z_top_mm);
+              break;
+            }
           }
         }
       }

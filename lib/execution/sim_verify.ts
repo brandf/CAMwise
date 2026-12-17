@@ -69,10 +69,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
-import { loopPoints, segPoints, pointInLoop, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
+import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
 import { CamwiseError, throwIfCancelled } from "../model/index.ts";
 
 type OpEntry = {
@@ -302,6 +303,10 @@ export function fillVCarve(
     if (p.y > yHi) yHi = p.y;
   }
   const [j0, j1] = rowsInSpan(grid, yLo, yHi);
+  // v426simverifyindex: the floor saturates at clearance
+  // dia/2, so a capped index answers byte-identically;
+  // null (small/hostile/bad dia) -> exact scan as base.
+  const clearIndex = simLoopIndex(loop.segs, diaMm / 2);
   const xs: number[] = [];
   for (let j = j0; j <= j1; j++) {
     const y = y0 + (j + 0.5) * pitch;
@@ -320,7 +325,7 @@ export function fillVCarve(
       const [i0, i1] = colsInSpan(grid, xs[k]!, xs[k + 1]!);
       for (let i = i0; i <= i1; i++) {
         const x = x0 + (i + 0.5) * pitch;
-        const clearance = distToLoopExact({ x, y }, loop);
+        const clearance = clearIndex?.capped({ x, y }, diaMm / 2) ?? distToLoopExact({ x, y }, loop);
         const fl = vcarveFloorMm(clearance, angleDeg, diaMm, zTopMm);
         const idx = row + i;
         if (fl < F[idx]) F[idx] = fl;
@@ -699,15 +704,19 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
         }
         const step = 0.5;
+        const insetIndex = loopPts.map((pts) => simPolyIndex(pts, inset));
         for (let y = yLo + step / 2; y <= yHi; y += step) {
+          const crossings = polys.map((poly) => loopRowCrossings(poly, y));
           for (let x = xLo + step / 2; x <= xHi; x += step) {
             const p = { x, y };
             let insideCount = 0;
-            for (const poly of polys) if (pointInLoop(p, poly)) insideCount++;
+            for (const xs of crossings) if (insideCrossings(xs, x)) insideCount++;
             if (insideCount % 2 === 0) continue;
             let ok = true;
-            for (const pts of loopPts) {
-              if (distToLoop(p, pts) <= inset) { ok = false; break; }
+            for (let li = 0; li < loopPts.length; li++) {
+              const near = insetIndex[li]?.within(p, inset, true)
+                ?? distToLoop(p, loopPts[li]!) <= inset;
+              if (near) { ok = false; break; }
             }
             if (ok) cand.push(p);
           }
@@ -800,12 +809,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
           }
           const step = 0.5;
+          const exactIndex = jl.loops.map((loop) =>
+            simLoopIndex(loop.segs, Math.max(inset, diaMm / 2)));
           for (let y = yLo + step / 2; y <= yHi; y += step) {
+            const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
             for (let x = xLo + step / 2; x <= xHi; x += step) {
               const p = { x, y };
               let containing: number | null = null;
               for (let li = 0; li < jl.loops.length; li++) {
-                if (jl.loops[li]!.closed && !skipped.has(li) && pointInLoop(p, loopPtsFineList[li]!)) {
+                if (jl.loops[li]!.closed && !skipped.has(li) && insideCrossings(crossings[li]!, x)) {
                   containing = li;
                   break;
                 }
@@ -814,10 +826,14 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               let ok = true;
               for (let li = 0; li < jl.loops.length; li++) {
                 if (!jl.loops[li]!.closed || skipped.has(li)) continue;
-                if (distToLoopExact(p, jl.loops[li]!) <= inset) { ok = false; break; }
+                const near = exactIndex[li]?.within(p, inset, true)
+                  ?? distToLoopExact(p, jl.loops[li]!) <= inset;
+                if (near) { ok = false; break; }
               }
               if (!ok) continue;
-              cand.push({ p, floor: vcarveFloorMm(distToLoopExact(p, jl.loops[containing]!), angleDeg, diaMm, zTop) });
+              const clearance = exactIndex[containing]?.capped(p, diaMm / 2)
+                ?? distToLoopExact(p, jl.loops[containing]!);
+              cand.push({ p, floor: vcarveFloorMm(clearance, angleDeg, diaMm, zTop) });
             }
           }
           const stride = Math.max(1, Math.ceil(cand.length / 2000));
@@ -1157,7 +1173,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // separately and reported, never silently dropped.
     const sagitta = pitch / 4;
     const boundaryTol = sagitta + pitch / 2;
-    const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number }[] = [];
+    const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number; index?: SimLoopIndex | null }[] = [];
     for (const jl of loaded.layers) {
       for (const loop of jl.loops) {
         const pts = loopPointsFine(loop, pitch);
@@ -1194,7 +1210,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       const p = { x, y };
       for (const l of loopPtsAll) {
         if (x < l.x0 - boundaryTol || x > l.x1 + boundaryTol || y < l.y0 - boundaryTol || y > l.y1 + boundaryTol) continue;
-        if (distToLoop(p, l.pts) < boundaryTol) return true;
+        if (l.index === undefined) l.index = simPolyIndex(l.pts, boundaryTol);
+        const near = l.index?.within(p, boundaryTol, false)
+          ?? distToLoop(p, l.pts) < boundaryTol;
+        if (near) return true;
       }
       return false;
     };
