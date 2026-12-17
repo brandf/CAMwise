@@ -793,7 +793,16 @@ describe("VALIDATION.md §4 regressions", () => {
       // 9dp-exact, so base emission/layout byte-identical on
       // this job; measured fresh solo exact T24 recipe,
       // verifier adjudicate3 job.json planA 9544.8).
-      expect(planA.total_seconds).toBe(9544.8);
+      // v426filledapproach fix-round re-pin: 9544.8 ->
+      // 9541.4 (-3.4 priced travel: fresh D18.80 left-edge
+      // start [27.525,28.525] now passes the E3 filled gate
+      // with per-ring identity proof, anchor = exact flown
+      // entry/exit; travel 3136.8mm/59.5s -> 2966.2mm/56.1s,
+      // cutting 8344.8 -> 8341.4, approach 3.2, changes
+      // 4/1200; measured fresh gated exact T24 recipe on
+      // tip a12ada25 / v4 dab3910a, harness
+      // v426filledapproach_fix_t24_2026-12-16.log round3).
+      expect(planA.total_seconds).toBe(9541.4);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
