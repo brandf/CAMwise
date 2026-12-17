@@ -5572,6 +5572,7 @@ export {
   distToLoop,
   distToLoopExact,
   distToSeg,
+  distToSegFull,
   fmtTrace,
   lineLineIntersect,
   nestingDepth,

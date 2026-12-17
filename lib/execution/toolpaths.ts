@@ -97,7 +97,7 @@ import { join, basename } from "node:path";
 import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
-  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, pointInLoopExact, distToLoop, distToLoopExact, distToSeg, dist,
+  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, pointInLoopExact, distToLoop, distToLoopExact, distToSeg, distToSegFull, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
@@ -3447,6 +3447,194 @@ function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: 
   return { narrow, wide };
 }
 
+/** Walk index for extendVCarveChainEnds (v426chainendwalkindex):
+ * the extension walk rescanned the unchanged loop per 0.1mm
+ * step — pointInLoop O(pts) + distToLoopExact O(segs), <=21
+ * queries per chain end (~26/chain on a real comb; a subdivided
+ * comb50 is 1050 + 1000 queries over 4060 segs). Each half is
+ * indexed lazily: the first 16 queries of a half run verbatim,
+ * so a walk that breaks early never pays a build, and query
+ * 17+ builds that half's index once per call (snapshot, no
+ * cross-call cache; failed validation = verbatim for the rest
+ * of the call). Identical verdicts/values, so extended chains
+ * are byte-identical:
+ * - inside: y-band edge index (the pointinloopgrid /
+ *   facinggrid inside form — keep one at stack). An edge
+ *   toggles only for minY <= p.y < maxY; edges are inserted
+ *   into every band they span (tall edges, spanning > nb/4
+ *   bands, go to an always-scanned list; zero-height edges
+ *   never toggle), candidates run the verbatim pointInLoop
+ *   toggle, and parity xor is order-free. p.y outside
+ *   [y0, y1) toggles nothing.
+ * - clearance: AABB BVH over the segs (line endpoint bbox;
+ *   arc tight endpoint + cardinal bbox, span verbatim, pad
+ *   1e-7 + 1e-9r; median split, leaf <= 8). The exact min is
+ *   required (it is appended as the point's clearance), so a
+ *   node is pruned only when its bbox lower bound exceeds
+ *   best + 1e-7 + 1e-9|best| — pruned segs provably cannot
+ *   attain the min — and leaves run verbatim distToSegFull.
+ * Verbatim fallback per half: fewer than 128 pts/segs, any
+ * non-finite or |coord| > 1e7 point/seg field, negative arc
+ * radius, non-finite angle, zero y extent, or a non-finite /
+ * huge query (the NaN-clearance poison is preserved). */
+function chainEndWalkIndex(
+  pts: Pt[], loop: Loop,
+): { inside: (p: Pt) => boolean; clearance: (p: Pt) => number } {
+  const bounded = (v: number): boolean => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  let insideQueries = 0;
+  let insideState: {
+    bands: number[][]; tall: number[]; y0: number; y1: number; nb: number;
+  } | null | undefined;
+  const inside = (p: Pt): boolean => {
+    if (!bounded(p.x) || !bounded(p.y)) return pointInLoop(p, pts);
+    insideQueries++;
+    if (insideQueries <= 16 || pts.length < 128) return pointInLoop(p, pts);
+    if (insideState === undefined) {
+      insideState = null;
+      let y0 = Infinity, y1 = -Infinity, ok = true;
+      for (const q of pts) {
+        if (!bounded(q.x) || !bounded(q.y)) { ok = false; break; }
+        y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+      if (ok && y1 > y0) {
+        const nb = Math.max(1, Math.ceil(Math.sqrt(pts.length)));
+        const bandOf = (y: number): number =>
+          Math.max(0, Math.min(nb - 1, Math.floor(((y - y0) / (y1 - y0)) * nb)));
+        const bands: number[][] = Array.from({ length: nb }, () => []);
+        const tall: number[] = [];
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const a = pts[i]!, b = pts[j]!;
+          if (a.y === b.y) continue;
+          const blo = bandOf(Math.min(a.y, b.y));
+          const bhi = bandOf(Math.max(a.y, b.y));
+          if (bhi - blo > nb / 4) tall.push(i);
+          else for (let band = blo; band <= bhi; band++) bands[band]!.push(i);
+        }
+        insideState = { bands, tall, y0, y1, nb };
+      }
+    }
+    if (!insideState) return pointInLoop(p, pts);
+    const { bands, tall, y0, y1, nb } = insideState;
+    if (p.y < y0 || p.y >= y1) return false;
+    const band = Math.max(0, Math.min(nb - 1, Math.floor(((p.y - y0) / (y1 - y0)) * nb)));
+    let result = false;
+    for (const list of [bands[band]!, tall]) {
+      for (const i of list) {
+        const a = pts[i]!, b = pts[i === 0 ? pts.length - 1 : i - 1]!;
+        if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+          result = !result;
+        }
+      }
+    }
+    return result;
+  };
+
+  type SegBox = {
+    seg: Seg; minX: number; minY: number; maxX: number; maxY: number;
+    cx: number; cy: number;
+  };
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    left: Node | null; right: Node | null; items: SegBox[] | null;
+  };
+  let distQueries = 0;
+  let distState: Node | null | undefined;
+  const clearance = (p: Pt): number => {
+    if (!bounded(p.x) || !bounded(p.y)) return distToLoopExact(p, loop);
+    distQueries++;
+    if (distQueries <= 16 || loop.segs.length < 128) return distToLoopExact(p, loop);
+    if (distState === undefined) {
+      distState = null;
+      const items: SegBox[] = [];
+      let ok = true;
+      for (const s of loop.segs) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const grow = (q: Pt): void => {
+          minX = Math.min(minX, q.x); minY = Math.min(minY, q.y);
+          maxX = Math.max(maxX, q.x); maxY = Math.max(maxY, q.y);
+        };
+        if (s.kind === "line") {
+          if (!s.p1 || !s.p2 || !bounded(s.p1.x) || !bounded(s.p1.y)
+            || !bounded(s.p2.x) || !bounded(s.p2.y)) { ok = false; break; }
+          grow(s.p1); grow(s.p2);
+          const pad = 1e-7;
+          items.push({
+            seg: s, minX: minX - pad, minY: minY - pad,
+            maxX: maxX + pad, maxY: maxY + pad,
+            cx: (minX + maxX) / 2, cy: (minY + maxY) / 2,
+          });
+        } else {
+          if (!s.c || !bounded(s.c.x) || !bounded(s.c.y)
+            || !Number.isFinite(s.r) || s.r < 0 || s.r > 1e7
+            || !Number.isFinite(s.a0) || !Number.isFinite(s.a1)) { ok = false; break; }
+          grow(segStart(s)); grow(segEnd(s));
+          const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+          for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+            const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+            if (rel <= span + 1e-9) {
+              grow({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+            }
+          }
+          const pad = 1e-7 + 1e-9 * s.r;
+          items.push({
+            seg: s, minX: minX - pad, minY: minY - pad,
+            maxX: maxX + pad, maxY: maxY + pad,
+            cx: (minX + maxX) / 2, cy: (minY + maxY) / 2,
+          });
+        }
+      }
+      if (ok && items.length) {
+        const build = (list: SegBox[]): Node => {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+          for (const it of list) {
+            minX = Math.min(minX, it.minX); minY = Math.min(minY, it.minY);
+            maxX = Math.max(maxX, it.maxX); maxY = Math.max(maxY, it.maxY);
+            cx0 = Math.min(cx0, it.cx); cy0 = Math.min(cy0, it.cy);
+            cx1 = Math.max(cx1, it.cx); cy1 = Math.max(cy1, it.cy);
+          }
+          if (list.length <= 8 || (cx1 === cx0 && cy1 === cy0)) {
+            return { minX, minY, maxX, maxY, left: null, right: null, items: list };
+          }
+          const sorted = [...list].sort((a, b) =>
+            cx1 - cx0 >= cy1 - cy0 ? a.cx - b.cx : a.cy - b.cy);
+          const mid = sorted.length >> 1;
+          return {
+            minX, minY, maxX, maxY,
+            left: build(sorted.slice(0, mid)),
+            right: build(sorted.slice(mid)),
+            items: null,
+          };
+        };
+        distState = build(items);
+      }
+    }
+    if (!distState) return distToLoopExact(p, loop);
+    const lowerBound = (n: Node): number => Math.hypot(
+      Math.max(n.minX - p.x, p.x - n.maxX, 0),
+      Math.max(n.minY - p.y, p.y - n.maxY, 0),
+    );
+    let best = Infinity;
+    const stack: Node[] = [distState];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (lowerBound(node) > best + 1e-7 + 1e-9 * Math.abs(best)) continue;
+      if (node.items) {
+        for (const it of node.items) best = Math.min(best, distToSegFull(p, it.seg));
+      } else if (node.left && node.right) {
+        // Nearer child last on the stack, so it is visited first.
+        if (lowerBound(node.left) <= lowerBound(node.right)) {
+          stack.push(node.right, node.left);
+        } else {
+          stack.push(node.left, node.right);
+        }
+      }
+    }
+    return best;
+  };
+  return { inside, clearance };
+}
+
 /** Extend each centerline chain's ends toward the outline walls
  * (V4.16-C). A ridge point needs clearance >= the grid pitch, so a
  * chain ends ~a pitch short of a corner or outline end — and the
@@ -3496,6 +3684,7 @@ export function extendVCarveChainEnds(
       if (!vertices.some((v) => Math.hypot(v.x - p.x, v.y - p.y) < 1e-6)) vertices.push(p);
     }
   }
+  const walkIndex = chainEndWalkIndex(pts, loop);
   const walk = (px: number, py: number, ux: number, uy: number): VCarveCenterPoint[] => {
     const added: VCarveCenterPoint[] = [];
     let x = px;
@@ -3504,8 +3693,8 @@ export function extendVCarveChainEnds(
       x += ux * step;
       y += uy * step;
       const p = { x, y };
-      if (!pointInLoop(p, pts)) break;
-      const clearance = distToLoopExact(p, loop);
+      if (!walkIndex.inside(p)) break;
+      const clearance = walkIndex.clearance(p);
       if (clearance < minClearance) break;
       added.push({ x, y, clearance });
     }
