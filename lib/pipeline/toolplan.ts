@@ -41,6 +41,8 @@ import {
   offsetLoopAll,
   pointInLoop,
   areaOf,
+  norm as angleNorm,
+  TAU,
   segEnd,
   segPoints,
   segReverse,
@@ -20360,6 +20362,233 @@ function facingOutlinesWellFormed(
   return true;
 }
 
+/** Grid index for facingRasterReplication's keep() halves
+ * (v426facingreplicationgridindex, the estimator twin of
+ * facinggridindex's execution facingRaster site): keep(x, y)
+ * = pointInLoop(p, pts) && distToLoopExact(p, loop) >=
+ * toolR - 0.01 over ~gridQueries grid/snap queries, each
+ * half O(items) verbatim — quadratic on a dense outline.
+ * Both halves are indexed or the residual dominates; each
+ * half falls back verbatim independently below its threshold
+ * (queries < 256 or items <= 64), so few/small outlines are
+ * byte-identical by construction. Verdicts are exact:
+ * inside parity is xor order-free over the verbatim toggle
+ * expression, and the dist half is an existence boolean
+ * (some seg with distToSegFull < T) over verbatim leaves,
+ * pruned only when the AABB lower bound clears T by a
+ * rounding margin. connectSafe stays verbatim (few queries).
+ * AABB builder keep-one at stack across the guard-index
+ * sites (facinggridindex / pocketinradiusgridindex are
+ * disjoint sites); pointInLoop / distToLoopExact keep-one
+ * as the verbatim leaf/fallback here. */
+function facingReplicationInsideIndex(
+  pts: Pt[],
+  queries: number,
+): ((x: number, y: number) => boolean) | null {
+  if (queries < 256 || pts.length <= 64) return null;
+  let yMin = Infinity;
+  let yMax = -Infinity;
+  for (const p of pts) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+    if (p.y < yMin) yMin = p.y;
+    if (p.y > yMax) yMax = p.y;
+  }
+  if (!(yMax > yMin)) return null;
+  const nb = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(pts.length))));
+  const bucketH = (yMax - yMin) / nb;
+  type Edge = { ax: number; ay: number; bx: number; by: number };
+  const buckets: Edge[][] = Array.from({ length: nb }, () => []);
+  const always: Edge[] = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i]!;
+    const b = pts[j]!;
+    const edge: Edge = { ax: a.x, ay: a.y, bx: b.x, by: b.y };
+    const lo = Math.max(
+      0,
+      Math.min(nb - 1, Math.floor((Math.min(a.y, b.y) - yMin) / bucketH)),
+    );
+    const hi = Math.max(
+      0,
+      Math.min(nb - 1, Math.floor((Math.max(a.y, b.y) - yMin) / bucketH)),
+    );
+    if (hi - lo + 1 > Math.max(4, nb / 4)) always.push(edge);
+    else for (let k = lo; k <= hi; k++) buckets[k]!.push(edge);
+  }
+  return (x: number, y: number): boolean => {
+    // pointInLoop verbatim: a non-finite query toggles no
+    // edge, and outside [yMin, yMax) every edge's
+    // a.y > y === b.y > y, so inside is false exactly.
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    if (y < yMin || y >= yMax) return false;
+    const bucket =
+      buckets[
+        Math.max(0, Math.min(nb - 1, Math.floor((y - yMin) / bucketH)))
+      ]!;
+    let inside = false;
+    for (const list of [bucket, always]) {
+      for (const e of list) {
+        if (
+          e.ay > y !== e.by > y &&
+          x < ((e.bx - e.ax) * (y - e.ay)) / (e.by - e.ay) + e.ax
+        )
+          inside = !inside;
+      }
+    }
+    return inside;
+  };
+}
+
+function facingReplicationDistIndex(
+  segs: Seg[],
+  queries: number,
+  t: number,
+): ((x: number, y: number) => boolean) | null {
+  if (queries < 256 || segs.length <= 64) return null;
+  if (!(t > 0) || t > 1e7) return null;
+  type Item = {
+    seg: Seg;
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    cx: number;
+    cy: number;
+  };
+  const items: Item[] = [];
+  for (const seg of segs) {
+    let minX: number, minY: number, maxX: number, maxY: number;
+    if (seg.kind === "line") {
+      minX = Math.min(seg.p1.x, seg.p2.x);
+      maxX = Math.max(seg.p1.x, seg.p2.x);
+      minY = Math.min(seg.p1.y, seg.p2.y);
+      maxY = Math.max(seg.p1.y, seg.p2.y);
+      if (
+        !Number.isFinite(minX + minY + maxX + maxY)
+      )
+        return null;
+    } else {
+      if (
+        !Number.isFinite(seg.c.x + seg.c.y + seg.r + seg.a0 + seg.a1) ||
+        !(seg.r > 0)
+      )
+        return null;
+      const s = segStart(seg);
+      const e = segEnd(seg);
+      minX = Math.min(s.x, e.x);
+      maxX = Math.max(s.x, e.x);
+      minY = Math.min(s.y, e.y);
+      maxY = Math.max(s.y, e.y);
+      // Tight arc bbox: cardinal extremes inside the span
+      // (span/rel verbatim from distToSegFull).
+      const span = angleNorm(seg.ccw ? seg.a1 - seg.a0 : seg.a0 - seg.a1) || TAU;
+      for (const card of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        const rel = seg.ccw
+          ? angleNorm(card - seg.a0)
+          : angleNorm(seg.a0 - card);
+        if (rel <= span) {
+          const px = seg.c.x + seg.r * Math.cos(card);
+          const py = seg.c.y + seg.r * Math.sin(card);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      }
+      const pad = 1e-7 + 1e-9 * seg.r;
+      minX -= pad;
+      minY -= pad;
+      maxX += pad;
+      maxY += pad;
+    }
+    items.push({
+      seg,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2,
+    });
+  }
+  type Node = {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    left: Node | null;
+    right: Node | null;
+    leaf: Item[] | null;
+  };
+  const build = (list: Item[]): Node => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const it of list) {
+      if (it.minX < minX) minX = it.minX;
+      if (it.minY < minY) minY = it.minY;
+      if (it.maxX > maxX) maxX = it.maxX;
+      if (it.maxY > maxY) maxY = it.maxY;
+    }
+    if (list.length <= 8)
+      return { minX, minY, maxX, maxY, left: null, right: null, leaf: list };
+    const axisX = maxX - minX >= maxY - minY;
+    const sorted = [...list].sort((a, b) =>
+      axisX ? a.cx - b.cx : a.cy - b.cy,
+    );
+    const mid = sorted.length >> 1;
+    return {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      left: build(sorted.slice(0, mid)),
+      right: build(sorted.slice(mid)),
+      leaf: null,
+    };
+  };
+  const root = build(items);
+  const pruneAt = t + 1e-7 + 1e-9 * Math.abs(t);
+  const stack: Node[] = [];
+  // Verbatim distToSegFull < t leaf (offset.ts expressions).
+  const leafBelow = (x: number, y: number, seg: Seg): boolean => {
+    if (seg.kind === "line") {
+      const dx = seg.p2.x - seg.p1.x;
+      const dy = seg.p2.y - seg.p1.y;
+      const l2 = dx * dx + dy * dy;
+      let tt = l2 ? ((x - seg.p1.x) * dx + (y - seg.p1.y) * dy) / l2 : 0;
+      tt = Math.max(0, Math.min(1, tt));
+      return Math.hypot(x - (seg.p1.x + tt * dx), y - (seg.p1.y + tt * dy)) < t;
+    }
+    const a = Math.atan2(y - seg.c.y, x - seg.c.x);
+    const span = angleNorm(seg.ccw ? seg.a1 - seg.a0 : seg.a0 - seg.a1) || TAU;
+    const rel = seg.ccw ? angleNorm(a - seg.a0) : angleNorm(seg.a0 - a);
+    if (rel <= span + 1e-9)
+      return Math.abs(Math.hypot(x - seg.c.x, y - seg.c.y) - seg.r) < t;
+    const s = segStart(seg);
+    const e = segEnd(seg);
+    return (
+      Math.min(Math.hypot(x - s.x, y - s.y), Math.hypot(x - e.x, y - e.y)) < t
+    );
+  };
+  return (x: number, y: number): boolean => {
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      const dx = x < node.minX ? node.minX - x : x > node.maxX ? x - node.maxX : 0;
+      const dy = y < node.minY ? node.minY - y : y > node.maxY ? y - node.maxY : 0;
+      // Every seg point lies in its (padded) bbox, so the
+      // bbox lower bound bounds distToSegFull below; prune
+      // only past t by a rounding margin.
+      if (Math.hypot(dx, dy) >= pruneAt) continue;
+      if (node.leaf !== null) {
+        for (const it of node.leaf) if (leafBelow(x, y, it.seg)) return true;
+      } else {
+        stack.push(node.left!, node.right!);
+      }
+    }
+    return false;
+  };
+}
+
 function facingRasterReplication(
   est: PlanInputLayer["est"],
   toolR: number,
@@ -20415,10 +20644,24 @@ function facingRasterReplication(
     // exceeds 100000 grid lines. Null = candidate fallback.
     if (!Number.isFinite(y1 - y0) || (y1 - y0) / stepover > 100_000)
       return null;
+    // Grid-indexed keep halves (v426facingreplicationgridindex):
+    // exact verdicts, verbatim fallback per half below
+    // threshold; grid/lines/runs/snap below untouched.
+    const gridQueries =
+      (Math.ceil((y1 - y0) / stepover) + 3) *
+      (Math.floor((x1 - x0) / 0.5) + 2);
+    const insideIndex = facingReplicationInsideIndex(pts, gridQueries);
+    const distIndex = facingReplicationDistIndex(
+      segs,
+      gridQueries,
+      toolR - 0.01,
+    );
     const keep = (x: number, y: number): boolean => {
-      const p = { x, y };
-      if (!pointInLoop(p, pts)) return false;
-      return distToLoopExact(p, loop) >= toolR - 0.01;
+      if (insideIndex !== null ? !insideIndex(x, y) : !pointInLoop({ x, y }, pts))
+        return false;
+      return distIndex !== null
+        ? !distIndex(x, y)
+        : distToLoopExact({ x, y }, loop) >= toolR - 0.01;
     };
     const step = 0.5;
     const snapLeft = (x: number, y: number): number => {
