@@ -860,114 +860,142 @@ export function momentBalance(
       requiredHoldDownMaxN: null,
     };
   }
+  // momentBalanceIndex (v426momentbalanceindex): contacts and
+  // pivots are few, samples are many (profile+pocket chord
+  // midpoints, re-run per greedy round), so every contact-only
+  // fact is indexed once per call instead of recomputed per
+  // sample x sense: rounded coords + at-pivot matrix (the old
+  // atPivot was 4 pyRound string formats per call, P x C in
+  // yaw + tip + per-clamp), yaw known/unknown per pivot x
+  // needSign (depends only on those two), tip hold-down
+  // dx/dy per pivot, per-clamp mu/hold and per-other-pivot
+  // lever/sv/dx/dy. Summation and max order are the base
+  // order verbatim, so every float is identical; the worst
+  // sample's per-clamp/per-pivot rows are materialised (the
+  // pyRound calls) once at the end, not per sample. Built
+  // from the live arrays per call — no cross-call cache.
   // Distinct pivot positions (a top-down clamp's hold-down and
   // friction share one point — one pivot per position).
   const pivots: Pt[] = [];
+  const pivotRx: number[] = [];
+  const pivotRy: number[] = [];
   const seen = new Set<string>();
   for (const [, c] of clampContacts) {
-    const key = `${pyRound(c.x, 3)},${pyRound(c.y, 3)}`;
+    const rx = pyRound(c.x, 3);
+    const ry = pyRound(c.y, 3);
+    const key = `${rx},${ry}`;
     if (!seen.has(key)) {
       seen.add(key);
       pivots.push({ x: c.x, y: c.y });
+      pivotRx.push(rx);
+      pivotRy.push(ry);
     }
   }
+  interface FlatContact {
+    kind: Contact["kind"];
+    x: number;
+    y: number;
+    cap: number | null;
+    mu: number | undefined;
+    normal: readonly [number, number] | undefined;
+    atPivot: boolean[];
+  }
+  const flat: FlatContact[] = clampContacts.map(([, c]) => {
+    const rx = pyRound(c.x, 3);
+    const ry = pyRound(c.y, 3);
+    return {
+      kind: c.kind,
+      x: c.x,
+      y: c.y,
+      cap: c.capacity_n,
+      mu: c.mu,
+      normal: c.normal,
+      atPivot: pivots.map((_, pi) => rx === pivotRx[pi] && ry === pivotRy[pi]),
+    };
+  });
   // Contacts grouped by clamp, for the per-clamp requirements.
-  const byClamp = new Map<number, Contact[]>();
-  for (const [ci, c] of clampContacts) {
+  const byClamp = new Map<number, number[]>();
+  clampContacts.forEach(([ci], idx) => {
     if (!byClamp.has(ci)) byClamp.set(ci, []);
-    byClamp.get(ci)!.push(c);
-  }
-  const atPivot = (c: Contact, px: number, py: number): boolean =>
-    pyRound(c.x, 3) === pyRound(px, 3) && pyRound(c.y, 3) === pyRound(py, 3);
-
-  /** (known capacity, unknown-can-help) against the force
-   * (Fx, Fy): friction and pin contacts can direct their
-   * reaction any way up to their capacity; an edge-push
-   * contact contributes only along its inward normal, and
-   * only when that normal has a component opposing the
-   * force. */
-  function lateral(Fx: number, Fy: number): [number, boolean] {
-    const fn = Math.hypot(Fx, Fy);
-    if (fn < 1e-12) return [0.0, false];
-    const ux = -Fx / fn;
-    const uy = -Fy / fn; // direction the reaction needs
-    let known = 0.0;
-    let unknown = false;
-    for (const [, c] of clampContacts) {
-      if (c.kind === "friction" || c.kind === "pin") {
-        if (c.capacity_n === null) unknown = true;
-        else known += c.capacity_n;
-      } else if (c.kind === "edge_push") {
-        const [nx, ny] = c.normal!;
-        const along = nx * ux + ny * uy;
-        if (along > 0) {
-          if (c.capacity_n === null) unknown = true;
-          else known += c.capacity_n * along;
-        }
+    byClamp.get(ci)!.push(idx);
+  });
+  // Per-pivot yaw capacity table (both needSigns, contact
+  // order) + tip hold-down list. A missing edge normal throws
+  // here exactly when the base yawAbout would reach it (not
+  // at the pivot, lever >= 1e-9); otherwise lateral/per-clamp
+  // keep their own reachability below.
+  const pivotTables = pivots.map((pivot, pi) => {
+    const yawKnown = [0.0, 0.0]; // needSign +1, -1
+    const yawUnknown = [false, false];
+    const tipList: { dx: number; dy: number; cap: number | null }[] = [];
+    for (const c of flat) {
+      if (c.kind === "hold_down" && !c.atPivot[pi]) {
+        tipList.push({ dx: c.x - pivot.x, dy: c.y - pivot.y, cap: c.cap });
       }
-    }
-    return [known, unknown];
-  }
-
-  /** (demand, known capacity, unknown-can-help) for the yaw
-   * moment about pivot (px, py) from the force at (qx, qy).
-   * A contact at another position resists with its lateral
-   * capacity times its distance from the pivot (friction/pin
-   * can direct the reaction; an edge-push contact only when
-   * its fixed direction gives a moment of the needed sign). */
-  function yawAbout(px: number, py: number, qx: number, qy: number, Fx: number, Fy: number): [number, number, boolean] {
-    const mSigned = (qx - px) * Fy - (qy - py) * Fx;
-    const demand = Math.abs(mSigned);
-    const needSign = mSigned > 0 ? -1.0 : 1.0;
-    let known = 0.0;
-    let unknown = false;
-    for (const [, c] of clampContacts) {
-      if (atPivot(c, px, py)) continue; // the pivot itself carries no couple
-      const dx = c.x - px;
-      const dy = c.y - py;
+      if (c.atPivot[pi]) continue; // the pivot itself carries no couple
+      const dx = c.x - pivot.x;
+      const dy = c.y - pivot.y;
       const lever = Math.hypot(dx, dy);
       if (lever < 1e-9) continue;
       if (c.kind === "friction" || c.kind === "pin") {
-        if (c.capacity_n === null) unknown = true;
-        else known += c.capacity_n * lever;
+        for (let si = 0; si < 2; si++) {
+          if (c.cap === null) yawUnknown[si] = true;
+          else yawKnown[si]! += c.cap * lever;
+        }
       } else if (c.kind === "edge_push") {
         const [nx, ny] = c.normal!;
         // Moment of R * normal about the pivot, per unit R.
         const s = dx * ny - dy * nx;
-        if (s * needSign > 0) {
-          if (c.capacity_n === null) unknown = true;
-          else known += c.capacity_n * Math.abs(s);
+        for (let si = 0; si < 2; si++) {
+          const needSign = si === 0 ? 1.0 : -1.0;
+          if (s * needSign > 0) {
+            if (c.cap === null) yawUnknown[si] = true;
+            else yawKnown[si]! += c.cap * Math.abs(s);
+          }
         }
       }
     }
-    return [demand, known, unknown];
-  }
-
-  /** (demand, known capacity, unknown-can-help) for the lift
-   * moment about the axis through (px, py) perpendicular to
-   * the force: demand is force x stock height; only hold-down
-   * contacts resist, at their perpendicular distance from
-   * the axis. */
-  function tipAbout(px: number, py: number, Fx: number, Fy: number): [number, number, boolean] {
-    const fn = Math.hypot(Fx, Fy);
-    if (fn < 1e-12 || zTopMm === null) return [0.0, 0.0, false];
-    const demand = fn * zTopMm;
-    // Axis direction: the tip-moment direction, perpendicular
-    // to the force in the bed plane.
-    const mx = -Fy / fn;
-    const my = Fx / fn;
-    let known = 0.0;
-    let unknown = false;
-    for (const [, c] of clampContacts) {
-      if (c.kind !== "hold_down") continue;
-      if (atPivot(c, px, py)) continue;
-      const d = Math.abs((c.x - px) * my - (c.y - py) * mx);
-      if (d < 1e-9) continue;
-      if (c.capacity_n === null) unknown = true;
-      else known += c.capacity_n * d;
+    return { yawKnown, yawUnknown, tipList };
+  });
+  // Per-clamp requirement tables: mu/hold (last contact wins,
+  // as base) and one entry per other pivot with the contact
+  // levers / edge sv / hold-down dx,dy the base recomputed
+  // per sample.
+  const clampTables = [...byClamp].map(([ci, idxs]) => {
+    let mu: number | null = null;
+    let hold: number | null = null;
+    for (const idx of idxs) {
+      const c = flat[idx]!;
+      if (c.kind === "friction") mu = c.mu ?? FRICTION_MU_DEFAULT;
+      if (c.kind === "hold_down") hold = c.cap;
     }
-    return [demand, known, unknown];
-  }
+    const entries: {
+      pi: number;
+      req: { kind: Contact["kind"]; lever: number; sv: number }[];
+      tip: { dx: number; dy: number }[];
+    }[] = [];
+    for (let pi = 0; pi < pivots.length; pi++) {
+      // Skip pivots at this clamp's own position.
+      if (idxs.some((idx) => flat[idx]!.atPivot[pi])) continue;
+      const pivot = pivots[pi]!;
+      const req: { kind: Contact["kind"]; lever: number; sv: number }[] = [];
+      const tip: { dx: number; dy: number }[] = [];
+      for (const idx of idxs) {
+        const c = flat[idx]!;
+        const dx = c.x - pivot.x;
+        const dy = c.y - pivot.y;
+        if (c.kind === "friction" || c.kind === "pin") {
+          req.push({ kind: c.kind, lever: Math.hypot(dx, dy), sv: 0 });
+        } else if (c.kind === "edge_push") {
+          const [nx, ny] = c.normal!;
+          req.push({ kind: c.kind, lever: 0, sv: dx * ny - dy * nx });
+        }
+        if (c.kind === "hold_down") tip.push({ dx, dy });
+      }
+      entries.push({ pi, req, tip });
+    }
+    return { ci, mu, hold, entries, hasOtherPivot: entries.length > 0 };
+  });
 
   function verdictComponent(demand: number, known: number, unknown: boolean): "proven" | "unproven" | "insufficient" {
     if (known + 1e-9 >= SAFETY_FACTOR * demand) return "proven";
@@ -979,8 +1007,8 @@ export function momentBalance(
     maxReq: number | null;
     sample: CutSample;
     sense: 1 | -1;
-    perClampReq: WorkholdingBalance["per_clamp"];
-    pivotRows: WorkholdingBalance["per_pivot"];
+    perClampRaw: { reqHold: number; reqLat: number }[];
+    pivotRaw: { yd: number; yk: number; yu: boolean; td: number; tk: number; tu: boolean }[];
     cutVerdict: "proven" | "unproven" | "insufficient";
   }
   let worst: Worst | null = null;
@@ -989,119 +1017,175 @@ export function momentBalance(
     for (const sense of [1.0, -1.0] as const) {
       const Fx = sense * s.force * s.tx;
       const Fy = sense * s.force * s.ty;
-      const [latKnown, latUnknown] = lateral(Fx, Fy);
+      const fn = Math.hypot(Fx, Fy);
+      // Lateral: friction/pin any direction, edge-push only
+      // along its inward normal opposing the force. Contact
+      // order (hence summation order) is the base order.
+      let latKnown = 0.0;
+      let latUnknown = false;
+      if (!(fn < 1e-12)) {
+        const ux = -Fx / fn;
+        const uy = -Fy / fn; // direction the reaction needs
+        for (const c of flat) {
+          if (c.kind === "friction" || c.kind === "pin") {
+            if (c.cap === null) latUnknown = true;
+            else latKnown += c.cap;
+          } else if (c.kind === "edge_push") {
+            const [nx, ny] = c.normal!;
+            const along = nx * ux + ny * uy;
+            if (along > 0) {
+              if (c.cap === null) latUnknown = true;
+              else latKnown += c.cap * along;
+            }
+          }
+        }
+      }
       const lat = verdictComponent(s.force, latKnown, latUnknown);
+      // Yaw moment about each pivot, shared by the per-clamp
+      // requirements and the pivot verdicts (identical float).
+      const mSignedArr = pivots.map((pivot) => (s.x - pivot.x) * Fy - (s.y - pivot.y) * Fx);
+      // Tip axis direction, perpendicular to the force.
+      const mx = -Fy / fn;
+      const my = Fx / fn;
       // Required hold-down / lateral capacity per clamp at
       // this cut: what clamp i would need if it alone
       // resisted the worst moment about each other pivot.
-      const perClampReq: WorkholdingBalance["per_clamp"] = {};
-      for (const [ci, contacts] of byClamp) {
-        let mu: number | null = null;
-        let hold: number | null = null;
-        for (const c of contacts) {
-          if (c.kind === "friction") mu = c.mu ?? FRICTION_MU_DEFAULT;
-          if (c.kind === "hold_down") hold = c.capacity_n;
-        }
+      const perClampRaw: { reqHold: number; reqLat: number }[] = [];
+      let anyHasOther = false;
+      let rawMaxHold = 0.0;
+      for (const ct of clampTables) {
         let reqHold = 0.0;
         let reqLat = 0.0;
-        let hasOtherPivot = false;
-        for (const pivot of pivots) {
-          // Skip pivots at this clamp's own position.
-          if (contacts.some((c) => atPivot(c, pivot.x, pivot.y))) continue;
-          hasOtherPivot = true;
-          const mSigned = (s.x - pivot.x) * Fy - (s.y - pivot.y) * Fx;
+        for (const entry of ct.entries) {
+          const mSigned = mSignedArr[entry.pi]!;
           const m = Math.abs(mSigned);
           const needSign = mSigned > 0 ? -1.0 : 1.0;
-          for (const c of contacts) {
-            const dx = c.x - pivot.x;
-            const dy = c.y - pivot.y;
-            const lever = Math.hypot(dx, dy);
-            if (c.kind === "friction" || c.kind === "pin") {
-              if (lever > 1e-9) {
-                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / lever);
-                if (mu) {
-                  reqHold = Math.max(reqHold, (m * SAFETY_FACTOR) / (mu * lever));
+          for (const rc of entry.req) {
+            if (rc.kind === "friction" || rc.kind === "pin") {
+              if (rc.lever > 1e-9) {
+                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / rc.lever);
+                if (ct.mu) {
+                  reqHold = Math.max(reqHold, (m * SAFETY_FACTOR) / (ct.mu * rc.lever));
                 }
               }
-            } else if (c.kind === "edge_push") {
-              const [nx, ny] = c.normal!;
-              const sv = dx * ny - dy * nx;
-              if (sv * needSign > 0 && Math.abs(sv) > 1e-9) {
-                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / Math.abs(sv));
+            } else if (rc.kind === "edge_push") {
+              if (rc.sv * needSign > 0 && Math.abs(rc.sv) > 1e-9) {
+                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / Math.abs(rc.sv));
               }
             }
           }
           // Lift: this clamp's hold-down resisting the tip
           // about the axis through the pivot.
-          if (zTopMm !== null) {
-            const fn = Math.hypot(Fx, Fy);
-            if (fn > 1e-12) {
-              const mx = -Fy / fn;
-              const my = Fx / fn;
-              for (const c of contacts) {
-                if (c.kind !== "hold_down") continue;
-                const d = Math.abs((c.x - pivot.x) * my - (c.y - pivot.y) * mx);
-                if (d > 1e-9) {
-                  reqHold = Math.max(reqHold, (s.force * zTopMm * SAFETY_FACTOR) / d);
-                }
+          if (zTopMm !== null && fn > 1e-12) {
+            for (const tc of entry.tip) {
+              const d = Math.abs(tc.dx * my - tc.dy * mx);
+              if (d > 1e-9) {
+                reqHold = Math.max(reqHold, (s.force * zTopMm * SAFETY_FACTOR) / d);
               }
             }
           }
         }
-        // With no other pivot there is no couple to resist
-        // about — the requirement is undefined, not zero (a
-        // single contact can never balance a moment); null
-        // says so instead of printing a false 0.00 N.
-        perClampReq[String(ci)] = {
-          required_hold_down_n: hasOtherPivot ? (reqHold > 0 ? pyRound(reqHold, 2) : 0.0) : null,
-          required_lateral_n: hasOtherPivot ? (reqLat > 0 ? pyRound(reqLat, 2) : 0.0) : null,
-          hold_down_rated_n: hold,
-        };
+        perClampRaw.push({ reqHold, reqLat });
+        if (ct.hasOtherPivot) {
+          anyHasOther = true;
+          if (reqHold > rawMaxHold) rawMaxHold = reqHold;
+        }
       }
       // Verdict at this cut: the worst component over the
       // lateral check and every pivot's yaw + tip.
       let cutVerdict = lat;
-      const pivotRows: WorkholdingBalance["per_pivot"] = [];
-      for (const pivot of pivots) {
-        const [yd, yk, yu] = yawAbout(pivot.x, pivot.y, s.x, s.y, Fx, Fy);
+      const pivotRaw: Worst["pivotRaw"] = [];
+      for (let pi = 0; pi < pivots.length; pi++) {
+        const mSigned = mSignedArr[pi]!;
+        const yd = Math.abs(mSigned);
+        const si = mSigned > 0 ? 1 : 0; // needSign -1 : +1
+        const table = pivotTables[pi]!;
+        const yk = table.yawKnown[si]!;
+        const yu = table.yawUnknown[si]!;
         const yv = verdictComponent(yd, yk, yu);
-        const [td, tk, tu] = tipAbout(pivot.x, pivot.y, Fx, Fy);
+        let td = 0.0;
+        let tk = 0.0;
+        let tu = false;
+        if (!(fn < 1e-12) && zTopMm !== null) {
+          td = fn * zTopMm;
+          for (const tc of table.tipList) {
+            const d = Math.abs(tc.dx * my - tc.dy * mx);
+            if (d < 1e-9) continue;
+            if (tc.cap === null) tu = true;
+            else tk += tc.cap * d;
+          }
+        }
         const tv = verdictComponent(td, tk, tu);
         if (yv === "insufficient" || tv === "insufficient") {
           cutVerdict = "insufficient";
         } else if (cutVerdict !== "insufficient" && (yv === "unproven" || tv === "unproven")) {
           cutVerdict = "unproven";
         }
-        pivotRows.push({
-          pivot_x_mm: pyRound(pivot.x, 3),
-          pivot_y_mm: pyRound(pivot.y, 3),
-          yaw_moment_n_mm: pyRound(yd, 2),
-          yaw_known_capacity_n_mm: pyRound(yk, 2),
-          yaw_unknown: yu,
-          tip_moment_n_mm: pyRound(td, 2),
-          tip_known_capacity_n_mm: pyRound(tk, 2),
-          tip_unknown: tu,
-        });
+        pivotRaw.push({ yd, yk, yu, td, tk, tu });
       }
       if (cutVerdict === "insufficient") {
         overall = "insufficient";
       } else if (overall !== "insufficient" && cutVerdict === "unproven") {
         overall = "unproven";
       }
+      // maxReq in the base is the max over clamps of
+      // pyRound(reqHold, 2) (0.0 when reqHold <= 0 or NaN,
+      // null with no other pivot). pyRound is monotonic, so
+      // that is pyRound of the raw max; and when the raw max
+      // is provably not above the standing worst's rounded
+      // maxReq (|pyRound(x,2) - x| <= 0.005 + ulp slack) the
+      // rounding itself can be skipped — rounded ties keep
+      // the earlier worst exactly as the base does.
+      const candidateRaw: number | null = !anyHasOther ? null : rawMaxHold;
+      let replace = false;
       let maxReq: number | null = null;
-      for (const v of Object.values(perClampReq)) {
-        if (v.required_hold_down_n !== null && (maxReq === null || v.required_hold_down_n > maxReq)) {
-          maxReq = v.required_hold_down_n;
+      if (worst === null) {
+        replace = true;
+        maxReq = candidateRaw === null ? null : candidateRaw > 0 ? pyRound(candidateRaw, 2) : 0.0;
+      } else if (candidateRaw !== null && worst.maxReq === null) {
+        replace = true;
+        maxReq = candidateRaw > 0 ? pyRound(candidateRaw, 2) : 0.0;
+      } else if (candidateRaw !== null && worst.maxReq !== null) {
+        const provablyNotAbove =
+          Number.isFinite(candidateRaw) && candidateRaw + 0.005 + candidateRaw * 1e-12 <= worst.maxReq;
+        if (!provablyNotAbove) {
+          maxReq = candidateRaw > 0 ? pyRound(candidateRaw, 2) : 0.0;
+          replace = maxReq > worst.maxReq;
         }
       }
-      if (worst === null || (maxReq !== null && (worst.maxReq === null || maxReq > worst.maxReq))) {
-        worst = { maxReq, sample: s, sense, perClampReq, pivotRows, cutVerdict };
+      if (replace) {
+        worst = { maxReq, sample: s, sense, perClampRaw, pivotRaw, cutVerdict };
       }
     }
   }
   // Samples exist, so worst is set (the first sample sets it).
+  // Materialise the worst sample's rows (the deferred pyRound
+  // calls) exactly as the base built them per sample.
   const w = worst!;
   const worstSample = w.sample;
+  const perClampReq: WorkholdingBalance["per_clamp"] = {};
+  clampTables.forEach((ct, i) => {
+    const raw = w.perClampRaw[i]!;
+    // With no other pivot there is no couple to resist
+    // about — the requirement is undefined, not zero (a
+    // single contact can never balance a moment); null
+    // says so instead of printing a false 0.00 N.
+    perClampReq[String(ct.ci)] = {
+      required_hold_down_n: ct.hasOtherPivot ? (raw.reqHold > 0 ? pyRound(raw.reqHold, 2) : 0.0) : null,
+      required_lateral_n: ct.hasOtherPivot ? (raw.reqLat > 0 ? pyRound(raw.reqLat, 2) : 0.0) : null,
+      hold_down_rated_n: ct.hold,
+    };
+  });
+  const pivotRows: WorkholdingBalance["per_pivot"] = w.pivotRaw.map((r, pi) => ({
+    pivot_x_mm: pivotRx[pi]!,
+    pivot_y_mm: pivotRy[pi]!,
+    yaw_moment_n_mm: pyRound(r.yd, 2),
+    yaw_known_capacity_n_mm: pyRound(r.yk, 2),
+    yaw_unknown: r.yu,
+    tip_moment_n_mm: pyRound(r.td, 2),
+    tip_known_capacity_n_mm: pyRound(r.tk, 2),
+    tip_unknown: r.tu,
+  }));
   return {
     verdict: overall,
     worstCut: {
@@ -1113,8 +1197,8 @@ export function momentBalance(
       sense: w.sense,
     },
     reasons: [],
-    perClamp: w.perClampReq,
-    perPivot: w.pivotRows,
+    perClamp: perClampReq,
+    perPivot: pivotRows,
     requiredHoldDownMaxN: w.maxReq === null ? null : pyRound(w.maxReq, 2),
   };
 }
