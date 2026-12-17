@@ -3475,7 +3475,7 @@ function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: 
  * extension lives here, not in vcarveCenterline: the centerline's
  * contract is ridge points only (clearance >= pitch), and
  * extension points are reach points, not ridge points. */
-function extendVCarveChainEnds(
+export function extendVCarveChainEnds(
   chains: VCarveCenterPoint[][],
   loopIn: Loop,
 ): VCarveCenterPoint[][] {
