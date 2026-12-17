@@ -1759,6 +1759,125 @@ export function ringLedgeGap(segs: Seg[], ledges: { x0: number; y0: number; x1: 
   return md;
 }
 
+/** ringRuns keep index (v426ringrunskeepindex): the filled-notch
+ * keep test runs per clipRing dense sample + crossing bisection,
+ * and both halves scan regionPts (loopPoints 5-degree chords)
+ * whole — keeps x pts quadratic on a dense outline (census:
+ * gon2000 dense2000 pipQxe 4.0M, overcut distQxe 2.002M).
+ * Inside half: y-bucket edges in pointInLoop's own a=pts[i],
+ * b=pts[i-1] order; the toggle condition a.y>p.y !== b.y>p.y is
+ * exactly p.y in [min,max), so only bucket + long-edge
+ * candidates can toggle, with the verbatim toggle expression —
+ * parity xor is order-free. Dist half (overcut only): AABB
+ * tree over polygon edges pts[j]->pts[j+1], boolean
+ * distToLoop <= tol only, bbox lower-bound prune past
+ * tol + margin, verbatim distToSeg leaf, early true.
+ * Gates estKeeps>=64 && pts>64 && estKeeps*pts>=262144 per
+ * half (below that the verbatim scan beats index build:
+ * gon200 base keep 0.3ms vs branch 0.6ms; gon2000 overcut
+ * 1093.7 -> 23.7ms); malformed/huge pts,
+ * non-finite/negative tol, or a hostile query point keep the
+ * verbatim scan each half independently. Ledges stay verbatim
+ * (dead by census: 50 ledges = 8208 checks vs pipQxe 40k).
+ * One build per ringRuns call; repeat/mutated calls rebuild. */
+function ringRunsPtsAdmitted(pts: Pt[]): boolean {
+  for (const q of pts) {
+    if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y) ||
+      Math.abs(q.x) > 1e7 || Math.abs(q.y) > 1e7) return false;
+  }
+  return true;
+}
+function ringRunsInsideIndex(
+  pts: Pt[], estKeeps: number,
+): ((p: Pt) => boolean) | null {
+  if (estKeeps < 64 || pts.length <= 64 || estKeeps * pts.length < 262144 ||
+    !ringRunsPtsAdmitted(pts)) return null;
+  let y0 = Infinity, y1 = -Infinity;
+  for (const q of pts) { y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  if (!(y1 > y0)) return null;
+  const nBuckets = Math.min(512, Math.max(16, Math.floor(Math.sqrt(pts.length)) * 4));
+  const h = (y1 - y0) / nBuckets;
+  type Edge = { ax: number; ay: number; bx: number; by: number; lo: number; hi: number };
+  const buckets: Edge[][] = Array.from({ length: nBuckets }, () => []);
+  const always: Edge[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!, b = pts[(i + pts.length - 1) % pts.length]!;
+    const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+    if (!(hi > lo)) continue;
+    const e: Edge = { ax: a.x, ay: a.y, bx: b.x, by: b.y, lo, hi };
+    const b0 = Math.max(0, Math.min(nBuckets - 1, Math.floor((lo - y0) / h)));
+    const b1 = Math.max(0, Math.min(nBuckets - 1, Math.floor((hi - y0) / h)));
+    if (b1 - b0 > 32) { always.push(e); continue; }
+    for (let k = b0; k <= b1; k++) buckets[k]!.push(e);
+  }
+  return (p: Pt): boolean => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+      Math.abs(p.x) > 1e7 || Math.abs(p.y) > 1e7) return pointInLoop(p, pts);
+    let inside = false;
+    const scan = (edges: Edge[]): void => {
+      for (const e of edges) {
+        if (p.y >= e.lo && p.y < e.hi &&
+          p.x < ((e.bx - e.ax) * (p.y - e.ay)) / (e.by - e.ay) + e.ax) inside = !inside;
+      }
+    };
+    if (p.y >= y0 && p.y < y1) {
+      scan(buckets[Math.min(nBuckets - 1, Math.floor((p.y - y0) / h))]!);
+    }
+    scan(always);
+    return inside;
+  };
+}
+function ringRunsDistIndex(
+  pts: Pt[], estKeeps: number, tol: number,
+): ((p: Pt) => boolean) | null {
+  if (estKeeps < 64 || pts.length <= 64 || estKeeps * pts.length < 262144 ||
+    !Number.isFinite(tol) || tol < 0 ||
+    !ringRunsPtsAdmitted(pts)) return null;
+  const n = pts.length;
+  const ex0 = new Float64Array(n), ey0 = new Float64Array(n);
+  const ex1 = new Float64Array(n), ey1 = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    const a = pts[j]!, b = pts[(j + 1) % n]!;
+    ex0[j] = Math.min(a.x, b.x); ex1[j] = Math.max(a.x, b.x);
+    ey0[j] = Math.min(a.y, b.y); ey1[j] = Math.max(a.y, b.y);
+  }
+  type Node = {
+    x0: number; y0: number; x1: number; y1: number;
+    left: Node | null; right: Node | null; start: number; end: number;
+  };
+  const build = (start: number, end: number): Node => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let j = start; j < end; j++) {
+      x0 = Math.min(x0, ex0[j]!); y0 = Math.min(y0, ey0[j]!);
+      x1 = Math.max(x1, ex1[j]!); y1 = Math.max(y1, ey1[j]!);
+    }
+    if (end - start <= 8) return { x0, y0, x1, y1, left: null, right: null, start, end };
+    const mid = (start + end) >> 1;
+    return { x0, y0, x1, y1, left: build(start, mid), right: build(mid, end), start, end };
+  };
+  const root = build(0, n);
+  const prune = tol + 1e-7 + 1e-9 * Math.abs(tol);
+  return (p: Pt): boolean => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+      Math.abs(p.x) > 1e7 || Math.abs(p.y) > 1e7) return distToLoop(p, pts) <= tol;
+    const stack: Node[] = [root];
+    while (stack.length) {
+      const node = stack.pop()!;
+      const dx = Math.max(node.x0 - p.x, 0, p.x - node.x1);
+      const dy = Math.max(node.y0 - p.y, 0, p.y - node.y1);
+      if (Math.hypot(dx, dy) > prune) continue;
+      if (!node.left) {
+        for (let j = node.start; j < node.end; j++) {
+          if (distToSeg(p, pts[j]!, pts[(j + 1) % n]!) <= tol) return true;
+        }
+      } else {
+        stack.push(node.left, node.right!);
+      }
+    }
+    return false;
+  };
+}
+
 export function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number, overcut = false, boundaryTolMm = 0.01): Seg[][] {
   const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
     const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
@@ -1769,8 +1888,28 @@ export function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0:
   // pointInLoop is ambiguous; points within the boundary tolerance
   // of the outline count as inside, or the filled-loop clip would
   // silently drop the overcut it exists to cut.
+  // Dense-sample estimate (clipRing's own sampling: line
+  // ceil(len/step), arc 2-degree samples, gap chords) — the
+  // index gate; crossing bisections only add keeps.
+  let estKeeps = 0;
+  if (stepMm > 0 && Number.isFinite(stepMm)) {
+    ring.forEach((s, si) => {
+      estKeeps += s.kind === "line"
+        ? Math.max(1, Math.ceil(segLength(s) / stepMm))
+        : Math.max(2, Math.ceil(Math.abs(norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU) / ((2 * Math.PI) / 180)));
+      const next = ring[si + 1];
+      if (next) {
+        const gap = dist(segEnd(s), segStart(next));
+        if (gap > 1e-9 && Number.isFinite(gap)) estKeeps += Math.max(1, Math.ceil(gap / stepMm));
+      }
+    });
+    if (!Number.isFinite(estKeeps)) estKeeps = 0;
+  }
+  const insideIdx = ringRunsInsideIndex(regionPts, estKeeps);
+  const distIdx = overcut ? ringRunsDistIndex(regionPts, estKeeps, boundaryTolMm) : null;
   const keep = (p: Pt): boolean =>
-    (pointInLoop(p, regionPts) || (overcut && distToLoop(p, regionPts) <= boundaryTolMm)) &&
+    ((insideIdx ? insideIdx(p) : pointInLoop(p, regionPts)) ||
+      (overcut && (distIdx ? distIdx(p) : distToLoop(p, regionPts) <= boundaryTolMm))) &&
     ledges.every((r) => distToRect(p, r) >= toolR - 0.01);
   return clipRing(ring, keep, stepMm);
 }
