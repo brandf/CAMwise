@@ -35,7 +35,7 @@
         "area_mm2": 2700.0,
         "min_width_mm": 60.0,
         "depth_mm": 5.0,
-        "perimeter_mm": 188.496,
+        "perimeter_mm": 188.49555921538757,
         "corner_radius_mm": 30.0,
         "bbox_mm": [
           178.1,
@@ -48,7 +48,7 @@
         "notches": [],
         "loop_rings": [
           {
-            "perim_mm": 188.496,
+            "perim_mm": 188.49555921538757,
             "shrink": 6.283,
             "notches": [],
             "collapse_mm": 9999,

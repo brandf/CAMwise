@@ -56,7 +56,13 @@
 // perimeter_mm exact (container perimeter 314.159 ->
 // 314.1592653589793, machined area/perimeter exact;
 // min_width already exact on these fixtures), measured
-// fresh — the only diffs. Re-baselined 2026-12-10
+// fresh — the only diffs. Re-baselined 2026-12-17
+// (v426descriptor3dp): pocket area/perimeter + ring
+// perim exact (container pocket perimeter 188.496 ->
+// 188.49555921538757 = 60 pi, machined pocket areas
+// exact; pocket min_width + through descriptors already
+// exact on these fixtures), measured fresh — the only
+// diffs. Re-baselined 2026-12-10
 // (v426firstsegpiecewise): first_seg_pw_mm +
 // first_seg_rev_pw_mm on the fixtures' PROFILE_THRU /
 // THROUGH_CUT ests (+ loop_long_axis x on machined),

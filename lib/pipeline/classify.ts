@@ -1288,7 +1288,10 @@ function trimEventsField(
   if (!geom) return {};
   const events = loopTrimEvents(
     { layer: "", segs: geom, closed: true },
-    pyRound(segsPerimeter(segs), 3),
+    // Exact perimeter baseline (V4.26 descriptor3dp):
+    // the knots are absolute contours priced against the
+    // exact ring perim; shrink stays its 3 dp record.
+    segsPerimeter(segs),
     pyRound(loopShrink(poly), 3),
   );
   return events === null ? {} : { trim_events: events };
@@ -7058,12 +7061,22 @@ async function classifySolid(
       floor_z: pyRound(p.z, 3),
       depth_total: pyRound(p.depth, 3),
       est: {
-        area_mm2: poly.length ? pyRound(Math.abs(polyArea(poly)), 3) : 0.0,
+        // Exact area/min_width/perimeter (V4.26
+        // descriptor3dp): min_width is read first by the
+        // pocket fits/overcut gate and the rough-finish
+        // gate, and at 3 dp a just-too-narrow width rounds
+        // up to the threshold and admits the tool (mw
+        // 6.8496 -> 6.85 admits EM6.35, estPocket 16.737 s
+        // vs 29.575 s at the exact largest fitting tool);
+        // area/perimeter price the contour/MRR linearly.
+        // Ring/island/child perimeters below are exact
+        // for the same reason; bbox stays 3 dp.
+        area_mm2: poly.length ? Math.abs(polyArea(poly)) : 0.0,
         min_width_mm: poly.length
-          ? pyRound(Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)), 3)
+          ? Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
           : 0.0,
         depth_mm: pyRound(p.cut, 3),
-        perimeter_mm: pyRound(segsPerimeter(segs), 3),
+        perimeter_mm: segsPerimeter(segs),
         corner_radius_mm: pocketCornerRadius(segs),
         // V4.17: only present when the floor is filleted — an
         // absent field (not null) keeps the parity manifests
@@ -7133,7 +7146,7 @@ async function classifySolid(
         // nominal 10 mm approach.
         loop_rings: [
           {
-            perim_mm: pyRound(segsPerimeter(segs), 3),
+            perim_mm: segsPerimeter(segs),
             shrink: pyRound(loopShrink(poly), 3),
             ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
             notches,
@@ -7240,7 +7253,10 @@ async function classifySolid(
     // the generator emits zero rings for the pocket.
     const gap = pocketNarrowestGap(segs, poly);
     if (gap !== null) {
-      extra.est.min_width_mm = pyRound(Math.min(extra.est.min_width_mm ?? 0, gap), 3);
+      // Unrounded fold (V4.26 descriptor3dp): the gap is
+      // the fit width the gate reads — rounding it up to
+      // a threshold admits a tool that cannot enter.
+      extra.est.min_width_mm = Math.min(extra.est.min_width_mm ?? 0, gap);
     }
     // The inradius — the ring-forming width for non-rectangular
     // outlines (V3's _triangle_inradius / _pocket_inradius, F14
@@ -7472,7 +7488,7 @@ async function classifySolid(
           const ixs = innerPoly.map((pt) => pt.x);
           const iys = innerPoly.map((pt) => pt.y);
           islandRecs.push({
-            perim_mm: pyRound(segsPerimeter(innerSegs), 3),
+            perim_mm: segsPerimeter(innerSegs),
             bbox_mm: [
               pyRound(Math.min(...ixs), 3),
               pyRound(Math.min(...iys), 3),
@@ -7614,7 +7630,7 @@ async function classifySolid(
         if (gap > 0 && !(wallReach !== null && wallReach < 0.01)) {
           const rec = layers[layerIndex.get(name)!]!;
           if (rec.est.min_width_mm !== undefined) {
-            rec.est.min_width_mm = pyRound(Math.min(rec.est.min_width_mm, gap), 3);
+            rec.est.min_width_mm = Math.min(rec.est.min_width_mm, gap);
           }
         }
         flags.push(
@@ -7687,7 +7703,7 @@ async function classifySolid(
               pyRound(Math.max(...cxs), 3),
               pyRound(Math.max(...cys), 3),
             ],
-            perimeter_mm: pyRound(segsPerimeter(q.segs), 3),
+            perimeter_mm: segsPerimeter(q.segs),
             shrink: pyRound(loopShrink(q.poly), 3),
             start_mm: cstart,
             // v426steinerchild: the child's collapse distance,
@@ -7839,8 +7855,11 @@ async function classifySolid(
     const name = "THROUGH_CUT";
     const tbb = segsBbox(tc.segs);
     const tcEst: LayerEstimate = {
-      perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
-      min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
+      // Exact perimeter/min_width (V4.26 descriptor3dp):
+      // the slot fits/overcut gate and tab tiers read
+      // them like the pocket descriptors above.
+      perimeter_mm: segsPerimeter(tc.segs),
+      min_width_mm: Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]),
       depth_mm: pyRound(thickness, 3),
       // Loop shrink (v426estfinish, the pocket pattern): the
       // inward offset contour is perim - shrink*toolR, so
@@ -7906,7 +7925,7 @@ async function classifySolid(
       // through_cut_collapse_bands.test.ts.
       loop_rings: [
         {
-          perim_mm: pyRound(segsPerimeter(tc.segs), 3),
+          perim_mm: segsPerimeter(tc.segs),
           shrink: pyRound(loopShrink(tc.poly), 3),
           ...(() => {
             const tips = filletedTipArcs(tc.segs);
@@ -7998,8 +8017,8 @@ async function classifySolid(
       const tcOffset = loopOffsetDirMm(tc.segs, tc.poly);
       tcEst.loops = [
         {
-          min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
-          perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
+          min_width_mm: Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]),
+          perimeter_mm: segsPerimeter(tc.segs),
           start_mm: tcStart,
           ...(tcOffset !== null ? { offset_mm: tcOffset } : {}),
         },
@@ -8017,7 +8036,7 @@ async function classifySolid(
     // be sized from the true narrowest width.
     const tcGap = pocketNarrowestGap(tc.segs, tc.poly);
     if (tcGap !== null) {
-      tcEst.min_width_mm = pyRound(Math.min(tcEst.min_width_mm ?? 0, tcGap), 3);
+      tcEst.min_width_mm = Math.min(tcEst.min_width_mm ?? 0, tcGap);
     }
     // Lobe-split tab pricing (v426tabbedlobesplit): a wire
     // whose narrowest passage undercuts its bbox min
@@ -8332,7 +8351,8 @@ async function classifySolid(
   // same way. The profile record is the fixFacingLayers
   // source for an appended facing (the exact-bbox
   // pattern), so profile + facing carry exact values;
-  // pocket/through-cut/island descriptors stay 3 dp.
+  // pocket/through-cut/island descriptors are exact
+  // too (V4.26 descriptor3dp).
   const profEst: LayerEstimate = {
     perimeter_mm: segsPerimeter(profileSegs),
     depth_mm: pyRound(thickness, 3),
