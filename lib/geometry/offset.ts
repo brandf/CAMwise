@@ -247,6 +247,113 @@ function distToSegFull(p: Pt, s: Seg): number {
   return Math.min(dist(p, segStart(s)), dist(p, segEnd(s)));
 }
 
+/** Exact swing-arc gouge predicate (v426swingarcgougeexact):
+ * does the swing arc of radius `rho` centred at `c`, sweeping
+ * CCW from `a0` through `span` (the generator's clockwise
+ * sweep 2pi - theta, re-based), come within `thr` = R - 0.05
+ * of the rest of the boundary (`rest`, incident segs and the
+ * dropped arc already excluded)? The 5deg-sampled guard this
+ * replaces missed a mid-sample wall approach (spike Rq=109.95
+ * r40: sampled dMax 75.024490 vs exact 75.000, swing emitted
+ * at R=75.01 with exact min 74.940 < thr 74.960), so exacting
+ * it only refuses more swings. Candidate-complete, mirroring
+ * segments.ts swingArcGouges: at an interior minimum the
+ * connecting line is radial to `c` and perpendicular to the
+ * boundary tangent, so the candidates are the swing-arc ends,
+ * the boundary endpoints (direction from `c`), the interior
+ * stationary pairs (radius perpendicular to a line; c /
+ * arc-point / centre collinear for an arc), concentric-arc
+ * span angles, and direct arc-seg intersections (distance
+ * 0). thr <= 0 or non-finite never refuses, as sampled;
+ * rho = 0 reads the centre point, as sampled. */
+function swingArcGougesExact(c: Pt, a0: number, spanIn: number, rho: number, thr: number, rest: Seg[]): boolean {
+  if (!(thr > 0) || !Number.isFinite(rho)) return false;
+  const radius = Math.abs(rho);
+  const span = Math.min(Math.max(spanIn, 0), TAU);
+  const inSpan = (theta: number): number | null => {
+    const rel = norm(theta - a0);
+    if (rel <= span + 1e-12) return a0 + Math.min(rel, span);
+    if (rel >= TAU - 1e-12) return a0;
+    return null;
+  };
+  const pEnds: Pt[] = [a0, a0 + span].map((theta) => ({
+    x: c.x + radius * Math.cos(theta), y: c.y + radius * Math.sin(theta),
+  }));
+  for (const s of rest) {
+    // Quick reject: min arc-to-seg >= dist(c, seg) - radius.
+    if (distToSegFull(c, s) > radius + thr + 1e-9) continue;
+    const cand: Pt[] = [...pEnds];
+    const addDir = (q: Pt): void => {
+      const tt = inSpan(Math.atan2(q.y - c.y, q.x - c.x));
+      if (tt !== null) {
+        const dq = dist(q, c);
+        cand.push(dq > 0
+          ? { x: c.x + (radius * (q.x - c.x)) / dq, y: c.y + (radius * (q.y - c.y)) / dq }
+          : { x: c.x + radius * Math.cos(tt), y: c.y + radius * Math.sin(tt) });
+      }
+    };
+    const addTheta = (theta: number): void => {
+      const tt = inSpan(theta);
+      if (tt !== null) cand.push({ x: c.x + radius * Math.cos(tt), y: c.y + radius * Math.sin(tt) });
+    };
+    if (s.kind === "line") {
+      addDir(s.p1);
+      addDir(s.p2);
+      const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+      const nTheta = Math.atan2(dx, -dy);
+      addTheta(nTheta);
+      addTheta(nTheta + Math.PI);
+      const fx = s.p1.x - c.x, fy = s.p1.y - c.y;
+      const qa = dx * dx + dy * dy;
+      if (qa > 0) {
+        const qb = 2 * (fx * dx + fy * dy);
+        const qc = fx * fx + fy * fy - radius * radius;
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc >= 0) {
+          const sq = Math.sqrt(disc);
+          for (const tt of [(-qb - sq) / (2 * qa), (-qb + sq) / (2 * qa)]) {
+            if (tt < 0 || tt > 1) continue;
+            const q = { x: s.p1.x + tt * dx, y: s.p1.y + tt * dy };
+            if (inSpan(Math.atan2(q.y - c.y, q.x - c.x)) !== null) return true;
+          }
+        }
+      }
+    } else {
+      addDir(segStart(s));
+      addDir(segEnd(s));
+      const dcx = s.c.x - c.x, dcy = s.c.y - c.y;
+      const dc = Math.hypot(dcx, dcy);
+      if (dc < 1e-12) {
+        addTheta(s.a0);
+        addTheta(s.a1);
+      } else {
+        const cTheta = Math.atan2(dcy, dcx);
+        addTheta(cTheta);
+        addTheta(cTheta + Math.PI);
+        if (dc <= radius + s.r && dc >= Math.abs(radius - s.r)) {
+          const a = (radius * radius - s.r * s.r + dc * dc) / (2 * dc);
+          const h2 = radius * radius - a * a;
+          if (h2 >= 0) {
+            const h = Math.sqrt(h2);
+            const mx = c.x + (a * dcx) / dc, my = c.y + (a * dcy) / dc;
+            for (const sgn of [1, -1]) {
+              const q = { x: mx - (sgn * h * dcy) / dc, y: my + (sgn * h * dcx) / dc };
+              if (
+                inSpan(Math.atan2(q.y - c.y, q.x - c.x)) !== null &&
+                distToSegFull(q, s) < 1e-9
+              ) return true;
+            }
+          }
+        }
+      }
+    }
+    for (const pt of cand) {
+      if (distToSegFull(pt, s) < thr) return true;
+    }
+  }
+  return false;
+}
+
 /** Exact distance from a point to a loop's TRUE segments (lines and
  * arcs honoured — the radial foot when the projection falls inside
  * the span, else the nearer endpoint). The sampled-polygon distToLoop
@@ -1936,8 +2043,8 @@ function offsetLoopRawDetailed(
     // natural ends (tangent points, ρ = R−r past the miter) and
     // the centre swings on radius ρ the long way (sweep 2π−θ,
     // through the corner side), so the disc covers the whole
-    // corner arc. The gouge guard is the sharp join's: sample
-    // the swing arc (5° steps) against the rest of the boundary
+    // corner arc. The gouge guard is the sharp join's: the
+    // exact swing-arc minimum against the rest of the boundary
     // (incident segs + the dropped arc excluded), refuse within
     // R−0.05 and keep the miter. The estimator prices the swing
     // growth ρ·(2·tan(θ/2)+2π−θ) per vanished arc (estFacing),
@@ -1966,8 +2073,18 @@ function offsetLoopRawDetailed(
         ) {
           const a0 = Math.atan2(pe.y - dropped.c.y, pe.x - dropped.c.x);
           const sweep = TAU - theta;
+          // Exact arc-to-true-segment minimum against the
+          // rest (swingArcGougesExact, v426swingarcgougeexact
+          // — the 5deg sampling missed a mid-sample wall
+          // approach, so this only refuses more swings; the
+          // clockwise sweep re-bases to CCW [a0 - sweep, a0]).
+          const rest = segs.filter(
+            (s) => s !== kept[(i + n - 1) % n].orig && s !== kept[i].orig && s !== dropped,
+          );
+          let gouges = swingArcGougesExact(dropped.c, a0 - sweep, sweep, rho, R - 0.05, rest);
+          if (!gouges) {
           const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
-          let gouges = false;
+          gouges = false;
           for (let k = 0; k <= steps; k++) {
             const a = a0 - (sweep * k) / steps;
             const p = { x: dropped.c.x + rho * Math.cos(a), y: dropped.c.y + rho * Math.sin(a) };
@@ -1976,6 +2093,7 @@ function offsetLoopRawDetailed(
               kept[(i + n - 1) % n].orig, kept[i].orig, dropped,
             );
             if (guardD < R - 0.05) { gouges = true; break; }
+          }
           }
           if (!gouges) {
             swingArc = {

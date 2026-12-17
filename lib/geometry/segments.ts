@@ -1095,17 +1095,33 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * along `u0` (the incoming edge's inward normal, the natural
  * end's direction from `c`) and rotating clockwise through
  * sweep 2pi - theta, the long way through the corner side —
- * gouge the rest of the boundary at tool radius d? A verbatim
- * mirror of offsetLoopRaw's swing guard: the same 5-degree
- * sampling (steps = ceil((2pi - theta) / (pi/36))), the same
- * threshold (d - 0.05), the same rest set (every segment
- * except the two incident and the dropped arc, passed in as
- * `rest`). The sample directions are d-independent, and each
- * sample point moves out along its ray at rate 1 in rho, so
- * dist to a fixed set minus d is non-increasing per sample
- * (dist is 1-Lipschitz along the ray) and the min over
- * samples preserves it — the predicate is monotone in d, a
- * single crossing, so swingDMax can bisect on it. The
+ * gouge the rest of the boundary at tool radius d? A mirror
+ * of offsetLoopRaw's swing guard (swingArcGougesExact there;
+ * exact form v426swingarcgougeexact): the same threshold
+ * (d - 0.05) and rest set (every segment except the two
+ * incident and the dropped arc, passed in as `rest`), on the
+ * EXACT arc-to-true-segment minimum. The 5-degree-sampled
+ * guard this replaces missed a mid-sample wall approach
+ * (spike Rq=109.95 r40: sampled dMax 75.024490 vs exact
+ * 75.000), so exacting it only refuses more swings —
+ * dMax/windows only shrink. Candidate-complete: at an
+ * interior minimum the connecting line is radial to `c` and
+ * perpendicular to the boundary tangent, so the candidates
+ * are the swing-arc ends, the boundary endpoints (direction
+ * from `c`), the interior stationary pairs (radius
+ * perpendicular to a line; c / arc-point / centre collinear
+ * for an arc or circle), concentric-arc span angles, and
+ * direct arc-seg intersections (distance 0); poly segs
+ * decompose to their chords. The arc directions are
+ * d-independent, and each arc point moves out along its ray
+ * at rate 1 in rho while the threshold grows at rate 1 in
+ * d, so dist minus threshold is non-increasing per
+ * direction (dist is 1-Lipschitz along the ray) and the
+ * exact min over the direction set preserves it — the
+ * predicate is monotone in d, a single crossing, so
+ * swingDMax can bisect on it. thr <= 0 or non-finite d
+ * never refuses, as sampled; rho = 0 reads the centre
+ * point, as sampled. The
  * rotation is clockwise in the plane either way the loop is
  * listed: the generator normalises to CCW before swinging
  * (ccw: false), and `u0` is taken from the CCW traversal's
@@ -1141,25 +1157,113 @@ function swingPrepareRest(rest: ClassSeg[]): SwingRestSeg[] {
 }
 
 function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest: SwingRestSeg[]): boolean {
-  const threshold = d - 0.05;
-  if (threshold <= 0) return false;
+  const thr = d - 0.05;
   const rho = d - r;
-  const sweep = 2 * Math.PI - theta;
-  const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
-  for (let k = 0; k <= steps; k++) {
-    const a = -(sweep * k) / steps;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const ux = u0.x * ca - u0.y * sa;
-    const uy = u0.x * sa + u0.y * ca;
-    const p = { x: c.x + rho * ux, y: c.y + rho * uy };
-    for (const s of rest) {
-      // Bbox quick reject: the seg cannot be within threshold.
-      const dx = Math.max(s.minX - p.x, 0, p.x - s.maxX);
-      const dy = Math.max(s.minY - p.y, 0, p.y - s.maxY);
-      if (dx * dx + dy * dy >= threshold * threshold) continue;
-      if (distToClassSeg(p, s.seg) < threshold) return true;
+  if (!(thr > 0) || !Number.isFinite(rho)) return false;
+  const TAU = 2 * Math.PI;
+  const radius = Math.abs(rho);
+  const sweep = Math.min(Math.max(TAU - theta, 0), TAU);
+  // Clockwise from u0's direction, re-based CCW.
+  const a0 = Math.atan2(u0.y, u0.x) - sweep;
+  const inSpan = (ang: number): number | null => {
+    const rel = pyMod(ang - a0, TAU);
+    if (rel <= sweep + 1e-12) return a0 + Math.min(rel, sweep);
+    if (rel >= TAU - 1e-12) return a0;
+    return null;
+  };
+  const pEnds: Pt[] = [a0, a0 + sweep].map((ang) => ({
+    x: c.x + radius * Math.cos(ang), y: c.y + radius * Math.sin(ang),
+  }));
+  const check = (s: ClassSeg): boolean => {
+    // Quick reject: min arc-to-seg >= dist(c, seg) - radius.
+    if (distToClassSeg(c, s) > radius + thr + 1e-9) return false;
+    if (s.kind === "poly") {
+      for (let i = 0; i + 1 < s.pts.length; i++) {
+        if (check({ kind: "line", p1: s.pts[i]!, p2: s.pts[i + 1]! })) return true;
+      }
+      return false;
     }
+    const cand: Pt[] = [...pEnds];
+    const addDir = (q: Pt): void => {
+      const tt = inSpan(Math.atan2(q.y - c.y, q.x - c.x));
+      if (tt !== null) {
+        const dq = Math.hypot(q.x - c.x, q.y - c.y);
+        cand.push(dq > 0
+          ? { x: c.x + (radius * (q.x - c.x)) / dq, y: c.y + (radius * (q.y - c.y)) / dq }
+          : { x: c.x + radius * Math.cos(tt), y: c.y + radius * Math.sin(tt) });
+      }
+    };
+    const addTheta = (ang: number): void => {
+      const tt = inSpan(ang);
+      if (tt !== null) cand.push({ x: c.x + radius * Math.cos(tt), y: c.y + radius * Math.sin(tt) });
+    };
+    if (s.kind === "line") {
+      addDir(s.p1);
+      addDir(s.p2);
+      const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+      const nTheta = Math.atan2(dx, -dy);
+      addTheta(nTheta);
+      addTheta(nTheta + Math.PI);
+      const fx = s.p1.x - c.x, fy = s.p1.y - c.y;
+      const qa = dx * dx + dy * dy;
+      if (qa > 0) {
+        const qb = 2 * (fx * dx + fy * dy);
+        const qc = fx * fx + fy * fy - radius * radius;
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc >= 0) {
+          const sq = Math.sqrt(disc);
+          for (const tt of [(-qb - sq) / (2 * qa), (-qb + sq) / (2 * qa)]) {
+            if (tt < 0 || tt > 1) continue;
+            const q = { x: s.p1.x + tt * dx, y: s.p1.y + tt * dy };
+            if (inSpan(Math.atan2(q.y - c.y, q.x - c.x)) !== null) return true;
+          }
+        }
+      }
+    } else {
+      if (s.kind === "arc") {
+        const [e0, e1] = segEnds(s);
+        addDir(e0);
+        addDir(e1);
+      }
+      const dcx = s.c.x - c.x, dcy = s.c.y - c.y;
+      const dc = Math.hypot(dcx, dcy);
+      if (dc < 1e-12) {
+        if (s.kind === "arc") {
+          addTheta((s.a0 * Math.PI) / 180);
+          addTheta((s.a1 * Math.PI) / 180);
+        }
+      } else {
+        const cTheta = Math.atan2(dcy, dcx);
+        addTheta(cTheta);
+        addTheta(cTheta + Math.PI);
+        if (dc <= radius + s.r && dc >= Math.abs(radius - s.r)) {
+          const a = (radius * radius - s.r * s.r + dc * dc) / (2 * dc);
+          const h2 = radius * radius - a * a;
+          if (h2 >= 0) {
+            const h = Math.sqrt(h2);
+            const mx = c.x + (a * dcx) / dc, my = c.y + (a * dcy) / dc;
+            for (const sgn of [1, -1]) {
+              const q = { x: mx - (sgn * h * dcy) / dc, y: my + (sgn * h * dcx) / dc };
+              if (
+                inSpan(Math.atan2(q.y - c.y, q.x - c.x)) !== null &&
+                distToClassSeg(q, s) < 1e-9
+              ) return true;
+            }
+          }
+        }
+      }
+    }
+    for (const pt of cand) {
+      if (distToClassSeg(pt, s) < thr) return true;
+    }
+    return false;
+  };
+  for (const s of rest) {
+    // Bbox quick reject: min arc-to-seg >= dist(c, bbox) - radius.
+    const dx = Math.max(s.minX - c.x, 0, c.x - s.maxX);
+    const dy = Math.max(s.minY - c.y, 0, c.y - s.maxY);
+    if (Math.hypot(dx, dy) > radius + thr + 1e-9) continue;
+    if (check(s.seg)) return true;
   }
   return false;
 }
