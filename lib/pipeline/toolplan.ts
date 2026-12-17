@@ -20143,7 +20143,10 @@ export function fixFacingLayers(
       segment_count: prof.segment_count,
       est: {
         area_mm2: pdesc.area_mm2,
-        min_width_mm: pyRound(mw, 3),
+        // Exact min_width (V4.26 facingminwidth3dp): the
+        // profile record / exact bbox width reaches the
+        // fits gate unrounded.
+        min_width_mm: mw,
         depth_mm: pyRound(excess, 3),
         perimeter_mm: pdesc.perimeter_mm,
         bbox_mm: pdesc.bbox_mm,

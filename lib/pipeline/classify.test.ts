@@ -51,6 +51,11 @@
 // (v426facinganchor3dp): facing offset_mm/facing_offset_mm
 // exact on machined ([-1, 0.03273661041297386], was 3 dp
 // 0.033; container anchors/bboxes already exact), measured
+// fresh — the only diffs. Re-baselined 2026-12-16
+// (v426facingminwidth3dp): profile/facing area_mm2 /
+// perimeter_mm exact (container perimeter 314.159 ->
+// 314.1592653589793, machined area/perimeter exact;
+// min_width already exact on these fixtures), measured
 // fresh — the only diffs. Re-baselined 2026-12-10
 // (v426firstsegpiecewise): first_seg_pw_mm +
 // first_seg_rev_pw_mm on the fixtures' PROFILE_THRU /

@@ -2317,9 +2317,15 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     ) {
       continue;
     } else if (k === "perimeter_mm" || k === "area_mm2") {
-      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+      // Unrounded sum (V4.26 facingminwidth3dp): exact
+      // profile/facing descriptors survive the fold; a sum
+      // of 3 dp records is the same 3 dp record up to fp
+      // dust, which the consumer tolerances absorb.
+      (e0 as Record<string, number>)[k] = ((e0[k] as number) ?? 0) + (v as number);
     } else if (k === "min_width_mm") {
-      (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
+      // Unrounded min-fold, same reason: the tightest
+      // width governs the facing fits/vanish gates exact.
+      (e0 as Record<string, number>)[k] = Math.min((e0[k] as number) ?? (v as number), v as number);
     } else if (k === "inradius_mm") {
       // V4.24 inradius slice: min-fold, like min_width_mm — the
       // tightest loop governs the layer's tool (V3's est merge).
@@ -8316,17 +8322,28 @@ async function classifySolid(
   // added area_mm2 to it alongside the facing layer, and the
   // facing fix-up copies it for an appended facing layer, so
   // the profile est carries them too, not just perimeter.)
+  // Exact perimeter/area/min_width (V4.26
+  // facingminwidth3dp): the facing tool-fit gate reads
+  // min_width first (fits: dia <= mw - clearance), and at
+  // 3 dp a just-too-narrow width rounds up to the
+  // threshold and admits the tool (mw 6.8496 -> 6.85
+  // admits EM6.35, est 13.354 s vs 42.272 s at the exact
+  // largest fitting tool); the vanish gate flips the
+  // same way. The profile record is the fixFacingLayers
+  // source for an appended facing (the exact-bbox
+  // pattern), so profile + facing carry exact values;
+  // pocket/through-cut/island descriptors stay 3 dp.
   const profEst: LayerEstimate = {
-    perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
+    perimeter_mm: segsPerimeter(profileSegs),
     depth_mm: pyRound(thickness, 3),
   };
   if (profilePoly.length) {
     const pxs = profilePoly.map((p) => p.x);
     const pys = profilePoly.map((p) => p.y);
-    profEst.area_mm2 = pyRound(Math.abs(polyArea(profilePoly)), 3);
-    profEst.min_width_mm = pyRound(
-      Math.min(Math.max(...pxs) - Math.min(...pxs), Math.max(...pys) - Math.min(...pys)),
-      3,
+    profEst.area_mm2 = Math.abs(polyArea(profilePoly));
+    profEst.min_width_mm = Math.min(
+      Math.max(...pxs) - Math.min(...pxs),
+      Math.max(...pys) - Math.min(...pys),
     );
     // Exact bbox (V4.26 facinganchor3dp): the facing
     // estimator's anchor-only line count / chord exit price
@@ -8490,13 +8507,15 @@ async function classifySolid(
       floor_z: pyRound(thickness, 3),
       depth_total: pyRound(facingExcess, 3),
       est: {
-        area_mm2: pyRound(Math.abs(polyArea(profilePoly)), 3),
-        min_width_mm: pyRound(
-          Math.min(Math.max(...fpx) - Math.min(...fpx), Math.max(...fpy) - Math.min(...fpy)),
-          3,
+        // Exact area/min_width/perimeter, like the profile
+        // est's (V4.26 facingminwidth3dp).
+        area_mm2: Math.abs(polyArea(profilePoly)),
+        min_width_mm: Math.min(
+          Math.max(...fpx) - Math.min(...fpx),
+          Math.max(...fpy) - Math.min(...fpy),
         ),
         depth_mm: pyRound(facingExcess, 3),
-        perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
+        perimeter_mm: segsPerimeter(profileSegs),
         // Exact bbox, like the profile est's
         // (V4.26 facinganchor3dp).
         bbox_mm: [
