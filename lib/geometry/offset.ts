@@ -999,6 +999,173 @@ export function vcarveFallbackContours(
   return { boundary, contours, supplement };
 }
 
+
+/** Keep-grid index for the vcarveFlatStats raster mirror
+ * (v426flatstatskeepindex): keep(x,y) = inside &&
+ * !(distToLoopExact < inset-0.01) is paid per grid sample
+ * (0.5mm x-step, effStep y-step) plus snap bisections —
+ * 80x80 step0.5 is 25921 grid keeps, each a pointInLoop
+ * O(pts) scan and, inside, a distToLoopExact O(segs) scan
+ * (gon500 qxe pip 12.96M + dist 10.04M). The dist half needs
+ * only the boolean distToLoopExact < T (AABB tree, prune
+ * only past T + margin, verbatim leaf), inside is parity
+ * over y-bucket edges (verbatim toggle). Gate: estKeeps
+ * >= 64 and items > 64 per half, else the verbatim scan
+ * (few/small dead). Guard grids / facing keep / execution
+ * connect / offset connect sites keep-all/keep-one at
+ * stack (one AABB builder); this wiring is disjoint
+ * (flatStats raster keep only — supplement keep scan and
+ * contour generation are the residuals). */
+function flatStatsKeepDistIndex(
+  loop: Loop,
+  estKeeps: number,
+  threshold: number,
+): (x: number, y: number) => boolean {
+  const verbatim = (x: number, y: number) =>
+    distToLoopExact({ x, y }, loop) < threshold;
+  if (!(estKeeps >= 64) || !(threshold > 0)) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  type Item = {
+    seg: Seg;
+    minX: number; minY: number; maxX: number; maxY: number;
+  };
+  const items: Item[] = [];
+  for (const sg of loop.segs) {
+    if (sg.kind === "line") {
+      if (!ok(sg.p1.x) || !ok(sg.p1.y) || !ok(sg.p2.x) || !ok(sg.p2.y)) return verbatim;
+      items.push({
+        seg: sg,
+        minX: Math.min(sg.p1.x, sg.p2.x), minY: Math.min(sg.p1.y, sg.p2.y),
+        maxX: Math.max(sg.p1.x, sg.p2.x), maxY: Math.max(sg.p1.y, sg.p2.y),
+      });
+    } else {
+      if (!ok(sg.c.x) || !ok(sg.c.y) || !ok(sg.r) || sg.r < 0 || !ok(sg.a0) || !ok(sg.a1)) return verbatim;
+      const pad = 1e-7 + 1e-9 * sg.r;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const eat = (x: number, y: number) => {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      };
+      const e0 = segStart(sg), e1 = segEnd(sg);
+      eat(e0.x, e0.y); eat(e1.x, e1.y);
+      const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+      const cardinals: [number, number, number][] = [
+        [0, sg.c.x + sg.r, sg.c.y], [Math.PI / 2, sg.c.x, sg.c.y + sg.r],
+        [Math.PI, sg.c.x - sg.r, sg.c.y], [(3 * Math.PI) / 2, sg.c.x, sg.c.y - sg.r],
+      ];
+      for (const [a, x, y] of cardinals) {
+        const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+        if (rel <= span) eat(x, y);
+      }
+      items.push({ seg: sg, minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
+    }
+  }
+  if (items.length <= 64) return verbatim;
+  type Node = {
+    minX: number; minY: number; maxX: number; maxY: number;
+    leaf: Item[] | null; left: Node | null; right: Node | null;
+  };
+  const build = (lo: number, hi: number): Node => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let cMinX = Infinity, cMinY = Infinity, cMaxX = -Infinity, cMaxY = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      const it = items[i]!;
+      minX = Math.min(minX, it.minX); maxX = Math.max(maxX, it.maxX);
+      minY = Math.min(minY, it.minY); maxY = Math.max(maxY, it.maxY);
+      const cx = (it.minX + it.maxX) / 2, cy = (it.minY + it.maxY) / 2;
+      cMinX = Math.min(cMinX, cx); cMaxX = Math.max(cMaxX, cx);
+      cMinY = Math.min(cMinY, cy); cMaxY = Math.max(cMaxY, cy);
+    }
+    if (hi - lo <= 8) return { minX, minY, maxX, maxY, leaf: items.slice(lo, hi), left: null, right: null };
+    const mid = (lo + hi) >> 1;
+    if (cMaxX > cMinX || cMaxY > cMinY) {
+      const byX = cMaxX - cMinX >= cMaxY - cMinY;
+      const part = items.slice(lo, hi).sort((a, b) => byX
+        ? (a.minX + a.maxX) - (b.minX + b.maxX)
+        : (a.minY + a.maxY) - (b.minY + b.maxY));
+      for (let i = 0; i < part.length; i++) items[lo + i] = part[i]!;
+    }
+    return { minX, minY, maxX, maxY, leaf: null, left: build(lo, mid), right: build(mid, hi) };
+  };
+  const root = build(0, items.length);
+  const leafDist = (x: number, y: number, sg: Seg): number => {
+    // Verbatim distToSegFull leaf (above).
+    const p = { x, y };
+    if (sg.kind === "line") return distToSeg(p, sg.p1, sg.p2);
+    const a = Math.atan2(p.y - sg.c.y, p.x - sg.c.x);
+    const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+    const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+    if (rel <= span + 1e-9) return Math.abs(dist(p, sg.c) - sg.r);
+    return Math.min(dist(p, segStart(sg)), dist(p, segEnd(sg)));
+  };
+  const pruneAt = threshold + 1e-7 + 1e-9 * Math.abs(threshold);
+  const stack: Node[] = [];
+  return (x: number, y: number) => {
+    if (!ok(x) || !ok(y)) return verbatim(x, y);
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length) {
+      const node = stack.pop()!;
+      const dx = Math.max(node.minX - x, 0, x - node.maxX);
+      const dy = Math.max(node.minY - y, 0, y - node.maxY);
+      if (Math.hypot(dx, dy) >= pruneAt) continue;
+      if (node.leaf) {
+        for (const it of node.leaf) {
+          if (leafDist(x, y, it.seg) < threshold) return true;
+        }
+      } else {
+        stack.push(node.right!, node.left!);
+      }
+    }
+    return false;
+  };
+}
+
+function flatStatsKeepInsideIndex(
+  pts: Pt[],
+  estKeeps: number,
+): (x: number, y: number) => boolean {
+  const verbatim = (x: number, y: number) => pointInLoop({ x, y }, pts);
+  if (!(estKeeps >= 64) || pts.length <= 64) return verbatim;
+  const ok = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e7;
+  let y0 = Infinity, y1 = -Infinity;
+  for (const pt of pts) {
+    if (!ok(pt.x) || !ok(pt.y)) return verbatim;
+    y0 = Math.min(y0, pt.y);
+    y1 = Math.max(y1, pt.y);
+  }
+  if (!(y1 > y0)) return verbatim;
+  const nb = Math.min(256, Math.max(16, Math.ceil(Math.sqrt(pts.length) * 4)));
+  const h = (y1 - y0) / nb;
+  const buckets: number[][] = Array.from({ length: nb }, () => []);
+  const always: number[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const yi = pts[i]!.y;
+    const yj = pts[(i + n - 1) % n]!.y;
+    const lo = Math.min(yi, yj), hi = Math.max(yi, yj);
+    if (!(hi > lo)) continue;
+    if (hi - lo > (y1 - y0) / 2) { always.push(i); continue; }
+    const first = Math.max(0, Math.min(nb - 1, Math.floor((lo - y0) / h)));
+    const last = Math.max(0, Math.min(nb - 1, Math.floor((hi - y0) / h)));
+    for (let b = first; b <= last; b++) buckets[b]!.push(i);
+  }
+  let qx = 0, qy = 0, inside = false;
+  const toggle = (i: number) => {
+    const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+    // Verbatim pointInLoop toggle (above).
+    if (a.y > qy !== b.y > qy && qx < ((b.x - a.x) * (qy - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  };
+  return (x: number, y: number) => {
+    if (!ok(x) || !(y >= y0 && y < y1)) return verbatim(x, y);
+    qx = x; qy = y; inside = false;
+    const b = Math.max(0, Math.min(nb - 1, Math.floor((y - y0) / h)));
+    for (const i of buckets[b]!) toggle(i);
+    for (const i of always) toggle(i);
+    return inside;
+  };
+}
+
 /** Flat-clearing stats for one V-carve loop (V4.16 F7; fallback
  * contours F4 §4) — the geometry buildVCarve's flat clearing
  * actually covers, for the estimator. Default mode mirrors the
@@ -1172,13 +1339,27 @@ export function vcarveFlatStats(
     x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
     y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
   }
+  // Keep-grid index (v426flatstatskeepindex): one build per
+  // call, reused across every grid/snap keep; estKeeps is the
+  // grid lower bound xs*ys (snaps/edgeYs only add keeps).
+  const effStepEst = cappedVcarveStep(step, y1 - y0);
+  const estKeeps =
+    Number.isFinite(x1 - x0) && Number.isFinite(y1 - y0) &&
+    x1 >= x0 && y1 >= y0 && effStepEst > 0
+      ? (Math.floor((x1 - x0) / 0.5) + 1) *
+        (Math.ceil((y1 - y0) / effStepEst) + 1)
+      : 0;
+  const keepInside = flatStatsKeepInsideIndex(pts, estKeeps);
+  const keepNear = flatStatsKeepDistIndex(loop, estKeeps, inset - 0.01);
   const keep = (x: number, y: number): boolean => {
-    const p = { x, y };
-    if (!pointInLoop(p, pts)) return false;
-    const c = distToLoopExact(p, loop);
-    if (c < inset - 0.01) return false;
-    if (maxInset !== undefined && c > maxInset) return false;
-    return true;
+    if (!keepInside(x, y)) return false;
+    if (maxInset !== undefined) {
+      const c = distToLoopExact({ x, y }, loop);
+      if (c < inset - 0.01) return false;
+      if (c > maxInset) return false;
+      return true;
+    }
+    return !keepNear(x, y);
   };
   const sample = 0.5;
   const snapLeft = (x: number, y: number): number => {
