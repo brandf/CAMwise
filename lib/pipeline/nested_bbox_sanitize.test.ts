@@ -63,9 +63,11 @@ describe("plausibleNestedBbox / translateNestedBbox", () => {
       expect(plausibleNestedBbox(bad)).toBe(false);
     }
   });
-  test("translate: legit shifts + rounds 3dp; hostile/shift refuse", () => {
+  test("translate: legit shifts unrounded; hostile/shift refuse", () => {
+    // Exact shift (v426descriptorbbox3dp): the exact
+    // nested bbox record carries through layout.
     expect(translateNestedBbox([0, 0, 30, 20], 100.1234, 50)).toEqual([
-      100.123, 50, 130.123, 70,
+      100.1234, 50, 130.1234, 70,
     ]);
     expect(translateNestedBbox([NaN, 0, 10, 5], 100, 50)).toBeNull();
     expect(translateNestedBbox([10, 5, 0, 0], 100, 50)).toBeNull();

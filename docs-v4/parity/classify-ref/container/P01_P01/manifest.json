@@ -90,13 +90,13 @@
           107.7,
           107.7
         ],
-        "shrink": 6.283,
+        "shrink": 6.283185307179586,
         "corner_angles_deg": [],
         "notches": [],
         "loop_rings": [
           {
             "perim_mm": 188.49555921538757,
-            "shrink": 6.283,
+            "shrink": 6.283185307179586,
             "notches": [],
             "collapse_mm": 9999,
             "start_mm": [

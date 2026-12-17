@@ -1288,11 +1288,12 @@ function trimEventsField(
   if (!geom) return {};
   const events = loopTrimEvents(
     { layer: "", segs: geom, closed: true },
-    // Exact perimeter baseline (V4.26 descriptor3dp):
-    // the knots are absolute contours priced against the
-    // exact ring perim; shrink stays its 3 dp record.
+    // Exact perimeter + shrink baselines (V4.26
+    // descriptor3dp + descriptorbbox3dp): the knots are
+    // absolute contours priced against the exact ring
+    // perim and the exact shrink record.
     segsPerimeter(segs),
-    pyRound(loopShrink(poly), 3),
+    loopShrink(poly),
   );
   return events === null ? {} : { trim_events: events };
 }
@@ -2416,7 +2417,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // shrinkFactor's Steiner fallback, while capped
       // classifier records sum exact (6.283 + 8 = 14.283).
       // Pinned in shrink_source_cap_census.test.ts.
-      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+      // Unrounded sum (V4.26 descriptorbbox3dp): exact
+      // pocket/through shrink survives the fold; a sum of
+      // 3 dp records is the same 3 dp record up to fp dust.
+      (e0 as Record<string, number>)[k] = ((e0[k] as number) ?? 0) + (v as number);
     } else if (k === "contour_sharp") {
       // V4.24 facing contour-shrink: sharp sums add (per
       // outline), like shrink — a merged facing layer's sharp
@@ -7070,7 +7074,14 @@ async function classifySolid(
         // vs 29.575 s at the exact largest fitting tool);
         // area/perimeter price the contour/MRR linearly.
         // Ring/island/child perimeters below are exact
-        // for the same reason; bbox stays 3 dp.
+        // for the same reason. Bbox/shrink exact too
+        // (V4.26 descriptorbbox3dp): the island side-gap
+        // clip reads bbox sides against dia - 0.01 and
+        // shrink prices perim - shrink*d / gates the bay
+        // admission; at 3 dp both flip at their boundary.
+        // Depth stays 3 dp: it is the layer cut_depth
+        // record the generator flies zLevels off, so
+        // passes(depth_mm) matches the flown levels.
         area_mm2: poly.length ? Math.abs(polyArea(poly)) : 0.0,
         min_width_mm: poly.length
           ? Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))
@@ -7083,9 +7094,9 @@ async function classifySolid(
         // byte-identical for the fillet-less corpus.
         ...(filletRc !== undefined ? { floor_fillet_radius_mm: filletRc } : {}),
         bbox_mm: poly.length
-          ? [pyRound(Math.min(...xs), 3), pyRound(Math.min(...ys), 3), pyRound(Math.max(...xs), 3), pyRound(Math.max(...ys), 3)]
+          ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
           : null,
-        shrink: pyRound(loopShrink(poly), 3),
+        shrink: loopShrink(poly),
         ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
         // V4.24: the corner angles, in wire order — the
         // estimator's ring-feed factor input (ringFeedFactor
@@ -7147,7 +7158,7 @@ async function classifySolid(
         loop_rings: [
           {
             perim_mm: segsPerimeter(segs),
-            shrink: pyRound(loopShrink(poly), 3),
+            shrink: loopShrink(poly),
             ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
             notches,
             // v426polypocketbands: a poly outline's collapse
@@ -7206,16 +7217,17 @@ async function classifySolid(
             // and stripped-record host inference
             // (islandhostinfer §4.3) need every loop's sides
             // to exclude non-host loops by containment.
-            // Same 3 dp form the island post-hoc wrote; the
-            // layout translation already shifts any ring
-            // bbox. A degenerate empty poly emits nothing.
+            // Exact form (V4.26 descriptorbbox3dp), like
+            // the est bbox; the layout translation shifts
+            // any ring bbox unrounded. A degenerate empty
+            // poly emits nothing.
             ...(poly.length
               ? {
                   bbox_mm: [
-                    pyRound(Math.min(...xs), 3),
-                    pyRound(Math.min(...ys), 3),
-                    pyRound(Math.max(...xs), 3),
-                    pyRound(Math.max(...ys), 3),
+                    Math.min(...xs),
+                    Math.min(...ys),
+                    Math.max(...xs),
+                    Math.max(...ys),
                   ] as [number, number, number, number],
                 }
               : {}),
@@ -7490,10 +7502,10 @@ async function classifySolid(
           islandRecs.push({
             perim_mm: segsPerimeter(innerSegs),
             bbox_mm: [
-              pyRound(Math.min(...ixs), 3),
-              pyRound(Math.min(...iys), 3),
-              pyRound(Math.max(...ixs), 3),
-              pyRound(Math.max(...iys), 3),
+              Math.min(...ixs),
+              Math.min(...iys),
+              Math.max(...ixs),
+              Math.max(...iys),
             ],
             start_mm: istart,
             outward_mm: iout,
@@ -7698,13 +7710,13 @@ async function classifySolid(
           const cys = q.poly.map((pt) => pt.y);
           childRecs.push({
             bbox_mm: [
-              pyRound(Math.min(...cxs), 3),
-              pyRound(Math.min(...cys), 3),
-              pyRound(Math.max(...cxs), 3),
-              pyRound(Math.max(...cys), 3),
+              Math.min(...cxs),
+              Math.min(...cys),
+              Math.max(...cxs),
+              Math.max(...cys),
             ],
             perimeter_mm: segsPerimeter(q.segs),
-            shrink: pyRound(loopShrink(q.poly), 3),
+            shrink: loopShrink(q.poly),
             start_mm: cstart,
             // v426steinerchild: the child's collapse distance,
             // the loop_rings convention (bisection, ceil 3 dp,
@@ -7790,7 +7802,7 @@ async function classifySolid(
             // notch-less records stay byte-identical.
             ...(() => {
               const f = concaveNotchShrink(q.segs);
-              return f === null ? {} : { signed_shrink: pyRound(f, 3) };
+              return f === null ? {} : { signed_shrink: f };
             })(),
             // v426hairpinfilletedtip: a filleted hairpin tip's
             // signed tangent arcs (concave inner-corner fillets
@@ -7866,7 +7878,7 @@ async function classifySolid(
       // estFinish prices the contour the generator flies
       // instead of the centred perimeter. The merge sums
       // shrink across wires, like pockets.
-      shrink: pyRound(loopShrink(tc.poly), 3),
+      shrink: loopShrink(tc.poly),
       // v426hairpintipouter: this wire's convex tangent arcs
       // on the merged est and its ring record below (the
       // pocket emission pattern).
@@ -7907,7 +7919,7 @@ async function classifySolid(
       // Emitting would be parity churn without a reader.
       // Revisit when a consumer reads THROUGH_CUT ring bbox
       // for containment/attribution: emit then from tc.poly
-      // xs/ys at 3 dp (the pocket-island form) in the same
+      // xs/ys exact (the pocket-island form) in the same
       // slice as that consumer. A THROUGH_CUT layer bbox_mm
       // is a separate decision (step-edge proof + E3
       // centroid proxy + parity), not this field.
@@ -7926,7 +7938,7 @@ async function classifySolid(
       loop_rings: [
         {
           perim_mm: segsPerimeter(tc.segs),
-          shrink: pyRound(loopShrink(tc.poly), 3),
+          shrink: loopShrink(tc.poly),
           ...(() => {
             const tips = filletedTipArcs(tc.segs);
             return tips.length === 0

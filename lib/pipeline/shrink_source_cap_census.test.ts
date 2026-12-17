@@ -94,9 +94,10 @@ function throughCut(shrink: number | undefined): PlanInputLayer {
 describe("shrink source-cap census: merge fold sums", () => {
   test("post-cap classifier records: degenerate 6.283 + rect 8 = 14.283", () => {
     // The merged form the source cap produces: the rect
-    // loop's exact shrink survives the fold.
-    expect(merged(6.283, 8)).toBe(14.283);
-    expect(merged(8, 6.283)).toBe(14.283);
+    // loop's exact shrink survives the fold. Unrounded
+    // sum (v426descriptorbbox3dp): 14.283 up to fp dust.
+    expect(merged(6.283, 8)).toBe(6.283 + 8);
+    expect(merged(8, 6.283)).toBe(8 + 6.283);
     expect(merged(8, 8)).toBe(16);
   });
 

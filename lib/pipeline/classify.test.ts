@@ -62,6 +62,11 @@
 // 188.49555921538757 = 60 pi, machined pocket areas
 // exact; pocket min_width + through descriptors already
 // exact on these fixtures), measured fresh — the only
+// diffs. Re-baselined 2026-12-17
+// (v426descriptorbbox3dp): pocket shrink + ring shrink
+// exact (container 6.283 -> 6.283185307179586 = 2 pi;
+// bbox already exact on these fixtures, depth_mm stays
+// the 3 dp cut_depth record), measured fresh — the only
 // diffs. Re-baselined 2026-12-10
 // (v426firstsegpiecewise): first_seg_pw_mm +
 // first_seg_rev_pw_mm on the fixtures' PROFILE_THRU /

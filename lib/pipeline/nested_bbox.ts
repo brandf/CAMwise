@@ -46,11 +46,13 @@ export type BboxMm = [number, number, number, number];
 /** The nested bbox guard is the descriptor bbox guard. */
 export const plausibleNestedBbox: (b: unknown) => b is BboxMm = plausibleBbox;
 
-/** Shift a nested bbox by the layout (dx, dy), re-rounded to
- * the classifier's 3 dp. Null when the bbox or the shift is
- * implausible, or the shifted box leaves the plausible
- * range — the caller drops the record/key instead of
- * shifting raw. */
+/** Shift a nested bbox by the layout (dx, dy) unrounded
+ * (V4.26 descriptorbbox3dp: the exact pocket/island/child/
+ * ring bbox record shifted, like the facing/profile est
+ * bbox; a 3 dp record shifts by the same exact dx). Null
+ * when the bbox or the shift is implausible, or the
+ * shifted box leaves the plausible range — the caller
+ * drops the record/key instead of shifting raw. */
 export function translateNestedBbox(
   b: unknown,
   dx: number,
@@ -58,12 +60,7 @@ export function translateNestedBbox(
 ): BboxMm | null {
   if (!plausibleNestedBbox(b)) return null;
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
-  const out: BboxMm = [
-    pyRound(b[0] + dx, 3),
-    pyRound(b[1] + dy, 3),
-    pyRound(b[2] + dx, 3),
-    pyRound(b[3] + dy, 3),
-  ];
+  const out: BboxMm = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
   return plausibleNestedBbox(out) ? out : null;
 }
 
@@ -87,12 +84,9 @@ function plausibleFace(f: unknown): f is BboxMm {
 function translateFace(f: unknown, dx: number, dy: number): BboxMm | null {
   if (!plausibleFace(f)) return null;
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
-  const out: BboxMm = [
-    pyRound(f[0] + dx, 3),
-    pyRound(f[1] + dy, 3),
-    pyRound(f[2] + dx, 3),
-    pyRound(f[3] + dy, 3),
-  ];
+  // Unrounded shift, like the nested bbox it faces
+  // (V4.26 descriptorbbox3dp).
+  const out: BboxMm = [f[0] + dx, f[1] + dy, f[2] + dx, f[3] + dy];
   return plausibleFace(out) ? out : null;
 }
 
