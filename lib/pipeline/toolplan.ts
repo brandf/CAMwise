@@ -18323,6 +18323,118 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       }
     }
   }
+  // Stored filled pocket (v426storedcentroidanchor,
+  // filledapproach §4 residual): no loop_rings/start
+  // record, so run order is unprovable — a dense flown
+  // start sweep on the stored D18.80 geometry (188 starts,
+  // one stored record) spans 123.974 mm of entry points
+  // and the identity-order endpoints fly for only 16/188
+  // starts (worst entry error 123.974 mm, ~1.9x the
+  // centroid's 65.085), so no exact/identity anchor is
+  // priced here. What IS provable in the descriptor-
+  // consistent rect-minus-slots class below is the
+  // ledge-union bbox centre as the ENTRY anchor: worst
+  // flown entry error 61.987 mm on D18.80 (the minimax
+  // optimum over the flown entry set; centroid 65.085)
+  // and <= the centroid's worst in all 13 synthetic
+  // flown geometries (single/divider/mixed/vertical
+  // slots, EM6.35-12.7, allowance; census in
+  // filled_stored_anchor.test.ts). The exit stays the
+  // bbox centroid — ledge-centre exit is worse (worst
+  // 35.23 vs 28.07 on the filleted sweep) and centroid
+  // is minimax-optimal or near for exits. Gate: stored
+  // form only (no loop_rings — fresh forms keep the
+  // gate/ring anchors above), single loop, no islands/
+  // children, winding not CW, shrink ~8 (sharp
+  // rectilinear; filleted/arc outlines keep centroid),
+  // plausible ledge set whose every notch is axis-
+  // aligned, touches exactly one bbox edge, lies inside
+  // the bbox, is disjoint from the others, and carries
+  // orig = 2*depth+width, with area/perimeter matching
+  // the rect-minus-slots reconstruction within
+  // descriptor slack (D18.80 diffs 7.465 mm2 / 1.717 mm).
+  // L-shape/arc/hostile records fail the reconstruction
+  // and keep the centroid below.
+  if (
+    op === "pocket" &&
+    loopCount(L) === 1 &&
+    est.winding_ccw !== false &&
+    (est.child_outers?.length ?? 0) === 0 &&
+    (est.islands?.length ?? 0) === 0 &&
+    (est.island_count === undefined || est.island_count === 0) &&
+    (est.loop_rings === undefined || est.loop_rings.length === 0) &&
+    plausibleRecordBox(est.bbox_mm) &&
+    typeof est.shrink === "number" && Math.abs(est.shrink - 8) <= 0.05 &&
+    typeof est.area_mm2 === "number" && Number.isFinite(est.area_mm2) &&
+    plausibleRecordPerim(est.perimeter_mm)
+  ) {
+    const bbox = est.bbox_mm;
+    const perim = est.perimeter_mm;
+    const ledgeSet = (Array.isArray(est.notches) ? est.notches : [])
+      .filter((n) => isLedgeNotch(n, toolR, perim));
+    if (
+      ledgeSet.length > 0 && ledgeSet.length <= 64 &&
+      plausibleLedgeSet(ledgeSet, perim) &&
+      ledgeSet.reduce((sum, n) => sum + (n.orig_mm - n.mouth_mm), 0) < perim
+    ) {
+      const tol = 0.01;
+      let reconArea = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+      let reconPerim = 2 * ((bbox[2] - bbox[0]) + (bbox[3] - bbox[1]));
+      let ok = true;
+      for (let i = 0; i < ledgeSet.length && ok; i++) {
+        const nb = ledgeSet[i]!.bbox_mm;
+        const nw = nb[2] - nb[0];
+        const nh = nb[3] - nb[1];
+        // Inside the bbox, touching exactly one edge; the
+        // inward extent is the slot depth, the thin
+        // dimension its width.
+        const touches = [
+          Math.abs(nb[0] - bbox[0]) <= tol,
+          Math.abs(nb[2] - bbox[2]) <= tol,
+          Math.abs(nb[1] - bbox[1]) <= tol,
+          Math.abs(nb[3] - bbox[3]) <= tol,
+        ].filter(Boolean).length;
+        const depth = Math.max(nw, nh);
+        const thin = Math.min(nw, nh);
+        if (
+          touches !== 1 ||
+          nb[0] < bbox[0] - tol || nb[1] < bbox[1] - tol ||
+          nb[2] > bbox[2] + tol || nb[3] > bbox[3] + tol ||
+          Math.abs(thin - ledgeSet[i]!.width_mm) > tol ||
+          Math.abs(ledgeSet[i]!.orig_mm - (2 * depth + thin)) > tol ||
+          depth >= (nw >= nh ? bbox[2] - bbox[0] : bbox[3] - bbox[1])
+        ) ok = false;
+        for (let j = i + 1; j < ledgeSet.length && ok; j++) {
+          const ob = ledgeSet[j]!.bbox_mm;
+          if (
+            Math.min(nb[2], ob[2]) - Math.max(nb[0], ob[0]) > tol &&
+            Math.min(nb[3], ob[3]) - Math.max(nb[1], ob[1]) > tol
+          ) ok = false;
+        }
+        reconArea -= nw * nh;
+        reconPerim += 2 * depth;
+      }
+      if (
+        ok &&
+        Math.abs(est.area_mm2 - reconArea) <= Math.max(2, 0.002 * reconArea) &&
+        Math.abs(perim - reconPerim) <= Math.max(1, 0.005 * reconPerim)
+      ) {
+        const entry: [number, number] = [
+          (Math.min(...ledgeSet.map((n) => n.bbox_mm[0])) +
+            Math.max(...ledgeSet.map((n) => n.bbox_mm[2]))) / 2,
+          (Math.min(...ledgeSet.map((n) => n.bbox_mm[1])) +
+            Math.max(...ledgeSet.map((n) => n.bbox_mm[3]))) / 2,
+        ];
+        const exit: [number, number] = [
+          (bbox[0] + bbox[2]) / 2,
+          (bbox[1] + bbox[3]) / 2,
+        ];
+        if (plausibleRecordPoint(entry) && plausibleRecordPoint(exit)) {
+          return { entry, exit };
+        }
+      }
+    }
+  }
   // Pocket (V4.26 exitanchor): entry = the first CUTTING
   // loop's ring-0 start, start - wallOff*v (v the offset
   // direction, fac*bisector — the unit outward normal alone

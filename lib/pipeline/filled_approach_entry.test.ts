@@ -341,13 +341,15 @@ describe("filled pocket approach: E3 anchor = flown first/last run (v426filledap
   });
 
   test("unprovable forms keep today's anchor (nominal residual filed)", () => {
-    // Stored form: no loop_rings / start record — centroid.
+    // Stored form: no loop_rings / start record — ledge-
+    // union centre entry, centroid exit
+    // (v426storedcentroidanchor; exact order unprovable).
     const stored = entryExit(filledEntry({
       area_mm2: 13032.435, bbox_mm: BBOX, depth_mm: 18.8,
       loop_count: 1, min_width_mm: 99.5, notches: NOTCHES,
       perimeter_mm: 705.283, shrink: 8,
     }));
-    expect(stored!.entry).toEqual([94.025, 77.275]);
+    expect(stored!.entry).toEqual([94.025, 92.325]);
     expect(stored!.exit).toEqual([94.025, 77.275]);
     // Non-corner start: run order unprovable — ring anchor.
     const mid = entryExit(filledEntry(freshEst({
