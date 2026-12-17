@@ -4054,6 +4054,123 @@ function vkey(p: Pt): string {
   return `${p.x.toFixed(7)},${p.y.toFixed(7)}`;
 }
 
+/** Index for the vanished-arc bridge's midValid cusp scan
+ * (v426midvalidcuspscanindex): midValid is consulted only at
+ * cusp run vertices, but a cusp chain (r=3 bites, sweep
+ * pi+0.002) reaches n-1 cusps against ~37n sampled origPts,
+ * so the verbatim distToLoop + pointInLoop scans are
+ * quadratic in the chain (n=400: 5.91M edge queries). Built
+ * lazily after 16 verbatim calls and only for >= 512 pts, so
+ * few-cusp / small forms never pay the build. Both halves
+ * preserve the sampled-polygon semantics verbatim: the dist
+ * half answers only dd < T and dd <= 0.01 over the sampled
+ * edges pts[i] -> pts[i+1] (AABB tree, prune only when the
+ * bbox lower bound exceeds T by a margin covering its own
+ * rounding at the admitted |coord| <= 1e7 scale, verbatim
+ * distToSeg leaf, early true, order-free); the inside half
+ * y-bands pointInLoop's own edges (a = pts[i], b = pts[i-1],
+ * toggle only for py in [min, max), tall edges always-list,
+ * verbatim toggle expression, parity xor order-free).
+ * Non-finite / huge pts or query fall back to the verbatim
+ * scans per query. Guard keep-one at stack: one AABB /
+ * pointInLoopIndexed form, keep-all disjoint sites. */
+interface MidValidIndex {
+  distBelow: (p: Pt, t: number, orEq: boolean) => boolean;
+  inside: (p: Pt) => boolean;
+}
+function midValidIndex(pts: Pt[]): MidValidIndex | null {
+  const n = pts.length;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+    if (Math.abs(p.x) > 1e7 || Math.abs(p.y) > 1e7) return null;
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  // Dist half: AABB tree over sampled edges.
+  const order = Array.from({ length: n }, (_, i) => i);
+  interface Node { bx0: number; by0: number; bx1: number; by1: number; lo: number; hi: number; left: number; right: number }
+  const nodes: Node[] = [];
+  const build = (lo: number, hi: number): number => {
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (let k = lo; k < hi; k++) {
+      const a = pts[order[k]!]!, b = pts[(order[k]! + 1) % n]!;
+      bx0 = Math.min(bx0, a.x, b.x); bx1 = Math.max(bx1, a.x, b.x);
+      by0 = Math.min(by0, a.y, b.y); by1 = Math.max(by1, a.y, b.y);
+    }
+    const id = nodes.length;
+    nodes.push({ bx0, by0, bx1, by1, lo, hi, left: -1, right: -1 });
+    if (hi - lo > 8) {
+      const axisX = bx1 - bx0 >= by1 - by0;
+      const mid = (lo + hi) >> 1;
+      const slice = order.slice(lo, hi).sort((i, j) => {
+        const ai = pts[i]!, bi = pts[(i + 1) % n]!, aj = pts[j]!, bj = pts[(j + 1) % n]!;
+        return axisX
+          ? (ai.x + bi.x) - (aj.x + bj.x)
+          : (ai.y + bi.y) - (aj.y + bj.y);
+      });
+      for (let k = lo; k < hi; k++) order[k] = slice[k - lo]!;
+      nodes[id]!.left = build(lo, mid);
+      nodes[id]!.right = build(mid, hi);
+    }
+    return id;
+  };
+  const root = build(0, n);
+  const stack: number[] = [];
+  const distBelow = (p: Pt, t: number, orEq: boolean): boolean => {
+    const prune = t + 1e-7 + 1e-9 * Math.abs(t);
+    stack.length = 0;
+    stack.push(root);
+    while (stack.length) {
+      const node = nodes[stack.pop()!]!;
+      const dx = Math.max(node.bx0 - p.x, p.x - node.bx1, 0);
+      const dy = Math.max(node.by0 - p.y, p.y - node.by1, 0);
+      if (Math.hypot(dx, dy) > prune) continue;
+      if (node.left >= 0) {
+        stack.push(node.left, node.right);
+        continue;
+      }
+      for (let k = node.lo; k < node.hi; k++) {
+        const i = order[k]!;
+        const dd = distToSeg(p, pts[i]!, pts[(i + 1) % n]!);
+        if (orEq ? dd <= t : dd < t) return true;
+      }
+    }
+    return false;
+  };
+  // Inside half: y-band buckets of pointInLoop's edges.
+  const extent = y1 - y0;
+  const nb = Math.max(1, Math.min(256, Math.ceil(Math.sqrt(n))));
+  const bandH = extent > 0 ? extent / nb : 1;
+  const bands: number[][] = Array.from({ length: nb }, () => []);
+  const always: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+    const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+    if (!(hi > lo)) continue;
+    if (hi - lo > extent / 4) { always.push(i); continue; }
+    const b0 = Math.max(0, Math.min(nb - 1, Math.floor((lo - y0) / bandH)));
+    const b1 = Math.max(0, Math.min(nb - 1, Math.floor((hi - y0) / bandH)));
+    if (b1 - b0 > nb / 4) { always.push(i); continue; }
+    for (let k = b0; k <= b1; k++) bands[k]!.push(i);
+  }
+  const inside = (p: Pt): boolean => {
+    if (!(p.y >= y0 && p.y < y1)) return false;
+    let result = false;
+    const visit = (i: number): void => {
+      const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+        result = !result;
+      }
+    };
+    const band = Math.max(0, Math.min(nb - 1, Math.floor((p.y - y0) / bandH)));
+    for (const i of bands[band]!) visit(i);
+    for (const i of always) visit(i);
+    return result;
+  };
+  return { distBelow, inside };
+}
+
 /** The trimming offsetter's pieces (Clipper-style): the offset of
  * a loop, built WITHOUT the join logic — offsetLoopRaw's joins are
  * what scramble a pinched walk (a far miter past a sharp peak, a
@@ -4219,8 +4336,24 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
   if (Math.abs(d) > 1e-9 && n >= 2) {
     const vanished = segs.map((s, i) => !offs[i] && s.kind === "arc");
     const pieceKeys = new Set(pieces.map((p) => p.map((q) => vkey(q)).join(";")));
+    let midValidCalls = 0;
+    let midIndex: MidValidIndex | null | undefined;
     const midValid = (v: Pt, a: number): boolean => {
       const mid = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
+      // Lazy cusp-scan index (see midValidIndex): first 16
+      // calls and small forms keep the verbatim scans.
+      if (midIndex === undefined && ++midValidCalls > 16 && origPts.length >= 512) {
+        midIndex = midValidIndex(origPts);
+      }
+      if (
+        midIndex && Number.isFinite(mid.x) && Number.isFinite(mid.y) &&
+        Math.abs(mid.x) <= 1e7 && Math.abs(mid.y) <= 1e7
+      ) {
+        const t = Math.abs(d) - 0.02;
+        if (t > 0 && midIndex.distBelow(mid, t, false)) return false;
+        const side = d < 0 ? midIndex.inside(mid) : !midIndex.inside(mid);
+        return side || midIndex.distBelow(mid, 0.01, true);
+      }
       const dd = distToLoop(mid, origPts);
       if (dd < Math.abs(d) - 0.02) return false;
       return d < 0 ? pointInLoop(mid, origPts) || dd <= 0.01 : !pointInLoop(mid, origPts) || dd <= 0.01;
