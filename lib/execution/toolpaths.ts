@@ -2548,6 +2548,298 @@ function closestBoundaryPoint(p: Pt, loop: Loop): { d: number; foot: Pt; seg: nu
   return best;
 }
 
+
+// Centerline guard index (v426centerlineindex): the pitch
+// grid below pays pointInLoop O(pts) per cell +
+// closestBoundaryPoint / closestSecondFoot O(segs) per
+// inside cell, and refineVCarveChains pays
+// vcarveRidgeFeet (2 scans) + up to 201 distToLoopExact
+// scans per ridge point — quadratic in outline density
+// in every half (gon200 40x20 p.25 refine alone
+// 9637x103x200 = 198.5M seg items). Both halves indexed
+// at this one site, byte-identical, keep-all: pip edges
+// y-bucketed by [minY,maxY) (tall edges scanned per
+// query, verbatim toggle on snapshot coords); dist segs
+// in a seg-AABB BVH (tight arc AABB endpoints +
+// in-span cardinals + pad, nearer-child-first, prune
+// only padded lower bound > best.d so ties are
+// explored, verbatim foot/dist leaf arithmetic on
+// snapshot values, tie = smallest seg / (seg,sub) as
+// the base scan order). Gates independent per half
+// (cells>=256, pts>=128 / segs>=64, finite
+// |coords|<=1e6, well-formed segs, r>=0); a gated-out
+// half runs the verbatim base scan, so hostile
+// NaN/null/huge/neg-r forms stand (null/NaN throw or
+// empty in loopPoints/bbox before this builds).
+// Snapshot per call, no cross-call cache. Guard grids
+// keep-all; AABB/pointInLoopIndexed keep-one at stack.
+type CenterlineIndex = {
+  pip: ((p: Pt) => boolean) | null;
+  distHalf: {
+    closest: (p: Pt) => { d: number; foot: Pt; seg: number };
+    second: (
+      p: Pt,
+      b1: { d: number; foot: Pt; seg: number },
+    ) => { d: number; foot: Pt; seg: number } | null;
+    dist: (p: Pt) => number;
+  } | null;
+};
+function centerlineIndex(
+  loop: Loop,
+  pts: Pt[],
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  cells: number,
+): CenterlineIndex {
+  const MAG = 1e6;
+  const finiteCap = (v: number) => Number.isFinite(v) && Math.abs(v) <= MAG;
+  let pip: CenterlineIndex["pip"] = null;
+  if (cells >= 256 && pts.length >= 128 && pts.every((q) => q && finiteCap(q.x) && finiteCap(q.y))) {
+    const n = pts.length;
+    const ax = new Float64Array(n), ay = new Float64Array(n);
+    const bx = new Float64Array(n), by = new Float64Array(n);
+    const rows = Math.min(512, Math.max(16, Math.round(Math.sqrt(n) * 4)));
+    const rowH = (y1 - y0) / rows;
+    const buckets: number[][] = Array.from({ length: rows }, () => []);
+    const tall: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[i]!, b = pts[(i + n - 1) % n]!;
+      ax[i] = a.x; ay[i] = a.y; bx[i] = b.x; by[i] = b.y;
+      const lo = Math.min(a.y, b.y), hi = Math.max(a.y, b.y);
+      const r0 = Math.min(rows - 1, Math.max(0, Math.floor((lo - y0) / rowH)));
+      const r1 = Math.min(rows - 1, Math.max(0, Math.floor((hi - y0) / rowH)));
+      if (r1 - r0 + 1 > 64) tall.push(i);
+      else for (let r = r0; r <= r1; r++) buckets[r]!.push(i);
+    }
+    pip = (p: Pt): boolean => {
+      let inside = false;
+      const row = Math.min(rows - 1, Math.max(0, Math.floor((p.y - y0) / rowH)));
+      for (const list of [buckets[row]!, tall])
+        for (const i of list)
+          if (ay[i]! > p.y !== by[i]! > p.y && p.x < ((bx[i]! - ax[i]!) * (p.y - ay[i]!)) / (by[i]! - ay[i]!) + ax[i]!)
+            inside = !inside;
+      return inside;
+    };
+  }
+  let distHalf: CenterlineIndex["distHalf"] = null;
+  const segs = loop ? loop.segs : undefined;
+  if (cells >= 256 && Array.isArray(segs) && segs.length >= 64) {
+    const m = segs.length;
+    const snap: Seg[] = new Array(m);
+    const sX0 = new Float64Array(m), sX1 = new Float64Array(m);
+    const sY0 = new Float64Array(m), sY1 = new Float64Array(m);
+    let ok = true;
+    for (let i = 0; i < m && ok; i++) {
+      const sg = segs[i]!;
+      if (!sg || typeof sg !== "object") { ok = false; break; }
+      if (sg.kind === "line") {
+        if (!sg.p1 || !sg.p2 || !finiteCap(sg.p1.x) || !finiteCap(sg.p1.y) || !finiteCap(sg.p2.x) || !finiteCap(sg.p2.y)) { ok = false; break; }
+        snap[i] = { kind: "line", p1: { x: sg.p1.x, y: sg.p1.y }, p2: { x: sg.p2.x, y: sg.p2.y } };
+        sX0[i] = Math.min(sg.p1.x, sg.p2.x); sX1[i] = Math.max(sg.p1.x, sg.p2.x);
+        sY0[i] = Math.min(sg.p1.y, sg.p2.y); sY1[i] = Math.max(sg.p1.y, sg.p2.y);
+      } else if (sg.kind === "arc") {
+        if (!sg.c || !finiteCap(sg.c.x) || !finiteCap(sg.c.y) || !finiteCap(sg.r) || sg.r < 0 || !finiteCap(sg.a0) || !finiteCap(sg.a1)) { ok = false; break; }
+        const cp: Seg = { kind: "arc", c: { x: sg.c.x, y: sg.c.y }, r: sg.r, a0: sg.a0, a1: sg.a1, ccw: sg.ccw };
+        snap[i] = cp;
+        const pad = 1e-7 + 1e-9 * sg.r;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const eat = (x: number, y: number) => {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        };
+        const e0 = segStart(cp), e1 = segEnd(cp);
+        eat(e0.x, e0.y); eat(e1.x, e1.y);
+        const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+        const cardinals: [number, number, number][] = [
+          [0, sg.c.x + sg.r, sg.c.y], [Math.PI / 2, sg.c.x, sg.c.y + sg.r],
+          [Math.PI, sg.c.x - sg.r, sg.c.y], [(3 * Math.PI) / 2, sg.c.x, sg.c.y - sg.r],
+        ];
+        for (const [a, x, y] of cardinals) {
+          const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+          if (rel <= span) eat(x, y);
+        }
+        sX0[i] = minX - pad; sX1[i] = maxX + pad;
+        sY0[i] = minY - pad; sY1[i] = maxY + pad;
+      } else { ok = false; break; }
+    }
+    if (ok) {
+      // Seg-AABB BVH (keep-all, leaf 8, centroid median
+      // split, nearer-child-first): branch-and-bound
+      // exact nearest — padded node lower bound > best.d
+      // prunes (ties explored), verbatim leaf below.
+      const order = Array.from({ length: m }, (_, i) => i);
+      const nX0: number[] = [], nX1: number[] = [], nY0: number[] = [], nY1: number[] = [];
+      const nL: number[] = [], nR: number[] = [], nS: number[] = [], nC: number[] = [];
+      const build = (lo: number, hi: number): number => {
+        const node = nX0.length;
+        nX0.push(0); nX1.push(0); nY0.push(0); nY1.push(0);
+        nL.push(-1); nR.push(-1); nS.push(lo); nC.push(hi - lo);
+        let x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+        let cx0 = Infinity, cx1 = -Infinity, cy0 = Infinity, cy1 = -Infinity;
+        for (let k = lo; k < hi; k++) {
+          const i = order[k]!;
+          x0b = Math.min(x0b, sX0[i]!); x1b = Math.max(x1b, sX1[i]!);
+          y0b = Math.min(y0b, sY0[i]!); y1b = Math.max(y1b, sY1[i]!);
+          const cx = (sX0[i]! + sX1[i]!) / 2, cy = (sY0[i]! + sY1[i]!) / 2;
+          cx0 = Math.min(cx0, cx); cx1 = Math.max(cx1, cx);
+          cy0 = Math.min(cy0, cy); cy1 = Math.max(cy1, cy);
+        }
+        nX0[node] = x0b; nX1[node] = x1b; nY0[node] = y0b; nY1[node] = y1b;
+        if (hi - lo > 8 && (cx1 > cx0 || cy1 > cy0)) {
+          const axisX = cx1 - cx0 >= cy1 - cy0;
+          const mid = (lo + hi) >> 1;
+          const slice = order.slice(lo, hi).sort((a, b) =>
+            axisX
+              ? sX0[a]! + sX1[a]! - (sX0[b]! + sX1[b]!)
+              : sY0[a]! + sY1[a]! - (sY0[b]! + sY1[b]!),
+          );
+          for (let k = lo; k < hi; k++) order[k] = slice[k - lo]!;
+          nL[node] = build(lo, mid);
+          nR[node] = build(mid, hi);
+          nC[node] = 0;
+        }
+        return node;
+      };
+      build(0, m);
+      const nodeLb = (node: number, p: Pt): number =>
+        Math.hypot(
+          Math.max(nX0[node]! - p.x, 0, p.x - nX1[node]!),
+          Math.max(nY0[node]! - p.y, 0, p.y - nY1[node]!),
+        );
+      const stackNode: number[] = [];
+      const stackLb: number[] = [];
+      // Verbatim closestBoundaryPoint foot for one seg.
+      const footOf = (p: Pt, s: Seg): Pt => {
+        if (s.kind === "line") {
+          const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+          const len2 = dx * dx + dy * dy;
+          const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / len2)) : 0;
+          return { x: s.p1.x + t * dx, y: s.p1.y + t * dy };
+        }
+        const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+        const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+        if (rel <= arcSpan(s) + 1e-9) {
+          return { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+        }
+        return dist(p, segStart(s)) <= dist(p, segEnd(s)) ? segStart(s) : segEnd(s);
+      };
+      const closest = (p: Pt): { d: number; foot: Pt; seg: number } => {
+        let best = { d: Infinity, foot: { x: 0, y: 0 }, seg: -1 };
+        stackNode.length = 0; stackLb.length = 0;
+        stackNode.push(0); stackLb.push(nodeLb(0, p));
+        while (stackNode.length) {
+          const node = stackNode.pop()!, lb = stackLb.pop()!;
+          if (lb * (1 - 1e-12) - 1e-9 > best.d) continue;
+          if (nC[node]! > 0) {
+            for (let k = nS[node]!; k < nS[node]! + nC[node]!; k++) {
+              const si = order[k]!;
+              const foot = footOf(p, snap[si]!);
+              const d = dist(p, foot);
+              if (d < best.d || (d === best.d && si < best.seg)) best = { d, foot, seg: si };
+            }
+          } else {
+            const l = nL[node]!, r = nR[node]!;
+            const ll = nodeLb(l, p), lr = nodeLb(r, p);
+            if (ll <= lr) { stackNode.push(r, l); stackLb.push(lr, ll); }
+            else { stackNode.push(l, r); stackLb.push(ll, lr); }
+          }
+        }
+        return best;
+      };
+      const second = (
+        p: Pt,
+        b1: { d: number; foot: Pt; seg: number },
+      ): { d: number; foot: Pt; seg: number } | null => {
+        const v1x = b1.foot.x - p.x, v1y = b1.foot.y - p.y;
+        const v1len = Math.hypot(v1x, v1y);
+        if (v1len <= 0) return null;
+        let best: { d: number; foot: Pt; seg: number } | null = null;
+        let bestKey = Infinity;
+        const take = (si: number, sub: number, foot: Pt): void => {
+          const d = dist(p, foot);
+          const key = si * 4 + sub;
+          if (best === null || d < best.d || (d === best.d && key < bestKey)) {
+            best = { d, foot, seg: si };
+            bestKey = key;
+          }
+        };
+        stackNode.length = 0; stackLb.length = 0;
+        stackNode.push(0); stackLb.push(nodeLb(0, p));
+        while (stackNode.length) {
+          const node = stackNode.pop()!, lb = stackLb.pop()!;
+          const bd = best === null ? Infinity : (best as { d: number }).d;
+          if (lb * (1 - 1e-12) - 1e-9 > bd) continue;
+          if (nC[node]! > 0) {
+            for (let k = nS[node]!; k < nS[node]! + nC[node]!; k++) {
+              const si = order[k]!;
+              const s = snap[si]!;
+              const foot = footOf(p, s);
+              const vx = foot.x - p.x, vy = foot.y - p.y;
+              const vl = Math.hypot(vx, vy);
+              if (vl <= 0) continue;
+              const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
+              if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) {
+                if (s.kind === "arc") {
+                  let sub = 0;
+                  for (const sgn of [1, -1]) {
+                    const f2 = arcFootAtAngle(p, s, v1x / v1len, v1y / v1len, (sgn * Math.PI) / 3);
+                    if (f2 !== null) take(si, sub, f2);
+                    sub++;
+                  }
+                }
+                continue;
+              }
+              take(si, 0, foot);
+            }
+          } else {
+            const l = nL[node]!, r = nR[node]!;
+            const ll = nodeLb(l, p), lr = nodeLb(r, p);
+            if (ll <= lr) { stackNode.push(r, l); stackLb.push(lr, ll); }
+            else { stackNode.push(l, r); stackLb.push(ll, lr); }
+          }
+        }
+        return best;
+      };
+      const distQ = (p: Pt): number => {
+        let bestD = Infinity;
+        stackNode.length = 0; stackLb.length = 0;
+        stackNode.push(0); stackLb.push(nodeLb(0, p));
+        while (stackNode.length) {
+          const node = stackNode.pop()!, lb = stackLb.pop()!;
+          if (lb * (1 - 1e-12) - 1e-9 > bestD) continue;
+          if (nC[node]! > 0) {
+            for (let k = nS[node]!; k < nS[node]! + nC[node]!; k++) {
+              const s = snap[order[k]!]!;
+              // Verbatim distToSegFull leaf (geometry/offset.ts).
+              let d: number;
+              if (s.kind === "line") d = distToSeg(p, s.p1, s.p2);
+              else {
+                const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+                const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+                const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+                d = rel <= span + 1e-9
+                  ? Math.abs(dist(p, s.c) - s.r)
+                  : Math.min(dist(p, segStart(s)), dist(p, segEnd(s)));
+              }
+              bestD = Math.min(bestD, d);
+            }
+          } else {
+            const l = nL[node]!, r = nR[node]!;
+            const ll = nodeLb(l, p), lr = nodeLb(r, p);
+            if (ll <= lr) { stackNode.push(r, l); stackLb.push(lr, ll); }
+            else { stackNode.push(l, r); stackLb.push(ll, lr); }
+          }
+        }
+        return bestD;
+      };
+      distHalf = { closest, second, dist: distQ };
+    }
+  }
+  return { pip, distHalf };
+}
+
 export type VCarveCenterPoint = { x: number; y: number; clearance: number };
 
 /** Medial-axis (centerline) of a closed outline, as chains of points
@@ -2607,16 +2899,17 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveC
   if (!Number.isFinite(x0) || x1 - x0 < pitch || y1 - y0 < pitch) return { chains: [], pitchMm: pitch };
   const nx = Math.floor((x1 - x0) / pitch) + 1;
   const ny = Math.floor((y1 - y0) / pitch) + 1;
+  const index = centerlineIndex(loop, pts, x0, x1, y0, y1, nx * ny);
   // Ridge points, keyed by grid index.
   const ridge = new Map<number, VCarveCenterPoint>();
   const key = (ix: number, iy: number) => iy * nx + ix;
   for (let iy = 0; iy < ny; iy++) {
     for (let ix = 0; ix < nx; ix++) {
       const p = { x: x0 + ix * pitch, y: y0 + iy * pitch };
-      if (!pointInLoop(p, pts)) continue;
-      const b1 = closestBoundaryPoint(p, loop);
+      if (!(index.pip ? index.pip(p) : pointInLoop(p, pts))) continue;
+      const b1 = index.distHalf ? index.distHalf.closest(p) : closestBoundaryPoint(p, loop);
       if (!(b1.d >= pitch)) continue;
-      const b2 = closestSecondFoot(p, loop, b1);
+      const b2 = index.distHalf ? index.distHalf.second(p, b1) : closestSecondFoot(p, loop, b1);
       const d2 = b2 === null ? Infinity : b2.d;
       if (d2 - b1.d <= 0.5 * pitch) ridge.set(key(ix, iy), { x: p.x, y: p.y, clearance: b1.d });
     }
@@ -2669,7 +2962,7 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveC
     if (chain.length >= 2 || maxClear >= 2 * pitch) chains.push(chain);
   }
   chains.sort((a, b) => b.length - a.length);
-  return { chains: refineVCarveChains(chains, loop, pitch), pitchMm: pitch };
+  return { chains: refineVCarveChains(chains, loop, pitch, index), pitchMm: pitch };
 }
 
 /** Refine centerline chain points off-grid onto the true ridge
@@ -2709,10 +3002,17 @@ function refineVCarveChains(
   chains: VCarveCenterPoint[][],
   loop: Loop,
   pitch: number,
+  index: CenterlineIndex,
 ): VCarveCenterPoint[][] {
   return chains.map((chain) =>
     chain.map((p) => {
-      const feet = vcarveRidgeFeet(p, loop);
+      const feet = index.distHalf
+        ? (() => {
+            const first = index.distHalf.closest(p);
+            const second = index.distHalf.second(p, first);
+            return second === null ? null : { first, second };
+          })()
+        : vcarveRidgeFeet(p, loop);
       if (feet === null) return p;
       const u1x = (feet.first.foot.x - p.x) / feet.first.d;
       const u1y = (feet.first.foot.y - p.y) / feet.first.d;
@@ -2724,7 +3024,8 @@ function refineVCarveChains(
       nx /= nl; ny /= nl;
       let bestT = 0, bestC = p.clearance;
       for (let t = -pitch; t <= pitch + 1e-9; t += 0.005) {
-        const c = distToLoopExact({ x: p.x + t * nx, y: p.y + t * ny }, loop);
+        const q = { x: p.x + t * nx, y: p.y + t * ny };
+        const c = index.distHalf ? index.distHalf.dist(q) : distToLoopExact(q, loop);
         if (c > bestC) { bestC = c; bestT = t; }
       }
       if (bestT === 0) return p;
