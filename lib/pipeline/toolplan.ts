@@ -5759,6 +5759,122 @@ function estPocketIsland(
   if (angles === null) return null;
   const outerW = bbox[2] - bbox[0];
   const outerH = bbox[3] - bbox[1];
+  // Three-arc union island proof (v426baycircfive-
+  // threearcunion): the single island's clip_outline
+  // is exactly three arcs forming a three-disc union
+  // (endpoints cyclically matched, each endpoint on
+  // both adjacent circles, each pair partially
+  // overlapping, each arc midpoint outside the other
+  // two discs, perim/bbox the arc union, island
+  // start on the outline). The two-arc equal/unequal
+  // union forms stay byte-identical residuals here,
+  // gate-disjoint at stack. The rect/bay admissions
+  // below refuse an island proving neither circle
+  // nor rectangle; this proof admits the exact
+  // five-child counts11111 parity form only (gate
+  // after wallOff) — gate failure on rect/bay
+  // refuses whole byte-identical, circ prices as
+  // today. Anything else (absent/present-null/
+  // malformed clip_outline, bogus arc, kink/short/
+  // band/shallow fields) proves nothing and prices/
+  // refuses exactly as today.
+  interface UnionDisc { cx: number; cy: number; r: number }
+  const clipUnion: { discs: UnionDisc[] } | null = (() => {
+    if (islands.length !== 1) return null;
+    const recs = isl.clip_outline;
+    if (!Array.isArray(recs) || recs.length !== 3) return null;
+    if (Array.isArray(isl.kink_joins_out) && isl.kink_joins_out.length > 0) return null;
+    if (Array.isArray(isl.short_segments) && isl.short_segments.length > 0) return null;
+    if (Array.isArray(isl.contour_bands_mm) && isl.contour_bands_mm.length > 0) return null;
+    if (Array.isArray(isl.contour_shallow_excursions) &&
+        isl.contour_shallow_excursions.length > 0) return null;
+    const cf = isl.contour_factor;
+    if (cf !== undefined &&
+        !(typeof cf === "number" && Number.isFinite(cf) && cf >= 4 && cf <= 2 * Math.PI + 0.0005)) {
+      return null;
+    }
+    interface Arc { cx: number; cy: number; r: number; a0: number; span: number }
+    const arcs: Arc[] = [];
+    for (const r of recs) {
+      if (!Array.isArray(r) || r[0] !== "A" || r.length !== 6) return null;
+      const [, cx, cy, rr, a0d, a1d] = r as [string, number, number, number, number, number];
+      if (![cx, cy, rr, a0d, a1d].every((v) => typeof v === "number" && Number.isFinite(v))) {
+        return null;
+      }
+      if (!(rr > 0)) return null;
+      let spanDeg = (a1d - a0d) % 360;
+      if (spanDeg <= 0) spanDeg += 360;
+      if (spanDeg < 60 || spanDeg > 340) return null;
+      arcs.push({ cx, cy, r: rr, a0: (a0d * Math.PI) / 180, span: (spanDeg * Math.PI) / 180 });
+    }
+    const pt = (a: Arc, end: boolean): [number, number] => {
+      const th = a.a0 + (end ? a.span : 0);
+      return [a.cx + a.r * Math.cos(th), a.cy + a.r * Math.sin(th)];
+    };
+    const close = (p: [number, number], q: [number, number]) =>
+      Math.hypot(p[0] - q[0], p[1] - q[1]) <= 0.02;
+    for (let i = 0; i < 3; i++) {
+      if (!close(pt(arcs[i]!, true), pt(arcs[(i + 1) % 3]!, false))) return null;
+    }
+    // Each pair partially overlaps (not tangent, neither
+    // disc inside another), each shared endpoint lies on
+    // both adjacent circles (the union intersection
+    // points), and each arc's midpoint lies outside the
+    // other two discs (the arc is union outline, not an
+    // interior arc of a covered disc).
+    for (let i = 0; i < 3; i++) {
+      const A = arcs[i]!;
+      for (let j = 0; j < 3; j++) {
+        if (j === i) continue;
+        const B = arcs[j]!;
+        const d = Math.hypot(A.cx - B.cx, A.cy - B.cy);
+        if (!(d > Math.abs(A.r - B.r) + 0.01 && d < A.r + B.r - 0.01)) return null;
+      }
+      const mid = A.a0 + A.span / 2;
+      const mx = A.cx + A.r * Math.cos(mid);
+      const my = A.cy + A.r * Math.sin(mid);
+      for (let j = 0; j < 3; j++) {
+        if (j === i) continue;
+        const B = arcs[j]!;
+        if (Math.hypot(mx - B.cx, my - B.cy) < B.r - 0.01) return null;
+      }
+      for (const p of [pt(A, false), pt(A, true)]) {
+        const on = arcs.filter(
+          (a) => Math.abs(Math.hypot(p[0] - a.cx, p[1] - a.cy) - a.r) <= 0.02,
+        ).length;
+        if (on < 2) return null;
+      }
+    }
+    const per = arcs.reduce((sum, a) => sum + a.r * a.span, 0);
+    if (Math.abs(per - isl.perim_mm) > Math.max(0.05, 0.002 * isl.perim_mm)) return null;
+    // Exact arc-union bbox (endpoints + cardinal points
+    // inside each span).
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const a of arcs) {
+      const cand: [number, number][] = [pt(a, false), pt(a, true)];
+      for (const card of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        let rel = (card - a.a0) % (2 * Math.PI);
+        if (rel < 0) rel += 2 * Math.PI;
+        if (rel <= a.span) cand.push([a.cx + a.r * Math.cos(card), a.cy + a.r * Math.sin(card)]);
+      }
+      for (const [x, y] of cand) {
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+    }
+    const bb = isl.bbox_mm;
+    if (Math.abs(x0 - bb[0]) > 0.02 || Math.abs(y0 - bb[1]) > 0.02 ||
+        Math.abs(x1 - bb[2]) > 0.02 || Math.abs(y1 - bb[3]) > 0.02) return null;
+    // Island start on the union outline, outward unit.
+    const sx = isl.start_mm[0];
+    const sy = isl.start_mm[1];
+    const onOutline = arcs.some(
+      (a) => Math.abs(Math.hypot(sx - a.cx, sy - a.cy) - a.r) <= 0.02,
+    );
+    if (!onOutline) return null;
+    if (Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) > 0.01) return null;
+    return { discs: arcs.map((a) => ({ cx: a.cx, cy: a.cy, r: a.r })) };
+  })();
   let rectOuter: { hw: number; hh: number; sx: number; sy: number; islRect: boolean } | null = null;
   // Per-island exact shape for the rectangular clip
   // (true = rectangle, false = circle), by record identity
@@ -5797,7 +5913,8 @@ function estPocketIsland(
       !(rec[2]! > 0) ||
       angles.length !== 5 ||
       !angles.every((a) => Math.abs(a - 90) <= 0.5) ||
-      (e.child_outers?.length ?? 0) > 0
+      ((e.child_outers?.length ?? 0) > 0 &&
+        !(clipUnion !== null && Array.isArray(e.child_outers) && e.child_outers.length === 5))
     ) {
       return null;
     }
@@ -5840,7 +5957,7 @@ function estPocketIsland(
     const islCircle =
       Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
     const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
-    if (!islCircle && !islRect) return null;
+    if (!islCircle && !islRect && clipUnion === null) return null;
     bayOuter = {
       side,
       c,
@@ -5896,7 +6013,7 @@ function estPocketIsland(
       const islCircle =
         Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(rec.perim_mm - Math.PI * iw) <= shapeTol;
       const islRect = iw > 0 && ih > 0 && Math.abs(rec.perim_mm - 2 * (iw + ih)) <= shapeTol;
-      if (!islCircle && !islRect) return null;
+      if (!islCircle && !islRect && !(clipUnion !== null && rec === isl)) return null;
       islRectByRec.set(rec, islRect && !islCircle);
     }
     // Overlapping islands refuse multi admission: intersecting
@@ -6331,6 +6448,149 @@ function estPocketIsland(
   // offset (overcut past the tool radius) has no bay form
   // measured — refuse to the MRR, never invent one.
   if (bayOuter && !(wallOff > 0)) return null;
+  // Five-child all-odd parity on a clip_outline
+  // three-arc union island (v426baycircfive-
+  // threearcunion): exactly five plain proven-circle
+  // children contained tight in one of the three
+  // discs (host any disc), sibling counts[1,1,1,1,1]
+  // clear 0.01 margins (boundary/coincident reads
+  // stay byte-identical residuals), all starts in
+  // the host disc and outer, island/outer starts in
+  // no child interior, union inside the outer,
+  // contour starts separated. The generator flies
+  // depths 3x5: pocketGeometry outer{isl,five}, no
+  // child rings, contours island-then-children
+  // record order in the outer set, outer rings
+  // clipping against the union keep zone (three
+  // expanded discs rect/bay, clipPoly outline circ).
+  // Gate-disjoint from the disc-island five11111
+  // form (no clip_outline) and the two-arc union
+  // forms (exactly two arcs) at stack: one parity
+  // mirror, bay OR19 need-band eps parity keep-one
+  // untouched. A rect/bay union-island record
+  // failing the gate refuses whole (the base
+  // admission refusal, byte-identical); circ gate
+  // failures price as today.
+  const parityClipUnion = ((): boolean => {
+    if (clipUnion === null || islands.length !== 1 || childOuters.length !== 5) return false;
+    const discs = clipUnion.discs;
+    const bayUV = (x: number, y: number): [number, number] => {
+      const bay = bayOuter!;
+      return bay.side === 0
+        ? [x - bbox[0], y - bbox[1]]
+        : bay.side === 1
+          ? [bbox[3] - y, x - bbox[0]]
+          : bay.side === 2
+            ? [bbox[2] - x, bbox[3] - y]
+            : [y - bbox[1], bbox[2] - x];
+    };
+    // The union sits inside the outer: a straddling
+    // island clips a different ring form (residual).
+    if (rectOuter) {
+      if (isl.bbox_mm[0] < bbox[0] - 0.01 || isl.bbox_mm[1] < bbox[1] - 0.01 ||
+          isl.bbox_mm[2] > bbox[2] + 0.01 || isl.bbox_mm[3] > bbox[3] + 0.01) return false;
+    } else if (bayOuter) {
+      for (const disc of discs) {
+        const [u, v] = bayUV(disc.cx, disc.cy);
+        if (u - disc.r < -0.01 || u + disc.r > bayOuter.W + 0.01 ||
+            v - disc.r < -0.01 || v + disc.r > bayOuter.H + 0.01) return false;
+      }
+    } else {
+      for (const disc of discs) {
+        if (Math.hypot(disc.cx - (bbox[0] + bbox[2]) / 2, disc.cy - (bbox[1] + bbox[3]) / 2) +
+            disc.r > outerW / 2 + 0.01) return false;
+      }
+    }
+    interface ParityKid { cx: number; cy: number; r: number; sx: number; sy: number }
+    const kids: ParityKid[] = [];
+    for (const c of childOuters) {
+      if (!isRecord(c)) return false;
+      for (const k of Object.keys(c)) {
+        if (!["bbox_mm", "perimeter_mm", "shrink", "start_mm", "collapse_mm"].includes(k)) {
+          return false;
+        }
+      }
+      const w = c.bbox_mm[2] - c.bbox_mm[0];
+      const h = c.bbox_mm[3] - c.bbox_mm[1];
+      if (!(w > 0) || Math.abs(w - h) > Math.max(0.01, 0.002 * w)) return false;
+      const r = w / 2;
+      const cx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
+      const cy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
+      if (Math.abs(c.perimeter_mm - Math.PI * w) >
+          Math.max(0.05, 0.002 * c.perimeter_mm)) return false;
+      if (!(typeof c.shrink === "number" &&
+            Math.abs(c.shrink - 2 * Math.PI) <= 0.05)) return false;
+      if (c.collapse_mm !== undefined &&
+          !(Number.isFinite(c.collapse_mm) && c.collapse_mm >= r - 0.01)) return false;
+      const sx = c.start_mm[0];
+      const sy = c.start_mm[1];
+      if (Math.abs(Math.hypot(sx - cx, sy - cy) - r) >
+          Math.max(0.01, 0.01 * r)) return false;
+      kids.push({ cx, cy, r, sx, sy });
+    }
+    // Host disc: a union disc containing all five
+    // children tight (any of the three; kids spanning
+    // discs or contained in none stay residuals).
+    const host = discs.find((disc) =>
+      kids.every(
+        (kid) => Math.hypot(kid.cx - disc.cx, kid.cy - disc.cy) + kid.r <= disc.r + 0.01,
+      ),
+    );
+    if (!host) return false;
+    const inOuter = (x: number, y: number): boolean => {
+      if (rectOuter) {
+        return x > bbox[0] + 0.01 && x < bbox[2] - 0.01 &&
+          y > bbox[1] + 0.01 && y < bbox[3] - 0.01;
+      }
+      if (bayOuter) {
+        const [u, v] = bayUV(x, y);
+        return (u > 0.01 && u < bayOuter.W - 0.01 && v > 0.01 && v < bayOuter.H - 0.01) ||
+          (v >= bayOuter.H - 0.01 &&
+            Math.hypot(u - bayOuter.c, v - bayOuter.H) < bayOuter.r - 0.01);
+      }
+      return Math.hypot(x - (bbox[0] + bbox[2]) / 2, y - (bbox[1] + bbox[3]) / 2) <
+        outerW / 2 - 0.01;
+    };
+    for (const kid of kids) {
+      if (Math.hypot(kid.sx - host.cx, kid.sy - host.cy) >= host.r - 0.01) return false;
+      if (!inOuter(kid.sx, kid.sy)) return false;
+      let reads = 0;
+      for (const sib of kids) {
+        if (sib === kid) continue;
+        const d = Math.hypot(kid.sx - sib.cx, kid.sy - sib.cy);
+        if (d < sib.r - 0.01) reads++;
+        else if (d <= sib.r + 0.01) return false;
+      }
+      if (reads !== 1) return false;
+    }
+    for (const pt of [isl.start_mm, outerStart]) {
+      for (const kid of kids) {
+        if (Math.hypot(pt[0] - kid.cx, pt[1] - kid.cy) < kid.r - 0.01) return false;
+      }
+    }
+    // Coincident contour starts chain single-flat in the
+    // generator — that form stays a byte-identical
+    // residual, never priced re-entered.
+    const contourStarts: [number, number][] = [
+      [isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
+       isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1]],
+      ...kids.map((kid): [number, number] => [
+        kid.sx + ((toolR + allowance) * (kid.sx - kid.cx)) / kid.r,
+        kid.sy + ((toolR + allowance) * (kid.sy - kid.cy)) / kid.r,
+      ]),
+    ];
+    for (let i = 0; i < contourStarts.length; i++) {
+      for (let j = i + 1; j < contourStarts.length; j++) {
+        const a = contourStarts[i]!;
+        const b = contourStarts[j]!;
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.01) return false;
+      }
+    }
+    return true;
+  })();
+  if (clipUnion !== null && (rectOuter !== null || bayOuter !== null) && !parityClipUnion) {
+    return null;
+  }
   // A large-plausible outer shrink whose linear ring-0 length
   // is non-positive prices Steiner (trimmedShrinkFactor): the
   // set is a circle of radius bbox-width/2 (or a rectangle of
@@ -6736,7 +6996,9 @@ function estPocketIsland(
     tipRaw: plausibleShrink(shrink) && sFactorOuter === shrink,
     trimmed: outerEvents !== undefined,
   });
-  for (const c of ringChildOuters) {
+  // Parity form: no child ring sets (depths 3x5, the
+  // child contours ride the outer set below).
+  for (const c of parityClipUnion ? [] as typeof childOuters : ringChildOuters) {
     const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
     const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
     const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
@@ -8037,14 +8299,27 @@ function estPocketIsland(
       let lo: number | null = null;
       let hi: number | null = null;
       if (!(islRectByRec.get(rec) ?? (rec === isl && islRectProven))) {
-        const dx = p.x - (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2;
-        const dy = p.y - (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2;
-        const t = wallOff < 0.01 ? 0 : (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2 + wallOff - 0.01; // discdeepovercut
-        const proj = -(dx * ux + dy * uy);
-        const disc = t * t - (dx * dx + dy * dy - proj * proj);
-        if (disc > 0) {
-          lo = proj - Math.sqrt(disc);
-          hi = proj + Math.sqrt(disc);
+        // Union island keep zone: the three discs expanded
+        // by wallOff - 0.01 (parity form only; the sort/
+        // merge below unions the blocked intervals).
+        const discs = parityClipUnion && rec === isl && clipUnion !== null
+          ? clipUnion.discs
+          : [{
+              cx: (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2,
+              cy: (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2,
+              r: (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2,
+            }];
+        for (const discRec of discs) {
+          const dx = p.x - discRec.cx;
+          const dy = p.y - discRec.cy;
+          const t = wallOff < 0.01 ? 0 : discRec.r + wallOff - 0.01; // discdeepovercut
+          const proj = -(dx * ux + dy * uy);
+          const disc = t * t - (dx * dx + dy * dy - proj * proj);
+          if (disc > 0) {
+            const dlo = Math.max(0, proj - Math.sqrt(disc));
+            const dhi = Math.min(len, proj + Math.sqrt(disc));
+            if (dhi > dlo) blocked.push([s0 + dlo, s0 + dhi]);
+          }
         }
       } else {
         const g = wallOff - 0.01;
@@ -8268,14 +8543,20 @@ function estPocketIsland(
           const ux = (p.bx - p.ax) / L;
           const uy = (p.by - p.ay) / L;
           if (!bay.islRect) {
-            const dx = p.ax - islandCx;
-            const dy = p.ay - islandCy;
-            const proj = -(dx * ux + dy * uy);
-            const disc = t * t - (dx * dx + dy * dy - proj * proj);
-            if (disc > 0) {
-              const lo = Math.max(0, proj - Math.sqrt(disc));
-              const hi = Math.min(L, proj + Math.sqrt(disc));
-              if (hi > lo) blocked.push([sBase + lo, sBase + hi]);
+            const discs = parityClipUnion && clipUnion !== null
+              ? clipUnion.discs
+              : [{ cx: islandCx, cy: islandCy, r: islandR }];
+            for (const discRec of discs) {
+              const dx = p.ax - discRec.cx;
+              const dy = p.ay - discRec.cy;
+              const tt = discRec.r + wallOff - 0.01;
+              const proj = -(dx * ux + dy * uy);
+              const disc = tt * tt - (dx * dx + dy * dy - proj * proj);
+              if (disc > 0) {
+                const lo = Math.max(0, proj - Math.sqrt(disc));
+                const hi = Math.min(L, proj + Math.sqrt(disc));
+                if (hi > lo) blocked.push([sBase + lo, sBase + hi]);
+              }
             }
           } else if (g > 0) {
             // Distance to the island rect, piecewise
@@ -8351,11 +8632,17 @@ function estPocketIsland(
             }
           };
           if (!bay.islRect) {
-            const A = 2 * p.R * (p.cx - islandCx);
-            const B = 2 * p.R * (p.cy - islandCy);
-            const K =
-              t * t - p.R * p.R - ((p.cx - islandCx) ** 2 + (p.cy - islandCy) ** 2);
-            toS(trigLess(A, B, K, lo, hi));
+            const discs = parityClipUnion && clipUnion !== null
+              ? clipUnion.discs
+              : [{ cx: islandCx, cy: islandCy, r: islandR }];
+            for (const discRec of discs) {
+              const tt = discRec.r + wallOff - 0.01;
+              const A = 2 * p.R * (p.cx - discRec.cx);
+              const B = 2 * p.R * (p.cy - discRec.cy);
+              const K =
+                tt * tt - p.R * p.R - ((p.cx - discRec.cx) ** 2 + (p.cy - discRec.cy) ** 2);
+              toS(trigLess(A, B, K, lo, hi));
+            }
           } else {
             // Rect island: split at rect-bound crossings;
             // per piece the region (which side of each bound)
@@ -8774,7 +9061,7 @@ function estPocketIsland(
     // no island contour either — buildPocket skips the loop
     // whole when pocketRings returns no rings (rect 80x6 /
     // island R2: flown 0, contour alone priced 3.032).
-    if ((set.rect || set.bay) && firstItem) continue;
+    if ((set.rect || set.bay) && firstItem && !parityClipUnion) continue;
     // This set's island contours (outward offset toolR +
     // allowance, CW): re-entered from clearance, ramp +
     // flat (2x) at every level — unless the contour start
@@ -8822,6 +9109,28 @@ function estPocketIsland(
       entries.push({
         firstLen: contourLen, firstKind: (!firstItem && island !== flippedChildContour && prevEnd !== null && Math.hypot(cStart.x - prevEnd.x, cStart.y - prevEnd.y) <= 0.001) ? "coincident-flat" : "reentered", chain: [],
         start: cStart, end: cStart, ...(chained ? { chained: true } : {}),
+      });
+    }
+  }
+  // Parity child contours, record order after the island
+  // contour: outward offset toolR + allowance, re-entered
+  // ramp + flat per level, length perim + 2*pi*d (the
+  // proven-circle Steiner form islandContourLen prices).
+  if (parityClipUnion) {
+    for (const c of childOuters) {
+      const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
+      const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
+      const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
+      const cStart = {
+        x: c.start_mm[0] + ((toolR + allowance) * (c.start_mm[0] - ccx)) / cr,
+        y: c.start_mm[1] + ((toolR + allowance) * (c.start_mm[1] - ccy)) / cr,
+      };
+      entries.push({
+        firstLen: c.perimeter_mm + 2 * Math.PI * (toolR + allowance),
+        firstKind: "reentered",
+        chain: [],
+        start: cStart,
+        end: cStart,
       });
     }
   }
