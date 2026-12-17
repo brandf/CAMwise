@@ -1759,7 +1759,7 @@ export function ringLedgeGap(segs: Seg[], ledges: { x0: number; y0: number; x1: 
   return md;
 }
 
-function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number, overcut = false, boundaryTolMm = 0.01): Seg[][] {
+export function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number, overcut = false, boundaryTolMm = 0.01): Seg[][] {
   const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
     const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
     const dy = Math.max(r.y0 - p.y, 0, p.y - r.y1);
