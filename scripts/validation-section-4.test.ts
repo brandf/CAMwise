@@ -802,7 +802,19 @@ describe("VALIDATION.md §4 regressions", () => {
       // 4/1200; measured fresh gated exact T24 recipe on
       // tip a12ada25 / v4 dab3910a, harness
       // v426filledapproach_fix_t24_2026-12-16.log round3).
-      expect(planA.total_seconds).toBe(9541.4);
+      // v426descriptorbbox3dp fix-round re-pin: 9541.4 ->
+      // 9541.3 (-0.1 fresh exact pocket/through/island/
+      // child bbox/shrink emission; stored five-job
+      // no-move does not cover fresh emission — verifier
+      // solo on pre-rebase tree measured 9544.7 vs pin
+      // 9544.8, cutting 8344.7, travel 59.5, approach
+      // 3.2). Measured fresh gated exact T24 recipe on
+      // rebased tip 475a45fc (v4 13b44225, attempt 1
+      // rc=0): cutting 8341.3 + changes 4/1200, travel
+      // 2966.2mm/56.1s, approach 3.2 — the -3.4
+      // filledapproach travel and this -0.1 add exactly,
+      // measured not arithmetic-pinned.
+      expect(planA.total_seconds).toBe(9541.3);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
