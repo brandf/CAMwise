@@ -259,6 +259,98 @@ describe("stored filled pocket anchor: ledge-centre entry, centroid exit (v426st
       expect(ee!.entry).toEqual(centroid);
       expect(ee!.exit).toEqual(centroid);
     }
+  });
+
+  // Fix round (verifier §5 NOT READY): the gate was wider
+  // than the proven class — an extra non-ledge notch was
+  // filtered out and ignored, depth was max(nw,nh)
+  // regardless of the touched edge, and corner_radius /
+  // start_mm / tip_arcs / angles / mouth-vs-width were
+  // unchecked. Every case below priced the ledge centre
+  // pre-fix; all must keep the centroid.
+  test("extra non-ledge notch refuses: every notch accounted as a ledge", () => {
+    const centroid: [number, number] = [94.025, 77.275];
+    const ledges = [
+      { bbox_mm: [100.025, 91.525, 160.525, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },
+      { bbox_mm: [27.525, 91.525, 88.025, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },
+    ];
+    for (const extra of [
+      // Wide notch: not a ledge at this tool.
+      { bbox_mm: [60, 30, 90, 45], mouth_mm: 15, orig_mm: 75, width_mm: 15 },
+      // Null entry.
+      null,
+      // Bogus orig (past the perimeter): not a ledge.
+      { bbox_mm: [60, 30, 90, 31.6], mouth_mm: 1.6, orig_mm: 9999, width_mm: 1.6 },
+      // Ledge width/mouth, bogus bbox.
+      { bbox_mm: [NaN, 30, 90, 31.6], mouth_mm: 1.6, orig_mm: 61.6, width_mm: 1.6 },
+    ]) {
+      const ee = entryExit(storedEntry(d1880Stored({ notches: [...ledges, extra] })));
+      expect(ee).not.toBeNull();
+      expect(ee!.entry).toEqual(centroid);
+      expect(ee!.exit).toEqual(centroid);
+    }
+  });
+
+  test("depth is the inward extent by touched edge, thin == width == mouth", () => {
+    // Tall-thin along the left edge: inward extent 1.6,
+    // along-edge extent 60 — no rect-minus-slot geometry
+    // carries width/mouth 1.6 and orig 121.6 for it.
+    // Perimeter crafted to the old max(nw,nh) recon
+    // (480 + 2*60); pre-fix entry (0.8,45).
+    const tallThin = (notch: Record<string, unknown>) => entryExit(storedEntry({
+      area_mm2: 150 * 90 - 1.6 * 60, bbox_mm: [0, 0, 150, 90], depth_mm: 12,
+      loop_count: 1, min_width_mm: 90, notches: [notch],
+      perimeter_mm: 480 + 120, shrink: 8,
+    }));
+    for (const notch of [
+      { bbox_mm: [0, 15, 1.6, 75], mouth_mm: 1.6, orig_mm: 121.6, width_mm: 1.6 },
+      { bbox_mm: [148.4, 15, 150, 75], mouth_mm: 1.6, orig_mm: 121.6, width_mm: 1.6 },
+      // Wide-thin along the top edge: inward extent 1.6,
+      // along-edge extent 60, same crafted record.
+      { bbox_mm: [15, 88.4, 75, 90], mouth_mm: 1.6, orig_mm: 121.6, width_mm: 1.6 },
+      { bbox_mm: [15, 0, 75, 1.6], mouth_mm: 1.6, orig_mm: 121.6, width_mm: 1.6 },
+    ]) {
+      const ee = tallThin(notch);
+      expect(ee).not.toBeNull();
+      expect(ee!.entry).toEqual([75, 45]);
+      expect(ee!.exit).toEqual([75, 45]);
+    }
+    // Mouth/width mismatch on an otherwise legit ledge.
+    const centroid: [number, number] = [94.025, 77.275];
+    for (const mouth of [9, 0.8]) {
+      const ee = entryExit(storedEntry(d1880Stored({
+        notches: [
+          { bbox_mm: [100.025, 91.525, 160.525, 93.125], mouth_mm: mouth, orig_mm: 122.6, width_mm: 1.6 },
+          { bbox_mm: [27.525, 91.525, 88.025, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },
+        ],
+      })));
+      expect(ee).not.toBeNull();
+      expect(ee!.entry).toEqual(centroid);
+      expect(ee!.exit).toEqual(centroid);
+    }
+  });
+
+  test("unchecked descriptor fields refuse: corner radius / start / tip arcs / angles", () => {
+    const centroid: [number, number] = [94.025, 77.275];
+    for (const est of [
+      // Filleted outline corners: not the sharp rect class.
+      d1880Stored({ corner_radius_mm: 5 }),
+      d1880Stored({ corner_radius_mm: NaN }),
+      d1880Stored({ corner_radius_mm: -1 }),
+      // A start record is not the stored form.
+      d1880Stored({ start_mm: [27.525, 27.525] }),
+      // Tangent-arc records contradict rect-minus-slots.
+      d1880Stored({ tip_arcs: [[1.571, 3]] }),
+      d1880Stored({ tip_arcs: [] }),
+      d1880Stored({ filled_tip_arcs: [[1.571, 3]] }),
+      d1880Stored({ angles: [45] }),
+      d1880Stored({ corner_angles_deg: [90, 90, 90, 90] }),
+    ]) {
+      const ee = entryExit(storedEntry(est));
+      expect(ee).not.toBeNull();
+      expect(ee!.entry).toEqual(centroid);
+      expect(ee!.exit).toEqual(centroid);
+    }
     // Hostile geometry: finite fallback or null, never NaN.
     for (const est of [
       d1880Stored({ bbox_mm: [NaN, 0, 1, 1] }),
