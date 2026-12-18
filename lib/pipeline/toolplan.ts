@@ -18191,6 +18191,16 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // offset_mm price the raw design start, as before.
   if (
     op === "profile" && Array.isArray(est.loops) && est.loops.length > 0 &&
+    // v426mergedanchorexact: an explicit loop_count the
+    // loops list does not match is an incomplete union (a
+    // first wire without a start record merged an anchored
+    // second wire, whose loops copied as if complete) —
+    // pricing the subset as entry+exit errs by the wire
+    // spacing; estProfile already count-gates loops the
+    // same way. Absent/non-integer loop_count is an old
+    // record and prices as before.
+    (!Number.isInteger(est.loop_count) ||
+      est.loops.length === est.loop_count) &&
     [est.loops[0]!, est.loops[est.loops.length - 1]!].every((r) =>
       isRecord(r) && plausibleRecordPoint(r.start_mm) &&
       (r.offset_mm === undefined || plausibleOffsetDir(r.offset_mm)))
@@ -18224,13 +18234,52 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   if (op === "profile" && plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(est.outward_mm)) {
     const [fx, fy] = est.start_mm;
     const [ux, uy] = est.outward_mm;
-    const exit: [number, number] = [fx + toolR * ux, fy + toolR * uy];
+    const firstExit: [number, number] = [fx + toolR * ux, fy + toolR * uy];
+    // v426mergedanchorexact: a merged multi-contour profile
+    // flies its contours in anchor order, so the exit is
+    // the LAST contour's contour start — pricing the first
+    // contour's (the scalar anchor is first-side only) errs
+    // by the anchor spacing, unbounded. profile_anchors
+    // already carries every contour (merge concatenates);
+    // price its last record only when the set is proven:
+    // one anchor per loop_count contour (>= 2), the first
+    // anchor agreeing with start_mm/outward_mm (the
+    // cappedLeadInMm gate — a disagreement prices a
+    // different contour set than the entry), the last a
+    // plausible point with a unit outward. Anything else
+    // (single contour, old/incomplete/hostile records)
+    // keeps the first-side exit byte-identical.
+    let exit = firstExit;
+    const anchors = est.profile_anchors;
+    if (
+      Number.isInteger(est.loop_count) &&
+      (est.loop_count ?? 0) >= 2 &&
+      Array.isArray(anchors) &&
+      anchors.length === est.loop_count
+    ) {
+      const first = anchors[0]!;
+      const last = anchors[anchors.length - 1]!;
+      const anchorOk = (a: unknown): a is [number, number, number, number] =>
+        Array.isArray(a) && a.length === 4 &&
+        plausibleRecordPoint([a[0], a[1]]) &&
+        Number.isFinite(a[2]) && Number.isFinite(a[3]) &&
+        Math.abs(Math.hypot(a[2], a[3]) - 1) <= 0.01;
+      if (
+        anchorOk(first) && anchorOk(last) &&
+        Math.abs(first[0] - fx) <= 0.0015 &&
+        Math.abs(first[1] - fy) <= 0.0015 &&
+        Math.abs(first[2] - ux) <= 0.0015 &&
+        Math.abs(first[3] - uy) <= 0.0015
+      ) {
+        exit = [last[0] + toolR * last[2], last[1] + toolR * last[3]];
+      }
+    }
     const rampLen = Math.max(2 * e.tool.dia_mm, 10);
     const leadIn =
       e.lead_in_mm !== undefined && Number.isFinite(e.lead_in_mm)
         ? Math.max(0, Math.min(rampLen, e.lead_in_mm))
         : rampLen;
-    return { entry: [exit[0] + leadIn * ux, exit[1] + leadIn * uy], exit };
+    return { entry: [firstExit[0] + leadIn * ux, firstExit[1] + leadIn * uy], exit };
   }
   // Filled pocket (v426filledapproach, d1880clip §0): the
   // nominal APPROACH_MM inside estPocketFilled is netted by

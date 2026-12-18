@@ -2750,6 +2750,52 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       } else {
         delete e0.profile_anchors;
       }
+    } else if (k === "entry_mm") {
+      // v426mergedanchorexact: the explicit entry is the
+      // FIRST side's (it flies first) — keep e0's, and never
+      // copy an incoming entry onto an anchorless first side
+      // as if it were the merged entry.
+      continue;
+    } else if (k === "exit_mm") {
+      // v426mergedanchorexact: the explicit exit folds to
+      // the incoming (last) side's exit, completing the
+      // first-entry/last-exit pair entryExit prices. Only
+      // onto a finite first-side entry and from a finite
+      // incoming exit — a hostile exit keeps the first
+      // side's pair, an anchorless first side stays absent.
+      const finitePair = (p: unknown): p is [number, number] =>
+        Array.isArray(p) && p.length === 2 &&
+        Number.isFinite(p[0]) && Number.isFinite(p[1]);
+      if (finitePair(e0.entry_mm) && finitePair(v)) {
+        e0.exit_mm = [v[0], v[1]];
+      }
+    } else if (k === "islands" || k === "child_outers") {
+      // v426mergedanchorexact: per-island / per-child records
+      // concatenate (per pocket), mirroring classify's
+      // post-hoc accumulation — island_count already sums,
+      // so a first-side-only list mismatched the count and
+      // refused the island model. Array-only on both sides:
+      // a hostile non-array side contributes nothing.
+      // Production pocket merges never see these keys on the
+      // incoming est (post-hoc accumulation owns them), so
+      // no double count.
+      const cur = e0[k];
+      if (Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [
+          ...(Array.isArray(cur) ? cur : []),
+          ...(v as unknown[]),
+        ];
+      }
+    } else if (k === "winding_ccw") {
+      // v426mergedanchorexact: classify's post-hoc rule —
+      // copy when absent, drop when the merged sides
+      // disagree (one winding cannot describe both loops).
+      // A hostile non-boolean incoming value proves nothing
+      // and leaves e0's record standing.
+      if (typeof v === "boolean") {
+        if (e0.winding_ccw === undefined) e0.winding_ccw = v;
+        else if (e0.winding_ccw !== v) delete e0.winding_ccw;
+      }
     }
   }
   if (incoming.outline_segs === undefined) delete e0.outline_segs;

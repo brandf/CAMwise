@@ -1814,7 +1814,10 @@ export interface LayerEstimate {
    * from the one start_mm anchor; the planner caps each
    * contour from its own anchor against the neighbour
    * outlines and prices the sum (estProfile) with the first
-   * contour's cap at the entry (entryExit). Merge
+   * contour's cap at the entry (entryExit); entryExit also
+   * prices the merged exit from the LAST anchor when the
+   * set is proven complete (v426mergedanchorexact — the
+   * scalar start_mm/outward_mm are first-side only). Merge
    * concatenates, and a merge side without the field drops
    * it (an incomplete anchor set prices the full ramp, like
    * outline_segs). The layout translation shifts x/y into
@@ -1878,7 +1881,9 @@ export interface LayerEstimate {
    * vcarve fixture script, from the F12 stats); E3 reads
    * them in preference to every anchor. Real vcarve layers
    * do not carry them yet and fall back to the centroid
-   * (follow-up (e) — real-layer stats emission). */
+   * (follow-up (e) — real-layer stats emission). A merge
+   * keeps the first side's entry_mm and folds exit_mm to
+   * the last side's (v426mergedanchorexact). */
   entry_mm?: [number, number];
   exit_mm?: [number, number];
   winding_ccw?: boolean;
