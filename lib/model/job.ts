@@ -1637,9 +1637,11 @@ export interface LayerEstimate {
    * (V4.26 facinganchor3dp, like facing_outlines_mm; the
    * profile est's bbox_mm + facing_* anchors likewise) —
    * at 3 dp the anchor-only raster line count flips on
-   * general coordinates. Profile/pocket/island anchors and
-   * other layers' bboxes stay 3 dp; old 3 dp records price
-   * as before. */
+   * general coordinates. Profile/pocket/island anchors are
+   * exact/unrounded too (V4.26
+   * profilepocketislandanchor3dp: the filled corner gate
+   * and coincident-loop equality flip at 3 dp); old 3 dp
+   * records price as before. */
   start_mm?: [number, number];
   /** Unit outward normal at `start_mm` (V4.24 E3 entry/exit
    * redesign): the direction from the loop centroid to the

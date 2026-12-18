@@ -355,9 +355,13 @@ describe("poly facing entry/exit = flown contour/raster (V4.26 facingpolyoutline
     const est = facingEst(G_SEGS, G_PTS);
     delete est.facing_outlines_mm;
     const ee = entryExit(facingEntry(6.35, est))!;
-    // The pre-fix chord price on this wire, measured on base.
+    // The chord price on this wire (no outlines record).
+    // Entry y re-measured exact-anchor
+    // (profilepocketislandanchor3dp: helper defaults
+    // exact, as production facing emission always did;
+    // the 28.472825 pin was the helper's old 3 dp form).
     expect(ee.entry[0]).toBeCloseTo(56.825, 3);
-    expect(ee.entry[1]).toBeCloseTo(28.472825, 5);
+    expect(ee.entry[1]).toBeCloseTo(28.474016109230142, 9);
     expect(ee.exit).toEqual([56.825, 41.825]);
   });
 

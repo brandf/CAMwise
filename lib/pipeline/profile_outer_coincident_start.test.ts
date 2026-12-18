@@ -22,13 +22,16 @@
 // coincident multi-contour form is invisible.
 //
 // No stored field proves flown coincidence soundly:
-// - profile_anchors (design farthest + outward unit, 3 dp)
-//   is approximate by construction (classify profileFar-
+// - profile_anchors (design farthest + outward unit,
+//   exact since v426profilepocketislandanchor3dp) is
+//   approximate by construction (classify profileFar-
 //   thestMm caveats: offset-centroid shift breaks ties the
 //   design loop cannot see). Measured: square (0,0)-(20,20)
 //   vs the same square with its SE vertex nudged +0.0004 mm
-//   have IDENTICAL anchors [0,20,-0.707,0.707] and identical
-//   outline_segs records at 3 dp, yet their flown offset
+//   had IDENTICAL 3 dp anchors [0,20,-0.707,0.707] (exact
+//   anchors now differ in the outward's 5th decimal) and
+//   still have identical outline_segs records at 3 dp,
+//   yet their flown offset
 //   starts sit 31.459 mm apart (the farthest-corner tie
 //   flips) — subtracting a reposition on anchor/outline
 //   equality would under-price a flown reposition by the
@@ -168,8 +171,17 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
     const B: [number, number][] = [[0.0004, 0], [20, 0], [20, 20], [0, 20]];
     const anchor = (pts: [number, number][]) =>
       profileFarthestMm(seg(pts) as never, pts.map(([x, y]) => ({ x, y })));
-    expect(anchor(A)).toEqual({ start_mm: [0, 20], outward_mm: [-0.707, 0.707] });
-    expect(anchor(B)).toEqual(anchor(A));
+    // Exact anchors (profilepocketislandanchor3dp): A is
+    // the exact diagonal unit; B's outward differs in
+    // the 5th decimal — the anchor now distinguishes
+    // the outlines, but equality still would not prove
+    // flown coincidence (tie-break + direction, header),
+    // and outline_segs below remain identical at 3 dp.
+    expect(anchor(A)!.start_mm).toEqual([0, 20]);
+    expect(anchor(A)!.outward_mm[0]).toBeCloseTo(-Math.SQRT1_2, 12);
+    expect(anchor(A)!.outward_mm[1]).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(anchor(B)!.start_mm).toEqual([0, 20]);
+    expect(anchor(B)).not.toEqual(anchor(A));
     expect(outlineSegRecords(seg(B) as never)).toEqual(
       outlineSegRecords(seg(A) as never),
     );

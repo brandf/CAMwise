@@ -28,7 +28,6 @@
 // OPTIONAL bbox (loop_rings[].bbox_mm, positional against
 // loop_count) or wall_gap_face_mm drops only the key.
 
-import { pyRound } from "../geometry/index.ts";
 import {
   DESCRIPTOR_BBOX_SIDE_CAP_MM,
   DESCRIPTOR_COORD_CAP_MM,
@@ -153,9 +152,11 @@ export function translateIslands(
     const rec: IslandRecord = {
       ...r,
       bbox_mm: bbox,
+      // Unrounded anchor shift (V4.26
+      // profilepocketislandanchor3dp).
       start_mm: [
-        pyRound(r.start_mm[0] + dx, 3),
-        pyRound(r.start_mm[1] + dy, 3),
+        r.start_mm[0] + dx,
+        r.start_mm[1] + dy,
       ] as [number, number],
     };
     if (r.wall_gap_face_mm !== undefined) {
@@ -200,9 +201,11 @@ export function translateChildOuters(
       ...(c.notches !== undefined
         ? { notches: translateNotches(c.notches, dx, dy) }
         : {}),
+      // Unrounded anchor shift (V4.26
+      // profilepocketislandanchor3dp).
       start_mm: [
-        pyRound(c.start_mm[0] + dx, 3),
-        pyRound(c.start_mm[1] + dy, 3),
+        c.start_mm[0] + dx,
+        c.start_mm[1] + dy,
       ] as [number, number],
     });
   }
@@ -220,9 +223,11 @@ export function translateLoopRings(
       notches: translateNotches(r.notches ?? [], dx, dy),
     };
     if (r.start_mm !== undefined) {
+      // Unrounded anchor shift (V4.26
+      // profilepocketislandanchor3dp).
       out.start_mm = [
-        pyRound(r.start_mm[0] + dx, 3),
-        pyRound(r.start_mm[1] + dy, 3),
+        r.start_mm[0] + dx,
+        r.start_mm[1] + dy,
       ] as [number, number];
     }
     if (r.bbox_mm !== undefined) {

@@ -1678,13 +1678,18 @@ export function pocketCornerAngles(segs: ClassSeg[]): number[] {
  * all poly — a wire that opens with spline discretisations
  * starts at its first straight segment, not at its first point.
  * A circle's start is its east point (segEnds). null when the
- * wire has no segments. 3 dp by default; `exact` emits the
- * unrounded point (V4.26 facinganchor3dp: the facing anchor
- * record carries exact geometry like facing_outlines_mm —
- * at 3 dp the anchor-only raster line count flips on
- * general coordinates, exit parity 56.007 mm on the census
- * exemplar; pocket/profile/island anchors stay 3 dp). */
-export function loopStartMm(segs: ClassSeg[], exact = false): [number, number] | null {
+ * wire has no segments. Exact by default (V4.26
+ * facinganchor3dp made the facing anchor exact — at 3 dp
+ * the anchor-only raster line count flips on general
+ * coordinates, exit parity 56.007 mm on the census
+ * exemplar; V4.26 profilepocketislandanchor3dp extends
+ * exact to pocket/profile/island anchors — at 3 dp the
+ * filled corner gate flips at a true 0.0104 mm from the
+ * corner (+3.352 s, entry/exit flip ~150 mm) and distinct
+ * coincident-loop starts round equal (-3.780 s phantom
+ * skip)). `exact = false` keeps the old 3 dp form for
+ * modelling stored records. */
+export function loopStartMm(segs: ClassSeg[], exact = true): [number, number] | null {
   const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
   if (!segs.length) return null;
   for (const s of segs) {
@@ -1751,7 +1756,7 @@ export function loopCcw(segs: ClassSeg[], poly?: Pt[]): boolean | null {
 export function loopStartOutwardMm(
   segs: ClassSeg[],
   poly: Pt[],
-  exact = false,
+  exact = true,
 ): [[number, number] | null, [number, number] | null] {
   const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
   const start = loopStartMm(segs, exact);
@@ -1877,7 +1882,7 @@ export function loopStartOutwardMm(
  * generator's offset trim keeps it; the cap bounds the
  * anchor error instead of pricing a phantom point). null
  * when even the outward normal is unknown. */
-export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[], exact = false): [number, number] | null {
+export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[], exact = true): [number, number] | null {
   const R = (v: number) => (exact ? (v === 0 ? 0 : v) : pyRound(v, 3));
   const [start, u] = loopStartOutwardMm(segs, poly, exact);
   if (start === null || u === null) return null;
@@ -2128,6 +2133,13 @@ export function profileFarthestMm(
   segs: ClassSeg[],
   poly: Pt[],
 ): { start_mm: [number, number]; outward_mm: [number, number] } | null {
+  // Exact anchor (V4.26 profilepocketislandanchor3dp):
+  // the farthest point + outward unit are geometry like
+  // the facing anchor — at 3 dp entry/exit price a
+  // phantom point and the profile_anchors agreement /
+  // cap gates read a rounded record against exact
+  // outlines/bbox. -0 normalizes to 0, as loopStartMm.
+  const exactV = (v: number) => (v === 0 ? 0 : v);
   if (!segs.length || !poly.length) return null;
   // A lone circle: the east point, radial outward. The
   // rotation is the identity (k = the point count) and the
@@ -2135,7 +2147,7 @@ export function profileFarthestMm(
   if (segs.length === 1 && segs[0]!.kind === "circle") {
     const circ = segs[0]!;
     return {
-      start_mm: [pyRound(circ.c.x + circ.r, 3), pyRound(circ.c.y, 3)],
+      start_mm: [exactV(circ.c.x + circ.r), exactV(circ.c.y)],
       outward_mm: [1, 0],
     };
   }
@@ -2185,8 +2197,8 @@ export function profileFarthestMm(
   const m = Math.hypot(dx, dy);
   if (m <= 1e-9) return null;
   return {
-    start_mm: [pyRound(F.x, 3), pyRound(F.y, 3)],
-    outward_mm: [pyRound(dx / m, 3), pyRound(dy / m, 3)],
+    start_mm: [exactV(F.x), exactV(F.y)],
+    outward_mm: [exactV(dx / m), exactV(dy / m)],
   };
 }
 
@@ -8392,7 +8404,8 @@ async function classifySolid(
     // estimator's anchor-only line count / chord exit price
     // from this box (fixFacingLayers copies it), and at
     // 3 dp the grid phase flips the line count on general
-    // coordinates. Other layers' bboxes stay 3 dp.
+    // coordinates. Pocket/island/child/ring bboxes are
+    // exact too (V4.26 descriptorbbox3dp).
     profEst.bbox_mm = [
       Math.min(...pxs),
       Math.min(...pys),

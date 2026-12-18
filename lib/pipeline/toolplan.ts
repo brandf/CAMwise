@@ -14327,8 +14327,10 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       // tab perim list aligns with the contours.
       // Outer coincident starts (v426outercoincidentstart
       // decision): outer (non-through-cut) contour-start
-      // coincidence has no sound stored proof (3dp anchors,
-      // tie-flip starts 31.459 apart); nominal stands, safe
+      // coincidence has no sound stored proof (exact
+      // anchors since profilepocketislandanchor3dp, but
+      // outline_segs 3dp + tie-flip starts 31.459 apart
+      // + no direction record); nominal stands, safe
       // over-price. Pinned profile_outer_coincident_start.
       // Degenerate adjacency (v426degenerateadjacency): a
       // per-loop contour_i <= 0 through-cut loop is

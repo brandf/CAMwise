@@ -715,20 +715,18 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
 
 /** Translate per-contour profile anchors by a layout
  * placement (v426outlinemultiloopcap): the anchor points
- * move into sheet frame at the classifier's 3 dp; the
- * outward units do not move (directions — the pack rotation
- * was applied before classification). */
+ * move into sheet frame unrounded (V4.26
+ * profilepocketislandanchor3dp: the exact anchor record
+ * shifted, like the facing anchor; a 3 dp record shifts
+ * by the same exact dx); the outward units do not move
+ * (directions — the pack rotation was applied before
+ * classification). */
 export function translateProfileAnchors(
   anchors: [number, number, number, number][],
   dx: number,
   dy: number,
 ): [number, number, number, number][] {
-  return anchors.map(([x, y, ux, uy]) => [
-    pyRound(x + dx, 3),
-    pyRound(y + dy, 3),
-    ux,
-    uy,
-  ]);
+  return anchors.map(([x, y, ux, uy]) => [x + dx, y + dy, ux, uy]);
 }
 
 /** Translate est outline records by a layout placement
@@ -1089,9 +1087,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // (directions, and the pack rotation was applied
         // before classification, so they are already in the
         // final rotated frame) — same reasoning as the NURBS
-        // poles below. Re-rounded to the 3 dp the classifier
-        // writes them at. winding_ccw is a boolean and does
-        // not move.
+        // poles below. Anchors shift unrounded (V4.26
+        // profilepocketislandanchor3dp). winding_ccw is a
+        // boolean and does not move.
         // wall_gap_face_mm is absolute XY too and shifts with
         // the island (it never did before nestedbboxsanitize —
         // the finish step-edge guard read it in local frame
@@ -1100,16 +1098,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
         }
         if (L.est.start_mm !== undefined) {
-          // Facing start exact/unrounded (V4.26
-          // facinganchor3dp); profile farthest + pocket
-          // starts stay 3 dp (separate residuals).
-          const R = (v: number) =>
-            L.operation === "facing" ? v : pyRound(v, 3);
+          // Anchor start exact/unrounded on every op
+          // (V4.26 facinganchor3dp facing;
+          // profilepocketislandanchor3dp profile farthest
+          // + pocket outer start): the exact record
+          // shifted, never re-rounded to 3 dp.
           L.est = {
             ...L.est,
             start_mm: [
-              R(L.est.start_mm[0] + dx),
-              R(L.est.start_mm[1] + dy),
+              L.est.start_mm[0] + dx,
+              L.est.start_mm[1] + dy,
             ] as [number, number],
           };
         }
@@ -1214,9 +1212,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ...L.est,
             loops: L.est.loops.map((r) => ({
               ...r,
+              // Unrounded shift (V4.26
+              // profilepocketislandanchor3dp), like the
+              // other anchor surfaces.
               start_mm: [
-                pyRound(r.start_mm[0] + dx, 3),
-                pyRound(r.start_mm[1] + dy, 3),
+                r.start_mm[0] + dx,
+                r.start_mm[1] + dy,
               ] as [number, number],
             })),
           };

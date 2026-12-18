@@ -114,38 +114,40 @@ const cwConcave: ClassSeg[] = [
 
 describe("classSegsToGeomSegs arc direction (via profileFarthestMm)", () => {
   test("C control: CCW loop, convex arc (pocket-floor shape)", () => {
-    expect(profileFarthestMm(ccwConvex, densify(ccwConvex, false))).toEqual({
-      start_mm: [0, 20],
-      outward_mm: [-0.975, 0.222],
-    });
+    const a = profileFarthestMm(ccwConvex, densify(ccwConvex, false))!;
+    expect(a.start_mm).toEqual([0, 20]);
+    // Exact outward (profilepocketislandanchor3dp);
+    // 3 dp pin value within rounding.
+    expect(a.outward_mm[0]).toBeCloseTo(-0.975, 3);
+    expect(a.outward_mm[1]).toBeCloseTo(0.222, 3);
   });
 
   test("A: CW loop, convex arc — arc must traverse CW from a1", () => {
     // Base: outward [-0.972, 0.233] — the arc samples run CCW
     // against the chain, shifting the sampled centroid.
-    expect(profileFarthestMm(cwConvex, densify(cwConvex, true))).toEqual({
-      start_mm: [0, 20],
-      outward_mm: [-0.975, 0.222],
-    });
+    const a = profileFarthestMm(cwConvex, densify(cwConvex, true))!;
+    expect(a.start_mm).toEqual([0, 20]);
+    expect(a.outward_mm[0]).toBeCloseTo(-0.975, 3);
+    expect(a.outward_mm[1]).toBeCloseTo(0.222, 3);
   });
 
   test("B: CCW loop, concave arc — CW arc must not trace the complement", () => {
     // Base: start [0, 0], outward [-0.967, -0.253] — the
     // unswapped CW arc bulges to (45,10) instead of biting to
     // (27,10), dragging the centroid right.
-    expect(profileFarthestMm(ccwConcave, densify(ccwConcave, true))).toEqual({
-      start_mm: [0, 20],
-      outward_mm: [-0.952, 0.305],
-    });
+    const a = profileFarthestMm(ccwConcave, densify(ccwConcave, true))!;
+    expect(a.start_mm).toEqual([0, 20]);
+    expect(a.outward_mm[0]).toBeCloseTo(-0.952, 3);
+    expect(a.outward_mm[1]).toBeCloseTo(0.305, 3);
   });
 
   test("D: CW loop, concave arc — arc traverses CCW with the stored span", () => {
     // Base: outward [-0.97, 0.242] — decided as if the loop
     // were CCW, the arc is emitted CW and traces the
     // complementary bulge to (45,10).
-    expect(profileFarthestMm(cwConcave, densify(cwConcave, false))).toEqual({
-      start_mm: [0, 20],
-      outward_mm: [-0.952, 0.305],
-    });
+    const a = profileFarthestMm(cwConcave, densify(cwConcave, false))!;
+    expect(a.start_mm).toEqual([0, 20]);
+    expect(a.outward_mm[0]).toBeCloseTo(-0.952, 3);
+    expect(a.outward_mm[1]).toBeCloseTo(0.305, 3);
   });
 });

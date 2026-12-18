@@ -210,7 +210,9 @@ describe("multi-loop outer profile: per-contour lead-in caps", () => {
       ),
     ).toEqual([
       [145.25, 14.5, 1, 0],
-      [145.25, 74.5, 0.707, 0.707],
+      // Unrounded shift (profilepocketislandanchor3dp):
+      // 45.00049 + 100.25 exact, not re-rounded to 3 dp.
+      [145.25049, 74.5, 0.707, 0.707],
     ]);
   });
 

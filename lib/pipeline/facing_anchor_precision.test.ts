@@ -159,8 +159,13 @@ describe("facing anchors exact (v426facinganchor3dp)", () => {
     const v = loopOffsetDirMm(segs, pts, true)!;
     expect(v[0]).toBeCloseTo(s - c, 12);
     expect(v[1]).toBeCloseTo(-c - s, 12);
-    // Default (every other layer) stays 3 dp.
-    const [start3, outward3] = loopStartOutwardMm(segs, pts);
+    // Default is exact on every layer since
+    // v426profilepocketislandanchor3dp; explicit false
+    // keeps the old 3 dp record form.
+    const [startD, outwardD] = loopStartOutwardMm(segs, pts);
+    expect(startD).toEqual(start);
+    expect(outwardD).toEqual(outward);
+    const [start3, outward3] = loopStartOutwardMm(segs, pts, false);
     expect(start3).toEqual([r3(pts[0]!.x), r3(pts[0]!.y)]);
     expect(outward3).toEqual([r3(s), r3(-c)]);
   });
@@ -276,7 +281,7 @@ describe("facing anchors exact (v426facinganchor3dp)", () => {
     expect(facing.est.edge_ys_mm).toEqual([0.234567891, 80.234567891]);
   });
 
-  test("layout translation unrounded for facing/profile anchors, 3 dp elsewhere", () => {
+  test("layout translation unrounded for facing/profile anchors (pocket too since profilepocketislandanchor3dp)", () => {
     const config = {
       clamp_margin_mm: 15, material: null, cut_direction: null, web_min_mm: 5,
       pin_clearance_mm: 3, pin_diameter_mm: 6, toolplan: CFG,
@@ -319,10 +324,11 @@ describe("facing anchors exact (v426facinganchor3dp)", () => {
       expect((est.facing_start_mm as number[])[0]).toBe(0.123456789 + dx);
     }
     expect((byOp("facing").start_mm as number[])[0]).toBe(0.123456789 + dx);
-    // Profile farthest start and pocket anchors stay 3 dp
-    // (separate residuals, not this slice).
-    expect((byOp("profile").start_mm as number[])[0]).toBe(r3(0.123456789 + dx));
-    expect((byOp("pocket").start_mm as number[])[0]).toBe(r3(0.123456789 + dx));
-    expect((byOp("pocket").bbox_mm as number[])[0]).toBe(r3(0.123456789 + dx));
+    // Profile farthest + pocket anchors exact/unrounded
+    // since v426profilepocketislandanchor3dp; pocket bbox
+    // exact since v426descriptorbbox3dp.
+    expect((byOp("profile").start_mm as number[])[0]).toBe(0.123456789 + dx);
+    expect((byOp("pocket").start_mm as number[])[0]).toBe(0.123456789 + dx);
+    expect((byOp("pocket").bbox_mm as number[])[0]).toBe(0.123456789 + dx);
   });
 });
