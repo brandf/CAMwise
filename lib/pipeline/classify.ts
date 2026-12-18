@@ -7082,6 +7082,17 @@ async function classifySolid(
         // Depth stays 3 dp: it is the layer cut_depth
         // record the generator flies zLevels off, so
         // passes(depth_mm) matches the flown levels.
+        // The whole layer-Z record (start/cut/floor/
+        // total/thickness, every est depth_mm) stays
+        // 3 dp by decision (V4.26 layerzexact): the
+        // flown Z grid is 3 dp (moves/entry r3, post
+        // mm 3 dp), and exact depth flips the level
+        // count only within 0.0005 mm above a stepdown
+        // multiple, where the extra level posts within
+        // 0.001 mm of the previous — a full extra pass
+        // for <= 0.0005 mm of floor (estPocket 183.544
+        // exact vs 124.769 flown at depth 6.0004;
+        // layer_z_precision.test.ts).
         area_mm2: poly.length ? Math.abs(polyArea(poly)) : 0.0,
         min_width_mm: poly.length
           ? Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys))

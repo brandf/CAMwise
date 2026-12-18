@@ -182,6 +182,7 @@ function validateToolpaths(
 
   const layerNames = new Set<string>();
   const layerDepths = new Map<string, number>();
+  const layerStarts = new Map<string, number>();
   if (Array.isArray(job.layers)) {
     for (const l of job.layers) {
       if (isObj(l) && typeof l.layer === "string") {
@@ -196,6 +197,17 @@ function validateToolpaths(
         if (isObj(l.est) && isFiniteNumber(l.est.depth_mm) &&
             l.est.depth_mm >= 0 && l.est.depth_mm <= 1000)
           layerDepths.set(l.layer, l.est.depth_mm);
+        // The record's start_depth, same plausibility cap
+        // (v426layerzexact): the generator flies the record,
+        // so the Z model reads it instead of the layer
+        // name's 2 dp _START<n> suffix — a legit start of
+        // 5.001 (name START5.00) failed the approx check on
+        // a correctly generated entry. Absent/implausible
+        // stays out of the map and the name parse below
+        // stands (old/hand jobs).
+        if (isFiniteNumber(l.start_depth) &&
+            l.start_depth >= 0 && l.start_depth <= 1000)
+          layerStarts.set(l.layer, l.start_depth);
       }
       else if (typeof l === "string") layerNames.add(l);
     }
@@ -375,14 +387,17 @@ function validateToolpaths(
       // part top. A vcarve entry cuts one centerline run or
       // one flat pass, so z_bottom_mm is the run's own max depth
       // — a range [z_top_mm − cut_depth, z_top_mm], not a point.
-      // start_depth is parsed from the layer name's
-      // _START<n> suffix (0 when absent); cut_depth is the
-      // layer's est.depth_mm.
+      // start_depth is the layer record's start_depth
+      // (v426layerzexact; the name's _START<n> suffix is
+      // 2 dp display, parsed only when the record carries
+      // no plausible start, 0 when absent either way);
+      // cut_depth is the layer's est.depth_mm.
       if (typeof entry.layer === "string") {
         const partZ = zTopForLayer(entry.layer, job);
         const estDepth = layerDepth(entry.layer);
         const startM = entry.layer.match(/_START([0-9]+(?:\.[0-9]+)?)/);
-        const start = startM ? Number(startM[1]) : 0;
+        const start = layerStarts.get(entry.layer) ??
+          (startM ? Number(startM[1]) : 0);
         const isDrillBore = entry.operation === "drill" || entry.operation === "bore";
         const isFacing = entry.operation === "facing";
         const isVcarve = entry.operation === "vcarve";
