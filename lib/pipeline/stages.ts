@@ -1035,8 +1035,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.est.bbox_mm, dx, dy,
             // Exact shift for pocket too (V4.26
             // descriptorbbox3dp): its bbox record is exact.
+            // Finish too (V4.26 finishsculptedexact): the
+            // est bbox is the surface record's exact box.
             L.operation === "facing" || L.operation === "profile" ||
-              L.operation === "pocket",
+              L.operation === "pocket" || L.operation === "finish",
           );
           if (moved !== undefined) {
             L.est = { ...L.est, bbox_mm: moved };
@@ -1239,9 +1241,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = { ...L.est, child_outers: translateChildOuters(L.est.child_outers, dx, dy) };
         }
         // The finish layer's NURBS poles are absolute XY too
-        // (V4.15): translate them by the same (dx, dy), and
-        // the surface bbox with them — re-rounded to the 3 dp
-        // the translated fields are written at. The poles' z
+        // (V4.15): translate them by the same (dx, dy),
+        // re-rounded to 3 dp, and the surface bbox with them
+        // shifted exact (V4.26 finishsculptedexact: the
+        // planner's ball-nose fit gate reads this box's
+        // narrow span, and the 3 dp copy admitted a patch
+        // 0.0005 mm too narrow). The poles' z
         // and the UV bounds do not move (layout is an XY
         // translation; the pack rotation was applied to the
         // solid before classification, so the poles are
@@ -1257,10 +1262,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ),
             },
             bbox: [
-              pyRound(s.bbox[0] + dx, 3),
-              pyRound(s.bbox[1] + dy, 3),
-              pyRound(s.bbox[2] + dx, 3),
-              pyRound(s.bbox[3] + dy, 3),
+              s.bbox[0] + dx,
+              s.bbox[1] + dy,
+              s.bbox[2] + dx,
+              s.bbox[3] + dy,
             ],
           };
         }

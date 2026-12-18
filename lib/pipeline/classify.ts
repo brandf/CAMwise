@@ -8653,14 +8653,15 @@ async function classifySolid(
       cut_depth: pyRound(rec.zSpan, 3),
       segment_count: 0,
       est: {
-        area_mm2: pyRound(rec.area, 3),
+        // Exact area/bbox (V4.26 finishsculptedexact), like
+        // the pocket/profile descriptors: the bbox is the
+        // surface record's own box (copied, not aliased —
+        // layout rewrites both), and layout's 3 dp copy of
+        // it admitted a patch narrower than the ball-nose
+        // fit gate. Depth/Z stays 3 dp (layerzexact).
+        area_mm2: rec.area,
         depth_mm: pyRound(rec.zSpan, 3),
-        bbox_mm: [
-          pyRound(rec.surface.bbox[0], 3),
-          pyRound(rec.surface.bbox[1], 3),
-          pyRound(rec.surface.bbox[2], 3),
-          pyRound(rec.surface.bbox[3], 3),
-        ],
+        bbox_mm: [...rec.surface.bbox],
         loop_count: 1,
       },
       surface: rec.surface,

@@ -65,8 +65,9 @@
 // island perim + child perimeter, unrounded gap folds.
 // Old estimates carrying 3 dp fields price exactly as
 // before — the fields are the record; only emission /
-// fold change. Finish-sculpted area stays 3 dp (separate
-// surface, no fit gate).
+// fold change. Finish-sculpted area/bbox went exact in
+// v426finishsculptedexact (layout's 3 dp surface-bbox
+// copy flipped the ball-nose fit gate).
 //
 // Run: bun test lib/pipeline/pocket_descriptor_precision.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
