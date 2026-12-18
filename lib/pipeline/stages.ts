@@ -1241,16 +1241,19 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = { ...L.est, child_outers: translateChildOuters(L.est.child_outers, dx, dy) };
         }
         // The finish layer's NURBS poles are absolute XY too
-        // (V4.15): translate them by the same (dx, dy),
-        // re-rounded to 3 dp, and the surface bbox with them
-        // shifted exact (V4.26 finishsculptedexact: the
-        // planner's ball-nose fit gate reads this box's
-        // narrow span, and the 3 dp copy admitted a patch
-        // 0.0005 mm too narrow). The poles' z
-        // and the UV bounds do not move (layout is an XY
-        // translation; the pack rotation was applied to the
-        // solid before classification, so the poles are
-        // already in the final rotated frame).
+        // (V4.15): translate them by the same (dx, dy)
+        // exact, like the surface bbox with them (V4.26
+        // finishsculptedexact bbox; v426surfacepolesexact
+        // poles: classify emits the kernel poles exact,
+        // and the 3 dp copy perturbed the raster metric
+        // enough to drop a pass at a stepover ceil and
+        // flip the raster direction near-square, while
+        // the edge passes sat off the exact bbox). The
+        // poles' z and the UV bounds do not move (layout
+        // is an XY translation; the pack rotation was
+        // applied to the solid before classification, so
+        // the poles are already in the final rotated
+        // frame). Old 3 dp records price as recorded.
         if (L.surface !== undefined) {
           const s = L.surface;
           // v426surfacebboxnan: the surface bbox translates
@@ -1271,7 +1274,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               nurbs: {
                 ...s.nurbs,
                 poles: s.nurbs.poles.map((row) =>
-                  row.map((p) => ({ x: pyRound(p.x + dx, 3), y: pyRound(p.y + dy, 3), z: p.z })),
+                  row.map((p) => ({ x: p.x + dx, y: p.y + dy, z: p.z })),
                 ),
               },
               bbox: moved,
