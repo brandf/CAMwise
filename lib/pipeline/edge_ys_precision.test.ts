@@ -135,7 +135,7 @@ function flownLines(ey: number, dia: number): number {
     },
     islands: [],
   };
-  const tool = makeEndmill(dia, CFG);
+  const tool = makeEndmill(dia, SETTINGS);
   return facingRaster(outer as never, dia / 2, tool.stepover_mm).length;
 }
 
@@ -159,7 +159,7 @@ describe("edge_ys_mm 6dp decision (v426edgeys6dp)", () => {
         y0 + rnd() * h,
       ).sort((a, b) => a - b);
       for (const dia of [12.7, 9.525, 6.35, 4.7625, 3.175, 1.5875]) {
-        const tool = makeEndmill(dia, CFG);
+        const tool = makeEndmill(dia, SETTINGS);
         const exact = facingLineYs(bbox, eys, dia / 2, tool.stepover_mm);
         const six = facingLineYs(bbox, eys.map(r6), dia / 2, tool.stepover_mm);
         cases++;
@@ -176,7 +176,7 @@ describe("edge_ys_mm 6dp decision (v426edgeys6dp)", () => {
 
   test("near-line gate: 6dp candidate matches flown, exact under-prices", () => {
     const ey = 17.1949997;
-    const tool = makeEndmill(6.35, CFG);
+    const tool = makeEndmill(6.35, SETTINGS);
     const candExact = facingLineYs(BBOX, [0, ey, 44], 3.175, tool.stepover_mm);
     const cand6 = facingLineYs(BBOX, [0, r6(ey), 44], 3.175, tool.stepover_mm);
     expect(candExact.length).toBe(18);
@@ -196,7 +196,7 @@ describe("edge_ys_mm 6dp decision (v426edgeys6dp)", () => {
     // check), pinned so the decision record stays honest:
     // exact would match flown here and break near-line.
     const ey = 3.1749996;
-    const tool = makeEndmill(6.35, CFG);
+    const tool = makeEndmill(6.35, SETTINGS);
     expect(facingLineYs(BBOX, [0, ey, 44], 3.175, tool.stepover_mm).length).toBe(18);
     expect(
       facingLineYs(BBOX, [0, r6(ey), 44], 3.175, tool.stepover_mm).length,

@@ -8149,7 +8149,19 @@ async function classifySolid(
   // outer loop and no islands, so the profile segs are the whole
   // collection — the generator's island edges have no facing
   // counterpart. Emitted only when non-empty (the V4.17
-  // conditional-emission pattern).
+  // conditional-emission pattern). 6 dp is the record
+  // precision by decision (v426edgeys6dp, pinned in
+  // edge_ys_precision.test.ts): it is the generator's
+  // own collection, replicated at every flown/priced
+  // site (facingRaster + refusal, vcarveFlatRaster,
+  // offset stats, facingRasterEnds), so exact emission
+  // alone diverges the estimator from the flown raster
+  // in the near-line gate window (measured -3.458 s),
+  // and the dedupe absorbs sub-micron edge multiplicity
+  // (comb 100 exact vs 11). General-coordinate price
+  // delta is exactly 0; the bounds-window candidate
+  // overcount is the facinglinecount runs-check
+  // residual, not precision.
   const edgeYs = new Set<number>();
   for (const s of profileSegs) {
     if (s.kind !== "line" || !s.p1 || !s.p2) continue;
