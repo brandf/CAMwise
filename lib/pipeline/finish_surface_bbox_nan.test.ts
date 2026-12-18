@@ -218,7 +218,8 @@ describe("finish surface bbox non-finite sanitize (v426surfacebboxnan)", () => {
     for (const bbox of [[NaN, 0, 30, 7], [0, 0, 30, Infinity], [0, 0, 1e9, 7], null]) {
       const fin = runLayout(bbox, Array.isArray(bbox) ? [...bbox] : bbox);
       expect(fin.surface).toBeUndefined();
-      expect(fin.est.bbox_mm).toBeUndefined();
+      // Est bbox drops too (explicit null stays null).
+      expect(fin.est.bbox_mm ?? undefined).toBeUndefined();
       expectRefused(fin as unknown as PlanInputLayer);
     }
   });

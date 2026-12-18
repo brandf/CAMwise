@@ -21681,8 +21681,18 @@ export function planTools(
           }
           const tool = makeBallNosePlanTool(st.ball_nose_dia_mm, st);
           const bb = L.surface.bbox;
-          const narrow = Math.min(bb[2] - bb[0], bb[3] - bb[1]);
-          if (narrow < tool.dia_mm + 1.0) {
+          // v426surfacebboxnan: a hostile surface bbox must
+          // refuse, not admit — NaN narrow made NaN < dia + 1
+          // false and priced a too-narrow patch, +Inf/huge on
+          // the narrow side inflated the span, and a null/
+          // missing box threw. The descriptor caps
+          // (plausibleBbox: finite, ordered, sides <= 10 m)
+          // are the same plausibility the est bbox beside it
+          // already answers to; legit records are unchanged.
+          const narrow = plausibleBbox(bb)
+            ? Math.min(bb[2] - bb[0], bb[3] - bb[1])
+            : NaN;
+          if (!(narrow >= tool.dia_mm + 1.0)) {
             ok = false;
             break;
           }

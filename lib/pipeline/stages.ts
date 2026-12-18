@@ -1253,21 +1253,30 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // already in the final rotated frame).
         if (L.surface !== undefined) {
           const s = L.surface;
-          L.surface = {
-            ...s,
-            nurbs: {
-              ...s.nurbs,
-              poles: s.nurbs.poles.map((row) =>
-                row.map((p) => ({ x: pyRound(p.x + dx, 3), y: pyRound(p.y + dy, 3), z: p.z })),
-              ),
-            },
-            bbox: [
-              s.bbox[0] + dx,
-              s.bbox[1] + dy,
-              s.bbox[2] + dx,
-              s.bbox[3] + dy,
-            ],
-          };
+          // v426surfacebboxnan: the surface bbox translates
+          // through the same sanitize as the est bbox above
+          // (exact shift, hostile box/shift drops) instead of
+          // shifting raw — a NaN box propagated into the
+          // sheet frame and admitted through the fit gate.
+          // A dropped box drops the surface record with it
+          // (the footprint is unproven), so the finish layer
+          // refuses at the gate / stored read; a legit shift
+          // is byte-identical to the raw translation.
+          const moved = translateBboxMm(s.bbox, dx, dy, true);
+          if (moved === undefined) {
+            delete L.surface;
+          } else {
+            L.surface = {
+              ...s,
+              nurbs: {
+                ...s.nurbs,
+                poles: s.nurbs.poles.map((row) =>
+                  row.map((p) => ({ x: pyRound(p.x + dx, 3), y: pyRound(p.y + dy, 3), z: p.z })),
+                ),
+              },
+              bbox: moved,
+            };
+          }
         }
       }
       p.x_mm = pyRound(margin + pl.x, 3);
