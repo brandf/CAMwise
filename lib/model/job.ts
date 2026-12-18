@@ -195,7 +195,8 @@ export interface IslandRecord {
   outward_mm: [number, number];
   /** True island-to-wall gap (mm, v426notchgap): the minimum
    * distance from the island boundary to the pocket outline,
-   * rounded DOWN to 3 dp. The bbox side gap overstates it at a
+   * exact (V4.26 notchwallgapexact; old records floored
+   * 3 dp price as recorded). The bbox side gap overstates it at a
    * reentrant wall (L-notch: bbox gap 14, true gap 6), so a
    * min_width folded from the bbox alone admits a finish tool
    * whose outermost ring the generator clips by the island
@@ -247,7 +248,8 @@ export interface IslandRecord {
   wall_reach_mm?: number;
   /** Proving face for wall_gap_mm (v426wallgapface): the
    * outer-boundary segment [x1, y1, x2, y2] attaining
-   * the true gap, 3 dp. wall_gap_mm alone names no proving
+   * the true gap, exact (V4.26 notchwallgapexact).
+   * wall_gap_mm alone names no proving
    * side, so the finish estimator's step-edge guard priced
    * whenever a qualifying deeper/profile sibling reached
    * within a diameter of the island — even on the far side
@@ -379,8 +381,8 @@ export interface IslandRecord {
   /** Second channel (v426secondchannelrecord,
    * stepcornerchannel §4.1/§4.2/§4.5): the narrowest outer
    * line face that is not the proving face and not collinear
-   * with it — wall_gap2_mm (sampled segment distance, rounded
-   * down 3 dp, never under the true channel width's bound),
+   * with it — wall_gap2_mm (sampled segment distance, exact
+   * V4.26 notchwallgapexact),
    * wall_gap2_face_mm (the segment), wall_gap2_clip_mm (its
    * attaining interval + trims, the wall_gap_clip_mm form).
    * A second sub-dia channel clips while a sibling step edge
@@ -400,8 +402,8 @@ export interface IslandRecord {
    * §4.1): the narrowest outer line face that is neither the
    * proving face nor the second channel (wall_gap2_*,
    * v426secondchannelrecord) and not collinear with either —
-   * wall_gap3_mm (sampled segment distance, rounded down
-   * 3 dp), wall_gap3_face_mm (the segment), wall_gap3_clip_mm
+   * wall_gap3_mm (sampled segment distance, exact V4.26
+   * notchwallgapexact), wall_gap3_face_mm, wall_gap3_clip_mm
    * (its attaining interval + trims, the wall_gap_clip_mm
    * form). A third sub-dia channel clips while sibling step
    * edges rescue both recorded channels (notch host east 6 /

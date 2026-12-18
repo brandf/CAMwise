@@ -596,14 +596,19 @@ describe("classifier: islandWallGapArcClipMm names the arc-neighbour interval", 
 
   test("small fillet R2: trim coefficient 1 - R/(gap+0.01)", () => {
     // Join trim max(0, toolR-R) for toolR <= gap+0.01 is
-    // bounded by (1 - 2/6.01) * toolR = 0.667.. -> 0.668.
-    expect(islandWallGapArcClipMm(rounded(2), rect(11, 58, 59, 64)))
-      .toEqual([9, 57, 0.668, 0.668]);
+    // bounded by (1 - 2/6.01) * toolR, exact coefficient
+    // (V4.26 notchwallgapexact; was rounded up to 0.668).
+    const clip2 = islandWallGapArcClipMm(rounded(2), rect(11, 58, 59, 64))!;
+    expect(clip2.slice(0, 2)).toEqual([9, 57]);
+    expect(clip2[2]).toBeCloseTo(1 - 2 / 6.01, 9);
+    expect(clip2[3]).toBeCloseTo(1 - 2 / 6.01, 9);
   });
 
-  test("fillet R5: trim coefficient 0.169", () => {
-    expect(islandWallGapArcClipMm(rounded(5), rect(11, 58, 59, 64)))
-      .toEqual([6, 54, 0.169, 0.169]);
+  test("fillet R5: trim coefficient exact (was 0.169 rounded up)", () => {
+    const clip5 = islandWallGapArcClipMm(rounded(5), rect(11, 58, 59, 64))!;
+    expect(clip5.slice(0, 2)).toEqual([6, 54]);
+    expect(clip5[2]).toBeCloseTo(0.16805324459234602, 12);
+    expect(clip5[3]).toBeCloseTo(0.16805324459234602, 12);
   });
 
   test("CW loop order: mirrored face, same interval", () => {

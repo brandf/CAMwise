@@ -3559,9 +3559,13 @@ export function islandKinkJoinsOut(
  * pairs (a parallel pair's endpoint distance is the gap), arcs
  * and circles are sampled every 2 degrees like the generator's
  * ringIslandGap chord, so an interior-interior arc minimum is
- * overstated only second-order in the sample step. The caller
- * rounds DOWN to 3 dp, so the recorded gap never overstates
- * the channel. Returns Infinity when either boundary is empty. */
+ * overstated only second-order in the sample step. Emitted
+ * exact (V4.26 notchwallgapexact): flooring to 3 dp flipped
+ * the dia - 0.01 gate for quarter-inch dias (EM4.7625 gate
+ * 4.7525: true gap 4.7529 floored to 4.752, est 35.794 -> 0)
+ * and the 0.01 hairline band (0.0109 -> 0.01 phantom), and
+ * the floor never guaranteed under-truth on arc sampling
+ * anyway. Returns Infinity when either boundary is empty. */
 export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): number {
   const samples = (segs: ClassSeg[]): Pt[] => {
     const pts: Pt[] = [];
@@ -4446,8 +4450,8 @@ export function islandCurvedReachWitnessMm(
  * interval against the shared interval shortened by toolR
  * at each end; attaining island past the shortened step
  * interval meets the uniform ring tail and clips even when
- * a deeper sibling shares the face. Interval rounded
- * inward, trims rounded up, both 3 dp. */
+ * a deeper sibling shares the face. Interval and trims exact
+ * (V4.26 notchwallgapexact). */
 function islandWallGapClipForMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -4604,17 +4608,10 @@ function islandWallGapClipForMm(
   }
   merged.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
   const [raw0, raw1] = merged[0]!;
-  let t0 = Math.ceil(raw0 * 1000) / 1000;
-  let t1 = Math.floor(raw1 * 1000) / 1000;
-  if (t0 > t1) {
-    t0 = t1 = Math.round(((raw0 + raw1) / 2) * 1000) / 1000;
-  }
-  return [
-    t0,
-    t1,
-    Math.ceil(trim0 * 1000) / 1000,
-    Math.ceil(trim1 * 1000) / 1000,
-  ];
+  // Exact interval/trims (V4.26 notchwallgapexact): the
+  // inward/up 3 dp rounding shrank the attaining interval
+  // and inflated trims against exact faces/gaps.
+  return [raw0, raw1, trim0, trim1];
 }
 
 /** Attaining interval + face-end ring trims for a proving
@@ -4659,8 +4656,8 @@ function islandWallGapClipForMm(
  * a deeper sibling shares the face (rounded rect R10,
  * island [11,58,59,64]: attaining t 1..49, shortened step
  * t 3.175..46.825, flown 0; island [15,58,55,64] attains
- * t 5..45 inside it and flies 46). Interval rounded
- * inward, trims rounded up, both 3 dp. */
+ * t 5..45 inside it and flies 46). Interval and trims exact
+ * (V4.26 notchwallgapexact). */
 function islandWallGapArcClipForMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -4875,17 +4872,10 @@ function islandWallGapArcClipForMm(
   }
   merged.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
   const [raw0, raw1] = merged[0]!;
-  let t0 = Math.ceil(raw0 * 1000) / 1000;
-  let t1 = Math.floor(raw1 * 1000) / 1000;
-  if (t0 > t1) {
-    t0 = t1 = Math.round(((raw0 + raw1) / 2) * 1000) / 1000;
-  }
-  return [
-    t0,
-    t1,
-    Math.ceil(trim0 * 1000) / 1000,
-    Math.ceil(trim1 * 1000) / 1000,
-  ];
+  // Exact interval/trims (V4.26 notchwallgapexact): the
+  // inward/up 3 dp rounding shrank the attaining interval
+  // and inflated trims against exact faces/gaps.
+  return [raw0, raw1, trim0, trim1];
 }
 
 /** Arc/circle second-channel record (secondchannelrecord
@@ -4909,8 +4899,9 @@ function islandWallGapArcClipForMm(
  * attaining curved segment is the proving wall and is
  * excluded; a tied second curved segment still records.
  * The gap is the sampled segment distance (islandWallGapMm
- * on the single segment); the caller rounds it down 3 dp
- * like wall_gap_mm. Null when no curved segment stands
+ * on the single segment); emitted exact like
+ * wall_gap_mm (V4.26 notchwallgapexact). Null when no
+ * curved segment stands
  * second (rect/circle host) or its tangent face cannot be
  * named: the estimator prices as today. */
 export function islandWallGapSecondArcMm(
@@ -5027,8 +5018,9 @@ export function islandWallGapSecondArcMm(
  * go to the longer segment, as the proving face. The gap is
  * the sampled segment distance (an over-estimate of the true
  * channel width, so a recorded gap under dia - 0.01 proves
- * the true channel narrower); the caller rounds it down
- * 3 dp like wall_gap_mm. Null when the outer loop has no
+ * the true channel narrower); emitted exact like
+ * wall_gap_mm (V4.26 notchwallgapexact). Null when the
+ * outer loop has no
  * third line face (a circle host): the estimator prices as
  * today. */
 export function islandWallGapThirdMm(
@@ -5329,7 +5321,8 @@ export function islandWallGapArcClipMm(
  * face. The gap is the sampled segment distance (an
  * over-estimate of the true channel width, so a recorded
  * gap under dia - 0.01 proves the true channel narrower);
- * the caller rounds it down 3 dp like wall_gap_mm. Null
+ * emitted exact like wall_gap_mm (V4.26
+ * notchwallgapexact). Null
  * when the outer loop has no second line face (a circle
  * host): the estimator prices as today. */
 export function islandWallGapSecondMm(
@@ -7377,15 +7370,17 @@ async function classifySolid(
       if (explained === null && wireIsIsland(kernel, solid, innerPoly, p.z)) {
         explained = "island";
         islandPolys.push(innerPoly);
-        // v426notchgap: the TRUE island-to-wall gap, rounded
-        // DOWN to 3 dp so it never overstates the channel. It
+        // v426notchgap: the TRUE island-to-wall gap, exact
+        // (V4.26 notchwallgapexact: the 3 dp floor flipped
+        // the dia - 0.01 / hairline gates, census in
+        // notch_wall_gap_precision.test.ts). It
         // rides the island record (the planner's won't-fly
         // finish guard reads it) and folds into min_width
         // below, subsuming the bbox side gap at a reentrant
         // wall (L-notch bbox 14 / true 6).
         const wallGapRaw = islandWallGapMm(segs, innerSegs);
         const wallGap = Number.isFinite(wallGapRaw)
-          ? Math.floor((wallGapRaw + 1e-9) * 1000) / 1000
+          ? wallGapRaw
           : null;
         // v426wallgapface: the outer line segment attaining
         // that gap, when one does — the estimator's step-edge
@@ -7536,7 +7531,7 @@ async function classifySolid(
             ...(wallReach !== null ? { wall_reach_mm: wallReach } : {}),
             ...(wallGapFace !== null
               ? {
-                  wall_gap_face_mm: wallGapFace.map((v) => pyRound(v, 3)) as
+                  wall_gap_face_mm: [...wallGapFace] as
                     [number, number, number, number],
                 }
               : {}),
@@ -7558,11 +7553,9 @@ async function classifySolid(
             ...(wallGapSecond !== null &&
             (wallGapSecondArc === null || wallGapSecond.gap <= wallGapSecondArc.gap)
               ? {
-                  wall_gap2_mm:
-                    Math.floor((wallGapSecond.gap + 1e-9) * 1000) / 1000,
-                  wall_gap2_face_mm: wallGapSecond.face.map(
-                    (v) => pyRound(v, 3),
-                  ) as [number, number, number, number],
+                  wall_gap2_mm: wallGapSecond.gap,
+                  wall_gap2_face_mm: [...wallGapSecond.face] as
+                    [number, number, number, number],
                   ...(wallGapSecond.clip !== null
                     ? { wall_gap2_clip_mm: wallGapSecond.clip }
                     : {}),
@@ -7571,21 +7564,16 @@ async function classifySolid(
             ...(wallGapSecondArc !== null &&
             (wallGapSecond === null || wallGapSecondArc.gap < wallGapSecond.gap)
               ? {
-                  wall_gap2_mm: Math.floor(
-                    (wallGapSecondArc.gap + 1e-9) * 1000,
-                  ) / 1000,
-                  wall_gap2_face_mm: wallGapSecondArc.face.map(
-                    (v) => pyRound(v, 3),
-                  ) as [number, number, number, number],
+                  wall_gap2_mm: wallGapSecondArc.gap,
+                  wall_gap2_face_mm: [...wallGapSecondArc.face] as
+                    [number, number, number, number],
                 }
               : {}),
             ...(wallGapThirdEff !== null
               ? {
-                  wall_gap3_mm:
-                    Math.floor((wallGapThirdEff.gap + 1e-9) * 1000) / 1000,
-                  wall_gap3_face_mm: wallGapThirdEff.face.map(
-                    (v) => pyRound(v, 3),
-                  ) as [number, number, number, number],
+                  wall_gap3_mm: wallGapThirdEff.gap,
+                  wall_gap3_face_mm: [...wallGapThirdEff.face] as
+                    [number, number, number, number],
                   ...(wallGapThirdEff.clip !== null
                     ? { wall_gap3_clip_mm: wallGapThirdEff.clip }
                     : {}),
