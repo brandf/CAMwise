@@ -2704,7 +2704,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], outerLobeWindows: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], outerLobeWindows: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -4062,7 +4062,7 @@ export function contourFactors(segs: ClassSeg[]): {
       });
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, outerLobeWindows, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** The exact miter/surviving-chain correction for one arc
@@ -4263,7 +4263,6 @@ export function arcClusterCorrection(cluster: ContourArcCluster, toolR: number):
   const sharpDeltas = cluster.closed ? cluster.deltas.slice(0, m) : cluster.deltas;
   for (const d of sharpDeltas) estContrib -= toolR * 2 * Math.tan(d / 2);
   return flownContrib - estContrib;
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, outerLobeWindows, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,
