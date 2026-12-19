@@ -106,7 +106,11 @@ import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { islandStepPairsMm, profileFilletedStepRegions } from "./shared_step_regions.ts";
 import { orderEntries } from "./toolplan.ts";
-import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts";
+import {
+  plausibleRecordPoint,
+  sanitizeDescriptorsInPlace,
+  sanitizeMergedSums,
+} from "./descriptors.ts";
 import { sanitizeLoopRings, sanitizeNotches } from "./nested_bbox.ts";
 import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
 import { mergeVCarveStats } from "./vcarve_stats_sanitize.ts";
@@ -2367,6 +2371,48 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       typeof incoming.winding_ccw === "boolean" &&
       e0.winding_ccw !== incoming.winding_ccw);
   if (windingTombstone) e0.winding_ccw = null;
+  // v426startmmresurrect: the pocket-island outer start
+  // is a COMMON start (classify post-hoc copies it only
+  // when every island pocket sharing the layer agrees),
+  // so under pocket semantics a differing/hostile/null
+  // merge side tombstones it to null instead of leaving
+  // the first side's subset start priced as proven, and
+  // an absent-first record copies the proven incoming
+  // start (the winding fold's rule). Pocket semantics:
+  // island fields on either side, or no outward anchor
+  // pair on either side, or a first-side start with no
+  // outward (a pocket-form start). A profile/facing
+  // anchor pair (start+outward) is the FIRST contour's
+  // anchor — a differing incoming anchor is the second
+  // contour, expected, first stands; absent-first never
+  // copies it as the entry. Absent incoming stands
+  // (production non-island pocket form, post-hoc
+  // completes); agreeing sides stand exact.
+  const islandFields = (est: LayerEstimate): boolean =>
+    est.islands !== undefined ||
+    est.island_count !== undefined ||
+    est.winding_ccw !== undefined ||
+    est.child_outers !== undefined;
+  const pocketStart =
+    islandFields(e0) ||
+    islandFields(incoming) ||
+    (e0.outward_mm === undefined && incoming.outward_mm === undefined) ||
+    (e0.start_mm !== undefined && e0.outward_mm === undefined);
+  if (pocketStart) {
+    const a = e0.start_mm;
+    const b = incoming.start_mm;
+    if (
+      (a !== undefined && !plausibleRecordPoint(a)) ||
+      (b !== undefined && !plausibleRecordPoint(b)) ||
+      (plausibleRecordPoint(a) &&
+        plausibleRecordPoint(b) &&
+        (a[0] !== b[0] || a[1] !== b[1]))
+    ) {
+      e0.start_mm = null;
+    } else if (a === undefined && plausibleRecordPoint(b)) {
+      e0.start_mm = [b[0], b[1]];
+    }
+  }
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (
       k === "first_seg_mm" || k === "first_seg_rev_mm" ||
@@ -2847,6 +2893,13 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       if (!windingTombstone && typeof v === "boolean") {
         if (e0.winding_ccw === undefined) e0.winding_ccw = v;
       }
+    } else if (k === "start_mm") {
+      // v426startmmresurrect: folded above, before the
+      // loop (pocket-semantics tombstone/copy; profile/
+      // facing first anchor stands). The incoming value
+      // never copies here — an absent-first profile/
+      // facing anchor stays absent.
+      continue;
     }
   }
   if (incoming.outline_segs === undefined) delete e0.outline_segs;
@@ -7797,11 +7850,26 @@ async function classifySolid(
       // pocket loop — v426ringbboxemit; no island post-hoc.)
       const s = loopStartMm(segs);
       const w = loopCcw(segs, poly);
-      if (s !== null) {
-        if (rec.est.start_mm === undefined) rec.est.start_mm = s;
-        else if (rec.est.start_mm[0] !== s[0] || rec.est.start_mm[1] !== s[1]) {
-          delete rec.est.start_mm;
-        }
+      // v426startmmresurrect: disagreement tombstones to
+      // null instead of deleting — deletion let a third
+      // island pocket resurrect its own start as the
+      // merged layer's proven common start (A/B/A, A/B/C).
+      // A tombstone (or hostile prior start) never
+      // resurrects from a later pocket; an unknown start
+      // on this pocket (s null/implausible, unreachable
+      // for a non-empty island outline) makes the common
+      // start unproven the same way. Agreeing pockets
+      // stand exact.
+      if (s === null || !plausibleRecordPoint(s)) {
+        rec.est.start_mm = null;
+      } else if (rec.est.start_mm === undefined) {
+        rec.est.start_mm = s;
+      } else if (
+        !plausibleRecordPoint(rec.est.start_mm) ||
+        rec.est.start_mm[0] !== s[0] ||
+        rec.est.start_mm[1] !== s[1]
+      ) {
+        rec.est.start_mm = null;
       }
       if (w !== null) {
         // v426windingtombstone: disagreement tombstones to

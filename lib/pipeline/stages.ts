@@ -1102,7 +1102,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         if (Array.isArray(L.est.islands)) {
           L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
         }
-        if (L.est.start_mm !== undefined) {
+        // Finite-pair only: a null tombstone
+        // (v426startmmresurrect) or hostile stored start
+        // stands untranslated verbatim (consumers refuse
+        // it as absent/hostile today) — shifting it threw
+        // on null and corrupted "x" into ["x15", null].
+        if (
+          Array.isArray(L.est.start_mm) &&
+          L.est.start_mm.length === 2 &&
+          Number.isFinite(L.est.start_mm[0]) &&
+          Number.isFinite(L.est.start_mm[1])
+        ) {
           // Anchor start exact/unrounded on every op
           // (V4.26 facinganchor3dp facing;
           // profilepocketislandanchor3dp profile farthest
@@ -1120,7 +1130,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // too (V4.26 exitanchor): fixFacingLayers copies it
         // onto an appended facing, and E3 reads it in sheet
         // frame. The offset/outward directions do not move.
-        if (L.est.facing_start_mm !== undefined) {
+        // Finite-pair only, like start_mm above: a hostile
+        // stored facing anchor stands verbatim (the fix-up
+        // copy finitePair-guards it to absent) instead of
+        // throwing/corrupting in translation.
+        if (
+          Array.isArray(L.est.facing_start_mm) &&
+          L.est.facing_start_mm.length === 2 &&
+          Number.isFinite(L.est.facing_start_mm[0]) &&
+          Number.isFinite(L.est.facing_start_mm[1])
+        ) {
           L.est = {
             ...L.est,
             // Exact/unrounded (V4.26 facinganchor3dp).

@@ -1655,8 +1655,19 @@ export interface LayerEstimate {
    * exact/unrounded too (V4.26
    * profilepocketislandanchor3dp: the filled corner gate
    * and coincident-loop equality flip at 3 dp); old 3 dp
-   * records price as before. */
-  start_mm?: [number, number];
+   * records price as before.
+   *
+   * Null is the pocket-island merge tombstone
+   * (v426startmmresurrect): island pockets sharing the
+   * layer disagreed on the outer start, or a merge side
+   * was hostile/incomplete — the common start is proven
+   * unknown, consumers refuse null exactly as absent,
+   * layout stands it untranslated, and no later pocket
+   * or merge side resurrects a subset start. Profile/
+   * facing anchors (start+outward pair, first contour)
+   * never tombstone: a differing incoming anchor is the
+   * second contour, expected. */
+  start_mm?: [number, number] | null;
   /** Unit outward normal at `start_mm` (V4.24 E3 entry/exit
    * redesign): the direction from the loop centroid to the
    * farthest point (profile) or the loop's outward normal at

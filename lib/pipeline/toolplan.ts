@@ -18425,7 +18425,10 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       (typeof est.corner_radius_mm === "number" &&
         Number.isFinite(est.corner_radius_mm) &&
         est.corner_radius_mm >= 0 && est.corner_radius_mm <= 0.01)) &&
-    est.start_mm === undefined &&
+    // Null tombstone (v426startmmresurrect) is absent:
+    // no proven start record, stored form stands. A
+    // proven/hostile start record still refuses.
+    (est.start_mm === undefined || est.start_mm === null) &&
     est.tip_arcs === undefined &&
     est.filled_tip_arcs === undefined &&
     est.corner_angles_deg === undefined &&
@@ -21142,7 +21145,9 @@ function cappedLeadInMm(
 ): { total: number; first: number } | undefined {
   const startMm = layer.est.start_mm;
   const outward = layer.est.outward_mm;
-  if (startMm === undefined || outward === undefined) return undefined;
+  // Null tombstone / hostile start (v426startmmresurrect):
+  // no anchor, full ramp — never dereference it.
+  if (!finitePair(startMm) || outward === undefined) return undefined;
   const own = outlinePartKey(layer);
   const neighbours = [...keepOuts.byPart.values()].filter((k) => k.name !== own);
   if (neighbours.length === 0) return undefined;
