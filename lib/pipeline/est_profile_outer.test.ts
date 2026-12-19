@@ -2803,7 +2803,13 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     const gate = makeEndmill(11.86, st); // d = 5.93
     const factor = estProfile(s200(), gate, st);
     const priced = estProfile(s200([[-3.491, 6, 0]]), gate, st);
-    expect(factor - priced).toBeCloseTo(1.934 * 0.1, 2);
+    // Drain stack2 landing composition: socketmouthclosure
+    // prices the record-less form with C=(2pi-4asin(a/d))*d
+    // = 2.004 contour (= S here), gated off when the mouth
+    // record is present (mouthclosedbite exact form wins).
+    // Both forms now price exact and agree: diff -0.007
+    // (was +0.193; delta 0.200 = C x 0.1 feed conversion).
+    expect(factor - priced).toBeCloseTo(-0.007, 2);
   });
 
   test("controls: absent/open/d>=r/artefact band keep factor; duplicate consumed once", () => {

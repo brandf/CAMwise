@@ -121,13 +121,18 @@ describe("arm sliver ring past minWidth/2 (v426armsliverring)", () => {
     expect(estPocket(layer(L(-5)), em(9.53, so(10.013)), st)).toBeCloseTo(16.437, 2);
   });
 
-  test("rect-fill slot form excluded (elsesliverring owns it): 16.437", () => {
+  // Drain stack2 landing composition: elsesliverring landed
+  // in the same stack and owns this rect-fill form — the
+  // composed price is its sliver-ring price 20.521 (flown
+  // 20.397, else_sliver_ring slot 80x20 pin), not the
+  // arm-only exclusion price 16.437.
+  test("rect-fill slot form excluded (elsesliverring owns it): 20.521 composed", () => {
     const est: PlanInputLayer["est"] = {
       area_mm2: 1600, perimeter_mm: 200, min_width_mm: 20,
       depth_mm: 3, bbox_mm: [0, 0, 80, 20], shrink: 8, loop_count: 1, notches: [],
       loop_rings: [{ perim_mm: 200, shrink: 8, notches: [], collapse_mm: 10.026 }],
     };
-    expect(estPocket(layer(est), em(9.53, so(10.013)), st)).toBeCloseTo(16.437, 2);
+    expect(estPocket(layer(est), em(9.53, so(10.013)), st)).toBeCloseTo(20.521, 2);
   });
 
   test("cross-shift control EM6.35 std (no ring in window): 22.278", () => {

@@ -2022,41 +2022,36 @@ describe("contourFactors outerLobeWindows (v426lobewindowprice)", () => {
     });
   const trap = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[22,47],[19,50],[0,50]]);
 
-  test("trap w12b6h3 reads [12, ~8.485, ~1.52, 3,-3,-3,-3]", () => {
-    const rec = contourFactors(trap).outerLobeWindows;
-    expect(rec.length).toBe(1);
-    expect(rec[0]![0]).toBeCloseTo(12, 6);
-    expect(rec[0]![1]).toBeGreaterThan(8.4);
-    expect(rec[0]![1]).toBeLessThan(8.6);
-    expect(rec[0]![2]).toBeGreaterThan(1.4);
-    expect(rec[0]![2]).toBeLessThan(1.65);
-    expect(rec[0]!.slice(3)).toEqual([3, -3, -3, -3]);
+  // Drain stack2 landing composition: HEAD
+  // shallowbottomtrim/shallowslantlobe own the flat-bottom
+  // trap exact (outerBottomNotches trim record, no channel)
+  // — a lobe window on top would double-price the envelope.
+  // The window stands on the penta chain (no bottom record).
+  test("trap w12b6h3: bottom-notch record, no lobe window (HEAD owns trap)", () => {
+    const f = contourFactors(trap);
+    expect(f.outerLobeWindows).toEqual([]);
+    expect(f.outerBottomNotches).toEqual([[12, 3, 3, 3, 3]]);
   });
 
-  test("trap w8b6h2 death 5.000; penta w12 death 8.485", () => {
+  test("trap w8b6h2 bottom-notch owned; penta w12 death 8.485", () => {
     const t8 = poly([[0,0],[50,0],[50,50],[29,50],[28,48],[22,48],[21,50],[0,50]]);
-    const rec = contourFactors(t8).outerLobeWindows;
-    expect(rec.length).toBe(1);
-    expect(rec[0]![1]).toBeGreaterThan(4.9);
-    expect(rec[0]![1]).toBeLessThan(5.1);
-    expect(rec[0]!.slice(3)).toEqual([3, -2, -3, -2]);
+    const tf = contourFactors(t8);
+    expect(tf.outerLobeWindows).toEqual([]);
+    expect(tf.outerBottomNotches).toEqual([[8, 3, 2, 3, 2]]);
     const penta = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[25,45.5],[22,47],[19,50],[0,50]]);
     const prec = contourFactors(penta).outerLobeWindows;
     expect(prec.length).toBe(1);
+    expect(prec[0]![0]).toBeCloseTo(12, 6);
     expect(prec[0]![1]).toBeGreaterThan(8.4);
     expect(prec[0]![1]).toBeLessThan(8.6);
     expect(prec[0]!.slice(3)).toEqual([3, -3, 0, -4.5, -3, -3]);
   });
 
-  test("CW-wound trap reads the same window", () => {
+  test("CW-wound trap: bottom-notch owned, no lobe window", () => {
     const cw: ClassSeg[] = [...trap].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    const rec = contourFactors(cw).outerLobeWindows;
-    expect(rec.length).toBe(1);
-    expect(rec[0]![0]).toBeCloseTo(12, 6);
-    expect(rec[0]![1]).toBeGreaterThan(8.4);
-    expect(rec[0]![1]).toBeLessThan(8.6);
+    expect(contourFactors(cw).outerLobeWindows).toEqual([]);
   });
 
   test("deep trap, hook, bulb, dovetail, rect carry no lobe window", () => {
