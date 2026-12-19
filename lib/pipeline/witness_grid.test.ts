@@ -8,6 +8,9 @@
 // (yi>py)!==(yj>py) can toggle parity) with the verbatim
 // toggle expression gives the identical boolean.
 // Pins below are exact on base; RED is the source pin.
+// Re-pinned at drain stack (Dec 19, 2026): wallgapcompanions
+// exact emission (b822481a) superseded the 3dp witness record;
+// values measured identical on base b822481a and stacked tree.
 //
 // Run: bun test lib/pipeline/witness_grid.test.ts
 import { describe, test, expect } from "bun:test";
@@ -62,7 +65,7 @@ function comb(teeth: number, sub: number): Pt[] {
 describe("witness grid y-band index", () => {
   test("dense gon/comb/rect witness pins exact", () => {
     expect(islandReachWitnessMm(outer, islSegs, gon(2000)))
-      .toEqual([43.229, 99.479, 0, 0, 100, 0]);
+      .toEqual([43.22916666666666, 99.47916666666677, 0, 0, 100, 0]);
     expect(islandReachWitnessMm(outer, islSegs, comb(10, 25)))
       .toEqual([60, 40, 0, 0, 100, 0]);
     expect(islandReachWitnessMm(outer, islSegs, denseRect(2000)))
@@ -80,7 +83,7 @@ describe("witness grid y-band index", () => {
     expect(islandReachWitnessMm(outer, islSegs, inf))
       .toEqual([60, 40, 0, 0, 100, 0]);
     expect(islandReachWitnessMm(outer, islSegs, gon(1000).flatMap((p) => [p, p])))
-      .toEqual([43.229, 99.479, 0, 0, 100, 0]);
+      .toEqual([43.22916666666666, 99.47916666666677, 0, 0, 100, 0]);
     expect(islandReachWitnessMm(outer, islSegs,
       Array.from({ length: 2000 }, (_, i) => ({ x: i / 10, y: 5 }))))
       .toEqual([60, 40, 0, 0, 100, 0]);
@@ -96,14 +99,14 @@ describe("witness grid y-band index", () => {
 
   test("cross-shift pins exact, input unmutated", () => {
     expect(islandReachWitnessMm(outer, islSegs, gon(2000).reverse()))
-      .toEqual([43.229, 99.479, 0, 0, 100, 0]);
+      .toEqual([43.22916666666666, 99.47916666666677, 0, 0, 100, 0]);
     const tr = gon(2000).map((q) => ({ x: q.x + 1e6, y: q.y + 1e6 }));
     const before = JSON.stringify(tr);
     expect(islandReachWitnessMm(
       [line(1e6, 1e6, 1e6 + 100, 1e6)],
       [line(1e6, 1e6, 1e6 + 60, 1e6), line(1e6 + 60, 1e6, 1e6 + 60, 1e6 + 40),
        line(1e6 + 60, 1e6 + 40, 1e6, 1e6 + 40), line(1e6, 1e6 + 40, 1e6, 1e6)],
-      tr)).toEqual([1000043.229, 1000099.479, 1000000, 1000000, 1000100, 1000000]);
+      tr)).toEqual([1000043.2291666651, 1000099.479166663, 1000000, 1000000, 1000100, 1000000]);
     expect(JSON.stringify(tr)).toBe(before);
     const g = gon(2000);
     expect(islandReachWitnessMm(outer, islSegs, g))

@@ -9,7 +9,10 @@
 // outer items (poly chain subsegments, tight arc bbox)
 // with verbatim leaf dist and margin pruning preserves
 // every candidate distance exactly. Pins below are exact
-// on base 5327669e; RED is the source pin.
+// on base 5327669e; RED is the source pin. Re-pinned at
+// drain stack (Dec 19, 2026): wallgapcompanions exact
+// emission (b822481a) superseded the 3dp witness record;
+// values measured identical on base and stacked tree.
 //
 // Run: bun test lib/pipeline/witness_dist_tree.test.ts
 import { describe, test, expect } from "bun:test";
@@ -52,13 +55,14 @@ const gonOuter = () => segs(gon(500, 80, 50, 50));
 const gonIsl = () => segs(gon(500, 40, 50, 50));
 const gonPoly = () => gon(500, 40, 50, 50);
 const GON_PIN: [number, number, number, number, number, number] =
-  [49.583, 49.583, -6.923, -6.212, -6.212, -6.923];
+  [49.583333333333364, 49.583333333333364, -6.922854176742838,
+   -6.21199758390793, -6.211997583907944, -6.922854176742817];
 
 describe("witness candidate dist tree", () => {
   test("dense comb / gon pins exact", () => {
     expect(islandReachWitnessMm(
       segs(comb(100, 120, 20, 80, -30, -20)), segs(comb(100)), comb(100)))
-      .toEqual([0, 10, 0.3, 60, 0.3, 0]);
+      .toEqual([0, 10, 0.3000000000000007, 60, 0.3000000000000007, 0]);
     expect(islandReachWitnessMm(gonOuter(), gonIsl(), gonPoly()))
       .toEqual(GON_PIN);
   });
@@ -105,15 +109,15 @@ describe("witness candidate dist tree", () => {
   test("cross-shift pins exact, input unmutated", () => {
     expect(islandReachWitnessMm(
       segs(comb(100, 120, 20, 80, -30, -20)).reverse(),
-      segs(comb(100)), comb(100))).toEqual([0, 10, 0.3, 60, 0.3, 0]);
+      segs(comb(100)), comb(100))).toEqual([0, 10, 0.3000000000000007, 60, 0.3000000000000007, 0]);
     const tr = (p: Pt) => ({ x: p.x + 1e6, y: p.y + 1e6 });
     const poly = gonPoly().map(tr);
     const before = JSON.stringify(poly);
     expect(islandReachWitnessMm(
       segs(gon(500, 80, 50, 50).map(tr)),
       segs(gon(500, 40, 50, 50).map(tr)), poly))
-      .toEqual([1000049.583, 1000049.583, 999993.077, 999993.788,
-        999993.788, 999993.077]);
+      .toEqual([1000049.5833333351, 1000049.5833333351, 999993.0771458233,
+        999993.7880024161, 999993.7880024161, 999993.0771458233]);
     expect(JSON.stringify(poly)).toBe(before);
     expect(islandReachWitnessMm(gonOuter(), gonIsl(), gonPoly()))
       .toEqual(islandReachWitnessMm(gonOuter(), gonIsl(), gonPoly()));
