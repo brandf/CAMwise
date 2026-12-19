@@ -154,7 +154,7 @@ describe("sibling flip to island of even child (v426siblingflip)", () => {
   // Byte-identical controls: adjacent forms the mirror must
   // not move (base pins measured section 0).
   const controls: [string, PlanInputLayer, number][] = [
-    ["single tangent child (childwallgapclip cell)", layer("rect", [C(20, 40, 40)], [C(10, 50, 40)]), 103.020096],
+    ["single tangent child (childwallgapclip cell)", layer("rect", [C(20, 40, 40)], [C(10, 50, 40)]), 100.627585],
     ["two normal apart", layer("rect", [C(20, 40, 40)], [C(5, 30, 40), C(8, 48, 40)]), 103.636936],
     ["twochild headline both flip to outer", layer("rect", [C(20, 40, 40)], [C(5, 35, 40), C(10, 50, 40)]), 105.257458],
     ["west tangent reads inside", layer("rect", [C(20, 40, 40)], [C(5, 45, 40), C(10, 30, 40, 180)]), 105.130458],

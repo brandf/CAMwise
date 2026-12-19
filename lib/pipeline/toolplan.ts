@@ -6208,7 +6208,7 @@ function estPocketIsland(
       outward_mm: [(sx - ccx) / cr, (sy - ccy) / cr],
     } as IslandRec;
   })();
-  const ringChildOuters = flippedChildContour ? [] : childOuters;
+  // ringChildOuters declared below with siblingFlip (stack composition: childwallgapclip x siblingflip keep-one).
   // Child-sum area witness, upper bound (v426childarea-
   // witness, areawitnessproof §4.3): merged child pockets
   // sum their outer area into area_mm2, so a circle claim
@@ -6800,9 +6800,11 @@ function estPocketIsland(
       } as IslandRec,
     };
   })();
-  const ringChildOuters = siblingFlip
-    ? childOuters.filter((c) => c !== siblingFlip.flipped)
-    : childOuters;
+  const ringChildOuters = flippedChildContour
+    ? []
+    : siblingFlip
+      ? childOuters.filter((c) => c !== siblingFlip.flipped)
+      : childOuters;
 
   // Ring sets: the outer set plus one per child outer. A set's
   // centre/radius come from its bbox (a circle's bbox is its
@@ -7654,7 +7656,7 @@ function estPocketIsland(
           flatExtra: number;
         }[];
       } => {
-    if (clipArcPrims !== null) return classifyOutlineArc(set, rK);
+    if (clipArcPrims !== null && !parityClipUnion) return classifyOutlineArc(set, rK); // parity union circ rings keep sampled clipPoly outline (baycirc x outline composition)
     const poly = clipPoly!;
     const g = wallOff - 0.01;
     const cand: number[] = [0];

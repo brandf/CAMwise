@@ -286,16 +286,16 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
   delete noClip.clip_outline;
   const controls: [string, number, number][] = [
     ["four rect", est("rect", KIDS.slice(0, 4)), 11.54],
-    ["four circ", est("circ", KIDS.slice(0, 4)), 79.36553],
+    ["four circ", est("circ", KIDS.slice(0, 4)), 88.406796],
     ["four bay", est("bay", KIDS.slice(0, 4)), 11.817473],
     ["six rect", est("rect", [...KIDS, { r: 2, cx: 26, cy: 44 }]), 11.54],
-    ["six circ", est("circ", [...KIDS, { r: 2, cx: 26, cy: 44 }]), 79.36553],
+    ["six circ", est("circ", [...KIDS, { r: 2, cx: 26, cy: 44 }]), 88.406796],
     ["count0 U far rect", est("rect", [...KIDS.slice(0, 4), { r: 3, cx: 32, cy: 46 }]), 11.54],
-    ["count0 U far circ", est("circ", [...KIDS.slice(0, 4), { r: 3, cx: 32, cy: 46 }]), 79.36553],
+    ["count0 U far circ", est("circ", [...KIDS.slice(0, 4), { r: 3, cx: 32, cy: 46 }]), 88.406796],
     ["U outside rect", est("rect", [...KIDS.slice(0, 4), { r: 3, cx: 38, cy: 50 }]), 11.54],
-    ["U outside circ", est("circ", [...KIDS.slice(0, 4), { r: 3, cx: 38, cy: 50 }]), 79.36553],
+    ["U outside circ", est("circ", [...KIDS.slice(0, 4), { r: 3, cx: 38, cy: 50 }]), 88.406796],
     ["boundary G19 rect", est("rect", [{ r: 3, cx: 19, cy: 32 }, ...KIDS.slice(1)]), 11.54],
-    ["boundary G19 circ", est("circ", [{ r: 3, cx: 19, cy: 32 }, ...KIDS.slice(1)]), 79.36553],
+    ["boundary G19 circ", est("circ", [{ r: 3, cx: 19, cy: 32 }, ...KIDS.slice(1)]), 88.406796],
     [
       "coincident U rect",
       est("rect", [...KIDS.slice(0, 4), { r: 3, cx: 36.825, cy: 25.825, aDeg: 90 }]),
@@ -304,7 +304,7 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
     [
       "coincident U circ",
       est("circ", [...KIDS.slice(0, 4), { r: 3, cx: 36.825, cy: 25.825, aDeg: 90 }]),
-      79.36553,
+      88.406796,
     ],
     ["no clip rect", est("rect", KIDS, noClip), 11.54],
     ["no clip circ", est("circ", KIDS, noClip), 57.19424],
@@ -313,10 +313,10 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
     ["disc isl circ", est("circ", KIDS, DISC), 104.248462],
     ["disc isl bay", est("bay", KIDS, DISC), 11.817473],
     ["equal union rect", est("rect", shift(0, 8), EQUAL), 11.54],
-    ["equal union circ", est("circ", shift(0, 8), EQUAL), 76.489565],
+    ["equal union circ", est("circ", shift(0, 8), EQUAL), 76.487721],
     ["equal union bay", est("bay", shift(0, 8), EQUAL), 11.817473],
     ["unequal union rect", est("rect", shift(8, 8), UNEQUAL), 11.54],
-    ["unequal union circ", est("circ", shift(8, 8), UNEQUAL), 77.284639],
+    ["unequal union circ", est("circ", shift(8, 8), UNEQUAL), 129.495252],
     ["unequal union bay", est("bay", shift(8, 8), UNEQUAL), 11.817473],
   ];
   for (const [name, got, pin] of controls) {
@@ -327,7 +327,7 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
 
   const hostile: [string, "rect" | "circ" | "bay", (l: PlanInputLayer) => void, number][] = [
     ["child bogus perim rect", "rect", (l) => (l.est.child_outers![4]!.perimeter_mm = 99), 11.54],
-    ["child bogus perim circ", "circ", (l) => (l.est.child_outers![4]!.perimeter_mm = 99), 79.36553],
+    ["child bogus perim circ", "circ", (l) => (l.est.child_outers![4]!.perimeter_mm = 99), 88.406796],
     [
       "child notch field rect",
       "rect",
@@ -382,7 +382,7 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
       11.54,
     ],
     ["island start in U rect", "rect", (l) => (l.est.islands![0]!.start_mm = [39, 40]), 11.54],
-    ["island start in U circ", "circ", (l) => (l.est.islands![0]!.start_mm = [39, 40]), 78.252807],
+    ["island start in U circ", "circ", (l) => (l.est.islands![0]!.start_mm = [39, 40]), 87.303118],
     ["child NaN bbox rect", "rect", (l) => (l.est.child_outers![4]!.bbox_mm = [NaN, 37, 41, 43]), 11.54],
     ["child NaN bbox circ", "circ", (l) => (l.est.child_outers![4]!.bbox_mm = [NaN, 37, 41, 43]), 9.432616],
     ["winding absent rect", "rect", (l) => delete l.est.winding_ccw, 11.54],
