@@ -1115,8 +1115,28 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
 // shifted the gap by the sagitta R(1-cos1deg), reading a wall
 // bulging into the tool disc as clear (v426chordgap).
 export function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
+  // Hostile forms keep the verbatim 2deg chorded read
+  // (v426chordboundarygapexact admitted guard, composed over
+  // chordgap's unconditional exact form): NaN poison,
+  // negative/huge radius, empty loop.
+  const admittedPt = (p: Pt): boolean =>
+    Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    Math.abs(p.x) <= 1e7 && Math.abs(p.y) <= 1e7;
+  const admitted = admittedPt(a) && admittedPt(b) && loop.segs.length > 0 &&
+    loop.segs.every((s) => s.kind === "line"
+      ? admittedPt(s.p1) && admittedPt(s.p2)
+      : admittedPt(s.c) && Number.isFinite(s.r) && s.r >= 0 && s.r <= 1e7 &&
+        Number.isFinite(s.a0) && Number.isFinite(s.a1));
   let md = Infinity;
-  for (const s of loop.segs) md = Math.min(md, segOutlineSegDist(a, b, s));
+  if (admitted) {
+    for (const s of loop.segs) md = Math.min(md, segOutlineSegDist(a, b, s));
+    return md;
+  }
+  for (const s of loop.segs) {
+    const pts = segPoints(s, 2);
+    for (let i = 0; i + 1 < pts.length; i++)
+      md = Math.min(md, segSegDist(a, b, pts[i]!, pts[i + 1]!));
+  }
   return md;
 }
 
