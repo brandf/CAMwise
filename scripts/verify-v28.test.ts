@@ -381,7 +381,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 842.5 -> 842.6.
       // v426tabbedbottom re-pin: 842.6 -> 846.8 (+4.2 tabbed-bottom verticals, as validation rc 840.4 -> 844.6; measured fresh stacked harness).
       // v426facingrasterexactlen re-pin: 846.8 -> 846.0 (exact flown raster length -0.766 s; measured fresh, this test's own CLI --auto --material 160x90x10 invocation, init home).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(846.0);
+      // v426capramp3d re-pin: 846.0 -> 846.1 (entry ramp at true 3D length; P02 PROFILE_THRU 21.3 -> 21.4 rounded, every other layer identical; measured fresh pre/post capramp on the drain stack, this test's own CLI invocation).
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(846.1);
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -442,7 +443,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(14.1); // v426facingrasterexactlen: 846.0 s = 14.1 min
+      expect(plan.minutes).toBe(14.1); // v426capramp3d: 846.1 s = 14.1 min
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
@@ -472,7 +473,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(846.0); // v426facingrasterexactlen
+      expect(plans[0].total_seconds).toBe(846.1); // v426capramp3d re-pin
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -654,7 +655,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(846.0); // v426facingrasterexactlen
+      expect(uiPlans[0].total_seconds).toBe(846.1); // v426capramp3d re-pin
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);
