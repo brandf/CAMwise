@@ -4103,6 +4103,9 @@ function witnessGridInside(
       }
     }
     return inside;
+  };
+}
+
 /** Exact candidate-to-wall distance index
  * (v426witnessdisttree): AABB tree over the flattened
  * outer items (poly chains become their subsegments,
