@@ -4048,12 +4048,13 @@ export function islandWallGapFaceMm(
  * a thick bbox but every region point within 0.005 of the
  * wall — boundary samples plus an interior grid (point in
  * the island polygon) separate them. Null when the sampled
- * region reach is under the 0.01 threshold plus rounding
- * margin (hairline: prices as today), when no outer line
- * segment attains P's wall distance (arc/circle/poly proving
- * wall: prices as today), or when 3 dp rounding would drop
- * the recorded reach under 0.01 or push P's projection off
- * the face. */
+ * region reach is under the 0.01 threshold (hairline:
+ * prices as today) or no outer line segment attains P's
+ * wall distance (arc/circle/poly proving wall: prices as
+ * today). Emitted exact (V4.26 wallgapcompanions: the
+ * 3 dp record needed a 0.0115 margin over the consumer's
+ * 0.01, so reach in [0.01, 0.0115) emitted nothing and
+ * priced guarded — strip 0.0105 at 20.610 vs witness 0). */
 export function islandReachWitnessMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -4114,8 +4115,7 @@ export function islandReachWitnessMm(
     const d = distToClassSegs(pt.x, pt.y, outerSegs);
     if (d > bestD) { bestD = d; best = pt; }
   }
-  // 0.01 threshold plus 3 dp rounding margin on P and face.
-  if (best === null || !(bestD >= 0.0115)) return null;
+  if (best === null || !(bestD >= 0.01)) return null;
   // The proving face: the outer line segment nearest P, its
   // projection inside the segment, attaining P's wall
   // distance (a nearer arc/circle/poly wall emits nothing).
@@ -4132,8 +4132,8 @@ export function islandReachWitnessMm(
     const d = Math.hypot(best.x - (sg.p1.x + t * dx), best.y - (sg.p1.y + t * dy));
     if (d < faceD) { faceD = d; face = [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y]; }
   }
-  if (face === null || faceD > bestD + 0.001 || !(faceD >= 0.0115)) return null;
-  const w = [best.x, best.y, ...face].map((v) => pyRound(v, 3)) as
+  if (face === null || faceD > bestD + 0.001 || !(faceD >= 0.01)) return null;
+  const w = [best.x, best.y, ...face].map((v) => (v === 0 ? 0 : v)) as
     [number, number, number, number, number, number];
   const dx = w[4] - w[2];
   const dy = w[5] - w[3];
@@ -4142,7 +4142,7 @@ export function islandReachWitnessMm(
   const t = ((w[0] - w[2]) * dx + (w[1] - w[3]) * dy) / l2;
   if (t < 0 || t > 1) return null;
   const d = Math.hypot(w[0] - (w[2] + t * dx), w[1] - (w[3] + t * dy));
-  return d >= 0.01 ? w : null;
+  return d >= 0.01 - 1e-9 ? w : null; // consumer's epsilon
 }
 
 /** Tangent-segment proving face for an arc/circle/poly
@@ -4333,8 +4333,8 @@ function islandWallGapTangentFaceArcMm(
  * line-face interval is islandWallGapClipMm's, and an arc
  * neighbour of a line face is v426arcclipinterval's), the
  * proving wall is a poly, or the proving point sits under
- * 1 mm of arc from a segment end. Angles 3 dp, a0 in
- * [0, 360), sweep in (0, 360]. */
+ * 1 mm of arc from a segment end. Exact (V4.26
+ * wallgapcompanions), a0 in [0, 360), sweep in (0, 360]. */
 export function islandWallGapArcMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -4342,10 +4342,10 @@ export function islandWallGapArcMm(
   if (islandWallGapFaceSeg(outerSegs, islandSegs) !== null) return null;
   const arc = islandWallGapTangentFaceArcMm(outerSegs, islandSegs)?.arc;
   if (!arc) return null;
-  const a0 = pyRound(arc[3], 3);
+  const exact = (v: number) => (v === 0 ? 0 : v);
   return [
-    pyRound(arc[0], 3), pyRound(arc[1], 3), pyRound(arc[2], 3),
-    a0 >= 360 ? 0 : a0, pyRound(Math.min(360, arc[4]), 3),
+    exact(arc[0]), exact(arc[1]), exact(arc[2]),
+    exact(arc[3] >= 360 ? 0 : arc[3]), exact(Math.min(360, arc[4])),
   ];
 }
 
@@ -4353,9 +4353,10 @@ export function islandWallGapArcMm(
  * beside a true gap in [0.001, 0.011) at an arc/circle/poly
  * proving wall (no line segment attains the gap — that is
  * the line-face witness's territory, and this emits null
- * there), an island-region point P at reach >= 0.0115
- * (margin over the estimator's 0.01, absorbing 3 dp
- * rounding) from the proving wall element, local to the
+ * there), an island-region point P at reach >= 0.01
+ * (exact emission, V4.26 wallgapcompanions — the 3 dp
+ * record's 0.0115 margin left [0.01, 0.0115) unemitted)
+ * from the proving wall element, local to the
  * proving point W (P's projection on the element within
  * 0.5 mm of W, inside the recorded 2 mm tangent face).
  * Arc/circle: [px, py, cx, cy, r] with radial reach —
@@ -4369,7 +4370,7 @@ export function islandWallGapArcMm(
  * so recorded gap 0 must never earn a witness. P is sought
  * on the inward normal through W, then island boundary
  * samples, then an interior grid — a hairline region
- * (every point within reach < 0.0115) emits nothing and
+ * (every point within reach < 0.01) emits nothing and
  * prices as today. */
 export function islandCurvedReachWitnessMm(
   outerSegs: ClassSeg[],
@@ -4488,7 +4489,7 @@ export function islandCurvedReachWitnessMm(
   };
   const usable = (p: Pt): boolean => {
     const r = reachOf(p);
-    return r !== null && r.reach >= 0.0115 && r.local <= 0.5;
+    return r !== null && r.reach >= 0.01 && r.local <= 0.5;
   };
   let P: Pt | null = null;
   // Inward normal through W first: the thick-island form.
@@ -4504,7 +4505,10 @@ export function islandCurvedReachWitnessMm(
   if (u.x * (centroid.x - W.x) + u.y * (centroid.y - W.y) < 0) {
     u = { x: -u.x, y: -u.y };
   }
-  for (const t of [0.0115, 0.013, 0.016, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2, 0.35, 0.6, 1, 1.7, 3]) {
+  // First step 0.0105, not 0.01: a point at reach exactly
+  // 0.01 can recompute a hair under in fp and fail the
+  // consumer's strict >= 0.01 (V4.26 wallgapcompanions).
+  for (const t of [0.0105, 0.0115, 0.013, 0.016, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2, 0.35, 0.6, 1, 1.7, 3]) {
     const p = { x: W.x + u.x * t, y: W.y + u.y * t };
     if (pointInPolygon(p.x, p.y, islandPoly) && usable(p)) { P = p; break; }
   }
@@ -4534,7 +4538,7 @@ export function islandCurvedReachWitnessMm(
     let bestLocal = Infinity;
     for (const p of samples) {
       const r = reachOf(p);
-      if (r !== null && r.reach >= 0.0115 && r.local <= 0.5 && r.local < bestLocal) {
+      if (r !== null && r.reach >= 0.01 && r.local <= 0.5 && r.local < bestLocal) {
         bestLocal = r.local;
         P = p;
       }
@@ -4552,7 +4556,7 @@ export function islandCurvedReachWitnessMm(
       for (let y = minY; y <= maxY; y += step) {
         if (!pointInPolygon(x, y, islandPoly)) continue;
         const r = reachOf({ x, y });
-        if (r !== null && r.reach >= 0.0115 && r.local <= 0.5 && r.local < bestLocal) {
+        if (r !== null && r.reach >= 0.01 && r.local <= 0.5 && r.local < bestLocal) {
           bestLocal = r.local;
           P = { x, y };
         }
@@ -4563,8 +4567,8 @@ export function islandCurvedReachWitnessMm(
   const raw = elem.kind === "arc"
     ? [P.x, P.y, elem.c.x, elem.c.y, elem.r]
     : [P.x, P.y, elem.p1.x, elem.p1.y, elem.p2.x, elem.p2.y];
-  const rounded = raw.map((v) => pyRound(v, 3));
-  // The rounded record must still prove reach >= 0.01.
+  const rounded = raw.map((v) => (v === 0 ? 0 : v));
+  // The exact record must still prove reach >= 0.01.
   const rp = { x: rounded[0]!, y: rounded[1]! };
   let roundedReach: number;
   if (elem.kind === "arc") {
@@ -5303,8 +5307,11 @@ export function islandSharedStepMm(
   const otherRaw = islandWallGapMm(
     outerSegs.filter((_, i) => i !== index), islandSegs,
   );
+  // Exact other_gap (V4.26 wallgapcompanions: the 3 dp
+  // floor refused a rescue whose other channel sat in
+  // [dia - 0.01, dia - 0.01 + 0.001) at a general dia).
   const otherGap = Number.isFinite(otherRaw)
-    ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
+    ? Math.min(9999, otherRaw)
     : 9999;
   // Shared intervals: region boundary edges collinear with
   // the face (both endpoints within the generator's 0.02 mm
@@ -5398,13 +5405,18 @@ export function islandSharedStepMm(
     for (let i = 0; i <= steps; i++) {
       minExtent = Math.min(minExtent, extentAt(a + ((b - a) * i) / steps));
     }
-    const extent = Math.floor((minExtent - 0.1) * 1000) / 1000;
+    // Exact extent/endpoints (V4.26 wallgapcompanions);
+    // the -0.1 sampling slack stands, only the 3 dp floor
+    // goes (it refused extents in the 0.001 band above
+    // the planner's dia - 0.01 - gap + 0.001 threshold).
+    const extent = minExtent - 0.1;
     if (!(extent > 0.02)) continue;
+    const exact = (v: number) => (v === 0 ? 0 : v);
     pairs.push({
       a, b, extent,
       pair: [
-        pyRound(face[0] + u.x * a, 3), pyRound(face[1] + u.y * a, 3),
-        pyRound(face[0] + u.x * b, 3), pyRound(face[1] + u.y * b, 3),
+        exact(face[0] + u.x * a), exact(face[1] + u.y * a),
+        exact(face[0] + u.x * b), exact(face[1] + u.y * b),
         extent, otherGap,
       ],
     });
@@ -5435,7 +5447,7 @@ export function islandWallGapFaceOtherMm(
   return {
     face: found.face,
     otherGapMm: Number.isFinite(otherRaw)
-      ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
+      ? Math.min(9999, otherRaw)
       : 9999,
   };
 }

@@ -57,7 +57,6 @@
 import {
   distToPolyBoundary,
   pointInPolygon,
-  pyRound,
   type Pt,
 } from "../geometry/index.ts";
 
@@ -112,7 +111,7 @@ export function profileFilletedStepRegions(input: {
  * outward normal (away from the island). Pairs at several
  * insets from the shared segment's ends with the minimum
  * extent over each inset segment (less 0.1 mm sampling
- * slack, rounded down, capped at 20 mm): a triangle
+ * slack, exact, capped at 20 mm): a triangle
  * sibling's extent grows away from the ends, a rect
  * sibling's span is the constraint, and the finish dia is
  * unknown at classify time. Dominated pairs dropped.
@@ -147,9 +146,9 @@ export function islandStepPairsMm(
   const side = (midX - islandCentre.x) * n.x + (midY - islandCentre.y) * n.y;
   if (!(Math.abs(side) > 1e-9)) return null;
   if (side < 0) n = { x: -n.x, y: -n.y };
-  const otherGap = Math.min(
-    9999, Math.floor((otherGapMm + 1e-9) * 1000) / 1000,
-  );
+  // Exact other_gap (V4.26 wallgapcompanions, like the
+  // classify producer).
+  const otherGap = Math.min(9999, otherGapMm);
   // Shared intervals: region boundary edges collinear with
   // the face (both endpoints within the generator's
   // 0.02 mm boundary tolerance of its line), projected
@@ -245,13 +244,16 @@ export function islandStepPairsMm(
     for (let i = 0; i <= steps; i++) {
       minExtent = Math.min(minExtent, extentAt(a + ((b - a) * i) / steps));
     }
-    const extent = Math.floor((minExtent - 0.1) * 1000) / 1000;
+    // Exact extent/endpoints (V4.26 wallgapcompanions);
+    // the -0.1 sampling slack stands.
+    const extent = minExtent - 0.1;
     if (!(extent > 0.02)) continue;
+    const exact = (v: number) => (v === 0 ? 0 : v);
     pairs.push({
       a, b, extent,
       pair: [
-        pyRound(face[0] + u.x * a, 3), pyRound(face[1] + u.y * a, 3),
-        pyRound(face[0] + u.x * b, 3), pyRound(face[1] + u.y * b, 3),
+        exact(face[0] + u.x * a), exact(face[1] + u.y * a),
+        exact(face[0] + u.x * b), exact(face[1] + u.y * b),
         extent, otherGap,
       ],
     });

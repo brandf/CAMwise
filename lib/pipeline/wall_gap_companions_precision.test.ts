@@ -83,7 +83,7 @@ describe("classifier: companion emission is exact", () => {
       [{ kind: "arc", c: { x: 35.123456, y: 35.654321 }, r: 30.123456, a0: -90.123456, a1: 89.876544 },
        line(35, 65, 5, 65), line(5, 65, 5, 5), line(5, 5, 35, 5)],
       [{ kind: "circle", c: { x: 81.246912, y: 35.654321 }, r: 10 }],
-    )).toEqual([35.123456, 35.654321, 30.123456, 269.876544, 180]);
+    )).toEqual([35.123456, 35.654321, 30.123456, 360 - 90.123456, 180]);
   });
 
   test("reach_witness_mm P + face exact", () => {
@@ -312,7 +312,7 @@ describe("layout: companions shift with the island, exact", () => {
     expect(estFinish(arcHost(), tool, st, [sib([60, 25, 70, 45])])).toBe(0);
     const moved = arcHost(100.123456, 50.654321, true);
     expect(moved.est.islands![0]!.wall_gap_arc_mm)
-      .toEqual([135.123456, 85.654321, 30, 0, 360]);
+      .toEqual([35 + 100.123456, 35 + 50.654321, 30, 0, 360]);
     expect(estFinish(moved, tool, st,
       [sib([160.123456, 75.654321, 170.123456, 95.654321])])).toBe(0);
     // Even a 0.01 shift lost the proof on base.
@@ -325,7 +325,8 @@ describe("layout: companions shift with the island, exact", () => {
     expect(estFinish(reachHost(), tool, st, [sib(east)])).toBe(0);
     const moved = reachHost(100.123456, 50.654321, true);
     expect(moved.est.islands![0]!.reach_witness_mm).toEqual(
-      [160.123456, 100.654321, 180.123456, 70.654321, 180.123456, 130.654321]);
+      [60 + 100.123456, 50 + 50.654321, 80 + 100.123456, 20 + 50.654321,
+       80 + 100.123456, 80 + 50.654321]);
     expect(estFinish(moved, tool, st,
       [sib([180.123456, 70.654321, 220.123456, 130.654321])])).toBe(0);
     expect(estFinish(reachHost(0.01, 0, true), tool, st,
@@ -336,7 +337,7 @@ describe("layout: companions shift with the island, exact", () => {
     expect(estFinish(circHost(), tool, st, [])).toBe(0);
     const moved = circHost(100.123456, 50.654321, true);
     expect(moved.est.islands![0]!.curved_reach_witness_mm).toEqual(
-      [165.111456, 85.654321, 135.123456, 85.654321, 30]);
+      [64.988 + 100.123456, 35 + 50.654321, 35 + 100.123456, 35 + 50.654321, 30]);
     expect(estFinish(moved, tool, st, [])).toBe(0);
     const polyMoved = translateIslands([{
       perim_mm: 30, bbox_mm: [19.996, -5, 24.996, 5],
@@ -344,15 +345,16 @@ describe("layout: companions shift with the island, exact", () => {
       curved_reach_witness_mm: [24.99, 4.994, 30, 0, 0, 30],
     } as never], 100.123456, 50.654321);
     expect(polyMoved[0]!.curved_reach_witness_mm).toEqual(
-      [125.113456, 55.648321, 130.123456, 50.654321, 100.123456, 80.654321]);
+      [24.99 + 100.123456, 4.994 + 50.654321, 30 + 100.123456, 0 + 50.654321,
+       0 + 100.123456, 30 + 50.654321]);
   });
 
   test("shared-step endpoints shift, extent/other_gap stand; admission survives", () => {
     expect(finishTools([sharedHost(), triSib()])).toContain("EM6.35");
     const moved = sharedHost(100.123456, 50.654321, true);
     expect(moved.est.islands![0]!.shared_step_mm).toEqual([
-      [180.123456, 71.654321, 180.123456, 129.654321, 1.9, 20],
-      [180.123456, 76.654321, 180.123456, 124.654321, 11.9, 20],
+      [80 + 100.123456, 21 + 50.654321, 80 + 100.123456, 79 + 50.654321, 1.9, 20],
+      [80 + 100.123456, 26 + 50.654321, 80 + 100.123456, 74 + 50.654321, 11.9, 20],
     ]);
     expect(finishTools([moved, triSib(100.123456, 50.654321)]))
       .toContain("EM6.35");

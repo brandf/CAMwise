@@ -309,7 +309,8 @@ export interface IslandRecord {
    * [cx, cy, r, a0Deg, sweepDeg], the arc/circle outer
    * segment attaining the gap when no line face does (the
    * wall_gap_face_mm is then the tangent segment at the
-   * proving point, v426arcwallface), 3 dp, a0 in [0, 360),
+   * proving point, v426arcwallface), exact (V4.26
+   * wallgapcompanions), a0 in [0, 360),
    * sweep in (0, 360] (360 a full circle). The tangent face
    * alone cannot tell a deeper sibling sharing the whole
    * arc — the only share that can overcut, arcs being
@@ -335,7 +336,8 @@ export interface IslandRecord {
   /** Reach witness for a thick island at a hairline gap
    * (v426reachfaceproof): [px, py, fx1, fy1, fx2, fy2] — an
    * island-REGION point P at distance >= 0.01 from the outer
-   * wall line segment F nearest it, 3 dp. Emitted only when
+   * wall line segment F nearest it, exact (V4.26
+   * wallgapcompanions). Emitted only when
    * wall_gap_mm <= 0.01, the band where the hairline bound
    * (v426hairlinisland) prices every island as flown because
    * thickness was not recorded: the thick touching island

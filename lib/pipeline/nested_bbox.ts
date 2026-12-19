@@ -90,6 +90,97 @@ function translateFace(f: unknown, dx: number, dy: number): BboxMm | null {
   return plausibleFace(out) ? out : null;
 }
 
+// Wall-gap companion records (V4.26 wallgapcompanions):
+// wall_gap_arc_mm centre, reach_witness_mm point + face,
+// curved_reach_witness_mm point + centre/edge, and
+// shared_step_mm segment endpoints are absolute XY and
+// shift exact with the island — they previously spread
+// raw in local frame beside the sheet-frame bbox/face,
+// losing every proof on a placed plan (arc 0 -> 18.694,
+// reach 0 -> 23.269, curved 0 -> 18.694, shared-step
+// admission refused, already at a 0.01 mm shift).
+// Radius/angles/extent/other_gap are not positions and
+// stand. A hostile record (non-finite, wrong shape,
+// out-of-range coordinate, non-positive radius/sweep/
+// extent) drops the key — or the pair, for shared_step —
+// like wall_gap_face_mm; the island stands and prices
+// as absent. Legit records shift unrounded, so an old
+// 3 dp record moves by the exact dx/dy and prices as
+// recorded.
+const plausibleCoord = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) &&
+  Math.abs(v) <= DESCRIPTOR_COORD_CAP_MM;
+const plausibleCoords = (a: unknown, n: number): a is number[] =>
+  Array.isArray(a) && a.length === n && a.every(plausibleCoord);
+
+function translateWallGapArc(
+  a: unknown, dx: number, dy: number,
+): [number, number, number, number, number] | null {
+  if (!Array.isArray(a) || a.length !== 5) return null;
+  const [cx, cy, r, a0, sweep] = a as unknown[];
+  if (!plausibleCoord(cx) || !plausibleCoord(cy)) return null;
+  if (typeof r !== "number" || !Number.isFinite(r) || !(r > 0)) return null;
+  if (typeof a0 !== "number" || !Number.isFinite(a0)) return null;
+  if (typeof sweep !== "number" || !Number.isFinite(sweep) ||
+      !(sweep > 0) || sweep > 360) return null;
+  const out: [number, number, number, number, number] =
+    [cx + dx, cy + dy, r, a0, sweep];
+  return plausibleCoord(out[0]) && plausibleCoord(out[1]) ? out : null;
+}
+
+function translateReachWitness(
+  w: unknown, dx: number, dy: number,
+): [number, number, number, number, number, number] | null {
+  if (!plausibleCoords(w, 6)) return null;
+  const out = [
+    w[0]! + dx, w[1]! + dy, w[2]! + dx, w[3]! + dy,
+    w[4]! + dx, w[5]! + dy,
+  ] as [number, number, number, number, number, number];
+  return out.every(plausibleCoord) ? out : null;
+}
+
+function translateCurvedWitness(
+  w: unknown, dx: number, dy: number,
+): number[] | null {
+  if (Array.isArray(w) && w.length === 5) {
+    const [px, py, cx, cy, r] = w as unknown[];
+    if (!plausibleCoord(px) || !plausibleCoord(py) ||
+        !plausibleCoord(cx) || !plausibleCoord(cy)) return null;
+    if (typeof r !== "number" || !Number.isFinite(r) || !(r > 0)) {
+      return null;
+    }
+    const out = [px + dx, py + dy, cx + dx, cy + dy, r];
+    return out.slice(0, 4).every(plausibleCoord) ? out : null;
+  }
+  if (!plausibleCoords(w, 6)) return null;
+  const out = [
+    w[0]! + dx, w[1]! + dy, w[2]! + dx, w[3]! + dy,
+    w[4]! + dx, w[5]! + dy,
+  ];
+  return out.every(plausibleCoord) ? out : null;
+}
+
+function translateSharedStep(
+  pairs: unknown, dx: number, dy: number,
+): [number, number, number, number, number, number][] | null {
+  if (!Array.isArray(pairs)) return null;
+  const out: [number, number, number, number, number, number][] = [];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 6) continue;
+    const [x1, y1, x2, y2, extent, otherGap] = pair as unknown[];
+    if (!plausibleCoord(x1) || !plausibleCoord(y1) ||
+        !plausibleCoord(x2) || !plausibleCoord(y2)) continue;
+    if (typeof extent !== "number" || !Number.isFinite(extent) ||
+        !(extent > 0)) continue;
+    if (typeof otherGap !== "number" || !Number.isFinite(otherGap) ||
+        otherGap < 0) continue;
+    const moved: [number, number, number, number, number, number] =
+      [x1 + dx, y1 + dy, x2 + dx, y2 + dy, extent, otherGap];
+    if (moved.slice(0, 4).every(plausibleCoord)) out.push(moved);
+  }
+  return out.length ? out : null;
+}
+
 export function sanitizeNotches(notches: PocketNotch[]): PocketNotch[] {
   const out: PocketNotch[] = [];
   // v426copyarrayguard: a hostile non-array stored value
@@ -261,6 +352,29 @@ export function translateIslands(
       const clip = translateClipOutline(r.clip_outline, dx, dy);
       if (clip !== null) rec.clip_outline = clip;
       else delete rec.clip_outline;
+    }
+    // The wall-gap companions are absolute XY too
+    // (V4.26 wallgapcompanions) and shift with the island;
+    // a hostile record drops the key, like the faces.
+    if (r.wall_gap_arc_mm !== undefined) {
+      const arc = translateWallGapArc(r.wall_gap_arc_mm, dx, dy);
+      if (arc !== null) rec.wall_gap_arc_mm = arc;
+      else delete rec.wall_gap_arc_mm;
+    }
+    if (r.reach_witness_mm !== undefined) {
+      const w = translateReachWitness(r.reach_witness_mm, dx, dy);
+      if (w !== null) rec.reach_witness_mm = w;
+      else delete rec.reach_witness_mm;
+    }
+    if (r.curved_reach_witness_mm !== undefined) {
+      const w = translateCurvedWitness(r.curved_reach_witness_mm, dx, dy);
+      if (w !== null) rec.curved_reach_witness_mm = w;
+      else delete rec.curved_reach_witness_mm;
+    }
+    if (r.shared_step_mm !== undefined) {
+      const pairs = translateSharedStep(r.shared_step_mm, dx, dy);
+      if (pairs !== null) rec.shared_step_mm = pairs;
+      else delete rec.shared_step_mm;
     }
     out.push(rec);
   }
