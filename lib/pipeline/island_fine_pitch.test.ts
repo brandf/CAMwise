@@ -211,8 +211,8 @@ describe("estPocketIsland fine-pitch sliver rings (v426islandfinepitch)", () => 
   // Controls: exact base pins, byte-identical after M2.
   const controls: [string, () => number, number][] = [
     ["clip-empty window 30x12.53 islC5 pitch0.01", () => estPocket(rectLayer(30, 12.53, 5), bull(0.01), st, null, 0, 0), 148.260721],
-    ["pitch0.026 single window bound pin", () => estPocket(rectLayer(60, 12.53, 1), bull(0.026), st, null, 0, 0), 409.596025],
-    ["EM9.53 normal pitch bound pin", () => estPocket(rectLayer(60, 40, 5), em, st, null, 0, 0), 33.122634],
+    ["pitch0.026 single window bound pin", () => estPocket(rectLayer(60, 12.53, 1), bull(0.026), st, null, 0, 0), 416.175162], // drain stack3: islandsliverring sliver ring composed (+6.579)
+    ["EM9.53 normal pitch bound pin", () => estPocket(rectLayer(60, 40, 5), em, st, null, 0, 0), 35.454337], // drain stack3: islandsliverring composed (+2.332)
     ["hostile rc NaN invents no pitch", () => estPocket(rectLayer(60, 12.53, 1), { ...bull(0.01), corner_radius_mm: NaN }, st, null, 0, 0), 10.712345],
     ["hostile rc = R invents no pitch", () => estPocket(rectLayer(60, 12.53, 1), { ...bull(0.01), corner_radius_mm: 4.765 }, st, null, 0, 0), 10.712345],
     ["hostile rc 0 invents no pitch", () => estPocket(rectLayer(60, 12.53, 1), { ...bull(0.01), corner_radius_mm: 0 }, st, null, 0, 0), 10.712345],

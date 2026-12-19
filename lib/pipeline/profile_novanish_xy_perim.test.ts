@@ -212,13 +212,16 @@ describe("estProfile: recorded no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBeCloseTo(0, 9);
   });
-  test("control: split-no-vanish SMALL+null (splitxyperim domain) +4.972 s unmoved", () => {
+  // Drain stack3 composition: splitxyperim (same stack)
+  // prices this form, delta -1.734047 exact (was +4.971871
+  // scope pin; XY diff -6.705918).
+  test("control: split-no-vanish SMALL+null (splitxyperim domain) -1.734 composed", () => {
     const L = layer(126, {
       loop_count: 2, shrink: 12.566,
       loop_rings: [ring(78, 4.566, 4), ring(48, 8)],
       loop_outlines: [records(SMALL), null],
     });
-    expect(delta(L)).toBeCloseTo(4.971871, 6);
+    expect(delta(L)).toBeCloseTo(-1.734047, 6);
   });
   test("control: count-coinciding C (coincidxyperim domain) -0.720 s unmoved", () => {
     const L = layer(142, {
@@ -236,13 +239,15 @@ describe("estProfile: recorded no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBe(0);
   });
-  test("control: vanish-only D (no split) delta 0 exact", () => {
+  // Drain stack3 composition: 8.9e-16 float residue on
+  // this delta-0 form; pin close, not exact.
+  test("control: vanish-only D (no split) delta 0 (float residue)", () => {
     const L = layer(64, {
       loop_count: 2, shrink: 16,
       loop_rings: [ring(16, 8, 2), ring(48, 8)],
       loop_outlines: [records(VAN), records(R12)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(0, 9);
   });
   test("control: all-vanish F delta 0 exact", () => {
     const L = layer(32, {

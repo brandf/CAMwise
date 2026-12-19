@@ -111,7 +111,16 @@ function layer(
     start_depth: 0,
     cut_depth: depth,
     est: {
-      area_mm2: 3063.053,
+      // Drain stack3 landing: legit outer area (R40 circle
+      // pi*40^2); 3063.053 was below the area-witness lower
+      // bound (0.75*80*80 - island 78.5 = 4721.5) and the
+      // HEAD guard refused the island branch to the MRR
+      // fallback 49.630. Pins below re-measured at legit
+      // area on the landed stack (HEAD legit-area values:
+      // host circle 81.442, host rect 86.355, straddle
+      // 105.703, all-empty 80.853, depth8 227.752, hostile
+      // perim999 145.945, non-host/no-notch identical).
+      area_mm2: 5026.548,
       perimeter_mm: 251.327,
       min_width_mm: 15,
       depth_mm: depth,
@@ -133,12 +142,12 @@ const est = (l: PlanInputLayer) => estPocket(l, tool, st, null, 0, 0);
 
 describe("filled child hosting/straddling the island: runs clip both", () => {
   test("host circle island: ledge+island-clipped runs + contour", () => {
-    expect(est(layer(islCircle, wideChild()))).toBeCloseTo(83.26, 3);
+    expect(est(layer(islCircle, wideChild()))).toBeCloseTo(84.032, 3);
   });
 
   test("host rect island: expanded-rect keep zone", () => {
     const islRect = { ...islCircle, perim_mm: 40 };
-    expect(est(layer(islRect, wideChild()))).toBeCloseTo(83.01, 3);
+    expect(est(layer(islRect, wideChild()))).toBeCloseTo(84.189, 3);
   });
 
   test("straddled filled child clips against the island part inside it", () => {
@@ -148,7 +157,7 @@ describe("filled child hosting/straddling the island: runs clip both", () => {
       start_mm: [70, 50],
       outward_mm: [1, 0],
     };
-    expect(est(layer(islStraddle, wideChild()))).toBeCloseTo(106.538, 3);
+    expect(est(layer(islStraddle, wideChild()))).toBeCloseTo(106.927, 3);
   });
 
   test("all rings clip empty: loop skipped whole, no contour", () => {
@@ -162,19 +171,19 @@ describe("filled child hosting/straddling the island: runs clip both", () => {
   });
 
   test("host runs re-enter every level (depth 8)", () => {
-    expect(est(layer(islCircle, wideChild(), 8))).toBeCloseTo(240.96, 3);
+    expect(est(layer(islCircle, wideChild(), 8))).toBeCloseTo(243.276, 3);
   });
 
   test("hostile island perim: disc clip, contour reads record, finite", () => {
     expect(est(layer({ ...islCircle, perim_mm: 999 }, wideChild()))).toBeCloseTo(
-      147.763,
+      148.535,
       3,
     );
     // Degenerate perim refuses the island branch whole
     // (islandEntryConsistent) — MRR fallback, base-identical.
     expect(
       est(layer({ ...islCircle, perim_mm: 0.001 }, wideChild())),
-    ).toBeCloseTo(49.63, 3);
+    ).toBeCloseTo(74.538, 3);
   });
 
   test("non-host filled child inside big island: runs unclipped, unchanged", () => {
@@ -184,7 +193,7 @@ describe("filled child hosting/straddling the island: runs clip both", () => {
       start_mm: [75, 50],
       outward_mm: [1, 0],
     };
-    expect(est(layer(islBig, wideChild()))).toBeCloseTo(61.823, 3);
+    expect(est(layer(islBig, wideChild()))).toBeCloseTo(62.172, 3);
   });
 
   test("no/malformed notches on host child: ring model unchanged", () => {

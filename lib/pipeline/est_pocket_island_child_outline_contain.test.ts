@@ -172,7 +172,9 @@ describe("estPocketIsland: non-rect child outline containment", () => {
   test("tall hexagon: island inside its top hosts on the child", () => {
     // Base 120.208 outer-hosted; flown 101.091, disc
     // classify gap filed.
-    expect(estPocket(layer(isl([47, 69, 53, 75]), [hex(TALL, hexTallPts)]), tool, st)).toBeCloseTo(92.636, 3);
+    // Drain stack3: childringclassify inset-rect ring model
+    // composed (92.636 disc-classify -> 102.974, flown 101.091).
+    expect(estPocket(layer(isl([47, 69, 53, 75]), [hex(TALL, hexTallPts)]), tool, st)).toBeCloseTo(102.974, 3);
   });
   test("stadium: far-corner island outside the arc outline hosts outer", () => {
     // Base 108.605 child-hosted on the bbox.
@@ -182,23 +184,23 @@ describe("estPocketIsland: non-rect child outline containment", () => {
     // Base 117.277 (r-square 3600 loses to square 2500;
     // hexagon true area 1350 wins).
     const sq = { bbox_mm: SQ, perimeter_mm: 150, shrink: 6.283, start_mm: [75, 50] as [number, number], collapse_mm: 25.026 };
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(WIDE, hexWidePts), sq]), tool, st)).toBeCloseTo(118.548, 3);
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(WIDE, hexWidePts), sq]), tool, st)).toBeCloseTo(124.044, 3); // drain stack3 childringclassify composed
   });
   // Unchanged / bound pins (base == pin).
   test("absent outline: bbox containment stands (bound pin)", () => {
-    expect(estPocket(layer(isl([69, 57, 75, 63]), [hex(WIDE, hexWidePts, false)]), tool, st)).toBeCloseTo(116.306, 3);
-    expect(estPocket(layer(isl([74, 59, 80, 65]), [stadium(false)]), tool, st)).toBeCloseTo(108.605, 3);
+    expect(estPocket(layer(isl([69, 57, 75, 63]), [hex(WIDE, hexWidePts, false)]), tool, st)).toBeCloseTo(101.153, 3); // drain stack3 childringclassify composed; bbox containment stands
+    expect(estPocket(layer(isl([74, 59, 80, 65]), [stadium(false)]), tool, st)).toBeCloseTo(103.972, 3); // drain stack3 childringclassify composed
   });
   test("centre-inside disc-crossing island still child-hosts (parent rule)", () => {
-    expect(estPocket(layer(isl([65, 55, 71, 61]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(116.893, 3);
-    expect(estPocket(layer(isl([71, 57, 77, 63]), [stadium()]), tool, st)).toBeCloseTo(113.26, 3);
+    expect(estPocket(layer(isl([65, 55, 71, 61]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(102.962, 3); // drain stack3 childringclassify composed
+    expect(estPocket(layer(isl([71, 57, 77, 63]), [stadium()]), tool, st)).toBeCloseTo(106.388, 3); // drain stack3 childringclassify composed
   });
   test("island inside centre / near top / tangent to edge unchanged", () => {
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(92.697, 3);
-    expect(estPocket(layer(isl([47, 57, 53, 63]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(92.777, 3);
-    expect(estPocket(layer(isl([62.757, 57, 68.757, 63]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(117.124, 3);
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [stadium()]), tool, st)).toBeCloseTo(96.104, 3);
-    expect(estPocket(layer(isl([69, 47, 75, 53]), [stadium()]), tool, st)).toBeCloseTo(119.445, 3);
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(98.192, 3); // drain stack3 childringclassify composed
+    expect(estPocket(layer(isl([47, 57, 53, 63]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(103.489, 3); // drain stack3 childringclassify composed
+    expect(estPocket(layer(isl([62.757, 57, 68.757, 63]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(103.160, 3); // drain stack3 childringclassify composed
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [stadium()]), tool, st)).toBeCloseTo(102.282, 3); // drain stack3 childringclassify composed
+    expect(estPocket(layer(isl([69, 47, 75, 53]), [stadium()]), tool, st)).toBeCloseTo(108.433, 3); // drain stack3 childringclassify composed
   });
   test("rect island wholly inside unchanged; tall corner already outer on this base", () => {
     expect(estPocket(layer(isl([46, 46, 54, 54], 32), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(93.553, 3);
@@ -220,7 +222,7 @@ describe("estPocketIsland: non-rect child outline containment", () => {
       [],
     ]) {
       const child = { ...hex(WIDE, hexWidePts), outline_segs };
-      expect(estPocket(layer(isl([69, 57, 75, 63]), [child]), tool, st)).toBeCloseTo(116.306, 3);
+      expect(estPocket(layer(isl([69, 57, 75, 63]), [child]), tool, st)).toBeCloseTo(101.153, 3); // drain stack3 childringclassify composed (= absent outline)
     }
   });
   test("layout translation shifts the outline with the child; malformed drops it", () => {

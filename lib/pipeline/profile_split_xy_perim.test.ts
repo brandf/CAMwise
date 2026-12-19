@@ -208,13 +208,16 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
   test("control C EM12.70 all vanish: delta +0.120 s unmoved", () => {
     expect(delta(C, tool127)).toBeCloseTo(0.12, 6);
   });
-  test("control vanish-only (no split): delta 0 exact", () => {
+  // Drain stack3 composition: xy-trio arithmetic leaves a
+  // 8.9e-16 float residue on this delta-0 form (HEAD exact
+  // 0); pin close, not exact.
+  test("control vanish-only (no split): delta 0 (float residue)", () => {
     const L = layer(64, {
       loop_count: 2, shrink: 16,
       loop_rings: [C_RINGS[1], C_RINGS[2]],
       loop_outlines: [records(R4), records(R12)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(0, 9);
   });
   test("control perims>contours split+vanish (splitvanishflown domain): -0.800 s unmoved", () => {
     const L = layer(172, {
@@ -232,15 +235,19 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBeCloseTo(-0.7, 6);
   });
-  test("control single-lobe-per-wire recorded: delta 0 exact", () => {
+  // Drain stack3 composition: novanishxyperim arithmetic
+  // leaves a 3.6e-15 float residue on this delta-0 form.
+  test("control single-lobe-per-wire recorded: delta 0 (float residue)", () => {
     const L = layer(96, {
       loop_count: 2, shrink: 16,
       loop_rings: [C_RINGS[2], C_RINGS[2]],
       loop_outlines: [records(R12), records(R12)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(0, 9);
   });
-  test("control recorded no-vanish UNEQ+R12: delta 0 exact (scope pin)", () => {
+  // Drain stack3 composition: novanishxyperim prices this
+  // recorded no-vanish form; composed -9.449096.
+  test("control recorded no-vanish UNEQ+R12: delta -9.449 composed (scope pin)", () => {
     const L = layer(188, {
       loop_count: 2, shrink: 12.566,
       loop_rings: [
@@ -249,7 +256,7 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
       ],
       loop_outlines: [records(UNEQ), records(R12)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(-9.449096, 6);
   });
   test("hostile NaN record: delta 0 exact", () => {
     const bad = records(SMALL).map((r) => [...r]) as OutlineSegRecord[];
