@@ -1345,7 +1345,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // only a run that fails both is re-clipped/dropped. Runs
   // the chorded check already passes are untouched.
   const runVerified = (run: Seg[]): boolean => {
-    if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01 - 1e-9) return true; // channelsliver tangency
+    if (ringIslandGap(run, outer.islands, wallOff) >= (wallOff - 0.01) - Math.min(1e-9, Math.max(0, (wallOff - 0.01) / 2))) return true; // channelsliver tangency
     for (const s of run) {
       const pts: Pt[] = [];
       if (s.kind === "line") {
@@ -1462,7 +1462,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
     }
     if (!offs) { firstFailedD = d; break; }
     for (const off of offs) {
-    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01 - 1e-9) /* channelsliver tangency float */ {
+    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= (wallOff - 0.01) - Math.min(1e-9, Math.max(0, (wallOff - 0.01) / 2))) /* channelsliver tangency float */ {
       rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
     } else {
       // Clip to the island-clear runs. A 1 mm sample step catches
