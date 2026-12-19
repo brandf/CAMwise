@@ -13179,8 +13179,22 @@ function outerContourPerim(
   // Hook concave arc (see above): bounded zero-wall socket
   // term at d >= r, past the bite window, for hooks the
   // exact neighbour record did not consume.
+  const mouthRecs: unknown[] = Array.isArray(e.contour_arc_mouths)
+    ? [...e.contour_arc_mouths]
+    : [];
   (e.contour_arcs ?? []).forEach(([theta, r], idx) => {
+    // Mouth-closed record (v426mouthclosedbite) prices this
+    // arc exactly when present; the bounded C term below is
+    // only for record-less arcs (no double subtract).
+    const mouthIdx = mouthRecs.findIndex(
+      (rec) =>
+        Array.isArray(rec) &&
+        Math.abs((rec as [number, number])[0] - theta) <= 0.01 &&
+        Math.abs((rec as [number, number])[1] - r) <= 0.01,
+    );
+    if (mouthIdx >= 0) mouthRecs.splice(mouthIdx, 1);
     if (
+      mouthIdx < 0 &&
       !hookConsumed.has(idx) &&
       theta < -Math.PI - 0.01 &&
       theta >= -2 * Math.PI &&
