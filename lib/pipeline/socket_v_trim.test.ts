@@ -30,6 +30,14 @@
 // only the interaction I, closure C is that slice's
 // term — stacked, resid -> 0).
 //
+// Drain stack2 landing: absolute pins re-measured on HEAD
+// c344b231 (capramp3d entry-ramp +0.008..0.031; shallow-
+// notch cell 49.823 - C*0.1 1.174 + capramp 0.016 = 48.665
+// stacked with socketmouthclosure). The V-interaction
+// cells still read the HEAD price byte-identical with and
+// without this stack (43.150 / 44.155 / 86.820 measured
+// both trees) — known-fail identical-on-base, not re-pinned
+// without a flown oracle for the HEAD price.
 // Run: bun test lib/pipeline/socket_v_trim.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -104,7 +112,7 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
     expect(estProfile(sockV([[-5.498, 5]], [[6, 12]]), tool, st)).toBeCloseTo(43.144, 3);
   });
 
-  test("socket315+shallow notch10x1 EM6.35: estProfile 49.823 (not detour 49.967)", () => {
+  test("socket315+shallow notch10x1 EM6.35: estProfile 48.665 (not detour 49.967)", () => {
     const b = layer({
       perimeter_mm: 425.662, depth_mm: 8, loop_count: 1,
       contour_sharp: 28.109, contour_round: 21.425,
@@ -116,7 +124,7 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
       contour_outer_notches: [[10, 1, -1, -1]],
       contour_kink_joins_out: [[2.749, 0.002, 0.19], [2.749, 0.002, 0.19]],
     });
-    expect(estProfile(b, tool, st)).toBeCloseTo(49.823, 3);
+    expect(estProfile(b, tool, st)).toBeCloseTo(48.665, 3);
   });
 
   test("filled notch4x20+V4x10 (trim trigger, no socket): estProfile 40.136 (not spike 40.838)", () => {
@@ -130,8 +138,8 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
       .toBeCloseTo(46.523, 3);
   });
 
-  test("control d<=a: socket315+V EM3 (d=1.5<a) spike stands 136.408", () => {
-    expect(estProfile(A, makeEndmill(3, st), st)).toBeCloseTo(136.408, 3);
+  test("control d<=a: socket315+V EM3 (d=1.5<a) spike stands 136.421", () => {
+    expect(estProfile(A, makeEndmill(3, st), st)).toBeCloseTo(136.421, 3);
   });
 
   test("control tangency band: socket270 r6.35+V EM9 (d-a=0.010) stands 47.828", () => {
@@ -154,20 +162,20 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
     expect(estProfile(merged, tool, st)).toBeCloseTo(89.586, 3);
   });
 
-  test("controls bogus/absent keep base price: arc theta -7 / absent fields 43.134, bogus V 43.134", () => {
-    expect(estProfile(sockV([[-7, 5]], [[4, 10]]), tool, st)).toBeCloseTo(43.134, 3);
+  test("controls bogus/absent keep base price: arc theta -7 / absent fields 43.150, bogus V 43.150", () => {
+    expect(estProfile(sockV([[-7, 5]], [[4, 10]]), tool, st)).toBeCloseTo(43.150, 3);
     expect(estProfile(layer({ perimeter_mm: 360.058, depth_mm: 8, loop_count: 1 }), tool, st))
-      .toBeCloseTo(43.134, 3);
+      .toBeCloseTo(43.150, 3);
     expect(estProfile(sockV([[-5.498, 5]], [[Number.NaN, 10], [-4, 10]]), tool, st))
-      .toBeCloseTo(43.134, 3);
+      .toBeCloseTo(43.150, 3);
   });
 
-  test("control tiny perim: Steiner fallback stands 6.930", () => {
+  test("control tiny perim: Steiner fallback stands 6.9460", () => {
     const tiny = layer({
       perimeter_mm: 10, depth_mm: 8, loop_count: 1,
       contour_sharp: 0, contour_round: 0,
       contour_arcs: [[-5.498, 5]],
     });
-    expect(estProfile(tiny, tool, st)).toBeCloseTo(6.93, 3);
+    expect(estProfile(tiny, tool, st)).toBeCloseTo(6.946, 3);
   });
 });

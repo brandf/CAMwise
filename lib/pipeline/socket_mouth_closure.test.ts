@@ -29,6 +29,11 @@
 // price. Controls (d <= a, d >= r, bogus arcs, absent
 // fields, tiny perim) pass on the base and must not move.
 //
+// Drain stack2 landing: pins re-measured on HEAD
+// c344b231 (capramp3d +0.008..0.031; HEAD factor 41.510
+// -> 40.337, delta 1.174 = C 11.735 x 0.1 exact). The
+// socket+V cell reads HEAD price 43.150 both trees —
+// known-fail identical-on-base (see socket_v_trim).
 // Run: bun test lib/pipeline/socket_mouth_closure.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -93,15 +98,15 @@ const socket270 = layer({
 });
 
 describe("socket mouth closure (v426socketmouthclosure)", () => {
-  test("socket315 r5 EM6.35 (a<d<r): estProfile 40.321, estFinish 24.421 (not factor 41.495/25.204)", () => {
+  test("socket315 r5 EM6.35 (a<d<r): estProfile 40.337, estFinish 24.421 (not factor 41.510/25.204)", () => {
     // Contour perim + 4*d*asin(a/d) = 351.876 flown exact;
     // C = 11.737 mm at 3 charges / feed 30 = 1.174 s.
-    expect(estProfile(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(40.321, 3);
+    expect(estProfile(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(40.337, 3);
     expect(estFinish(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(24.421, 3);
   });
 
-  test("socket270 r5 EM8 (d=4, a=3.536): estProfile 34.628 (not factor 35.406)", () => {
-    expect(estProfile(socket270, makeEndmill(8, st), st)).toBeCloseTo(34.628, 3);
+  test("socket270 r5 EM8 (d=4, a=3.536): estProfile 34.640 (not factor 35.406)", () => {
+    expect(estProfile(socket270, makeEndmill(8, st), st)).toBeCloseTo(34.640, 3);
   });
 
   test("socket315 + V4x10 EM6.35: estProfile 43.359 — closure term fires, V trim interaction stands", () => {
@@ -116,7 +121,7 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
     expect(estProfile(v, tool, st)).toBeCloseTo(43.359, 3);
   });
 
-  test("merged two loops, two socket315: term per arc, estProfile 81.162", () => {
+  test("merged two loops, two socket315: term per arc, estProfile 81.193", () => {
     const merged = layer({
       perimeter_mm: 687.324, depth_mm: 8, loop_count: 2,
       contour_sharp: 56.218, contour_round: 28.566,
@@ -127,17 +132,17 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
         [2.749, 0.002, 0.19], [2.749, 0.002, 0.19],
       ],
     });
-    expect(estProfile(merged, tool, st)).toBeCloseTo(81.162, 3);
+    expect(estProfile(merged, tool, st)).toBeCloseTo(81.193, 3);
   });
 
-  test("cross-shift same record EM9 (d=4.5<r): estProfile 40.467; EM12.70 (d>=r): T stands 41.563", () => {
-    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(9, st), st)).toBeCloseTo(40.467, 3);
-    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(12.7, st), st)).toBeCloseTo(41.563, 3);
+  test("cross-shift same record EM9 (d=4.5<r): estProfile 40.478; EM12.70 (d>=r): T stands 41.571", () => {
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(9, st), st)).toBeCloseTo(40.478, 3);
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(12.7, st), st)).toBeCloseTo(41.571, 3);
   });
 
-  test("control d<=a: socket270 EM6.35 factor stands 34.778; socket315 EM3 (d=1.5<a) stands 130.943", () => {
-    expect(estProfile(socket270, tool, st)).toBeCloseTo(34.778, 3);
-    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(3, st), st)).toBeCloseTo(130.943, 3);
+  test("control d<=a: socket270 EM6.35 factor stands 34.793; socket315 EM3 (d=1.5<a) stands 130.956", () => {
+    expect(estProfile(socket270, tool, st)).toBeCloseTo(34.793, 3);
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(3, st), st)).toBeCloseTo(130.956, 3);
   });
 
   test("controls bogus arcs keep factor price: theta -7 / r 0 / NaN", () => {
@@ -147,21 +152,21 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
       [[-5.498, Number.NaN]],
       [[Number.NaN, 5]],
     ] as [number, number][][]) {
-      expect(estProfile(socket315(arcs), tool, st)).toBeCloseTo(41.495, 3);
+      expect(estProfile(socket315(arcs), tool, st)).toBeCloseTo(41.510, 3);
     }
   });
 
-  test("control absent contour fields (stored): Steiner stands 41.495", () => {
+  test("control absent contour fields (stored): Steiner stands 41.510", () => {
     const absent = layer({ perimeter_mm: 343.662, depth_mm: 8, loop_count: 1 });
-    expect(estProfile(absent, tool, st)).toBeCloseTo(41.495, 3);
+    expect(estProfile(absent, tool, st)).toBeCloseTo(41.510, 3);
   });
 
-  test("control tiny perim: exact-C non-positive keeps Steiner fallback 6.930", () => {
+  test("control tiny perim: exact-C non-positive keeps Steiner fallback 6.9460", () => {
     const tiny = layer({
       perimeter_mm: 10, depth_mm: 8, loop_count: 1,
       contour_sharp: 0, contour_round: 0,
       contour_arcs: [[-5.498, 5]],
     });
-    expect(estProfile(tiny, tool, st)).toBeCloseTo(6.93, 3);
+    expect(estProfile(tiny, tool, st)).toBeCloseTo(6.946, 3);
   });
 });
