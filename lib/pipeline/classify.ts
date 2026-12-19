@@ -2204,24 +2204,30 @@ export function profileFarthestMm(
 
 /** The profile wire as est outline records (v426outlinethread):
  * the classifier segment stream in the job-format tuple form
- * (OutlineSegRecord), 3 dp like the other est fields. Arc
- * angles stay in degrees with the CCW span the stream
- * carries; a poly keeps its discretised chords (the same
- * chords the DXF LWPOLYLINE carries to the generator). The
- * planner prices the neighbour-outline lead-in cap from
- * these records; the facing est does not carry them. */
+ * (OutlineSegRecord). Exact coordinates/radii/angles
+ * (v426outline3dpexact: at 3 dp a pinched wire's neck
+ * 6.3492 recorded as exactly 2*wallOff and priced the bare
+ * form instead of the flown lobe split, -11.742 s; the
+ * neighbour cap is continuous in the outline but exact
+ * emission keeps the priced cap the flown cap). Arc angles
+ * stay in degrees with the CCW span the stream carries; a
+ * poly keeps its discretised chords (the same chords the
+ * DXF LWPOLYLINE carries to the generator). The planner
+ * prices the neighbour-outline lead-in cap from these
+ * records; the facing est does not carry them. A stored
+ * 3 dp record is the record and prices as before. */
 export function outlineSegRecords(segs: ClassSeg[]): OutlineSegRecord[] {
-  const r3 = (v: number) => pyRound(v, 3);
+  const exactV = (v: number) => (v === 0 ? 0 : v);
   return segs.map((s): OutlineSegRecord => {
     switch (s.kind) {
       case "line":
-        return ["L", r3(s.p1.x), r3(s.p1.y), r3(s.p2.x), r3(s.p2.y)];
+        return ["L", exactV(s.p1.x), exactV(s.p1.y), exactV(s.p2.x), exactV(s.p2.y)];
       case "arc":
-        return ["A", r3(s.c.x), r3(s.c.y), r3(s.r), r3(s.a0), r3(s.a1)];
+        return ["A", exactV(s.c.x), exactV(s.c.y), exactV(s.r), exactV(s.a0), exactV(s.a1)];
       case "circle":
-        return ["C", r3(s.c.x), r3(s.c.y), r3(s.r)];
+        return ["C", exactV(s.c.x), exactV(s.c.y), exactV(s.r)];
       case "poly":
-        return ["P", ...s.pts.flatMap((p) => [r3(p.x), r3(p.y)])];
+        return ["P", ...s.pts.flatMap((p) => [exactV(p.x), exactV(p.y)])];
     }
   });
 }

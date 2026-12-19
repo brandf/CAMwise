@@ -213,7 +213,7 @@ describe("outline threading: capped lead-in reaches estProfile + entryExit", () 
     expect((partial as { outline_segs?: unknown }).outline_segs).toBeUndefined();
   });
 
-  test("classifier emit: ClassSeg stream -> outline records at 3 dp", () => {
+  test("classifier emit: ClassSeg stream -> outline records exact (v426outline3dpexact)", () => {
     const records = outlineSegRecords([
       { kind: "line", p1: { x: 0.00049, y: 0 }, p2: { x: 50, y: 0 } },
       { kind: "arc", c: { x: 50, y: 20 }, r: 20, a0: -90, a1: 90 },
@@ -221,7 +221,7 @@ describe("outline threading: capped lead-in reaches estProfile + entryExit", () 
       { kind: "poly", pts: [{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 3, y: 2 }] },
     ]);
     expect(records).toEqual([
-      ["L", 0, 0, 50, 0],
+      ["L", 0.00049, 0, 50, 0],
       ["A", 50, 20, 20, -90, 90],
       ["C", 10, 10, 5],
       ["P", 0, 0, 1, 2, 3, 2],

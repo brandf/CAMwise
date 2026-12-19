@@ -38,6 +38,7 @@ import type {
   ChildOuterRecord,
   IslandRecord,
   LoopRingFit,
+  OutlineSegRecord,
 } from "../model/index.ts";
 
 export type BboxMm = [number, number, number, number];
@@ -132,6 +133,80 @@ export function translateNotches(
   return out;
 }
 
+/** Shift an island's clip_outline by the layout (dx, dy)
+ * unrounded (v426outline3dpexact): the outline is absolute
+ * XY like the island bbox/start/face, but the spread
+ * carried it in local frame — the estimator's
+ * bbox-agreement check then rejected it on every placed
+ * plan and the disc model priced (slit island 129.452 s
+ * unplaced -> 85.561 s after a (100,50) shift). Radii and
+ * arc angles do not move. Null when the record or the
+ * shift is malformed/implausible — the caller drops the
+ * key and the disc fallback prices, mirroring the
+ * wall_gap_face drop; a stored 3 dp outline shifts by the
+ * same exact dx/dy. Bounds mirror the consumer's
+ * clip-polygon validation. */
+function translateClipOutline(
+  recs: unknown,
+  dx: number,
+  dy: number,
+): OutlineSegRecord[] | null {
+  if (!Array.isArray(recs) || recs.length === 0 || recs.length > 64) return null;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  const coord = (v: unknown): v is number =>
+    typeof v === "number" &&
+    Number.isFinite(v) &&
+    Math.abs(v) <= DESCRIPTOR_COORD_CAP_MM;
+  const shifted = (v: number, d: number): number | null => {
+    const out = v + d;
+    return Math.abs(out) <= DESCRIPTOR_COORD_CAP_MM ? out : null;
+  };
+  const out: OutlineSegRecord[] = [];
+  for (const r of recs) {
+    if (!Array.isArray(r)) return null;
+    if (r[0] === "L") {
+      if (r.length !== 5 || !coord(r[1]) || !coord(r[2]) || !coord(r[3]) || !coord(r[4])) return null;
+      const x1 = shifted(r[1], dx), y1 = shifted(r[2], dy);
+      const x2 = shifted(r[3], dx), y2 = shifted(r[4], dy);
+      if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+      out.push(["L", x1, y1, x2, y2]);
+    } else if (r[0] === "A") {
+      if (
+        r.length !== 6 || !coord(r[1]) || !coord(r[2]) ||
+        typeof r[3] !== "number" || !Number.isFinite(r[3]) || r[3] <= 0 ||
+        typeof r[4] !== "number" || !Number.isFinite(r[4]) ||
+        typeof r[5] !== "number" || !Number.isFinite(r[5])
+      ) return null;
+      const cx = shifted(r[1], dx), cy = shifted(r[2], dy);
+      if (cx === null || cy === null) return null;
+      out.push(["A", cx, cy, r[3], r[4], r[5]]);
+    } else if (r[0] === "C") {
+      if (
+        r.length !== 4 || !coord(r[1]) || !coord(r[2]) ||
+        typeof r[3] !== "number" || !Number.isFinite(r[3]) || r[3] <= 0
+      ) return null;
+      const cx = shifted(r[1], dx), cy = shifted(r[2], dy);
+      if (cx === null || cy === null) return null;
+      out.push(["C", cx, cy, r[3]]);
+    } else if (r[0] === "P") {
+      const vs = r.slice(1) as unknown[];
+      if (vs.length < 6 || vs.length > 1024 || vs.length % 2 !== 0) return null;
+      const pts: number[] = [];
+      for (let i = 0; i < vs.length; i++) {
+        const v = vs[i];
+        if (!coord(v)) return null;
+        const s = shifted(v, i % 2 === 0 ? dx : dy);
+        if (s === null) return null;
+        pts.push(s);
+      }
+      out.push(["P", ...pts]);
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
 // wall_gap_clip_mm needs no translation: it is relative
 // along wall_gap_face_mm (attaining interval + face-end
 // trims), so the spread carries it byte-identical while
@@ -178,6 +253,14 @@ export function translateIslands(
       const face = translateFace(r.wall_gap3_face_mm, dx, dy);
       if (face !== null) rec.wall_gap3_face_mm = face;
       else delete rec.wall_gap3_face_mm;
+    }
+    // The clip outline is absolute XY too
+    // (v426outline3dpexact) and shifts with the island; a
+    // hostile outline drops the key (disc fallback).
+    if (r.clip_outline !== undefined) {
+      const clip = translateClipOutline(r.clip_outline, dx, dy);
+      if (clip !== null) rec.clip_outline = clip;
+      else delete rec.clip_outline;
     }
     out.push(rec);
   }

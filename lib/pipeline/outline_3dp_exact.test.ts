@@ -211,7 +211,14 @@ describe("clip_outline layout translation", () => {
     expect(estP(slitRec())).toBeCloseTo(DISC_PRICE, 9);
     expect(estP(moved[0] as never, 100.00049, 50.00049)).toBeCloseTo(CLIP_PRICE, 6);
     const back = translateIslands(moved, -100.00049, -50.00049)[0] as unknown as Record<string, unknown>;
-    expect(back.clip_outline).toEqual(outline(slitPts));
+    // Float association: (x + dx) - dx restores x to ~1e-14.
+    const backClip = back.clip_outline as OutlineSegRecord[];
+    outline(slitPts).forEach((rec, i) => {
+      rec.forEach((v, k) => {
+        if (typeof v === "number") expect(backClip[i]![k]).toBeCloseTo(v, 9);
+        else expect(backClip[i]![k]).toBe(v);
+      });
+    });
     expect(estP(back)).toBeCloseTo(CLIP_PRICE, 9);
     expect(estP(withClip)).toBeCloseTo(CLIP_PRICE, 9);
   });

@@ -590,9 +590,13 @@ export interface IslandRecord {
    * identically — no stored field separates them. With the
    * outline the clip prices kept arcs against the island
    * keep zone (distance to outline >= wallOff - 0.01, the
-   * generator's islandKeep). Absent means the layer
-   * predates the field or the shape is proven: the disc
-   * model prices as today, never invented. Consumers
+   * generator's islandKeep). Absolute XY: layout translation
+   * shifts it with the island (v426outline3dpexact — it
+   * previously spread in local frame beside the sheet-frame
+   * bbox, so the bbox-agreement check rejected it and the
+   * disc model priced on every placed plan). Absent means
+   * the layer predates the field or the shape is proven:
+   * the disc model prices as today, never invented. Consumers
    * validate finiteness, bbox agreement and perimeter
    * agreement; a malformed outline falls back to the disc
    * byte-identically. */
@@ -1004,8 +1008,12 @@ export interface LoopRingFit {
  * (the classifier stream's convention — the geometric arc
  * set, traversal direction is not carried); ["C", cx, cy, r]
  * full circle; ["P", x1, y1, x2, y2, ...] a spline edge's
- * discretised chords. Coordinates/radii/angles at 3 dp, the
- * est rounding. */
+ * discretised chords. Coordinates/radii/angles exact
+ * (v426outline3dpexact: at 3 dp a pinched wire's neck
+ * recorded as exactly 2*wallOff priced the bare form
+ * instead of the flown lobe split); layout translation
+ * shifts coordinates unrounded, radii/angles stand. A
+ * stored 3 dp record is the record and prices as before. */
 export type OutlineSegRecord =
   | ["L", number, number, number, number]
   | ["A", number, number, number, number, number]

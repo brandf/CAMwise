@@ -30,8 +30,10 @@
 //   vs the same square with its SE vertex nudged +0.0004 mm
 //   had IDENTICAL 3 dp anchors [0,20,-0.707,0.707] (exact
 //   anchors now differ in the outward's 5th decimal) and
-//   still have identical outline_segs records at 3 dp,
-//   yet their flown offset
+//   had identical outline_segs records at 3 dp (exact
+//   since v426outline3dpexact — the records now
+//   distinguish the outlines, but estProfile still takes
+//   no coincidence subtraction from them), yet their flown offset
 //   starts sit 31.459 mm apart (the farthest-corner tie
 //   flips) — subtracting a reposition on anchor/outline
 //   equality would under-price a flown reposition by the
@@ -175,16 +177,20 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
     // the exact diagonal unit; B's outward differs in
     // the 5th decimal — the anchor now distinguishes
     // the outlines, but equality still would not prove
-    // flown coincidence (tie-break + direction, header),
-    // and outline_segs below remain identical at 3 dp.
+    // flown coincidence (tie-break + direction, header).
+    // Exact outline records (v426outline3dpexact) also
+    // distinguish them now; estProfile takes no
+    // coincidence subtraction from either record, so the
+    // nominal price stands regardless.
     expect(anchor(A)!.start_mm).toEqual([0, 20]);
     expect(anchor(A)!.outward_mm[0]).toBeCloseTo(-Math.SQRT1_2, 12);
     expect(anchor(A)!.outward_mm[1]).toBeCloseTo(Math.SQRT1_2, 12);
     expect(anchor(B)!.start_mm).toEqual([0, 20]);
     expect(anchor(B)).not.toEqual(anchor(A));
-    expect(outlineSegRecords(seg(B) as never)).toEqual(
+    expect(outlineSegRecords(seg(B) as never)).not.toEqual(
       outlineSegRecords(seg(A) as never),
     );
+    expect(outlineSegRecords(seg(B) as never)[0]).toEqual(["L", 0.0004, 0, 20, 0]);
     // Flown starts (offset +toolR, reversed traversal as the
     // generator's climb outer contour, farthest rotation):
     const rev = (segs: ReturnType<typeof offsetLoopAll>[number]) =>

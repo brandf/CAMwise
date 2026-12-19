@@ -730,29 +730,30 @@ export function translateProfileAnchors(
 }
 
 /** Translate est outline records by a layout placement
- * (v426outlinethread): coordinates move into sheet frame at
- * the 3 dp the classifier wrote them; radii and arc angles
- * do not move (layout is an XY translation; the pack
- * rotation was applied before classification). */
+ * (v426outlinethread): coordinates move into sheet frame
+ * unrounded (v426outline3dpexact: the exact record shifted,
+ * like the facing outlines and profile anchors; a stored
+ * 3 dp record shifts by the same exact dx/dy); radii and
+ * arc angles do not move (layout is an XY translation; the
+ * pack rotation was applied before classification). */
 export function translateOutlineSegs(
   loops: OutlineSegRecord[][],
   dx: number,
   dy: number,
 ): OutlineSegRecord[][] {
-  const r3 = (v: number) => pyRound(v, 3);
   return loops.map((loop) =>
     loop.map((s): OutlineSegRecord => {
       switch (s[0]) {
         case "L":
-          return ["L", r3(s[1] + dx), r3(s[2] + dy), r3(s[3] + dx), r3(s[4] + dy)];
+          return ["L", s[1] + dx, s[2] + dy, s[3] + dx, s[4] + dy];
         case "A":
-          return ["A", r3(s[1] + dx), r3(s[2] + dy), s[3], s[4], s[5]];
+          return ["A", s[1] + dx, s[2] + dy, s[3], s[4], s[5]];
         case "C":
-          return ["C", r3(s[1] + dx), r3(s[2] + dy), s[3]];
+          return ["C", s[1] + dx, s[2] + dy, s[3]];
         case "P":
           return [
             "P",
-            ...(s.slice(1) as number[]).map((v, i) => r3(v + (i % 2 === 0 ? dx : dy))),
+            ...(s.slice(1) as number[]).map((v, i) => v + (i % 2 === 0 ? dx : dy)),
           ];
       }
     }),
