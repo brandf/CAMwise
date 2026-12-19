@@ -600,7 +600,11 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426facingrasterexactlen re-pin: 1787.0 -> 1786.6
       // (exact flown raster length, -0.372 s over the 7
       // facings; measured fresh CLI --auto).
-      expect(plans[0]!.total_seconds).toBe(1786.6);
+      // v426capramp3d re-pin: 1786.6 -> 1786.8 (entry ramp
+      // at true 3D length; cutting only, P01 PROFILE_THRU
+      // 36.2 -> 36.3 rounded + sub-0.1 profile layers;
+      // measured fresh pre/post capramp, this invocation).
+      expect(plans[0]!.total_seconds).toBe(1786.8);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -671,10 +675,14 @@ describe("VALIDATION.md §4 regressions", () => {
       // 609.4/623.9 (EM12.70 facing exact -41.945 mm =
       // -1.398 s), C 654.0 -> 654.1 (EM9.53 exact +3.787 mm
       // = +0.126 s); measured fresh CLI --auto.
+      // v426capramp3d re-pin: C 654.1 -> 654.2 only (entry
+      // ramp 3D length; A/B totals unmoved at 0.1 rounding,
+      // P02 PROFILE_THRU +0.1 rounded in A/B; measured
+      // fresh pre/post capramp, this invocation).
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
         ["A", ["EM3.17", "EM12.70"], 1, 609.4],
         ["B", ["D5.00", "EM12.70"], 1, 623.9],
-        ["C", ["EM3.17", "EM9.53"], 1, 654.1],
+        ["C", ["EM3.17", "EM9.53"], 1, 654.2],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -814,7 +822,11 @@ describe("VALIDATION.md §4 regressions", () => {
       // 2966.2mm/56.1s, approach 3.2 — the -3.4
       // filledapproach travel and this -0.1 add exactly,
       // measured not arithmetic-pinned.
-      expect(planA.total_seconds).toBe(9541.3);
+      // v426capramp3d re-pin: 9541.3 -> 9541.4 (entry ramp
+      // at true 3D length, profile/through layers only;
+      // pre-capramp stack measured 9541.3 fresh with this
+      // invocation, stacked harness received 9541.4).
+      expect(planA.total_seconds).toBe(9541.4);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
