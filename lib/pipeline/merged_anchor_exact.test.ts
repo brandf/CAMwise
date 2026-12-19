@@ -253,10 +253,12 @@ describe("merged anchors: first-side scalar, per-loop surfaces (V4.26 mergedanch
     expect(e0.entry_mm).toEqual([0, 0]);
     expect(e0.exit_mm).toEqual([160, 60]);
     expect(entryExit(entry("vcarve", e0))).toEqual({ entry: [0, 0], exit: [160, 60] });
-    // Hostile incoming exit keeps the first side's pair.
+    // Hostile incoming exit deletes exit_mm
+    // (v426windingtombstone supersedes keep-first: the
+    // first pair priced as the merged exit).
     const h: Record<string, unknown> = { bbox_mm: [0, 0, 100, 60], entry_mm: [0, 0], exit_mm: [100, 60] };
     mergeLayerEstimate(h as never, { bbox_mm: [110, 0, 160, 60], entry_mm: [110, 0], exit_mm: [NaN, 60] } as never);
-    expect(h.exit_mm).toEqual([100, 60]);
+    expect(h.exit_mm).toBeUndefined();
     // Anchorless first side: the second side's pair is not
     // copied as if it were the merged entry.
     const a: Record<string, unknown> = { bbox_mm: [0, 0, 100, 60] };
@@ -291,26 +293,30 @@ describe("merged anchors: first-side scalar, per-loop surfaces (V4.26 mergedanch
     expect(e0.island_count).toBe(2);
     expect((e0.islands as unknown[]).length).toBe(2);
     expect((e0.child_outers as unknown[]).length).toBe(2);
-    expect(e0.winding_ccw).toBeUndefined();
+    // Disagreement tombstones to null (v426windingtombstone;
+    // deletion resurrected on the next agreeing side).
+    expect(e0.winding_ccw).toBeNull();
     // Agreeing winding stands; absent-first copies.
     const agree: Record<string, unknown> = { bbox_mm: [0, 0, 100, 60], winding_ccw: true };
     mergeLayerEstimate(agree as never, { bbox_mm: [110, 0, 160, 60], winding_ccw: true } as never);
     expect(agree.winding_ccw).toBe(true);
     const absent: Record<string, unknown> = { bbox_mm: [0, 0, 100, 60] };
     mergeLayerEstimate(absent as never, {
-      bbox_mm: [110, 0, 160, 60], winding_ccw: false, islands: [isl(130)],
+      bbox_mm: [110, 0, 160, 60], winding_ccw: false, islands: [isl(130)], island_count: 1,
     } as never);
     expect(absent.winding_ccw).toBe(false);
     expect((absent.islands as unknown[]).length).toBe(1);
-    // Hostile sides contribute nothing and never throw.
+    // Hostile sides tombstone and never throw
+    // (v426windingtombstone supersedes subset-standing).
     const hostile: Record<string, unknown> = {
-      bbox_mm: [0, 0, 100, 60], islands: [isl(40)], winding_ccw: true,
+      bbox_mm: [0, 0, 100, 60], island_count: 1, islands: [isl(40)], winding_ccw: true,
     };
     mergeLayerEstimate(hostile as never, {
       bbox_mm: [110, 0, 160, 60], islands: "x", child_outers: { a: 1 }, winding_ccw: "yes",
     } as never);
-    expect((hostile.islands as unknown[]).length).toBe(1);
-    expect(hostile.winding_ccw).toBe(true);
+    expect(hostile.islands).toBeNull();
+    expect(hostile.child_outers).toBeNull();
+    expect(hostile.winding_ccw).toBeNull();
   });
 
   test("through loops incomplete against loop_count: no subset anchor price", () => {

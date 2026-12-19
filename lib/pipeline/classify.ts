@@ -2331,6 +2331,42 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   delete e0.first_seg_pw_mm;
   delete e0.first_seg_rev_pw_mm;
   delete e0.loop_long_axis;
+  // v426windingtombstone: a dropped/hostile/incomplete
+  // side tombstones (null) instead of leaving a subset
+  // record a later merge resurrects as proven — winding
+  // true/false/true re-copied true, hostile islands/child
+  // sides left the first list priced as the union, and
+  // island count/list mismatches healed by merging. Null
+  // never resurrects (merge and classify post-hoc both
+  // respect it); consumers refuse null as absent. Absent
+  // sides stand: islands/winding/child are conditional-
+  // emission fields (absent = non-island/child-less
+  // pocket, completed post-hoc after addLayer merges an
+  // incoming est carrying none of the three), so absent
+  // is proven-none, not unknown. An islands side is
+  // proven only as absent-with-no-count or a list whose
+  // length matches island_count.
+  const islandSideProven = (est: LayerEstimate): boolean =>
+    est.islands === undefined
+      ? est.island_count === undefined || est.island_count === 0
+      : Array.isArray(est.islands) &&
+        est.island_count === est.islands.length;
+  const islandsTombstone =
+    !islandSideProven(e0) || !islandSideProven(incoming);
+  if (islandsTombstone) e0.islands = null;
+  const childTombstone =
+    (e0.child_outers !== undefined && !Array.isArray(e0.child_outers)) ||
+    (incoming.child_outers !== undefined &&
+      !Array.isArray(incoming.child_outers));
+  if (childTombstone) e0.child_outers = null;
+  const windingTombstone =
+    (e0.winding_ccw !== undefined && typeof e0.winding_ccw !== "boolean") ||
+    (incoming.winding_ccw !== undefined &&
+      typeof incoming.winding_ccw !== "boolean") ||
+    (typeof e0.winding_ccw === "boolean" &&
+      typeof incoming.winding_ccw === "boolean" &&
+      e0.winding_ccw !== incoming.winding_ccw);
+  if (windingTombstone) e0.winding_ccw = null;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (
       k === "first_seg_mm" || k === "first_seg_rev_mm" ||
@@ -2767,26 +2803,35 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // the incoming (last) side's exit, completing the
       // first-entry/last-exit pair entryExit prices. Only
       // onto a finite first-side entry and from a finite
-      // incoming exit — a hostile exit keeps the first
-      // side's pair, an anchorless first side stays absent.
+      // incoming exit. v426windingtombstone: a hostile
+      // incoming exit (or an anchorless first side) deletes
+      // exit_mm — keeping the first side's pair priced it
+      // as the merged exit, spacing-unbounded, and no
+      // post-hoc completion exists for entry/exit. A later
+      // proven exit refills as the true last exit.
       const finitePair = (p: unknown): p is [number, number] =>
         Array.isArray(p) && p.length === 2 &&
         Number.isFinite(p[0]) && Number.isFinite(p[1]);
       if (finitePair(e0.entry_mm) && finitePair(v)) {
         e0.exit_mm = [v[0], v[1]];
+      } else {
+        delete e0.exit_mm;
       }
     } else if (k === "islands" || k === "child_outers") {
       // v426mergedanchorexact: per-island / per-child records
       // concatenate (per pocket), mirroring classify's
       // post-hoc accumulation — island_count already sums,
       // so a first-side-only list mismatched the count and
-      // refused the island model. Array-only on both sides:
-      // a hostile non-array side contributes nothing.
-      // Production pocket merges never see these keys on the
-      // incoming est (post-hoc accumulation owns them), so
-      // no double count.
+      // refused the island model. Production pocket merges
+      // never see these keys on the incoming est (post-hoc
+      // accumulation owns them), so no double count.
+      // v426windingtombstone: a tombstoned field (hostile/
+      // incomplete side, computed above) stays null — the
+      // proven side's list is a subset, never the union.
+      const tombstoned =
+        k === "islands" ? islandsTombstone : childTombstone;
       const cur = e0[k];
-      if (Array.isArray(v)) {
+      if (!tombstoned && Array.isArray(v)) {
         (e0 as Record<string, unknown>)[k] = [
           ...(Array.isArray(cur) ? cur : []),
           ...(v as unknown[]),
@@ -2794,13 +2839,13 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       }
     } else if (k === "winding_ccw") {
       // v426mergedanchorexact: classify's post-hoc rule —
-      // copy when absent, drop when the merged sides
-      // disagree (one winding cannot describe both loops).
-      // A hostile non-boolean incoming value proves nothing
-      // and leaves e0's record standing.
-      if (typeof v === "boolean") {
+      // copy when absent, agreeing sides stand.
+      // v426windingtombstone: disagreement or a hostile
+      // side tombstones to null (computed above) instead
+      // of deleting — deletion let a later side resurrect
+      // a winding the merged loops do not share.
+      if (!windingTombstone && typeof v === "boolean") {
         if (e0.winding_ccw === undefined) e0.winding_ccw = v;
-        else if (e0.winding_ccw !== v) delete e0.winding_ccw;
       }
     }
   }
@@ -2822,6 +2867,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   if (incoming.contour_inward_max_mm === undefined) {
     delete e0.contour_inward_max_mm;
   }
+  // v426windingtombstone: an incoming side without an
+  // exit makes the merged exit unknown — delete rather
+  // than keep the first side's pair as the merged exit
+  // (the per-key loop only sees incoming keys).
+  if (incoming.exit_mm === undefined) delete e0.exit_mm;
 }
 
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from
@@ -7736,7 +7786,13 @@ async function classifySolid(
     if (islandPolys.length > 0) {
       const rec = layers[layerIndex.get(name)!]!;
       rec.est.island_count = (rec.est.island_count ?? 0) + islandPolys.length;
-      rec.est.islands = [...(rec.est.islands ?? []), ...islandRecs];
+      // v426windingtombstone: a tombstoned list stays null
+      // (count still sums) — appending would resurrect a
+      // subset as the union.
+      rec.est.islands =
+        rec.est.islands === null
+          ? null
+          : [...(rec.est.islands ?? []), ...islandRecs];
       // (Ring bbox_mm is emitted at ring creation for every
       // pocket loop — v426ringbboxemit; no island post-hoc.)
       const s = loopStartMm(segs);
@@ -7748,8 +7804,13 @@ async function classifySolid(
         }
       }
       if (w !== null) {
+        // v426windingtombstone: disagreement tombstones to
+        // null; a tombstone never resurrects from a later
+        // pocket sharing the layer.
         if (rec.est.winding_ccw === undefined) rec.est.winding_ccw = w;
-        else if (rec.est.winding_ccw !== w) delete rec.est.winding_ccw;
+        else if (rec.est.winding_ccw !== null && rec.est.winding_ccw !== w) {
+          rec.est.winding_ccw = null;
+        }
       }
     }
     // A child pocket nested inside an island needs its outline
@@ -7921,7 +7982,10 @@ async function classifySolid(
     }
     if (childRecs.length > 0) {
       const rec = layers[layerIndex.get(name)!]!;
-      rec.est.child_outers = [...(rec.est.child_outers ?? []), ...childRecs];
+      rec.est.child_outers =
+        rec.est.child_outers === null
+          ? null
+          : [...(rec.est.child_outers ?? []), ...childRecs];
     }
   }
 

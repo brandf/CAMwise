@@ -1097,7 +1097,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // the island (it never did before nestedbboxsanitize —
         // the finish step-edge guard read it in local frame
         // against sheet-frame sibling bboxes).
-        if (L.est.islands !== undefined) {
+        // Array-only: a null tombstone (v426windingtombstone)
+        // stands untranslated, never resurrects as [].
+        if (Array.isArray(L.est.islands)) {
           L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
         }
         if (L.est.start_mm !== undefined) {
@@ -1238,7 +1240,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         if (L.est.loop_rings !== undefined) {
           L.est = { ...L.est, loop_rings: translateLoopRings(L.est.loop_rings, dx, dy) };
         }
-        if (L.est.child_outers !== undefined) {
+        if (Array.isArray(L.est.child_outers)) {
           L.est = { ...L.est, child_outers: translateChildOuters(L.est.child_outers, dx, dy) };
         }
         // The finish layer's NURBS poles are absolute XY too

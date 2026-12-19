@@ -159,6 +159,9 @@ const price = (est: Record<string, unknown>): number =>
 
 const ISLAND = 84.86490747624941;
 const MRR_NO_WINDING = 63.92243639031885;
+// Islands tombstoned at island_count 1: MRR with the
+// island-count span guard, as the count-mismatch form.
+const MRR_ISLAND_COUNT = 63.06243639031885;
 
 describe("winding/islands/exit tombstone (V4.26 windingtombstone)", () => {
   test("winding disagreement tombstones: true/false/true never resurrects", () => {
@@ -198,7 +201,7 @@ describe("winding/islands/exit tombstone (V4.26 windingtombstone)", () => {
     const e = base();
     mergeLayerEstimate(e as never, zero({ islands: "x" }) as never);
     expect(e.islands).toBeNull();
-    expect(price(e)).toBeCloseTo(MRR_NO_WINDING, 6);
+    expect(price(e)).toBeCloseTo(MRR_ISLAND_COUNT, 6);
     // Tombstone survives a later proven side (cross-shift).
     mergeLayerEstimate(
       e as never,
@@ -211,7 +214,7 @@ describe("winding/islands/exit tombstone (V4.26 windingtombstone)", () => {
     delete h.island_count;
     mergeLayerEstimate(h as never, zero({ islands: [isl()], island_count: 1 }) as never);
     expect(h.islands).toBeNull();
-    expect(price(h)).toBeCloseTo(MRR_NO_WINDING, 6);
+    expect(price(h)).toBeCloseTo(MRR_ISLAND_COUNT, 6);
     // Count/list mismatch cannot heal by merging.
     const m = base();
     delete m.island_count;

@@ -1627,7 +1627,11 @@ export interface LayerEstimate {
    * it. Emitted ONLY when island_count is nonzero; a pocket
    * with islands but no records falls back to the MRR.
    * Type-only in M1; the classifier emits them in M2. */
-  islands?: IslandRecord[];
+  /** Null is the merge tombstone (v426windingtombstone):
+   * a hostile/incomplete merge side proved the merged
+   * list unknown — consumers refuse, never subset-price,
+   * and no later merge/post-hoc append resurrects it. */
+  islands?: IslandRecord[] | null;
   /** Outer loop start + winding (V4.24 slice 8): the outer
    * loop's first vertex and its winding, which the island
    * model needs for the ring starts (rings start on the first
@@ -1891,10 +1895,17 @@ export interface LayerEstimate {
    * do not carry them yet and fall back to the centroid
    * (follow-up (e) — real-layer stats emission). A merge
    * keeps the first side's entry_mm and folds exit_mm to
-   * the last side's (v426mergedanchorexact). */
+   * the last side's (v426mergedanchorexact); a side
+   * without a proven exit deletes exit_mm rather than
+   * keeping the first side's as the merged exit
+   * (v426windingtombstone). */
   entry_mm?: [number, number];
   exit_mm?: [number, number];
-  winding_ccw?: boolean;
+  /** Null is the merge tombstone (v426windingtombstone):
+   * merged sides disagreed or a side was hostile — the
+   * island branch's presence guard refuses null exactly
+   * as absent, and no later side resurrects a value. */
+  winding_ccw?: boolean | null;
   /** Child pocket outlines nested inside an island (V4.24
    * slice 8): a child pocket re-opens the cut region inside
    * the island, and the generator cuts its rings as a second
@@ -1903,7 +1914,10 @@ export interface LayerEstimate {
    * order the classifier found them. Emitted ONLY when a
    * child exists. Type-only in M1; the classifier emits them
    * in M2. */
-  child_outers?: ChildOuterRecord[];
+  /** Null is the merge tombstone (v426windingtombstone),
+   * like islands: a hostile merge side proved the merged
+   * child set unknown; the whole-entry guard refuses. */
+  child_outers?: ChildOuterRecord[] | null;
   /** Corner interior angles, degrees, wire order (V4.23): the
    * classifier does not emit this yet (parity: the reference
    * manifests predate the field) — the estimator's ring feed
