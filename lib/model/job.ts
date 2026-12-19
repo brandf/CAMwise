@@ -1732,7 +1732,12 @@ export interface LayerEstimate {
    * never priced. The layout translation shifts the
    * coordinates into sheet frame; radii/angles do not move.
    * Merge concatenates loops, and a merge side without the
-   * field drops it (an incomplete union would under-cap). */
+   * field drops it (an incomplete union would under-cap).
+   * estProfile also offsets a complete multi-loop record
+   * itself to prove coincident bottom starts in both
+   * traversal directions and subtract the skipped
+   * reposition (v426coincidentstartsubtract); incomplete /
+   * hostile / tie-fragile records price nominal. */
   outline_segs?: OutlineSegRecord[][];
   /** Through-cut wire outlines for lobe-split pricing
    * (v426tabbedlobesplit + v426tabbedlobeentry,

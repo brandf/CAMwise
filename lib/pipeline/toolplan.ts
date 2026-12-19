@@ -33,8 +33,10 @@ import {
   offsetLoop,
   offsetLoopAll,
   pointInLoop,
+  areaOf,
   segEnd,
   segPoints,
+  segReverse,
   segStart,
   stepDeeperRegions,
   stepOvercutOffsets,
@@ -13239,6 +13241,299 @@ function placed0PwDiagonalS(
   return placed0DiagonalS(e, st, d, contourPerim, tabThick, feed);
 }
 
+/** Outer-profile coincident bottom starts
+ * (v426coincidentstartsubtract, outline3dpexact §4
+ * residual; supersedes the v426outercoincidentstart
+ * nominal decision for the proven form only): the est
+ * offsets each exact outline_segs loop outward at
+ * toolR+allowance with offsetLoopAll — the generator's
+ * own contour — and prices a bottom reposition skip only
+ * when the cyclic pair's starts coincide within the
+ * generator's 0.001 mm in BOTH traversal directions
+ * (climb reverses the offset, conventional keeps it; a
+ * merged est carries no per-loop direction record, and a
+ * one-direction pick is the unsound route the decision
+ * refused — duplicate squares pick corners 24.490 mm
+ * apart by direction). The farthest pick must also be
+ * tie-robust: every point in farthestPoint's epsilon band
+ * clusters within 0.0001 mm of the pick and no far point
+ * sits within eps+0.00001 of the band (a seg-order
+ * rotation or float ulp cannot flip the pick to a far
+ * corner — the tie-flip squares refuse here), and the
+ * rotateLoopStart snap is charged as uncertainty against
+ * the 0.001 bound. A single full-circle offset contour
+ * starts at its seg start (east for a C record) in both
+ * directions by construction. Anything else refuses the
+ * whole proof and the nominal bundle stands: absent /
+ * wrong-count / hostile outlines (non-finite, over the
+ * sheet cap, bad tag/radius/angle, record-count cap), a
+ * reconstruction that does not chain closed (arc records
+ * lose traversal sense — a concave arc reconstructs
+ * flipped and gaps at its neighbours), degenerate area,
+ * an offset that vanishes or splits (flown contour count
+ * would differ from loop_count), perimeter inconsistent
+ * with the outlines, or a present-but-hostile /
+ * off-outline anchor or start/outward pair (an
+ * inconsistent record set proves nothing; absent anchors
+ * stand — merge drops them independently). Old 3 dp
+ * records price the record geometry as every other
+ * outline consumer does; the tie-flip 3 dp form refuses
+ * on the band guard and prices nominal exactly as
+ * before. Returns the proven skip indices (contour i,
+ * pair i-1 -> i cyclically), or null. */
+function outerCoincidentSkips(
+  e: LayerEstimate,
+  contours: number,
+  perim: number,
+  d: number,
+): Set<number> | null {
+  if (contours < 2 || !(d > 0) || d > 25 || !Number.isFinite(d)) return null;
+  if (!(perim > 0) || !Number.isFinite(perim)) return null;
+  const outlines = e.outline_segs;
+  if (!Array.isArray(outlines) || outlines.length !== contours) return null;
+  const cap = DESCRIPTOR_COORD_CAP_MM;
+  const coord = (v: unknown): v is number =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= cap;
+  // Validate records + perimeter before anything reaches
+  // the offsetter (hostile values never invent a skip).
+  let totalSegs = 0;
+  let outlinePerim = 0;
+  const loopsSegs: Seg[][] = [];
+  for (const loop of outlines) {
+    if (!Array.isArray(loop) || loop.length === 0) return null;
+    for (const r of loop) {
+      if (!Array.isArray(r)) return null;
+      switch (r[0]) {
+        case "L":
+          if (r.length !== 5 || ![r[1], r[2], r[3], r[4]].every(coord)) return null;
+          outlinePerim += Math.hypot(r[3] - r[1], r[4] - r[2]);
+          totalSegs += 1;
+          break;
+        case "A": {
+          if (
+            r.length !== 6 || !coord(r[1]) || !coord(r[2]) ||
+            !coord(r[3]) || !(r[3] > 0) ||
+            typeof r[4] !== "number" || !Number.isFinite(r[4]) || Math.abs(r[4]) > 3600 ||
+            typeof r[5] !== "number" || !Number.isFinite(r[5]) || Math.abs(r[5]) > 3600
+          ) return null;
+          let sweep = (r[5] - r[4]) % 360;
+          if (sweep < 0) sweep += 360;
+          if (sweep === 0) sweep = 360;
+          outlinePerim += (r[3] * sweep * Math.PI) / 180;
+          totalSegs += 1;
+          break;
+        }
+        case "C":
+          if (r.length !== 4 || !coord(r[1]) || !coord(r[2]) || !coord(r[3]) || !(r[3] > 0)) return null;
+          outlinePerim += 2 * Math.PI * r[3];
+          totalSegs += 1;
+          break;
+        case "P": {
+          const vs = r.slice(1);
+          if (vs.length < 4 || vs.length % 2 !== 0 || !vs.every(coord)) return null;
+          for (let i = 0; i + 3 < vs.length; i += 2) {
+            outlinePerim += Math.hypot(vs[i + 2]! - vs[i]!, vs[i + 3]! - vs[i + 1]!);
+            totalSegs += 1;
+          }
+          break;
+        }
+        default:
+          return null;
+      }
+      if (totalSegs > 4096) return null;
+    }
+    const segs = outlineLoopSegs(loop);
+    if (segs === null || segs.length === 0) return null;
+    // The reconstruction must chain closed: an arc whose
+    // traversal sense the record lost gaps at its
+    // neighbours, and offsetting that chain prices a
+    // contour the generator never flies.
+    for (let i = 0; i < segs.length; i++) {
+      const end = segEnd(segs[i]!);
+      const next = segStart(segs[(i + 1) % segs.length]!);
+      if (Math.hypot(end.x - next.x, end.y - next.y) > 0.01) return null;
+    }
+    if (Math.abs(areaOf(loopPoints({ segs }))) <= 1e-6) return null;
+    loopsSegs.push(segs);
+  }
+  if (Math.abs(outlinePerim - perim) > 0.002 * totalSegs + 0.002) return null;
+  // Present anchors / start must agree with the outlines;
+  // absent stands (merge drops each field independently).
+  const distToSegs = (px: number, py: number, segs: Seg[]): number => {
+    let best = Infinity;
+    for (const s of segs) {
+      if (s.kind === "line") {
+        const dx = s.p2.x - s.p1.x;
+        const dy = s.p2.y - s.p1.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - s.p1.x) * dx + (py - s.p1.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (s.p1.x + t * dx), py - (s.p1.y + t * dy)));
+      } else {
+        const dc = Math.hypot(px - s.c.x, py - s.c.y);
+        const span = ((s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        const a = Math.atan2(py - s.c.y, px - s.c.x);
+        const rel = ((s.ccw ? a - s.a0 : s.a0 - a) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        if (rel <= span) {
+          best = Math.min(best, Math.abs(dc - s.r));
+        } else {
+          const p0 = segStart(s);
+          const p1 = segEnd(s);
+          best = Math.min(
+            best,
+            Math.hypot(px - p0.x, py - p0.y),
+            Math.hypot(px - p1.x, py - p1.y),
+          );
+        }
+      }
+    }
+    return best;
+  };
+  const unit = (ux: unknown, uy: unknown): boolean =>
+    typeof ux === "number" && typeof uy === "number" &&
+    Number.isFinite(ux) && Number.isFinite(uy) &&
+    Math.abs(Math.hypot(ux, uy) - 1) <= 0.01;
+  const anchors = e.profile_anchors;
+  if (anchors !== undefined) {
+    if (!Array.isArray(anchors) || anchors.length !== contours) return null;
+    for (let i = 0; i < contours; i++) {
+      const a = anchors[i]!;
+      if (
+        !Array.isArray(a) || a.length !== 4 ||
+        !coord(a[0]) || !coord(a[1]) || !unit(a[2], a[3]) ||
+        distToSegs(a[0], a[1], loopsSegs[i]!) > 0.01
+      ) return null;
+    }
+  }
+  if (e.start_mm !== undefined || e.outward_mm !== undefined) {
+    const s = e.start_mm;
+    const u = e.outward_mm;
+    if (
+      !Array.isArray(s) || s.length !== 2 || !coord(s[0]) || !coord(s[1]) ||
+      !Array.isArray(u) || u.length !== 2 || !unit(u[0], u[1]) ||
+      distToSegs(s[0], s[1], loopsSegs[0]!) > 0.01
+    ) return null;
+    if (anchors !== undefined) {
+      const first = anchors[0]!;
+      if (
+        Math.abs(first[0] - s[0]) > 0.0015 ||
+        Math.abs(first[1] - s[1]) > 0.0015 ||
+        Math.abs(first[2] - u[0]) > 0.0015 ||
+        Math.abs(first[3] - u[1]) > 0.0015
+      ) return null;
+    }
+  }
+  // Flown starts per contour, both directions; null when
+  // that contour's pick is tie-fragile (its pairs keep
+  // the nominal price, other pairs may still prove).
+  const rotatedStart = (
+    segs: Seg[],
+  ): { start: Pt; uncertainty: number } | null => {
+    const pts = loopPoints({ segs });
+    if (pts.length < 3) return null;
+    const c = {
+      x: pts.reduce((sum, p) => sum + p.x, 0) / pts.length,
+      y: pts.reduce((sum, p) => sum + p.y, 0) / pts.length,
+    };
+    const ds = pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+    const R = Math.max(...ds);
+    if (!(R > 0) || !Number.isFinite(R)) return null;
+    const eps = 1e-6 * Math.max(R, 1);
+    let pick = pts[0]!;
+    for (let i = 0; i < pts.length; i++) {
+      if (ds[i]! >= R - eps) { pick = pts[i]!; break; }
+    }
+    let bandDiam = 0;
+    let farMax = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dp = Math.hypot(pts[i]!.x - pick.x, pts[i]!.y - pick.y);
+      if (ds[i]! >= R - eps) bandDiam = Math.max(bandDiam, dp);
+      else if (dp > 0.001) farMax = Math.max(farMax, ds[i]!);
+    }
+    if (bandDiam > 0.0001) return null;
+    if (farMax > R - eps - 0.00001) return null;
+    // rotateLoopStart mirror (execution/toolpaths.ts):
+    // the flown start is the rotated seg start, which
+    // snaps to a seg endpoint within 1% of its length.
+    let hit = -1;
+    let hitT = 0;
+    let hitD = Infinity;
+    segs.forEach((s, i) => {
+      if (s.kind === "line") {
+        const dx = s.p2.x - s.p1.x;
+        const dy = s.p2.y - s.p1.y;
+        const l2 = dx * dx + dy * dy;
+        if (l2 < 1e-12) return;
+        const t = ((pick.x - s.p1.x) * dx + (pick.y - s.p1.y) * dy) / l2;
+        if (t < -0.001 || t > 1.001) return;
+        const dd = Math.hypot(pick.x - (s.p1.x + t * dx), pick.y - (s.p1.y + t * dy));
+        if (dd < hitD) { hit = i; hitT = Math.max(0, Math.min(1, t)); hitD = dd; }
+      } else {
+        if (Math.abs(Math.hypot(pick.x - s.c.x, pick.y - s.c.y) - s.r) > 0.05) return;
+        const a = Math.atan2(pick.y - s.c.y, pick.x - s.c.x);
+        const span = ((s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        const rel = ((s.ccw ? a - s.a0 : s.a0 - a) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        if (rel > span + 0.01) return;
+        const dd = Math.abs(Math.hypot(pick.x - s.c.x, pick.y - s.c.y) - s.r);
+        if (dd < hitD) { hit = i; hitT = span > 0 ? rel / span : 0; hitD = dd; }
+      }
+    });
+    if (hit < 0 || hitD > 0.05) return null;
+    const start = hitT < 0.01
+      ? segStart(segs[hit]!)
+      : hitT > 0.99
+        ? segEnd(segs[hit]!)
+        : pick;
+    const snap = Math.hypot(start.x - pick.x, start.y - pick.y);
+    return { start, uncertainty: bandDiam + snap };
+  };
+  const starts: ({ climb: Pt; conv: Pt; uncertainty: number } | null)[] = [];
+  for (const segs of loopsSegs) {
+    const offs = offsetLoopAll({ layer: "", segs, closed: true }, d);
+    if (offs.length !== 1 || offs[0]!.length === 0) return null;
+    const off = offs[0]!;
+    const only = off.length === 1 ? off[0]! : null;
+    const fullCircle =
+      only !== null && only.kind === "arc" &&
+      Math.abs(
+        (((only.ccw ? only.a1 - only.a0 : only.a0 - only.a1) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI),
+      ) <= 1e-12;
+    if (fullCircle) {
+      const start = segStart(only);
+      starts.push({ climb: start, conv: start, uncertainty: 0 });
+      continue;
+    }
+    const climb = rotatedStart([...off].reverse().map(segReverse));
+    const conv = rotatedStart(off);
+    if (climb === null || conv === null) {
+      starts.push(null);
+      continue;
+    }
+    starts.push({
+      climb: climb.start,
+      conv: conv.start,
+      uncertainty: Math.max(climb.uncertainty, conv.uncertainty),
+    });
+  }
+  const skips = new Set<number>();
+  for (let i = 0; i < contours; i++) {
+    const prev = starts[(i + contours - 1) % contours]!;
+    const cur = starts[i]!;
+    if (prev === null || cur === null) continue;
+    let worst = 0;
+    for (const a of [prev.climb, prev.conv]) {
+      for (const b of [cur.climb, cur.conv]) {
+        worst = Math.max(worst, Math.hypot(a.x - b.x, a.y - b.y));
+      }
+    }
+    if (worst + prev.uncertainty + cur.uncertainty <= 0.001 + 1e-12) {
+      skips.add(i);
+    }
+  }
+  return skips;
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
  * length), plus an entry plunge from clearance at every
@@ -14158,8 +14453,25 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       Number.isFinite(v[0]) && Number.isFinite(v[1]);
     const firstFlying = flyingIdx[0] ?? 0;
     const lastFlying = flyingIdx[flyingIdx.length - 1] ?? 0;
+    // Outer coincident starts (v426coincidentstartsubtract):
+    // proven from the exact outline record, both traversal
+    // directions (outerCoincidentSkips). Gated on the tab
+    // perim list aligning with the contours (even split or
+    // complete positive per-loop contours, no lobe list) so
+    // the return-pair drop below prices the first contour
+    // it names; anything else keeps the nominal bundle.
+    const outerSkips =
+      !isThroughCut(layer) && flown === effContours &&
+      effContours === contours && effContourPerim > 0 &&
+      lobePerims === null &&
+      (loopContours === null ||
+        (loopContours.length === contours &&
+          loopContours.every((c) => c > 0)))
+        ? outerCoincidentSkips(e, contours, perim, toolR + allowance)
+        : null;
     const coincidentReturn =
-      effContours > 1 && flown === effContours && hasStarts &&
+      (outerSkips?.has(0) ?? false) ||
+      (effContours > 1 && flown === effContours && hasStarts &&
       startDropPair(loops![firstFlying]!.start_mm) &&
       startDropPair(loops![lastFlying]!.start_mm) &&
       startDropPair(loops![firstFlying]!.offset_mm) &&
@@ -14167,7 +14479,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       loops![firstFlying]!.start_mm[0] === loops![lastFlying]!.start_mm[0] &&
       loops![firstFlying]!.start_mm[1] === loops![lastFlying]!.start_mm[1] &&
       loops![firstFlying]!.offset_mm![0] === loops![lastFlying]!.offset_mm![0] &&
-      loops![firstFlying]!.offset_mm![1] === loops![lastFlying]!.offset_mm![1];
+      loops![firstFlying]!.offset_mm![1] === loops![lastFlying]!.offset_mm![1]);
     if (useTabs && (lobePerims !== null || effContourPerim > 0) && tabThick > 0 &&
         tabs!.length_mm <= 0.01 && (flown === 1 || coincidentReturn)) {
       // Single flown contour: exact first-seg record for
@@ -14325,13 +14637,16 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       // the full-coverage corrections (its tabHeight exit
       // shortens no retract that never happens) when the
       // tab perim list aligns with the contours.
-      // Outer coincident starts (v426outercoincidentstart
-      // decision): outer (non-through-cut) contour-start
-      // coincidence has no sound stored proof (exact
-      // anchors since profilepocketislandanchor3dp, but
-      // outline_segs 3dp + tie-flip starts 31.459 apart
-      // + no direction record); nominal stands, safe
-      // over-price. Pinned profile_outer_coincident_start.
+      // Outer coincident starts
+      // (v426coincidentstartsubtract): proven from the
+      // exact outline record in both traversal directions
+      // (outerCoincidentSkips above); the nominal
+      // APPROACH_MM horizontal also leaves per proven
+      // skip when no loops[] starts price the jumps (with
+      // starts, path+ret stands — the wire jumps are not
+      // the flown contour jumps, and subtracting them
+      // would double-count). Unproven forms keep the
+      // nominal bundle (profile_outer_coincident_start).
       // Degenerate adjacency (v426degenerateadjacency): a
       // per-loop contour_i <= 0 through-cut loop is
       // generator-skipped (the tab/helical reads above
@@ -14380,7 +14695,14 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
           }
         }
       }
+      if (outerSkips !== null) {
+        for (const i of outerSkips) coincidentSkipIdx.add(i);
+      }
       const coincidentSkips = coincidentSkipIdx.size;
+      const outerApproachSkips =
+        outerSkips !== null && !hasStarts && lobePath === null
+          ? outerSkips.size
+          : 0;
       const repositionedFullLoops = tabPerimCount === effContours
         ? [...fullLoopIdx].filter((i) => !coincidentSkipIdx.has(i)).length
         : fullLoops;
@@ -14389,7 +14711,11 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
           ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
         (repositionedFullLoops * tabThick) / plunge -
         (repositionedFullLoops * tabThick) / RAPID_MM_S +
-        (lobePath !== null ? 0 : hasStarts ? path + ret : flown * APPROACH_MM) / RAPID_MM_S;
+        (lobePath !== null
+          ? 0
+          : hasStarts
+            ? path + ret
+            : (flown - outerApproachSkips) * APPROACH_MM) / RAPID_MM_S;
     }
     if (lobePath !== null) {
       // Bottom traversal reposition jumps (v426lobestart-

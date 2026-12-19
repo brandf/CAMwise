@@ -310,6 +310,65 @@ describe("proven coincident outer starts subtract the bottom bundle", () => {
     );
   });
 
+  test("tie-fragile middle contour: only the return pair proves", () => {
+    const sq: OutlineSegRecord[] = [
+      ["L", 0, 0, 20, 0],
+      ["L", 20, 0, 20, 20],
+      ["L", 20, 20, 0, 20],
+      ["L", 0, 20, 0, 0],
+    ];
+    const est: LayerEstimate = {
+      perimeter_mm: 2 * irrPerim + 80,
+      depth_mm: 8,
+      loop_count: 3,
+      outline_segs: [irrOutline(), sq, irrOutline()],
+    };
+    const control: LayerEstimate = {
+      perimeter_mm: 2 * irrPerim + 80,
+      depth_mm: 8,
+      loop_count: 3,
+    };
+    expect(
+      estProfile(layer(est), tool, stTabs) -
+        estProfile(layer(control), tool, stTabs),
+    ).toBeCloseTo(-SKIP + DROP, 9);
+  });
+
+  test("loops[] composition: no double skip, wire jumps stand", () => {
+    const loops = [
+      {
+        min_width_mm: 10,
+        perimeter_mm: 2 * Math.PI * 20,
+        start_mm: [0, 0] as [number, number],
+        offset_mm: [1, 0] as [number, number],
+      },
+      {
+        min_width_mm: 10,
+        perimeter_mm: 2 * Math.PI * 10,
+        start_mm: [40, 0] as [number, number],
+        offset_mm: [1, 0] as [number, number],
+      },
+    ];
+    // Distinct wire starts price path+ret; the outline
+    // proof subtracts only the vertical bundle (no
+    // APPROACH term to leave) plus the return drop.
+    const est: LayerEstimate = { ...tangEst, loops };
+    const control: LayerEstimate = { ...tangControl, loops };
+    expect(
+      estProfile(layer(est), tool, stTabs) -
+        estProfile(layer(control), tool, stTabs),
+    ).toBeCloseTo(-2 * (SKIP - 10 / 50) + DROP, 9);
+    // Coincident wire starts already skip via loops[]:
+    // the outline proof adds nothing.
+    const eqLoops = loops.map((l) => ({ ...l, start_mm: [20, 0] as [number, number] }));
+    expect(
+      estProfile(layer({ ...tangEst, loops: eqLoops }), tool, stTabs),
+    ).toBeCloseTo(
+      estProfile(layer({ ...tangControl, loops: eqLoops }), tool, stTabs),
+      9,
+    );
+  });
+
   test("entryExit unchanged by the proof (last anchor exit)", () => {
     const e = {
       operation: "profile" as const,

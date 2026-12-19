@@ -32,8 +32,7 @@
 //   anchors now differ in the outward's 5th decimal) and
 //   had identical outline_segs records at 3 dp (exact
 //   since v426outline3dpexact — the records now
-//   distinguish the outlines, but estProfile still takes
-//   no coincidence subtraction from them), yet their flown offset
+//   distinguish the outlines), yet their flown offset
 //   starts sit 31.459 mm apart (the farthest-corner tie
 //   flips) — subtracting a reposition on anchor/outline
 //   equality would under-price a flown reposition by the
@@ -57,6 +56,15 @@
 //   only, safe direction), pinned below; revisit if a
 //   producer emits multi-loop outer or an exact outline
 //   record lands for another reason.
+//
+// Superseded in part (v426coincidentstartsubtract): the
+// exact outline record landed (v426outline3dpexact), and
+// estProfile now offsets it with the both-directions
+// agreement guard this decision named — proven pairs
+// subtract (profile_outer_coincident_subtract.test.ts).
+// The pins below stand unchanged: anchor equality alone,
+// absent/hostile records, and the tie-flip pair still
+// price nominal exactly as here.
 //
 // Run: bun test lib/pipeline/profile_outer_coincident_start.test.ts
 import { describe, test, expect } from "bun:test";
@@ -179,9 +187,9 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
     // the outlines, but equality still would not prove
     // flown coincidence (tie-break + direction, header).
     // Exact outline records (v426outline3dpexact) also
-    // distinguish them now; estProfile takes no
-    // coincidence subtraction from either record, so the
-    // nominal price stands regardless.
+    // distinguish them now; the both-directions proof
+    // (v426coincidentstartsubtract) refuses this pair on
+    // the tie band, so the nominal price stands.
     expect(anchor(A)!.start_mm).toEqual([0, 20]);
     expect(anchor(A)!.outward_mm[0]).toBeCloseTo(-Math.SQRT1_2, 12);
     expect(anchor(A)!.outward_mm[1]).toBeCloseTo(Math.SQRT1_2, 12);
