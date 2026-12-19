@@ -826,7 +826,14 @@ describe("VALIDATION.md §4 regressions", () => {
       // at true 3D length, profile/through layers only;
       // pre-capramp stack measured 9541.3 fresh with this
       // invocation, stacked harness received 9541.4).
-      expect(planA.total_seconds).toBe(9541.4);
+      // Drain stack3 re-pin: 9541.4 -> 9546.7 (+5.3;
+      // v426tclayerbbox fresh THROUGH_CUT bbox_mm emission
+      // is the only THROUGH_CUT est diff vs HEAD — P02
+      // THROUGH_CUT 1534.0 -> 1515.9, P03 481.8 -> 505.3,
+      // all other plan-A layers identical; solo CLI
+      // identical invocation land 9546.7 / HEAD 9541.4,
+      // layers 21/flags 191 both).
+      expect(planA.total_seconds).toBe(9546.7);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
