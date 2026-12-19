@@ -171,9 +171,11 @@ describe("clipRing closing-arc interval graze (v426clipringclosingarc)", () => {
   test("flown: no island_clip_unresolved, time rejoins clipped neighbour", () => {
     const f = flown(0.05, -1);
     expect(f.skipped).toEqual([]);
-    // Base 162.992 (k0+k4 dropped); post-fix 207.510,
-    // continuous with ang10 clipped form 207.664.
-    expect(f.t).toBe(207.51);
+    // Base 162.992 (k0+k4 dropped); post-fix 207.510 on the
+    // slice base. In the drain stack the exact-arc offset
+    // guards (rrect/offsetarc) also admit the inner rings
+    // the chord guard rejected: 210.106.
+    expect(f.t).toBe(210.106);
   });
 
   test("controls: clear / no island / centre / hostile huge unchanged in kind", () => {
@@ -185,7 +187,10 @@ describe("clipRing closing-arc interval graze (v426clipringclosingarc)", () => {
     ]);
     // No island: all rings whole, nothing dropped.
     const none = rings([circ(0, 0, 60)]);
-    expect(none.rings.length).toBe(20);
+    // 23 = every k with 3.175 + k*2.54 < 60; the chord guard
+    // rejected the inner three on the slice base (20), the
+    // stack's exact-arc guards admit them.
+    expect(none.rings.length).toBe(23);
     expect(none.rings.every((r) => r.segs !== null)).toBe(true);
     expect(none.droppedRuns).toEqual([]);
     // Centre island: k0 whole.

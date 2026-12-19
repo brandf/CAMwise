@@ -71,9 +71,9 @@ describe("multi-crossing assemble", () => {
     close(areas([...outer, ...chain(star(5, 2, 20))]), [...Array(5).fill(-62.0541), 3600]);
   });
 
-  test("exactly-one crossing stays unchanged (bowtie form)", () => {
-    // symmetric bowtie cancels to nothing; unequal keeps the
-    // signed difference — both pinned as-is in this slice.
+  test("exactly-one crossing splits as bowtie lobes (bowtie composition)", () => {
+    // v426bowtieassemble in the same stack splits the
+    // exactly-one crossing into its two lobes.
     expect(
       assemble(
         chain([
@@ -83,7 +83,7 @@ describe("multi-crossing assemble", () => {
           { x: 0, y: 20 },
         ]),
       ),
-    ).toHaveLength(0);
+    ).toHaveLength(2);
     close(
       areas(
         chain([
@@ -94,7 +94,7 @@ describe("multi-crossing assemble", () => {
           { x: 0, y: 20 },
         ]),
       ),
-      [400],
+      [200, 600],
     );
   });
 

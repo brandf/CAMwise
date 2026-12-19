@@ -116,15 +116,17 @@ describe("proper-crossing outline assembly", () => {
     expect(big!).toBeCloseTo(100 + 50 * Math.PI, 0);
   });
 
-  test("multi-crossing chains stay unchanged (pentagram, two-crossing hexagon)", () => {
+  test("multi-crossing pentagram subdivides (multicross composition); two-crossing hexagon unchanged", () => {
     const star: [number, number][] = [];
     for (let k = 0; k < 5; k++) {
       const a = Math.PI / 2 + (k * 4 * Math.PI) / 5;
       star.push([20 * Math.cos(a), 20 * Math.sin(a)]);
     }
     const loops = assemble(poly(star));
-    expect(loops).toHaveLength(1);
-    expect(areas(loops)).toEqual([587.79]);
+    // v426multicrossassemble in the same stack subdivides the
+    // pentagram into its five point triangles.
+    expect(loops).toHaveLength(5);
+    expect(areas(loops)).toEqual([62.05, 62.05, 62.05, 62.05, 62.05]);
     const hex = assemble(
       poly([
         [0, 0],
