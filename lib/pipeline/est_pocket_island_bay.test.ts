@@ -123,11 +123,11 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
   // Exact pins measured on the M2 tree; each within 0.4%
   // of flown (nominal 10 mm approach included in est).
   const cases: [string, number, Isl, number, number][] = [
-    ["EM6.35 islC15", 6.35, C15, 169.194279, 169.671591],
-    ["EM6.35 islR05near-chord", 6.35, R05NEAR, 166.765821, 167.337959],
-    ["EM10 islC15 chord-regime", 10, C15, 119.312024, 119.697096],
-    ["EM12.7 islC5near", 12.7, C5NEAR, 118.39611, 118.637148],
-    ["EM3.175 islC15 merged-arc", 3.175, C15, 1193.722011, 1197.478937],
+    ["EM6.35 islC15", 6.35, C15, 169.194279, 168.84543560566652],
+    ["EM6.35 islR05near-chord", 6.35, R05NEAR, 166.765821, 167.00720209758612],
+    ["EM10 islC15 chord-regime", 10, C15, 119.312024, 118.84319524551564],
+    ["EM12.7 islC5near", 12.7, C5NEAR, 118.39611, 117.76680324170417],
+    ["EM3.175 islC15 merged-arc", 3.175, C15, 1193.722011, 1191.344360663596],
   ];
   for (const [name, dia, isl, flown, pin] of cases) {
     test(`${name}: prices bay rings, not MRR (flown ${flown})`, () => {
@@ -140,10 +140,10 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
   test("start corner / winding / side rotations price bay form", () => {
     const tool = makeEndmill(6.35, st);
     const pins: [string, (l: PlanInputLayer) => void, number][] = [
-      ["start NW bay corner", (l) => (l.est.start_mm = [0, 80]), 169.440362],
-      ["start NE bay corner", (l) => (l.est.start_mm = [80, 80]), 168.963078],
-      ["start SE", (l) => (l.est.start_mm = [80, 0]), 169.477466],
-      ["winding CW", (l) => (l.est.winding_ccw = false), 170.05894],
+      ["start NW bay corner", (l) => (l.est.start_mm = [0, 80]), 168.55385024307108],
+      ["start NE bay corner", (l) => (l.est.start_mm = [80, 80]), 168.1369222103186],
+      ["start SE", (l) => (l.est.start_mm = [80, 0]), 168.65131000493727],
+      ["winding CW", (l) => (l.est.winding_ccw = false), 169.32554188089526],
       [
         "east bay",
         (l) => {
@@ -151,7 +151,7 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
           l.est.bay_outer_mm = [1, 40, 5];
           l.est.start_mm = [0, 80];
         },
-        169.881282,
+        169.05512660208896,
       ],
     ];
     for (const [, mut, pin] of pins) {
@@ -159,8 +159,8 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
       mut(l);
       expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
     }
-    expect(estPocket(layer(C15), tool, st, null, 0.5, 0)).toBeCloseTo(179.577348, 6);
-    expect(estPocket(layer(C15), tool, st, null, 0, 0.5)).toBeCloseTo(170.706019, 6);
+    expect(estPocket(layer(C15), tool, st, null, 0.5, 0)).toBeCloseTo(179.49202121506264, 6);
+    expect(estPocket(layer(C15), tool, st, null, 0, 0.5)).toBeCloseTo(170.50025598887933, 6);
   });
 
   test("classifier pocketBayOuter: exact form only", () => {

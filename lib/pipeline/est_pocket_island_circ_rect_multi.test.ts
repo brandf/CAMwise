@@ -244,7 +244,7 @@ describe("estPocketIsland circular outer multi rect-island (v426circouterrectmul
     });
     expect(est(l)!).toBeCloseTo(73.73812764435695, 9);
   });
-  test("rect outer rect-multi refuses (multi_rect cell)", () => {
+  test("rect outer rect-multi admits (multi_rect cell, suite-debt)", () => {
     const l = {
       layer: "POCKET_D3.00", operation: "pocket", part: "P01",
       start_depth: 0, cut_depth: 3,
@@ -257,6 +257,6 @@ describe("estPocketIsland circular outer multi rect-island (v426circouterrectmul
         start_mm: [10, 20], winding_ccw: true,
       },
     } as PlanInputLayer;
-    expect(est(l)!).toBeCloseTo(71.53910761154856, 9);
+    expect(est(l)!).toBeCloseTo(97.5188008851474, 9);
   });
 });

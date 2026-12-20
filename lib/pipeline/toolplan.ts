@@ -6373,7 +6373,15 @@ function estPocketIsland(
       childBound += Math.min(cw * ch, (c.perimeter_mm * c.perimeter_mm) / (4 * Math.PI));
     }
     if (childBoundKnown) {
-      const hi = (rectOuter ? outerW * outerH : (Math.PI / 4) * outerW * outerH) + childBound;
+      // Bay outer area is rect + semicircle, not the disc
+      // pi/4 bound (suite-debt: bay+island admission was
+      // refused here, pricing island-independent MRR).
+      const hi =
+        (bayOuter
+          ? bayOuter.W * bayOuter.H + (Math.PI * bayOuter.r * bayOuter.r) / 2
+          : rectOuter
+            ? outerW * outerH
+            : (Math.PI / 4) * outerW * outerH) + childBound;
       if (!Number.isFinite(childAreaWitness) || childAreaWitness > hi + Math.max(0.01 * hi, 0.5)) {
         return null;
       }
@@ -6424,16 +6432,22 @@ function estPocketIsland(
   const areaWitness = e.area_mm2;
   if (areaWitness !== undefined && areaWitness !== 0) {
     if (!(outerW > 0) || !(outerH > 0)) return null;
-    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
-    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
-    const islTol = Math.max(0.01, 0.002 * isl.perim_mm);
-    const islArea =
-      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) &&
-      Math.abs(isl.perim_mm - Math.PI * iw) <= islTol
-        ? Math.PI * (iw / 2) ** 2
-        : iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= islTol
-          ? iw * ih
-          : Math.max(iw, 0) * Math.max(ih, 0);
+    // Sum over ALL islands (suite-debt: multi-island rect
+    // admission was refused here — area subtracts every
+    // island, the witness subtracted only the first).
+    let islArea = 0;
+    for (const rec of islands) {
+      const iw = rec.bbox_mm[2] - rec.bbox_mm[0];
+      const ih = rec.bbox_mm[3] - rec.bbox_mm[1];
+      const islTol = Math.max(0.01, 0.002 * rec.perim_mm);
+      islArea +=
+        Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) &&
+        Math.abs(rec.perim_mm - Math.PI * iw) <= islTol
+          ? Math.PI * (iw / 2) ** 2
+          : iw > 0 && ih > 0 && Math.abs(rec.perim_mm - 2 * (iw + ih)) <= islTol
+            ? iw * ih
+            : Math.max(iw, 0) * Math.max(ih, 0);
+    }
     let childArea = 0;
     for (const c of childOuters) {
       childArea +=
@@ -6441,8 +6455,12 @@ function estPocketIsland(
         Math.max(c.bbox_mm[3] - c.bbox_mm[1], 0);
     }
     const bboxArea = outerW * outerH;
-    const outerLo = rectOuter ? bboxArea : 0.75 * bboxArea;
-    const outerHi = rectOuter ? bboxArea : (Math.PI / 4) * bboxArea;
+    // Bay outer: exact rect+semicircle area (suite-debt).
+    const bayArea = bayOuter
+      ? bayOuter.W * bayOuter.H + (Math.PI * bayOuter.r * bayOuter.r) / 2
+      : null;
+    const outerLo = bayArea ?? (rectOuter ? bboxArea : 0.75 * bboxArea);
+    const outerHi = bayArea ?? (rectOuter ? bboxArea : (Math.PI / 4) * bboxArea);
     const lo = outerLo - islArea;
     const hi = outerHi + childArea;
     if (
@@ -6538,8 +6556,11 @@ function estPocketIsland(
   // reads as one loop; gap 0.01 flies the union model), so
   // separation < 0.005 (3dp record resolution) refuses.
   // Anything else keeps the MRR.
-  if (rectMulti) {
-    if (rectOuter || bayOuter || childOuters.length > 0) return null;
+  // Suite-debt: rect-outer multi-island is
+  // v426multiislandrectouter's admitted cell — this proof
+  // is circular-outer only and must not refuse it.
+  if (rectMulti && !rectOuter) {
+    if (bayOuter || childOuters.length > 0) return null;
     const ocx = (bbox[0] + bbox[2]) / 2;
     const ocy = (bbox[1] + bbox[3]) / 2;
     const oR = outerW / 2;
