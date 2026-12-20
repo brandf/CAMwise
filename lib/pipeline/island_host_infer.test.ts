@@ -294,12 +294,14 @@ describe("host inference stands down: no unique host, no proof", () => {
     });
     expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
     expect(finishes(L).fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
-    // Recorded hairline: planner refusal stands, est full.
+    // Recorded hairline: clip-aware finish partial-admits
+    // (note names clipped loop), est full stands.
     const hair = layer({
       islands: [island([55.5, 40, 75.5, 60], { wall_gap_mm: 0.004 })],
     });
     expect(estFinish(hair, em635, st, [])).toBeCloseTo(full, 3);
-    expect(finishes(hair).fin).toEqual([]);
+    expect(finishes(hair).fin.length).toBeGreaterThan(0);
+    expect(finishes(hair).fin[0]!.note).toContain("clips loop 1 of 2");
   });
 
   test("child-hosted island: child subtracts, parent loop not inferred", () => {

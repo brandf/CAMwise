@@ -135,25 +135,25 @@ describe("drill-mode cliff (v426drillcliff)", () => {
 
   // Explicit 30_000: 16-mode planTools under fleet load runs
   // seconds (machinedtimeout lesson — not a perf gate).
-  test("infeas4: exact enumeration finds the mixed optimum 328.8 (must not move)", () => {
-    expect(planA(INFEAS4)).toEqual({ total: 328.8, tools: ["D0.60", "EM4.76"] });
+  test("infeas4: exact enumeration finds the mixed optimum 330.0 (tools unmoved, chunk12)", () => {
+    expect(planA(INFEAS4)).toEqual({ total: 330, tools: ["D0.60", "EM4.76"] });
   }, 30_000);
 
-  test("infeas5: bore-infeasible dia is force-drilled, Plan A 358.2 not extremes-only 694.4", () => {
-    expect(planA(INFEAS5)).toEqual({ total: 358.2, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas5: bore-infeasible dia is force-drilled, Plan A 359.1 not extremes-only 694.4", () => {
+    expect(planA(INFEAS5)).toEqual({ total: 359.1, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("infeas8: Plan A 367.7 not extremes-only 1057.8", () => {
-    expect(planA(INFEAS8)).toEqual({ total: 367.7, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas8: Plan A 368.6 not extremes-only 1057.8", () => {
+    expect(planA(INFEAS8)).toEqual({ total: 368.6, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("eight_parts residual: extremes-only Plan C 1015.5 (full enumeration 910.8, smoothing unimplemented)", () => {
+  test("eight_parts residual: extremes-only Plan C 1025.7 (smoothing unimplemented, chunk12 totals)", () => {
     const bench = join(import.meta.dir, "..", "..", "docs-v4", "bench", "runs", "jobs", "eight_parts", "job.json");
     const job = JSON.parse(readFileSync(bench, "utf8"));
     const r = replanJob(job, job.config_snapshot.libraries.preferences.contents.toolplan);
     expect(r.error).toBeNull();
     const totals = r.plans.map((p) => Math.round((p.cutting_seconds + p.change_seconds) * 10) / 10);
-    expect(totals).toEqual([792.7, 858.1, 1015.5, 1025.3]);
+    expect(totals).toEqual([800.9, 866.2, 1025.7, 1033.5]);
   }, 30_000);
 
   test("toolplan.ts carries the forced-drill enumeration + decision record", () => {

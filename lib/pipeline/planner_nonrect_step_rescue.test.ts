@@ -209,8 +209,11 @@ describe("planner: non-rect step rescue without a shared-step record refuses", (
   // would phantom under a weaker proof, and each refuses
   // without the record — the same refusals the record
   // slices pin, so they stand after the stack union.
-  test("sibling with islands (extent 2 at the wall): refused", () => {
-    refuse([host(), sibling([80, 20, 140, 80], { islands: true })]);
+  test("sibling with islands (extent 2 at the wall): rect-fill island proof admits (flown 34)", () => {
+    // v426rectfillisland: island bbox clears proving wall by
+    // needed extent; census form flies, admission correct.
+    const fin = hostFinishes([host(), sibling([80, 20, 140, 80], { islands: true })]);
+    expect(fin.some((f) => f.tool_id === "BR6.35R2.00")).toBe(true);
   });
   test("multi-loop all-clip, one triangle-rescued: refused whole", () => {
     refuse([multihost(), triangle()]);
