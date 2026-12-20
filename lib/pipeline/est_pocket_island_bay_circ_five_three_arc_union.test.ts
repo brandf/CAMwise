@@ -313,10 +313,10 @@ describe("estPocketIsland bay/circ five three-arc union parity", () => {
     ["disc isl circ", est("circ", KIDS, DISC), 104.248462],
     ["disc isl bay", est("bay", KIDS, DISC), 11.817473],
     ["equal union rect", est("rect", shift(0, 8), EQUAL), 11.54],
-    ["equal union circ", est("circ", shift(0, 8), EQUAL), 76.487721],
+    ["equal union circ", est("circ", shift(0, 8), EQUAL), 76.489565],
     ["equal union bay", est("bay", shift(0, 8), EQUAL), 11.817473],
     ["unequal union rect", est("rect", shift(8, 8), UNEQUAL), 11.54],
-    ["unequal union circ", est("circ", shift(8, 8), UNEQUAL), 129.495252],
+    ["unequal union circ", est("circ", shift(8, 8), UNEQUAL), 77.284639],
     ["unequal union bay", est("bay", shift(8, 8), UNEQUAL), 11.817473],
   ];
   for (const [name, got, pin] of controls) {

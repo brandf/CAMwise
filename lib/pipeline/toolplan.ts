@@ -7580,6 +7580,19 @@ function estPocketIsland(
       }
       if (raw.length > 1024) return null;
     }
+    // Major-arc guard (drain stack5 composition,
+    // baycirc x outline): analytic pricing is proven
+    // only for arc spans <= 180deg (bite/bulge/half-disc
+    // 180, three-arc union 167; four-child circ est
+    // 88.407 vs flown 87.893). A major arc (>180, e.g.
+    // unequal two-disc union big arc 312.9deg) prices
+    // 129.495 vs flown 90.429 (+43%) where the sampled
+    // path priced 77.285; equal union (227deg arcs)
+    // analytic 76.488 vs sampled 76.490, flown 89.610.
+    // Span>180 outlines keep the sampled/disc path
+    // byte-identical to HEAD; no regression, residual
+    // generic-circ misprice unchanged.
+    if (raw.some((q) => q.kind === "arc" && q.span > Math.PI + 1e-9)) return null;
     const primStart = (q: OutlinePrim): [number, number] =>
       q.kind === "line"
         ? [q.ax, q.ay]
