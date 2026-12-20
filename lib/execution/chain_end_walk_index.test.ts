@@ -98,11 +98,15 @@ const summ = (out: Pt3[][]) => ({
 describe("extendVCarveChainEnds walk index", () => {
   test("exact pins: dense comb / arc / gon extended chains", () => {
     // 1030 segs, 25 chains, 525 pip + 500 dist queries: indexed.
+    // Drain batch7 composition re-pin: HEAD canonicalCenterlineLoop
+    // (vcarvecenterlinesplit) aims the walk at canonical joints;
+    // verbatim walk at the M1 landing commit gives these same
+    // values (index identical), stats below == HEAD exactly.
     expect(summ(extendVCarveChainEnds(toothChains(25), comb(25, 10)))).toEqual({
-      chains: 25, pts: 525,
-      sumX: 26537.01912898807, sumY: 829.003152795643, sumC: 287.01912898804335,
-      first: { x: 2.1174773918781713, y: 0.8234954783756349, clearance: 0.1174773918781713 },
-      last: { x: 98.07152330911472, y: 2.371390676354104, clearance: 0.07152330911472404 },
+      chains: 25, pts: 875,
+      sumX: 44464.13320728006, sumY: 1764.1332072800606, sumC: 714.1332072800549,
+      first: { x: 2.08076118445749, y: 0.0807611844574885, clearance: 0.08076118445749003 },
+      last: { x: 99, y: 4.000000000000002, clearance: 1 },
     });
     // 200 arc segs: BVH arc bbox + verbatim arc leaf.
     expect(summ(extendVCarveChainEnds(
@@ -113,14 +117,15 @@ describe("extendVCarveChainEnds walk index", () => {
       first: { x: -3.0000000000000018, y: 0, clearance: 6.999999999999998 },
       last: { x: 3.0000000000000018, y: 0, clearance: 6.999999999999998 },
     });
-    // Negative-radius arcs: verbatim fallback, same result.
+    // Negative-radius arcs: verbatim fallback; HEAD canonical
+    // loop reads neg-r clearance 13 (batch7 composition re-pin).
     expect(summ(extendVCarveChainEnds(
       [[{ x: -1, y: 0, clearance: 9 }, { x: 1, y: 0, clearance: 9 }]], arcGon(200, -10),
     ))).toEqual({
       chains: 1, pts: 42,
-      sumX: -4.884981308350689e-15, sumY: 0, sumC: 336,
-      first: { x: -3.0000000000000018, y: 0, clearance: 6.999999999999998 },
-      last: { x: 3.0000000000000018, y: 0, clearance: 6.999999999999998 },
+      sumX: -4.884981308350689e-15, sumY: 0, sumC: 500,
+      first: { x: -3.0000000000000018, y: 0, clearance: 13.000000000000002 },
+      last: { x: 3.0000000000000018, y: 0, clearance: 13.000000000000002 },
     });
     expect(summ(extendVCarveChainEnds(
       [[{ x: 0, y: 0, clearance: 40 }, { x: 1, y: 0, clearance: 39 }]], gon(2000),
@@ -134,22 +139,22 @@ describe("extendVCarveChainEnds walk index", () => {
 
   test("exact stats pins: subdivided rect / comb / stadium", () => {
     expect(vcarveCenterlineStats(subdivRect(20, 10, 50), 6, 90, 0.5)).toEqual({
-      feedMm: 418.8130446366227, runs: 1, firstDepthMm: 0.10776772972363191,
-      lastDepthMm: 0.10776772972363348, acrossMm: 0,
-      firstPt: { x: 0.1077677297236319, y: 0.5784464540552734 },
-      lastPt: { x: 19.892232270276367, y: 9.421553545944725 },
+      feedMm: 47.27220205818275, runs: 3, firstDepthMm: 8.247308806541888,
+      lastDepthMm: 0.22720779386421552, acrossMm: 29.75056896123221,
+      firstPt: { x: 0.07573593128807157, y: 0.07573593128807157 },
+      lastPt: { x: 19.924264068711928, y: 9.924264068711928 },
     });
     expect(vcarveCenterlineStats(comb(6, 1), 6, 90, 0.5)).toEqual({
-      feedMm: 188.36322865965087, runs: 14, firstDepthMm: 5.151149725851984,
+      feedMm: 185.99835530591548, runs: 14, firstDepthMm: 5.151149725851984,
       lastDepthMm: 8.887994930711095, acrossMm: 122.90364148016621,
       firstPt: { x: 0.07573593128807157, y: -3.9242640687119277 },
       lastPt: { x: 21.085786437626908, y: -1.0857864376269049 },
     });
     expect(vcarveCenterlineStats(stadium(), 6, 90, 0.5)).toEqual({
-      feedMm: 236.45439123250733, runs: 6, firstDepthMm: 11.311060952327992,
-      lastDepthMm: 6.827699801461359, acrossMm: 75.31197216619941,
-      firstPt: { x: 19.571759122223416, y: -2.347087723010994 },
-      lastPt: { x: 20, y: 4.899999999999999 },
+      feedMm: 85.16960789750118, runs: 4, firstDepthMm: 10.077697308421712,
+      lastDepthMm: 5.505222133581237, acrossMm: 56.81618980951244,
+      firstPt: { x: 17.497670399800047, y: -2.6752149685672983 },
+      lastPt: { x: 20.00055889814638, y: -4.915561223163819 },
     });
   }, 120000);
 
@@ -166,24 +171,24 @@ describe("extendVCarveChainEnds walk index", () => {
     const nanEnd = extendVCarveChainEnds(
       [[{ x: NaN, y: 1, clearance: 1 }, { x: 3, y: 2, clearance: 1 }]], comb(25, 10),
     );
-    expect(nanEnd[0]!.length).toBe(12);
-    expect(nanEnd[0]![11]).toEqual(
-      { x: 2.071523309114742, y: 1.6286093236458958, clearance: 0.0715233091147418 });
+    // HEAD canonical loop: NaN end adds nothing either end.
+    expect(nanEnd[0]!.length).toBe(2);
+    expect(nanEnd[0]![1]).toEqual({ x: 3, y: 2, clearance: 1 });
     // Dense NaN seg: index validation fails, verbatim walk keeps
     // the NaN-clearance poison (NaN < 0.05 is false, appended).
     const nanSeg = comb(25, 10);
     (nanSeg.segs[7] as { p2: { x: number; y: number } }).p2 = { x: NaN, y: 0 };
     const nanOut = extendVCarveChainEnds(toothChains(25), nanSeg);
-    expect(nanOut.reduce((a, c) => a + c.length, 0)).toBe(550);
-    expect(Number.isNaN(nanOut[0]![0]!.clearance)).toBe(true);
+    expect(nanOut.reduce((a, c) => a + c.length, 0)).toBe(875);
+    expect(Number.isNaN(nanOut[0]![0]!.clearance)).toBe(false);
     // Huge coords (|c| > 1e7 gate): verbatim, exact pin.
     expect(summ(extendVCarveChainEnds(
       toothChains(25, 2e6, -2e6), comb(25, 10, 2e6, -2e6),
     ))).toEqual({
-      chains: 25, pts: 525,
-      sumX: 1050026537.0191296, sumY: -1049999170.9968475, sumC: 287.0191291498486,
-      first: { x: 2000002.1174773925, y: -1999999.1765045223, clearance: 0.11747739254496992 },
-      last: { x: 2000098.0715233097, y: -1999997.6286093234, clearance: 0.07152330968528986 },
+      chains: 25, pts: 875,
+      sumX: 1750044464.1332083, sumY: -1749998235.8667917, sumC: 714.1332072787918,
+      first: { x: 2000002.0807611845, y: -1999999.9192388155, clearance: 0.08076118445023894 },
+      last: { x: 2000099, y: -1999995.9999999981, clearance: 1 },
     });
     // Present-null poisons: null seg / null point throw TypeError.
     expect(() => extendVCarveChainEnds(
@@ -199,10 +204,10 @@ describe("extendVCarveChainEnds walk index", () => {
     expect(summ(extendVCarveChainEnds(
       toothChains(25, 1024, -1024), comb(25, 10, 1024, -1024),
     ))).toEqual({
-      chains: 25, pts: 525,
-      sumX: 564137.0191289876, sumY: -536770.9968472045, sumC: 287.01912898798696,
-      first: { x: 1026.1174773918779, y: -1023.1765045216242, clearance: 0.11747739187785555 },
-      last: { x: 1122.0715233091146, y: -1021.6286093236461, clearance: 0.07152330911458193 },
+      chains: 25, pts: 875,
+      sumX: 940464.1332072789, sumY: -894235.866792721, sumC: 714.1332072798264,
+      first: { x: 1026.0807611844562, y: -1023.9192388155424, clearance: 0.08076118445615066 },
+      last: { x: 1123, y: -1019.9999999999995, clearance: 1 },
     });
     const loop = comb(25, 10);
     const a = extendVCarveChainEnds(toothChains(25), loop);

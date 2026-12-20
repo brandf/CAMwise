@@ -824,7 +824,18 @@ function slitWidthStands(
     typeof minWidth === "number" &&
     Number.isFinite(minWidth) &&
     minWidth > 2 * wallOff - 0.021 &&
-    minWidth < 2 * wallOff
+    minWidth < 2 * wallOff &&
+    // Slit-capable corroboration (drain batch7 composition,
+    // pocketringwidth x slitbandguard): per-ring min_width_mm
+    // is now emitted on EVERY pocket ring, so a bare band
+    // width no longer proves a slit-capable outline — a
+    // stadium/disc slit (width 6.34, collapse 3.17, flies
+    // nothing) phantom-stood +13.15 s. Require the producer
+    // gate slitMinWidthMm used: collapse exceeds width/2 by
+    // the offsetter slit tolerance. Rect-proof and loops[]
+    // corroboration forms (loopSlitStands/childSlitStands)
+    // are unaffected.
+    collapse > minWidth / 2 + 0.01
   );
 }
 

@@ -4103,6 +4103,8 @@ function wallGapDistTree(
     }
     return best;
   };
+}
+
 /** Proving-gap / FaceSeg recompute memo
  * (v426gapfacesegrecompute, secondarcdisttree §4.1): the
  * classifier island sequence recomputes islandWallGapMm

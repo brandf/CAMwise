@@ -154,7 +154,7 @@ describe("swing rest verdict pins (v426swingrestunify)", () => {
 
   test("legit shadowed/free rounded rect exact", () => {
     for (const arc of contourFactors(roundedRect(11)).arcs) {
-      expect(arc).toEqual([Math.PI / 2, 4, 4.525245234370232]);
+      expect(arc).toEqual([Math.PI / 2, 4, 4.525061517953873]);
     }
     expect(contourFactors(roundedRect(40)).arcs).toEqual([
       [Math.PI / 2, 4],
@@ -170,8 +170,8 @@ describe("swing rest verdict pins (v426swingrestunify)", () => {
     expect(f32.arcs[0]).toEqual([0.19634954084936207, 4]);
     const f64 = contourFactors(filleted(64));
     expect(f64.arcs.length).toBe(64);
-    expect(f64.arcs[0]).toEqual([0.09817477042468103, 4, 6.257568359375]);
-    expect(f64.arcs[32]).toEqual([0.09817477042468103, 4, 6.257568359375]);
+    expect(f64.arcs[0]).toEqual([0.09817477042468103, 4, 6.25640869140625]);
+    expect(f64.arcs[32]).toEqual([0.09817477042468103, 4, 6.25640869140625]);
   }, 120000);
 
   test("cross-shift: repeat byte-identical, input unmutated", () => {

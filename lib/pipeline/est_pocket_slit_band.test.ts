@@ -241,6 +241,16 @@ describe("pocket/child/island slit-band collapse proofs", () => {
   test("controls: uncorroborated / below-band / exact / hostile still drop", () => {
     // Pocket: no loops, no ring bbox — guard band drops.
     expect(estPocket(pocketA(3.17), tool, st)).toBeCloseTo(245.5572445964748, 6);
+    // Pocket: bare ring min_width (always emitted since
+    // pocketringwidth) does not corroborate a slit — stadium
+    // form (perim 35.24, shrink 6.283) flies nothing and must
+    // not phantom-stand (drain batch7 composition).
+    const stadium = pocketA(3.17, {}, { min_width_mm: 6.34 });
+    (stadium.est.loop_rings![1] as { perim_mm: number }).perim_mm = 35.24;
+    (stadium.est.loop_rings![1] as { shrink: number }).shrink = 6.283;
+    (stadium.est as { perimeter_mm: number }).perimeter_mm = 355.24;
+    (stadium.est as { shrink: number }).shrink = 14.283;
+    expect(estPocket(stadium, tool, st)).toBeCloseTo(245.5572445964748, 6);
     // Pocket: collapse at/below wallOff-0.01 drops even corroborated.
     expect(estPocket(pocketA(3.165, LOOPS_SLIT), tool, st)).toBeCloseTo(245.5572445964748, 6);
     // Pocket: hostile / below-band / exact min_width vetoes nothing.
