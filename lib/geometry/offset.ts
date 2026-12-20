@@ -1852,7 +1852,7 @@ export function vcarveFlatStats(
       if (connectNear(px, py)) return false;
       const p = { x: from.x + (to.x - from.x) * (i / m), y: from.y + (to.y - from.y) * (i / m) };
       if (!pointInLoopExact(p, loop)) return false;
-      if (distToLoopExact(p, loop) < inset - 0.005) return false;
+      if (distToLoopExact(p, loop) < inset - 0.01) return false; // connectalign floor, HEAD exact recheck aligned
     }
     return true;
   };
