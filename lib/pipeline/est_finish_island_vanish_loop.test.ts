@@ -38,6 +38,21 @@
 // Absent/incomplete/inconsistent/hostile records price as
 // today, never invented.
 //
+// Suite-debt chunk7 adjudication (Dec 20): unknown-sibling
+// forms are superseded by v426vanishstepedge (flown: a deeper
+// annulus sharing a vanishing arc loop flies its offset-0
+// ring, so unknown siblings guard the drop and price the
+// perim bound; production always passes the layer list).
+// Unknown A decomposes exact: clean 11.2428 + bound
+// (52+hypot(52,8))/30=3.4871 + island 3.2187 + 3 entries
+// 2.880 = 20.828584; B bound+island+2 entries = 8.625760;
+// H = 44.230224 + island phantom 4.178701. Known-empty
+// siblings keep the flown drop (generator hostiles below).
+// Filled-notch form remains a named residual: the ledge
+// record (orig 1 of perim 52) proves no filled-outline
+// collapse, vanishingProven's filled exception stands
+// (safe over-price 19.154090 vs flown-form 12.202823).
+//
 // Run: bun test lib/pipeline/est_finish_island_vanish_loop.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
@@ -127,27 +142,31 @@ const H = {
 };
 
 describe("estFinish: island of a vanishing loop prices nothing", () => {
-  test("multi-loop attributed, siblings unknown: island drops (14.975)", () => {
-    // Base 19.154, phantom 4.179 (§0 flies clean loop only).
-    expect(estFinish(pocket({ ...A }), tool, st)).toBeCloseTo(12.202823, 6) /* vanishfinish flat/entry composition, measured on stack */;
+  test("multi-loop attributed, siblings unknown: step-edge bound stands", () => {
+    expect(estFinish(pocket({ ...A }), tool, st)).toBeCloseTo(20.828584, 6);
+    expect(estFinish(pocket({ ...A }), tool, st, [])).toBeCloseTo(12.202823, 6);
   });
 
-  test("single vanishing loop + island, siblings unknown (2.773)", () => {
-    expect(estFinish(pocket({ ...B }), tool, st)).toBeCloseTo(0, 6) /* vanishfinish flat/entry composition, measured on stack */;
+  test("single vanishing loop + island, siblings unknown: bound stands", () => {
+    expect(estFinish(pocket({ ...B }), tool, st)).toBeCloseTo(8.625760, 6);
+    expect(estFinish(pocket({ ...B }), tool, st, [])).toBe(0);
   });
 
   test("single loop, no loop_index: implicit attribution drops", () => {
     const est = { ...B, islands: [island(28, [5, 1, 15, 5])] };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(0, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(8.625760, 6);
+    expect(estFinish(pocket(est), tool, st, [])).toBe(0);
   });
 
   test("collapse exactly toolR drops; just above stands", () => {
     const at = { ...A, loop_rings: [ring(52, 8, 3.175, [0, 0, 20, 6]), A.loop_rings[1]!] };
-    expect(estFinish(pocket(at), tool, st)).toBeCloseTo(12.202823, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(at), tool, st)).toBeCloseTo(20.828584, 6);
+    expect(estFinish(pocket(at), tool, st, [])).toBeCloseTo(12.202823, 6);
     const above = { ...A, loop_rings: [ring(52, 8, 3.176, [0, 0, 20, 6]), A.loop_rings[1]!] };
     expect(estFinish(pocket(above), tool, st)).toBeCloseTo(19.154090, 6) /* vanishfinish flat/entry composition, measured on stack */;
     const zero = { ...A, loop_rings: [ring(52, 8, 0, [0, 0, 20, 6]), A.loop_rings[1]!] };
-    expect(estFinish(pocket(zero), tool, st)).toBeCloseTo(12.202823, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(zero), tool, st)).toBeCloseTo(20.828584, 6);
+    expect(estFinish(pocket(zero), tool, st, [])).toBeCloseTo(12.202823, 6);
   });
 
   test("clip-proven sibling loop composes: early-return path drops too", () => {
@@ -174,8 +193,10 @@ describe("estFinish: island of a vanishing loop prices nothing", () => {
   });
 
   test("vanishing child host: its island drops (44.230)", () => {
-    // Base 48.409, phantom 4.179 (§0 moves identical without).
-    expect(estFinish(pocket({ ...H }), tool, st)).toBeCloseTo(44.230224, 6);
+    // Unknown siblings: island phantom 4.178701 stands
+    // (step-edge guard); known-empty drops it (§0 flown).
+    expect(estFinish(pocket({ ...H }), tool, st)).toBeCloseTo(48.408924, 6);
+    expect(estFinish(pocket({ ...H }), tool, st, [])).toBeCloseTo(44.230224, 6);
   });
 });
 
@@ -185,12 +206,18 @@ describe("estFinish: vanishing-island controls price as today", () => {
       ...A,
       islands: [island(62.832, [160, 40, 180, 60], { loop_index: 1, wall_gap_mm: 10 })],
     };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(18.694420, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    // Unknown: vanishing sibling loop prices its bound
+    // beside the flown loop + island (decomposed header).
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(23.141479, 6);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(18.694420, 6);
   });
 
   test("no attribution record: multi-loop island without loop_index stands", () => {
     const est = { ...A, islands: [island(28, [5, 1, 15, 5])] };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(16.381524, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(20.828584, 6);
+    // Known-empty: inferredIslandHost resolves the island
+    // to the vanishing loop by containment, drop fires.
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(12.202823, 6);
   });
 
   test("loop_index without loop_rings stands", () => {
@@ -233,11 +260,14 @@ describe("estFinish: vanishing-island controls price as today", () => {
     expect(estFinish(pocket(perimOff), tool, st))
       .toBeCloseTo(estFinish(pocket(perimOffFlown), tool, st), 9);
     expect(estFinish(pocket({ ...A, island_count: 2 }), tool, st))
-      .toBeCloseTo(16.381524, 6) /* vanishfinish flat/entry composition, measured on stack */;
+      .toBeCloseTo(20.828584, 6);
+    expect(estFinish(pocket({ ...A, island_count: 2 }), tool, st, []))
+      .toBeCloseTo(16.381524, 6);
     const outOfRange = {
       ...A, islands: [island(28, [5, 1, 15, 5], { loop_index: 7 })],
     };
-    expect(estFinish(pocket(outOfRange), tool, st)).toBeCloseTo(16.381524, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(outOfRange), tool, st)).toBeCloseTo(20.828584, 6);
+    expect(estFinish(pocket(outOfRange), tool, st, [])).toBeCloseTo(16.381524, 6);
   });
 
   test("flown child host: child + island both price", () => {
@@ -325,7 +355,7 @@ describe("generator hostile: vanishing loop flies no island", () => {
       [pocket({ ...A })]);
     expect(moves).toBe(5);
     expect(skipped).toEqual(["tool_too_large"]);
-    expect(estFinish(pocket({ ...A }), tool, st)).toBeCloseTo(12.202823, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket({ ...A }), tool, st, [])).toBeCloseTo(12.202823, 6);
   });
 
   test("vanishing child + island: moves as without them, est drops island", () => {
@@ -338,6 +368,6 @@ describe("generator hostile: vanishing loop flies no island", () => {
       [pocket({ ...H })]);
     expect(withChild.moves).toBe(without.moves);
     expect(withChild.skipped).toEqual(["tool_too_large"]);
-    expect(estFinish(pocket({ ...H }), tool, st)).toBeCloseTo(44.230224, 6);
+    expect(estFinish(pocket({ ...H }), tool, st, [])).toBeCloseTo(44.230224, 6);
   });
 });

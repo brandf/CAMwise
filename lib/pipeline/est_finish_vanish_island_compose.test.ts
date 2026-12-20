@@ -42,6 +42,14 @@
 // entries prove nothing), beside the clipped skip. Every
 // other path/form byte-identical.
 //
+// Suite-debt chunk7: unknown-sibling A/B/AV superseded by
+// v426vanishstepedge bound pricing (decomposed in
+// est_finish_island_vanish_loop header; AV unknown =
+// 2 bounds + 2 islands + 4 entries = 17.251520, measured
+// fresh); malformed-notch pin superseded by
+// v426malformednotchasym 4425ed51 (G 18.044201 -> 23.018523,
+// island stands with main).
+//
 // Run: bun test lib/pipeline/est_finish_vanish_island_compose.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
@@ -183,7 +191,7 @@ describe("estFinish composition controls stand", () => {
       island_count: 1,
       islands: [island(28, [5, 1, 15, 5], { loop_index: 0 })],
     };
-    expect(estFinish(pocket(A), tool, st)).toBeCloseTo(12.202823, 6);
+    expect(estFinish(pocket(A), tool, st)).toBeCloseTo(20.828584, 6);
     expect(estFinish(pocket(A), tool, st, [])).toBeCloseTo(12.202823, 6);
     const B = {
       perimeter_mm: 52, depth_mm: 8, loop_count: 1, shrink: 8,
@@ -192,7 +200,8 @@ describe("estFinish composition controls stand", () => {
       island_count: 1,
       islands: [island(28, [5, 1, 15, 5], { loop_index: 0 })],
     };
-    expect(estFinish(pocket(B), tool, st)).toBe(0);
+    expect(estFinish(pocket(B), tool, st)).toBeCloseTo(8.625760, 6);
+    expect(estFinish(pocket(B), tool, st, [])).toBe(0);
     const AV = {
       perimeter_mm: 104, depth_mm: 8, loop_count: 2, shrink: 16,
       bbox_mm: [0, 0, 200, 80] as Bbox,
@@ -203,7 +212,7 @@ describe("estFinish composition controls stand", () => {
         island(28, [105, 1, 115, 5], { loop_index: 1 }),
       ],
     };
-    expect(estFinish(pocket(AV), tool, st)).toBe(0);
+    expect(estFinish(pocket(AV), tool, st)).toBeCloseTo(17.251520, 6);
     expect(estFinish(pocket(AV), tool, st, [])).toBe(0);
   });
 
@@ -217,9 +226,9 @@ describe("estFinish composition controls stand", () => {
     expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(23.018523, 6);
   });
 
-  test("malformed notch entry: main reader proves nothing (18.044 decision pin)", () => {
+  test("malformed notch entry: proves nothing, island stands with main (23.019)", () => {
     const est = { ...G, loop_rings: [ring(240, 8, 3.0, [0, 0, 60, 60], [null as never]), G.loop_rings[1]!, G.loop_rings[2]!] };
-    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(18.044201, 6);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(23.018523, 6);
   });
 
   test("cross-shift: same record re-priced across sibling knowledge, unmutated", () => {
