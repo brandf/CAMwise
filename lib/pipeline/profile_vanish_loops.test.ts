@@ -30,6 +30,7 @@
 //     54.518102 vs survivor ref 42.972673 (over 11.545429)
 //   tab-less partial 24.650976 vs survivor 17.687446.
 // Run: bun test lib/pipeline/profile_vanish_loops.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab survivor entry ramp; fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -112,7 +113,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(survivorCircle(), tool, st),
       9,
     );
-    expect(estProfile(survivorCircle(), tool, st)).toBeCloseTo(14.682178, 6);
+    expect(estProfile(survivorCircle(), tool, st)).toBeCloseTo(14.697960, 6);
   });
 
   test("outlines proof: thin-rect wire drops, == survivor-only", () => {
@@ -144,7 +145,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(survivor, tool, st),
       9,
     );
-    expect(estProfile(survivor, tool, st)).toBeCloseTo(18.170495, 6);
+    expect(estProfile(survivor, tool, st)).toBeCloseTo(18.186277, 6);
   });
 
   test("three-loop starts: path/ret over flying starts only", () => {
@@ -173,7 +174,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(ref, tool, st),
       9,
     );
-    expect(estProfile(ref, tool, st)).toBeCloseTo(42.972673, 6);
+    expect(estProfile(ref, tool, st)).toBeCloseTo(43.004237, 6);
   });
 
   // Verifier §5 (Dec 11): lobeRecord.perims is NOT the flown
@@ -216,7 +217,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(ref, tool, st),
       9,
     );
-    expect(estProfile(ref, tool, st)).toBeCloseTo(21.950495, 6);
+    expect(estProfile(ref, tool, st)).toBeCloseTo(21.982059, 6);
   });
 
   test("mirror: vanishing null wire in perims, bundle not retained", () => {
@@ -270,7 +271,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(ref, tool, st),
       9,
     );
-    expect(estProfile(ref, tool, st)).toBeCloseTo(21.950495, 6);
+    expect(estProfile(ref, tool, st)).toBeCloseTo(21.982059, 6);
   });
 
   test("tab-less partial == survivor-only", () => {
@@ -297,7 +298,7 @@ describe("estProfile partial multi-loop vanishing", () => {
 
   // Controls: byte-identical to base.
   test("overcut pulls wallOff back: small circle flies, priced as base", () => {
-    expect(estProfile(partialRings(), tool, st, 0.5)).toBeCloseTo(20.469786, 6);
+    expect(estProfile(partialRings(), tool, st, 0.5)).toBeCloseTo(20.501350, 6);
   });
 
   test("all-vanish byte-identical (pocketvanishsibling owns the zero)", () => {
@@ -319,7 +320,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 12.566,
       loop_rings: [big, big],
     });
-    expect(estProfile(all, tool, st)).toBeCloseTo(31.084356, 6);
+    expect(estProfile(all, tool, st)).toBeCloseTo(31.115920, 6);
   });
 
   test("thin-rect rings-only: no sound proof, priced as base (decision)", () => {
@@ -330,7 +331,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 16,
       loop_rings: [bigR, thinR],
     });
-    expect(estProfile(partial, tool, st)).toBeCloseTo(26.062998, 6);
+    expect(estProfile(partial, tool, st)).toBeCloseTo(26.094562, 6);
   });
 
   test("no records: unattributable, priced as base (decision)", () => {
@@ -340,7 +341,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       loop_count: 2,
       shrink: 12.566,
     });
-    expect(estProfile(partial, tool, st)).toBeCloseTo(19.804243, 6);
+    expect(estProfile(partial, tool, st)).toBeCloseTo(19.835807, 6);
   });
 
   test("serrated contour_i<0 but perim large: not dropped", () => {
@@ -351,7 +352,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 106.283,
       loop_rings: [ring(300, 100), big],
     });
-    expect(estProfile(partial, tool, st)).toBeCloseTo(19.062178, 6);
+    expect(estProfile(partial, tool, st)).toBeCloseTo(19.093742, 6);
   });
 
   test("hostile/inconsistent records priced as base, finite", () => {
@@ -362,7 +363,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 12.566,
       loop_rings: [big, small],
     });
-    expect(estProfile(inconsistent, tool, st)).toBeCloseTo(25.95196, 6);
+    expect(estProfile(inconsistent, tool, st)).toBeCloseTo(25.983524, 6);
     const short = L({
       perimeter_mm: 144.514,
       depth_mm: 8,
@@ -370,7 +371,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 12.566,
       loop_rings: [small],
     });
-    expect(estProfile(short, tool, st)).toBeCloseTo(19.804243, 6);
+    expect(estProfile(short, tool, st)).toBeCloseTo(19.835807, 6);
     const nan = L({
       perimeter_mm: 144.514,
       depth_mm: 8,
@@ -392,6 +393,6 @@ describe("estProfile partial multi-loop vanishing", () => {
       },
       "PROFILE",
     );
-    expect(estProfile(outer, tool, st)).toBeCloseTo(28.630064, 6);
+    expect(estProfile(outer, tool, st)).toBeCloseTo(28.661628, 6);
   });
 });

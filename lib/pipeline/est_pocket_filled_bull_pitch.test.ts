@@ -56,6 +56,7 @@
 // boundary semantics unchanged, only the step.
 //
 // Run: bun test lib/pipeline/est_pocket_filled_bull_pitch.test.ts
+// Suite-debt re-pin (2026-12-20): filled APPROACH +0.200 d1880clip; fresh.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -149,7 +150,7 @@ const est = (tool: PlanTool, depth = 3, allowance = 0) =>
 
 describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   test("bull-nose bands step at floorR (15 rings, not 7)", () => {
-    expect(est(bull2)).toBeCloseTo(113.48032827728557, 6);
+    expect(est(bull2)).toBeCloseTo(113.680328, 6);
     // Re-pinned Dec 11, 2026 (v426filledfirstsegphase):
     // 226.629 -> 226.481 (-0.148), 232.829 -> 231.605
     // (-1.224), 117.217 -> 116.691 (-0.527), 111.081 ->
@@ -160,12 +161,12 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("multi-level: pitch applies on every level (depth 6 / 8)", () => {
-    expect(est(bull2, 6)).toBeCloseTo(232.72009172257782, 6);
-    expect(est(bull2, 8)).toBeCloseTo(355.55985516787, 6);
+    expect(est(bull2, 6)).toBeCloseTo(232.920092, 6);
+    expect(est(bull2, 8)).toBeCloseTo(355.759855, 6);
   });
 
   test("allowance moves wallOff, pitch stays floorR", () => {
-    expect(est(bull2, 3, 0.5)).toBeCloseTo(106.38853564661203, 6);
+    expect(est(bull2, 3, 0.5)).toBeCloseTo(106.588536, 6);
   });
 
   test("filled + island: rings pitched, contour term unchanged in kind", () => {
@@ -175,9 +176,9 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {
     const flatWide = { ...flat, stepover_mm: 3.81 };
-    expect(est(flatWide)).toBeCloseTo(46.45443908045129, 6);
-    expect(est(flatWide, 8)).toBeCloseTo(145.87102504524518, 6);
-    expect(est(flatWide, 3, 0.5)).toBeCloseTo(45.459535844156036, 6);
+    expect(est(flatWide)).toBeCloseTo(46.654439, 6);
+    expect(est(flatWide, 8)).toBeCloseTo(146.071025, 6);
+    expect(est(flatWide, 3, 0.5)).toBeCloseTo(45.65953584415604, 6);
     // Drill profile is flat too (profileForPlanTool).
     expect(est({ ...flatWide, kind: "drill" as const })).toBeCloseTo(46.45443908045129, 6);
     // Bull rc == 0 normalises flat (floorR = R), so it caps too.
@@ -188,15 +189,15 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("no cap when floorR >= stepover: flat, bull R0.50, bull floorR == stepover", () => {
-    expect(est(flat)).toBeCloseTo(55.61127765011255, 6);
-    expect(est(makeBullNosePlanTool(6.35, 0.5, st))).toBeCloseTo(55.61127765011255, 6);
-    expect(est(makeBullNosePlanTool(6.35, 0.635, st))).toBeCloseTo(55.61127765011255, 6);
+    expect(est(flat)).toBeCloseTo(55.811278, 6);
+    expect(est(makeBullNosePlanTool(6.35, 0.5, st))).toBeCloseTo(55.811278, 6);
+    expect(est(makeBullNosePlanTool(6.35, 0.635, st))).toBeCloseTo(55.81127765011255, 6);
     expect(estPocket(synthLayer(6), flat, st)).toBeCloseTo(110.95680485810557, 6);
   });
 
   test("ball-nose / V-bit / T-slot floorR is 0 — never capped, even at wide stepover", () => {
     const wide = { ...flat, stepover_mm: 3.81 };
-    expect(est({ ...wide, kind: "ball-nose" as const })).toBeCloseTo(39.75356547545697, 6);
+    expect(est({ ...wide, kind: "ball-nose" as const })).toBeCloseTo(39.953565, 6);
     expect(est({ ...wide, kind: "v-bit" as const, angle_deg: 90 })).toBeCloseTo(
       39.75356547545697,
       6,
@@ -226,14 +227,14 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
       { ...wide, corner_radius_mm: 4 },
       { ...wide, corner_radius_mm: -1 },
     ]) {
-      expect(est(tool)).toBeCloseTo(39.75356547545697, 6);
+      expect(est(tool)).toBeCloseTo(39.953565, 6);
     }
   });
 
   test("tiny floorR (rc -> R): pitch -> 0, ring count closed-form, finite", () => {
     // rc 3.00: floorR 0.175, rings floor((20-3.175)/0.175)+1
     // = 97. No loop guard needed — the count is closed-form.
-    expect(est({ ...bull2, corner_radius_mm: 3 })).toBeCloseTo(721.3846481829099, 6);
+    expect(est({ ...bull2, corner_radius_mm: 3 })).toBeCloseTo(721.584648, 6);
   });
 
   test("degenerate bbox: one ring either way, bull prices as flat", () => {

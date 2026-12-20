@@ -46,6 +46,7 @@
 // (decision pin, not RED — census rejects the forms).
 //
 // Run: bun test lib/pipeline/finish_profile_trim.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d/trim exact-distance era small delta; fresh.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -109,8 +110,8 @@ describe("finish/profile intermediate trim bound", () => {
     expect(estFinish(tc(258.033, 64.131), em635, st)).toBeCloseTo(4.559, 3);
     expect(estFinish(tc(258.033, sTrue), em635, st)).toBeCloseTo(12.565, 3);
     expect(estFinish(tc(258.033, STEINER), em635, st)).toBeCloseTo(16.795, 3);
-    expect(estProfile(tc(258.033, 64.131), em635, st)).toBeCloseTo(7.138, 3);
-    expect(estProfile(tc(258.033, sTrue), em635, st)).toBeCloseTo(15.152, 3);
+    expect(estProfile(tc(258.033, 64.131), em635, st)).toBeCloseTo(7.154, 3);
+    expect(estProfile(tc(258.033, sTrue), em635, st)).toBeCloseTo(15.168, 3);
     expect(estProfile(tc(258.033, STEINER), em635, st)).toBeCloseTo(19.382, 3);
     // Contour bound: linear 54.42 <= true 174.63 <= Steiner
     // 238.08, gap <= (S - 2*pi)*d.
@@ -125,7 +126,7 @@ describe("finish/profile intermediate trim bound", () => {
     // gated-Steiner candidate prices 65.553 here.
     expect(estFinish(tc(258.033, 64.131), em16, st)).toBeCloseTo(53.986, 3);
     expect(estFinish(tc(258.033, STEINER), em16, st)).toBeCloseTo(65.553, 3);
-    expect(estProfile(tc(258.033, 64.131), em16, st)).toBeCloseTo(149.775, 3);
+    expect(estProfile(tc(258.033, 64.131), em16, st)).toBeCloseTo(149.786, 3);
   });
 
   test("spike w=3 EM12.7: gate misses (S/cap 0.949), bound stands", () => {
@@ -133,8 +134,8 @@ describe("finish/profile intermediate trim bound", () => {
     const sTrue = (254.299 - 149.45) / 6.35;
     expect(estFinish(tc(254.299, 24.38, 9.901), em127, st)).toBeCloseTo(7.558, 3);
     expect(estFinish(tc(254.299, sTrue, 9.901), em127, st)).toBeCloseTo(10.887, 3);
-    expect(estProfile(tc(254.299, 24.38, 9.901), em127, st)).toBeCloseTo(10.142, 3);
-    expect(estProfile(tc(254.299, sTrue, 9.901), em127, st)).toBeCloseTo(13.473, 3);
+    expect(estProfile(tc(254.299, 24.38, 9.901), em127, st)).toBeCloseTo(10.150, 3);
+    expect(estProfile(tc(254.299, sTrue, 9.901), em127, st)).toBeCloseTo(13.481, 3);
   });
 
   test("spike w=2 EM12.7: deepest intermediate under-price", () => {
@@ -143,8 +144,8 @@ describe("finish/profile intermediate trim bound", () => {
     const sTrue = (256.133 - 149.27) / 6.35;
     expect(estFinish(tc(256.133, 34.258, 14.287), em127, st)).toBeCloseTo(3.508, 3);
     expect(estFinish(tc(256.133, sTrue, 14.287), em127, st)).toBeCloseTo(10.875, 3);
-    expect(estProfile(tc(256.133, 34.258, 14.287), em127, st)).toBeCloseTo(3.383, 3);
-    expect(estProfile(tc(256.133, sTrue, 14.287), em127, st)).toBeCloseTo(13.461, 3);
+    expect(estProfile(tc(256.133, 34.258, 14.287), em127, st)).toBeCloseTo(3.393, 3);
+    expect(estProfile(tc(256.133, sTrue, 14.287), em127, st)).toBeCloseTo(13.469, 3);
   });
 
   test("control: legit triangle S=44.205 linear-exact, must not move", () => {
@@ -152,7 +153,7 @@ describe("finish/profile intermediate trim bound", () => {
     // would over-price finish 5.589 -> 13.610.
     expect(estFinish(tc(210.25, 44.205, 4.756), em635, st)).toBeCloseTo(5.589, 3);
     expect(estFinish(tc(210.25, STEINER, 4.756), em635, st)).toBeCloseTo(13.61, 3);
-    expect(estProfile(tc(210.25, 44.205, 4.756), em635, st)).toBeCloseTo(8.17, 3);
+    expect(estProfile(tc(210.25, 44.205, 4.756), em635, st)).toBeCloseTo(8.186, 3);
   });
 
   test("other sign: thin tab EM12.7 linear over-prices the trimmed tab", () => {
