@@ -1742,6 +1742,8 @@ export function sqdiscsplitWidthMm(segs: ClassSeg[]): number | null {
   const width = 2 * r * Math.cos(Math.PI / 4);
   if (!(width > 0) || width > 25.4) return null;
   return pyRound(width, 6);
+}
+
 /** Multi-split square width (= side) (v426sqdiscmultisplit,
  * sqdiscsplit §4.3): a true square carrying >=2 collinear
  * split vertices on its edges (6+ vertices, lines/poly

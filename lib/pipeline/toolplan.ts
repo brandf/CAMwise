@@ -11587,19 +11587,16 @@ export function estPocket(
   if (
     contours === 1 && (e.island_count ?? 0) === 0 && ledges.length === 0 &&
     Array.isArray(e.loop_rings) && e.loop_rings.length === 1 &&
-    sqdiscsplitDrops(
+    (sqdiscsplitDrops(
       e.loop_rings[0]!.collapse_mm,
       e.loop_rings[0]!.sqdiscsplit_width_mm,
-  // Single-loop multi-split square in the degenerate
-  // window (v426sqdiscmultisplit): no ring flies.
-  if (
-    contours === 1 && (e.island_count ?? 0) === 0 && ledges.length === 0 &&
-    Array.isArray(e.loop_rings) && e.loop_rings.length === 1 &&
+      genWallOff,
+    ) ||
     sqdiscmultisplitDrops(
       e.loop_rings[0]!.collapse_mm,
       e.loop_rings[0]!.sqdiscmultisplit_width_mm,
       genWallOff,
-    ) &&
+    )) &&
     !bandFormsAt(e.loop_rings[0]!.collapse_bands_mm, genWallOff)
   ) return vanishRescuePrice();
   // Per-loop bbox proven-empty guard (v426multiloopbboxgap):
