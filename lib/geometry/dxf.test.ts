@@ -1051,7 +1051,7 @@ describe("DXF signature — INSERT forms (v426siginsertexpand)", () => {
     expect(dxfSignature(ent(ins("WALL", "BLK", " 41\n2\n 42\n2\n 50\n90\n") + LINE, blocks("BLK")))).toBe(INS_LINE);
     expect(dxfSignature(ent(LINE, blocks("OUTER", ins("WALL", "BLK"))))).toBe(LINE_ONLY);
     expect(dxfSignature(ent(ins("WALL", "OUTER"), blocks("OUTER", ins("WALL", "INNER") + LINE)))).toBe(INS_ONLY);
-    expect(extractEntities(ent(ins("WALL", "BLK") + LINE, blocks("BLK"))).map((e) => e.type)).toEqual(["LINE"]);
+    expect(extractEntities(ent(ins("WALL", "BLK") + LINE, blocks("BLK"))).map((e) => e.type)).toEqual(["UNKNOWN", "LINE"]); // sigunknowntyped
     expect(parseDxf(ent(ins("WALL", "BLK") + LINE)).map((e) => `${e.ent}:${e.layer}`)).toEqual(["INSERT:WALL", "LINE:WALL"]);
   });
 
@@ -1083,7 +1083,7 @@ describe("DXF signature — INSERT forms (v426siginsertexpand)", () => {
       "9a8b3ad42c782010cfca456e0dfc096143f078fc512c2b3c61a1815a6c6f8ff9",
     );
     expect(parseLwpl(lw)).toHaveLength(1);
-    expect(extractEntities(lw).map((e) => e.type)).toEqual(["LWPOLYLINE"]);
+    expect(extractEntities(lw).map((e) => e.type)).toEqual(["UNKNOWN", "LWPOLYLINE"]); // sigunknowntyped
     expect(dxfSignature(ent(ins("WALL", "A") + ins("WALL", "B") + LINE))).toBe(
       "710bf5819dfb076dcc845ec4180b540fea7e4d78e77065531a2900162e971160",
     );
@@ -1094,7 +1094,7 @@ describe("DXF signature — INSERT forms (v426siginsertexpand)", () => {
     expect(dxfSignature(attrib)).toBe(
       "b77568c3b4d8cdfe1eae78b8595b7a7c57b29c9a70e8a3523ee23ee9928d491b",
     );
-    expect(extractEntities(attrib).map((e) => e.type)).toEqual(["LINE"]);
+    expect(extractEntities(attrib).map((e) => e.type)).toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN", "LINE"]); // sigunknowntyped
   });
 
   test("cross-shift: extract -> write -> re-sign keeps the LINE", () => {
@@ -1137,8 +1137,9 @@ describe("ATTRIB/SEQEND tuples (v426sigattribseqend)", () => {
       [["WALL", "INSERT"], ["WALL", "ATTRIB"], ["WALL", "SEQEND"], ["WALL", "LINE"]]);
     expect(dxfSignature(text)).toBe(
       "62f89a7b977578bcfb5d5509cfe03d5faffeaf3fc46745d3fcb2990ab0b5cc18");
-    // Typed stream drops the unknown complex, keeps the LINE.
-    expect(extractEntities(text).map((e) => e.type)).toEqual(["LINE"]);
+    // Typed stream carries the complex as UNKNOWN (sigunknowntyped).
+    expect(extractEntities(text).map((e) => e.type)).toEqual(
+      ["UNKNOWN", "UNKNOWN", "UNKNOWN", "LINE"]);
   });
 
   test("neighbours survive ATTRIB tag / SEQEND code 2", () => {

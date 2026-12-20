@@ -63,10 +63,12 @@ describe("centerline index (v426centerlineindex)", () => {
       sc: 5001.446359071044, mc: 4.9998457691971705,
       lens: [1276, 249, 95, 90, 90, 81, 77, 75, 74, 54, 41, 36, 29, 23, 16, 7],
     });
+    // Composed with vcarvecenterlinesplit: co-arc canonicalize
+    // merges the 72 arcs to one circle; centerline is its centre.
     expect(summary(arcGon(72, 5), 0.5)).toEqual({
-      pitchMm: 0.5, chains: 1, pts: 251,
-      sx: -4.499999999999991, sy: -4.500000000000005,
-      sc: 507.6113492457474, mc: 4.999999999999999, lens: [251],
+      pitchMm: 0.5, chains: 1, pts: 5,
+      sx: -1.1102230246251565e-16, sy: 5.551115123125783e-17,
+      sc: 23.267949192431118, mc: 5, lens: [5],
     });
     expect(summary(comb(20), 0.5)).toEqual({
       pitchMm: 0.5, chains: 21, pts: 983,
@@ -109,9 +111,11 @@ describe("centerline index (v426centerlineindex)", () => {
     expect(negPitch.chains.length).toBe(3);
     expect(negPitch.chains.reduce((t, c) => t + c.length, 0)).toBe(45);
     // Negative-radius arc loop: verbatim dist half.
+    // Composed pin (vcarvecenterlinesplit canonicalize on neg-r).
     expect(summary(arcGon(72, -10), 0.5)).toEqual({
-      pitchMm: 0.5, chains: 3, pts: 1153, sx: 0, sy: 0,
-      sc: 4180.825331701745, mc: 9.999999999999998, lens: [1115, 25, 13],
+      pitchMm: 0.5, chains: 5, pts: 1246,
+      sx: -16.791597346791196, sy: -23.2088704306588,
+      sc: 21064.241114958266, mc: 20.259142264341598, lens: [821, 393, 17, 13, 2],
     });
   }, 300_000);
 
