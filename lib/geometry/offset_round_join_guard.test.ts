@@ -195,9 +195,9 @@ describe("v426offsetroundjoinguard", () => {
     expect(JSON.stringify(g)).toBe(gb);
   });
 
-  test("source pin: outward join guard dist indexed, not full rescan", () => {
+  test("source pin: outward join guard exact capped scan", () => {
     const src = readFileSync(new URL("./offset.ts", import.meta.url), "utf8");
-    expect(src).toContain("joinGuardClear");
+    expect(src).toContain("distToSegsCapped(p, joinR - 0.05)"); // exact guard, chord grid retired
     expect(src).not.toContain("guardD = distToLoop(p, pts)");
   });
 });

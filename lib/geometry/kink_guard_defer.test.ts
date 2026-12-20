@@ -202,16 +202,16 @@ describe("kinkJoinWindowsOut guard-cap deferral", () => {
 
     guardPrepareStats.chordBuilds = 0;
     contourFactors(kinkFillet(20, 1));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
 
     guardPrepareStats.chordBuilds = 0;
     contourFactors(kinkFillet(6, 1));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
 
     // Square corners: roundJoinsOut still reads chords.
     guardPrepareStats.chordBuilds = 0;
     contourFactors(kinkPlain(5));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
   });
 
   test("densified + CW no-emit kink: still no chord build", () => {

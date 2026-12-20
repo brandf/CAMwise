@@ -172,11 +172,11 @@ describe("tangmix exact window", () => {
     expect(estPocket(pocket([BIG, P]), tool, st, null, 0)).toBeCloseTo(dropped, 9);
     // absent record stands at the base phantom price
     const { tangmix_inradius_mm, tangmix_coeff, tangmix_perim_coeff, ...bare } = P;
-    expect(estPocket(pocket([BIG, bare]), tool, st, null, 0)).toBeCloseTo(279.5656426049868, 9);
+    expect(estPocket(pocket([BIG, bare]), tool, st, null, 0)).toBeCloseTo(258.63695071336116, 9);
     // slit/bracket inradius (outside window) stands
     for (const r of [3.174, 3.176]) {
       expect(estPocket(pocket([BIG, { ...P, tangmix_inradius_mm: r }]), tool, st, null, 0))
-        .toBeCloseTo(279.5656426049868, 9);
+        .toBeCloseTo(258.63695071336116, 9);
     }
     // hostile / inconsistent records stand, never throw
     for (const bad of [
@@ -185,7 +185,7 @@ describe("tangmix exact window", () => {
       { tangmix_inradius_mm: -3.175 }, { tangmix_inradius_mm: "3.175" },
     ]) {
       expect(estPocket(pocket([BIG, { ...P, ...bad }]), tool, st, null, 0))
-        .toBeCloseTo(279.5656426049868, 9);
+        .toBeCloseTo(258.63695071336116, 9);
     }
     // filled notch stands (filled outline forms a ring)
     const filled = { ...P, notches: [{ width_mm: 1, mouth_mm: 1, orig_mm: 1, bbox_mm: [0, 0, 1, 1] }] };
@@ -215,7 +215,7 @@ describe("tangmix exact window", () => {
         bbox_mm: [0, 0, 8, 8], depth_mm: 8, loop_rings: [P],
       },
     };
-    expect(estFinish(single, tool, st)).toBe(0);
+    expect(estFinish(single, tool, st, [])).toBe(0); // known no sibling: rescue bound stands down (HEAD vanishstepedge guard)
     // hostile child record stands
     expect(estFinish(finish({ child_outers: [{ ...CHILD, tangmix_coeff: NaN }] }), tool, st))
       .toBeCloseTo(absent + 1.3181711428961393, 9);

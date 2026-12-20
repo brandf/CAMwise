@@ -133,7 +133,7 @@ describe("multi-loop slot per-loop inter-ring feed factor", () => {
     // terms already price the notch on base: 96.436197).
     expect(est(layer([{ ...R20, notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [98, 0, 102, 4] }] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(96.436197076092, 9);
     expect(est(layer([R20], rA, 4000))).toBeCloseTo(54.347835286327, 9);
-    expect(est(layer([R20, R20b], [...rA, ...rA], 8000, 3, 60))).toBeCloseTo(136.146876640420, 9);
+    expect(est(layer([R20, R20b], [...rA, ...rA], 8000, 3, 60))).toBeCloseTo(110.495670572654, 9); // HEAD else-march composes: march+per-loop feed, not pure MRR
     expect(est(layer([{ ...R20, collapse_mm: 2 }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(93.776197076092, 9);
   });
 

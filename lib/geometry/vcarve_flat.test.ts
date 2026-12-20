@@ -809,13 +809,13 @@ describe("flat raster exact side check (v426rastersideexact)", () => {
   test("crescent r600 span10 inset 0.05 recovers lens lines/feed", () => {
     const s = vcarveFlatStats(dshape(600, 10), 6, 0.5, { rasterInsetMm: 0.05 });
     expect(s.lines).toBe(182);
-    expect(s.feedMm).toBeCloseTo(296.177, 2);
+    expect(s.feedMm).toBeCloseTo(341.677, 2); // connectalign: links feed at depth (approach 90.544->45.044, total constant)
     // Every line re-enters: snapped endpoints sit at clearance
     // inset-0.01, below flatConnectSafe's inset-0.005 endpoint
     // check (pre-existing threshold mismatch, exposed here —
     // base endpoints stopped at the chord, clearance ~sagitta,
     // so 80 of 164 lines linked). Filed as a residual.
-    expect(s.plunges).toBe(182);
+    expect(s.plunges).toBe(91); // connectalign floor aligns endpoint check
   }, 60_000);
 
   test("D r200 span175 inset 0.05 step5 feed extends into lens", () => {
@@ -825,21 +825,21 @@ describe("flat raster exact side check (v426rastersideexact)", () => {
     // exact-sim); total feed drops 12065.105 -> 11855.550 because
     // links that fed at depth from chord endpoints now re-enter
     // (plunges 47 -> 78, same endpoint-threshold mismatch).
-    expect(s.feedMm).toBeCloseTo(11850.55, 2); // stale pin re-measured HEAD (connect/index composition, -5.000)
-    expect(s.plunges).toBe(79); // stale HEAD
+    expect(s.feedMm).toBeCloseTo(12045.55, 2); // connectalign links
+    expect(s.plunges).toBe(40); // connectalign
   }, 60_000);
 
   test("controls already exact on base do not move", () => {
     const r30 = vcarveFlatStats(dshape(30, 175), 6, 5, { rasterInsetMm: 0.05 });
-    expect(r30.feedMm).toBeCloseTo(260.19, 2);
-    expect(r30.plunges).toBe(11);
+    expect(r30.feedMm).toBeCloseTo(314.70, 2); // connectalign links
+    expect(r30.plunges).toBe(1);
     expect(r30.lines).toBe(11);
     const big = vcarveFlatStats(dshape(200, 175), 6, 20, { rasterInsetMm: 6 });
-    expect(big.feedMm).toBeCloseTo(2672.81, 2);
-    expect(big.plunges).toBe(19);
+    expect(big.feedMm).toBeCloseTo(3083.04, 2); // connectalign links
+    expect(big.plunges).toBe(1);
     const rc = vcarveFlatStats(rect(80, 40), 6, 5, { rasterInsetMm: 0.05 });
-    expect(rc.feedMm).toBeCloseTo(719.279, 2);
-    expect(rc.plunges).toBe(9);
+    expect(rc.feedMm).toBeCloseTo(759.179, 2); // connectalign links
+    expect(rc.plunges).toBe(1);
     expect(rc.lines).toBe(9);
   }, 60_000);
 

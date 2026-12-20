@@ -12256,6 +12256,9 @@ export function estPocket(
         let gapSum = 0;
         const ring0Lens: number[] = [];
         for (const r of rings) {
+          // tangmix exact window: collapse reads past
+          // genWallOff but no ring flies — march nothing.
+          if (tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR))) && !bandFormsAt(r.collapse_bands_mm, genWallOff)) continue;
           const sf = trimmedShrinkFactor(
             r.shrink, r.perim_mm, genWallOff, r.collapse_mm > genWallOff,
           );
@@ -20610,11 +20613,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
         const vanishing = rings.map((r, i) =>
-          vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+          (vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
             (Array.isArray(r.notches) &&
               r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
               !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
-              tangMixExactDrops(r, r.perim_mm, toolR)) &&
+              tangMixExactDrops(r, r.perim_mm, toolR))) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
             trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20742,11 +20745,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
           vanishing = rings.map((r, i) =>
-            vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+            (vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
               (Array.isArray(r.notches) &&
                 r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
                 !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
-                tangMixExactDrops(r, r.perim_mm, toolR)) &&
+                tangMixExactDrops(r, r.perim_mm, toolR))) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
               trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&

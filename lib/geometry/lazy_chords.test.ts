@@ -220,15 +220,15 @@ describe("preparedChords lazy gate", () => {
 
     guardPrepareStats.chordBuilds = 0;
     contourFactors(rectDens(1));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
 
     guardPrepareStats.chordBuilds = 0;
     contourFactors(kink(20));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
 
     guardPrepareStats.chordBuilds = 0;
     contourFactors(notchSquareCorner(1));
-    expect(guardPrepareStats.chordBuilds).toBe(1);
+    expect(guardPrepareStats.chordBuilds).toBe(0); // chord rest retired: exact preparedFlat (roundjoingougeexact composition)
   });
 
   test("cross-shift: repeat identical, input unmutated, still no build", () => {

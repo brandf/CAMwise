@@ -188,102 +188,6 @@ function distToLoop(p: Pt, loopPts: Pt[]): number {
   return md;
 }
 
-/** Outward round-join guard dist index
- * (v426offsetroundjoinguard): the round-join block in
- * offsetLoopRawDetailed rescans distToLoop(p, pts)
- * O(pts) on every outward join-arc sample (~90-99% of
- * raw time on dense forms; gon800 queries 1600, zig100
- * joins 12 but queries 74 over pts 3972), but needs
- * only the boolean distToLoop(p, pts) >= T
- * (T = joinR - 0.05). A lazy uniform grid over the
- * sampled segments answers that boolean exactly: a
- * segment within T of p has a point in the p+-T
- * square, whose cell is both in the segment's
- * AABB-cell insertion range and in the query cell
- * range (floor of a monotone FP map), so checking
- * those cells (plus long-AABB segments on an
- * always-checked overflow list) with the same
- * distToSeg finds a dist < T iff the full scan's
- * minimum is < T. Built only when it can pay
- * (pts >= 256 and >= 4 candidate joins; build ~a few
- * single scans); verbatim distToLoop fallback for
- * small/few-query, non-finite, zero-extent, or
- * wide-query forms. Grids keep-all, helper keep-one:
- * on stack with the trim/distloop grids keep one
- * builder/query form serving every site. */
-interface JoinGuardDistGrid {
-  cells: Map<string, number[]>;
-  overflow: number[];
-  cell: number;
-  minX: number;
-  minY: number;
-  stamp: Int32Array;
-  cur: number;
-}
-function buildJoinGuardDistGrid(pts: Pt[]): JoinGuardDistGrid | null {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of pts) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  }
-  const extent = Math.max(maxX - minX, maxY - minY);
-  if (!(extent > 0) || !Number.isFinite(extent)) return null;
-  const cell = extent / Math.sqrt(pts.length);
-  const cells = new Map<string, number[]>();
-  const overflow: number[] = [];
-  for (let j = 0; j < pts.length; j++) {
-    const a = pts[j]!, b = pts[(j + 1) % pts.length]!;
-    const x0 = Math.floor((Math.min(a.x, b.x) - minX) / cell);
-    const x1 = Math.floor((Math.max(a.x, b.x) - minX) / cell);
-    const y0 = Math.floor((Math.min(a.y, b.y) - minY) / cell);
-    const y1 = Math.floor((Math.max(a.y, b.y) - minY) / cell);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 32) { overflow.push(j); continue; }
-    for (let i = x0; i <= x1; i++) {
-      for (let k = y0; k <= y1; k++) {
-        const key = `${i},${k}`;
-        const bucket = cells.get(key);
-        if (bucket) bucket.push(j);
-        else cells.set(key, [j]);
-      }
-    }
-  }
-  return { cells, overflow, cell, minX, minY, stamp: new Int32Array(pts.length), cur: 0 };
-}
-function joinGuardClear(
-  grid: JoinGuardDistGrid | null, pts: Pt[], p: Pt, t: number,
-): boolean {
-  if (!grid || !(t > 0) || !Number.isFinite(t) ||
-      !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-    return distToLoop(p, pts) >= t;
-  }
-  const x0 = Math.floor((p.x - t - grid.minX) / grid.cell);
-  const x1 = Math.floor((p.x + t - grid.minX) / grid.cell);
-  const y0 = Math.floor((p.y - t - grid.minY) / grid.cell);
-  const y1 = Math.floor((p.y + t - grid.minY) / grid.cell);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > pts.length / 4) {
-    return distToLoop(p, pts) >= t;
-  }
-  for (const j of grid.overflow) {
-    if (distToSeg(p, pts[j]!, pts[(j + 1) % pts.length]!) < t) return false;
-  }
-  if (++grid.cur >= 2_000_000_000) { grid.stamp.fill(0); grid.cur = 1; }
-  for (let i = x0; i <= x1; i++) {
-    for (let k = y0; k <= y1; k++) {
-      const bucket = grid.cells.get(`${i},${k}`);
-      if (!bucket) continue;
-      for (const j of bucket) {
-        if (grid.stamp[j] === grid.cur) continue;
-        grid.stamp[j] = grid.cur;
-        if (distToSeg(p, pts[j]!, pts[(j + 1) % pts.length]!) < t) return false;
-      }
-    }
-  }
-  return true;
-}
-
 /** Repeated-query form of distToLoop for the midpoint guards
  * (v426midpointsdisttree): an AABB tree over the sampled
  * edges, built once and queried per segment midpoint instead
@@ -2255,30 +2159,6 @@ function offsetLoopRawDetailed(
     (j, ex1, ex2, ex3) => segs[j] === ex1 || segs[j] === ex2 || segs[j] === ex3,
   );
   const n = kept.length;
-  // Lazy join-guard dist grid (v426offsetroundjoinguard):
-  // built on the first outward guard query only when
-  // dense enough to pay (see buildJoinGuardDistGrid);
-  // candidate pre-count is the join upper bound, so
-  // small/few-query loops stay verbatim.
-  let joinGrid: JoinGuardDistGrid | null = null;
-  let joinGridTried = false;
-  const joinGuardQuery = (p: Pt, t: number): boolean => {
-    if (!joinGridTried) {
-      joinGridTried = true;
-      if (pts.length >= 256 && opts?.join !== "miter") {
-        let candidates = 0;
-        for (let i = 0; i < n && candidates < 4; i++) {
-          const dPrev = ds[kept[(i + n - 1) % n].idx]!;
-          const dCur = ds[kept[i].idx]!;
-          if (dPrev < 0 || dCur < 0) continue;
-          if (!((dPrev > 0 && dCur > 0) || opts?.join === "round")) continue;
-          if (kept[i].idx === (kept[(i + n - 1) % n].idx + 1) % segs.length) candidates++;
-        }
-        if (candidates >= 4) joinGrid = buildJoinGuardDistGrid(pts);
-      }
-    }
-    return joinGuardClear(joinGrid, pts, p, t);
-  };
   for (let i = 0; i < n; i++) {
     const prev = kept[(i + n - 1) % n].off!, cur = kept[i].off!;
     const dPrev = ds[kept[(i + n - 1) % n].idx]!, dCur = ds[kept[i].idx]!;
