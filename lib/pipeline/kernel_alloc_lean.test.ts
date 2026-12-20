@@ -32,6 +32,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, pocketInradius, islandWallGapMm } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import { CamwiseError } from "../model/errors.ts";
@@ -68,11 +69,12 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+const teardown = createKernelTeardown();
 beforeAll(async () => {
   kernel = await createKernel();
 }, 60000);
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 describe("census pins: classifier measurement stays allocation-lean", () => {
@@ -167,9 +169,9 @@ describe("kernel liveness seam (RED on base: no isAlive, raw deleted-object)", (
 describe("cross-shift: same kernel, second classify byte-identical", () => {
   test("container (2 solids) classified twice on one kernel, identical layers", async () => {
     const dir = jobDirFromPath(join(REPO, "test/kernel-alloc-lean-nonexistent"));
-    const a = await classifyStep(kernel, join(REPO, "test/container.step"), CONFIG, dir, {
+    const a = await teardown.track(classifyStep(kernel, join(REPO, "test/container.step"), CONFIG, dir, {
       mode: "check",
-    });
+    }));
     // Allocation storm between runs (state carried across runs).
     let s = 0;
     for (let i = 0; i < 200000; i++) {
@@ -178,9 +180,9 @@ describe("cross-shift: same kernel, second classify byte-identical", () => {
     }
     expect(s).toBeGreaterThan(0);
     (globalThis as { Bun?: { gc?: (f: boolean) => void } }).Bun?.gc?.(true);
-    const b = await classifyStep(kernel, join(REPO, "test/container.step"), CONFIG, dir, {
+    const b = await teardown.track(classifyStep(kernel, join(REPO, "test/container.step"), CONFIG, dir, {
       mode: "check",
-    });
+    }));
     expect(b.parts.length).toBe(a.parts.length);
     expect(JSON.stringify(b.parts.map((p) => p.layers))).toBe(
       JSON.stringify(a.parts.map((p) => p.layers)),

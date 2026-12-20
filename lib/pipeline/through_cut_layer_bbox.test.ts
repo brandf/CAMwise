@@ -40,6 +40,7 @@ import {
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -203,11 +204,12 @@ const CONFIG: ResolvedConfig = {
 };
 
 let kernel: Kernel;
+const teardown = createKernelTeardown();
 beforeAll(async () => {
   kernel = await createKernel();
 }, 60_000);
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 describe("fresh classify emits THROUGH_CUT layer bbox", () => {
@@ -215,12 +217,12 @@ describe("fresh classify emits THROUGH_CUT layer bbox", () => {
     const jobDir = join(REPO, "../tmp-scratch/v426tclayerbbox/classify-test");
     rmSync(jobDir, { recursive: true, force: true });
     mkdirSync(jobDir, { recursive: true });
-    const result = await classifyStep(
+    const result = await teardown.track(classifyStep(
       kernel,
       join(REPO, "test/machined.step"),
       CONFIG,
       jobDirFromPath(jobDir),
-    );
+    ));
     const tc = result.parts[0]!.layers.find((l) => l.layer === "THROUGH_CUT")!;
     expect(tc.est.bbox_mm).toEqual([-48, 18, -22, 26]);
     // Controls: pocket/profile bboxes unmoved.

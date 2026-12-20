@@ -83,6 +83,18 @@ const SIXTEEN: Record<string, number> = {
   "lib/pipeline/profile_offset_failed_wire.test.ts": 1,
   // Post-C: ringbboxemit suite wired at cohort D stack.
   "lib/pipeline/ring_bbox_emit.test.ts": 1,
+  // Suite-debt chunk10: post-census kernel suites. Four
+  // already tracked; loop_shrink/pocket_ring_width/
+  // through_cut_layer_bbox/kernel_alloc_lean wired here
+  // (guarded/bare dispose -> tracked teardown).
+  "lib/pipeline/finish_sculpted_precision.test.ts": 1,
+  "lib/pipeline/kernel_alloc_lean.test.ts": 2,
+  "lib/pipeline/layer_z_precision.test.ts": 1,
+  "lib/pipeline/loop_shrink_record.test.ts": 1,
+  "lib/pipeline/pocket_bbox_shrink_precision.test.ts": 1,
+  "lib/pipeline/pocket_descriptor_precision.test.ts": 1,
+  "lib/pipeline/pocket_ring_width.test.ts": 1,
+  "lib/pipeline/through_cut_layer_bbox.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).

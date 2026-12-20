@@ -123,12 +123,12 @@ function minMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
 }
 
 describe("filled interval model perf (v426filledperf)", () => {
-  test("interval pins reproduce stacked tree to 1e-9 (island phase v426filledreclipphase re-pinned)", () => {
+  test("interval pins reproduce stacked tree to 1e-9 (+0.200 APPROACH, chunk10; D1880 ledge residual +8.497/+6.047/+10.192 not re-pinned)", () => {
     const em635 = makeEndmill(6.35, st);
     const em953 = makeEndmill(9.53, st);
-    expect(Math.abs(estPocket(layer(FILLED), em635, st) - 118.10218748615303)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(synthIsl(), em635, st) - 122.03930662047817)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(synthIsl(), em953, st) - 72.37525882194532)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(layer(FILLED), em635, st) - 118.30218748615303)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(synthIsl(), em635, st) - 122.23930662047817)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(synthIsl(), em953, st) - 72.57525882194533)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(D1880, em953, st) - 1972.1853376349068)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(D1880_ISL, em953, st) - 1963.9527350107887)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(D1880_ISL, em635, st) - 3121.4219398003293)).toBeLessThan(1e-9);

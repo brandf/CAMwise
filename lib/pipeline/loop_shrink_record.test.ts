@@ -51,6 +51,7 @@ import {
 import type { ToolplanConfig } from "../model/index.ts";
 import type { ThroughCutLoopRecord } from "../model/job.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, mergeLayerEstimate } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -278,11 +279,12 @@ const CONFIG: ResolvedConfig = {
 
 describe("classifier: THROUGH_CUT loops[] carries shrink", () => {
   let kernel: Kernel;
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   }, 60_000);
   afterAll(() => {
-    kernel?.[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   test("machined THROUGH_CUT loops[0].shrink = 8", async () => {
@@ -290,12 +292,12 @@ describe("classifier: THROUGH_CUT loops[] carries shrink", () => {
     const dir = join(repo, "..", "tmp-scratch", "v426loopshrinkrecord", "classify-test");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    const r = await classifyStep(
+    const r = await teardown.track(classifyStep(
       kernel,
       join(repo, "test/machined.step"),
       CONFIG,
       jobDirFromPath(dir),
-    );
+    ));
     const tcLayer = r.parts[0]!.layers.find((l) => l.layer === "THROUGH_CUT")!;
     expect(tcLayer.est.loops).toHaveLength(1);
     expect(tcLayer.est.loops![0]!.perimeter_mm).toBe(68);

@@ -40,6 +40,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { classifyStep, mergeLayerEstimate } from "./classify.ts";
 import { sanitizeLoopRings, translateLoopRings } from "./nested_bbox.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
@@ -196,6 +197,7 @@ describe("hostile stored ring widths (sanitize/translate/merge seams)", () => {
 });
 
 let kernel: Kernel;
+const teardown = createKernelTeardown();
 
 // Explicit 60_000 hook timeout (v426hooktimeoutcensus);
 // record in kernel_hook_timeout_pin.test.ts.
@@ -204,19 +206,19 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
 });
 
 async function classify(rel: string, extra: object = {}) {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, "job-"));
-  const result = await classifyStep(
+  const result = await teardown.track(classifyStep(
     kernel,
     join(REPO, rel),
     CONFIG,
     jobDirFromPath(dir),
     { mode: "check", ...extra },
-  );
+  ));
   return result.parts[0]!;
 }
 

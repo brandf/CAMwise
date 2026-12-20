@@ -159,8 +159,10 @@ describe("disc island deep overcut (v426discdeepovercut)", () => {
     expect(est(circLayer(), 3.155)).toBeCloseTo(78.109917, 6);
   });
 
-  test("hostile overcut: NaN stays NaN, huge finite, negative base", () => {
-    expect(Number.isNaN(est(rectLayer(islC15), NaN))).toBe(true);
+  test("hostile overcut: NaN refused to 0 (hostile-param guard), huge finite, negative base", () => {
+    // Suite-debt chunk10: estPocket hostile guard returns 0
+    // on non-finite overcut (wallOff NaN flies 0 rings).
+    expect(est(rectLayer(islC15), NaN)).toBe(0);
     expect(Number.isFinite(est(rectLayer(islC15), 1e6))).toBe(true);
     expect(est(rectLayer(islC15), -1)).toBeCloseTo(86.693418, 6);
   });

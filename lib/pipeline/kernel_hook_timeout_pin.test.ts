@@ -117,7 +117,10 @@ describe("createKernel hooks carry a measured timeout, not the 5 s default", () 
       // expect: a bare value assert would not say which file.
       expect([rel, timeout >= 60_000]).toEqual([rel, true]);
       const disposeSeg = src.slice(src.indexOf("afterAll("));
-      expect([rel, disposeSeg.includes("kernel?.[Symbol.dispose]()")]).toEqual([
+      // Tracked teardown form accepted (dispose16suites
+      // composition; nurbs wired, chunk10 census).
+      expect([rel, disposeSeg.includes("kernel?.[Symbol.dispose]()") ||
+        disposeSeg.includes("teardown.dispose(kernel)")]).toEqual([
         rel,
         true,
       ]);
