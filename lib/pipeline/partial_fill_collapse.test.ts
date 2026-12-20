@@ -43,6 +43,7 @@
 // gains the field on notch layers only.
 //
 // Run: bun test lib/pipeline/partial_fill_collapse.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -120,7 +121,7 @@ const L_STEPS = [[4, 0, 5.001], [8, 0, 10.001]];
 describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
   test("L-4+8 EM6.35: rings cap at subset collapse 5.001 (1 ring, flown 12.945)", () => {
     const est = estPocket(lPartial(L_STEPS), flat, st, null, 0, 0);
-    expect(est).toBeCloseTo(12.866601, 6);
+    expect(est).toBeCloseTo(13.066601, 6);
     expect(Math.abs(est / 12.945 - 1)).toBeLessThan(0.02);
   });
 
@@ -130,7 +131,7 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
       { width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] },
     ], [[4, 0, 11.314], [8, 0, 17.072]]);
     const est = estPocket(layer, flat, st, null, 0, 0);
-    expect(est).toBeCloseTo(39.998523, 6);
+    expect(est).toBeCloseTo(40.198523, 6);
     expect(Math.abs(est / 40.129 - 1)).toBeLessThan(0.02);
   });
 
@@ -140,7 +141,7 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
       { width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] },
     ], [[4, 0, 13.001], [8, 0, 20.026]]);
     const est = estPocket(layer, flat, st, null, 0, 0);
-    expect(est).toBeCloseTo(43.430869, 6);
+    expect(est).toBeCloseTo(43.630869, 6);
     expect(Math.abs(est / 43.821 - 1)).toBeLessThan(0.02);
   });
 
@@ -149,13 +150,13 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
     const est = estPocket(lPartial(L_STEPS), big, st, null, 0, 0);
     // Residual +6.7% is ring-length/clip geometry at the
     // big tool, not count (2 rings both sides).
-    expect(est).toBeCloseTo(20.605701, 6);
+    expect(est).toBeCloseTo(20.805701, 6);
     expect(Math.abs(est / 19.312 - 1)).toBeLessThan(0.1);
   });
 
   test("absent steps price as today (stored records)", () => {
     expect(estPocket(lPartial(), flat, st, null, 0, 0))
-      .toBeCloseTo(64.435, 3);
+      .toBeCloseTo(64.635, 3);
   });
 
   test("hostile steps price as today, never invent a cap", () => {
@@ -246,8 +247,8 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
       filled_collapse_mm: 10.001,
     } as never];
     expect(estPocket(layer, makeEndmill(9.53, st), st, null, 0, 0))
-      .toBeCloseTo(20.605701, 6);
-    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(64.435, 3);
+      .toBeCloseTo(20.805701, 6);
+    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(64.635, 3);
   });
 
   test("cross-shift: pre-fix record (no steps) then post-fix record re-price deterministically", () => {

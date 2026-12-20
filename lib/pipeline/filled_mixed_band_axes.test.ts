@@ -39,6 +39,7 @@
 //
 // Run: bun test lib/pipeline/filled_mixed_band_axes.test.ts
 // (pure).
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -144,13 +145,13 @@ describe("mixed-orientation ledges: no bands[0] frame (v426mixedbandaxes)", () =
   });
 
   test("single-orientation controls unmoved (exact pins)", () => {
-    expect(price(60, 40, [TOP], 208, 2392)).toBeCloseTo(118.102187, 6);
-    expect(price(60, 40, [LEFT], 208, 2392)).toBeCloseTo(117.085492, 6);
+    expect(price(60, 40, [TOP], 208, 2392)).toBeCloseTo(118.302187, 6);
+    expect(price(60, 40, [LEFT], 208, 2392)).toBeCloseTo(117.285492, 6);
     // Multi-gap same-edge fragments (filled_band_chord form):
     // two top slots, flown 123.151 — fragment summing is the
     // interval union's, unchanged by mixed-orientation work.
     const two = price(60, 40, [slot([14, 36, 16, 40]), slot([44, 36, 46, 40])], 216, 2384);
-    expect(two).toBeCloseTo(124.070738, 6);
+    expect(two).toBeCloseTo(123.931024, 6); // suite-debt: fragment-rapid pricing supersedes, closer to flown 123.151 (err +0.780 vs +0.920)
     expect(Math.abs(two - 123.151)).toBeLessThan(2.0);
   });
 

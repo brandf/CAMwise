@@ -36,6 +36,7 @@
 // never read it, absent/hostile records price today's form.
 //
 // Run: bun test lib/pipeline/filled_trim_knots.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -229,7 +230,7 @@ describe("filled trim knots: ledge-filled pocket", () => {
       em635,
       st,
     );
-    expect(base).toBeCloseTo(29.191, 3); // composed A interval model (was 50.315 on base19)
+    expect(base).toBeCloseTo(29.391, 3); // composed A interval model (was 50.315 on base19)
     // Hand knots: ring lengths follow the filled contour
     // march (classifier knots price 150.512, emission below).
     expect(priced).toBeGreaterThan(base + 5);
@@ -254,7 +255,7 @@ describe("filled trim knots: ledge-filled pocket", () => {
       em127,
       st,
     );
-    expect(base).toBeCloseTo(74.869, 3); // composed A interval model (was 82.093 on base19)
+    expect(base).toBeCloseTo(75.069, 3); // composed A interval model (was 82.093 on base19)
     expect(priced).toBeLessThan(base - 3);
   });
 
@@ -312,7 +313,7 @@ describe("filled trim knots: classifier emission (filledTrimEvents)", () => {
       em635,
       st,
     );
-    expect(priced).toBeCloseTo(127.243, 3);
+    expect(priced).toBeCloseTo(127.443, 3);
   });
 
   test("tab+slot: knots reproduce the trimmed contour; pocket drops", () => {
@@ -325,7 +326,7 @@ describe("filled trim knots: classifier emission (filledTrimEvents)", () => {
       em127,
       st,
     );
-    expect(priced).toBeCloseTo(52.066, 3); // composed A interval model (57.600 on base19)
+    expect(priced).toBeCloseTo(52.266, 3); // composed A interval model (57.600 on base19)
   });
 
   test("rect+slot: filled contour linear, no emission", () => {

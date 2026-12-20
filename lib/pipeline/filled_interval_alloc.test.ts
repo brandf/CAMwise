@@ -40,6 +40,7 @@
 // calls must not leak scratch state between layers/tools).
 //
 // Run: bun test lib/pipeline/filled_interval_alloc.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -91,7 +92,7 @@ const CENTRE = withIsland(20 * Math.PI, [20, 10, 40, 30], [40, 20]);
 describe("intervalRing allocation census pins (v426intervalringalloc)", () => {
   test("base prices exact: filled-only and filled+island", () => {
     expect(estPocket(layer(FILLED), makeEndmill(6.35, st), st))
-      .toBe(118.10218748615303);
+      .toBe(118.30218748615303); // +APPROACH 0.200 exact
     expect(estPocket(CENTRE, makeEndmill(6.35, st), st))
       .toBe(122.42389728131957);
     expect(estPocket(CENTRE, makeEndmill(9.53, st), st))

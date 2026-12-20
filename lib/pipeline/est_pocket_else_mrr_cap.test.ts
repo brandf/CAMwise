@@ -50,6 +50,7 @@
 // min(mrrT, fullT) byte-identical.
 //
 // Run: bun test lib/pipeline/est_pocket_else_mrr_cap.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -149,7 +150,7 @@ describe("else-branch MRR cap: trust-bound-gated removal", () => {
       },
     } as unknown as PlanInputLayer;
     // 113.480 >> MRR sweep 2360/(30*1.175) = 66.950: no cap to remove.
-    expect(estPocket(filled, bull, st)).toBeCloseTo(113.48032827728558, 6);
+    expect(estPocket(filled, bull, st)).toBeCloseTo(113.680328, 6);
   });
 
   test("hostile/falsified descriptors stay capped, bounded finite", () => {

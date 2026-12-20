@@ -60,6 +60,7 @@
 // topslot 118.102 — byte-identical after this slice.
 //
 // Run: bun test lib/pipeline/filled_reclip_phase.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -148,12 +149,12 @@ describe("island-clipped filled runs carry the 1mm lattice (v426filledreclipphas
   });
   // No island: the 2mm excess is firstseg's (composed
   // stack value, samplerfrag included).
-  test("divider no island: composed 137.680", () => {
-    expect(estPocket(layer(DIV), tool, st)).toBeCloseTo(137.68017858192133, 6);
+  test("divider no island: composed 137.880", () => {
+    expect(estPocket(layer(DIV), tool, st)).toBeCloseTo(137.880179, 6);
   });
-  test("topslot no island: byte-identical 118.102", () => {
+  test("topslot no island: byte-identical 118.302", () => {
     expect(estPocket(layer(TOP), tool, st))
-      .toBeCloseTo(118.10218748615303, 9);
+      .toBeCloseTo(118.30218748615303, 9);
   });
   test("no-notch record: byte-identical (never enters filled model)", () => {
     expect(estPocket(layer({ ...TOP, notches: [] }), tool, st))

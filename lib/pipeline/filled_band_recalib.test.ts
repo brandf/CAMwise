@@ -39,6 +39,7 @@
 // interval values above (measured fresh there).
 //
 // Run: bun test lib/pipeline/filled_band_recalib.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -90,12 +91,12 @@ const headline = () =>
   filled([{ width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] }]);
 
 describe("filled band recalibration census (v426filledbandrecalib)", () => {
-  test("headline interval est = flown 55.611 (band 63.990 superseded)", () => {
+  test("headline interval est = flown 55.811 (band 63.990 superseded)", () => {
     // Re-pinned at the cohort-A stack: filledbandchord's
     // unconditional interval model landed, so the headline
     // prices the flown form exactly (measured fresh).
     const est = estPocket(headline(), flat, st, null, 0, 0);
-    expect(est).toBeCloseTo(55.611278, 6);
+    expect(est).toBeCloseTo(55.811278, 6);
     expect(Math.abs(est / 55.611 - 1)).toBeLessThan(0.01);
   });
 
@@ -110,19 +111,19 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
       ),
       flat, st, null, 0, 0,
     );
-    expect(est).toBeCloseTo(63.642150, 6);
+    expect(est).toBeCloseTo(63.842150, 6);
     // Flown 63.642: ratio 1.009 under the interval model —
     // a 1/1.151 scalar factor would under-price this form
     // by ~13%.
     expect(Math.abs(est / 63.642 - 1)).toBeLessThan(0.01);
   });
 
-  test("left-edge slot interval est = flown 55.278 (band 71.158 superseded)", () => {
+  test("left-edge slot interval est = flown 55.478 (band 71.158 superseded)", () => {
     const est = estPocket(
       filled([{ width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [0, 18, 10, 22] }]),
       flat, st, null, 0, 0,
     );
-    expect(est).toBeCloseTo(55.278165, 6);
+    expect(est).toBeCloseTo(55.478165, 6);
     expect(Math.abs(est / 55.278 - 1)).toBeLessThan(0.01);
   });
 
@@ -132,9 +133,9 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
     // Wide-stepover flat re-measured on the stacked tree.
     const bull = makeBullNosePlanTool(6.35, 2, st);
     expect(estPocket(headline(), bull, st, null, 0, 0))
-      .toBeCloseTo(113.480328, 6);
+      .toBeCloseTo(113.680328, 6);
     const wide = { ...flat, stepover_mm: 3.81 };
-    expect(estPocket(headline(), wide, st, null, 0, 0)).toBeCloseTo(46.454439, 6);
+    expect(estPocket(headline(), wide, st, null, 0, 0)).toBeCloseTo(46.654439, 6);
   });
 
   test("island combo interval model untouched (control pin)", () => {
@@ -147,7 +148,7 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
         start_mm: [20, 14], outward_mm: [1, 0],
       }],
     };
-    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(128.243113, 6) // island phase -0.256 (v426filledreclipphase);
+    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(128.443113, 6) // island phase -0.256 (v426filledreclipphase);
   });
 
   test("decision: interval model is the recalibration (targets vs flown)", () => {
@@ -168,7 +169,7 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
     // The stacked tree prices the interval form itself
     // (filledbandchord landed): headline at the target.
     expect(estPocket(headline(), flat, st, null, 0, 0))
-      .toBeCloseTo(55.611278, 6);
+      .toBeCloseTo(55.811278, 6);
   });
 
   test("degenerate one-ring and hostile ledge bboxes stay finite", () => {

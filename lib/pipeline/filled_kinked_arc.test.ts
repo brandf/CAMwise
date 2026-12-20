@@ -49,6 +49,7 @@
 // does not fill), dmax at/below the offset.
 //
 // Run: bun test lib/pipeline/filled_kinked_arc.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -138,8 +139,8 @@ describe("filled kinked arc: estPocketFilled rings", () => {
   test("mouth-adjacent arc rings price the flown contour", () => {
     // Stacked re-pin (cohort D): cohort A filled pricing moved
     // the base; delta measured fresh on the stacked tree.
-    expect(estPocket(pocketLayer(), tool, st, null, 0, 0)).toBeCloseTo(28.993, 2);
-    expect(estPocket(pocketLayer(REC), tool, st, null, 0, 0)).toBeCloseTo(33.541, 2);
+    expect(estPocket(pocketLayer(), tool, st, null, 0, 0)).toBeCloseTo(29.19, 2);
+    expect(estPocket(pocketLayer(REC), tool, st, null, 0, 0)).toBeCloseTo(33.74, 2);
   });
 
   test("partial fill keeps linear (record is all-candidate)", () => {

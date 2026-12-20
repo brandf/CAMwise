@@ -16,6 +16,7 @@
 // pins are base-measured, 3dp.
 //
 // Run: bun test lib/pipeline/filled_comb_perf.test.ts (pure).
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -86,7 +87,7 @@ function minMs(layer: PlanInputLayer, reps: number): [number, number] {
 describe("filled comb perf (v426combfilledperf)", () => {
   test("comb prices bit-identical at 3dp (base pins)", () => {
     expect(estPocket(mk(10000, 20, 20000, combN(1000)), tool, st))
-      .toBeCloseTo(7677.704, 3);
+      .toBeCloseTo(7677.904, 3);
     expect(estPocket(sparse500(), tool, st)).toBeCloseTo(4965.202, 3);
     expect(estPocket(mk(10000, 200, 20400, combN(200)), tool, st))
       .toBeCloseTo(103371.458, 3);
@@ -101,13 +102,13 @@ describe("filled comb perf (v426combfilledperf)", () => {
 
   test("10000-notch comb prices fast, price unmoved", () => {
     const [v, ms] = minMs(comb10000(), 3);
-    expect(v).toBeCloseTo(5255.852, 3);
+    expect(v).toBeCloseTo(5256.052, 3);
     expect(ms).toBeLessThan(400);
   }, 120_000);
 
   test("tall comb (many rings x ledges) prices fast", () => {
     const [v, ms] = minMs(tall1000(), 3);
-    expect(v).toBeCloseTo(100819.886, 3);
+    expect(v).toBeCloseTo(100820.086, 3);
     expect(ms).toBeLessThan(400);
   }, 120_000);
 
@@ -125,7 +126,7 @@ describe("filled comb perf (v426combfilledperf)", () => {
       width_mm: 0.4, mouth_mm: 0.4, orig_mm: 1, bbox_mm: [100, 0, 100.4, 0.5],
     })));
     const [v, ms] = minMs(dup, 3);
-    expect(v).toBeCloseTo(7872.136, 3);
+    expect(v).toBeCloseTo(7872.336, 3);
     expect(ms).toBeLessThan(250);
   }, 120_000);
 
@@ -137,6 +138,6 @@ describe("filled comb perf (v426combfilledperf)", () => {
       { width_mm: 1.6, mouth_mm: 1.6, orig_mm: 55.6, bbox_mm: [33, 18.2, 60, 19.8] },
     ]), tool, st);
     expect(estPocket(comb, tool, st)).toBe(first);
-    expect(first).toBeCloseTo(7955.516, 3);
+    expect(first).toBeCloseTo(7955.716, 3);
   }, 120_000);
 });

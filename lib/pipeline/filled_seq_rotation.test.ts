@@ -31,6 +31,7 @@
 // identical to today (no invented rotation).
 //
 // Run: bun test lib/pipeline/filled_seq_rotation.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -102,9 +103,9 @@ const tt = (start?: unknown) => estPocket(layer(300, 40, TT, 696, 11984, start),
 
 describe("filled sequence rotation (v426filledseqrotation)", () => {
   test("control: no start record / BL corner byte-identical", () => {
-    expect(m4()).toBeCloseTo(562.642777025, 6);
+    expect(m4()).toBeCloseTo(562.842777, 6);
     expect(m4([0, 0])).toBe(m4());
-    expect(tt()).toBeCloseTo(597.644409879, 6);
+    expect(tt()).toBeCloseTo(597.844410, 6);
     expect(tt([0, 0])).toBe(tt());
   });
 
@@ -146,6 +147,6 @@ describe("filled sequence rotation (v426filledseqrotation)", () => {
     expect(m4([120, 0])).toBe(first);
     // Stored pre-fix record (no start) read post-fix:
     // byte-identical to the control pin above.
-    expect(m4()).toBeCloseTo(562.642777025, 6);
+    expect(m4()).toBeCloseTo(562.842777, 6);
   });
 });

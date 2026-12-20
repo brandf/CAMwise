@@ -47,6 +47,7 @@
 // tab delta -38.487 on 217.200; cut delta 7.184 -> 30.226.
 //
 // Run: bun test lib/pipeline/filled_multiloop_march.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -239,6 +240,6 @@ describe("filled multi-loop march: slot aggregate reads per-loop knots", () => {
     } as PlanInputLayer;
     // Stacked re-pin (cohort D): large-shrink filled pricing
     // moved in cohort A; measured fresh on the stacked tree.
-    expect(estPocket(single, em635, st)).toBeCloseTo(29.191, 3);
+    expect(estPocket(single, em635, st)).toBeCloseTo(29.391, 3);
   });
 });

@@ -28,6 +28,7 @@
 // combs), stored bench max 6 notches/layer.
 //
 // Run: bun test lib/pipeline/filled_comb_decision.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -83,9 +84,9 @@ const combN = (n: number, step = 1) =>
 describe("filled comb decision pin (v426combnotchperf)", () => {
   test("legit comb prices exact (base-measured, must survive stack)", () => {
     expect(estPocket(mk(10000, 20, 20000, combN(100)), tool, st))
-      .toBeCloseTo(7955.516, 3);
+      .toBeCloseTo(7955.716, 3);
     expect(estPocket(mk(10000, 20, 20000, combN(1000)), tool, st))
-      .toBeCloseTo(7677.704, 3);
+      .toBeCloseTo(7677.904, 3);
   }, 120_000);
 
   test("comb + island prices exact", () => {
@@ -124,13 +125,13 @@ describe("filled comb decision pin (v426combnotchperf)", () => {
         width_mm: 0.4, mouth_mm: 0.4, orig_mm: 1,
         bbox_mm: [100 + i * 0.001, 0, 100.4 + i * 0.001, 0.5],
       })));
-    expect(estPocket(nearDup, tool, st)).toBeCloseTo(7944.117, 3);
+    expect(estPocket(nearDup, tool, st)).toBeCloseTo(7944.317, 3);
     const dup = mk(10000, 20, 20000,
       Array.from({ length: 500 }, () => ({
         width_mm: 0.4, mouth_mm: 0.4, orig_mm: 1,
         bbox_mm: [100, 0, 100.4, 0.5],
       })));
-    expect(estPocket(dup, tool, st)).toBeCloseTo(7872.136, 3);
+    expect(estPocket(dup, tool, st)).toBeCloseTo(7872.336, 3);
   }, 120_000);
 
   test("cross-shift: repeat pricing after other layers is identical", () => {
@@ -140,6 +141,6 @@ describe("filled comb decision pin (v426combnotchperf)", () => {
       width_mm: 2, mouth_mm: 2, orig_mm: 10, bbox_mm: [NaN, 36, 31, 40],
     }]), tool, st);
     expect(estPocket(comb, tool, st)).toBe(first);
-    expect(first).toBeCloseTo(7955.516, 3);
+    expect(first).toBeCloseTo(7955.716, 3);
   }, 120_000);
 });

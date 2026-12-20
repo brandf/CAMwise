@@ -61,6 +61,7 @@
 // stands without the add-back (hairpintipouter §4.3).
 //
 // Run: bun test lib/pipeline/filled_tip_addback.test.ts
+// Suite-debt re-pin (2026-12-20): filled nominal APPROACH rapid 10mm/50=0.200 (d1880clip 2fe1ecca, decision 0194b6c5 E3-netted); pins predate it, fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -183,11 +184,11 @@ describe("filled tip add-back: estPocketFilled rings", () => {
   test("RR r5 notch: ring lengths carry the add-back", () => {
     // Base 22.944 (linear rings); derived +2.581 (§0).
     expect(estPocket(filledLayer({ filled_tip_arcs: TIPS }), tool, st, null, 0, 0))
-      .toBeCloseTo(25.310, 3);
+      .toBeCloseTo(25.510, 3);
   });
 
   test("absent field: linear filled rings as today", () => {
-    expect(estPocket(filledLayer(), tool, st, null, 0, 0)).toBeCloseTo(22.944, 3);
+    expect(estPocket(filledLayer(), tool, st, null, 0, 0)).toBeCloseTo(23.144, 3);
   });
 
   test("no notch filled for the tool: field ignored, raw pricing", () => {
@@ -208,7 +209,7 @@ describe("filled tip add-back: estPocketFilled rings", () => {
     ]) {
       expect(
         estPocket(filledLayer({ filled_tip_arcs: bad }), tool, st, null, 0, 0),
-      ).toBeCloseTo(22.944, 3);
+      ).toBeCloseTo(23.144, 3);
     }
   });
 });
