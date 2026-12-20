@@ -90,23 +90,42 @@ describe("B19/verifyclose: verify loader closing matches the generator dangling 
     expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual([[0, 0], [10, 0], [10, 10]]);
   });
 
-  test("two open chains joining end-to-end, outline open, flagged closed: chords cancel, as in the generator", () => {
+  test("two open chains joining end-to-end, outline open, flagged closed: chords split into two triangles, as in the generator", () => {
     const dir = makeFacingJob(dxfWith(
       lwpolyline("FACING", [[0, 0], [10, 0], [10, 10]]),
       lwpolyline("FACING", [[10, 10], [20, 10], [20, 0]]),
     ));
     const loops = facingLoops(dir);
     // Each chain has one dangling endpoint, so the dangling
-    // rule chords both — the two chords make one
-    // self-intersecting loop whose signed area cancels to 0,
-    // and the sliver filter drops it: 0 loops. That is exactly
-    // what the generator assembles from this legacy flag-lie
-    // input (measured V4.26 verifyclose §0); post-B20 the
-    // writer writes these chains open (70/0) and they assemble
-    // as one open loop on both sides. The protected B19 shape
-    // — chains joining into a CLOSED outline — gets no chord
-    // (geometry_verify_close.test.ts).
-    expect(loops.length).toBe(0);
+    // rule chords both — the two chords make one figure-eight
+    // chain revisiting (10,10). Pre-batch4 its signed area
+    // cancelled to 0 and the sliver filter dropped it (0
+    // loops, measured V4.26 verifyclose §0); the batch4
+    // point-touch split (v426pointtouchassemble) now splits
+    // it at the repeated vertex into its two lobes — two
+    // closed triangles of area 50 each, exactly what the
+    // generator assembles from this legacy flag-lie input
+    // (same assemble on both sides; repinned batch4
+    // fullpass, oracle decomposition, no code change).
+    // Post-B20 the writer writes these chains open (70/0)
+    // and they assemble as one open loop on both sides. The
+    // protected B19 shape — chains joining into a CLOSED
+    // outline — gets no chord (geometry_verify_close.test.ts).
+    expect(loops.length).toBe(2);
+    expect(loops.every((l) => l.closed && l.segs.length === 3)).toBe(true);
+    const areas = loops
+      .map((l) => {
+        const pts = loopPoints(l);
+        let a = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i]!;
+          const q = pts[(i + 1) % pts.length]!;
+          a += p.x * q.y - q.x * p.y;
+        }
+        return Math.abs(a / 2);
+      })
+      .sort((x, y) => x - y);
+    expect(areas).toEqual([50, 50]);
   });
 
   test("control: a genuinely closed chain (first point repeated) still closes", () => {

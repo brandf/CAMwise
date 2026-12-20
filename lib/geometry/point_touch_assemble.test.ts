@@ -120,6 +120,25 @@ describe("point-touching outline assembly", () => {
     expect(Math.min(...oc.overcutDepth)).toBeCloseTo(0, 2);
   });
 
+  test("hairline L strip corners within tolerance are not a pinch", () => {
+    // Batch4 fullpass regression: the notch L island (0.001
+    // thick) has inner/outer corners 0.0014 apart, inside the
+    // 0.01 repeated-vertex tolerance. Splitting there dropped
+    // the horizontal strip (2-segment rest lobe, area 0) and
+    // the finish contour gouged the notch wall (36 -> 30
+    // moves, est_finish_clip pin). The chain must stay whole:
+    // one closed loop, 5 chained segments, area 0.036.
+    const loops = assemble([
+      L(14, 43.995, 43.996, 43.995), L(43.996, 43.995, 43.996, 65),
+      L(43.996, 65, 43.995, 65), L(43.995, 65, 43.995, 43.996),
+      L(43.995, 43.996, 14, 43.996), L(14, 43.996, 14, 43.995),
+    ]);
+    expect(loops).toHaveLength(1);
+    expect(loops[0]!.closed).toBe(true);
+    expect(loops[0]!.segs).toHaveLength(5);
+    expect(areaOf(loopPoints(loops[0]!))).toBeCloseTo(0.0360025, 6);
+  });
+
   test("ordinary forms unchanged: plain loop, island, notch, sliver, open, NaN", () => {
     expect(areas(assemble(rect(0, 0, 20, 20)))).toEqual([400]);
     expect(areas(assemble([...rect(0, 0, 40, 40), ...cw(rect(10, 10, 30, 30))]))).toEqual([-400, 1600]);

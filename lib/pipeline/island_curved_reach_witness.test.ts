@@ -12,10 +12,17 @@
 //     deeper-west and annular deeper alike; base est 18.694.
 //   poly diamond pocket, island rect gap 0.004 to the NE edge:
 //     generator 0 clipped (+ deeper west); base est 15.262.
-//   EXACT tangency is the hostile exception: circle island
-//     gap 0 flies 10 moves (the tangent inner wire is not
-//     clipped), so a witness must never zero recorded gap 0 —
-//     emission and proof both require wall_gap_mm >= 0.001.
+//   EXACT tangency was the hostile exception: circle island
+//     gap 0 flew 10 moves, so a witness must never zero
+//     recorded gap 0 — emission and proof both require
+//     wall_gap_mm >= 0.001. (Batch4 fullpass: those 10 moves
+//     were the island mis-assigned as a second outer — its
+//     first point lies on the outer boundary — flying a
+//     contour inside the island material. The point-touch
+//     boundary-aware parent probe (loopInsideLoop) now
+//     assigns it as an island and the finish clips to 0
+//     like gap 0.004; est still prices 18.694, an over-price,
+//     never a false zero. Oracle repinned, witness unchanged.)
 //   hairline crescent sliver following the circle wall
 //     (gap 0.004, thickness 0.001) flies 96 moves; a point
 //     1 mm along the wall from the proving point sits 0.0217
@@ -183,7 +190,7 @@ describe("estFinish: curved witness controls price as today", () => {
       .toBeCloseTo(15.262, 3);
   });
 
-  test("exact tangency gap 0 + witness: priced (tangent circle flies)", () => {
+  test("exact tangency gap 0 + witness: priced (witness refuses gap 0)", () => {
     expect(estFinish(circLayer({ gap: 0, witness: CIRC_WITNESS }), tool, st, []))
       .toBeCloseTo(18.694, 3);
   });
@@ -297,7 +304,7 @@ describe("classifier: islandCurvedReachWitnessMm emission", () => {
     )).toBeNull();
   });
 
-  test("exact tangency gap 0: null (tangent circle flies)", () => {
+  test("exact tangency gap 0: null (witness refuses gap 0)", () => {
     expect(classify.islandCurvedReachWitnessMm!(
       [{ kind: "circle", c: { x: 35, y: 35 }, r: 30 }],
       [{ kind: "circle", c: { x: 55, y: 35 }, r: 10 }],
@@ -336,7 +343,8 @@ describe("classifier: islandCurvedReachWitnessMm emission", () => {
 });
 
 // Generator hostile pins: the flown forms the witness zeroes
-// really fly nothing; the tangency form it refuses flies.
+// really fly nothing; the tangency form it refuses now
+// clips too (batch4 island assignment) and stays priced.
 function fly(name: string, ents: string, layers: PlanInputLayer[]) {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, name + "-"));
@@ -384,11 +392,14 @@ describe("generator hostile: curved-wall forms", () => {
     expect(r.estS).toBe(0);
   });
 
-  test("circle gap 0 tangency: flies, est priced even with witness", () => {
+  test("circle gap 0 tangency: flies 0 clipped, est priced even with witness", () => {
+    // Batch4: tangent island assigned as island (was a second
+    // outer flying inside island material); ring clips whole.
     const r = fly("circ-gap0",
       circEnt("POCKET_D8.00", 35, 35, 30) + circEnt("POCKET_D8.00", 55, 35, 10),
       [circLayer({ gap: 0, witness: CIRC_WITNESS })]);
-    expect(r.moves).toBeGreaterThan(0);
+    expect(r.moves).toBe(0);
+    expect(r.skipped).toContain("finish_clipped_by_island");
     expect(r.estS).toBeCloseTo(18.694, 3);
   });
 

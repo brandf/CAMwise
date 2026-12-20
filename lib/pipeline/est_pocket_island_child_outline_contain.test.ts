@@ -296,12 +296,17 @@ const poly = (l: string, pts: [number, number][]) =>
   `  0\nLWPOLYLINE\n  8\n${l}\n 90\n${pts.length}\n 70\n1\n` + pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
 
 describe("generator hostile: stepped flown vs outline containment", () => {
-  test("hex wide corner flown 102.931 + 19.274; child+corner-island clips nothing", () => {
+  test("hex wide corner flown 102.930 + 19.274; child+corner-island clips nothing", () => {
+    // Batch4 fullpass repin (clipringclosingarc): clipRing arc
+    // sampling at the clip step subdivides the island-clipped
+    // rings — 1738 -> 1746 moves (+8 feed, arcs/rapids same),
+    // feed 2888.625 -> 2888.618 mm, nominal 102.931 -> 102.930.
+    // Segmentation only; est pin below unchanged.
     const O = "POCKET_D3.00", C = "CHILD_D3.00";
     const wide = flown("hexwidecorner", circle(O, 50, 50, 40) + circle(O, 72, 60, 3) + poly(C, hexWidePts), [O, C]);
-    expect(wide.map((o) => o.moves.length)).toEqual([1738, 43]);
+    expect(wide.map((o) => o.moves.length)).toEqual([1746, 43]);
     expect(wide.map((o) => o.skipped)).toEqual([[], []]);
-    expect(nominal(wide[0]!.moves)).toBeCloseTo(102.931, 3);
+    expect(nominal(wide[0]!.moves)).toBeCloseTo(102.930, 3);
     expect(nominal(wide[1]!.moves)).toBeCloseTo(19.274, 3);
     const childIsl = flown("hexwidechildisl", poly(C, hexWidePts) + circle(C, 72, 60, 3), [C]);
     expect(childIsl[0]!.moves.length).toBe(43);
@@ -313,7 +318,7 @@ describe("generator hostile: stepped flown vs outline containment", () => {
   test("hex tall corner flown 103.497 + 19.274; centre-cross child+island clipped", () => {
     const O = "POCKET_D3.00", C = "CHILD_D3.00";
     const tall = flown("hextallcorner", circle(O, 50, 50, 40) + circle(O, 60, 72, 3) + poly(C, hexTallPts), [O, C]);
-    expect(tall.map((o) => o.moves.length)).toEqual([1738, 43]);
+    expect(tall.map((o) => o.moves.length)).toEqual([1746, 43]); // clipring segmentation, nominal unchanged
     expect(nominal(tall[0]!.moves)).toBeCloseTo(103.497, 3);
     expect(nominal(tall[1]!.moves)).toBeCloseTo(19.274, 3);
     const cross = flown("hexwidecross", poly(C, hexWidePts) + circle(C, 68, 58, 3), [C]);

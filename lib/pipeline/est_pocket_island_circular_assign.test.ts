@@ -320,7 +320,12 @@ function nominal(moves: Move[]): number {
 }
 
 describe("generator hostile: corner island clips the outer rings", () => {
-  test("flown decomposition 137.821, est prices the flown sets", () => {
+  test("flown decomposition 137.822, est prices the flown sets", () => {
+    // Batch4 fullpass repin (clipringclosingarc): clipRing arc
+    // sampling at the clip step subdivides the island-clipped
+    // rings — 1764 -> 1874 moves (+110 feed, arcs/rapids
+    // same), feed 3081.480 -> 3081.496 mm, flown nominal
+    // 137.821 -> 137.822. Segmentation only; est unchanged.
     const dir = mkdtempSync(join(SCRATCH, "corner-"));
     DIRS.push(dir);
     const circle = (layerName: string, cx: number, cy: number, r: number) =>
@@ -406,10 +411,10 @@ describe("generator hostile: corner island clips the outer rings", () => {
     };
     expect(env.ok).toBe(true);
     const ops = env.toolpaths!.operations;
-    expect(ops.map((o) => o.moves.length)).toEqual([1764, 21]);
+    expect(ops.map((o) => o.moves.length)).toEqual([1874, 21]);
     expect(ops.map((o) => o.skipped)).toEqual([[], []]);
     const flown = ops.reduce((s, o) => s + nominal(o.moves), 0);
-    expect(flown).toBeCloseTo(137.821, 3);
+    expect(flown).toBeCloseTo(137.822, 3);
     expect(estPocket(corner(), tool, st)).toBeCloseTo(138.46, 3);
   });
 });

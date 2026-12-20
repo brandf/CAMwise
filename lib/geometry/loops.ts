@@ -210,8 +210,21 @@ function splitCrossedChain(chain: Seg[]): Seg[][] | null {
 // would drop the whole outline. Each lobe between repeated
 // vertices is a loop in its own right. Returns null when the
 // chain has no repeated vertex (the ordinary case, untouched).
+// A split is only proven when BOTH lobes survive the sliver
+// filter below (|area| > 1e-6 on loopPoints, the filter's own
+// measure): a hairline strip's inner and outer corners sit
+// within the 0.01 tolerance of each other (the notch L island,
+// 0.001 thick, corners 0.0014 apart) without being a pinch —
+// splitting there made a 2-segment rest lobe of area 0 that
+// the filter dropped, mutilating the island to its vertical
+// strip and gouging the finish contour into the notch wall
+// (batch4 fullpass: notch finish 36 -> 30 moves). A degenerate
+// candidate pair is skipped and the search continues, so a
+// true pinch elsewhere in the chain still splits.
 function splitPinchedChain(chain: Seg[]): Seg[][] | null {
   const verts = chain.map((s) => segStart(s));
+  const survives = (segs: Seg[]): boolean =>
+    Math.abs(areaOf(loopPoints({ segs }))) > 1e-6;
   for (let i = 0; i < verts.length; i++) {
     for (let j = i + 2; j < verts.length; j++) {
       if (i === 0 && j === verts.length - 1) continue;
@@ -219,8 +232,13 @@ function splitPinchedChain(chain: Seg[]): Seg[][] | null {
       if (dist(verts[i]!, verts[j]!) >= 0.01) continue;
       const lobe = chain.slice(i, j);
       const rest = [...chain.slice(j), ...chain.slice(0, i)];
+      // Expand first: a side holding further pinches has
+      // cancelling signed area (three corner-touching squares)
+      // yet every expanded lobe survives.
       const expand = (c: Seg[]): Seg[][] => splitPinchedChain(c) ?? [c];
-      return [...expand(lobe), ...expand(rest)];
+      const lobes = [...expand(lobe), ...expand(rest)];
+      if (!lobes.every(survives)) continue;
+      return lobes;
     }
   }
   return null;

@@ -238,11 +238,14 @@ describe("raised collapse exit march: bound pinned, hostile guarded", () => {
     expect(ee?.exit[0]).toBeCloseTo(-5.3975, 6);
   });
 
-  test("hostile collapse 9999 shrink 0: march bounded by 200 pitches", () => {
+  test("hostile collapse 9999 shrink 0: march bounded by 201 pitches", () => {
     const ee = entryExit(marchEntry(9999, 257.075, 0, 3.175));
     expect(Number.isFinite(ee?.exit[0])).toBe(true);
-    // 201 rings max (pocketRings k <= 200): march <= 254.
-    expect(Math.abs(ee!.exit[0])).toBeLessThanOrEqual(1.5875 + 200 * 1.27 + 1e-9);
+    // Batch4 fullpass repin (pocketkcap201): generator flies
+    // 202 rings (k <= 201), estimator nRings cap 201 -> 202,
+    // so the exit march bound is 201 pitches: exit
+    // -(1.5875 + 201*1.27) = -256.8575 exactly.
+    expect(ee?.exit[0]).toBeCloseTo(-(1.5875 + 201 * 1.27), 6);
   });
 
   test("hostile NaN perim/shrink: collapse bound alone, finite", () => {
