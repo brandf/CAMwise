@@ -1798,29 +1798,6 @@ export function guardPrepareSegs(flat: ClassSeg[]): GuardRest {
   return guardFinishRest(entries, flat.map(guardSegFinite));
 }
 
-function guardPrepareChords(chords: [Pt, Pt][]): GuardRest {
-  guardPrepareStats.chordBuilds++;
-  const entries = chords.map(([a, b]): GuardEntry => {
-    return {
-      seg: null,
-      a,
-      b,
-      minX: Math.min(a.x, b.x),
-      maxX: Math.max(a.x, b.x),
-      minY: Math.min(a.y, b.y),
-      maxY: Math.max(a.y, b.y),
-    };
-  });
-  return guardFinishRest(
-    entries,
-    chords.map(
-      ([a, b]) =>
-        guardBounded(a.x) && guardBounded(a.y) &&
-        guardBounded(b.x) && guardBounded(b.y),
-    ),
-  );
-}
-
 /** Exact guard verdict at one sample point: is the min dist
  * to the rest (skipping indices skipA/skipB, -1 for none)
  * below threshold? See GuardRest for the exactness argument. */
@@ -1847,7 +1824,7 @@ function guardRefusedAt(
       const e = entries[i]!;
       guardD = Math.min(
         guardD,
-        e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!),
+        distToClassSeg(p, e.seg!),
       );
     }
     return guardD < threshold;
@@ -1870,7 +1847,7 @@ function guardRefusedAt(
       const i = rest.badVerbatim[k]!;
       if (i === skipA || i === skipB || i === skipC) continue;
       const e = entries[i]!;
-      const d = e.seg ? distToClassSeg(p, e.seg) : distToChord(p, e.a!, e.b!);
+      const d = distToClassSeg(p, e.seg!);
       if (Number.isNaN(d)) return false;
       if (d < minBad) minBad = d;
     }
@@ -1918,9 +1895,7 @@ function guardRefusedAt(
             const i = badOrder[k]!;
             if (i === skipA || i === skipB || i === skipC) continue;
             const e = entries[i]!;
-            const d = e.seg
-              ? distToClassSeg(p, e.seg)
-              : distToChord(p, e.a!, e.b!);
+            const d = distToClassSeg(p, e.seg!);
             if (Number.isNaN(d)) return false;
             if (d < minBad) minBad = d;
           }
@@ -4089,22 +4064,10 @@ export function contourFactors(segs: ClassSeg[]): {
   let preparedFlatCache: GuardRest | null = null;
   const preparedFlat = (): GuardRest =>
     (preparedFlatCache ??= guardPrepareSegs(flat));
-  // The chorded-boundary rest, lazy the same way
-  // (v426lazychords): its only readers are
-  // kinkJoinWindowsOut and the roundJoinsOut loop (which
-  // skips notch mouths), so a form with no kink whose
-  // junctions are all rect/V notch mouths never reads it
-  // and skips guardChords + the O(m log m) prepare; a
-  // form that reads it gets the identical GuardRest
-  // object, built once (flat/junctions/kink are immutable
-  // between here and any read). Verdicts unchanged.
-  let preparedChordsCache: GuardRest | null = null;
-  const preparedChords = (): GuardRest =>
-    (preparedChordsCache ??= guardPrepareChords(
-      result.junctions.length || result.kinkJunctions.length
-        ? guardChords(flat)
-        : [],
-    ));
+  // Outward kink/round-join guards read the exact
+  // preparedFlat rest (v426roundjoingougeexact): the
+  // chorded-boundary rest is retired, its readers now
+  // measure true segments like the generator.
   const roundJoins: [number, number][] = result.junctions.map((j) => {
     const nIn =
       sign > 0
