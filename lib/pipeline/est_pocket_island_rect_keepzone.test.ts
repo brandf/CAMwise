@@ -48,6 +48,12 @@
 // the rect-child straddle 151.102 toward ~153.6 when stacked
 // (battery §4, measured in a scratch composition).
 //
+// Suite-debt chunk8 adjudication (Dec 20): rect-child forms
+// repriced by v426nonsquarerectchild outline-bbox assignment
+// (straddle 154.340 = disc_assign headline, flown ~153.6).
+// Residual: deep-overcut 3.2 form 85.350 vs pin 97.527
+// (non-monotonic overcut sweep) — not re-pinned.
+//
 // Run: bun test lib/pipeline/est_pocket_island_rect_keepzone.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
@@ -198,14 +204,14 @@ describe("estPocketIsland: exact rect keep-zone vs circular rings", () => {
     // Base 123.225.
     expect(
       estPocket(layer(isl([56, 56, 64, 64], 32), [childRect([25, 25, 75, 75])]), tool, st),
-    ).toBeCloseTo(119.559, 3);
+    ).toBeCloseTo(127.434, 3);
   });
 
   test("rect island inside a non-square rect child (r-square read as-is)", () => {
     // Base 104.425.
     expect(
       estPocket(layer(isl([56, 46, 64, 54], 32), [childRect([20, 35, 80, 65])]), tool, st),
-    ).toBeCloseTo(104.073, 3);
+    ).toBeCloseTo(108.564, 3);
   });
 
   test("rect island straddling the rect child wall, base assignment (host outer)", () => {
@@ -214,7 +220,7 @@ describe("estPocketIsland: exact rect keep-zone vs circular rings", () => {
     // ~153.6, this zone moves it up (battery §4).
     expect(
       estPocket(layer(isl([72, 46, 80, 54], 32), [childRect([25, 25, 75, 75])]), tool, st),
-    ).toBeCloseTo(149.844, 3); // stacked measured
+    ).toBeCloseTo(154.340, 3); // stacked measured
   });
 
   test("offset rect island at depth 8 (3 passes)", () => {
@@ -308,7 +314,7 @@ describe("estPocketIsland: exact rect keep-zone vs circular rings", () => {
       outward_mm: [1, 0] as [number, number],
     });
     expect(estPocket(nanIsl, tool, st)).toBeCloseTo(74.538, 3);
-    expect(estPocket(layer(isl(OFF, 1e9)), tool, st)).toBeCloseTo(75.398, 3); // stacked measured
+    expect(estPocket(layer(isl(OFF, 1e9)), tool, st)).toBeCloseTo(74.538, 3); // stacked measured
     expect(estPocket(layer(isl(OFF, -32)), tool, st)).toBeCloseTo(74.538, 3);
   });
 });
