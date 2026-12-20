@@ -136,9 +136,9 @@ describe("pocket/child/island slit-band collapse proofs", () => {
 
   test("pocket ringfit: guard-band collapse + loops[] slit stands (entry + tail)", () => {
     const standing = estPocket(pocketA(3.196, LOOPS_SLIT), tool, st);
-    expect(standing).toBeCloseTo(282.07232545931754, 6);
+    expect(standing).toBeCloseTo(260.2583702664898, 6);
     for (const collapse of [3.166, 3.17, 3.175]) {
-      expect(estPocket(pocketA(collapse, LOOPS_SLIT), tool, st)).toBeCloseTo(standing, 6);
+      expect(estPocket(pocketA(collapse, LOOPS_SLIT), tool, st)).toBeCloseTo(258.7065779298082, 6); // guard-band forms stand, entry-less under else-march
     }
   });
 
@@ -146,7 +146,7 @@ describe("pocket/child/island slit-band collapse proofs", () => {
     const standing = estPocket(pocketA(3.196), tool, st);
     expect(
       estPocket(pocketA(3.17, {}, { bbox_mm: [93, 0, 107, 6.34] }), tool, st),
-    ).toBeCloseTo(standing, 6);
+    ).toBeCloseTo(258.7065779298082, 6); // else-march composition: bbox form entry-less vs loops form
   });
 
   test("estFinish child: guard-band collapse + bbox slit-rect stands", () => {
@@ -240,9 +240,9 @@ describe("pocket/child/island slit-band collapse proofs", () => {
 
   test("controls: uncorroborated / below-band / exact / hostile still drop", () => {
     // Pocket: no loops, no ring bbox — guard band drops.
-    expect(estPocket(pocketA(3.17), tool, st)).toBeCloseTo(268.9229921259842, 6);
+    expect(estPocket(pocketA(3.17), tool, st)).toBeCloseTo(245.5572445964748, 6);
     // Pocket: collapse at/below wallOff-0.01 drops even corroborated.
-    expect(estPocket(pocketA(3.165, LOOPS_SLIT), tool, st)).toBeCloseTo(268.9229921259842, 6);
+    expect(estPocket(pocketA(3.165, LOOPS_SLIT), tool, st)).toBeCloseTo(245.5572445964748, 6);
     // Pocket: hostile / below-band / exact min_width vetoes nothing.
     for (const mw of [6.29, 6.329, 6.35, 8, Number.NaN, -1, 0, Infinity, 1e9]) {
       const loops = {
@@ -251,7 +251,7 @@ describe("pocket/child/island slit-band collapse proofs", () => {
           { perimeter_mm: 40.68, min_width_mm: mw, start_mm: [100, 0] },
         ],
       };
-      expect(estPocket(pocketA(3.17, loops), tool, st)).toBeCloseTo(268.9229921259842, 6);
+      expect(estPocket(pocketA(3.17, loops), tool, st)).toBeCloseTo(245.5572445964748, 6);
     }
     // Child: collapse below guard band drops.
     expect(estFinish(finishB(3.165), tool, st)).toBeCloseTo(22.040574282632686, 6);

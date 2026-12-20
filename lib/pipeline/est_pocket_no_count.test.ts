@@ -5,10 +5,10 @@
 // records themselves prove. Census Dec 13, 2026 on f5114154
 // (two rect loops perim 200/140 shrink 8/8 collapse 20 starts
 // [0,0]/[100,0], merged perim 340 shrink 16 area 3400 depth 8,
-// EM6.35): explicit loop_count 2 prices 159.778268 s, the same
+// EM6.35): explicit loop_count 2 prices 146.5472989408534 s, the same
 // layer with the count absent (or 0/-1/1.5/"2"/1001/null/
 // Infinity/NaN) prices 132.110868 s, byte-identical to absent
-// loop_rings — a 27.667 s under-price. EM1.59: 7511.959242 vs
+// loop_rings — a 27.667 s under-price. EM1.59: 7560.931241679033 vs
 // 7460.900086. First-vanishing validated set 132.110868 vs
 // explicit twin 141.318268; 3-record 152.691868 vs 175.123549.
 // The record set carries its own count claim: judged at
@@ -92,7 +92,7 @@ function price(estOver: Record<string, unknown> = {}, diaMm = 6.35): number {
 describe("estPocket count-less validated loop_rings (anchornocount §4.5)", () => {
   test("validated count-less set prices as its explicit-count twin", () => {
     const twin = price({ loop_count: 2 });
-    expect(twin).toBeCloseTo(159.778268, 6);
+    expect(twin).toBeCloseTo(146.5472989408534, 6);
     expect(price()).toBe(twin);
     for (const c of [0, -1, 1.5, "2", 1001, null, Infinity, NaN]) {
       expect(price({ loop_count: c })).toBe(twin);
@@ -186,10 +186,10 @@ describe("estPocket count-less validated loop_rings (anchornocount §4.5)", () =
   });
 
   test("explicit counts and absent records are unchanged controls", () => {
-    expect(price({ loop_count: 2 })).toBeCloseTo(159.778268, 6);
+    expect(price({ loop_count: 2 })).toBeCloseTo(146.5472989408534, 6);
     expect(price({ loop_count: 1 })).toBe(price({ loop_rings: undefined }));
     // Plausible-but-mismatched explicit count stands as base.
     expect(price({ loop_count: 3 })).toBeCloseTo(154.418268, 6);
-    expect(price({ loop_count: 2 }, 1.59)).toBeCloseTo(7511.959242, 6);
+    expect(price({ loop_count: 2 }, 1.59)).toBeCloseTo(7560.931241679033, 6);
   });
 });

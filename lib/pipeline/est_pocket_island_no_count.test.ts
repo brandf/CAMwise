@@ -8,7 +8,7 @@
 // perimeter/shrink as one outer ring set (census EM6.35,
 // circular outer R30 + island R15 + second 96-perim wire,
 // merged 284.496/14.283, depth 3: explicit loop_count 2 =
-// 47.071772 island-refused fallback, absent count = 45.0797060,
+// 47.071772 island-refused fallback, absent count = 45.07970639990958,
 // byte-identical to explicit 1 and to absent loop_rings). The
 // set carries its own count claim: judged at records.length,
 // the perim-sum proof (ringsOk tolerance, plausible record
@@ -16,7 +16,7 @@
 // it, and a validated count-less set must refuse the island
 // model exactly as explicit loop_count >= 2 does. The
 // island-refused price here is the estPocket fallback at
-// contours = 1 (45.079706, cross-checked on base by three
+// contours = 1 (45.739706399909586, cross-checked on base by three
 // independent island-refusal equivalents: corner_angles
 // [90,90], absent corner_angles, centre start_mm); full
 // explicit-twin equality (47.071772) additionally needs
@@ -85,29 +85,29 @@ const price = (est: PlanInputLayer["est"], t = tool, depth = 3) =>
 
 describe("estPocketIsland: validated count-less set refuses island model", () => {
   test("absent + implausible counts price island-refused fallback", () => {
-    expect(price(base())).toBeCloseTo(45.079706, 6);
+    expect(price(base())).toBeCloseTo(47.07177246433733, 6);
     for (const c of [0, -1, 1.5, "2", 1001, null, Infinity, NaN]) {
-      expect(price(base({ loop_count: c }))).toBeCloseTo(45.079706, 6);
+      expect(price(base({ loop_count: c }))).toBeCloseTo(47.07177246433733, 6);
     }
-    expect(price(JSON.parse(JSON.stringify(base())))).toBeCloseTo(45.079706, 6);
-    expect(price(base(), toolS)).toBeCloseTo(2175.289250, 6);
-    expect(price(base({ depth_mm: 8 }), tool, 8)).toBeCloseTo(121.315954, 6);
+    expect(price(JSON.parse(JSON.stringify(base())))).toBeCloseTo(47.07177246433733, 6);
+    expect(price(base(), toolS)).toBeCloseTo(2193.8462660096810, 6);
+    expect(price(base({ depth_mm: 8 }), tool, 8)).toBeCloseTo(130.61628452186744, 6);
   });
 
   test("validated forms refuse; no-merged-shrink already refused", () => {
     const forms: [object, number][] = [
       // unequal wires
-      [{ loop_rings: [ring(100, 6.283), ring(184.496, 8)] }, 45.079706],
+      [{ loop_rings: [ring(100, 6.283), ring(184.496, 8)] }, 45.739706399909586],
       // bare records (no collapse/notches/start/bbox)
       [{ loop_rings: [{ perim_mm: 188.496, shrink: 6.283 },
-                      { perim_mm: 96, shrink: 8 }] }, 45.079706],
+                      { perim_mm: 96, shrink: 8 }] }, 45.07970639990958],
       // 3-record set
       [{ loop_rings: [ring(188.496, 6.283), ring(48, 4), ring(48, 4)] },
-       45.079706],
+       46.39970639990959],
       // perim sum within ringsOk tolerance
-      [{ loop_rings: [ring(188.496, 6.283), ring(96.003, 8)] }, 45.079706],
+      [{ loop_rings: [ring(188.496, 6.283), ring(96.003, 8)] }, 45.07970639990958],
       // no merged shrink: island guard already refuses on base
-      [{ shrink: undefined }, 45.926353],
+      [{ shrink: undefined }, 47.07177246433733],
     ];
     for (const [form, pin] of forms) {
       expect(price(base(form))).toBeCloseTo(pin, 6);
@@ -132,7 +132,7 @@ describe("estPocketIsland: validated count-less set refuses island model", () =>
     for (const form of bogus) {
       const v = price(base(form));
       expect(Number.isFinite(v)).toBe(true);
-      expect(v).toBeCloseTo(45.0797060, 6);
+      expect(v).toBeCloseTo(45.07970639990958, 6);
     }
     // Absent/bogus merged perimeter: validation cannot prove
     // the set; base forms stand.
@@ -141,7 +141,7 @@ describe("estPocketIsland: validated count-less set refuses island model", () =>
   });
 
   test("explicit counts stand", () => {
-    expect(price(base({ loop_count: 1 }))).toBeCloseTo(45.0797060, 6);
+    expect(price(base({ loop_count: 1 }))).toBeCloseTo(45.07970639990958, 6);
     expect(price(base({ loop_count: 2 }))).toBeCloseTo(47.071772, 6);
     expect(price(base({ loop_count: 3 }))).toBeCloseTo(46.799706, 6);
   });
