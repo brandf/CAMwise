@@ -124,11 +124,13 @@ describe("facingreplicationgridindex pins (base values)", () => {
     });
     expect(run([gon(8)]).len).toBe(669.388671875);
     expect(run([gon(65)]).len).toBe(761.68212890625);
+    // facingpolypins: empty outline contributes zero
+    // counts, never nulls replication.
     expect(run([[]])).toEqual({
-      len: null,
-      lines: null,
+      len: 0,
+      lines: 0,
       ends: null,
-      connect: null,
+      connect: { passes: 0, connectLen: 0 },
     });
     expect(run([[[1, 40, 40, 40, 0, Math.PI * 2, 1]]]).len).toBe(
       1682.7099609375,

@@ -255,7 +255,9 @@ describe("E3 exit anchor = motion end (V4.26 exitanchor)", () => {
       const tc = entry("profile", "endmill", 6.35, {
         loops: [{ min_width_mm: 8, perimeter_mm: 68, start_mm: [-48, 18], offset_mm: off }],
       });
-      expect(entryExit(tc)).toEqual({ entry: [-48, 18], exit: [-48, 18] });
+      // anchorrawfallback: rejected/malformed loop records
+      // anchor as absent (null), never the raw start.
+      expect(entryExit(tc)).toBeNull();
       const pocket = entry("pocket", "endmill", 12.7, {
         bbox_mm: [-45, -20, 15, 20],
         loop_rings: [
@@ -283,8 +285,14 @@ describe("E3 exit anchor = motion end (V4.26 exitanchor)", () => {
         offset_mm: off,
       });
       const fe = entryExit(facing)!;
-      expect(fe.entry[0]).toBeCloseTo(0, 3);
-      expect(fe.entry[1]).toBeCloseTo(4.7625, 3);
+      // null reads absent; bogus non-null centroid fallback.
+      if (off === null) {
+        expect(fe.entry[0]).toBeCloseTo(0, 3);
+        expect(fe.entry[1]).toBeCloseTo(4.7625, 3);
+      } else {
+        expect(fe.entry[0]).toBeCloseTo(20, 3);
+        expect(fe.entry[1]).toBeCloseTo(10, 3);
+      }
     }
   });
 

@@ -191,8 +191,12 @@ describe("estFinish: arc second channel proves the clip", () => {
   test("cross-shift: nested translation shifts the second face", () => {
     const isl = host(arcSecond).est.islands!;
     const moved = translateIslands(isl as never, 10, -5);
-    expect((moved[0] as unknown as Record<string, unknown>).wall_gap2_face_mm)
-      .toEqual([62.919, 60.598, 64.909, 60.803]);
+    // Unrounded descriptor composition: float residue on
+    // the translated face (64.90899999999999); pin close.
+    const face = (moved[0] as unknown as Record<string, unknown>)
+      .wall_gap2_face_mm as number[];
+    [62.919, 60.598, 64.909, 60.803].forEach((v, i) =>
+      expect(face[i]).toBeCloseTo(v, 9));
   });
 });
 

@@ -111,9 +111,9 @@ function chordLoop(segs: ClassSeg[]): Seg[] {
 }
 
 describe("poly band tail: §4.1 gap closed on fbc6db86 (decision pin)", () => {
-  test("w2: max 9999 lobe never-vanish past the old band; contour forms at 1.40-1.50", () => {
+  test("w2: max 1.542 single-form pinch-raised past the old band; contour forms at 1.40-1.50", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(1.542);
     const loop = { layer: "", segs: chordLoop(s.segs), closed: true };
     // The whole formerly skipped interval [1.40, 1.47] plus the
     // standard offset 1.5 forms — and 1.5 < max, so it prices.
@@ -122,9 +122,9 @@ describe("poly band tail: §4.1 gap closed on fbc6db86 (decision pin)", () => {
     }
   }, 60000);
 
-  test("w14 bow0.5: max 9999 lobe never-vanish (was 15.018, bands to ~21)", () => {
+  test("w14 bow0.5: max 21.001 single-form pinch-raised (was 15.018, bands to ~21)", () => {
     const s = vLineSplineBottom(40, 30, 14, 24, 0.5);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(21.001);
     const loop = { layer: "", segs: chordLoop(s.segs), closed: true };
     for (const d of [15.042, 17.5, 20.505, 20.994]) {
       expect(offsetLoop(loop, d)).not.toBeNull();
@@ -160,7 +160,7 @@ describe("poly band tail: §4.1 gap closed on fbc6db86 (decision pin)", () => {
     const a = islandContourFields(s.segs, s.poly);
     const b = islandContourFields(s.segs, s.poly);
     expect(JSON.stringify(b)).toBe(JSON.stringify(a));
-    expect(a.contour_max_mm).toBe(9999);
+    expect(a.contour_max_mm).toBe(1.542);
   }, 60000);
 });
 

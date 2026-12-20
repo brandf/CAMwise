@@ -140,8 +140,9 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
       contour_max_mm: number;
       contour_bands_mm?: [number, number][];
     };
-    // Lobe max covers the forming offsets; no outward band.
-    expect(f.contour_max_mm).toBe(9999);
+    // Chunk11 single-form max (generator island contour is
+    // offsetLoop, never lobes): pinch-raised 5.067.
+    expect(f.contour_max_mm).toBe(5.067);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
 
@@ -152,7 +153,7 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
     expect(rf.contour_bands_mm).toBeUndefined();
     const u: P[] = [[0, 0], [60, 0], [60, 40], [32, 40], [32, 20], [28, 20], [28, 40], [0, 40]];
     const uf = islandContourFields(segsOf(u), polyOf(u)) as Record<string, unknown>;
-    expect(uf.contour_max_mm).toBe(9999); // lobe never-vanish composed
+    expect(uf.contour_max_mm).toBe(2.001); // single-form monotone vanish, chunk11
     expect(uf.contour_bands_mm).toBeUndefined();
   }, 60000);
 });

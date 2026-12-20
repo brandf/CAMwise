@@ -1232,49 +1232,13 @@ export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null 
   const geomSegs = polyIslandChordSegs(segs, poly);
   if (!geomSegs) return 9999;
   const loop = { layer: "", segs: geomSegs, closed: true };
-  return lobeAwareOutwardMaxMm(loop, poly);
-}
-
-/** Outward vanish distance, lobe-aware (cohort E/G
- * composition): offsetLoop goes null where the flown
- * contour splits into lobes (w2 poly chord loop null
- * past 1.542, V-notch island null past 5.067; lobe
- * contour forms at every sampled offset), so the
- * single-form loopOutwardMaxMm understates the vanish
- * distance and the estimator would skip a flown
- * contour. Lobe-forming past the bracket top reads
- * never-vanish (9999, err-charging, the E outward
- * decision); otherwise bisect the lobe max with a
- * coarse pinch scan (48 probes, E band cap). */
-function lobeAwareOutwardMaxMm(
-  loop: { layer: string; segs: Seg[]; closed: boolean },
-  poly: Pt[],
-): number {
+  // Single-form max: the generator island contour is
+  // offsetLoop (toolpaths island_too_small), never lobes —
+  // lobe-forming past the null does not fly (U-notch probe:
+  // offsetLoop null past 10.001 at every d, offsetLoopAll
+  // forms; suite-debt chunk11). Bands carry form-after-null.
   const max = loopOutwardMaxMm(loop, poly);
-  if (!Number.isFinite(max)) return 9999;
-  const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
-  const bracketTop =
-    Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 0.1;
-  const forms = (d: number): boolean => offsetLoopAll(loop, d).length > 0;
-  if (forms(bracketTop)) return 9999;
-  if (!forms(max + 0.05)) return Math.ceil(max * 1000) / 1000;
-  let lo = max, hi = bracketTop;
-  for (let i = 0; i < 16; i++) {
-    const mid = (lo + hi) / 2;
-    if (forms(mid)) lo = mid; else hi = mid;
-    if (hi - lo < 1e-4) break;
-  }
-  const step = Math.max(0.05, (bracketTop - hi) / 48);
-  let lastForm = -1;
-  for (let d = hi + step; d < bracketTop; d += step) if (forms(d)) lastForm = d;
-  if (lastForm < 0) return Math.ceil(hi * 1000) / 1000;
-  let a = lastForm, b = Math.min(lastForm + step, bracketTop);
-  for (let i = 0; i < 16; i++) {
-    const mid = (a + b) / 2;
-    if (forms(mid)) a = mid; else b = mid;
-    if (b - a < 1e-4) break;
-  }
-  return Math.ceil(b * 1000) / 1000;
+  return Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999;
 }
 
 /** Trim-event knots for one outline (v426trimregime-
@@ -7346,7 +7310,7 @@ export function islandContourFields(
   const factor = Number.isFinite(raw) ? Math.min(raw, 2 * Math.PI) : 2 * Math.PI;
   const polyMax = islandContourMaxMm(segs, poly);
   const geom = polyMax === null ? classSegsToGeomSegs(segs, poly) : null;
-  const max = polyMax !== null ? polyMax : geom ? lobeAwareOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
+  const max = polyMax !== null ? polyMax : geom ? loopOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
   // Shallow rectangular excursions (v426islandchannel-
   // record): notch and tab alike fly (4-pi)d over the
   // factor once d > height. Emitted only when reachable
@@ -7374,7 +7338,7 @@ export function islandContourFields(
   const bands = polyMax !== null && polyMax < 9999
     ? islandContourBandsMm(segs, poly)
     : polyMax === null && geom && Number.isFinite(max)
-      ? loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, 1)
+      ? loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, 1, true)
     : [];
   return {
     contour_factor: pyRound(factor, 3),

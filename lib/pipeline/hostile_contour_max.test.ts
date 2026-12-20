@@ -238,6 +238,6 @@ describe("legit / already-safe forms stay byte-identical", () => {
     // Chamfer+slit: perim 200 rect proof, honest vanish.
     expect(fields([[12, 0], [48, 0], [60, 12], [60, 28], [48, 40], [32, 40],
       [32, 25.941], [28, 25.941], [28, 40], [12, 40], [0, 28], [0, 12]]))
-      .toEqual({ contour_factor: 5.425, contour_max_mm: 2.001 });
+      .toEqual({ contour_factor: 5.425, contour_max_mm: 2.001, short_segments: [14.059, 14.059] }); // islandshortseg
   });
 });
