@@ -59,6 +59,7 @@
 // (hand-written only).
 //
 // Run: bun test lib/pipeline/profile_shrunk_partial.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp term; fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -169,7 +170,7 @@ describe("estProfile: shrunk<=0 partial vanishing drops to survivor shares", () 
       estProfile(layer(exact), tool, stTabs),
       9,
     );
-    expect(estProfile(layer(rings), tool, stTabs)).toBeCloseTo(2.143333333, 9);
+    expect(estProfile(layer(rings), tool, stTabs)).toBeCloseTo(2.1631603350069515, 9);
     expect(estProfile(layer(rings, 10), tool, stOff)).toBeCloseTo(
       estProfile(layer(exact, 10), tool, stOff),
       9,

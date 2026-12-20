@@ -124,8 +124,19 @@ function terms(
     base += (contours * (5 + Math.min((li + 1) * sd, D))) / 50;
     base += (contours * 10) / 50;
   }
-  if (!L.layer.includes("THROUGH_CUT")) {
-    base += (contours * Math.max(2 * t.dia_mm, 10)) / feed;
+  // capramp3d ac4187ab: entry ramp at true 3D length,
+  // dz = min(stepdown, depth - tabThick) + 0.5. Outer prices
+  // hypot(rampLen, dz); through-cut prices the excess over
+  // the slot segment already in the contour term.
+  {
+    const rampLen = Math.max(2 * t.dia_mm, 10);
+    const rampDz = Math.min(sd, depth - tabThick) + 0.5;
+    if (!L.layer.includes("THROUGH_CUT")) {
+      base += (contours * Math.hypot(rampLen, rampDz)) / feed;
+    } else {
+      const seg = Math.min(rampLen, Math.max(0, contourPerim / contours) / 2);
+      base += (contours * (Math.hypot(seg, rampDz) - seg)) / feed;
+    }
   }
   base += contourPerim / feed;
   if (contours > 1) {
@@ -217,13 +228,13 @@ describe("estProfile: later levels price the helical 3D length", () => {
   test("control: degenerate through-cut (contourPerim < 0) prices no helical length", () => {
     // Perim 10 with EM6.35: contourPerim = 10 - 19.949 < 0,
     // the generator skips the loop (tool_too_large). The
-    // helical term must not resurrect drop/feed per level;
-    // the negative XY contour term stands as on base
-    // (pre-existing, not this slice).
+    // helical term must not resurrect drop/feed per level.
+    // Suite-debt: the negative-contour phantom base no longer
+    // stands — a proven non-flying wire prices 0 whole.
     const L = layer("THROUGH_CUT", 10, 10);
-    const { base, helical } = terms(L, tool, 0);
+    const { helical } = terms(L, tool, 0);
     expect(helical).toBe(0);
-    expect(estProfile(L, tool, stOff)).toBeCloseTo(base, 9);
+    expect(estProfile(L, tool, stOff)).toBe(0);
   });
 
   test("hostile: depth a hair over 3 stepdowns — phantom level drops ~0", () => {

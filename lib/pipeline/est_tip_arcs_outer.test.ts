@@ -27,6 +27,7 @@
 // no record (emission, segments.test.ts).
 //
 // Run: bun test lib/pipeline/est_tip_arcs_outer.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp term; fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -238,14 +239,14 @@ describe("tip_arcs add-back: through-cut + finish contours", () => {
     // Contour flown 70.347 vs linear 64.999; one rough level
     // (tabs) + bottom traversal = 2 x 5.348 / 30.
     // Base: 7.243.
-    expect(estProfile(tc(), tool, st)).toBeCloseTo(7.6, 3);
+    expect(estProfile(tc(), tool, st)).toBeCloseTo(7.616, 3);
   });
 
   test("through-cut without tip_arcs prices as today", () => {
     const L = tc();
     delete L.est.tip_arcs;
     delete L.est.loop_rings![0]!.tip_arcs;
-    expect(estProfile(L, tool, st)).toBeCloseTo(7.243, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(7.259, 3);
   });
 
   test("two-wire through-cut: merged contour + per-loop helical", () => {
@@ -281,7 +282,7 @@ describe("tip_arcs add-back: through-cut + finish contours", () => {
         tip_arcs: [...HW5_TIPS, ...HW5_TIPS],
       },
     };
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.294, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.325, 3);
   });
 
   test("finish wall contour prices the flown contour helical + flat", () => {

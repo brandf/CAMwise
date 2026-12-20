@@ -30,6 +30,7 @@
 // never invented per-loop geometry.
 //
 // Run: bun test lib/pipeline/finish_helical_null.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp term; fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -173,9 +174,9 @@ describe("estFinish: bogus loops/loop_rings price the absent form", () => {
 describe("estProfile: bogus loop_rings price the absent form", () => {
   const absent = profile(base);
   test("controls: absent / legit rings", () => {
-    expect(absent).toBeCloseTo(27.102999, 6);
+    expect(absent).toBeCloseTo(27.134563, 6);
     expect(profile({ ...base, loop_rings: [ring(35.4), ring(215.4)] }))
-      .toBeCloseTo(27.115466, 6);
+      .toBeCloseTo(27.147030185718666, 6);
   });
   for (const [name, v] of bogusRings) {
     test(`loop_rings ${name} = absent`, () => {

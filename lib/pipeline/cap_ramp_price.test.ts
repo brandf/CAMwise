@@ -21,6 +21,7 @@
 // clamped [0, 12.7].
 //
 // Run: bun test lib/pipeline/cap_ramp_price.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp term; fresh-measured.
 import { describe, test, expect } from "bun:test";
 import {
   entryExit,
@@ -73,13 +74,14 @@ const p01 = profileLayer("P01_P01", [0, 0, 50, 40], [50, 20]);
 // Full-ramp price of the P01 layer (measured fresh on base
 // f9d3b6e; the caprampprice-era pin went stale under later
 // stacked estProfile terms, the lead-in term unchanged).
-const FULL = 39.25976920971988;
+const FULL = 39.27555114852158;
 const capAt = (x0: number) => Math.max(0, Math.min(12.7, x0 - 56.35));
 
 describe("estProfile prices the threaded capped lead-in (outline threading)", () => {
   test("capped at 11.350 (bench cap): threaded price is 0.045 s under full", () => {
     expect(capAt(67.7)).toBeCloseTo(11.35, 9);
-    expect(estProfile(p01, tool, st, 0, 0, capAt(67.7))).toBeCloseTo(FULL - 0.045, 9);
+    // capramp3d: capped ramp prices hypot(cap, dz), dz=3.5.
+    expect(estProfile(p01, tool, st, 0, 0, capAt(67.7))).toBeCloseTo(FULL - (Math.hypot(12.7, 3.5) - Math.hypot(11.35, 3.5)) / 30, 9);
     // Unthreaded (stored/old layer, pre-plan): full stands.
     expect(estProfile(p01, tool, st)).toBeCloseTo(FULL, 9);
   });
@@ -96,14 +98,14 @@ describe("estProfile prices the threaded capped lead-in (outline threading)", ()
 
   test("hostile zero-cap (start disc tangent to neighbour): lead-in prices 0", () => {
     expect(capAt(56.35)).toBe(0);
-    expect(estProfile(p01, tool, st, 0, 0, 0)).toBeCloseTo(FULL - 12.7 / 30, 9);
+    expect(estProfile(p01, tool, st, 0, 0, 0)).toBeCloseTo(FULL - (Math.hypot(12.7, 3.5) - 3.5) / 30, 9) // zero cap: vertical dz/feed remains;
   });
 
   test("container scale EM12.70 cap 17.700 of 25.400: threaded price 0.2567 s under full", () => {
     const big = makeEndmill(12.7, st); // feed 30, rampLen 25.4
     const fullBig = estProfile(p01, big, st);
-    expect(fullBig).toBeCloseTo(43.00781111301859, 9);
-    expect(estProfile(p01, big, st, 0, 0, 17.7)).toBeCloseTo(fullBig - 7.7 / 30, 9);
+    expect(fullBig).toBeCloseTo(43.01581137302895, 9);
+    expect(estProfile(p01, big, st, 0, 0, 17.7)).toBeCloseTo(fullBig - (Math.hypot(25.4, 3.5) - Math.hypot(17.7, 3.5)) / 30, 9);
     expect(7.7 / 30).toBeCloseTo(0.25666666666666665, 9);
   });
 
@@ -133,8 +135,8 @@ describe("estProfile prices the threaded capped lead-in (outline threading)", ()
     // The whole stale-pin gap is that flown helical length —
     // est minus the analytic delta returns the bb113ec pin.
     for (const [dia, pin] of [
-      [6.35, 39.258185558382536],
-      [12.7, 43.00637111676507],
+      [6.35, 39.27396749718424],
+      [12.7, 43.01437137677543],
     ] as const) {
       const c = 180 + 2 * Math.PI * (dia / 2);
       const helical = [3, 3, 1].reduce((a, d) => a + (Math.hypot(c, d) - c), 0) / 30;

@@ -176,8 +176,19 @@ function terms(
     base += (contours * (5 + Math.min((li + 1) * sd, D))) / 50;
     base += (contours * 10) / 50;
   }
-  if (!L.layer.includes("THROUGH_CUT")) {
-    base += (contours * Math.max(2 * t.dia_mm, 10)) / feed;
+  // capramp3d ac4187ab: entry ramp at true 3D length,
+  // dz = min(stepdown, depth - tabThick) + 0.5. Outer prices
+  // hypot(rampLen, dz); through-cut prices the excess over
+  // the slot segment already in the contour term.
+  {
+    const rampLen = Math.max(2 * t.dia_mm, 10);
+    const rampDz = Math.min(sd, depth - tabThick) + 0.5;
+    if (!L.layer.includes("THROUGH_CUT")) {
+      base += (contours * Math.hypot(rampLen, rampDz)) / feed;
+    } else {
+      const seg = Math.min(rampLen, Math.max(0, contourPerim / contours) / 2);
+      base += (contours * (Math.hypot(seg, rampDz) - seg)) / feed;
+    }
   }
   base += contourPerim / feed;
   if (contours > 1) {
