@@ -10563,6 +10563,7 @@ function loopSlitStands(
     p >= 2 * rec.min_width_mm &&
     Math.abs(p - ring.perim_mm) <= 0.0025
   );
+}
 
 /** Mixed sharp/fillet tangential exact-window drop
  * (v426tangmixexactwindow, tangarceexactwindow §4.3):
@@ -20732,7 +20733,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             (Array.isArray(r.notches) &&
               r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
               !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
-              tangMixExactDrops(r, r.perim_mm, toolR))) &&
+              tangMixExactDrops(r, r.perim_mm, toolR)) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
             trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20864,7 +20865,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               (Array.isArray(r.notches) &&
                 r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
                 !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
-                tangMixExactDrops(r, r.perim_mm, toolR))) &&
+                tangMixExactDrops(r, r.perim_mm, toolR)) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
               trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&

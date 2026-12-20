@@ -2432,7 +2432,6 @@ function offsetLoopRawDetailed(
         } else if (distToSegsCapped(p, joinR - 0.05) < joinR - 0.05) {
           gouges = true; break;
         }
-        }
       }
       if (!gouges) {
       // convex corner? (CCW loop: left turn at the vertex). Only at a
