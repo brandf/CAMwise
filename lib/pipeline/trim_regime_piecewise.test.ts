@@ -26,6 +26,7 @@
 // linear bound pins from finish_profile_trim.test.ts.
 //
 // Run: bun test lib/pipeline/trim_regime_piecewise.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estFinish,
@@ -152,13 +153,13 @@ describe("trim regime piecewise pricing", () => {
     // linear prices 4.559 / 7.138 on base.
     const layer = tc(258.033, 64.131, 6.294, SPIKE1_EVENTS);
     expect(estFinish(layer, em635, st)).toBeCloseTo(12.565, 2);
-    expect(estProfile(layer, em635, st)).toBeCloseTo(15.152, 2);
+    expect(estProfile(layer, em635, st)).toBeCloseTo(15.17, 2);
   });
 
   test("spike w=1 EM1.6 pre-trim: linear exactness unmoved", () => {
     const layer = tc(258.033, 64.131, 6.294, SPIKE1_EVENTS);
     expect(estFinish(layer, em16, st)).toBeCloseTo(53.986, 3);
-    expect(estProfile(layer, em16, st)).toBeCloseTo(149.775, 3);
+    expect(estProfile(layer, em16, st)).toBeCloseTo(149.786, 3);
   });
 
   test("spike w=0.5 zero-crossing: piecewise beats Steiner over-price", () => {
@@ -176,7 +177,7 @@ describe("trim regime piecewise pricing", () => {
     // 10.971 / profile 13.557; linear 13.537 / 16.123.
     const layer = tc(240, 8, 5.023, TAB_EVENTS);
     expect(estFinish(layer, em127, st)).toBeCloseTo(10.971, 2);
-    expect(estProfile(layer, em127, st)).toBeCloseTo(13.557, 2);
+    expect(estProfile(layer, em127, st)).toBeCloseTo(13.57, 2);
     // Pre-jump EM6.35 (d=3.175 < 4.998) stays linear-exact:
     // same price with and without the record.
     expect(estFinish(layer, em635, st)).toBeCloseTo(
@@ -227,7 +228,7 @@ describe("trim regime piecewise pricing", () => {
     // True-form merged pins: finish 25.129 / profile 30.342;
     // linear 17.122 / 22.328 on base.
     expect(estFinish(merged, em635, st)).toBeCloseTo(25.129, 2);
-    expect(estProfile(merged, em635, st)).toBeCloseTo(30.342, 2);
+    expect(estProfile(merged, em635, st)).toBeCloseTo(30.38, 2);
   });
 
   test("child contour with events prices true; absent field unchanged", () => {

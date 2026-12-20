@@ -31,6 +31,7 @@
 // whose trimming outward offset is empty.
 //
 // Run: bun test lib/pipeline/profile_outer_outward_fail.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -163,9 +164,9 @@ describe("estProfile outer term stands (no outward record)", () => {
   const unotchEst = { perimeter_mm: 200, depth_mm: 8, loop_count: 1 };
 
   test("legit notched outer profile charges the flown contour", () => {
-    expect(estProfile(layer(unotchEst), tool, st)).toBeCloseTo(27.129, 3);
+    expect(estProfile(layer(unotchEst), tool, st)).toBeCloseTo(27.144, 3);
     expect(estProfile(layer(unotchEst), tool, st, 0, 0.5)).toBeCloseTo(
-      27.443,
+      27.458, // +capramp3d
       3,
     );
     expect(
@@ -174,7 +175,7 @@ describe("estProfile outer term stands (no outward record)", () => {
         tool,
         st,
       ),
-    ).toBeCloseTo(23.129, 3);
+    ).toBeCloseTo(23.144, 3);
   });
 
   test("hostile outward-max record never drops a flying contour", () => {
@@ -199,6 +200,6 @@ describe("estProfile outer term stands (no outward record)", () => {
         tool,
         st,
       ),
-    ).toBeCloseTo(2.68, 3);
+    ).toBeCloseTo(2.730, 3);
   });
 });

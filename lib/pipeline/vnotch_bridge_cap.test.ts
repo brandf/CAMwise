@@ -23,6 +23,7 @@
 // contour 30.749 / 18.041.
 //
 // Run: bun test lib/pipeline/vnotch_bridge_cap.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -74,18 +75,18 @@ function layer(vn?: unknown, extra: Record<string, unknown> = {}): PlanInputLaye
     },
   } as PlanInputLayer;
 }
-const STEINER_P = 30.749;
+const STEINER_P = 30.764; // +capramp3d
 const STEINER_F = 18.041;
-const ABSENT_P = 25.332;
+const ABSENT_P = 25.348; // +capramp3d
 
 describe("v426vnotchbridgecap: charged V-notch correction bound", () => {
   test("controls: legit / absent / unequal / degenerate unmoved", () => {
-    expect(estProfile(layer([[4, 20]]), tool, st)).toBeCloseTo(27.160, 3);
+    expect(estProfile(layer([[4, 20]]), tool, st)).toBeCloseTo(27.176, 3);
     expect(estFinish(layer([[4, 20]]), tool, st)).toBeCloseTo(15.649, 3);
     expect(estProfile(layer(), tool, st)).toBeCloseTo(ABSENT_P, 3);
     // Unequal cohort form [w,h,minArm] rides verbatim
     // (F unequal pricing: 27.163 composed).
-    expect(estProfile(layer([[4, 20, 1.5]]), tool, st)).toBeCloseTo(27.163, 3);
+    expect(estProfile(layer([[4, 20, 1.5]]), tool, st)).toBeCloseTo(27.179, 3);
     expect(estProfile(layer([[0, 20], [4, -1], [Number.NaN, 20],
       [4, Number.POSITIVE_INFINITY]]), tool, st)).toBeCloseTo(ABSENT_P, 3);
     // Wide-shallow / huge-square already price the absent form.
@@ -97,11 +98,11 @@ describe("v426vnotchbridgecap: charged V-notch correction bound", () => {
     // tan(phi)=400 with consistent sharp -800: correction
     // 2490 mm under perim + 1000*d = 3411 — byte-identical.
     expect(estProfile(layer([[0.1, 20]], { contour_sharp: -800 }), tool, st))
-      .toBeCloseTo(23.007, 3);
+      .toBeCloseTo(23.022, 3);
     // Huge legit part: [[2000,2000]] on perim 6000,
     // |correction| 4456 under 6000 + 3175.
     expect(estProfile(layer([[2000, 2000]], { perimeter_mm: 6000 }), tool, st))
-      .toBeCloseTo(601.712, 3);
+      .toBeCloseTo(601.727, 3);
   });
 
   test("RED hostile extreme-aspect prices Steiner, not 1.2698e12 s", () => {

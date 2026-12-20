@@ -27,6 +27,7 @@
 // producer and consumer plausibility silently.
 //
 // Run: bun test lib/pipeline/descriptor_caps_unify.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -94,12 +95,12 @@ describe("descriptor caps: producer/consumer boundary agreement (controls)", () 
     for (const v of [0, 1e6]) {
       expect(sanitizeDescriptors({ perimeter_mm: v, bbox_mm: [0, 0, 30, 20] }).perimeter_mm).toBe(v);
     }
-    expect(profilePrice(rect({ perimeter_mm: 1e6 }))).toBeCloseTo(66669.229, 3);
+    expect(profilePrice(rect({ perimeter_mm: 1e6 }))).toBeCloseTo(66669.245, 3);
     for (const v of [1e6 + 1, NaN, Infinity, -100, "100"]) {
       expect(
         sanitizeDescriptors({ perimeter_mm: v as number, bbox_mm: [0, 0, 30, 20] }).perimeter_mm,
       ).toBe(100);
-      expect(profilePrice(rect({ perimeter_mm: v }))).toBeCloseTo(9.229, 3);
+      expect(profilePrice(rect({ perimeter_mm: v }))).toBeCloseTo(9.245, 3);
     }
   });
 

@@ -17802,8 +17802,13 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       const leadInPerContour = contours > 0 ? leadInTotal / contours : 0;
       total += (contours * Math.hypot(leadInPerContour, rampDz)) / feed;
     } else {
-      const seg = Math.min(rampLen, Math.max(0, contourPerim / contours) / 2);
-      total += (contours * (Math.hypot(seg, rampDz) - seg)) / feed;
+      // Suite-debt fix (2026-12-20): ramp excess over FLYING
+      // contours only — a collapse/lobe-proven vanishing wire
+      // flies no entry ramp (profile_vanish_bundle /
+      // profile_helical_vanish / profile_pinch_lobe_record
+      // flown-only pins were +0.0158 = one phantom ramp).
+      const seg = Math.min(rampLen, Math.max(0, effContourPerim / Math.max(1, effContours)) / 2);
+      total += (effContours * (Math.hypot(seg, rampDz) - seg)) / feed;
     }
   }
   // Bottom traversal: one more full contour, and a

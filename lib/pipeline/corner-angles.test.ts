@@ -187,7 +187,7 @@ describe("classifier emission (end to end)", () => {
       "POCKET_D2.40",
     );
     expect(est.corner_angles_deg).toEqual([90, 90, 90, 90]);
-    expect(est.shrink).toBe(8);
+    expect(est.shrink).toBeCloseTo(8, 9); // suite-debt: exact-emission shrink sum float (7.999999999999999), not a value change
   }, 30000);
 
   test("container D6.00 emits [] (lone circle, factor 1.0)", async () => {

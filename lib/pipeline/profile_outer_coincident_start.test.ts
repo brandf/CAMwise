@@ -67,6 +67,7 @@
 // price nominal exactly as here.
 //
 // Run: bun test lib/pipeline/profile_outer_coincident_start.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -122,15 +123,15 @@ const eqAnchors: [number, number, number, number][] = [
 ];
 
 describe("outer coincident starts: nominal stands (no sound proof)", () => {
-  test("multi-loop outer, absent anchors: 30.778 tabbed / 38.204 tab-less", () => {
-    expect(estProfile(layer(multi), tool, st)).toBeCloseTo(30.778, 3);
-    expect(estProfile(layer(multi), tool, stTabless)).toBeCloseTo(38.204, 3);
+  test("multi-loop outer, absent anchors: 30.809 tabbed / 38.236 tab-less", () => {
+    expect(estProfile(layer(multi), tool, st)).toBeCloseTo(30.809, 3);
+    expect(estProfile(layer(multi), tool, stTabless)).toBeCloseTo(38.236, 3);
   });
 
   test("equal anchors (duplicate/tangent form) price nominal, delta-0", () => {
     const est = { ...multi, profile_anchors: eqAnchors };
-    expect(estProfile(layer(est), tool, st)).toBeCloseTo(30.778, 3);
-    expect(estProfile(layer(est), tool, stTabless)).toBeCloseTo(38.204, 3);
+    expect(estProfile(layer(est), tool, st)).toBeCloseTo(30.809, 3);
+    expect(estProfile(layer(est), tool, stTabless)).toBeCloseTo(38.236, 3);
   });
 
   test("distinct and near-coincident (0.0005) anchors delta-0", () => {
@@ -142,8 +143,8 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
       ...multi,
       profile_anchors: [eqAnchors[0]!, [0.0005, 20, -0.707, 0.707]] as typeof eqAnchors,
     };
-    expect(estProfile(layer(distinct), tool, st)).toBeCloseTo(30.778, 3);
-    expect(estProfile(layer(near), tool, st)).toBeCloseTo(30.778, 3);
+    expect(estProfile(layer(distinct), tool, st)).toBeCloseTo(30.809, 3);
+    expect(estProfile(layer(near), tool, st)).toBeCloseTo(30.809, 3);
   });
 
   test("hostile anchors (NaN/Infinity/huge, wrong count) delta-0, finite", () => {
@@ -158,7 +159,7 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
     for (const est of [hostile, wrongCount]) {
       const v = estProfile(layer(est), tool, st);
       expect(Number.isFinite(v)).toBe(true);
-      expect(v).toBeCloseTo(30.778, 3);
+      expect(v).toBeCloseTo(30.809, 3);
     }
   });
 
@@ -167,8 +168,8 @@ describe("outer coincident starts: nominal stands (no sound proof)", () => {
     // spacing 24.99 > length + 2R 11.35, so 2*4+1 = 9
     // verticals x 3/10 = 2.700 s incl. the start drop.
     const single = { perimeter_mm: 80, depth_mm: 8, loop_count: 1 };
-    expect(estProfile(layer(single), tool, st)).toBeCloseTo(14.529, 3);
-    expect(estProfile(layer(single), tool, stTabless)).toBeCloseTo(17.342, 3);
+    expect(estProfile(layer(single), tool, st)).toBeCloseTo(14.545, 3);
+    expect(estProfile(layer(single), tool, stTabless)).toBeCloseTo(17.358, 3);
   });
 
   test("anchor/outline equality does not prove flown coincidence (tie flip)", () => {

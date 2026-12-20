@@ -38,6 +38,7 @@
 // plausible-but-large sharp -500 — do not move.
 //
 // Run: bun test lib/pipeline/contour_guard.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estFacing,
@@ -230,7 +231,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     };
   }
   // Steiner per loop, perim 160, measured on base.
-  const STEINER_P = 23.129; // +2.700 tabbed-bottom verticals (v426stack21 composition)
+  const STEINER_P = 23.144; // +capramp3d // +2.700 tabbed-bottom verticals (v426stack21 composition)
   const STEINER_F = 12.963;
 
   test("controls: L40 legit and already-guarded degenerate price Steiner", () => {
@@ -239,7 +240,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       contour_round: 17.854,
       contour_round_joins: joins(5),
     };
-    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(23.007, 3);
     expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
     // Cap + finite/>0 check already guard these on base.
     const cases: PlanInputLayer["est"][] = [
@@ -268,7 +269,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
         tool, st,
       ),
-    ).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(1007.144, 3);
     expect(
       estFinish(
         profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
@@ -285,7 +286,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(1007.144, 3);
     expect(
       estProfile(
         profile({
@@ -296,7 +297,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(1014.777, 3);
+    ).toBeCloseTo(1014.808, 3);
     // Merged cap scales: loop2 sharp -1500 is plausible and
     // keeps its exact price (measured on base).
     expect(
@@ -309,7 +310,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(534.537, 3);
+    ).toBeCloseTo(534.568, 3);
   });
 
   // v426kinkjoinbogus (kinkconcavejunction §4.4): hand/stored
@@ -343,13 +344,13 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     // gated-off bogus records keep their base prices.
     expect(
       estProfile(profile({ ...l40, contour_kink_joins_out: [...out(0.524), ...out(0.524)] }), tool, st),
-    ).toBeCloseTo(22.983, 3);
+    ).toBeCloseTo(22.999, 3);
     expect(
       estFinish(profile({ ...l40, contour_kink_joins_out: [...out(0.524), ...out(0.524)] }), tool, st),
     ).toBeCloseTo(12.866, 3);
-    expect(estProfile(profile({ ...l40, contour_kink_joins_out: out(0) }), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(profile({ ...l40, contour_kink_joins_out: out(0) }), tool, st)).toBeCloseTo(23.007, 3);
     for (const rec of [[3.14, 10, 9999], [3.14, NaN, 9999], [3.14, 9999, 0]] as [number, number, number][]) {
-      expect(estProfile(profile({ ...l40, contour_kink_joins_out: [rec] }), tool, st)).toBeCloseTo(22.991, 3);
+      expect(estProfile(profile({ ...l40, contour_kink_joins_out: [rec] }), tool, st)).toBeCloseTo(23.007, 3);
       expect(estFinish(profile({ ...l40, contour_kink_joins_out: [rec] }), tool, st)).toBeCloseTo(12.871, 3);
     }
     // Plausible-but-large stands (linear-model limit, like
@@ -357,7 +358,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     // its exact price at perim 10000 (base probe).
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.137) }), tool, st),
-    ).toBeCloseTo(731.459, 3);
+    ).toBeCloseTo(731.474, 3);
     // Bogus charged deltas price Steiner. Base: 3.14 at
     // perim 10000 under-prices (above), -0.5 over-prices
     // 22.994/12.873, malformed entries throw or charge a
@@ -369,7 +370,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     }
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.14) }), tool, st),
-    ).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(1007.144, 3);
     expect(
       estFinish(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.14) }), tool, st),
     ).toBeCloseTo(668.957, 3);
@@ -392,7 +393,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     // price 8643.622/5759.953, not Steiner.
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(10000) }), tool, st),
-    ).toBeCloseTo(10007.128, 3);
+    ).toBeCloseTo(10007.144, 3);
     expect(
       estFinish(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(10000) }), tool, st),
     ).toBeCloseTo(6668.957, 3);
@@ -402,16 +403,16 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     // Steiner at loop_count 1 (base loop2 price 9603.633).
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: many(1000) }), tool, st),
-    ).toBeCloseTo(870.654, 3);
+    ).toBeCloseTo(870.670, 3);
     expect(
       estProfile(
         profile({ ...l40, perimeter_mm: 100000, loop_count: 2, contour_kink_joins_out: many(3000) }),
         tool, st,
       ),
-    ).toBeCloseTo(9603.633, 3);
+    ).toBeCloseTo(9603.665, 3);
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(3000) }), tool, st),
-    ).toBeCloseTo(10007.128, 3);
+    ).toBeCloseTo(10007.144, 3);
   });
 
   // v426kinkwindowguard (kinkjoinbogus §4.2-4.3): the kink
@@ -440,13 +441,13 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
 
   test("kink window controls: legit/zero-dMin/gated-off/plausible-large stand", () => {
     // Legit charged window subtracts the excess.
-    expect(estProfile(profile(kink2([0.524, 0.295, 9999])), tool, st)).toBeCloseTo(22.983, 3);
+    expect(estProfile(profile(kink2([0.524, 0.295, 9999])), tool, st)).toBeCloseTo(22.999, 3);
     expect(estFinish(profile(kink2([0.524, 0.295, 9999])), tool, st)).toBeCloseTo(12.866, 3);
     // Zero dMin is the hand form of the same window (charges
     // identically at every estimator radius); delta 0 is the
     // rounded-to-zero classifier form.
-    expect(estProfile(profile(kink2([0.524, 0, 9999])), tool, st)).toBeCloseTo(22.983, 3);
-    expect(estProfile(profile(kink2([0, 0.295, 9999])), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(profile(kink2([0.524, 0, 9999])), tool, st)).toBeCloseTo(22.999, 3);
+    expect(estProfile(profile(kink2([0, 0.295, 9999])), tool, st)).toBeCloseTo(23.007, 3);
     // Gated-off windows never charge: miter price stands.
     for (const w of [
       [0.524, NaN, 9999],
@@ -457,7 +458,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       [0.524, 0.295, 2],
       [0.524, 4, 9999],
     ] as [number, number, number][]) {
-      expect(estProfile(profile(kink2(w)), tool, st)).toBeCloseTo(22.991, 3);
+      expect(estProfile(profile(kink2(w)), tool, st)).toBeCloseTo(23.007, 3);
       expect(estFinish(profile(kink2(w)), tool, st)).toBeCloseTo(12.871, 3);
     }
     // Plausible-but-large delta with a legit window stands
@@ -467,7 +468,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 10000, ...l40, contour_kink_joins_out: [[3.137, 0.001, 9999]] }),
         tool, st,
       ),
-    ).toBeCloseTo(731.459, 3);
+    ).toBeCloseTo(731.474, 3);
   });
 
   test("bogus charged kink window prices Steiner", () => {
@@ -498,16 +499,16 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     // unmoved.
     expect(
       estProfile(profile({ ...l40, contour_round_joins: [...joins(5), [0, 9999]] }), tool, st),
-    ).toBeCloseTo(22.991, 3);
+    ).toBeCloseTo(23.007, 3);
     expect(
       estProfile(
         profile({ ...l40, contour_round_joins: joins(5).map(([t]) => [t, -5] as [number, number]) }),
         tool, st,
       ),
-    ).toBeCloseTo(22.991, 3);
+    ).toBeCloseTo(23.007, 3);
     expect(
       estProfile(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st),
-    ).toBeCloseTo(22.442, 3);
+    ).toBeCloseTo(22.458, 3);
     expect(estFinish(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st)).toBeCloseTo(12.505, 3);
     // Plausible-but-large join theta 3.137 (term 872 <=
     // 1000) stands by the cap philosophy, like the delta.
@@ -516,7 +517,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.137, 9999]] }),
         tool, st,
       ),
-    ).toBeCloseTo(1007.128, 3); // cohort F re-pin: outwardroundjoinagg aggregate guard prices Steiner
+    ).toBeCloseTo(1007.144, 3); // cohort F re-pin: outwardroundjoinagg aggregate guard prices Steiner
     // Base bogus: extra join theta 3.139 (term > 1000) at
     // perim 10000 prices 27.300/15.743 (exact > 0
     // under-price, the kinkjoinbogus sibling form); string
@@ -534,7 +535,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       { ...l40, contour_arcs: [[-1.571, Infinity]] },
     ];
     for (const est of bogus) {
-      const steinerP = est.perimeter_mm === 10000 ? 1007.128 : STEINER_P;
+      const steinerP = est.perimeter_mm === 10000 ? 1007.144 : STEINER_P; // +capramp3d
       const steinerF = est.perimeter_mm === 10000 ? 668.957 : STEINER_F;
       expect(estProfile(profile(est), tool, st)).toBeCloseTo(steinerP, 3);
       expect(estFinish(profile(est), tool, st)).toBeCloseTo(steinerF, 3);
@@ -548,7 +549,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 100000, ...l40, contour_round_joins: joins(600) }),
         tool, st,
       ),
-    ).toBeCloseTo(10007.128, 3);
+    ).toBeCloseTo(10007.144, 3);
   });
 
   test("malformed whole-field/entry forms price Steiner, never throw", () => {
@@ -705,7 +706,7 @@ describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
   });
 
   // U-notch4 profile (est_profile_outer pin): factor
-  // 30.854/18.111 absent the record, legit [[4, 20]]
+  // 30.870/18.111 absent the record, legit [[4, 20]]
   // 27.160/15.649, measured on base.
   function profile(est: PlanInputLayer["est"]): PlanInputLayer {
     return {
@@ -729,28 +730,28 @@ describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
     ({ contour_outer_notches: v }) as never;
 
   test("notch controls: legit/degenerate/coercion-proof forms stand", () => {
-    expect(estProfile(profile(notch([[4, 20]])), tool, st)).toBeCloseTo(27.16, 3);
+    expect(estProfile(profile(notch([[4, 20]])), tool, st)).toBeCloseTo(27.176, 3);
     expect(estFinish(profile(notch([[4, 20]])), tool, st)).toBeCloseTo(15.649, 3);
     // Degenerate numeric records price nothing beside legit.
     expect(
       estProfile(profile(notch([[0, 20], [NaN, 20], [4, 20]])), tool, st),
-    ).toBeCloseTo(27.16, 3);
+    ).toBeCloseTo(27.176, 3);
     // String/bool/null components and short entries never
     // charge by coercion: the factor price stands.
     for (const v of [[["4", "20"]], [["4", 20]], [[true, 20]], [[null, 20]], [[4]], [[]]]) {
-      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.854, 3);
+      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.870, 3);
       expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.111, 3);
     }
     // Cohort F re-pin: a non-tuple entry ("42") is a
     // malformed descriptor — Steiner factor, as below.
-    expect(estProfile(profile(notch(["42"])), tool, st)).toBeCloseTo(31.129, 3);
+    expect(estProfile(profile(notch(["42"])), tool, st)).toBeCloseTo(31.144, 3);
     expect(estFinish(profile(notch(["42"])), tool, st)).toBeCloseTo(18.294, 3);
     expect(
       estProfile(profile(notch([[4, 20], ["4", "20"]])), tool, st),
-    ).toBeCloseTo(27.16, 3);
+    ).toBeCloseTo(27.176, 3);
     // Null field: malformed descriptor, Steiner factor
     // (cohort F re-pin).
-    expect(estProfile(profile(notch(null)), tool, st)).toBeCloseTo(31.129, 3);
+    expect(estProfile(profile(notch(null)), tool, st)).toBeCloseTo(31.144, 3);
   });
 
   test("malformed notch field/entry prices the factor, never throws", () => {
@@ -760,13 +761,13 @@ describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
     // or malformed-entry list) prices the Steiner factor
     // 31.129/18.294 on the composed tree, never throws.
     for (const v of [5, {}, "ab", true, [5], [null], [{}]]) {
-      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(31.129, 3);
+      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(31.144, 3);
       expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.294, 3);
     }
     // A malformed entry beside a legit record: the whole
     // descriptor is malformed, Steiner factor stands
     // (cohort F re-pin).
-    expect(estProfile(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(31.129, 3);
+    expect(estProfile(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(31.144, 3);
     expect(estFinish(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(18.294, 3);
   });
 });
@@ -885,7 +886,7 @@ describe("contour guard: inward kink aggregate (v426inwardkinkagg)", () => {
 // 86.267x86.267 bbox (diag 122, census battery §0), so a
 // max-side cap refutes legit geometry. Without the check
 // [[4,100]] in a 60x40 bbox (diag 72.111) prices the
-// filled-bridge correction at face value, 11.161 s vs
+// filled-bridge correction at face value, 11.176 s vs
 // Steiner 31.129 — the exact<=0 fallback only catches
 // [[4,1e9]]. Absent/null/implausible bbox keeps today's
 // price (no invented refutation); a gated-off record
@@ -935,31 +936,31 @@ describe("contour guard: arc aggregate consistency", () => {
     };
   }
   const BBOX: [number, number, number, number] = [0, 0, 60, 40]; // diag 72.111
-  const STEINER_P = 31.129;
+  const STEINER_P = 31.144; // +capramp3d
   const STEINER_F = 18.294;
 
   test("controls: legit within bbox, rotated, boundary, plausible-large stand", () => {
     const cases: [PlanInputLayer["est"], number, number][] = [
       // Legit U-notch4x20, with and without bbox.
-      [{ contour_outer_notches: [[4, 20]] }, 27.16, 15.649],
-      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 20]] }, 27.16, 15.649],
+      [{ contour_outer_notches: [[4, 20]] }, 27.176, 15.649], // +capramp3d
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 20]] }, 27.176, 15.649], // +capramp3d
       // Legit deep (39 < bbox height 40) and wide shallow.
-      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 39]] }, 23.36, 13.117],
-      [{ bbox_mm: BBOX, contour_outer_notches: [[50, 1]] }, 31.127, 18.293],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 39]] }, 23.376, 13.117], // +capramp3d
+      [{ bbox_mm: BBOX, contour_outer_notches: [[50, 1]] }, 31.143, 18.293],
       // Rotated legit form: depth 90 > max side 80, < diag 113.137.
-      [{ bbox_mm: [0, 0, 80, 80], contour_outer_notches: [[4, 90]] }, 13.16, 6.324],
+      [{ bbox_mm: [0, 0, 80, 80], contour_outer_notches: [[4, 90]] }, 13.176, 6.324],
       // Boundary: depth at diag + rounding slack stands.
-      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 72.12]] }, 16.736, 8.704],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 72.12]] }, 16.752, 8.704],
       // Plausible-but-large under the diagonal stands (cap philosophy).
-      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 70]] }, 17.16, 8.986],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 70]] }, 17.176, 8.986], // +capramp3d
       // Gated-off bogus record charges nothing: factor stands.
-      [{ bbox_mm: BBOX, contour_outer_notches: [[1000, 20]] }, 30.854, 18.111],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[1000, 20]] }, 30.870, 18.111],
       // Degenerate records price nothing beside the factor.
-      [{ bbox_mm: BBOX, contour_outer_notches: [[0, 1e9]] }, 30.854, 18.111],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[0, 1e9]] }, 30.870, 18.111],
       // Absent/null/implausible bbox: no invented refutation.
-      [{ contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
-      [{ bbox_mm: null, contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
-      [{ bbox_mm: [0, 0, 1e9, 40], contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
+      [{ contour_outer_notches: [[4, 100]] }, 11.176, 4.995],
+      [{ bbox_mm: null, contour_outer_notches: [[4, 100]] }, 11.176, 4.995],
+      [{ bbox_mm: [0, 0, 1e9, 40], contour_outer_notches: [[4, 100]] }, 11.176, 4.995],
       // Huge depth already falls back via exact <= 0.
       [{ bbox_mm: BBOX, contour_outer_notches: [[4, 1e9]] }, STEINER_P, STEINER_F],
     ];
@@ -970,7 +971,7 @@ describe("contour guard: arc aggregate consistency", () => {
   });
 
   test("charged notch beyond bbox diagonal prices Steiner", () => {
-    // Base: [[4,100]] 11.161/4.995, [[4,73]] 16.560/8.587,
+    // Base: [[4,100]] 11.176/4.995, [[4,73]] 16.560/8.587,
     // legit+bogus 4.768/2.559, wide shallow [[1000,1]]
     // 31.127/18.293 (shallow term charged at face value).
     const cases: PlanInputLayer["est"][] = [
@@ -1035,7 +1036,7 @@ describe("contour guard: arc aggregate consistency", () => {
   };
 
   test("controls: legit comb / bump comb / single arc unmoved", () => {
-    expect(estProfile(profile(comb), tool, st)).toBeCloseTo(491.635, 3);
+    expect(estProfile(profile(comb), tool, st)).toBeCloseTo(491.651, 3);
     expect(estFinish(profile(comb), tool, st)).toBeCloseTo(325.294, 3);
     // Merged comb x2: evidence and sweep both double.
     expect(
@@ -1053,7 +1054,7 @@ describe("contour guard: arc aggregate consistency", () => {
         }),
         tool, st,
       ),
-    ).toBeCloseTo(983.789, 3);
+    ).toBeCloseTo(983.821, 3);
     // Legit positive aggregate: 50 semicircular bumps.
     expect(
       estProfile(
@@ -1066,7 +1067,7 @@ describe("contour guard: arc aggregate consistency", () => {
         }),
         tool, st,
       ),
-    ).toBeCloseTo(224.046, 3);
+    ).toBeCloseTo(224.062, 3);
     // Rounded rect: net sweep 6.284 on 3 dp fields, sharp/
     // round 0 — the rounding slack must not trip the guard.
     expect(
@@ -1079,12 +1080,12 @@ describe("contour guard: arc aggregate consistency", () => {
         }),
         tool, st,
       ),
-    ).toBeCloseTo(17.67, 3);
+    ).toBeCloseTo(17.686, 3);
     // Single-arc forms byte-identical, r huge-finite included.
     for (const r of [5, 1e9]) {
       expect(
         estProfile(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
-      ).toBeCloseTo(22.492, 3);
+      ).toBeCloseTo(22.508, 3);
       expect(
         estFinish(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
       ).toBeCloseTo(12.539, 3);
@@ -1112,7 +1113,7 @@ describe("contour guard: arc aggregate consistency", () => {
     // perimeter cannot acquit it), loop2 1914.743.
     for (const r of [5, 0.001]) {
       const est = { ...l40, perimeter_mm: 10000, contour_arcs: arcs(100, -1.571, r) };
-      expect(estProfile(profile(est), tool, st)).toBeCloseTo(1007.128, 3);
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(1007.144, 3);
       expect(estFinish(profile(est), tool, st)).toBeCloseTo(668.957, 3);
     }
     expect(
@@ -1127,7 +1128,7 @@ describe("contour guard: arc aggregate consistency", () => {
         }),
         tool, st,
       ),
-    ).toBeCloseTo(2014.777, 3);
+    ).toBeCloseTo(2014.808, 3);
     // Facing twins: base 34.956 (concave aggregate) and
     // 12.720 (convex aggregate clamps the contour to 0);
     // fallback 16.621. A hostile scalar round under joins is
@@ -1260,10 +1261,10 @@ describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => 
       est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
     });
     const l40 = { contour_sharp: 8, contour_round: 17.854, contour_round_joins: joins(5) };
-    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(23.007, 3);
     expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
     const bogusOuter = { contour_sharp: 8, contour_round: 17.854, contour_round_joins: many(600) };
-    expect(estProfile(profile(bogusOuter), tool, st)).toBeCloseTo(23.129, 3);
+    expect(estProfile(profile(bogusOuter), tool, st)).toBeCloseTo(23.144, 3);
     expect(estFinish(profile(bogusOuter), tool, st)).toBeCloseTo(12.963, 3);
   });
 
@@ -1328,7 +1329,7 @@ describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => 
 // and perim. Plausible aggregates under the bound (3x,
 // 5x) stand — filed residual, like plausible-but-large.
 describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () => {
-  const STEINER_P = 31.129;
+  const STEINER_P = 31.144; // +capramp3d
   const STEINER_F = 18.294;
   const rep = (n: number, w: number, h: number): [number, number][] =>
     Array.from({ length: n }, () => [w, h]);
@@ -1361,23 +1362,23 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
   };
 
   test("controls: legit, plausible, gated-off and boundary prices unmoved", () => {
-    price(profile([[4, 20]]), 27.16, 15.649); // single legit
-    price(profile([[4, 70]]), 17.16, 8.986); // plausible-large under diag+bound
+    price(profile([[4, 20]]), 27.176, 15.649); // +capramp3d // single legit
+    price(profile([[4, 70]]), 17.176, 8.986); // plausible-large under diag+bound
     // Legit multi-notch combs at their true perimeters.
-    price(profile(rep(3, 4, 20), { perimeter_mm: 320 }), 27.77, 16.056);
-    price(profile(rep(5, 4, 20), { perimeter_mm: 400 }), 28.381, 16.463);
-    price(profile(rep(4, 20, 1), { perimeter_mm: 288 }), 36.745, 22.037);
+    price(profile(rep(3, 4, 20), { perimeter_mm: 320 }), 27.786, 16.056);
+    price(profile(rep(5, 4, 20), { perimeter_mm: 400 }), 28.397, 16.463);
+    price(profile(rep(4, 20, 1), { perimeter_mm: 288 }), 36.760, 22.037);
     // Plausible aggregate under the bound stands (residual).
-    price(profile(rep(3, 4, 20)), 19.77, 10.725);
-    price(profile(rep(5, 4, 20)), 12.381, 5.806);
+    price(profile(rep(3, 4, 20)), 19.786, 10.725);
+    price(profile(rep(5, 4, 20)), 12.397, 5.806);
     // Gated-off aggregate (w >= 2d, h >= d) charges nothing.
-    price(profile(rep(6, 20, 20)), 30.854, 18.111);
+    price(profile(rep(6, 20, 20)), 30.870, 18.111);
     // Boundary: sum 240.02 <= perim 240 + slack 0.022 stands.
-    price(profile([...rep(5, 4, 20), [4, 8.01]]), 11.085, 4.945);
+    price(profile([...rep(5, 4, 20), [4, 8.01]]), 11.101, 4.945);
     // Degenerate records are filtered before the sum.
     price(
       profile([[4, 20], [0, 1e9], [4, -5], [NaN, 20], [Infinity, 20]]),
-      27.16, 15.649,
+      27.176, 15.649, // +capramp3d
     );
     // Merged legit: 6 records against merged perim 480.
     price(
@@ -1386,7 +1387,7 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
         contour_sharp: 16, contour_round: 42.85,
         contour_round_joins: joins(12),
       }),
-      40.061, 21.45,
+      40.093, 21.45,
     );
   });
 
@@ -1414,7 +1415,7 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
         contour_sharp: 16, contour_round: 42.85,
         contour_round_joins: joins(12),
       }),
-      62.777, 36.588,
+      62.809, 36.588, // +2x capramp3d
     );
   });
 });
@@ -1466,7 +1467,7 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
       est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
     };
   }
-  const STEINER_P = 23.129;
+  const STEINER_P = 23.144; // +capramp3d
   const STEINER_F = 12.963;
   const many = (n: number, dMax = 9999): [number, number][] =>
     Array.from({ length: n }, () => [1.571, dMax]);
@@ -1477,20 +1478,20 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
   };
 
   test("controls: legit / consistent-large / near-boundary / merged stand", () => {
-    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(23.007, 3);
     expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
     // Consistently inflated scalar stands: 10 joins with the
     // scalar carrying their term sum, and a 200-join comb
     // form (term sum 714.281 == scalar, sharp carrying B).
     expect(
       estProfile(profile({ contour_sharp: 8, contour_round: 35.708, contour_round_joins: many(10) }), tool, st),
-    ).toBeCloseTo(22.308, 3);
+    ).toBeCloseTo(22.324, 3);
     expect(
       estFinish(profile({ contour_sharp: 8, contour_round: 35.708, contour_round_joins: many(10) }), tool, st),
     ).toBeCloseTo(12.416, 3);
     expect(
       estProfile(profile({ contour_sharp: 91.73, contour_round: 714.281, contour_round_joins: many(200, 10) }), tool, st),
-    ).toBeCloseTo(22.99, 3);
+    ).toBeCloseTo(23.006, 3);
     expect(
       estFinish(profile({ contour_sharp: 91.73, contour_round: 714.281, contour_round_joins: many(200, 10) }), tool, st),
     ).toBeCloseTo(12.87, 3);
@@ -1498,17 +1499,17 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
     // derivative-scaled tolerance (5 joins: tol 0.016) stands.
     expect(
       estProfile(profile({ ...l40, contour_round: 17.845 }), tool, st),
-    ).toBeCloseTo(22.988, 3);
+    ).toBeCloseTo(23.004, 3);
     expect(
       estProfile(profile({ ...l40, contour_round: 17.866 }), tool, st),
-    ).toBeCloseTo(22.995, 3);
+    ).toBeCloseTo(23.011, 3);
     // Rounded-to-zero extra joins charge nothing.
     expect(
       estProfile(
         profile({ ...l40, contour_round_joins: [...joins(5), [0, 9999], [0, 9999]] as [number, number][] }),
         tool, st,
       ),
-    ).toBeCloseTo(22.991, 3);
+    ).toBeCloseTo(23.007, 3);
     // Merged legit (loop2, scalar summed + joins concatenated)
     // and scalar-0 empty/absent joins keep base prices.
     expect(
@@ -1516,7 +1517,7 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
         profile({ loop_count: 2, contour_sharp: 16, contour_round: 35.708, contour_round_joins: many(10, 10) }),
         tool, st,
       ),
-    ).toBeCloseTo(30.503, 3);
+    ).toBeCloseTo(30.534, 3);
     expect(
       estFinish(
         profile({ loop_count: 2, contour_sharp: 16, contour_round: 35.708, contour_round_joins: many(10, 10) }),
@@ -1529,9 +1530,9 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
     // Cross-shift: same record priced repeatedly (profile,
     // finish, profile) is stateless and byte-identical.
     const rec = profile(l40);
-    expect(estProfile(rec, tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(rec, tool, st)).toBeCloseTo(23.007, 3);
     expect(estFinish(rec, tool, st)).toBeCloseTo(12.871, 3);
-    expect(estProfile(rec, tool, st)).toBeCloseTo(22.991, 3);
+    expect(estProfile(rec, tool, st)).toBeCloseTo(23.007, 3);
     // Inward twin legit form unmoved (composition: the inward
     // aggregate guard is roundjoinagg's, disjoint consumer).
     expect(
@@ -1586,7 +1587,7 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
       contour_round: 35.708,
       contour_round_joins: many(20),
     };
-    expect(estProfile(profile(merged), tool, st)).toBeCloseTo(30.778, 3);
+    expect(estProfile(profile(merged), tool, st)).toBeCloseTo(30.809, 3);
     expect(estFinish(profile(merged), tool, st)).toBeCloseTo(15.268, 3);
     // Malformed field/entry: Steiner, never throws (base throws).
     for (const bad of [[5], [null], [["1.571", 9999]], "nope", 5] as unknown[]) {
@@ -1678,11 +1679,11 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
     // Filed form (arcaggconsistency §4.1), base-measured.
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0.001) }), tool, st),
-    ).toBeCloseTo(1000.176, 3);
+    ).toBeCloseTo(1000.192, 3);
     expect(
       estFinish(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0.001) }), tool, st),
     ).toBeCloseTo(664.322, 3);
-    expect(estProfile(profile({ ...l40, perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1006.991, 3);
+    expect(estProfile(profile({ ...l40, perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1007.006, 3);
     expect(estFacing(facing({ ...l40, contour_arcs: mixed(50, 0.001) }), tool, st)).toBeCloseTo(16.058, 3);
     expect(estFacing(facing(l40), tool, st)).toBeCloseTo(18.329, 3);
     // Legit teeth25 descriptor (contourFactors-measured, §0):
@@ -1695,11 +1696,11 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
     };
     expect(
       estProfile(profile({ ...teeth, contour_arcs: mixed(50, 0.001) }), tool, st),
-    ).toBeCloseTo(996.308, 3);
+    ).toBeCloseTo(996.324, 3);
     expect(
       estFinish(profile({ ...teeth, contour_arcs: mixed(50, 0.001) }), tool, st),
     ).toBeCloseTo(661.743, 3);
-    expect(estProfile(profile(teeth), tool, st)).toBeCloseTo(1003.123, 3);
+    expect(estProfile(profile(teeth), tool, st)).toBeCloseTo(1003.139, 3);
     // Facing on the teeth shape's own fixture: vanish delta
     // 68.147 mm / feed 30 = 2.272 s vs no-arcs, round evidence
     // (joins 4) charged and unmoved.
@@ -1728,8 +1729,8 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
         }),
         tool, st,
       ),
-    ).toBeCloseTo(2000.872, 3);
-    expect(estProfile(profile({ perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(2000.904, 3);
+    expect(estProfile(profile({ perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1007.144, 3);
     expect(estFacing(facing({}), tool, st)).toBeCloseTo(16.621, 3);
   });
 
@@ -1749,7 +1750,7 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
       contour_round_joins: joins(2),
       contour_arcs: wave,
     };
-    expect(estProfile(profile(waveEst), tool, st)).toBeCloseTo(119.101, 3);
+    expect(estProfile(profile(waveEst), tool, st)).toBeCloseTo(119.117, 3);
     expect(estFinish(profile(waveEst), tool, st)).toBeCloseTo(76.94, 3);
     expect(estFacing(facing(waveEst), tool, st)).toBeCloseTo(45.942, 3);
     // Hostile theta near pi: vanish coefficient
@@ -1763,7 +1764,7 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
     ];
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: hairpin }), tool, st),
-    ).toBeCloseTo(607.022, 3);
+    ).toBeCloseTo(607.037, 3);
     expect(estFacing(facing({ ...l40, contour_arcs: hairpin }), tool, st)).toBeCloseTo(12.72, 3);
     // Many small arcs: vanish coefficient ~theta^3/12, aggregate
     // negligible — near no-arcs price.
@@ -1773,29 +1774,29 @@ describe("mixed-sign arc aggregate: decision pin (stands)", () => {
     ];
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: small }), tool, st),
-    ).toBeCloseTo(1006.939, 3);
+    ).toBeCloseTo(1006.955, 3);
     expect(estFacing(facing({ ...l40, contour_arcs: small }), tool, st)).toBeCloseTo(18.312, 3);
     // r = 0 hand record (classifier drops r<=1e-12 at source):
     // bounded, stands. Single pair: one vanish term.
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0) }), tool, st),
-    ).toBeCloseTo(1000.174, 3);
+    ).toBeCloseTo(1000.190, 3);
     expect(
       estProfile(
         profile({ ...l40, perimeter_mm: 10000, contour_arcs: [[-1.571, 0.001], [1.571, 0.001]] }),
         tool, st,
       ),
-    ).toBeCloseTo(1006.854, 3);
+    ).toBeCloseTo(1006.870, 3);
     // NaN never invents a price: NaN r prices no-arcs outer /
     // fallback facing; NaN theta prices Steiner / fallback.
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, NaN) }), tool, st),
-    ).toBeCloseTo(1007.128, 3); // cohort F re-pin
+    ).toBeCloseTo(1007.144, 3); // cohort F re-pin
     expect(estFacing(facing({ ...l40, contour_arcs: mixed(50, NaN) }), tool, st)).toBeCloseTo(16.621, 3);
     const nanTheta: [number, number][] = Array.from({ length: 50 }, () => [NaN, 0.001] as [number, number]);
     expect(
       estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: nanTheta }), tool, st),
-    ).toBeCloseTo(1007.128, 3);
+    ).toBeCloseTo(1007.144, 3);
     expect(estFacing(facing({ ...l40, contour_arcs: nanTheta }), tool, st)).toBeCloseTo(16.621, 3);
   });
 });

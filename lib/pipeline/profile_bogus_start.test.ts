@@ -39,6 +39,7 @@
 // the nominal 10). Tabs off: levels 7, delta +12.0 s.
 //
 // Run: bun test lib/pipeline/profile_bogus_start.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -105,8 +106,8 @@ const legit2 = estProfile(layer([[0, 0], [30, 40]]), tool, st);
 
 describe("estProfile legit starts price as on base (controls)", () => {
   test("absent starts: nominal baseline", () => {
-    expect(absent2).toBeCloseTo(56.96445597570945, 9);
-    expect(absent1).toBeCloseTo(25.524761069140165, 9);
+    expect(absent2).toBeCloseTo(56.99159166291086, 9);
+    expect(absent1).toBeCloseTo(25.53832891274087, 9);
   });
   test("two legit starts: path+ret delta +10.4 s", () => {
     expect(legit2 - absent2).toBeCloseTo(10.4, 9);

@@ -22,6 +22,7 @@
 // Steiner per loop, like the other charged-term guards.
 // RED on base fbc6db86: the inconsistent forms price their
 // bridge corrections; controls pass.
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -76,14 +77,14 @@ const base = {
   contour_round_joins: vJoins,
 };
 // Steiner per loop on this outline: contour 236.2 + 2*pi*3.175.
-const STEINER_PROFILE = 30.749;
+const STEINER_PROFILE = 30.764; // +capramp3d
 const STEINER_FINISH = 18.041;
 
 describe("V-notch sharp consistency (v426sharpconsistency)", () => {
   test("controls: legit V4x20 and absent record unmoved", () => {
     expect(estProfile(layer({ ...base, contour_outer_v_notches: [[4, 20]] }), tool, st))
-      .toBeCloseTo(27.160, 3);
-    expect(estProfile(layer({ ...base }), tool, st)).toBeCloseTo(25.332, 3);
+      .toBeCloseTo(27.176, 3);
+    expect(estProfile(layer({ ...base }), tool, st)).toBeCloseTo(25.348, 3);
     expect(estFinish(layer({ ...base, contour_outer_v_notches: [[4, 20]] }), tool, st))
       .toBeCloseTo(15.649, 3);
   });
@@ -104,7 +105,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       contour_round_joins: joins,
       contour_outer_v_notches: [[0.1, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(35.108, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(35.124, 3);
     const joins011 = joins.map(([t, d]) => [t === 3.137 ? 3.136 : t, d] as [number, number]);
     const L2 = layer({
       perimeter_mm: 279.8, depth_mm: 8, loop_count: 1,
@@ -112,7 +113,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       contour_round_joins: joins011,
       contour_outer_v_notches: [[0.1, 20]],
     });
-    expect(estProfile(L2, tool, st)).toBeCloseTo(33.160, 3);
+    expect(estProfile(L2, tool, st)).toBeCloseTo(33.175, 3);
   });
 
   test("control: semicircular bite + V stands (kink allowance)", () => {
@@ -128,7 +129,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       contour_kink_joins: [[1.571, 0.024, 2.5], [1.571, 0.024, 2.5]],
       contour_outer_v_notches: [[4, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(28.004, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(28.019, 3);
   });
 
   test("control: unequal [w,h,minArm] apex form stands", () => {
@@ -144,7 +145,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       ],
       contour_outer_v_notches: [[4, 20, 1]] as unknown as [number, number][],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3) // cohort H: unequal form repriced 27.149->27.159908 (vnotchbridgecap/unequalvtrim stack);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.176, 3) // cohort H: unequal form repriced 27.149->27.159908 (vnotchbridgecap/unequalvtrim stack);
   });
 
   test("control: degenerate/hostile entries price nothing", () => {
@@ -155,7 +156,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
         [Number.NaN, 20], [4, Number.POSITIVE_INFINITY],
       ],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(25.332, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.348, 3);
   });
 
   test("tan400 on inconsistent sharp prices Steiner, not 274.346", () => {
@@ -209,7 +210,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       contour_kink_joins: Array.from({ length: 4 }, () => [1.571, 0.024, 2.5] as [number, number, number]),
       contour_outer_v_notches: [[4, 20]],
     });
-    expect(estProfile(twoBite, tool, st)).toBeCloseTo(33.827, 3);
+    expect(estProfile(twoBite, tool, st)).toBeCloseTo(33.843, 3);
     // Thin arc-leaf tip (R100) cancelling a V0.1x20 slit:
     // slack -44.7, kink term 48.9 — past the cap, Steiner
     // (bounded fallback; no uncapped separator exists, a
@@ -225,7 +226,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
       contour_kink_joins: [[3.06, 0, 0.279]],
       contour_outer_v_notches: [[0.1, 20]],
     });
-    expect(estProfile(leaf, tool, st)).toBeCloseTo(35.128, 3);
+    expect(estProfile(leaf, tool, st)).toBeCloseTo(35.144, 3);
   });
 
   test("cross-shift: stored inconsistent record round-trips to Steiner, repeat identical", () => {
@@ -240,6 +241,6 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
     const legit = JSON.parse(JSON.stringify({
       ...base, contour_outer_v_notches: [[4, 20]],
     })) as PlanInputLayer["est"];
-    expect(estProfile(layer(legit), tool, st)).toBeCloseTo(27.160, 3);
+    expect(estProfile(layer(legit), tool, st)).toBeCloseTo(27.176, 3);
   });
 });

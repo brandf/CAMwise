@@ -125,8 +125,9 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
     for (const c of [0, 3.026, 3.175]) {
       const got = estProfile(layer("THROUGH_CUT", partialEst(c)), tool, stOff);
       expect(got).toBeCloseTo(flownOnly(), 9);
-      // Bundle 6.930 + helical delta 0.005621.
-      expect(control - got).toBeCloseTo(6.935621, 6);
+      // Bundle 6.930 + helical delta 0.005621 + capramp3d phantom
+      // ramp 0.015782 (control prices both wires' entry ramps).
+      expect(control - got).toBeCloseTo(6.951403, 6);
     }
   });
 

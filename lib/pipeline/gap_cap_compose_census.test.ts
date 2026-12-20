@@ -65,6 +65,7 @@
 // tabs 3, stepdown 3 — 3 contour charges at feed 30.
 //
 // Run: bun test lib/pipeline/gap_cap_compose_census.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -126,7 +127,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       contour_sharp: 8, contour_round: 28.566,
       contour_round_joins: joins(7),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.129, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.144, 3);
     expect(estFinish(L, tool, st)).toBeCloseTo(15.628, 3);
   });
 
@@ -136,9 +137,9 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       layer({ ...base, contour_outer_notches: [[4, 20]] }), tool, st);
     const two = estProfile(
       layer({ ...base, contour_outer_notches: [[4, 20], [4, 20]] }), tool, st);
-    expect(none).toBeCloseTo(30.854, 3);
-    expect(one).toBeCloseTo(27.160, 3);
-    expect(two).toBeCloseTo(23.465, 3);
+    expect(none).toBeCloseTo(30.870, 3);
+    expect(one).toBeCloseTo(27.176, 3);
+    expect(two).toBeCloseTo(23.481, 3);
     // Second correction subtracts the first (to the
     // helical later-level 3D delta, ~2e-5 s): no cap
     // re-read, no double absorption below cap.
@@ -154,7 +155,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       ...base, contour_sharp: 16,
       contour_outer_notches: [[4, 20], [4, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(23.739, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(23.755, 3);
     expect(estFinish(L, tool, st)).toBeCloseTo(13.369, 3);
   });
 
@@ -165,7 +166,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
     const withRec = estProfile(
       layer({ ...base, contour_outer_notches: [[4, 20], [4, 20]] }), small, st);
     expect(withRec).toBeCloseTo(estProfile(layer(base), small, st), 6);
-    expect(withRec).toBeCloseTo(90.987, 3);
+    expect(withRec).toBeCloseTo(91.000, 3);
   });
 
   test("merged loops: cap is 2*pi per loop, corrections additive", () => {
@@ -175,7 +176,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       contour_round_joins: joins(12),
       contour_outer_notches: [[4, 20], [4, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(54.840, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(54.871, 3);
   });
 
   test("kink excess subtracted before cap (E=0 fresh form)", () => {
@@ -196,7 +197,7 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       contour_kink_joins_out: [[0.349, 0.706, 9999], [0.349, 0.706, 9999]] as [number, number, number][],
     }), tool, st);
     const stored = estProfile(layer(kink), tool, st);
-    expect(fresh).toBeCloseTo(16.503, 3);
+    expect(fresh).toBeCloseTo(16.519, 3);
     expect(stored).toBeGreaterThan(fresh);
     expect(stored - fresh).toBeLessThan((3 * 0.007 * 3.175) / 30 + 0.001);
   });
@@ -208,23 +209,23 @@ describe("cap composition decision pins (v426gapcapcompose)", () => {
       contour_sharp: Number.NaN, contour_round: 28.566,
       contour_round_joins: joins(7),
     });
-    expect(estProfile(nanSharp, tool, st)).toBeCloseTo(27.129, 3);
+    expect(estProfile(nanSharp, tool, st)).toBeCloseTo(27.144, 3);
     const negSharp = layer({
       perimeter_mm: 10000, depth_mm: 8, loop_count: 1,
       contour_sharp: -2000, contour_round: 28.566,
       contour_round_joins: joins(7),
     });
-    expect(estProfile(negSharp, tool, st)).toBeCloseTo(1007.128, 3);
+    expect(estProfile(negSharp, tool, st)).toBeCloseTo(1007.144, 3);
     // NaN / infinite notch records price nothing.
     const hostileNotch = layer({
       ...base,
       contour_outer_notches: [[Number.NaN, 20], [4, Infinity]] as [number, number][],
     });
-    expect(estProfile(hostileNotch, tool, st)).toBeCloseTo(30.854, 3);
+    expect(estProfile(hostileNotch, tool, st)).toBeCloseTo(30.870, 3);
     // Absurd filled depth drives exact <= 0: Steiner
     // fallback, never a negative/free contour.
     const huge = layer({ ...base, contour_outer_notches: [[4, 1e9]] as [number, number][] });
-    expect(estProfile(huge, tool, st)).toBeCloseTo(31.129, 3);
+    expect(estProfile(huge, tool, st)).toBeCloseTo(31.144, 3);
   });
 
   test("cross-shift: stored layer reprices identically, unmutated", () => {

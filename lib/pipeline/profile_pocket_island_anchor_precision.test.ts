@@ -261,7 +261,7 @@ describe("profile/pocket/island anchors exact (v426profilepocketislandanchor3dp)
     const tool = makeEndmill(6.35, SETTINGS);
     // Distinct wires: no coincident skip/drop.
     expect(estProfile(layer("profile", tc(s1, o1, s2, o2)), tool, SETTINGS)).toBeCloseTo(
-      66.8694486404704,
+      66.9010125180738, // +2x capramp3d contours
       9,
     );
     // The 3 dp records are equal — the old-record price
@@ -269,10 +269,10 @@ describe("profile/pocket/island anchors exact (v426profilepocketislandanchor3dp)
     const r = (p: [number, number]): [number, number] => [r3(p[0]), r3(p[1])];
     expect(
       estProfile(layer("profile", tc(r(s1), r(o1), r(s2), r(o2))), tool, SETTINGS),
-    ).toBeCloseTo(63.08943082137952, 9);
+    ).toBeCloseTo(63.12099469898292, 9);
     // Truly coincident exact starts still skip.
     expect(estProfile(layer("profile", tc(s1, o1, s1, o1)), tool, SETTINGS)).toBeCloseTo(
-      63.08943082137952,
+      63.12099469898292, // +2x capramp3d
       9,
     );
   });

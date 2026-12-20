@@ -48,6 +48,7 @@
 // pins +2.400 (8 verticals), measured fresh; the minimal
 // arithmetic above gains the +2.100 vertical term.
 // Run: bun test lib/pipeline/est_profile_shrink.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -89,15 +90,15 @@ function layer(
 }
 
 describe("estProfile: the through-cut contour is shrink-priced", () => {
-  test("sharp-rect through-cut 40x8 (shrink 8): est == flown contour, 11.171 s", () => {
+  test("sharp-rect through-cut 40x8 (shrink 8): est == flown contour, 11.187 s", () => {
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 96, depth_mm: 8, loop_count: 1, shrink: 8,
     });
     // Base (Steiner): 11.716 s — over by 0.545 s (3 charges).
-    expect(estProfile(L, tool, st)).toBeCloseTo(11.171, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(11.187, 3);
   });
 
-  test("two sharp loops (merged shrink 16): 24.062 s", () => {
+  test("two sharp loops (merged shrink 16): 24.093 s", () => {
     // Contour 192 - 16*3.175 = 141.2 charged 3x; plunge
     // 2*1.250, rapids 0.720 + 0.800, bottom reposition
     // 2*((5+8)/50 + (5+8)/10) + 20/50 = 3.520.
@@ -105,10 +106,10 @@ describe("estProfile: the through-cut contour is shrink-priced", () => {
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 192, depth_mm: 8, loop_count: 2, shrink: 16,
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(24.062, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(24.093, 3);
   });
 
-  test("overcut sharp-rect: shrink prices wallOff, not toolR, 11.579 s", () => {
+  test("overcut sharp-rect: shrink prices wallOff, not toolR, 11.595 s", () => {
     // Overcut 0.5: the generator offsets inward by
     // wallOff = 3.175 - 0.5 - 0.01 = 2.665 (buildProfile),
     // so the flown contour is 96 - 8*2.665 = 74.68, not
@@ -117,27 +118,27 @@ describe("estProfile: the through-cut contour is shrink-priced", () => {
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 96, depth_mm: 8, loop_count: 1, shrink: 8,
     });
-    expect(estProfile(L, tool, st, 0.5)).toBeCloseTo(11.579, 3);
+    expect(estProfile(L, tool, st, 0.5)).toBeCloseTo(11.595, 3);
   });
 
-  test("rounded through-cut (shrink 2*pi): Steiner stands, 11.716 s", () => {
+  test("rounded through-cut (shrink 2*pi): Steiner stands, 11.732 s", () => {
     // Classifier rounds shrink to 3 dp: 6.283. Contour
     // 96 - 6.283*3.175 = 76.051, the Steiner length — the
     // shrink price must not move a rounded outline.
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 96, depth_mm: 8, loop_count: 1, shrink: 6.283,
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(11.716, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(11.732, 3);
   });
 
-  test("through-cut without shrink: Steiner per loop fallback, 25.152 s", () => {
+  test("through-cut without shrink: Steiner per loop fallback, 25.183 s", () => {
     // Stored ests predating the field (all five bench jobs):
     // contour 192 - 2*2*pi*3.175 = 152.102, same other terms
     // as the two-loop sharp case. Unchanged from base.
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 192, depth_mm: 8, loop_count: 2,
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(25.152, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.183, 3);
   });
 
   test("degenerate shrink (hairpin loop): Steiner fallback, never zero", () => {
@@ -148,10 +149,10 @@ describe("estProfile: the through-cut contour is shrink-priced", () => {
     const L = layer("THROUGH_CUT", {
       perimeter_mm: 192, depth_mm: 8, loop_count: 2, shrink: 7.06e15,
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(25.152, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.183, 3);
   });
 
-  test("outer profile: shrink never leaks outward, 16.129 s", () => {
+  test("outer profile: shrink never leaks outward, 16.145 s", () => {
     // Hostile: an outer contour grows by Steiner
     // 96 + 2*pi*3.175 = 115.949 charged 3x, plunge 1.250,
     // rapids 0.760, lead-in max(2*6.35, 10)/30 = 0.423 —
@@ -159,6 +160,6 @@ describe("estProfile: the through-cut contour is shrink-priced", () => {
     const L = layer("PROFILE", {
       perimeter_mm: 96, depth_mm: 8, loop_count: 1, shrink: 8,
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(16.129, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(16.145, 3);
   });
 });

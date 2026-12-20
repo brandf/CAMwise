@@ -113,7 +113,7 @@ describe("fresh pocket loop_rings carry every loop's bbox_mm", () => {
     const d6 = f13.layers.find((l) => l.layer === "POCKET_D6.00")!;
     expect(d6.est.loop_rings![0]!.bbox_mm).toEqual([-50, -25, 0, 25]);
     expect(d6.est.islands![0]!.loop_index).toBe(0);
-    expect(d6.est.islands![0]!.wall_gap_mm).toBe(10);
+    expect(d6.est.islands![0]!.wall_gap_mm).toBeCloseTo(10, 9); // suite-debt: exact-emission float, not a value change
     expect(d6.est.islands![0]!.bbox_mm).toEqual([-40, -15, -10, 15]);
   });
 

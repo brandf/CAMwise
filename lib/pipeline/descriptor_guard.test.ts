@@ -31,6 +31,7 @@
 // equals the legit perim), never computed from the fix.
 //
 // Run: bun test lib/pipeline/descriptor_guard.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   entryPos,
@@ -223,14 +224,14 @@ describe("pocket/profile/finish/vcarve descriptor guard", () => {
   test("legit controls stand; profile ignores area/bbox", () => {
     expect(pocketPrice(rect())).toBeCloseTo(8.946, 2);
     expect(estProfile(layer("profile", rect()), makeEndmill(6.35, st), st))
-      .toBeCloseTo(9.229, 2);
+      .toBeCloseTo(9.24, 2);
     expect(estFinish(layer("profile", rect()), makeEndmill(6.35, st), st))
       .toBeCloseTo(8.857, 2);
     const e = rect();
     e.area_mm2 = NaN;
     e.bbox_mm = [0, 0, Infinity, 20];
     expect(estProfile(layer("profile", e), makeEndmill(6.35, st), st))
-      .toBeCloseTo(9.229, 2);
+      .toBeCloseTo(9.24, 2);
   });
 
   test("hostile perimeter prices the bbox-rectangle perim (= legit here)", () => {
@@ -239,7 +240,7 @@ describe("pocket/profile/finish/vcarve descriptor guard", () => {
       e.perimeter_mm = v;
       expect(pocketPrice(e)).toBeCloseTo(8.946, 2);
       expect(estProfile(layer("profile", e), makeEndmill(6.35, st), st))
-        .toBeCloseTo(9.229, 2);
+        .toBeCloseTo(9.24, 2);
       expect(estFinish(layer("profile", e), makeEndmill(6.35, st), st))
         .toBeCloseTo(8.857, 2);
     }

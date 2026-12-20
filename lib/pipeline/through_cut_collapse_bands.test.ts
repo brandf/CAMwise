@@ -57,6 +57,7 @@
 // untouched here.
 //
 // Run: bun test lib/pipeline/through_cut_collapse_bands.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import {
   estProfile,
@@ -170,8 +171,8 @@ describe("through-cut collapse bands: no production consumer (decision pin)", ()
         estProfile(tcLayer(COLLAPSE, { collapse_bands_mm: [[NaN, -1], "x", [0, 1e9]] }), tool, st),
       ).toBe(base);
     }
-    expect(estProfile(tcLayer(COLLAPSE), makeEndmill(6.35, st), st)).toBeCloseTo(19.639, 3);
-    expect(estProfile(tcLayer(COLLAPSE), makeEndmill(9.525, st), st)).toBeCloseTo(9.386, 3);
+    expect(estProfile(tcLayer(COLLAPSE), makeEndmill(6.35, st), st)).toBeCloseTo(19.655, 3);
+    expect(estProfile(tcLayer(COLLAPSE), makeEndmill(9.525, st), st)).toBeCloseTo(9.397, 3);
   });
 
   test("entryExit + tabs read starts/perim, not collapse", () => {

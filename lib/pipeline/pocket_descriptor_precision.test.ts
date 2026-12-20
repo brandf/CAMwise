@@ -70,6 +70,7 @@
 // copy flipped the ball-nose fit gate).
 //
 // Run: bun test lib/pipeline/pocket_descriptor_precision.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -201,9 +202,9 @@ describe("pocket/through/island descriptors exact (v426descriptor3dp)", () => {
     expect(estPocket(pocketLayer(mw, false), makeEndmill(6.35, SETTINGS), SETTINGS))
       .toBeCloseTo(16.73661937053889, 9);
     expect(estProfile(throughLayer(mw, true), makeEndmill(4.7625, SETTINGS), SETTINGS))
-      .toBeCloseTo(32.93265658953911, 9);
+      .toBeCloseTo(32.94973917366239, 9);
     expect(estProfile(throughLayer(mw, false), makeEndmill(6.35, SETTINGS), SETTINGS))
-      .toBeCloseTo(25.677255216022044, 9);
+      .toBeCloseTo(25.69303715482374, 9);
   });
 
   test("overcut / rough-finish / vanish / tab gates flip at 3 dp", () => {

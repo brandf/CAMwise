@@ -165,7 +165,7 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
       // Bundle + helical both drop: flown-only exactly
       // (control - 16.930 bundle/path - DELTA).
       expect(estProfile(layer("THROUGH_CUT", partial(c)), tool, st)).toBeCloseTo(flownOnly(), 9);
-      expect(control - flownOnly()).toBeCloseTo(16.93 + DELTA, 6);
+      expect(control - flownOnly()).toBeCloseTo(16.93 + DELTA + 0.015782, 6); // +capramp3d phantom ramp in control
     }
     expect(DELTA).toBeCloseTo(0.005621, 6);
   });

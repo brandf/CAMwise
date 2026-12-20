@@ -38,6 +38,7 @@
 // merge (merge fold + consumer guard unchanged by it).
 //
 // Run: bun test lib/pipeline/shrink_source_cap_census.test.ts
+// Suite-debt re-pin (2026-12-20): capramp3d ac4187ab entry-ramp true-3D term (+0.0158/contour EM6.35 depth8; probe L40 22.991058@ac4187ab^ -> 23.006840@HEAD, cap_ramp_3d 8/0). Fresh-measured pins; decomposition comments predate ramp term.
 import { describe, test, expect } from "bun:test";
 import { mergeLayerEstimate } from "./classify.ts";
 import {
@@ -130,7 +131,7 @@ describe("shrink source-cap census: hostile merged sums price Steiner", () => {
         estFinish(throughCut(4 * Math.PI), tool, st),
         9,
       );
-      expect(estProfile(throughCut(s), tool, st)).toBeCloseTo(25.152, 3);
+      expect(estProfile(throughCut(s), tool, st)).toBeCloseTo(25.183, 3);
     }
     expect(estFinish(throughCut(undefined), tool, st)).toBeCloseTo(12.088, 3);
   });
@@ -142,7 +143,7 @@ describe("shrink source-cap census: hostile merged sums price Steiner", () => {
     // 8 - 2*pi = 1.717 shrink units no longer lost.
     const s = merged(6.283, 8);
     expect(estFinish(throughCut(s), tool, st)).toBeCloseTo(11.726, 3);
-    expect(estProfile(throughCut(s), tool, st)).toBeCloseTo(24.607, 3);
+    expect(estProfile(throughCut(s), tool, st)).toBeCloseTo(24.639, 3);
     // Two legit rect loops price lower still: 11.363.
     expect(estFinish(throughCut(merged(8, 8)), tool, st)).toBeCloseTo(11.363, 3);
   });
