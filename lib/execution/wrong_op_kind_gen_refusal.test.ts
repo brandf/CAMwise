@@ -173,10 +173,10 @@ describe("valid wrong-operation kinds refuse facing/bore/drill (v426wrongopkindg
     }
   });
 
-  test("pocket/profile unchanged (control, out of scope)", () => {
+  test("pocket/profile ball/v-bit now refuse too (chunk14)", () => {
     for (const op of ["pocket", "profile"]) {
       for (const t of [tool({ kind: "ball-nose" }), tool({ kind: "v-bit", angle_deg: 90 })]) {
-        expect(run(op, t).ok).toBe(true);
+        expect(run(op, t).ok).toBe(false);
       }
       const tslot = run(op, tool({ kind: "t-slot", neck_dia_mm: 3, head_dia_mm: 6.35, head_height_mm: 2, head_bottom_mm: 1 }));
       expect(tslot.ok).toBe(false);

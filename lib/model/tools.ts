@@ -497,7 +497,7 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
   // enforce it via checkDiameter, but a T-slot's dia_mm is not a
   // constructor argument (neck/head are), so judge it here too.
   const magnitude = toolMagnitudeProblem(tool, { stepoverConsumed: false });
-  if (magnitude) throw new Error(magnitude);
+  if (magnitude) throw new CamwiseError("tool_invalid", magnitude);
   switch (tool.kind) {
     case "endmill":
     case "drill":

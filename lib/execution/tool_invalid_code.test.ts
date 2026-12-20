@@ -75,7 +75,7 @@ const MALFORMED: [string, Record<string, unknown>, string][] = [
   ["empty kind", { id: "XX6.35", kind: "", dia_mm: 6.35 }, "unknown kind"],
   ["case-variant kind", { id: "XX6.35", kind: "Endmill", dia_mm: 6.35 }, "unknown kind"],
   ["dia negative", { id: "EM", kind: "endmill", dia_mm: -1 }, "no usable dia_mm"],
-  ["dia huge-finite rc overflow", { id: "BR", kind: "bull-nose", dia_mm: 1e308, corner_radius_mm: 1e308 }, "corner radius"],
+  ["dia huge-finite rc overflow", { id: "BR", kind: "bull-nose", dia_mm: 1e308, corner_radius_mm: 1e308 }, "physical tool range"],
 ];
 
 function caught(fn: () => unknown): unknown {

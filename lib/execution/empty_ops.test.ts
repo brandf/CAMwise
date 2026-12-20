@@ -189,7 +189,7 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
   });
 
   test("pocket control: a fitting tool cuts every level with no skips", () => {
-    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }));
+    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5, stepover_mm: 0.2 }));
     const out = toolpathsEnvelope(dir) as unknown as EnvelopeOut;
     expect(out.ok).toBe(true);
     const rough = out.toolpaths!.operations.filter(
@@ -239,7 +239,7 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
   // The pocket-only assert below fails if a profile op ever
   // enters this fixture, forcing a re-audit of that conclusion.
   test("closed-flag-only pocket fixture cuts every level (exact moves)", () => {
-    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }));
+    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5, stepover_mm: 0.2 }));
     const out = toolpathsEnvelope(dir) as unknown as EnvelopeOut;
     expect(out.ok).toBe(true);
     expect(
@@ -249,7 +249,7 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
       (o) => o.operation === "pocket" && o.pass.kind === "rough",
     );
     expect(rough.length).toBe(10);
-    expect(rough.map((o) => o.moves.length)).toEqual([7, 7, 7, 7, 7, 7, 7, 7, 7, 11]);
+    expect(rough.map((o) => o.moves.length)).toEqual([12, 12, 12, 12, 12, 12, 12, 12, 12, 16]); // legit stepover 0.2, chunk14
     for (const o of rough) {
       expect(o.skipped).toEqual([]);
     }

@@ -103,7 +103,7 @@ function expectRefuses(op: string, t: Record<string, unknown>, msg: RegExp): voi
   // Uniform with pocket/profile today: plain throw surfaces
   // as internal_error, no new named code (bullfacingclampgen
   // §4.1 is a separate deliberate slice).
-  expect(out.error).toBe("internal_error");
+  expect(out.error).toBe("tool_invalid"); // named code landed, chunk14
   expect(out.message ?? "").toMatch(msg);
 }
 

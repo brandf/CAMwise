@@ -177,7 +177,7 @@ describe("facingRaster guard: hanging forms refuse [] (M2)", () => {
     expect(dia0.error).toBe("tool_invalid"); // stacked: toolinvalidcode supersedes
     const tiny = envelope(tool({ stepover_mm: 1e-6 }));
     expect(tiny.ok).toBe(false);
-    expect(tiny.error).toBe("facing_raster_refused");
+    expect(tiny.error).toBe("tool_invalid"); // magnitude bound stepover, chunk14
     const wide = envelope(tool(), [[0, 0], [1e7, 0], [1e7, 40], [0, 40]]);
     expect(wide.ok).toBe(false);
     expect(wide.error).toBe("facing_raster_refused");
