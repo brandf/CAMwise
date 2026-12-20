@@ -1174,7 +1174,7 @@ function bogusWideRecordedHosts(
   const loops = e.loop_count;
   const merged = e.bbox_mm;
   if (
-    rings === undefined || !plausibleLoopCount(loops) || loops < 2 ||
+    !Array.isArray(rings) || !plausibleLoopCount(loops) || loops < 2 ||
     rings.length !== loops || !plausibleRecordBox(merged)
   ) return out;
   type Bbox = [number, number, number, number];
@@ -17366,6 +17366,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       const consistent =
         rings.every(
           (r) =>
+            r !== null && typeof r === "object" &&
             r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
             Number.isFinite(r.shrink) && r.shrink >= 0,
         ) &&

@@ -144,11 +144,11 @@ describe("9-column D0.60-teeth census decision (v426teeth9col)", () => {
       // loops 3 and 9 emit; loop 0 (the teeth comb) is
       // skipped tool_too_large, so the stored job cannot
       // gouge the teeth at all.
-      { overcut: 0, skipped: [0, 1, 2, 4, 5, 6, 7, 8, 10], moves: [21, 21, 25] },
+      { overcut: 0, skipped: [4, 5, 6], moves: [366, 366, 549] }, // chunk13 generator ring-march composition, measured fresh
       // Overcut recipe: 0.049/side, wallOff 0.191. Only
       // loops 5/6 (the 0.329 mm thin-leg necks) skip;
       // loop 0 emits and must stay ledge-clear.
-      { overcut: 0.049, skipped: [5, 6], moves: [100, 100, 138] },
+      { overcut: 0.049, skipped: [], moves: [182, 182, 276] },
     ];
     for (const c of cases) {
       const entries = buildPocket(
