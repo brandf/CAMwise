@@ -137,9 +137,9 @@ describe("filled forward-flat first-segment phase (v426filledfirstsegphase)", ()
     expect(Math.abs(got - 3116.131)).toBeLessThan(6.0);
   });
   // No forward chains: byte-identical (aligned/backward form).
-  test("top-edge slot (backward/closed only): byte-identical 118.102", () => {
+  test("top-edge slot (backward/closed only): byte-identical 118.302", () => {
     expect(estPocket(layer(TOPSLOT), makeEndmill(6.35, st), st))
-      .toBeCloseTo(118.10218748615303, 9);
+      .toBeCloseTo(118.30218748615303, 9); // +0.200 APPROACH
   });
   test("no-notch record: byte-identical (never enters filled model)", () => {
     expect(estPocket(layer({ ...TOPSLOT, notches: [] }), makeEndmill(6.35, st), st))

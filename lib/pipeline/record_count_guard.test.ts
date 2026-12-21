@@ -216,7 +216,12 @@ describe("record count: host grid exact at boxInside tolerance edge", () => {
         islands: [{
           perim_mm: 2.006, bbox_mm: islBox,
           start_mm: [islBox[2], (islBox[1] + islBox[3]) / 2] as [number, number],
-          outward_mm: [1, 0] as [number, number], wall_gap_mm: 1,
+          outward_mm: [1, 0] as [number, number],
+          // No wall_gap_mm: a recorded 1 is inconsistent with
+          // the ~0 bbox side gap and islandoutsidechild's
+          // refutation (correctly) attributes the island to
+          // the parent; absent, boxInside attribution + bbox
+          // clip proof price the grid form exact (chunk16).
         }],
         child_outers: [
           { bbox_mm: host, perimeter_mm: 420, shrink: 8,
