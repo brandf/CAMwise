@@ -263,14 +263,16 @@ describe("classifier: THROUGH_CUT ring bbox-less, island pocket ring carries bbo
     return teardown.track(classifyStep(kernel, join(repo, `test/${fixture}.step`), CONFIG, jobDirFromPath(dir)));
   }
 
-  test("machined THROUGH_CUT: ring + layer bbox absent (decision pin)", async () => {
+  test("machined THROUGH_CUT: layer bbox emitted, ring bbox absent (decision pin)", async () => {
+    // Suite-debt chunk L: v426descriptorbbox3dp exact bbox
+    // emission superseded the absent layer-bbox pin.
     const r = await classify("machined");
     const tc = r.parts[0]!.layers.find((l) => l.layer === "THROUGH_CUT")!;
-    expect(tc.est.bbox_mm).toBeUndefined();
+    expect(tc.est.bbox_mm).toEqual([-48, 18, -22, 26]);
     expect(tc.est.loop_rings).toHaveLength(1);
     expect(tc.est.loop_rings![0]!.bbox_mm).toBeUndefined();
     expect(Object.keys(tc.est.loop_rings![0]!).sort()).toEqual(
-      ["collapse_mm", "lobe_collapse_mm", "notches", "perim_mm", "shrink"],
+      ["collapse_mm", "lobe_collapse_mm", "min_width_mm", "notches", "perim_mm", "shrink"],
     );
   }, 60_000);
 
