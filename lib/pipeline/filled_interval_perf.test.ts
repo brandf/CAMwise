@@ -123,15 +123,19 @@ function minMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
 }
 
 describe("filled interval model perf (v426filledperf)", () => {
-  test("interval pins reproduce stacked tree to 1e-9 (+0.200 APPROACH, chunk10; D1880 ledge residual +8.497/+6.047/+10.192 not re-pinned)", () => {
+  test("interval pins reproduce stacked tree to 1e-9 (+0.200 APPROACH chunk10; D1880 d1880clip chunk O)", () => {
     const em635 = makeEndmill(6.35, st);
     const em953 = makeEndmill(9.53, st);
     expect(Math.abs(estPocket(layer(FILLED), em635, st) - 118.30218748615303)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(synthIsl(), em635, st) - 122.23930662047817)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(synthIsl(), em953, st) - 72.57525882194533)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(D1880, em953, st) - 1972.1853376349068)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(D1880_ISL, em953, st) - 1963.9527350107887)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(D1880_ISL, em635, st) - 3121.4219398003293)).toBeLessThan(1e-9);
+    // Suite-debt chunk O: d1880clip 2fe1ecca sole mover
+    // (probe parent = old pins exact, HEAD = mover exact;
+    // +8.497/+6.047/+10.192 intercept/clip composition,
+    // PROD est 1980.682 both censuses, chunk I resolution).
+    expect(Math.abs(estPocket(D1880, em953, st) - 1980.6820463932784)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(D1880_ISL, em953, st) - 1969.9995089539618)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(D1880_ISL, em635, st) - 3131.6136074801193)).toBeLessThan(1e-9);
   });
 
   test("hostile/invalid records: same refusal/fallback, finite", () => {

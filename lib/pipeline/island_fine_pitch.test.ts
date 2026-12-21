@@ -237,6 +237,10 @@ describe("estPocketIsland fine-pitch sliver rings (v426islandfinepitch)", () => 
 
   test("bound circleR12.53 islC1 pitch0.01 tangent k201 phantom: 291.634487", () => {
     const l = rectLayer(25.06, 25.06, 1);
+    // Suite-debt chunk O: circle-consistent area (rectLayer
+    // area is the square's; perim/shrink/angles say circle,
+    // area witness refused to MRR phantom 2086.220).
+    l.est.area_mm2 = Math.PI * 12.53 ** 2 - Math.PI;
     l.est.corner_angles_deg = [];
     l.est.perimeter_mm = Math.round(2 * Math.PI * 12.53 * 1000) / 1000;
     l.est.shrink = 6.283;
