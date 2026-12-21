@@ -237,7 +237,10 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
     // surviving run still ramps hypot(runLen, drop=3) then
     // flats runLen per level, entry plunge + retract per run.
     // Measured Dec 10, 2026; flown-anchored forms in
-    // filled_band_chord.test.ts.
+    // filled_band_chord.test.ts. Suite-debt: d1880clip
+    // 2fe1ecca sole mover to HEAD exact (probe parent
+    // 110.956805 -> mover/HEAD 117.488581, filled-entry
+    // intercept composition, chunk24 resolution).
     const got = estPocket(
       layer({
         area_mm2: 2400, perimeter_mm: 200, min_width_mm: 40, depth_mm: 6,
@@ -246,7 +249,7 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
       }, "pocket", 6),
       tool, st,
     );
-    expect(got).toBeCloseTo(111.08089319928449, 6);
+    expect(got).toBeCloseTo(117.48858148553899, 6);
   });
 
   test("bore helix arcs are 3D semicircles + flat bottom circle (dia 12, depth 7)", () => {

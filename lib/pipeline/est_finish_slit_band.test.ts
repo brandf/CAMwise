@@ -221,8 +221,11 @@ describe("estFinish: slit-band collapse does not prove vanishing", () => {
       loop_rings: [ring(40.68, 8, 3.17), ring(45.4, 8, 4.026)],
       loops: [loopRec(40.68, 6.34), loopRec(45.4, 8, 20)],
     };
-    // Stale control re-measured on HEAD 440241ce (identical with/without slice; HEAD estProfile drops slit partial):
-    expect(estProfile(tc(est, 4), tool, stTabs)).toBeCloseTo(2.187937826239007, 6);
-    expect(estProfile(tc(est, 4), tool, st)).toBeCloseTo(3.8354373060557, 6); // stale, HEAD re-measured
+    // Suite-debt chunk1 sole mover (probe parent = old
+    // pins exact, chunk1 = HEAD exact): vanishing-wire
+    // phantom capramp removal, -0.024777 at depth 4 both
+    // tab forms.
+    expect(estProfile(tc(est, 4), tool, stTabs)).toBeCloseTo(2.1631603350069515, 6);
+    expect(estProfile(tc(est, 4), tool, st)).toBeCloseTo(3.810659814823645, 6);
   });
 });

@@ -264,7 +264,10 @@ describe("estPocketIsland: child rings cap at collapse_mm", () => {
 // decision: a finite negative collapse is a vanishing child
 // (the estFinish collapse <= toolR reading), while a
 // non-number stored value is no signal and keeps bbox
-// pricing like an absent field.
+// pricing like an absent field. Composed with suite-debt
+// chunk50 nested doctrine: child collapseMm is
+// plausibleCollapse-gated (>= 0), so a negative record is
+// no signal and prices the absent/bbox form.
 describe("estPocketIsland child collapse: hostile records (steinerchildrough)", () => {
   test("inner equality at k=2 skips the ring (float dK slip)", () => {
     // Rect 20x8, collapse 8.255 = wallOff + 2*stepover
@@ -282,11 +285,11 @@ describe("estPocketIsland child collapse: hostile records (steinerchildrough)", 
     expect(incr([rect(20, 8, 5.716)])).toBeCloseTo(3.559, 3);
   });
 
-  test("finite negative collapse is a vanishing child", () => {
-    // Impossible from the classifier (bisection >= 0), but a
-    // finite record at/below every dK reads as vanished,
-    // matching estFinish's collapse <= toolR skip.
-    expect(incr([rect(20, 6, -1)])).toBeCloseTo(0, 3);
+  test("finite negative collapse is no signal (chunk50 gate)", () => {
+    // Impossible from the classifier (bisection >= 0);
+    // plausibleCollapse refuses it, so bbox pricing stands
+    // exactly as the absent/non-number forms (3.245).
+    expect(incr([rect(20, 6, -1)])).toBeCloseTo(3.245, 3);
     expect(incr([rect(20, 6, 1e-9)])).toBeCloseTo(0, 3);
   });
 

@@ -228,7 +228,7 @@ describe("estPocketIsland rect sliver ring (v426islandsliverring)", () => {
     ["child60x40 collapse20.026 already priced", () => estPocket(childLayer(60, 40, 20.026), tool, st, null, 0, 0), 92.222856],
     ["child40x40 collapse20.026 square jog", () => estPocket(childLayer(40, 40, 20.026), tool, st, null, 0, 0), 84.030171],
     ["child40x40 collapse absent square jog", () => estPocket(childLayer(40, 40), tool, st, null, 0, 0), 84.030171],
-    ["child60x40 collapse -5 hostile", () => estPocket(childLayer(60, 40, -5), tool, st, null, 0, 0), 66.905375],
+    ["child60x40 collapse -5 hostile = absent (chunk50 gate)", () => estPocket(childLayer(60, 40, -5), tool, st, null, 0, 0), 92.222856],
     ["allowance 0.24 d4 past window", () => estPocket(rectLayer(60, 40, C5), tool, st, null, 0.24, 0), 32.558592],
   ];
   for (const [name, fn, pin] of controls) {
