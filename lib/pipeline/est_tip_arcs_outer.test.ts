@@ -146,8 +146,10 @@ describe("tip_arcs add-back: parent pocket rings (estPocket)", () => {
     // Rings d3.175 flown 70.347 (linear 64.999), d5.715
     // 37.640 (32.291), d8.255 past collapse 6.404 — linear
     // -0.416 clamps to 0 and the add-back must not resurrect
-    // it. Base: 6.441.
-    expect(estPocket(parentHW5(), tool, st)).toBeCloseTo(6.976, 3);
+    // it. Base: 6.441. Suite-debt chunk O: slotcollapsecap
+    // 0eb489ae sole mover, phantom gap feed -2.54/30 exact
+    // (base 6.357); add-back +0.535 intact.
+    expect(estPocket(parentHW5(), tool, st)).toBeCloseTo(6.891, 3);
   });
 
   test("stored parent without tip_arcs prices as today", () => {
@@ -173,9 +175,12 @@ describe("tip_arcs add-back: parent pocket rings (estPocket)", () => {
   });
 
   test("multi-loop parent: per-loop tail add-back", () => {
-    // Two rounded-rect loops, else branch (MRR cut term):
-    // only the bottom tail reads the per-loop records,
-    // +2 * 3.434 / 30. Base: 16.140.
+    // Two rounded-rect loops, else branch: only the bottom
+    // tail reads the per-loop records, +2 * 3.434 / 30.
+    // Base: 16.140 (MRR cut term). Suite-debt chunk O:
+    // elsemultiloopmarch 3ebc10bd sole mover (per-loop ring
+    // march supersedes MRR; base 12.245, tips delta +0.229
+    // exact; multi = 2x single-loop form - shared entry).
     const L: PlanInputLayer = {
       layer: "POCKET_D3.00",
       operation: "pocket",
@@ -203,7 +208,7 @@ describe("tip_arcs add-back: parent pocket rings (estPocket)", () => {
         tip_arcs: [...RR_TIPS, ...RR_TIPS],
       },
     };
-    expect(estPocket(L, tool, st)).toBeCloseTo(16.369, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(12.474, 3);
   });
 });
 
