@@ -2061,7 +2061,6 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
   const areaBad =
     area !== undefined &&
     !plausibleDescriptorArea(area, bbox === null ? undefined : bboxArea * (1 + 1e-6) + 0.01);
-  if (!bboxBad && !perimBad && !areaBad) return layer;
   // Nested-record lists (v426nestedconsumerguard): a
   // non-array list or a null/non-object entry threw in the
   // consumers. Replace the list with poison entries ({})
@@ -7345,9 +7344,9 @@ function estPocketIsland(
       // absent/hostile/9999 records keep the bbox march,
       // never invented. Tall/square children: cap >= cw/2,
       // the radius bound breaks first, byte-identical.
-      ...(Number.isFinite(c.collapse_mm) &&
+      ...(plausibleCollapse(c.collapse_mm) &&
       (!childFilledPerim(c, toolR).filled ||
-        ((c.collapse_mm as number) >= 0 && (c.collapse_mm as number) < 9999))
+        (c.collapse_mm as number) < 9999)
         ? {
             collapseMm: childFilledPerim(c, toolR).filled
               ? Math.min(cw, ch) / 2 + 0.026
@@ -7426,7 +7425,7 @@ function estPocketIsland(
       // the k=0 ring (islandChildRescuePossible). Bound
       // entry at the raw perimeter, the child's own start.
       ...(!filledChildRuns(c, toolR, wallOff, pitch) &&
-      ((c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
+      ((plausibleCollapse(c.collapse_mm) &&
         !childFilledPerim(c, toolR).filled && c.collapse_mm <= wallOff + 1e-9) ||
         cr <= wallOff) &&
       islandChildRescuePossible(layer, siblings, c, bbox)
@@ -22960,7 +22959,8 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
         const shrinkBound =
           typeof last.shrink === "number" && last.shrink > 0 &&
           Number.isFinite(last.shrink) &&
-          plausibleRecordPerim(last.perim_mm)
+          plausibleRecordPerim(last.perim_mm) &&
+          last.perim_mm / last.shrink <= 10000
             ? last.perim_mm / last.shrink
             : Infinity;
         const dMax = Math.min(collapseBound, shrinkBound);

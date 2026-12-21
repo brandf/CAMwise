@@ -155,9 +155,14 @@ describe("raised collapse child cap: err-charging bound pinned", () => {
     expect(incr(3.175, 1.001)).toBeCloseTo(0, 3);
   });
 
-  test("hostile child collapse: NaN prices as absent, negative prices nothing", () => {
+  test("hostile child collapse: NaN/negative price as absent", () => {
+    // Suite-debt chunk50: nestedconsumerguard doctrine
+    // (implausible collapse prices the absent-field form,
+    // annulus -5: 19.731 erased -> 31.476 absent) supersedes
+    // this file's stacked-era "negative prices nothing" pin;
+    // a stored -5 is a hostile record, not a vanished loop.
     expect(incr(6.35, Number.NaN)).toBeCloseTo(incr(6.35, undefined), 9);
-    expect(incr(6.35, -5)).toBeCloseTo(0, 3);
+    expect(incr(6.35, -5)).toBeCloseTo(incr(6.35, undefined), 9);
     expect(incr(6.35, 1e9)).toBeCloseTo(incr(6.35, 9999), 9);
   });
 });
@@ -231,11 +236,13 @@ describe("raised collapse exit march: bound pinned, hostile guarded", () => {
   });
 
   test("hostile NaN collapse: finite exit, no march invented", () => {
+    // Suite-debt chunk50: anchorrawfallback (validated
+    // records only; bogus single-loop record anchors as
+    // absent) supersedes the stacked-era perim/shrink-bound
+    // march pin (-5.3975) — same NaN-collapse form pinned
+    // centroid there. Finite, no march invented either way.
     const ee = entryExit(marchEntry(Number.NaN, 257.075, 44.195, 3.175));
-    expect(Number.isFinite(ee?.exit[0])).toBe(true);
-    expect(Number.isFinite(ee?.exit[1])).toBe(true);
-    // perim/shrink 5.817 still bounds: march 3.810.
-    expect(ee?.exit[0]).toBeCloseTo(-5.3975, 6);
+    expect(ee).toEqual({ entry: [30, 35], exit: [30, 35] });
   });
 
   test("hostile collapse 9999 shrink 0: march bounded by 201 pitches", () => {
@@ -248,10 +255,13 @@ describe("raised collapse exit march: bound pinned, hostile guarded", () => {
     expect(ee?.exit[0]).toBeCloseTo(-(1.5875 + 201 * 1.27), 6);
   });
 
-  test("hostile NaN perim/shrink: collapse bound alone, finite", () => {
+  test("hostile NaN perim/shrink: absent-form centroid, finite", () => {
+    // Chunk50, as above: anchorrawfallback pins NaN
+    // perim/shrink single-loop records centroid; the
+    // collapse-bound march (-13.335) was the pre-composition
+    // form.
     const ee = entryExit(marchEntry(15.847, Number.NaN, Number.NaN, 6.35));
-    expect(Number.isFinite(ee?.exit[0])).toBe(true);
-    expect(ee?.exit[0]).toBeCloseTo(-(3.175 + 4 * 2.54), 6);
+    expect(ee).toEqual({ entry: [30, 35], exit: [30, 35] });
   });
 
   test("cross-shift: hostile record leaves no state for the next price", () => {

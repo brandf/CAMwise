@@ -285,7 +285,7 @@ describe("nested consumer guard: presence arms + collapse + outer start", () => 
     expect(estPocket(tiny({}), tool, st)).toBe(0);
     expect(estPocket(tiny({
       loop_rings: [{ perim_mm: 8, shrink: 8, notches: [], collapse_mm: 9999 }],
-    }), tool, st)).toBeCloseTo(1.965, 3);
+    }), tool, st)).toBeCloseTo(2.027, 3); // elsemrrcap f421328a sole mover (bisect chunk50): else MRR cap removal 1.965->2.027
     // Island presence arm isolated: min_width 6 proves only
     // via island_count (2*genWallOff 5.03 at overcut 0.66,
     // under the 2*(toolR+allowance) 6.35 arm).
