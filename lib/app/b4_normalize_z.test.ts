@@ -78,7 +78,7 @@ async function planSingle(step: string): Promise<FlatJob> {
 }
 
 describe("corpus-b4: single-part plan normalizes Z (z_min = 0)", () => {
-  test("ring: z_top is the height, stock is 0..8, facing is the real 1 mm", async () => {
+  test("ring: z_top is the height, stock is 0..8, facing zero-depth (B7 stockTop)", async () => {
     const job = await planSingle(join(REPO_ROOT, "test/external/6inRing.step"));
     // The part is 8 mm tall (raw z -7..1); the plan must carry it
     // bottom-aligned: top at 8, stock bottom at 0.
@@ -89,11 +89,14 @@ describe("corpus-b4: single-part plan normalizes Z (z_min = 0)", () => {
     for (const L of job.layers) {
       expect(L.floor_z === undefined || L.floor_z >= 0).toBe(true);
     }
-    // The real facing excess is suggested 9 mm - height 8 mm = 1 mm,
-    // not the raw-frame 9 - 1 = 8 mm.
+    // B7 stockTop doctrine (suite-debt adjudication): with
+    // no explicit material the stock top is the tallest
+    // part, never the suggested 9 mm, so the classifier's
+    // facing layer stands zero-depth (generator skip),
+    // floor at the part top. Normalization is B4's pin.
     const facing = job.layers.find((L) => L.operation === "facing");
     expect(facing).toBeDefined();
-    expect(facing!.cut_depth).toBe(1);
+    expect(facing!.cut_depth).toBe(0);
     expect(facing!.floor_z).toBe(8);
     expect(job.tool_plan.error).toBeNull();
   }, 120000);
@@ -130,7 +133,7 @@ describe("corpus-b4: single-part plan normalizes Z (z_min = 0)", () => {
     }
     const facing = job.layers.find((L) => L.operation === "facing");
     expect(facing).toBeDefined();
-    expect(facing!.cut_depth).toBe(1);
+    expect(facing!.cut_depth).toBe(0); // B7 stockTop, as ring
     expect(facing!.floor_z).toBe(30);
   }, 120000);
 });

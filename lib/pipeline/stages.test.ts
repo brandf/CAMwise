@@ -355,9 +355,12 @@ describe("stages: eight_parts (no auto)", () => {
     // length on the no-auto merged-stock facings, +0.2 s
     // rounded; measured fresh, probe replicating this
     // file's CONFIG + stage calls).
-    expectClose(a.cutting_seconds, 3987.3, 1e-6);
+    // Suite-debt re-pin: +0.2 exact (one APPROACH rapid);
+    // total 4587.5 == fresh five-job regen naive total
+    // (full-pass-final bc961f5d).
+    expectClose(a.cutting_seconds, 3987.5, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4587.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4587.5, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -491,7 +494,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9528.7 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9546.7 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -568,8 +571,12 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // phantom seconds, -1.8 priced travel; measured fresh CLI
     // plan --mode full, == validation-4 T24 pin).
     // Cohort-A stack re-pin measured: cutting 8325.5 -> 8327.1.
-    expectClose(a.cutting_seconds, 8327.1, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9528.7, 1e-6);
+    // Suite-debt re-pin: +19.6 (filled-entry d1880clip
+    // composition on the D18.80 pocket); total 9546.7 ==
+    // fresh five-job regen naive total (full-pass-final
+    // bc961f5d).
+    expectClose(a.cutting_seconds, 8346.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9546.7, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
