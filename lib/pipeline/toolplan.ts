@@ -815,6 +815,16 @@ function slitWidthStands(
   collapse: unknown,
   minWidth: unknown,
   wallOff: number,
+  // child_outers min_width_mm is still emitted ONLY on a
+  // slit-capable outline (slitMinWidthMm), so its presence
+  // corroborates; loop_rings min_width_mm is the always-
+  // emitted ring width (pocketringwidth) and corroborates
+  // nothing — ring forms corroborate via loops[]/rect
+  // proof (loopSlitStands). The drain-batch7 producer gate
+  // below is unsatisfiable in the guard band
+  // (collapse <= wallOff < width/2+0.01), which silently
+  // killed the child veto too; scope it to rings.
+  corroborated = false,
 ): boolean {
   return (
     typeof collapse === "number" &&
@@ -835,7 +845,7 @@ function slitWidthStands(
     // the offsetter slit tolerance. Rect-proof and loops[]
     // corroboration forms (loopSlitStands/childSlitStands)
     // are unaffected.
-    collapse > minWidth / 2 + 0.01
+    (corroborated || collapse > minWidth / 2 + 0.01)
   );
 }
 
@@ -7307,7 +7317,7 @@ function estPocketIsland(
         ? {
             collapseMm: childFilledPerim(c, toolR).filled
               ? Math.min(cw, ch) / 2 + 0.026
-              : slitWidthStands(c.collapse_mm, c.min_width_mm, wallOff) || childSlitStands(c, wallOff)
+              : slitWidthStands(c.collapse_mm, c.min_width_mm, wallOff, true) || childSlitStands(c, wallOff)
                 ? wallOff + 0.001
                 : (c.collapse_mm as number),
           }
@@ -20252,7 +20262,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
         !bandFormsAt(child.collapse_bands_mm, vanishToolR) &&
-        !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR) &&
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR, true) &&
         !childSlitStands(child, vanishToolR)
       ) {
         vanishIslands.add(ii);
@@ -20458,7 +20468,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
                 sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR) ||
                 tangMixExactDrops(child, child.perimeter_mm, toolR)) &&
               !bandFormsAt(child.collapse_bands_mm, toolR) &&
-              !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
+              !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR, true) &&
               !childSlitStands(child, toolR)
             ) {
               const bound = childVanishBound(child);
@@ -21024,7 +21034,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR) ||
           tangMixExactDrops(child, child.perimeter_mm, toolR)) &&
         !bandFormsAt(child.collapse_bands_mm, toolR) &&
-        !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR, true) &&
         !childSlitStands(child, toolR)
       ) {
         const bound = childVanishBound(child);

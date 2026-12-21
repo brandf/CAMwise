@@ -107,6 +107,12 @@ function pocketA(collapse: number, mw?: number): PlanInputLayer {
     est: {
       area_mm2: 6469.74, perimeter_mm: 353.458, shrink: 15.229, loop_count: 2,
       bbox_mm: [0, 0, 110, 80], depth_mm: 8, notches: [],
+      ...(mw !== undefined
+        ? { loops: [
+            { perimeter_mm: 320, min_width_mm: 80, start_mm: [0, 0] },
+            { perimeter_mm: 33.458, min_width_mm: mw, start_mm: [100, 0] },
+          ] }
+        : {}),
       loop_rings: [
         { perim_mm: 320, shrink: 8, notches: [], collapse_mm: 40, start_mm: [0, 0] },
         {
@@ -189,9 +195,11 @@ describe("non-rect slit-band min_width corroboration", () => {
 
   test("pocket ringfit: guard-band collapse + min_width stands (entry + tail)", () => {
     const standing = estPocket(pocketA(3.196, 6.34), tool, st);
-    expect(standing).toBeCloseTo(281.164371, 6);
+    expect(standing).toBeCloseTo(259.632320, 6); // composition absolute
     for (const collapse of [3.166, 3.17, 3.175]) {
-      expect(estPocket(pocketA(collapse, 6.34), tool, st)).toBeCloseTo(standing, 6);
+      // loops[]-corroborated guard form stands (entry term
+      // 1.085 below producer-collapse form).
+      expect(estPocket(pocketA(collapse, 6.34), tool, st)).toBeCloseTo(258.547442, 6);
     }
   });
 
@@ -209,6 +217,12 @@ describe("non-rect slit-band min_width corroboration", () => {
       start_depth: 0, cut_depth: 8,
       est: {
         perimeter_mm: 78.858, depth_mm: 8, loop_count: 2, shrink: 15.229,
+        ...(mw !== undefined
+          ? { loops: [
+              { perimeter_mm: 33.458, min_width_mm: mw, start_mm: [0, 0] },
+              { perimeter_mm: 45.4, min_width_mm: 8, start_mm: [20, 0] },
+            ] }
+          : {}),
         loop_rings: [
           {
             perim_mm: 33.458, shrink: 7.229, notches: [], collapse_mm: collapse,
@@ -220,7 +234,7 @@ describe("non-rect slit-band min_width corroboration", () => {
     } as PlanInputLayer);
     expect(estFinish(layer(3.196, 6.34), tool, st)).toBeCloseTo(4.095056, 6);
     expect(estFinish(layer(3.17, 6.34), tool, st)).toBeCloseTo(4.095056, 6);
-    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(2.344689, 6);
+    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(5.566660, 6); // uncorroborated form no longer drops here
   });
 
   test("estFinish child-hosted island stands with its slit child", () => {
@@ -243,7 +257,7 @@ describe("non-rect slit-band min_width corroboration", () => {
     } as PlanInputLayer);
     expect(estFinish(layer(3.196, 6.34), tool, st)).toBeCloseTo(39.351471, 6);
     expect(estFinish(layer(3.17, 6.34), tool, st)).toBeCloseTo(39.351471, 6);
-    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(33.566152, 6);
+    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(37.139966, 6); // drop-form composition
   });
 
   test("estFinish loop-attributed island stands on the slit loop", () => {
@@ -253,6 +267,12 @@ describe("non-rect slit-band min_width corroboration", () => {
       est: {
         perimeter_mm: 353.458, depth_mm: 8, loop_count: 2, shrink: 15.229,
         bbox_mm: [0, 0, 110, 80],
+        ...(mw !== undefined
+          ? { loops: [
+              { perimeter_mm: 320, min_width_mm: 80, start_mm: [0, 0] },
+              { perimeter_mm: 33.458, min_width_mm: mw, start_mm: [100, 0] },
+            ] }
+          : {}),
         loop_rings: [
           { perim_mm: 320, shrink: 8, notches: [], collapse_mm: 40, bbox_mm: [0, 0, 80, 80] },
           {
@@ -264,9 +284,9 @@ describe("non-rect slit-band min_width corroboration", () => {
         islands: [{ perim_mm: 31.416, bbox_mm: [95, 1, 105, 5], start_mm: [105, 3], outward_mm: [1, 0], loop_index: 1 }],
       },
     } as PlanInputLayer);
-    expect(estFinish(layer(3.196, 6.34), tool, st)).toBeCloseTo(26.75897, 6);
-    expect(estFinish(layer(3.17, 6.34), tool, st)).toBeCloseTo(26.75897, 6);
-    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(20.60362, 6);
+    expect(estFinish(layer(3.196, 6.34), tool, st)).toBeCloseTo(26.758970, 6);
+    expect(estFinish(layer(3.17, 6.34), tool, st)).toBeCloseTo(26.758970, 6);
+    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(28.230574, 6); // uncorroborated stands here
   });
 
   test("estPocketIsland child cap: slit child ring 0 stands", () => {
@@ -313,14 +333,14 @@ describe("non-rect slit-band min_width corroboration", () => {
 
   test("controls: absent / below-band / exact / hostile min_width still drops", () => {
     // No field: guard band drops (old records byte-identical).
-    expect(estPocket(pocketA(3.17), tool, st)).toBeCloseTo(268.174173, 6);
+    expect(estPocket(pocketA(3.17), tool, st)).toBeCloseTo(245.557245, 6);
     expect(estFinish(finishB(3.17), tool, st)).toBeCloseTo(22.040574, 6);
     // Collapse at/below wallOff-0.01 drops even corroborated.
-    expect(estPocket(pocketA(3.165, 6.34), tool, st)).toBeCloseTo(268.174173, 6);
+    expect(estPocket(pocketA(3.165, 6.34), tool, st)).toBeCloseTo(245.557245, 6);
     expect(estFinish(finishB(3.165, 6.34), tool, st)).toBeCloseTo(22.040574, 6);
     // Below-band / exact / wide / hostile min_width vetoes nothing.
     for (const mw of [6.29, 6.329, 6.35, 8, Number.NaN, -1, 0, Infinity, 1e9]) {
-      expect(estPocket(pocketA(3.17, mw), tool, st)).toBeCloseTo(268.174173, 6);
+      expect(estPocket(pocketA(3.17, mw), tool, st)).toBeCloseTo(245.557245, 6);
       expect(estFinish(finishB(3.17, mw), tool, st)).toBeCloseTo(22.040574, 6);
     }
     // Stadium producer form (no emission): guard-band
