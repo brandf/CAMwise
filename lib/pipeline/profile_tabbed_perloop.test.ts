@@ -263,12 +263,12 @@ describe("estProfile: tabbed placed/transitions/first-tab price per-loop contour
     expect(perLoop - even).toBeCloseTo(-0.32, 9) /* + tabbedretractrapid full-loop rapid correction, measured on stack */;
   });
 
-  test("negative shrink_i prices Steiner for that loop only, -0.3 s", () => {
-    // Same flown contours as the hairpin case via
-    // shrink_i -5 (implausible -> Steiner). Merged shrink
-    // 3 is plausible, so the no-rings even split is
-    // (77.8 - 3*3.175)/2 = 34.1375, placed [1,1], 4
-    // transitions; per-loop 2 transitions + 1 first-tab.
+  test("negative shrink_i is an inconsistent record: even split stands", () => {
+    // Suite-debt re-pin: ringsConsistent requires
+    // shrink_i >= 0 (a negative per-loop shrink is not an
+    // emission; the hairpin huge form above is). The
+    // record is rejected whole and the even split prices
+    // byte-identical, delta 0 — not Steiner per loop.
     const est = { perimeter_mm: 77.8, loop_count: 2, shrink: 3 };
     const even = estProfile(layer(est), tool, stTabs);
     const perLoop = estProfile(
@@ -276,7 +276,7 @@ describe("estProfile: tabbed placed/transitions/first-tab price per-loop contour
       tool,
       stTabs,
     );
-    expect(perLoop - even).toBeCloseTo(-0.32, 9) /* + tabbedretractrapid full-loop rapid correction, measured on stack */;
+    expect(perLoop - even).toBe(0);
   });
 
   test("controls: inconsistent / lobe-split / equal / single / tiny-length / tabs-off records move nothing", () => {

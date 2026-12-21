@@ -179,13 +179,20 @@ describe("fallthrough contour-entry guard alignment (v426fallthroughentries)", (
 
   test("vanished contour prices no entry (contour_max_mm)", () => {
     // Generator skips the contour whole at offset
-    // toolR + allowance >= contour_max_mm.
-    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 2 }] })).toBeCloseTo(0, 6);
-    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 3.175 }] })).toBeCloseTo(0, 6);
+    // toolR + allowance >= contour_max_mm — with the
+    // concave factor witness honest vanish carries
+    // (v426hostilecontourmax). The rect record without a
+    // witness proves convex: a grafted max is refuted and
+    // the entry stands (suite-debt re-pin; hostile_
+    // contour_max pins the guard).
+    const conc = { ...isl, contour_factor: 5.425 };
+    expect(delta({ ...RECT, islands: [{ ...conc, contour_max_mm: 2 }] })).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...conc, contour_max_mm: 3.175 }] })).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 2 }] })).toBeCloseTo(ENTRY, 6);
     expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 9999 }] })).toBeCloseTo(ENTRY, 6);
     // Allowance composition: max 3.5 flies at allowance 0
     // (d 3.175), vanishes at allowance 0.66 (d 3.835).
-    const e = { ...RECT, islands: [{ ...isl, contour_max_mm: 3.5 }] };
+    const e = { ...RECT, islands: [{ ...conc, contour_max_mm: 3.5 }] };
     expect(delta(e)).toBeCloseTo(ENTRY, 6);
     expect(delta(e, 0.66)).toBeCloseTo(0, 6);
     // Hostile contour_max values refute nothing (absent form).
