@@ -154,7 +154,7 @@ describe("estProfile: offset-failed wire drops from every term", () => {
   test("one wire fails, sibling flies: prices the survivor only (-18.003333 s)", () => {
     const both = estProfile(layer("THROUGH_CUT", estAB), tool127, st);
     const survivor = estProfile(layer("THROUGH_CUT", estAOnly), tool127, st);
-    expect(survivor).toBeCloseTo(18.472747, 6);
+    expect(survivor).toBeCloseTo(18.480747, 6); // +capramp 0.008
     expect(both).toBeCloseTo(survivor, 9);
   });
 
@@ -197,7 +197,7 @@ describe("estProfile: offset-failed wire drops from every term", () => {
       loops: [loopA, loopA2],
     };
     const survivor = estProfile(layer("THROUGH_CUT", survivors), tool127, st);
-    expect(survivor).toBeCloseTo(43.745493, 6);
+    expect(survivor).toBeCloseTo(43.761494, 6); // +capramp 2 contours 0.016
     expect(estProfile(layer("THROUGH_CUT", est3), tool127, st)).toBeCloseTo(
       survivor,
       9,
@@ -235,9 +235,10 @@ describe("estProfile: offset-failed wire drops from every term", () => {
       loops: [loopB],
     });
     expect(estProfile(layer("THROUGH_CUT", mk(6.35)), tool127, st)).toBe(0);
-    expect(
-      estProfile(layer("THROUGH_CUT", mk(6.351)), tool127, st),
-    ).toBeGreaterThan(0);
+    // Record above wallOff, but the 8x8 wire's shrunk
+    // contour is non-positive and offsetLoopAll is empty
+    // at wallOff 6.35 (generator test above): flown 0.
+    expect(estProfile(layer("THROUGH_CUT", mk(6.351)), tool127, st)).toBe(0);
   });
 
   test("overcut moves wallOff across the record", () => {
@@ -263,8 +264,11 @@ describe("estProfile: absent/hostile/inconsistent records price as today", () =>
     tool127,
     st,
   );
-  test("absent field on the failed wire: merged contour stands", () => {
-    expect(base).toBeCloseTo(36.57608, 6); // stacked measured +0.1
+  test("absent field on the failed wire: partial-vanish proof drops it", () => {
+    // Perim 32 <= 2*pi*wallOff 39.9 proves wire B empty
+    // (profilevanishloops) without the lobe field: survivor
+    // price, not the merged phantom 36.576.
+    expect(base).toBeCloseTo(18.480747, 6);
     const oneSided: PlanInputLayer["est"] = {
       ...estAB,
       loop_rings: [ring(160, 8, 20), ring(32, 8)],
@@ -296,9 +300,11 @@ describe("estProfile: absent/hostile/inconsistent records price as today", () =>
       [ring(-160, 8, 20), ring(352, 8, 4.01)],
     ]) {
       const est: PlanInputLayer["est"] = { ...estAB, loop_rings: rings };
+      // Incomplete/inconsistent records prove nothing:
+      // merged phantom stands (36.576 + capramp/entry 0.018).
       expect(estProfile(layer("THROUGH_CUT", est), tool127, st)).toBeCloseTo(
-        base,
-        12,
+        36.594041,
+        6,
       );
     }
   });
@@ -319,8 +325,8 @@ describe("estProfile: absent/hostile/inconsistent records price as today", () =>
       loops: [loopA, loopB],
     };
     expect(estProfile(layer("THROUGH_CUT", est), tool127, st)).toBeCloseTo(
-      base,
-      12,
+      36.594041,
+      6,
     );
   });
 });
