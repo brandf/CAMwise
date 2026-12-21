@@ -1146,7 +1146,27 @@ function segSegDistTrue(a: Seg, b: Seg): number {
 // Boxes use true arc extremes (endpoints + cardinal points in
 // span), never chord points, whose inset boxes overstate the
 // box gap by the sagitta.
-function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islands"], wallOff: number): number {
+function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islands"], wallOff: number, closed = false): number {
+  // Gap chords (suite-debt chunk M): a gapped ring flies the
+  // straight chord between consecutive segments (and, closed,
+  // last -> first) — clipRing samples it, but the exact
+  // seg-pair form measured only stored segments, so a chord
+  // gouging an island (bay chord clearance 4.137 < 4.99 while
+  // every seg clears) passed the pocketRings gate whole and
+  // clipRing never ran. The chorded predecessor's polyline
+  // included the chord implicitly. Measure each gap chord as
+  // a line segment; ungapped paths insert nothing. Open runs
+  // get consecutive chords only — their end -> start jump is
+  // not flown (backward flat retraces the run).
+  const path: Seg[] = [];
+  segs.forEach((s, i) => {
+    path.push(s);
+    const next = segs[i + 1] ?? (closed ? segs[0] : undefined);
+    if (next) {
+      const a = segEnd(s), b = segStart(next);
+      if (dist(a, b) > 1e-9) path.push({ kind: "line", p1: a, p2: b });
+    }
+  });
   const pathPts = (ss: Seg[]): Pt[] => {
     const pts: Pt[] = [];
     ss.forEach((s, i) => {
@@ -1170,8 +1190,8 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
     }
     return { x0, y0, x1, y1 };
   };
-  const ringPts = pathPts(segs);
-  const rb = bboxOf(segs);
+  const ringPts = pathPts(path);
+  const rb = bboxOf(path);
   let md = Infinity;
   for (const isl of islands) {
     const ib = bboxOf(isl.loop.segs);
@@ -1184,7 +1204,7 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
     if (boxGap >= wallOff - 0.01 && boxGap > 0) continue;
     const islPts = pathPts(isl.loop.segs);
     for (const p of ringPts) if (pointInLoop(p, islPts)) return 0;
-    for (const rs of segs)
+    for (const rs of path)
       for (const is of isl.loop.segs) {
         md = Math.min(md, segSegDistTrue(rs, is));
         if (md === 0) return 0;
@@ -1456,9 +1476,20 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // the re-clip resolution) against islandKeep's exact rule;
   // only a run that fails both is re-clipped/dropped. Runs
   // the chorded check already passes are untouched.
-  const runVerified = (run: Seg[]): boolean => {
-    if (ringIslandGap(run, outer.islands, wallOff) >= (wallOff - 0.01) - Math.min(1e-9, Math.max(0, (wallOff - 0.01) / 2))) return true; // channelsliver tangency
-    for (const s of run) {
+  const runVerified = (run: Seg[], closedRing = false): boolean => {
+    if (ringIslandGap(run, outer.islands, wallOff, closedRing) >= (wallOff - 0.01) - Math.min(1e-9, Math.max(0, (wallOff - 0.01) / 2))) return true; // channelsliver tangency
+    // Dense rescue samples gap chords too (chunk M): seg-only
+    // sampling would rescue a chord-gouging whole ring.
+    const path: Seg[] = [];
+    run.forEach((s, i) => {
+      path.push(s);
+      const next = run[i + 1] ?? (closedRing ? run[0] : undefined);
+      if (next) {
+        const a = segEnd(s), b = segStart(next);
+        if (dist(a, b) > 1e-9) path.push({ kind: "line", p1: a, p2: b });
+      }
+    });
+    for (const s of path) {
       const pts: Pt[] = [];
       if (s.kind === "line") {
         const n = Math.max(1, Math.ceil(segLength(s) / 0.25));
@@ -1575,7 +1606,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
     if (!offs) { firstFailedD = d; break; }
     for (const off of offs) {
     const thr = wallOff - 0.01;
-    const gap = outer.islands.length ? ringIslandGap(off, outer.islands, wallOff) : Infinity;
+    const gap = outer.islands.length ? ringIslandGap(off, outer.islands, wallOff, true) : Infinity;
     if (!outer.islands.length || (gap >= thr - Math.min(1e-9, Math.max(0, thr / 2)) && (thr !== 0 || gap > 0))) /* channelsliver tangency float + walloff001clip gap-0-at-thr-0 clips */ {
       rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
     } else {
@@ -1588,10 +1619,10 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
       let runs = clipRing(off, islandKeep, 1);
       const verified: Seg[][] = [];
       for (const run of runs) {
-        if (runVerified(run)) { verified.push(run); continue; }
+        if (runVerified(run, run === off)) { verified.push(run); continue; }
         const finer = clipRing(run, islandKeep, 0.25);
         for (const r2 of finer) {
-          if (runVerified(r2)) verified.push(r2);
+          if (runVerified(r2, r2 === off)) verified.push(r2);
           else droppedRuns.push(`ring k=${k} run near island dropped after 0.25 mm re-clip (gap below ${(wallOff - 0.01).toFixed(3)} mm)`);
         }
       }

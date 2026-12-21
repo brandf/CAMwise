@@ -157,7 +157,11 @@ describe("clipRing samples the gap chord (v426clipringgapchord)", () => {
     // Bay, no island: whole gapped ring unchanged (all-keep
     // clip returns the ring itself; no clip at all here).
     const a = pocketRings(pocketGeometry([bayOuter()]).outers[0]!, 5, 4, 5);
-    expect(a.rings.length).toBe(8);
+    // 9 since the lobed-march rescue (v426genringstopspike):
+    // k0..k7 single-offset forms unchanged, k8 is the lobed
+    // ring at d=-37 past the single-offset pinch (chunk M).
+    expect(a.rings.length).toBe(9);
+    expect(a.rings[8]!.lobed).toBe(true);
     expect(a.rings[0]!.segs).toEqual([
       { kind: "line", p1: { x: 5, y: 5 }, p2: { x: 75, y: 5 } },
       { kind: "line", p1: { x: 75, y: 5 }, p2: { x: 75, y: 75 } },
@@ -168,6 +172,9 @@ describe("clipRing samples the gap chord (v426clipringgapchord)", () => {
     ]);
     // Bay, far island: every ring whole, nothing dropped.
     const c = pocketRings(pocketGeometry([bayOuter(), rectLoop(39, 39, 41, 41)]).outers[0]!, 5, 4, 5);
+    // k8 lobed ring (37..43) sits 2 mm from the island on
+    // every side (corner clearance 2.83 < 4.99): no run
+    // survives, correctly absent with no drop record.
     expect(c.rings.map((r) => r.k)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(c.rings.every((r) => r.segs !== null)).toBe(true);
     expect(c.droppedRuns).toEqual([]);
