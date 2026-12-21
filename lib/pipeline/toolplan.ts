@@ -12046,7 +12046,21 @@ export function estPocket(
     // for exactly that record class. Feed term unconditional,
     // else-branch parity: the generator feeds between rings
     // whichever cut form prices.
-    cutT = ringT;
+    // Centreline-past-wall gate (suite-debt chunk15): the
+    // ring-count bound above holds only while genWallOff
+    // >= 0. A hostile overcut (clamped 10000) drives
+    // genWallOff to ~-9997, the count to the 202 cap, and
+    // every ring length perim - shrink*dK extrapolates
+    // outward ~80,000 mm — slot 60x10 priced 528,383 s
+    // where the else branch's ringTrust gate (genWallOff
+    // >= 0, elsemrrcap) keeps the same record MRR-capped.
+    // Mirror that gate: genWallOff < 0 (oc > toolR +
+    // allowance, centreline outside the outline) keeps
+    // min(mrrT, ringT); legit overcut-expanded rings at
+    // genWallOff >= 0 (oc3 above) stay uncapped, and the
+    // tail's ring-0 extrapolation is the pre-existing
+    // bounded term both branches already pin.
+    cutT = genWallOff >= 0 ? ringT : Math.min(mrrT, ringT);
     const gapSum = traversedRingGaps(rings, pitch, toolR).reduce((a, b) => a + b, 0);
     const fac = ringFeedFactor(layer);
     if (contours === 1) spanMm = gapSum * pitch * fac;

@@ -187,9 +187,13 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
   });
 
   test("hostile overcut >> toolR: finite, ring count capped, MRR still bounds cut", () => {
-    expect(est(80, 12, 3, 0, 3)).toBeCloseTo(19.547759, 6);
-    expect(est(80, 12, 3, 0, 10)).toBeCloseTo(21.414425, 6);
-    expect(est(80, 12, 3, 0, 100)).toBeCloseTo(45.414425, 6);
+    // oc3 wallOff 0.165 >= 0: slotmrrcap uncapped ringT
+    // (23.426 vs flown 23.226; MRR-capped pin 19.548 stale).
+    expect(est(80, 12, 3, 0, 3)).toBeCloseTo(23.425628, 6);
+    // oc10/100 wallOff<0: MRR gate caps cut (chunk15);
+    // slotmrrcap unconditional feed/span move pins +0.599/+4.789.
+    expect(est(80, 12, 3, 0, 10)).toBeCloseTo(22.013109, 6);
+    expect(est(80, 12, 3, 0, 100)).toBeCloseTo(50.203895, 6);
     const huge = est(80, 12, 3, 0, 1e6);
     expect(Number.isFinite(huge)).toBe(true);
     // Tail extrapolation dominates (pre-existing); slot terms
