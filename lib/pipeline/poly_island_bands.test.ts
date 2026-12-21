@@ -131,31 +131,33 @@ type Fields = ReturnType<typeof islandContourFields> & {
 };
 
 describe("poly island contour bands: emission", () => {
-  // Composed with polybandtail trim recovery: the island
-  // contour now forms continuously to its true vanish
-  // (w2 max 17.103, was 1.400 with a band past it; w14
-  // max 36.001, was 15.018), so no bands emit on these
-  // forms — band charging pins below use stored records.
-  test("premise composed: w2 straight-spline-bottom max 9999 lobe", () => {
+  // Composed with suite-debt chunk11 single-form contour
+  // max: the generator island contour is a single
+  // offsetLoop, so max is its finite vanish bound, not
+  // the lobe-recovery 9999 (w2 1.542, w14 21.001 named
+  // exact in chunk11; U notch8 3.509). No bands emit on
+  // these forms — band charging pins below use stored
+  // records.
+  test("premise composed: w2 straight-spline-bottom max 1.542 single-form", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(1.542);
   });
-  test("w2 composed: max 9999 covers 1.5, no bands needed", () => {
+  test("w2 composed: max 1.542, no bands", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBe(9999);
+    expect(f.contour_max_mm).toBe(1.542);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
-  test("w14 bow0.5 composed: max 9999, no bands", () => {
+  test("w14 bow0.5 composed: max 21.001, no bands", () => {
     const s = vLineSplineBottom(40, 30, 14, 24, 0.5);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBe(9999);
+    expect(f.contour_max_mm).toBe(21.001);
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
   test("control: monotone production poly (U notch8 25-pt) emits no bands", () => {
     const s = uMixed(8);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBe(9999); // lobe never-vanish composed
+    expect(f.contour_max_mm).toBe(3.509); // single-form vanish bound
     expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
   test("control: convex spline blob 9999 emits no bands", () => {

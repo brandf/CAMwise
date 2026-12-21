@@ -36,6 +36,16 @@
 // hand-overstated gap then over-prices (safe direction;
 // bound pinned below), never under-prices a flown child.
 //
+// Composed with suite-debt chunk51 (bogus-wide clamp):
+// a sole island whose recorded gap refutes every
+// containing child (gap > child side gap + 0.002) prices
+// as the parent island its record describes, so the
+// bogus-wide parent clamp applies — source form 25.172
+// (clean loop + child contour, loop 0 + island clipped),
+// not the stacked full 43.867. Beside other islands, with
+// a step sibling, or where the record fits a containing
+// host, the full-price forms below stand.
+//
 // Model: child attribution mirrors the planner's
 // childHosted provenance — a finite wall_gap_mm >= 0 hosts
 // only on a containing child whose bbox side gap is at
@@ -142,22 +152,23 @@ function finishes(L: PlanInputLayer) {
 }
 
 describe("child bogus-wide: estimator provenance mirrors the planner", () => {
-  test("source form unattributed recorded 20: full price, planner admits at full", () => {
+  test("source form unattributed recorded 20: chunk51 clamp composes, planner admits at clamp", () => {
     const L = layer();
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(43.867, 3);
-    expect(estFinish(L, em476, st, [])).toBeCloseTo(55.630, 3);
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(25.172, 3);
+    expect(estFinish(L, em476, st, [])).toBeCloseTo(32.314, 3);
     const f = finishes(L);
-    expect(f.get("EM6.35")!.sec).toBeCloseTo(43.9, 1);
+    expect(f.get("EM6.35")!.sec).toBeCloseTo(25.2, 1);
+    expect(f.get("EM6.35")!.note).toContain("clips loop 1 of 2");
   });
 
-  test("recorded 6 / 5 / 4.503 / 1e9: full price; planner refusal stands", () => {
+  test("recorded 6 / 5 / 4.503 / 1e9: clamp price; planner admits at clamp", () => {
     for (const g of [6, 5, 4.503, 1e9]) {
       expect(estFinish(layer({ islands: [isl(MAIN, { wall_gap_mm: g })] }), em635, st, []))
-        .toBeCloseTo(43.867, 3);
+        .toBeCloseTo(25.172, 3);
     }
     const f = finishes(layer({ islands: [isl(MAIN, { wall_gap_mm: 5 })] }));
-    expect(f.has("EM6.35")).toBe(false);
-    expect(f.get("EM4.76")!.sec).toBeCloseTo(55.6, 1);
+    expect(f.get("EM6.35")!.sec).toBeCloseTo(25.2, 1);
+    expect(f.get("EM4.76")!.sec).toBeCloseTo(32.3, 1);
   });
 
   test("consistent / absent / invalid recorded: child subtraction stands", () => {
@@ -202,9 +213,10 @@ describe("child bogus-wide: estimator provenance mirrors the planner", () => {
       children: [wide],
       islands: [isl(MAIN, { loop_index: 0, wall_gap_mm: 20 })],
     }), em635, st, [])).toBeCloseTo(25.172, 3);
-    // Unattributed and consistent-child forms stand as today.
+    // Unattributed sole-island form clamps (chunk51);
+    // attributed consistent-child form stands full.
     expect(estFinish(layer({ children: [wide] }), em635, st, []))
-      .toBeCloseTo(43.867, 3);
+      .toBeCloseTo(25.172, 3);
     expect(estFinish(layer({
       children: [wide],
       islands: [isl(MAIN, { loop_index: 0, wall_gap_mm: 9 })],
@@ -216,12 +228,17 @@ describe("child bogus-wide: estimator provenance mirrors the planner", () => {
       bbox_mm: [25, 22, 90, 78] as B, perimeter_mm: 260, shrink: 6.283,
       start_mm: [90, 50] as [number, number],
     };
-    for (const g of [20, 10]) {
-      expect(estFinish(layer({
-        children: [CHILD, big],
-        islands: [isl(MAIN, { wall_gap_mm: g })],
-      }), em635, st, [])).toBeCloseTo(60.834, 3);
-    }
+    // 20 refutes both children: clamp composes
+    // (60.834 - 18.694 loop/island clip = 42.140).
+    // 10 fits the big child (side gap 14.5): full stands.
+    expect(estFinish(layer({
+      children: [CHILD, big],
+      islands: [isl(MAIN, { wall_gap_mm: 20 })],
+    }), em635, st, [])).toBeCloseTo(42.140, 3);
+    expect(estFinish(layer({
+      children: [CHILD, big],
+      islands: [isl(MAIN, { wall_gap_mm: 10 })],
+    }), em635, st, [])).toBeCloseTo(60.834, 3);
   });
 
   test("mixed bogus + consistent children: only the consistent child subtracts", () => {
@@ -276,19 +293,19 @@ describe("child bogus-wide: estimator provenance mirrors the planner", () => {
       islands: [isl([59.995, 40, 79.995, 60], { wall_gap_mm: 20 })],
     }), em635, st, [])).toBeCloseTo(43.867, 3);
     // Child gap 6.30 clips EM6.35 only when consistent;
-    // recorded 20 is not child-hosted, unattributed full.
+    // recorded 20 refutes the child, sole-island clamp.
     expect(estFinish(layer({ islands: [isl([53.7, 40, 73.7, 60], { wall_gap_mm: 20 })] }),
-      em635, st, [])).toBeCloseTo(43.867, 3);
+      em635, st, [])).toBeCloseTo(25.172, 3);
     expect(estFinish(layer({ islands: [isl([53.7, 40, 73.7, 60], { wall_gap_mm: 6.3 })] }),
       em635, st, [])).toBeCloseTo(24.406, 3);
     expect(estFinish(layer({ islands: [isl([53.66, 40, 73.66, 60], { wall_gap_mm: 20 })] }),
       em635, st, [])).toBeCloseTo(43.867, 3);
   });
 
-  test("bull fillet recorded 20: full price, bull finish admitted at full", () => {
+  test("bull fillet recorded 20: clamp price, bull finish admitted at clamp", () => {
     const L = layer({ fillet: 2 });
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(43.867, 3);
-    expect(finishes(L).get("BR6.35R2.00")!.sec).toBeCloseTo(43.9, 1);
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(25.172, 3);
+    expect(finishes(L).get("BR6.35R2.00")!.sec).toBeCloseTo(25.2, 1);
   });
 
   test("step sibling: bogus-wide has no subtraction to guard; consistent guard stands", () => {
@@ -298,7 +315,7 @@ describe("child bogus-wide: estimator provenance mirrors the planner", () => {
       est: { bbox_mm: [80, 20, 140, 80] as B },
     } as PlanInputLayer;
     expect(estFinish(layer(), em635, st, [sib])).toBeCloseTo(43.867, 3);
-    expect(estFinish(layer(), em635, st, [])).toBeCloseTo(43.867, 3);
+    expect(estFinish(layer(), em635, st, [])).toBeCloseTo(25.172, 3);
     const consistent = layer({ islands: [isl(MAIN, { wall_gap_mm: 4.5 })] });
     expect(estFinish(consistent, em635, st, [sib])).toBeCloseTo(43.867, 3);
     expect(estFinish(consistent, em635, st, [])).toBeCloseTo(24.406, 3);
@@ -307,11 +324,11 @@ describe("child bogus-wide: estimator provenance mirrors the planner", () => {
   test("cross-shift: repeated pricing carries no state", () => {
     const bogus = layer();
     const consistent = layer({ islands: [isl(MAIN, { wall_gap_mm: 4.5 })] });
-    expect(estFinish(bogus, em635, st, [])).toBeCloseTo(43.867, 3);
+    expect(estFinish(bogus, em635, st, [])).toBeCloseTo(25.172, 3);
     expect(estFinish(consistent, em635, st, [])).toBeCloseTo(24.406, 3);
     expect(estFinish(consistent, em635, st)).toBeCloseTo(43.867, 3);
     expect(estFinish(consistent, em635, st, [])).toBeCloseTo(24.406, 3);
-    expect(estFinish(bogus, em635, st, [])).toBeCloseTo(43.867, 3);
+    expect(estFinish(bogus, em635, st, [])).toBeCloseTo(25.172, 3);
     expect(finishes(bogus).get("EM6.35")!.sec)
       .toBeCloseTo(finishes(bogus).get("EM6.35")!.sec, 9);
   });
