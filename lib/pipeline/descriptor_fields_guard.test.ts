@@ -261,8 +261,15 @@ describe("descriptor fields guard: island / child / notch records", () => {
   test("notch records: hostile notch is not a ledge", () => {
     const notch = (n: Record<string, unknown>) =>
       estPocket(rect("pocket", { notches: [n] as never }), tool, st);
+    // Legit notch prices the filled branch: 21.622
+    // + d1880clip 2fe1ecca 2.323227 (APPROACH 0.200 exact
+    // on the sub-99%-fill form + rectangle intercept/clip/
+    // run-starts 2.123227; bisect single mover, chunk36).
+    // Corner-L flown rings (70.600/43.851/22.054) sit below
+    // the shrink-form rings either way — filled-model
+    // overprice on this form stands as decision pin.
     expect(notch({ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }))
-      .toBeCloseTo(21.622, 3);
+      .toBeCloseTo(23.945, 3);
     for (const n of [
       { width_mm: 4, mouth_mm: 4, orig_mm: NaN, bbox_mm: [0, 0, 4, 10] },
       { width_mm: -100, mouth_mm: -100, orig_mm: 1e9, bbox_mm: [0, 0, 4, 10] },

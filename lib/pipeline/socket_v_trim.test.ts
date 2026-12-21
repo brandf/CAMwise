@@ -33,11 +33,18 @@
 // Drain stack2 landing: absolute pins re-measured on HEAD
 // c344b231 (capramp3d entry-ramp +0.008..0.031; shallow-
 // notch cell 49.823 - C*0.1 1.174 + capramp 0.016 = 48.665
-// stacked with socketmouthclosure). The V-interaction
-// cells still read the HEAD price byte-identical with and
-// without this stack (43.150 / 44.155 / 86.820 measured
-// both trees) — known-fail identical-on-base, not re-pinned
-// without a flown oracle for the HEAD price.
+// stacked with socketmouthclosure).
+// Suite-debt chunk36: filled-notch and socket270 cells
+// carried socket315 scalars/kink records — apex guard
+// (sharpconsistency + arc-tied kink allowance) correctly
+// Steiner-rejected the inconsistent records (bare price).
+// Fixtures below are classifier-consistent records of the
+// actual 110x50 outlines (contourFactors on the probe
+// geometry; socket315 fixture reproduced exact as control):
+// filled4x20+V perim376.396 sharp1.279 round27.451, flown
+// contour d3.175 340.603 vs est-implied 340.59 exact;
+// socket270 r6.35+V perim357.339 sharp10.936, kink delta
+// 2.356 = |theta|/2.
 // Run: bun test lib/pipeline/socket_v_trim.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -142,26 +149,52 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
     expect(estProfile(b, tool, st)).toBeCloseTo(48.665, 3);
   });
 
-  test("filled notch4x20+V4x10 (trim trigger, no socket): estProfile 40.136 (not spike 40.838)", () => {
-    const c = sockV([], [[4, 10]], { contour_outer_notches: [[4, 20]] });
-    expect(estProfile(c, tool, st)).toBeCloseTo(40.136, 3);
+  test("filled notch4x20+V4x10 (trim trigger, no socket): estProfile 39.209 flown-exact", () => {
+    // Classifier-consistent filled+V record (chunk36 header):
+    // trim bridge prices, flown contour 340.603 exact.
+    const c = layer({
+      perimeter_mm: 376.396, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.279, contour_round: 27.451,
+      contour_round_joins: [
+        [1.571, 10.025], [1.571, 10.025], [1.571, 10.025],
+        [1.571, 10.025], [1.571, 10.025], [1.571, 10.025],
+        [1.373, 10.025], [1.373, 10.025],
+      ],
+      contour_arcs: [],
+      contour_outer_v_notches: [[4, 10]],
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(estProfile(c, tool, st)).toBeCloseTo(39.209, 3);
   });
 
-  test("cross-shift EM9 (d=4.5): estProfile 45.782; socket270 r6.35 EM10 (d=5): 46.523", () => {
+  // Classifier-consistent socket270 r6.35+V record (chunk36).
+  const sock270 = layer({
+    perimeter_mm: 357.339, depth_mm: 8, loop_count: 1,
+    contour_sharp: 10.936, contour_round: 20.309,
+    contour_round_joins: vJoins,
+    contour_arcs: [[-4.712, 6.35]],
+    contour_outer_v_notches: [[4, 10]],
+    contour_kink_joins_out: [[2.356, 0.006, 0.93], [2.356, 0.006, 0.93]],
+  });
+
+  test("cross-shift EM9 (d=4.5): estProfile 43.756; socket270 r6.35 EM10 (d=5): 44.196", () => {
     // EM9 stacked: old I-only pin 45.782 - C(d4.5)
     // 20.371mm*0.1 + capramp ~0.011 = 43.756.
     expect(estProfile(A, makeEndmill(9, st), st)).toBeCloseTo(43.756, 3);
-    expect(estProfile(sockV([[-4.712, 6.35]], [[4, 10]]), makeEndmill(10, st), st))
-      .toBeCloseTo(46.523, 3);
+    expect(estProfile(sock270, makeEndmill(10, st), st))
+      .toBeCloseTo(44.196, 3);
   });
 
   test("control d<=a: socket315+V EM3 (d=1.5<a) spike stands 136.421", () => {
     expect(estProfile(A, makeEndmill(3, st), st)).toBeCloseTo(136.421, 3);
   });
 
-  test("control tangency band: socket270 r6.35+V EM9 (d-a=0.010) stands 47.828", () => {
-    expect(estProfile(sockV([[-4.712, 6.35]], [[4, 10]]), makeEndmill(9, st), st))
-      .toBeCloseTo(47.828, 3);
+  test("control tangency band: socket270 r6.35+V EM9 (d-a=0.010) spike stands 46.414", () => {
+    // Gate d > a+0.0125 keeps the spike price in the flip
+    // band (flown bridged contour 384.563, spike over by
+    // design); consistent fixture, not Steiner bare 43.883.
+    expect(estProfile(sock270, makeEndmill(9, st), st))
+      .toBeCloseTo(46.414, 3);
   });
 
   test("control merged two loops: no interaction, closure per arc 87.270", () => {
