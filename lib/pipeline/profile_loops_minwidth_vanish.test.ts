@@ -134,7 +134,7 @@ describe("estProfile: loops[]-only all-vanished through-cut prices no phantom", 
       tool,
       stTabs,
     );
-    expect(forming).toBeCloseTo(5.3933333333333335, 9);
+    expect(forming).toBeCloseTo(5.519205221218293, 9); // capramp3d ac4187ab sole mover (bisect chunk53)
     // Slit band 6.34 and equality 6.35: generator flies a
     // degenerate slit just under 2*wallOff, so the proof
     // excludes the band — price stands byte-identical.
@@ -156,7 +156,7 @@ describe("estProfile: loops[]-only all-vanished through-cut prices no phantom", 
         tool,
         stTabs,
       ),
-    ).toBeCloseTo(6.3, 9);
+    ).toBeCloseTo(6.361746165267345, 9); // capramp3d +0.061746
   });
 
   test("controls: hostile / inconsistent / outer / vetoes stand", () => {
@@ -176,7 +176,7 @@ describe("estProfile: loops[]-only all-vanished through-cut prices no phantom", 
     ).toBe(forming);
     expect(
       estProfile(layer({ ...rects, loops: [loop(1, 30)] }), tool, stTabs),
-    ).toBeCloseTo(4.793333333333333, 9);
+    ).toBeCloseTo(4.919205221218292, 9); // capramp3d, same +0.125872
     const degenerate = (mw: number) =>
       estProfile(
         layer({ perimeter_mm: 3, loop_count: 1, shrink: 8, loops: [loop(mw, 3)] }),
@@ -187,7 +187,7 @@ describe("estProfile: loops[]-only all-vanished through-cut prices no phantom", 
     // Outer profile: outward offset never vanishes this way.
     expect(
       estProfile(layer({ ...rects, loops: rectLoops }, 4, "PROFILE_THRU"), tool, stTabs),
-    ).toBeCloseTo(12.686548446706023, 9);
+    ).toBeCloseTo(12.71811232430942, 9); // capramp3d +0.031564 = 2 contours
     // Rings collapse > wallOff vetoes (inconsistent records
     // trust the collapse proof of survival).
     const ring = (collapse_mm: number) => ({ perim_mm: 30, shrink: 8, notches: [], collapse_mm });

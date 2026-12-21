@@ -208,6 +208,6 @@ describe("estPocketIsland: rect child shape model", () => {
           collapse_mm: 0.026,
         },
       ]),
-    ).toBeCloseTo(-0.19918981026525273, 3);
+    ).toBeCloseTo(0.661, 3); // plungefallthroughentries b537ff6a sole mover (bisect chunk53): guard-fail fallthrough prices proven island contour entries; child rings none
   });
 });

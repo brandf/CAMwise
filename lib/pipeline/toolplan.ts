@@ -17578,7 +17578,15 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const xyPerim =
     lobePerims !== null
       ? lobePerims.reduce((a, b) => a + b, 0)
-      : lobeRecord !== null && lobeRecord.perims.length === contours
+      : lobeRecord !== null && lobeRecord.perims.length === contours &&
+          // Suite-debt chunk53: count coincidence alone does
+          // not prove the perims flown — a vanishing wire
+          // contributing a perim (mirror form) priced its
+          // contour x levels (+1.265). Split+vanish with
+          // vanishing count 0 already rides lobePerims
+          // (perimsProvablyFlown); this fallback is the
+          // no-vanish recorded form only.
+          vanishing.size === 0
         ? lobeRecord.perims.reduce((a, b) => a + b, 0)
       : effContourPerim;
   // one contour traversal per level per loop (XY length; the

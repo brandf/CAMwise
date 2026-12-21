@@ -244,7 +244,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       estProfile(ref, tool, st),
       9,
     );
-    expect(estProfile(ref, tool, st)).toBeCloseTo(18.170495, 6);
+    expect(estProfile(ref, tool, st)).toBeCloseTo(18.186277, 6); // capramp3d +0.015782 (chunk53; mirror partial==ref restored by xyPerim gate)
   });
 
   test("composition swap: perims count matches, wires do not", () => {
@@ -309,7 +309,7 @@ describe("estProfile partial multi-loop vanishing", () => {
       shrink: 12.566,
       loop_rings: [small, small],
     });
-    expect(estProfile(all, tool, st)).toBeCloseTo(7.320177, 6);
+    expect(estProfile(all, tool, st)).toBeCloseTo(7.553511, 6); // capramp3d ac4187ab sole mover (bisect chunk53)
   });
 
   test("all-fly byte-identical", () => {
