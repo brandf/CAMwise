@@ -41,7 +41,7 @@ const st = toolplanSettings({
   tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
 } as never);
 const tool = makeEndmill(6.35, st);
-const FULL = 39.30666674117633; // capramp3d composed +0.046898 // measured fresh on base f9d3b6e
+const FULL = 39.27555114852158; // capramp3d composed +0.015782 exact // measured fresh on base f9d3b6e
 
 type Rec = import("../model/index.ts").OutlineSegRecord;
 const rect = (x0: number, y0: number, x1: number, y1: number): Rec[][] => [
@@ -112,8 +112,9 @@ const p01Seconds = (p: ReturnType<typeof plan>) =>
 describe("outline threading: capped lead-in reaches estProfile + entryExit", () => {
   test("estProfile prices the threaded capped length, not the full ramp", () => {
     const est = estProfile(p01(), tool, st, 0, 0, 3.65);
-    // (12.7 - 3.65) / 30 = 0.301667 s under the full-ramp price.
-    expect(est).toBeCloseTo(FULL - 9.05 / 30, 9);
+    // capramp3d: (hypot(12.7,3.5) - hypot(3.65,3.5)) / 30
+    // under the full-ramp price.
+    expect(est).toBeCloseTo(FULL - (Math.hypot(12.7, 3.5) - Math.hypot(3.65, 3.5)) / 30, 9);
     // No threaded length (stored/old layers): full ramp stands.
     expect(estProfile(p01(), tool, st)).toBeCloseTo(FULL, 9);
   });

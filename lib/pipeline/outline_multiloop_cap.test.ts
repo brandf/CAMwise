@@ -47,7 +47,7 @@ const st = toolplanSettings({
   tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
 } as never);
 const tool = makeEndmill(6.35, st);
-const FULL_MULTI = 64.45154742514573; // capramp3d composed +0.042994
+const FULL_MULTI = 64.44011732789565; // capramp3d composed +0.031564 exact (2 contours)
 
 type Rec = import("../model/index.ts").OutlineSegRecord;
 type Anchor = [number, number, number, number];
@@ -128,8 +128,9 @@ const p01Seconds = (p: ReturnType<typeof plan>) =>
 describe("multi-loop outer profile: per-contour lead-in caps", () => {
   test("estProfile prices the threaded cap SUM, not contours * one length", () => {
     // Threaded total 5.650 + 12.700 = 18.350.
+    // capramp3d per contour over capped sum/2 = 9.175.
     expect(estProfile(multiLayer(), tool, st, 0, 0, 18.35)).toBeCloseTo(
-      FULL_MULTI - 7.05 / 30,
+      FULL_MULTI - (2 * Math.hypot(12.7, 3.5) - 2 * Math.hypot(9.175, 3.5)) / 30,
       9,
     );
     // No threaded total (stored/old layers): full ramp stands.
@@ -137,7 +138,7 @@ describe("multi-loop outer profile: per-contour lead-in caps", () => {
     // A bogus total clamps to [0, contours * rampLen].
     expect(estProfile(multiLayer(), tool, st, 0, 0, 999)).toBeCloseTo(FULL_MULTI, 9);
     expect(estProfile(multiLayer(), tool, st, 0, 0, -5)).toBeCloseTo(
-      FULL_MULTI - 25.4 / 30,
+      FULL_MULTI - (2 * Math.hypot(12.7, 3.5) - 2 * 3.5) / 30,
       9,
     );
   });
