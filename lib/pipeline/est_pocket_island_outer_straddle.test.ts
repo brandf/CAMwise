@@ -207,9 +207,11 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
   });
 
   test("rect child 50x30 mid-start (no rect proof): outer still clips", () => {
-    // Base 96.129.
+    // Base 96.129. Suite-debt chunk O: childringclassify
+    // a398e1f7 sole mover (inset-rect child rings; corner-
+    // start twin 140.297).
     const L = layer(islC(82, 50, 10), [childRect([57, 35, 107, 65])]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(132.972, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(139.647, 3);
   });
 
   test("non-square rect child r-square hostile: island outside true rect, inside r-square", () => {

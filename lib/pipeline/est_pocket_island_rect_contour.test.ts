@@ -292,9 +292,11 @@ describe("rect island contour flown = Steiner, never miter (v426islandrectcontou
     // combo rings island-clip, so delta = contour term +
     // horizontals - ring-clip saving, measured -16.631
     // (combo 94.450); the contour term itself stays the
-    // Steiner term above.
+    // Steiner term above. Suite-debt chunk O: d1880clip
+    // 2fe1ecca sole mover (probe parent delta -16.585,
+    // combo 97.789 / filled-only 117.489).
     expect(delta).toBeLessThan(term + horiz);
-    expect(delta).toBeCloseTo(-16.631352, 6);
+    expect(delta).toBeCloseTo(-19.699108, 6);
   });
 
   test("hostile: bogus perim prices Steiner on the record, no shape switch", () => {

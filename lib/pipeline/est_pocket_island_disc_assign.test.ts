@@ -175,8 +175,10 @@ describe("estPocketIsland: rect island corners + straddle clip", () => {
   });
 
   test("rect corner with allowance 0.5", () => {
-    // Base 111.914.
-    expect(estPocket(rectCorner(), tool, st, null, 0.5)).toBeCloseTo(139.137, 3);
+    // Base 111.914. Suite-debt chunk O: ringclip keep-zone
+    // composition; flown both-sets allowance 0.5 = 152.635
+    // (allow-0 150.607, delta +2.028 vs est +1.858).
+    expect(estPocket(rectCorner(), tool, st, null, 0.5)).toBeCloseTo(148.872, 3);
   });
 
   test("rect island wholly inside the child circle still hosts on the child", () => {

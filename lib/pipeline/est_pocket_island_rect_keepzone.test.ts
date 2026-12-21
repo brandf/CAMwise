@@ -243,8 +243,8 @@ describe("estPocketIsland: exact rect keep-zone vs circular rings", () => {
     // blocks the interior, where the disc (t < 0) kept every
     // ring closed through the island.
     expect(estPocket(layer(isl(OFF, 32)), tool, st, null, 0, 1)).toBeCloseTo(94.551, 3);
-    expect(estPocket(layer(isl(OFF, 32)), tool, st, null, 0, 3.2)).toBeCloseTo(97.527, 3);
-    expect(estPocket(layer(isl(OFF, 32)), tool, st, null, 0, 4)).toBeCloseTo(103.094, 3);
+    expect(estPocket(layer(isl(OFF, 32)), tool, st, null, 0, 3.2)).toBeCloseTo(85.35, 3); // suite-debt chunk O: discdeepovercut 514c4652 sole mover, wallOff<0.01 rings fly whole (flown-anchored)
+    expect(estPocket(layer(isl(OFF, 32)), tool, st, null, 0, 4)).toBeCloseTo(88.358, 3); // suite-debt chunk O: discdeepovercut sole mover, same form
   });
 
   test("small rect island and island covering the centre", () => {

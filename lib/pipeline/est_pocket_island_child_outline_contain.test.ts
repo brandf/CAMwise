@@ -166,8 +166,11 @@ describe("estPocketIsland: non-rect child outline containment", () => {
     expect(estPocket(layer(isl([73, 59, 79, 65]), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(129.139, 3);
   });
   test("wide hexagon: rect island in bbox corner hosts outer", () => {
-    // Base 116.610.
-    expect(estPocket(layer(isl([68, 56, 76, 64], 32), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(122.576, 3);
+    // Base 116.610. Suite-debt chunk O: ringclip/keepzone
+    // composition composed (rect keep-zone clip); flown
+    // stepped 131.646 (outer+rect-isl 112.371 + child
+    // 19.274), est +0.566.
+    expect(estPocket(layer(isl([68, 56, 76, 64], 32), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(132.212, 3);
   });
   test("tall hexagon: island inside its top hosts on the child", () => {
     // Base 120.208 outer-hosted; flown 101.091, disc
@@ -203,13 +206,13 @@ describe("estPocketIsland: non-rect child outline containment", () => {
     expect(estPocket(layer(isl([69, 47, 75, 53]), [stadium()]), tool, st)).toBeCloseTo(108.433, 3); // drain stack3 childringclassify composed
   });
   test("rect island wholly inside unchanged; tall corner already outer on this base", () => {
-    expect(estPocket(layer(isl([46, 46, 54, 54], 32), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(93.553, 3);
+    expect(estPocket(layer(isl([46, 46, 54, 54], 32), [hex(WIDE, hexWidePts)]), tool, st)).toBeCloseTo(102.29, 3); // suite-debt chunk O: childringclassify a398e1f7 sole mover (= ring_classify rect-island pin)
     // Tall r-square truncates at y=65, so the corner island
     // already outer-hosts here; the outline read keeps it
     // outer at cohort when setBbox becomes the outline bbox
     // (nonrectchildbbox composition, §4).
     expect(estPocket(layer(isl([57, 69, 63, 75]), [hex(TALL, hexTallPts)]), tool, st)).toBeCloseTo(123.284, 3);
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(TALL, hexTallPts)]), tool, st)).toBeCloseTo(88.255, 3);
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [hex(TALL, hexTallPts)]), tool, st)).toBeCloseTo(97.713, 3); // suite-debt chunk O: childringclassify sole mover (= ring_classify centre pin)
   });
   test("hostile outline: NaN / shifted / open / rect impostor price byte-identical", () => {
     const shifted = outline(hexWidePts.map(([x, y]) => [x + 5, y] as [number, number]));
