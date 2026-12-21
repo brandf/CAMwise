@@ -159,9 +159,9 @@ describe("v426offsetroundjoinguard", () => {
     expect(summ(offsetLoopRaw(rect(40, 60), 0.01))).toEqual([4, 0, 2402.0004, 348]);
     const nanLoop = rect(40, 60);
     (nanLoop.segs[1] as { p2: Pt }).p2 = { x: NaN, y: 60 };
-    const nanOut = offsetLoopRaw(nanLoop, 5);
-    expect(nanOut?.length).toBe(6);
-    expect(JSON.stringify(nanOut).length).toBe(434);
+    // Suite-debt chunk17: non-finite loop coords refuse
+    // uniform (null), no NaN ring invented.
+    expect(offsetLoopRaw(nanLoop, 5)).toBeNull();
     expect(offsetLoopRaw(rect(40, 60), [1, 2])).toBeNull();
     expect(offsetLoopRaw(rect(40, 60), [1, NaN, 1, 1])).toBeNull();
     const shifted: Loop = {

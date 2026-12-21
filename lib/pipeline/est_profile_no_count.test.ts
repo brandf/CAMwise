@@ -76,16 +76,19 @@ describe("estProfile: validated count-less loop_rings = explicit twin", () => {
 
   test("validated forms equal their twins", () => {
     const forms: [object, number, string?][] = [
-      // unequal wires (helical per-loop form)
-      [{ perimeter_mm: 200, depth_mm: 8, shrink: 16, loop_rings: [ring(10, 8), ring(190, 8)] }, 21.201969],
+      // unequal wires (helical per-loop form; pin net of
+      // the chunk1 vanishing-wire phantom capramp term
+      // -0.015782, twin equality exact)
+      [{ perimeter_mm: 200, depth_mm: 8, shrink: 16, loop_rings: [ring(10, 8), ring(190, 8)] }, 21.186187],
       // no merged shrink (Steiner fallback contour)
       [{ perimeter_mm: 192, depth_mm: 8, loop_rings: [ring(96, 8), ring(96, 8)] }, 25.183629],
       // bare records: no collapse/notches/start fields
       [{ perimeter_mm: 192, depth_mm: 8, shrink: 16, loop_rings: [{ perim_mm: 96, shrink: 8 }, { perim_mm: 96, shrink: 8 }] }, 24.093452],
-      // vanishing wire (collapse + min-width proof)
+      // vanishing wire (collapse + min-width proof; same
+      // -0.015782 phantom-ramp removal)
       [{ perimeter_mm: 192, depth_mm: 8, shrink: 16,
          loop_rings: [ring(96, 8, { collapse_mm: 1 }), ring(96, 8)],
-         loops: [{ perimeter_mm: 96, min_width_mm: 4 }, { perimeter_mm: 96, min_width_mm: 40 }] }, 11.802508],
+         loops: [{ perimeter_mm: 96, min_width_mm: 4 }, { perimeter_mm: 96, min_width_mm: 40 }] }, 11.786726],
       // outer profile
       [base(), 34.009203, "PROFILE"],
     ];

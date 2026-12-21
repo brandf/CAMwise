@@ -181,10 +181,11 @@ describe("offsetLoopRaw probe floor (v426rawprobefloor)", () => {
   test("hostile/degenerate + cross-shift repeat byte-identical", () => {
     expect(offsetLoopRaw(loopOf([{ x: 0, y: 0 }, { x: 10, y: 0 }]), 1)?.length)
       .toBe(4);
+    // Suite-debt chunk17: non-finite loop coords refuse
+    // uniform (null), no NaN ring invented.
     expect(
-      offsetLoopRaw(loopOf([{ x: 0, y: 0 }, { x: NaN, y: 0 }, { x: 0, y: 10 }]), 1)
-        ?.length,
-    ).toBe(3);
+      offsetLoopRaw(loopOf([{ x: 0, y: 0 }, { x: NaN, y: 0 }, { x: 0, y: 10 }]), 1),
+    ).toBeNull();
     const huge = loopOf([
       { x: 0, y: 0 }, { x: 1e6, y: 0 }, { x: 1e6, y: 1e6 }, { x: 0, y: 1e6 },
     ]);

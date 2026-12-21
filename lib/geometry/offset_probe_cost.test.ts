@@ -155,10 +155,11 @@ describe("offsetLoop probe cost (v426polybandscancost)", () => {
   test("hostile/degenerate: base behaviour, finite, no invented geometry", () => {
     expect(offsetLoop(loopOf([{ x: 0, y: 0 }, { x: 10, y: 0 }]), 1)?.length)
       .toBe(4);
+    // Suite-debt chunk17: non-finite loop coords refuse
+    // uniform (null), no NaN ring invented.
     expect(
-      offsetLoop(loopOf([{ x: 0, y: 0 }, { x: NaN, y: 0 }, { x: 0, y: 10 }]), 1)
-        ?.length,
-    ).toBe(3);
+      offsetLoop(loopOf([{ x: 0, y: 0 }, { x: NaN, y: 0 }, { x: 0, y: 10 }]), 1),
+    ).toBeNull();
     const huge = loopOf([
       { x: 0, y: 0 }, { x: 1e6, y: 0 }, { x: 1e6, y: 1e6 }, { x: 0, y: 1e6 },
     ]);

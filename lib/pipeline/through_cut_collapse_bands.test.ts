@@ -192,10 +192,12 @@ describe("through-cut collapse bands: no production consumer (decision pin)", ()
 
   test("estFinish vanishing is the sole through-cut collapse reader — dispatch-dead", () => {
     const tool = makeEndmill(6.35, st);
-    // Direct call: collapse <= toolR vanishes, 9999 prices.
-    // This branch prices no live plan (below); a profile
+    // Direct call: chunk47 vanish corroboration — pinch
+    // collapse 1.577 with min_width 40 (no lobe proof)
+    // stands and prices as the 9999 form, not 0. This
+    // branch prices no live plan (below); a profile
     // finish variant is the revisit trigger in the header.
-    expect(estFinish(tcLayer(COLLAPSE), tool, st, [])).toBe(0);
+    expect(estFinish(tcLayer(COLLAPSE), tool, st, [])).toBeCloseTo(8.752850, 5);
     expect(estFinish(tcLayer(9999), tool, st, [])).toBeCloseTo(8.752846, 5);
     // Planner dispatch: through-cut gets a single endmill
     // entry, allowance 0, no finish entry in any candidate.
