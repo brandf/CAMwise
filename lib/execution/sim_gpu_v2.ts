@@ -77,7 +77,7 @@ import type { ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, TILES_PER_CHUNK_SIDE } from "./sim_prepass.ts";
 import type { PrepassResult, PrepassSlice } from "./sim_prepass.ts";
 import { buildProfileTable, PROFILE_TABLE_SIZE } from "./sim_tables.ts";
-import { createSliceManager, sliceRunResult, stepSliceAsync, concatPackedEntries } from "./sim_slices.ts";
+import { createSliceManager, sliceRunResult, stepSliceAsync, concatPackedEntries, countDistinct } from "./sim_slices.ts";
 import type { PackedDeltaEntries, SliceBail, SliceEngine, SliceManager, SliceOutcome } from "./sim_slices.ts";
 import { buildSeekDataFromManager } from "./sim_seek.ts";
 import { isReentrant } from "../model/index.ts";
@@ -1409,7 +1409,7 @@ export function createGpuSliceEngine(
   let layout = computeLayout();
   let planesBytes = layout.floats * 4;
   checkSize("planes", planesBytes);
-  const planesInit = new Float32Array(layout.floats);
+  let planesInit: Float32Array | null = new Float32Array(layout.floats);
   for (let c = 0; c < grid.chunks.length; c++) {
     const chunk = grid.chunks[c];
     if (!chunk) continue;
@@ -1423,40 +1423,37 @@ export function createGpuSliceEngine(
   // tile + a sentinel; binIndices concatenates the bins in tile
   // order (empty tiles get an empty range).
   const totalTiles = grid.chunks.length * TILES_PER_CHUNK;
-  const binOffsetsData = new Uint32Array(totalTiles + 1);
-  // The engine's WORKING copy of the per-tile bin lists (a copy
-  // so the pre-pass's bins map is never mutated). binOffsets
-  // never change (the lists keep their length and order — the
-  // redo replays in the original segment order, §5.2).
-  const binLists = new Map<number, number[]>();
+  let binOffsetsData: Uint32Array | null = new Uint32Array(totalTiles + 1);
+  // binOffsets/binIndices are built straight from the pre-pass
+  // bins (never mutated — the redo replays in the original
+  // segment order, §5.2). The old form also kept a JS number[]
+  // copy of every bin list in this closure for the engine's
+  // whole life, though nothing ever mutated or re-read it after
+  // the initial upload.
   let binIndicesLength = 0;
   for (let t = 0; t < totalTiles; t++) {
     binOffsetsData[t] = binIndicesLength;
     const list = bins.get(t);
-    if (list) {
-      binLists.set(t, [...list]);
-      binIndicesLength += list.length;
-    }
+    if (list) binIndicesLength += list.length;
   }
   binOffsetsData[totalTiles] = binIndicesLength;
   const binIndicesBytes = binIndicesLength * 4;
   checkSize("bin indices", binIndicesBytes);
-  let binIndicesData = new Uint32Array(binIndicesLength);
-  function refreshBinIndicesData(): void {
+  let binIndicesData: Uint32Array | null = new Uint32Array(binIndicesLength);
+  {
     let k = 0;
     for (let t = 0; t < totalTiles; t++) {
-      const list = binLists.get(t);
+      const list = bins.get(t);
       if (!list) continue;
       binIndicesData.set(list, k);
       k += list.length;
     }
   }
-  refreshBinIndicesData();
   checkSize("segments", segments.bytes.length);
 
-  const { tableOffsets, tables } = buildProfileTables(prepass);
+  let { tableOffsets, tables } = buildProfileTables(prepass);
   checkSize("profile tables", tables.byteLength);
-  const { xsOffsets, xsData } = buildCrossSections(prepass);
+  let { xsOffsets, xsData } = buildCrossSections(prepass);
   checkSize("cross-sections", xsData.byteLength);
 
   // Per-slice dispatch lists: the slice's NON-EMPTY tiles only
@@ -1535,6 +1532,7 @@ export function createGpuSliceEngine(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(planesBuf, 0, planesInit);
+  planesInit = null; // upload-only; do not pin it in the closure
   const segmentsBuf = dev.createBuffer({
     size: Math.max(4, segments.bytes.length),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -1550,31 +1548,37 @@ export function createGpuSliceEngine(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(binOffsetsBuf, 0, binOffsetsData);
+  binOffsetsData = null;
   const binIndicesBuf = dev.createBuffer({
     size: Math.max(4, binIndicesBytes),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(binIndicesBuf, 0, binIndicesData);
+  binIndicesData = null;
   const tableOffsetsBuf = dev.createBuffer({
     size: Math.max(4, tableOffsets.byteLength),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(tableOffsetsBuf, 0, tableOffsets);
+  tableOffsets = null as unknown as Uint32Array;
   const tablesBuf = dev.createBuffer({
     size: Math.max(4, tables.byteLength),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(tablesBuf, 0, tables);
+  tables = null as unknown as Float32Array;
   const xsOffsetsBuf = dev.createBuffer({
     size: Math.max(4, xsOffsets.byteLength),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(xsOffsetsBuf, 0, xsOffsets);
+  xsOffsets = null as unknown as Uint32Array;
   const xsDataBuf = dev.createBuffer({
     size: Math.max(4, xsData.byteLength),
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(xsDataBuf, 0, xsData);
+  xsData = null as unknown as Float32Array;
   const dispatchTilesBuf = dev.createBuffer({
     size: dispatchTilesBytes,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -1683,8 +1687,12 @@ export function createGpuSliceEngine(
    * while this readback holds post-slice state for done chunks
    * and pre-slice state for a bailed chunk (its tiles never
    * stored back). */
-  async function readPlanes(): Promise<Float32Array> {
-    if (planesBytes === 0) return new Float32Array(0);
+  async function withMappedPlanes<T>(fn: (flat: Float32Array) => T): Promise<T> {
+    // The callback copies what it needs out of the mapped view;
+    // the old form sliced the whole mapped range into a second
+    // host copy of every plane (container ~51 MB, Kookabus
+    // ~87 MB) on top of the readback buffer itself.
+    if (planesBytes === 0) return fn(new Float32Array(0));
     const readBuf = dev.createBuffer({
       size: planesBytes,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
@@ -1693,10 +1701,12 @@ export function createGpuSliceEngine(
     encoder.copyBufferToBuffer(planesBuf, 0, readBuf, 0, planesBytes);
     dev.queue.submit([encoder.finish()]);
     await readBuf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(readBuf.getMappedRange().slice(0));
-    readBuf.unmap();
-    readBuf.destroy();
-    return out;
+    try {
+      return fn(new Float32Array(readBuf.getMappedRange()));
+    } finally {
+      readBuf.unmap();
+      readBuf.destroy();
+    }
   }
 
   /** Dispatch one tile list (one dispatchWorkgroups call per
@@ -1942,45 +1952,47 @@ export function createGpuSliceEngine(
     const cx = chunkIdx % grid.chunksX;
     const cy = Math.floor(chunkIdx / grid.chunksX);
     const oldLayout = layout;
-    const readback = await readPlanes();
-    // Sync the host chunk from the readback (its pre-slice
-    // planes — the tiles never stored back), then promote it.
-    const hostChunk = grid.chunks[chunkIdx];
-    if (hostChunk) {
-      const oldOff = oldLayout.offsets[chunkIdx];
-      for (let p = 0; p < hostChunk.planes.length; p++) {
-        hostChunk.planes[p].set(
-          readback.subarray(oldOff + p * CHUNK_COLUMNS, oldOff + (p + 1) * CHUNK_COLUMNS),
-        );
-      }
-    }
-    promoteChunk(grid, cx, cy, newTier);
-    manager.tiers[chunkIdx] = newTier;
-    // Rebuild the layout + the planes buffer from the readback
-    // (done chunks keep their post-slice values; the upgraded
-    // chunk takes the host grid's promoted planes).
-    layout = computeLayout();
-    planesBytes = layout.floats * 4;
-    checkSize("planes", planesBytes);
-    const planesInit = new Float32Array(layout.floats);
-    for (let c = 0; c < grid.chunks.length; c++) {
-      const chunk = grid.chunks[c];
-      if (!chunk) continue;
-      const newOff = layout.offsets[c];
-      if (c === chunkIdx) {
-        for (let p = 0; p < chunk.planes.length; p++) {
-          planesInit.set(chunk.planes[p], newOff + p * CHUNK_COLUMNS);
-        }
-      } else {
-        const oldOff = oldLayout.offsets[c];
-        for (let p = 0; p < oldLayout.planesPerChunk[c]; p++) {
-          planesInit.set(
+    const planesInit = await withMappedPlanes((readback) => {
+      // Sync the host chunk from the readback (its pre-slice
+      // planes — the tiles never stored back), then promote it.
+      const hostChunk = grid.chunks[chunkIdx];
+      if (hostChunk) {
+        const oldOff = oldLayout.offsets[chunkIdx];
+        for (let p = 0; p < hostChunk.planes.length; p++) {
+          hostChunk.planes[p].set(
             readback.subarray(oldOff + p * CHUNK_COLUMNS, oldOff + (p + 1) * CHUNK_COLUMNS),
-            newOff + p * CHUNK_COLUMNS,
           );
         }
       }
-    }
+      promoteChunk(grid, cx, cy, newTier);
+      manager.tiers[chunkIdx] = newTier;
+      // Rebuild the layout + the planes buffer from the readback
+      // (done chunks keep their post-slice values; the upgraded
+      // chunk takes the host grid's promoted planes).
+      layout = computeLayout();
+      planesBytes = layout.floats * 4;
+      checkSize("planes", planesBytes);
+      const init = new Float32Array(layout.floats);
+      for (let c = 0; c < grid.chunks.length; c++) {
+        const chunk = grid.chunks[c];
+        if (!chunk) continue;
+        const newOff = layout.offsets[c];
+        if (c === chunkIdx) {
+          for (let p = 0; p < chunk.planes.length; p++) {
+            init.set(chunk.planes[p], newOff + p * CHUNK_COLUMNS);
+          }
+        } else {
+          const oldOff = oldLayout.offsets[c];
+          for (let p = 0; p < oldLayout.planesPerChunk[c]; p++) {
+            init.set(
+              readback.subarray(oldOff + p * CHUNK_COLUMNS, oldOff + (p + 1) * CHUNK_COLUMNS),
+              newOff + p * CHUNK_COLUMNS,
+            );
+          }
+        }
+      }
+      return init;
+    });
     planesBuf.destroy();
     planesBuf = dev.createBuffer({
       size: Math.max(4, planesBytes),
@@ -2163,7 +2175,7 @@ export function createGpuSliceEngine(
       return {
         sliceIndex: slice.index,
         moves: slice.endMove - slice.startMove,
-        changed: new Set(entries.cols).size,
+        changed: countDistinct(entries.cols),
         entries: entries.cols.length,
         deltaEntries: entries,
         bails,
@@ -2174,18 +2186,19 @@ export function createGpuSliceEngine(
   async function readbackGrid(): Promise<number> {
     if (planesBytes === 0) return 0; // no chunks allocated — the grid is solid stock
     const t0 = performance.now();
-    const flat = await readPlanes();
-    for (let c = 0; c < grid.chunks.length; c++) {
-      const off = layout.offsets[c];
-      if (off === 0xffffffff) continue;
-      const chunk = grid.chunks[c];
-      if (!chunk) continue;
-      for (let p = 0; p < chunk.planes.length; p++) {
-        chunk.planes[p].set(
-          flat.subarray(off + p * CHUNK_COLUMNS, off + (p + 1) * CHUNK_COLUMNS),
-        );
+    await withMappedPlanes((flat) => {
+      for (let c = 0; c < grid.chunks.length; c++) {
+        const off = layout.offsets[c];
+        if (off === 0xffffffff) continue;
+        const chunk = grid.chunks[c];
+        if (!chunk) continue;
+        for (let p = 0; p < chunk.planes.length; p++) {
+          chunk.planes[p].set(
+            flat.subarray(off + p * CHUNK_COLUMNS, off + (p + 1) * CHUNK_COLUMNS),
+          );
+        }
       }
-    }
+    });
     return performance.now() - t0;
   }
 
@@ -2276,7 +2289,7 @@ export function createGpuSliceEngine(
       }
     }
     // Read back: the slice's chunks' planes into the seek grid.
-    const flat = await readPlanes();
+    await withMappedPlanes((flat) => {
     for (const chunkIdx of slice.dispatchChunks) {
       const deviceOff = layout.offsets[chunkIdx];
       const tier = seekGrid.tiers[chunkIdx] as ChunkTier;
@@ -2292,6 +2305,7 @@ export function createGpuSliceEngine(
         );
       }
     }
+    });
   }
 
   function dispose(): void {
@@ -2343,6 +2357,14 @@ export async function simulateGpu(
   prep: PreparedSim,
   device?: GPUDevice,
   onProgress?: (done: number, total: number) => void,
+  opts: {
+    /** Retain the delta log + seekData (default true — the
+     * scrubber's source). A heights-only caller passes false:
+     * entries are counted per slice and dropped, seekData is
+     * omitted from the result, and sliceOutcomes is empty
+     * (totals still exact). */
+    retainDeltaLog?: boolean;
+  } = {},
 ): Promise<GpuSimResult> {
   const t0 = performance.now();
   const dev = device ?? (await requestGpuDevice());
@@ -2350,7 +2372,9 @@ export async function simulateGpu(
   const gpuT0 = performance.now();
   const handle = createGpuSliceEngine(prepass, dev);
   try {
-    const manager = createSliceManager(prep, prepass, handle.engine);
+    const manager = createSliceManager(prep, prepass, handle.engine, {
+      retainDeltaLog: opts.retainDeltaLog ?? true,
+    });
     let outcome: SliceOutcome | null;
     while ((outcome = await stepSliceAsync(manager)) !== null) {
       if (onProgress) onProgress(manager.nextSlice, prepass.slices.length);
@@ -2377,7 +2401,9 @@ export async function simulateGpu(
       sliceOutcomes: run.sliceOutcomes,
       finalTiers: run.finalTiers,
       deltaLogBytes: run.deltaLogBytes,
-      seekData: buildSeekDataFromManager(prep, prepass, manager),
+      ...(manager.retainDeltaLog
+        ? { seekData: buildSeekDataFromManager(prep, prepass, manager) }
+        : {}),
     };
   } finally {
     handle.dispose();

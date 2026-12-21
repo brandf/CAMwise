@@ -80,6 +80,15 @@ import {
  * covering it. */
 export interface OverlayVoid {
   mask: Uint8Array;
+  /** When present, mask/loAt/loMap are cropped to this column
+   * bbox (row-major, (j1-j0+1) rows of (i1-i0+1)) instead of
+   * full-grid — a pocket void retained a full-grid mask (and
+   * full-grid floor map) per layer, ~20 B/column across the
+   * overlay's voids on the big jobs. Absent = full-grid
+   * indexing (synthetic overlays). Readers go through
+   * voidMaskAt/voidLoAt, which also accept a full-grid array
+   * assigned onto a cropped void. */
+  bbox?: { i0: number; i1: number; j0: number; j1: number };
   loMm: number;
   hiMm: number;
   layer: string;
@@ -100,6 +109,46 @@ export interface OverlayVoid {
    * band cannot express. solidIntervalsAt uses loMap[col]
    * where present, else loMm. Absent on every non-vcarve void. */
   loMap?: Float32Array;
+}
+
+/** A void's mask at a grid column (cropped or full-grid). */
+function voidMaskAt(v: OverlayVoid, col: number, nx: number, ny: number): number {
+  const b = v.bbox;
+  if (!b || v.mask.length === nx * ny) return v.mask[col] ?? 0;
+  const i = col % nx;
+  const j = (col / nx) | 0;
+  if (i < b.i0 || i > b.i1 || j < b.j0 || j > b.j1) return 0;
+  return v.mask[(j - b.j0) * (b.i1 - b.i0 + 1) + (i - b.i0)] ?? 0;
+}
+
+/** A void's per-column floor at a grid column: loAt/loMap when
+ * present (cropped or full-grid), else the flat loMm. Outside
+ * a cropped floor map the value is the flat floor (fillet) /
+ * z_top (vcarve) the full-grid form was filled with — but the
+ * floor is only read where the mask is set, and the mask is
+ * inside the bbox, so loMm is a safe outside value. */
+function voidLoAt(v: OverlayVoid, col: number, nx: number, ny: number): number {
+  const arr = v.loAt ?? v.loMap;
+  if (!arr) return v.loMm;
+  const b = v.bbox;
+  if (!b || arr.length === nx * ny) return arr[col] ?? v.loMm;
+  const i = col % nx;
+  const j = (col / nx) | 0;
+  if (i < b.i0 || i > b.i1 || j < b.j0 || j > b.j1) return v.loMm;
+  return arr[(j - b.j0) * (b.i1 - b.i0 + 1) + (i - b.i0)] ?? v.loMm;
+}
+
+/** Crop a full-grid mask to a bbox (row-major). */
+function cropMask(
+  mask: Uint8Array, nx: number,
+  b: { i0: number; i1: number; j0: number; j1: number },
+): Uint8Array {
+  const w = b.i1 - b.i0 + 1;
+  const out = new Uint8Array(w * (b.j1 - b.j0 + 1));
+  for (let j = b.j0; j <= b.j1; j++) {
+    out.set(mask.subarray(j * nx + b.i0, j * nx + b.i1 + 1), (j - b.j0) * w);
+  }
+  return out;
 }
 
 /** One part in the overlay: its solid is its footprint ×
@@ -606,11 +655,15 @@ export function fillMask(
  * columns). Returns the dilated mask. */
 export function dilateMask(
   mask: Uint8Array, nx: number, ny: number, pitch: number, rMm: number,
+  scratch?: { v: Uint8Array; out: Uint8Array },
 ): Uint8Array {
   const r = Math.max(0, Math.ceil(rMm / pitch));
   if (r === 0) return mask.slice();
   // Vertical pass: for each column, dilate the runs by r rows.
-  const v = new Uint8Array(nx * ny);
+  // Scratch buffers are caller-owned and reused across parts
+  // (the kerf loop) — two full-grid arrays per part otherwise.
+  const v = scratch?.v ?? new Uint8Array(nx * ny);
+  v.fill(0);
   for (let i = 0; i < nx; i++) {
     let j = 0;
     while (j < ny) {
@@ -623,7 +676,8 @@ export function dilateMask(
     }
   }
   // Horizontal pass: dilate each row's runs by r columns.
-  const out = new Uint8Array(nx * ny);
+  const out = scratch?.out ?? new Uint8Array(nx * ny);
+  out.fill(0);
   for (let j = 0; j < ny; j++) {
     const base = j * nx;
     let i = 0;
@@ -743,11 +797,30 @@ export function filletLoAt(
   i0: number, i1: number, j0: number, j1: number,
   pitchMm: number, floorZ: number, rcMm: number,
 ): Float32Array | null {
-  if (!(rcMm > 0) || !Number.isFinite(rcMm)) return null;
+  const cropped = filletLoAtCropped(mask, nx, ny, i0, i1, j0, j1, pitchMm, floorZ, rcMm);
+  if (!cropped) return null;
   const loAt = new Float32Array(nx * ny);
   loAt.fill(floorZ);
-  const d2 = distanceTransformSq(mask, nx, ny, i0, i1, j0, j1);
   const w = i1 - i0 + 1;
+  for (let j = j0; j <= j1; j++) {
+    loAt.set(cropped.subarray((j - j0) * w, (j - j0 + 1) * w), j * nx + i0);
+  }
+  return loAt;
+}
+
+/** filletLoAt cropped to the bbox (row-major over
+ * (i0..i1) x (j0..j1), floorZ outside the fillet band) — the
+ * overlay retains this form (see OverlayVoid.bbox). */
+export function filletLoAtCropped(
+  mask: Uint8Array, nx: number, ny: number,
+  i0: number, i1: number, j0: number, j1: number,
+  pitchMm: number, floorZ: number, rcMm: number,
+): Float32Array | null {
+  if (!(rcMm > 0) || !Number.isFinite(rcMm)) return null;
+  const w = i1 - i0 + 1;
+  const loAt = new Float32Array(w * (j1 - j0 + 1));
+  loAt.fill(floorZ);
+  const d2 = distanceTransformSq(mask, nx, ny, i0, i1, j0, j1);
   const half = pitchMm / 2;
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
@@ -756,7 +829,7 @@ export function filletLoAt(
       const d = Math.sqrt(d2[(j - j0) * w + (i - i0)]!) * pitchMm - half;
       if (d <= 0 || d >= rcMm) continue;
       const u = rcMm - d;
-      loAt[col] = floorZ + rcMm - Math.sqrt(Math.max(0, rcMm * rcMm - u * u));
+      loAt[(j - j0) * w + (i - i0)] = floorZ + rcMm - Math.sqrt(Math.max(0, rcMm * rcMm - u * u));
     }
   }
   return loAt;
@@ -806,8 +879,10 @@ function euclidBand(
   dMm: number,
   nx: number, ny: number, x0: number, y0: number, pitchMm: number,
   candidate: Uint8Array,
+  outBuf?: Uint8Array,
 ): Uint8Array {
-  const out = new Uint8Array(nx * ny);
+  const out = outBuf ?? new Uint8Array(nx * ny);
+  out.fill(0);
   const d2 = dMm * dMm;
   for (const pts of polys) {
     const n = pts.length;
@@ -1327,8 +1402,12 @@ export function buildStockOverlay(
   for (const l of loaded.layers) {
     const p = partIndex.get(l.part ?? "__single__")!;
     const polys = l.loops.map((loop) => loopPoints(loop));
-    const mask = fillMask(polys, nx, ny, x0, y0, pitchMm);
     if (l.operation === "profile") {
+      // Only profile layers use this mask — pocket/vcarve build
+      // their own from (possibly shifted) polys and facing
+      // discards it. Filling it for every layer was a full-grid
+      // allocation + scan per layer of pure waste.
+      const mask = fillMask(polys, nx, ny, x0, y0, pitchMm);
       // Collect the mask; the footprint is built after the loop
       // (a profile mask that is a subset of another profile mask
       // of the same part is a through cutout — a hole, not solid).
@@ -1391,10 +1470,12 @@ export function buildStockOverlay(
       // extra stock above a sharp floor.
       const rc = l.floor_fillet_radius_mm ?? null;
       const loAt = rc !== null && Number.isFinite(rc) && rc > 0
-        ? filletLoAt(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc)
+        ? filletLoAtCropped(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc)
         : null;
+      const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
       voids.push({
-        mask: m,
+        mask: cropMask(m, nx, bbox),
+        bbox,
         loMm: l.z_bottom_mm,
         hiMm: l.z_top_mm,
         layer: l.layer,
@@ -1431,23 +1512,36 @@ export function buildStockOverlay(
         if (loop.closed) voidPolys.push(loopPtsByLi[li]!);
       });
       const m = fillMask(voidPolys, nx, ny, x0, y0, pitchMm);
+      // The void's bbox (expanded by one column), shared by the
+      // cropped loMap/mask and the edgeAt scan below.
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pts of voidPolys) {
+        for (const q of pts) {
+          minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+          minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+        }
+      }
+      const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+      const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+      const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+      const bboxW = vi1 - vi0 + 1;
       let loMap: Float32Array | undefined;
       if (prof && typeof prof.angleDeg === "number") {
         // Uncovered columns void nothing (the z_top default) —
         // a masked column always finds its containing loop
         // below (the mask and the containment test use the same
         // polygons); only a boundary column could differ, and
-        // those are excused by edgeAt.
-        loMap = new Float32Array(nx * ny).fill(l.z_top_mm);
+        // those are excused by edgeAt. Cropped to the bbox.
+        loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
         // v426simverifyindex: row crossings (pointInPolygon
         // arithmetic verbatim) + capped-clearance index (the
         // floor saturates at dia/2); null -> exact base scan.
         const clearIndex = l.loops.map((loop) =>
           simLoopIndex(loop.segs, prof.diameterMm / 2));
-        for (let j = 0; j < ny; j++) {
+        for (let j = vj0; j <= vj1; j++) {
           const cy = y0 + (j + 0.5) * pitchMm;
           const crossings = loopPtsByLi.map((pts) => polyRowCrossings(pts, cy));
-          for (let i = 0; i < nx; i++) {
+          for (let i = vi0; i <= vi1; i++) {
             const col = j * nx + i;
             if (!m[col]) continue;
             const cx = x0 + (i + 0.5) * pitchMm;
@@ -1458,14 +1552,15 @@ export function buildStockOverlay(
               if (!insideCrossings(crossings[li]!, cx)) continue;
               const clearance = clearIndex[li]?.capped(p, prof.diameterMm / 2)
                 ?? distToLoopExact(p, loop);
-              loMap[col] = vcarveFloorMm(clearance, prof.angleDeg, prof.diameterMm, l.z_top_mm);
+              loMap[(j - vj0) * bboxW + (i - vi0)] = vcarveFloorMm(clearance, prof.angleDeg, prof.diameterMm, l.z_top_mm);
               break;
             }
           }
         }
       }
       voids.push({
-        mask: m,
+        mask: cropMask(m, nx, bbox),
+        bbox,
         loMm: l.z_bottom_mm,
         hiMm: l.z_top_mm,
         layer: l.layer,
@@ -1478,15 +1573,6 @@ export function buildStockOverlay(
       // The void's boundary ring is excused (see the edgeAt
       // field doc) — scan the layer's bbox, expanded by one
       // column so the outside ring is included.
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const pts of voidPolys) {
-        for (const q of pts) {
-          minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
-          minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
-        }
-      }
-      const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
-      const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
       markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
     }
     // Facing layers carry no solid: they remove stock above the
@@ -1560,6 +1646,11 @@ export function buildStockOverlay(
   // field doc): mark both sides of every partAt change
   // (including a boundary between two parts).
   markMaskEdges(partAt, edgeAt, nx, 0, nx - 1, 0, ny - 1);
+  // The profile masks are dead once footprint/holes/holeAt are
+  // built (kerf + tabs read loaded.layers/entries) — release
+  // them before the kerf/tab construction peaks.
+  profileMasks.length = 0;
+  gcHint();
   // Kerf band + core band, per part (see the StockOverlay
   // field docs): the EUCLIDEAN band at the profile diameter —
   // the true cut region — and the core at 0.6× the diameter,
@@ -1569,6 +1660,13 @@ export function buildStockOverlay(
   const kerfAt = new Uint8Array(nx * ny);
   const kerfCoreAt = new Uint8Array(nx * ny);
   const kerfPartAt = new Uint8Array(nx * ny);
+  // Per-part kerf scratch, allocated once and reused: partMask
+  // + dilate v/out + band + core were five fresh full-grid
+  // arrays per part.
+  const kerfScratch = {
+    partMask: new Uint8Array(nx * ny),
+    dilate: { v: new Uint8Array(nx * ny), out: new Uint8Array(nx * ny) },
+  };
   for (let p = 0; p < parts.length; p++) {
     const d = kerfDiamByPart[p] ?? 0;
     if (d <= 0) continue;
@@ -1584,11 +1682,15 @@ export function buildStockOverlay(
       for (const loop of l.loops) polys.push(loopPoints(loop));
     }
     if (!polys.length) continue;
-    const partMask = new Uint8Array(nx * ny);
+    const partMask = kerfScratch.partMask;
+    partMask.fill(0);
     for (let c = 0; c < partAt.length; c++) if (partAt[c] === p + 1) partMask[c] = 1;
-    const sqBand = dilateMask(partMask, nx, ny, pitchMm, d);
-    const band = euclidBand(polys, d, nx, ny, x0, y0, pitchMm, sqBand);
-    const core = euclidBand(polys, 0.6 * d, nx, ny, x0, y0, pitchMm, band);
+    const sqBand = dilateMask(partMask, nx, ny, pitchMm, d, kerfScratch.dilate);
+    // band reuses the dilate vertical scratch, core reuses
+    // partMask (dead after the dilation): three scratch planes
+    // total, not five.
+    const band = euclidBand(polys, d, nx, ny, x0, y0, pitchMm, sqBand, kerfScratch.dilate.v);
+    const core = euclidBand(polys, 0.6 * d, nx, ny, x0, y0, pitchMm, band, partMask);
     for (let c = 0; c < partAt.length; c++) {
       if (partAt[c]) continue;
       if (band[c]) {
@@ -1747,7 +1849,7 @@ export function buildStockOverlay(
   // does not touch the zones' cols or zoneIdAt — the integrity
   // min still runs over the nominal zones.
   {
-    const dilated = dilateMask(tabAt, nx, ny, pitchMm, pitchMm);
+    const dilated = dilateMask(tabAt, nx, ny, pitchMm, pitchMm, kerfScratch.dilate);
     // Propagate the tab band into the dilated ring (union of
     // the 8-neighbours' bands — dilateMask is a square
     // dilation, so diagonal ring columns have no 4-neighbour
@@ -1789,7 +1891,13 @@ export function buildStockOverlay(
   // pitch, so a null is a hole in the footprint, not an
   // uncovered column; the sim's cut there is guarded by check
   // A's global no-gouge, not by this solid).
-  const topHeights = new Float32Array(nx * ny).fill(Infinity);
+  // No finish surface anywhere: topHeights stays empty (the
+  // flat height governs everywhere) instead of a full-grid
+  // Infinity plane retained through validation.
+  const hasFinish = loaded.layers.some((l) => l.operation === "finish" && l.surface !== undefined);
+  const topHeights = hasFinish
+    ? new Float32Array(nx * ny).fill(Infinity)
+    : new Float32Array(0);
   for (const l of loaded.layers) {
     if (l.operation !== "finish" || l.surface === undefined) continue;
     const cols = sampleSurfaceColumns(l.surface.nurbs, l.surface.uv, pitchMm, pitchMm, l.surface.bbox);
@@ -1835,15 +1943,18 @@ function solidIntervalsAt(
   part: number,
   col: number,
 ): [number, number][] {
-  const H = Math.min(overlay.parts[part]!.heightMm, overlay.topHeights[col]!);
+  const H = Math.min(
+    overlay.parts[part]!.heightMm,
+    overlay.topHeights.length ? overlay.topHeights[col]! : Infinity,
+  );
   let list: [number, number][] = H > 0 ? [[0, H]] : [];
   for (const v of voidsByPart[part] ?? []) {
-    if (!v.mask[col]) continue;
+    if (!voidMaskAt(v, col, overlay.nx, overlay.ny)) continue;
     // A void's floor is per-column when it has one: the fillet
     // surface (loAt, V4.17) or the V-groove surface (loMap,
     // V4.16); every other void is a flat [loMm, hiMm] band.
     // (A void carries at most one of the two.)
-    const lo = v.loAt ? v.loAt[col]! : v.loMap ? v.loMap[col]! : v.loMm;
+    const lo = voidLoAt(v, col, overlay.nx, overlay.ny);
     list = subtractInterval(list, lo, v.hiMm);
     if (!list.length) break;
   }
@@ -2057,13 +2168,25 @@ export function validateStock(
   // Per-column classification (chunk-blocked, over the §11
   // interface — one readChunkIntervals per chunk, then direct
   // SoA plane reads per column).
-  const intervalCount = new Uint8Array(n);
-  const fillLo = new Float32Array(n);
+  // Tier-0-only grid (the common case — container, eight_parts):
+  // every column holds at most [0, hi], so intervalCount is
+  // fillHi > 0 and fillLo is 0; both planes stay empty.
+  const tier0Only = grid.tiers.every((t) => t === 0);
+  const intervalCount = tier0Only ? new Uint8Array(0) : new Uint8Array(n);
+  const countAt = (col: number): number =>
+    tier0Only ? (fillHi[col]! > 0 ? 1 : 0) : intervalCount[col]!;
+  const fillLo = tier0Only ? new Float32Array(0) : new Float32Array(n);
+  const loAt = (col: number): number => (tier0Only ? 0 : fillLo[col]!);
   const fillHi = new Float32Array(n);
   const oopsieLen = new Float32Array(n);
-  const oopsieRun = new Float32Array(n);
   const extraLen = new Float32Array(n);
-  const simTop = new Float32Array(n);
+  // No simTop plane: it was fillHi in every path (the sim's max
+  // hi, 0 when empty). No oopsieRun plane: the per-part max run
+  // is aggregated during classification below. Together with
+  // the single marks buffer further down, ~11 B/column of
+  // classify planes are gone (container ~173 MB, eight_parts
+  // fine grid ~280 MB).
+  const oopsieAgg = overlay.parts.map(() => ({ maxRun: 0, count: 0 }));
   fillLo.fill(topMm);
   for (let cy = 0; cy < grid.chunksY; cy++) {
     for (let cx = 0; cx < grid.chunksX; cx++) {
@@ -2074,7 +2197,7 @@ export function validateStock(
         if (i >= nx || j >= ny) continue;
         const col = j * nx + i;
         const sim = simIntervalsAt(iv, topMm, lc);
-        intervalCount[col] = sim.length;
+        if (!tier0Only) intervalCount[col] = sim.length;
         const part = overlay.partAt[col];
         const solid = part ? solidIntervalsAt(overlay, voidsByPart, part - 1, col) : [];
         // An empty sim covers nothing. A column with no solid
@@ -2084,16 +2207,15 @@ export function validateStock(
         // `if (!sim.length) continue` hid exactly that (the
         // machined window's profile band, cut to 0, never
         // counted — only the tab columns, sim [[0,1]], showed).
-        // fillLo/fillHi/simTop keep their empty defaults
-        // (fillLo topMm, fillHi 0, simTop 0) for an empty sim —
+        // fillLo/fillHi keep their empty defaults
+        // (fillLo topMm, fillHi 0) for an empty sim —
         // the flood fill reads them as an empty interval, and
         // the tab check reads a cut-through tab as destroyed.
         if (sim.length) {
           let lo = Infinity, hi = -Infinity;
           for (const [a, b] of sim) { lo = Math.min(lo, a); hi = Math.max(hi, b); }
-          fillLo[col] = lo;
+          if (!tier0Only) fillLo[col] = lo;
           fillHi[col] = hi;
-          simTop[col] = hi;
         } else if (!solid.length) {
           continue;
         }
@@ -2159,7 +2281,6 @@ export function validateStock(
           if (outside >= tol) extra += outside;
         }
         oopsieLen[col] = uncovered >= tol ? uncovered : 0;
-        oopsieRun[col] = maxRun;
         extraLen[col] = extra;
         // Boundary excuse: a column within two columns of a
         // solid boundary is dexel quantization (see the nearEdge
@@ -2174,8 +2295,12 @@ export function validateStock(
         // extra.
         if ((oopsieLen[col] > 0 || extraLen[col] > 0) && (part || overlay.kerfAt[col] || overlay.holeAt[col]) && nearEdge(col)) {
           oopsieLen[col] = 0;
-          oopsieRun[col] = 0;
           extraLen[col] = 0;
+        }
+        if (part && oopsieLen[col] > 0) {
+          const agg = oopsieAgg[part - 1]!;
+          agg.maxRun = Math.max(agg.maxRun, maxRun);
+          agg.count++;
         }
       }
     }
@@ -2185,8 +2310,22 @@ export function validateStock(
   // columns through filled, non-tab columns with Z-overlap,
   // never into another part's solid. Reaching a non-tab column
   // outside every footprint means the part is not released.
-  const visited = new Uint8Array(n);
-  const stack = new Int32Array(n);
+  // One marks buffer for every BFS/fill below (oopsie seen,
+  // release visited, extra contributing=1 + seen=2), cleared
+  // per use — three separate full-grid byte planes before.
+  const marks = new Uint8Array(n);
+  // BFS stack grows to need (doubling from 64k) instead of a
+  // full-grid Int32 plane up front (102 MB on eight_parts).
+  let stack = new Int32Array(Math.min(n, 65536));
+  const stackPush = (sp: number, col: number): number => {
+    if (sp >= stack.length) {
+      const next = new Int32Array(Math.min(n, stack.length * 2));
+      next.set(stack);
+      stack = next;
+    }
+    stack[sp] = col;
+    return sp + 1;
+  };
   const isBoundary = (col: number, p: number): boolean => {
     const i = col % nx, j = (col / nx) | 0;
     if (i > 0 && overlay.partAt[col - 1] !== p + 1) return true;
@@ -2208,8 +2347,8 @@ export function validateStock(
    * interval (the common case); the per-interval lists run
    * only for multi-interval (Tier 2+) columns. */
   const columnsOverlap = (c: number, d: number): boolean => {
-    if (intervalCount[c]! <= 1 && intervalCount[d]! <= 1) {
-      return overlapLen([fillLo[c]!, fillHi[c]!], [fillLo[d]!, fillHi[d]!]) > 0;
+    if (countAt(c) <= 1 && countAt(d) <= 1) {
+      return overlapLen([loAt(c), fillHi[c]!], [loAt(d), fillHi[d]!]) > 0;
     }
     return columnsConnected(columnSim(c), columnSim(d));
   };
@@ -2222,26 +2361,28 @@ export function validateStock(
     const failures: string[] = [];
     const notes: string[] = [];
 
-    // Oopsie aggregate + worst cluster (BFS over oopsie columns).
+    // Oopsie aggregate (from classification) + worst cluster
+    // (BFS over oopsie columns).
+    // Volume summed in column order (the classification-order
+    // aggregate would sum in chunk order — same value to
+    // ~1e-12, but the pins are exact).
     let oopsieVol = 0;
-    let oopsieMax = 0;
-    let oopsieCount = 0;
     for (let col = 0; col < n; col++) {
-      if (overlay.partAt[col] !== p + 1) continue;
-      if (oopsieLen[col] > 0) {
+      if (overlay.partAt[col] === p + 1 && oopsieLen[col] > 0) {
         oopsieVol += oopsieLen[col] * colArea;
-        oopsieMax = Math.max(oopsieMax, oopsieRun[col]);
-        oopsieCount++;
       }
     }
+    const oopsieMax = oopsieAgg[p]!.maxRun;
+    const oopsieCount = oopsieAgg[p]!.count;
     let worstCluster: [number, number] | null = null;
     if (oopsieCount > 0) {
-      const seen = new Uint8Array(n);
+      const seen = marks;
+      seen.fill(0);
       let bestCount = 0, bestSx = 0, bestSy = 0;
       for (let col = 0; col < n; col++) {
         if (overlay.partAt[col] !== p + 1 || !oopsieLen[col] || seen[col]) continue;
         let sp = 0;
-        stack[sp++] = col;
+        sp = stackPush(sp, col);
         seen[col] = 1;
         let count = 0, sx = 0, sy = 0;
         while (sp > 0) {
@@ -2254,7 +2395,7 @@ export function validateStock(
           for (const d of nb) {
             if (d < 0 || seen[d] || overlay.partAt[d] !== p + 1 || !oopsieLen[d]) continue;
             seen[d] = 1;
-            stack[sp++] = d;
+            sp = stackPush(sp, d);
           }
         }
         if (count > bestCount) {
@@ -2276,12 +2417,13 @@ export function validateStock(
     }
 
     // Release fill.
+    const visited = marks;
     visited.fill(0);
     let sp = 0;
     for (let col = 0; col < n; col++) {
-      if (overlay.partAt[col] === p + 1 && intervalCount[col] > 0 && isBoundary(col, p)) {
+      if (overlay.partAt[col] === p + 1 && countAt(col) > 0 && isBoundary(col, p)) {
         visited[col] = 1;
-        stack[sp++] = col;
+        sp = stackPush(sp, col);
       }
     }
     let released = true;
@@ -2301,10 +2443,10 @@ export function validateStock(
         // connection to the sheet; a real skin spans the full
         // kerf width, so it always includes the core.
         if (dp === 0 && !overlay.kerfCoreAt[d]) continue;
-        if (!intervalCount[d]) continue;
+        if (!countAt(d)) continue;
         if (!columnsOverlap(c, d)) continue;
         visited[d] = 1;
-        stack[sp++] = d;
+        sp = stackPush(sp, d);
         // The escape must be via a column at least two columns
         // from any solid boundary (the column and all four
         // neighbours non-edge): the grazing ring is one to two
@@ -2335,8 +2477,8 @@ export function validateStock(
         const ci = col % nx, cj = (col / nx) | 0;
         const nb = [ci > 0 ? col - 1 : -1, ci + 1 < nx ? col + 1 : -1, cj > 0 ? col - nx : -1, cj + 1 < ny ? col + nx : -1];
         for (const d of nb) {
-          if (overlay.partAt[d] !== p + 1 || !intervalCount[d]) continue;
-          attachment += pitchMm * overlapLen([fillLo[col], fillHi[col]], [fillLo[d], fillHi[d]]);
+          if (overlay.partAt[d] !== p + 1 || !countAt(d)) continue;
+          attachment += pitchMm * overlapLen([loAt(col), fillHi[col]!], [loAt(d), fillHi[d]!]);
         }
       }
       const ex = escapeCol >= 0 ? overlay.x0 + ((escapeCol % nx) + 0.5) * pitchMm : 0;
@@ -2384,14 +2526,14 @@ export function validateStock(
         if (!core) continue;
         coreCount++;
         coreCols.push(c);
-        minTop = Math.min(minTop, simTop[c]);
-        if (simTop[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
+        minTop = Math.min(minTop, fillHi[c]);
+        if (fillHi[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
       }
       if (coreCount === 0) {
         for (const c of t.cols) {
           coreCols.push(c);
-          minTop = Math.min(minTop, simTop[c]);
-          if (simTop[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
+          minTop = Math.min(minTop, fillHi[c]);
+          if (fillHi[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
         }
         coreCount = t.cols.length;
       }
@@ -2432,7 +2574,7 @@ export function validateStock(
     const eatBuckets = new Map<number, number>();
     for (let col = 0; col < n; col++) {
       if (overlay.partAt[col] !== p + 1) continue;
-      const eat = simTop[col] - H;
+      const eat = fillHi[col] - H;
       if (eat <= tol) continue;
       if (nearEdge(col)) continue; // boundary excuse (two columns)
       aboveVol += eat * colArea;
@@ -2487,7 +2629,8 @@ export function validateStock(
     // Columns that contributed to extraVol (for the worst-cluster
     // location below — the extra verdict names no location
     // without it, mirroring oopsie_worst_cluster).
-    const extraCols = new Uint8Array(n);
+    const extraCols = marks;
+    extraCols.fill(0);
     for (let col = 0; col < n; col++) {
       const inFootprint = overlay.partAt[col] === p + 1;
       // A hole column counts for its owning part: the hole is
@@ -2510,7 +2653,7 @@ export function validateStock(
       // outer ring holds legitimate uncut sheet — see the
       // StockOverlay field docs). A partial column anywhere
       // in the band is a genuine partial cut.
-      if (!inFootprint && !inHole && simTop[col] >= topMm - tol && !overlay.kerfCoreAt[col]) continue;
+      if (!inFootprint && !inHole && fillHi[col] >= topMm - tol && !overlay.kerfCoreAt[col]) continue;
       // Band-edge excuse: a kerf column on the band's outer
       // boundary (a 4-neighbour that is neither footprint nor
       // kerf) is the disc's edge quantization, not a partial
@@ -2536,7 +2679,7 @@ export function validateStock(
       // sees it.
       if (inFootprint) {
         for (const v of voidsByPart[p] ?? []) {
-          if (v.skipped && v.mask[col]) { skippedVol += extraLen[col] * colArea; break; }
+          if (v.skipped && voidMaskAt(v, col, nx, ny)) { skippedVol += extraLen[col] * colArea; break; }
         }
       }
       // Extra inside a skipped hole is expected, not a failure
@@ -2556,13 +2699,13 @@ export function validateStock(
     // mirroring the oopsie cluster above.
     let extraWorstCluster: [number, number] | null = null;
     {
-      const seen = new Uint8Array(n);
+      // seen is extraCols value 2 (contributing columns are 1).
       let bestCount = 0, bestSx = 0, bestSy = 0;
       for (let col = 0; col < n; col++) {
-        if (!extraCols[col] || seen[col]) continue;
+        if (extraCols[col] !== 1) continue;
         let sp = 0;
-        stack[sp++] = col;
-        seen[col] = 1;
+        sp = stackPush(sp, col);
+        extraCols[col] = 2;
         let count = 0, sx = 0, sy = 0;
         while (sp > 0) {
           const c = stack[--sp]!;
@@ -2572,9 +2715,9 @@ export function validateStock(
           const i = c % nx, j = (c / nx) | 0;
           const nb = [i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1, j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1];
           for (const d of nb) {
-            if (d < 0 || seen[d] || !extraCols[d]) continue;
-            seen[d] = 1;
-            stack[sp++] = d;
+            if (d < 0 || extraCols[d] !== 1) continue;
+            extraCols[d] = 2;
+            sp = stackPush(sp, d);
           }
         }
         if (count > bestCount) {
@@ -2627,6 +2770,19 @@ export function validateStock(
 }
 
 // ---------------------------------------------------------------- envelope
+
+/** Memory-pressure relief between batch phases: the overlay
+ * build's scratch (kerf bands, profile masks) and the
+ * envelope's dropped delta log are dead before validation's
+ * classify planes allocate, but the runtime's GC does not
+ * collect external typed-array memory promptly enough — RSS
+ * peaked at the sum of both phases (eight_parts envelope
+ * 1924 MB solo). A forced collection at the phase boundary
+ * keeps the peak at the larger phase, not the sum. No-op
+ * outside Bun. */
+export function gcHint(): void {
+  (globalThis as { Bun?: { gc?: (force?: boolean) => void } }).Bun?.gc?.(true);
+}
 
 /** Read the post-processing plan (manifest.json's
  * post_process), tolerantly — a missing/unreadable manifest
@@ -2733,5 +2889,6 @@ export function validateStockJob(
     toolProfileById,
     plannerSkippedLayers,
   );
+  gcHint();
   return validateStock(simGrid, overlay, { postPlan: readPostPlan(jobDir) });
 }

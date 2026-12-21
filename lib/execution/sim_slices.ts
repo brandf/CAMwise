@@ -78,6 +78,10 @@ export function emptyPackedEntries(): PackedDeltaEntries {
  * entries are the concatenation of its waves' entries, in wave
  * order — the order within a slice is not significant, §6). */
 export function concatPackedEntries(parts: PackedDeltaEntries[]): PackedDeltaEntries {
+  // One part: return it as-is (the caller hands over ownership
+  // of the parts) instead of copying the whole slice while the
+  // part is still retained — the common single-wave case.
+  if (parts.length === 1) return parts[0];
   let n = 0;
   for (const p of parts) n += p.cols.length;
   const cols = new Uint32Array(n);
@@ -195,6 +199,8 @@ export function createSliceManager(
   engine: SliceEngine = createCpuSliceEngine(),
   opts: { retainDeltaLog?: boolean } = {},
 ): SliceManager {
+  const recorder = createIntervalRecorder();
+  recorder.recordValues = opts.retainDeltaLog ?? true;
   return {
     prep,
     prepass,
@@ -203,7 +209,7 @@ export function createSliceManager(
     nextSlice: 0,
     deltaEntries: [],
     sliceOutcomes: [],
-    recorder: createIntervalRecorder(),
+    recorder,
     engine,
     retainDeltaLog: opts.retainDeltaLog ?? true,
     totalMoves: 0,
@@ -227,6 +233,22 @@ export function recorderMarksBytes(manager: SliceManager): number {
   return n;
 }
 
+/** Distinct values in a column/key list, by sort + run count:
+ * the Set form allocated ~50 B/entry of hash table per slice
+ * (millions of entries on the big jobs) where this is 4 B/entry
+ * of typed array. Exact same count. */
+export function countDistinct(values: ArrayLike<number>): number {
+  if (values.length === 0) return 0;
+  const sorted = new Uint32Array(values.length);
+  for (let k = 0; k < values.length; k++) sorted[k] = values[k];
+  sorted.sort();
+  let distinct = 1;
+  for (let k = 1; k < sorted.length; k++) {
+    if (sorted[k] !== sorted[k - 1]) distinct++;
+  }
+  return distinct;
+}
+
 /** The CPU slice engine (§10 oracle): runs the slice's moves
  * through simulateRangeIntervals on the manager's grid. It never
  * bails — the oracle promotes lazily (§5.4) — and it records the
@@ -247,8 +269,10 @@ export function createCpuSliceEngine(): SliceEngine {
       return {
         sliceIndex: slice.index,
         moves: slice.endMove - slice.startMove,
-        changed: new Set(recorder.cols).size,
-        entries: recorder.cols.length,
+        // Distinct markKeys == distinct columns (the key is
+        // chunkIdx * 65536 + localCol, one per entry).
+        changed: countDistinct(recorder.markKeys),
+        entries: recorder.endpoints.length,
         bails: [],
       };
     },

@@ -95,22 +95,37 @@ export function countingMeshSink(): { sink: MeshSink; count: () => number } {
 /** A sink that accumulates triangles in memory (the checker's
  * input — for the container, not for a sheet-scale export). */
 export function collectingMeshSink(): { sink: MeshSink; triangles: () => Float32Array } {
+  // The sink takes ownership of each chunk array (the builder's
+  // TriWriter.finish hands over an exact-size array, never a view
+  // it later mutates), so collecting copies nothing per chunk.
+  // triangles() concatenates once and drops the parts, so the
+  // retained set after it is the one concatenated array — the
+  // old form kept the per-chunk copies AND the concatenation
+  // alive through the caller's check phase (2x the mesh).
   const parts: Float32Array[] = [];
   let n = 0;
   return {
     sink: {
       triangles(tris: Float32Array): void {
-        parts.push(tris.slice());
+        parts.push(tris);
         n += tris.length;
       },
     },
     triangles: (): Float32Array => {
+      if (parts.length === 1) {
+        const only = parts[0];
+        parts.length = 0;
+        n = 0;
+        return only;
+      }
       const out = new Float32Array(n);
       let off = 0;
       for (const p of parts) {
         out.set(p, off);
         off += p.length;
       }
+      parts.length = 0;
+      n = 0;
       return out;
     },
   };
@@ -268,7 +283,10 @@ class TriWriter {
     this.len += TRIANGLE_FLOATS;
   }
   finish(): Float32Array {
-    return this.buf.subarray(0, this.len);
+    // Exact-size copy: the sink may retain the array (the
+    // collecting sink does), and a subarray view would pin the
+    // writer's whole doubled buffer behind it.
+    return this.buf.slice(0, this.len);
   }
 }
 
@@ -1400,9 +1418,8 @@ function repairChunkPinches(
 type MeshPrep = { quadsByChunk: UnitFace[][]; lineMap: LineMap; grid: SimGrid };
 const prepCache = new WeakMap<SimGrid, MeshPrep>();
 
-function meshPrep(grid: SimGrid): MeshPrep {
-  let prep = prepCache.get(grid);
-  if (!prep) {
+function buildMeshPrep(grid: SimGrid): MeshPrep {
+  {
     // A voxel solid can pinch at a corner (two diagonal columns
     // solid where the other two are void) — the mesh would not
     // be a manifold there. Repair the grid first; the face
@@ -1419,7 +1436,24 @@ function meshPrep(grid: SimGrid): MeshPrep {
         quadsByChunk.push(buildChunkQuads(repaired, cx, cy));
       }
     }
-    prep = { quadsByChunk, lineMap: buildLineMap(repaired, quadsByChunk), grid: repaired };
+    return { quadsByChunk, lineMap: buildLineMap(repaired, quadsByChunk), grid: repaired };
+  }
+}
+
+/** The cached prep (buildMeshChunk's chunk-by-chunk loop and
+ * writeBinaryStl's two passes share one build). A whole-grid
+ * streaming pass does NOT populate the cache: the prep (merged
+ * quad objects + the string-keyed line map + the repaired grid)
+ * is the mesh build's largest retained set, and pinning it in
+ * the WeakMap for as long as the caller holds the grid kept it
+ * alive through the caller's check/STL phase — the container
+ * test's OOM peak. forEachMeshChunk builds a local prep and
+ * drops it on return; writeBinaryStl holds the cached prep
+ * across its two passes and evicts it after. */
+function meshPrep(grid: SimGrid): MeshPrep {
+  let prep = prepCache.get(grid);
+  if (!prep) {
+    prep = buildMeshPrep(grid);
     prepCache.set(grid, prep);
   }
   return prep;
@@ -1449,7 +1483,14 @@ export function buildMeshChunk(grid: SimGrid, cx: number, cy: number): Float32Ar
  * (the prep — shared across passes by the cache). Returns the
  * chunk + triangle counts. */
 export function forEachMeshChunk(grid: SimGrid, sink: MeshSink): { chunks: number; triangles: number } {
-  const prep = meshPrep(grid);
+  // A cached prep (a buildMeshChunk loop in progress) is reused
+  // and left cached; otherwise the prep is local to this pass
+  // and dropped on return (see meshPrep).
+  const prep = prepCache.get(grid) ?? buildMeshPrep(grid);
+  return forEachMeshChunkWithPrep(prep, sink);
+}
+
+function forEachMeshChunkWithPrep(prep: MeshPrep, sink: MeshSink): { chunks: number; triangles: number } {
   let triangles = 0;
   let chunks = 0;
   for (let ci = 0; ci < prep.quadsByChunk.length; ci++) {
@@ -1518,81 +1559,189 @@ export type MeshCheck = {
 
 export function checkSolidMesh(tris: Float32Array): MeshCheck {
   const n = tris.length / TRIANGLE_FLOATS;
-  // Vertex IDs: each unique vertex (exact f32 coordinates) gets
-  // an int, so the edge maps key on short "a>b" strings
-  // instead of long coordinate strings. The string-keyed edge
-  // map this replaced OOM'd on the container (2.45M triangles:
-  // 7.35M edges × ~110-char coordinate keys ≈ 4 GB); the ID
-  // form is ~1 GB and fits.
-  const vertexIds = new Map<string, number>();
-  const idOf = (x: number, y: number, z: number): number => {
-    const k = `${x}|${y}|${z}`;
-    let id = vertexIds.get(k);
-    if (id === undefined) {
-      id = vertexIds.size;
-      vertexIds.set(k, id);
-    }
-    return id;
+  // Typed-array form of the old string-keyed maps. The map form
+  // (vertex "x|y|z" -> id, directed edge "a>b" -> count) peaked
+  // ~1 GB on the container's 1.9M triangles and OOM'd the mesh
+  // test solo; this form peaks at ~54 B/triangle of edge arrays
+  // plus the vertex table (~120 MB container). Semantics are
+  // identical: vertices key on exact f32 coordinates with the
+  // string key's equivalences preserved (-0 and +0 one vertex,
+  // every NaN one vertex — String(-0) is "0" and String(NaN) is
+  // "NaN"), volume/degenerate accumulate in triangle order, and
+  // a bad edge is an undirected pair not appearing exactly once
+  // in each direction (a self-edge a==b is never bad, as in the
+  // map form: its reverse key is itself).
+  const f32 = new Float32Array(1);
+  const u32 = new Uint32Array(f32.buffer);
+  const bitsOf = (x: number): number => {
+    if (x === 0) return 0; // -0 and +0 share the string key "0"
+    f32[0] = x;
+    const b = u32[0];
+    // NaN: exponent all ones, mantissa nonzero -> one canonical.
+    return (b & 0x7f800000) === 0x7f800000 && (b & 0x007fffff) !== 0 ? 0x7fc00000 : b;
   };
-  // Directed edge counts, keyed "a>b" (vertex IDs).
-  const edgeDir = new Map<string, number>();
+  // Open-addressing vertex table: slot -> vertex id, coords in a
+  // growable f32 array (compared by normalized bits, so the
+  // stored value's sign-of-zero / NaN payload never matters).
+  let tableCap = 1024;
+  while (tableCap < n) tableCap *= 2;
+  let slots = new Int32Array(tableCap).fill(-1);
+  let coordsCap = Math.max(1024, Math.min(3 * n, tableCap));
+  let coords = new Float32Array(coordsCap * 3);
+  let vertexCount = 0;
+  const hashOf = (bx: number, by: number, bz: number): number => {
+    let h = Math.imul(bx, 0x9e3779b1) ^ Math.imul(by, 0x85ebca6b) ^ Math.imul(bz, 0xc2b2ae35);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0x27d4eb2f);
+    h ^= h >>> 15;
+    return h;
+  };
+  const growTable = (): void => {
+    const next = new Int32Array(tableCap * 2).fill(-1);
+    const mask = tableCap * 2 - 1;
+    for (let id = 0; id < vertexCount; id++) {
+      const bx = bitsOf(coords[id * 3]);
+      const by = bitsOf(coords[id * 3 + 1]);
+      const bz = bitsOf(coords[id * 3 + 2]);
+      let slot = hashOf(bx, by, bz) & mask;
+      while (next[slot] !== -1) slot = (slot + 1) & mask;
+      next[slot] = id;
+    }
+    slots = next;
+    tableCap *= 2;
+  };
+  const idOf = (x: number, y: number, z: number): number => {
+    const bx = bitsOf(x);
+    const by = bitsOf(y);
+    const bz = bitsOf(z);
+    let mask = tableCap - 1;
+    let slot = hashOf(bx, by, bz) & mask;
+    for (;;) {
+      const id = slots[slot];
+      if (id === -1) {
+        const newId = vertexCount++;
+        if (newId >= coordsCap) {
+          const next = new Float32Array(coordsCap * 6);
+          next.set(coords);
+          coords = next;
+          coordsCap *= 2;
+        }
+        coords[newId * 3] = x;
+        coords[newId * 3 + 1] = y;
+        coords[newId * 3 + 2] = z;
+        slots[slot] = newId;
+        if (vertexCount * 10 > tableCap * 7) growTable();
+        return newId;
+      }
+      if (
+        bitsOf(coords[id * 3]) === bx &&
+        bitsOf(coords[id * 3 + 1]) === by &&
+        bitsOf(coords[id * 3 + 2]) === bz
+      ) {
+        return id;
+      }
+      slot = (slot + 1) & mask;
+      mask = tableCap - 1;
+    }
+  };
+  // Canonical undirected edges: (minId, maxId, forward) where
+  // forward = 1 when the directed edge ran min -> max.
+  const edgeCount = 3 * n;
+  let eMin = new Uint32Array(edgeCount);
+  let eMax = new Uint32Array(edgeCount);
+  let eDir = new Uint8Array(edgeCount);
   let volume = 0;
   let degenerate = 0;
   for (let t = 0; t < n; t++) {
     const o = t * TRIANGLE_FLOATS;
-    const v: [number, number, number][] = [
-      [tris[o + 3], tris[o + 4], tris[o + 5]],
-      [tris[o + 6], tris[o + 7], tris[o + 8]],
-      [tris[o + 9], tris[o + 10], tris[o + 11]],
-    ];
+    const x0 = tris[o + 3], y0 = tris[o + 4], z0 = tris[o + 5];
+    const x1 = tris[o + 6], y1 = tris[o + 7], z1 = tris[o + 8];
+    const x2 = tris[o + 9], y2 = tris[o + 10], z2 = tris[o + 11];
     // Divergence-theorem volume: Σ v0 · (v1 × v2) / 6.
     // (A face in a plane through the origin contributes zero —
     // the bottom face at z = 0 — which is correct, not
     // degenerate.)
-    const cross: [number, number, number] = [
-      v[1][1] * v[2][2] - v[1][2] * v[2][1],
-      v[1][2] * v[2][0] - v[1][0] * v[2][2],
-      v[1][0] * v[2][1] - v[1][1] * v[2][0],
-    ];
-    const d = v[0][0] * cross[0] + v[0][1] * cross[1] + v[0][2] * cross[2];
-    volume += d / 6;
+    const cx = y1 * z2 - z1 * y2;
+    const cy = z1 * x2 - x1 * z2;
+    const cz = x1 * y2 - y1 * x2;
+    volume += (x0 * cx + y0 * cy + z0 * cz) / 6;
     // Degenerate = zero area: the cross product of the edge
     // vectors (not the volume term — a triangle in a plane
     // through the origin has a zero volume term but a nonzero
     // area). The threshold is far below the smallest legitimate
     // triangle (a quad's half, ≥ pitch²/2 ≈ 1e-3 mm²) and far
     // above float noise (~1e-13).
-    const e1: [number, number, number] = [v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]];
-    const e2: [number, number, number] = [v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]];
-    const ax = e1[1] * e2[2] - e1[2] * e2[1];
-    const ay = e1[2] * e2[0] - e1[0] * e2[2];
-    const az = e1[0] * e2[1] - e1[1] * e2[0];
+    const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+    const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+    const ax = e1y * e2z - e1z * e2y;
+    const ay = e1z * e2x - e1x * e2z;
+    const az = e1x * e2y - e1y * e2x;
     if (Math.sqrt(ax * ax + ay * ay + az * az) < 1e-9) degenerate++;
-    const ids = [idOf(v[0][0], v[0][1], v[0][2]), idOf(v[1][0], v[1][1], v[1][2]), idOf(v[2][0], v[2][1], v[2][2])];
+    const id0 = idOf(x0, y0, z0);
+    const id1 = idOf(x1, y1, z1);
+    const id2 = idOf(x2, y2, z2);
+    const ids = [id0, id1, id2];
     for (let e = 0; e < 3; e++) {
       const a = ids[e];
       const b = ids[(e + 1) % 3];
-      const dk = `${a}>${b}`;
-      edgeDir.set(dk, (edgeDir.get(dk) ?? 0) + 1);
+      const k = t * 3 + e;
+      if (a <= b) {
+        eMin[k] = a;
+        eMax[k] = b;
+        eDir[k] = 1;
+      } else {
+        eMin[k] = b;
+        eMax[k] = a;
+        eDir[k] = 0;
+      }
     }
   }
+  // Radix-sort the canonical edges by (min, max): four stable
+  // 16-bit LSD passes (max low/high, then min low/high), ping-
+  // ponging between the edge arrays and one temp set; an even
+  // pass count lands the result back in the originals.
+  let tMin = new Uint32Array(edgeCount);
+  let tMax = new Uint32Array(edgeCount);
+  let tDir = new Uint8Array(edgeCount);
+  const counts = new Uint32Array(65536);
+  const pass = (keyOf: (k: number) => number): void => {
+    counts.fill(0);
+    for (let k = 0; k < edgeCount; k++) counts[keyOf(k)]++;
+    let sum = 0;
+    for (let i = 0; i < 65536; i++) {
+      const c = counts[i];
+      counts[i] = sum;
+      sum += c;
+    }
+    for (let k = 0; k < edgeCount; k++) {
+      const dst = counts[keyOf(k)]++;
+      tMin[dst] = eMin[k];
+      tMax[dst] = eMax[k];
+      tDir[dst] = eDir[k];
+    }
+    const sMin = eMin; eMin = tMin; tMin = sMin;
+    const sMax = eMax; eMax = tMax; tMax = sMax;
+    const sDir = eDir; eDir = tDir; tDir = sDir;
+  };
+  pass((k) => eMax[k] & 0xffff);
+  pass((k) => eMax[k] >>> 16);
+  pass((k) => eMin[k] & 0xffff);
+  pass((k) => eMin[k] >>> 16);
   // Bad edges: each undirected pair must appear exactly twice,
   // once in each direction (consistent outward winding).
-  // Count each pair once: the canonical direction is the one
-  // with the smaller ID first. A pair that appears only in
-  // the non-canonical direction (its canonical key absent) is
-  // bad and is counted from that side.
   let badEdges = 0;
-  for (const [key, c1] of edgeDir) {
-    const sep = key.indexOf(">");
-    const a = Number(key.slice(0, sep));
-    const b = Number(key.slice(sep + 1));
-    if (a < b) {
-      const c2 = edgeDir.get(`${b}>${a}`) ?? 0;
-      if (c1 !== 1 || c2 !== 1) badEdges++;
-    } else if (!edgeDir.has(`${b}>${a}`)) {
-      badEdges++;
+  let k = 0;
+  while (k < edgeCount) {
+    const mn = eMin[k];
+    const mx = eMax[k];
+    let fwd = 0;
+    let rev = 0;
+    while (k < edgeCount && eMin[k] === mn && eMax[k] === mx) {
+      if (eDir[k] === 1) fwd++;
+      else rev++;
+      k++;
     }
+    if (mn !== mx && (fwd !== 1 || rev !== 1)) badEdges++;
   }
   return {
     triangles: n,
@@ -1614,24 +1763,30 @@ export type ByteSink = {
 
 /** An in-memory byte sink (tests + small exports). */
 export function createMemoryByteSink(): { sink: ByteSink; bytes: () => Uint8Array } {
-  const parts: Uint8Array[] = [];
+  // One growable buffer, not a parts list: the STL writer writes
+  // one 50-byte record per triangle, and a sliced part per write
+  // retained ~1.9M tiny arrays for the container (~200 MB with
+  // overhead) before bytes() copied them again. bytes() returns
+  // a view of the buffer (byteOffset 0); a later write may grow
+  // the buffer and detach the view's backing store growth, so
+  // read it before writing more.
+  let buf = new Uint8Array(64 * 1024);
   let n = 0;
   return {
     sink: {
       write(data: Uint8Array): void {
-        parts.push(data.slice());
+        if (n + data.length > buf.length) {
+          let cap = buf.length;
+          while (cap < n + data.length) cap *= 2;
+          const next = new Uint8Array(cap);
+          next.set(buf.subarray(0, n));
+          buf = next;
+        }
+        buf.set(data, n);
         n += data.length;
       },
     },
-    bytes: (): Uint8Array => {
-      const out = new Uint8Array(n);
-      let off = 0;
-      for (const p of parts) {
-        out.set(p, off);
-        off += p.length;
-      }
-      return out;
-    },
+    bytes: (): Uint8Array => buf.subarray(0, n),
   };
 }
 
@@ -1665,7 +1820,11 @@ export function writeBinaryStlTriangles(tris: Float32Array, sink: ByteSink): { t
  * yield the same triangles. Returns the triangle count + bytes
  * written. */
 export function writeBinaryStl(grid: SimGrid, sink: ByteSink): { triangles: number; bytes: number } {
-  const triangles = meshTriangleCount(grid);
+  // One prep build shared by the counting and writing passes,
+  // evicted after: the prep is not retained past the export.
+  const prep = meshPrep(grid);
+  try {
+  const { triangles } = forEachMeshChunkWithPrep(prep, countingMeshSink().sink);
   const header = new Uint8Array(84);
   const view = new DataView(header.buffer);
   view.setUint32(80, triangles, true);
@@ -1673,7 +1832,7 @@ export function writeBinaryStl(grid: SimGrid, sink: ByteSink): { triangles: numb
   let bytes = 84;
   const record = new Uint8Array(50);
   const rview = new DataView(record.buffer);
-  forEachMeshChunk(grid, {
+  forEachMeshChunkWithPrep(prep, {
     triangles(tris: Float32Array): void {
       const n = tris.length / TRIANGLE_FLOATS;
       for (let t = 0; t < n; t++) {
@@ -1686,4 +1845,7 @@ export function writeBinaryStl(grid: SimGrid, sink: ByteSink): { triangles: numb
     },
   });
   return { triangles, bytes };
+  } finally {
+    prepCache.delete(grid);
+  }
 }

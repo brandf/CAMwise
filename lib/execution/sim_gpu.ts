@@ -528,15 +528,17 @@ export function compareGridsBanded(
   let mismatched = 0;
   let clusters = 0;
   let maxCluster = 0;
-  const seen = new Uint8Array(n);
+  // bad doubles as the visited mark (2 = in a counted cluster):
+  // a separate seen plane is another full-grid array at the
+  // equiv peak for no extra information.
   for (let k = 0; k < n; k++) {
     if (!bad[k]) continue;
     mismatched++;
-    if (seen[k]) continue;
+    if (bad[k] === 2) continue;
     clusters++;
     let size = 0;
     const stack = [k];
-    seen[k] = 1;
+    bad[k] = 2;
     while (stack.length) {
       const c = stack.pop()!;
       size++;
@@ -550,8 +552,8 @@ export function compareGridsBanded(
         if (kk < 0 || kk >= n) continue;
         if (q === 2 && cj + 1 >= ny) continue;
         if (q === 3 && cj - 1 < 0) continue;
-        if (bad[kk] && !seen[kk]) {
-          seen[kk] = 1;
+        if (bad[kk] === 1) {
+          bad[kk] = 2;
           stack.push(kk);
         }
       }

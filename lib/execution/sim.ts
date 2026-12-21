@@ -695,10 +695,17 @@ export type IntervalRecorder = {
   endpoints: number[];
   /** Pre-slice heights for the entries, parallel. */
   olds: number[];
+  /** Record cols/olds values (default true). A manager with
+   * retainDeltaLog off sets this false: the marks, markKeys and
+   * endpoints still record (entry/changed totals stay exact),
+   * but the two value arrays — whose backing stores retain the
+   * largest slice's capacity for the whole run — are not grown
+   * for entries nobody will gather. */
+  recordValues: boolean;
 };
 
 export function createIntervalRecorder(): IntervalRecorder {
-  return { marks: new Map(), markKeys: [], cols: [], endpoints: [], olds: [] };
+  return { marks: new Map(), markKeys: [], cols: [], endpoints: [], olds: [], recordValues: true };
 }
 
 export function beginIntervalSlice(rec: IntervalRecorder, sliceId: number): void {
@@ -736,9 +743,11 @@ function recordIntervalWrite(
   if ((arr[localCol] & bit) === 0) {
     arr[localCol] |= bit;
     rec.markKeys.push(chunkIdx * CHUNK_COLUMNS + localCol);
-    rec.cols.push(gridCol);
+    if (rec.recordValues) {
+      rec.cols.push(gridCol);
+      rec.olds.push(oldHeight);
+    }
     rec.endpoints.push(endpoint);
-    rec.olds.push(oldHeight);
   }
 }
 

@@ -289,7 +289,19 @@ export function buildSliceList(
  * so the kernel's bail (§5.2) fires on the capped chunk. */
 export function runPrepass(
   prep: PreparedSim,
-  opts: { sliceCutSeconds?: number; seedTierCap?: number; forcePitchMm?: number } = {},
+  opts: {
+    sliceCutSeconds?: number;
+    seedTierCap?: number;
+    forcePitchMm?: number;
+    /** Build the GPU segment bins + packed segment buffer
+     * (default true). The CPU slice engine never reads them —
+     * createSeekBuilder passes false so a CPU-only build does
+     * not retain bins/segments/segmentTools it will never use
+     * (bins empty, segments.bytes empty with the true count,
+     * segmentTools empty, binPairCount 0). Grid, seed tiers,
+     * slices and dispatch sets are identical either way. */
+    segmentBins?: boolean;
+  } = {},
 ): PrepassResult {
   const { stock, flat, tools } = prep;
   const sliceCutSeconds = opts.sliceCutSeconds ?? SLICE_CUT_SECONDS;
@@ -303,7 +315,7 @@ export function runPrepass(
 
   // 1. Fine-grid intersection + seed tiers (max over the moves
   //    that touch each fine chunk).
-  const fineRecords = enumerateSegments(flat, tools, fineGrid, 0, flat.moves.length);
+  let fineRecords: SegmentRecord[] | null = enumerateSegments(flat, tools, fineGrid, 0, flat.moves.length);
   const fineChunksX = Math.max(1, Math.ceil(fineNx / CHUNK_COLS));
   const fineChunksY = Math.max(1, Math.ceil(fineNy / CHUNK_COLS));
   const fineSeed = new Uint8Array(fineChunksX * fineChunksY);
@@ -321,6 +333,12 @@ export function runPrepass(
       }
     }
   }
+
+  // The fine records are dead after the seed carry-up inputs
+  // (fineSeed/fineTouched) are built; holding them through the
+  // chosen-pitch enumeration kept two full record sets alive at
+  // the prepass peak.
+  fineRecords = null;
 
   // 2. Pitch choice: the finest pitch (exact doubling from the
   //    fine pitch) keeping ALLOCATED columns ≤ MAX_COLUMNS. At
@@ -422,39 +440,77 @@ export function runPrepass(
     for (let mi = s.startMove; mi < s.endMove; mi++) moveSlice[mi] = si;
   });
   const sliceChunks: Set<number>[] = sliceList.map(() => new Set<number>());
-  const binLists = new Map<number, number[]>();
+  const wantBins = opts.segmentBins !== false;
+  // Bins by counting sort into one index array: the old form
+  // pushed every (segment, tile) pair into a JS number[] list
+  // per tile, then copied each list into a Uint32Array — both
+  // forms alive at once (~12 B/pair transient). Bin contents
+  // and order (ascending segment index) are identical; each
+  // bin is a view into the one index array.
+  const totalTiles = grid.chunks.length * 256;
+  const tileCounts = wantBins ? new Uint32Array(totalTiles) : null;
   let binPairCount = 0;
-  records.forEach((rec, segIdx) => {
+  const forEachTile = (rec: SegmentRecord, fn: (key: number) => void): void => {
     const cx0 = Math.floor(rec.i0 / CHUNK_COLS);
     const cx1 = Math.floor(rec.i1 / CHUNK_COLS);
     const cy0 = Math.floor(rec.j0 / CHUNK_COLS);
     const cy1 = Math.floor(rec.j1 / CHUNK_COLS);
-    const si = moveSlice[rec.moveIndex];
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const chunkIdx = chunkIndex(grid, cx, cy);
-        if (si >= 0) sliceChunks[si].add(chunkIdx);
         const tx0 = Math.floor((rec.i0 - cx * CHUNK_COLS) / TILES_PER_CHUNK_SIDE);
         const tx1 = Math.floor((rec.i1 - cx * CHUNK_COLS) / TILES_PER_CHUNK_SIDE);
         const ty0 = Math.floor((rec.j0 - cy * CHUNK_COLS) / TILES_PER_CHUNK_SIDE);
         const ty1 = Math.floor((rec.j1 - cy * CHUNK_COLS) / TILES_PER_CHUNK_SIDE);
         for (let ty = Math.max(0, ty0); ty <= Math.min(TILES_PER_CHUNK_SIDE - 1, ty1); ty++) {
           for (let tx = Math.max(0, tx0); tx <= Math.min(TILES_PER_CHUNK_SIDE - 1, tx1); tx++) {
-            const key = chunkIdx * 256 + (ty * TILES_PER_CHUNK_SIDE + tx);
-            let list = binLists.get(key);
-            if (!list) {
-              list = [];
-              binLists.set(key, list);
-            }
-            list.push(segIdx);
-            binPairCount++;
+            fn(chunkIdx * 256 + (ty * TILES_PER_CHUNK_SIDE + tx));
           }
         }
       }
     }
+  };
+  records.forEach((rec) => {
+    const cx0 = Math.floor(rec.i0 / CHUNK_COLS);
+    const cx1 = Math.floor(rec.i1 / CHUNK_COLS);
+    const cy0 = Math.floor(rec.j0 / CHUNK_COLS);
+    const cy1 = Math.floor(rec.j1 / CHUNK_COLS);
+    const si = moveSlice[rec.moveIndex];
+    if (si >= 0) {
+      for (let cy = cy0; cy <= cy1; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          sliceChunks[si].add(chunkIndex(grid, cx, cy));
+        }
+      }
+    }
+    if (tileCounts) {
+      forEachTile(rec, (key) => {
+        tileCounts[key]++;
+        binPairCount++;
+      });
+    }
   });
   const bins = new Map<number, Uint32Array>();
-  for (const [key, list] of binLists) bins.set(key, new Uint32Array(list));
+  if (tileCounts) {
+    const binIndices = new Uint32Array(binPairCount);
+    const cursor = new Uint32Array(totalTiles);
+    let offset = 0;
+    for (let key = 0; key < totalTiles; key++) {
+      cursor[key] = offset;
+      offset += tileCounts[key];
+    }
+    records.forEach((rec, segIdx) => {
+      forEachTile(rec, (key) => {
+        binIndices[cursor[key]++] = segIdx;
+      });
+    });
+    offset = 0;
+    for (let key = 0; key < totalTiles; key++) {
+      const count = tileCounts[key];
+      if (count > 0) bins.set(key, binIndices.subarray(offset, offset + count));
+      offset += count;
+    }
+  }
   const slices: PrepassSlice[] = sliceList.map((s, si) => ({
     index: si,
     startMove: s.startMove,
@@ -463,8 +519,10 @@ export function runPrepass(
     endTimeS: s.endTimeS,
     dispatchChunks: [...sliceChunks[si]].sort((a, b) => a - b),
   }));
-  const segments = packSegmentsV2(records);
-  const segmentTools = records.map((rec) => rec.tool);
+  const segments = wantBins
+    ? packSegmentsV2(records)
+    : { bytes: new Uint8Array(0), count: records.length };
+  const segmentTools = wantBins ? records.map((rec) => rec.tool) : [];
   return {
     pitchMm,
     pitchForced,

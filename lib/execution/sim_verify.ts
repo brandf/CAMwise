@@ -60,12 +60,13 @@ import {
   prepareSim, heightAt, arcStepDeg,
 } from "./sim.ts";
 import type { DexelGrid, PreparedSim } from "./sim.ts";
-import { buildSeekData, checkpointIndex, serializeSeekData, serializeGridSnapshot, snapshotFileName, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
+import { buildSeekDataToSink, replayDeltaLog, checkpointIndex, serializeGridSnapshotTo, snapshotFileName, snapshotBytes, tierDigestFor, DELTA_FILE, CHECKPOINT_CUT_SECONDS } from "./sim_seek.ts";
 import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
+import { SLICE_CUT_SECONDS } from "./sim_prepass.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
 import { toolpathsSha256 } from "./toolpaths_hash.ts";
-import { validateStockJob } from "./sim_validate.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { validateStockJob, gcHint } from "./sim_validate.ts";
+import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
@@ -524,6 +525,19 @@ type LayerResult = {
  * (sim/delta.bin) into the job dir, as the subprocess did.
  * main() prints it; the CLI calls it directly. */
 export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): Record<string, unknown> {
+  // The delta log + snapshots stream to a temp dir during the
+  // build (retaining the log cost 1.18 GB on Kookabus, the
+  // snapshots another 294 MB); on a pass they rename into sim/,
+  // on any other outcome the temp dir is removed — a present
+  // log/snapshot still always belongs to a verified sim. A hard
+  // kill can leave the temp dir behind; it is never read.
+  const tmpSnapDir = join(jobDir, "sim", `.tmp-snap-${process.pid}`);
+  const tmpDeltaPath = join(tmpSnapDir, "delta.bin");
+  const snapshotIndex: { slice: number; move: number; file: string; bytes: number }[] = [];
+  let snapshotsMoved = false;
+  const cleanupTmpSnapshots = (): void => {
+    if (!snapshotsMoved) rmSync(tmpSnapDir, { recursive: true, force: true });
+  };
   try {
     const loaded = loadJobGeometry(jobDir);
     const job = loaded.job;
@@ -536,7 +550,57 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // the same sweep as simulateAll (the final grid is identical),
     // plus the delta log + checkpoints for seeking. The build stats
     // carry the sim timing (sim_ms below is the build time).
-    const { data: seekData, stats: seekStats } = buildSeekData(prep, { signal });
+    mkdirSync(tmpSnapDir, { recursive: true });
+    const deltaFd = openSync(tmpDeltaPath, "w+");
+    let built: ReturnType<typeof buildSeekDataToSink>;
+    try {
+      built = buildSeekDataToSink(prep, {
+        signal,
+        onSnapshot: (snap) => {
+          const file = snapshotFileName(snap.slice);
+          const fd = openSync(join(tmpSnapDir, file), "w");
+          try {
+            serializeGridSnapshotTo((buf) => {
+              let off = 0;
+              while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
+            }, snap, tierDigestFor(prep));
+          } finally {
+            closeSync(fd);
+          }
+          snapshotIndex.push({ slice: snap.slice, move: snap.move, file, bytes: snapshotBytes(snap.grid) });
+        },
+      }, {
+        write: (buf) => {
+          let off = 0;
+          while (off < buf.length) off += writeSync(deltaFd, buf, off, buf.length - off);
+        },
+        writeAt: (buf, pos) => {
+          let off = 0;
+          while (off < buf.length) off += writeSync(deltaFd, buf, off, buf.length - off, pos + off);
+        },
+      });
+    } finally {
+      closeSync(deltaFd);
+    }
+    const seekStats = built.stats;
+    // A SeekData shell for the section builders: header fields +
+    // checkpoints + tier table, no retained slices/snapshots
+    // (the checkpoint index's snapshots come from snapshotIndex).
+    const seekData = {
+      format: 2 as const,
+      nx: built.grid.nx, ny: built.grid.ny, pitchMm: built.grid.pitchMm,
+      topMm: built.grid.topMm, x0: built.grid.x0, y0: built.grid.y0,
+      sliceCutSeconds: SLICE_CUT_SECONDS,
+      checkpointCutSeconds: CHECKPOINT_CUT_SECONDS,
+      moves: prep.flat.moves.length,
+      totalSeconds: prep.flat.totalSeconds,
+      slices: [],
+      checkpoints: built.checkpoints,
+      tierDigest: built.tierDigest,
+      tierTable: built.tierTable,
+      bytes: built.bytes,
+      snapshots: [],
+    };
     const simStats = { movesSimulated: seekStats.movesSimulated, loweredWrites: seekStats.loweredWrites };
     const simMs = performance.now() - t0;
 
@@ -566,17 +630,35 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // heights copy across unchanged.
     const simGrid = createSimGrid(prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
     simGrid.tiers.set(seekData.tierTable);
-    const seekState = createSeekState();
-    seekTo(seekData, prep, simGrid, seekState, seekData.moves);
-    const fineHeights = gridToHeights(simGrid);
-    grid.heights.set(
-      simGrid.nx === grid.nx && simGrid.ny === grid.ny
-        ? fineHeights
-        : downsampleHeights(fineHeights, simGrid.nx, simGrid.ny, grid.nx, grid.ny),
-    );
+    {
+      // fineHeights (the replay grid's full heightfield) is dead
+      // once the stock heights are synced — block-scoped so it
+      // does not stay pinned through the F build + validation
+      // (eight_parts: 102 MB). The replay streams the temp log
+      // slice by slice (replayDeltaLog), never retaining it.
+      const fd = openSync(tmpDeltaPath, "r");
+      try {
+        replayDeltaLog((buf, pos) => {
+          let off = 0;
+          while (off < buf.length) {
+            const read = readSync(fd, buf, off, buf.length - off, pos + off);
+            if (read === 0) throw new Error(`delta log is truncated at byte ${pos + off}`);
+            off += read;
+          }
+        }, statSync(tmpDeltaPath).size, simGrid);
+      } finally {
+        closeSync(fd);
+      }
+      const fineHeights = gridToHeights(simGrid);
+      grid.heights.set(
+        simGrid.nx === grid.nx && simGrid.ny === grid.ny
+          ? fineHeights
+          : downsampleHeights(fineHeights, simGrid.nx, simGrid.ny, grid.nx, grid.ny),
+      );
+    }
 
     // Intended-floor map F (init = stock top: uncovered = uncut).
-    const F = new Float32Array(grid.heights.length);
+    let F = new Float32Array(grid.heights.length);
     F.fill(grid.topMm);
 
     const tp = job.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[] };
@@ -1300,22 +1382,21 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // section references the file, so a missing file would be a lie.
     let checkpoints: ReturnType<typeof checkpointIndex> | null = null;
     if (ok) {
-      checkpoints = checkpointIndex(seekData);
+      checkpoints = { ...checkpointIndex(seekData), slices: seekStats.slices, snapshots: snapshotIndex };
       try {
         mkdirSync(join(jobDir, "sim"), { recursive: true });
-        writeFileSync(join(jobDir, DELTA_FILE), serializeSeekData(seekData));
-        // Grid snapshots (§6.5): write the in-memory snapshots
-        // next to the log, so a later `sim --seek` loads the
-        // nearest one instead of applying the whole log. Same
-        // sync-write rule as the log (a failure is an internal
-        // error — the index lists the files, so a missing file
-        // would be a lie).
-        for (const snap of seekData.snapshots) {
-          writeFileSync(
-            join(jobDir, "sim", snapshotFileName(snap.slice)),
-            serializeGridSnapshot(snap, seekData.tierDigest),
-          );
+        // The log + snapshots streamed to the temp dir during
+        // the build; rename them into sim/ so a later
+        // `sim --seek` loads the nearest snapshot instead of
+        // applying the whole log. Same sync rule as the old
+        // write (a failure is an internal error — the index
+        // lists the files, so a missing file would be a lie).
+        renameSync(tmpDeltaPath, join(jobDir, DELTA_FILE));
+        for (const snap of snapshotIndex) {
+          renameSync(join(tmpSnapDir, snap.file), join(jobDir, "sim", snap.file));
         }
+        snapshotsMoved = true;
+        rmSync(tmpSnapDir, { recursive: true, force: true });
       } catch (e) {
         const err = e as Error;
         throw new Error(`failed to write the delta log (${DELTA_FILE}): ${err?.message ?? String(e)}`);
@@ -1346,8 +1427,12 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // Check B (F10): the stock validation runs on the same
     // replayed interval grid, only when check A passed — a
     // failed job is never diagnosed by B. It reuses the sim
-    // grid, no re-sim.
+    // grid, no re-sim. F is released first: validation's
+    // overlay + classify arrays are the envelope's second peak.
+    F = null as unknown as typeof F;
+    gcHint();
     const validation = ok ? validateStockJob(jobDir, prep, simGrid, loaded) : null;
+    cleanupTmpSnapshots();
     return {
       ok,
       error: ok ? null : "sim_mismatch",
@@ -1401,6 +1486,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       counts: { probes: totalProbes, failed_probes: totalFailed },
     };
   } catch (e) {
+    cleanupTmpSnapshots();
     if (e instanceof NamedError) {
       return { ok: false, error: e.code, message: e.message };
     }

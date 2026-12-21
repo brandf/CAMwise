@@ -544,7 +544,26 @@ export function gridToHeights(grid: SimGrid): Float32Array {
         for (let li = 0; li < CHUNK_COLS; li++) {
           const i = cx * CHUNK_COLS + li;
           if (i >= grid.nx) break;
-          out[row + i] = gridColumnTop(grid, row + i);
+          // gridColumnTop inlined on the chunk's planes: the
+          // call form allocated a chunkOfColumn object per
+          // column (30M objects on Kookabus, pure GC churn at
+          // the equiv/envelope peak). Same rule: the topmost
+          // live slot's hi, 0 when no slot is live.
+          const lc = lj * CHUNK_COLS + li;
+          if (chunk.tier === 0) {
+            out[row + i] = chunk.planes[0][lc];
+          } else {
+            let top = 0;
+            for (let sl = chunk.depth - 1; sl >= 0; sl--) {
+              const lo = chunk.planes[2 * sl][lc];
+              const hi = chunk.planes[2 * sl + 1][lc];
+              if (lo <= hi) {
+                top = hi;
+                break;
+              }
+            }
+            out[row + i] = top;
+          }
         }
       }
     }
