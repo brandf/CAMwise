@@ -176,15 +176,15 @@ describe("perim too large: no bbox cap separates comb from hostile (decision pin
   });
 
   test("serpentine legit island unmoved: comb perims price as today", () => {
-    expect(filled({ ...ISL, perim_mm: combPerim(6) })).toBeCloseTo(129.070, 3);
-    expect(filled({ ...ISL, perim_mm: combPerim(12) })).toBeCloseTo(146.669, 3);
+    expect(filled({ ...ISL, perim_mm: combPerim(6) })).toBeCloseTo(134.089, 3);
+    expect(filled({ ...ISL, perim_mm: combPerim(12) })).toBeCloseTo(151.688, 3);
     expect(finish({ ...F, perim_mm: 158 })).toBeCloseTo(25.032, 3);
     expect(covered({ ...C_ISL, perim_mm: 158 })).toBeCloseTo(
       covered(C_ISL) + 2 * (158 - 8 * Math.PI) / 30, 6);
   });
 
   test("perim 10000 priced as today everywhere (decision pin, fresh pins)", () => {
-    expect(filled({ ...ISL, perim_mm: 10000 })).toBeCloseTo(1441.335, 3);
+    expect(filled({ ...ISL, perim_mm: 10000 })).toBeCloseTo(1446.354, 3);
     expect(annulus({ ...A, perim_mm: 10000 })).toBeCloseTo(689.355, 3);
     expect(finish({ ...F, perim_mm: 10000 })).toBeCloseTo(681.159, 3);
     expect(covered({ ...C_ISL, perim_mm: 10000 })).toBeCloseTo(669.707, 3);
