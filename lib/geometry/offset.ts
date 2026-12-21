@@ -3021,6 +3021,32 @@ function rawTouchesItself(segs: Seg[]): boolean {
   return false;
 }
 
+/** Non-finite loop coordinates (hang adjudication, Dec 20):
+ * offsetLoop refuses them uniform (chunk17), but the split
+ * path (offsetPieces) never returned on an Infinity vertex,
+ * and the bisection bounds below read that refusal as
+ * "null at every d" and invented a ~0 bound — the unsafe
+ * direction (a caller skips the wire). One classifier for
+ * every entry: NaN anywhere is undefined (NaN), an infinite
+ * coordinate never collapses/vanishes (Infinity), and the
+ * trimming offsetter invents no lobe ([]). */
+function loopNonFiniteKind(loop: Loop, pts?: Pt[]): "nan" | "inf" | null {
+  let inf = false;
+  const scan = (v: number): boolean => {
+    if (Number.isNaN(v)) return true;
+    if (!Number.isFinite(v)) inf = true;
+    return false;
+  };
+  for (const s of loop.segs) {
+    const vals = s.kind === "line"
+      ? [s.p1.x, s.p1.y, s.p2.x, s.p2.y]
+      : [s.c.x, s.c.y, s.r, s.a0, s.a1];
+    if (vals.some(scan)) return "nan";
+  }
+  if (pts) for (const p of pts) if (scan(p.x) || scan(p.y)) return "nan";
+  return inf ? "inf" : null;
+}
+
 /** The collapse distance of a loop (V4.24 ringfit): the largest
  * wall offset at which the loop still forms a ring — the offset
  * of the loop by -d is non-null. Found by bisection on the
@@ -3083,6 +3109,8 @@ function rawTouchesItself(segs: Seg[]): boolean {
  * invariant; single-component forms find the same max.
  * Pins: chevron_multicomp.test.ts. */
 export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
+  const nf = loopNonFiniteKind(loop, pts);
+  if (nf) return nf === "nan" ? NaN : Infinity;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
@@ -3234,6 +3262,8 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
  * direction. Infinity when lobes survive every bracket
  * (degenerate loop) — the caller must not skip such a wire. */
 export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
+  const nf = loopNonFiniteKind(loop, pts);
+  if (nf) return nf === "nan" ? NaN : Infinity;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
@@ -3485,6 +3515,8 @@ export function loopLobeInradiusMm(loop: Loop, pts: Pt[], cap = Infinity): numbe
  * bisection result unchanged. Bands narrower than the scan
  * step can still hide above the result. */
 export function loopOutwardMaxMm(loop: Loop, pts: Pt[]): number {
+  const nf = loopNonFiniteKind(loop, pts);
+  if (nf) return nf === "nan" ? NaN : Infinity;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 0.1;
@@ -3790,6 +3822,8 @@ export function profileFirstSegRecord(
  * sub-0.001 window, never toward skipping a flown one.
  * Infinity when the offset never vanishes. */
 export function loopInwardMaxMm(loop: Loop, pts: Pt[]): number {
+  const nf = loopNonFiniteKind(loop, pts);
+  if (nf) return nf === "nan" ? NaN : Infinity;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
   let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
@@ -5133,8 +5167,11 @@ function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
 function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[][] {
   // Hostile non-finite d: offsetLoop already returns null, but
   // the split path built infinite pieces and never returned
-  // (measured hang on base) -- no contour, promptly.
-  if (!Number.isFinite(d)) return [];
+  // (measured hang on base) -- no contour, promptly. Same for
+  // non-finite loop coords: offsetLoop refuses them (chunk17)
+  // and the split path hung on an Infinity vertex (measured
+  // >300 s, chevron/midvalid hostile tests) -- no lobe.
+  if (!Number.isFinite(d) || loopNonFiniteKind(loop)) return [];
   const single = offsetLoop(loop, d, opts);
   if (single && offsetMidpointsValid(single, loop, d)) return [single];
   return offsetLoopSplit(loop, d);
@@ -5151,8 +5188,9 @@ function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
 function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
   // A non-finite offset invents nothing (offsetLoop already
   // refuses it; the split path sampled arcs at infinite radius
-  // and hung — v426offsetnullgen hostile pin).
-  if (!Number.isFinite(d)) return [];
+  // and hung — v426offsetnullgen hostile pin). Non-finite loop
+  // coords likewise: offsetPieces never returned on them.
+  if (!Number.isFinite(d) || loopNonFiniteKind(loop)) return [];
   // The split path does not use the raw walk (its joins scramble a
   // pinched offset — see offsetPieces) — it rebuilds the offset
   // from pieces and chains the valid ones into lobes.

@@ -34,7 +34,6 @@
 
 import { describe, test, expect } from "bun:test";
 import { existsSync, readFileSync, rmSync, cpSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareSim, prepareSimGrid, simulateAllIntervals, arcStepDeg } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
@@ -620,13 +619,15 @@ describe("sim section (§7.4)", () => {
   test("simVerifyEnvelope writes backend + tiers on the real container (copy, not the evidence job)", async () => {
     // The envelope runs the CPU sim + the layer verification and
     // writes the sim section + the delta log into the job dir —
-    // so it runs on a COPY in /tmp (34 MB, fits the 512 MB
-    // tmpfs), never on the read-only evidence job.
+    // so it runs on a COPY under docs-v4/bench/runs (gitignored,
+    // big disk — /tmp is a 512 MB tmpfs measured 100% full,
+    // delta.bin ENOSPC, hang adjudication Dec 20), never on
+    // the read-only evidence job.
     if (!existsSync(R3_JOB)) {
       console.log("r3 evidence job not present — skipping the envelope test");
       return;
     }
-    const copyDir = join(tmpdir(), `slice7-r3-${process.pid}`);
+    const copyDir = join("docs-v4", "bench", "runs", `tmp-slice7-r3-${process.pid}`);
     rmSync(copyDir, { recursive: true, force: true });
     cpSync(join(R3_JOB, ".."), copyDir, { recursive: true });
     try {

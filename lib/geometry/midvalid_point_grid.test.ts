@@ -81,14 +81,16 @@ describe("offsetMidpointsValid point grid (v426midvalidpointgrid)", () => {
   test("hostile: NaN/Inf d+pts, duplicate, huge, flat, tiny", () => {
     expect(offsetLoopAll(loop(gonPts(50, 100)), NaN)).toEqual([]);
     expect(offsetLoopAll(loop(gonPts(50, 100)), Infinity)).toEqual([]);
+    // Non-finite coords refuse uniform (chunk17 offsetLoop;
+    // hang adjudication: the split path never returned on an
+    // Infinity vertex, >300 s) — no invented lobe. Base
+    // priced a 4-seg ring here; that pin is superseded.
     const nanPts = sqPts.map((p) => ({ ...p }));
     nanPts[1] = { x: NaN, y: 0 };
-    const nanAll = offsetLoopAll(loop(nanPts), 3);
-    expect([nanAll.length, nanAll[0]?.length]).toEqual([1, 4]);
+    expect(offsetLoopAll(loop(nanPts), 3)).toEqual([]);
     const infPts = sqPts.map((p) => ({ ...p }));
     infPts[1] = { x: Infinity, y: 0 };
-    const infAll = offsetLoopAll(loop(infPts), -3);
-    expect([infAll.length, infAll[0]?.length]).toEqual([1, 4]);
+    expect(offsetLoopAll(loop(infPts), -3)).toEqual([]);
     const dup = loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 40 }]);
     expect(summAll(offsetLoopAll(dup, 3))).toEqual([1, [[7, 2110.178845]]]);
     expect(summAll(offsetLoopAll(dup, -3))).toEqual([1, [[4, 1156]]]);
