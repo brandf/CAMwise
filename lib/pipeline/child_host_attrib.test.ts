@@ -267,19 +267,34 @@ describe("standing: completion refuses as today", () => {
     }
   });
 
-  test("reentrant parent gap inconsistent with child never inferred (62.168)", () => {
+  test("reentrant parent gap inconsistent with child never inferred (78.412)", () => {
     // wall_gap 27 is the gap to the parent wall; the child
     // bbox side gap is 5 — no genuine child island records
-    // a gap above its host bbox bound.
-    expect(est(form({ wall_gap_mm: 27 }))).toBeCloseTo(62.168, 3);
+    // a gap above its host bbox bound. Completion still
+    // refuses (no EM6.35 partial), but islandoutsidechild
+    // host refutation superseded the 62.168 standing price:
+    // the refuted child host attributes the island to the
+    // parent, so the clean child + island contours stand
+    // beside the whole-priced clipped parent
+    // (62.168 + 16.244 child/island = 78.412, chunk M).
+    expect(est(form({ wall_gap_mm: 27 }))).toBeCloseTo(78.412, 3);
     expect(finishes(form({ wall_gap_mm: 27 }))
       .filter((f) => f.tool_id === "EM6.35")).toEqual([]);
   });
 
   test("absent / invalid wall_gap never completes (62.168)", () => {
+    // Absent/NaN/negative: indistinguishable genuine child
+    // island, subtraction stands at 62.168. Recorded huge
+    // (1e9; Inf is invalid, not recorded) refutes the child host like wall_gap 27
+    // above: 78.412, completion still refuses.
     for (const extra of [{}, { wall_gap_mm: Number.NaN }, { wall_gap_mm: -1 },
-      { wall_gap_mm: Number.POSITIVE_INFINITY }, { wall_gap_mm: 1e9 }]) {
+      { wall_gap_mm: Number.POSITIVE_INFINITY }]) {
       expect(est(form(extra))).toBeCloseTo(62.168, 3);
+      expect(finishes(form(extra))
+        .filter((f) => f.tool_id === "EM6.35")).toEqual([]);
+    }
+    for (const extra of [{ wall_gap_mm: 1e9 }]) {
+      expect(est(form(extra))).toBeCloseTo(78.412, 3);
       expect(finishes(form(extra))
         .filter((f) => f.tool_id === "EM6.35")).toEqual([]);
     }
