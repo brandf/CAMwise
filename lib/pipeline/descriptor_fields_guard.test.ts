@@ -110,7 +110,7 @@ function rect(op: string, est: PlanInputLayer["est"] = {}): PlanInputLayer {
     },
   };
 }
-const LEGIT = { facing: 35.273, pocket: 15.646, profile: 11.31, finish: 5.879 };
+const LEGIT = { facing: 35.578, pocket: 15.646, profile: 11.318, finish: 5.879 }; // facing rect-proof flown form; profile +capramp 0.008
 function expectRect(est: PlanInputLayer["est"]) {
   expect(estFacing(rect("facing", est), tool, st)).toBeCloseTo(LEGIT.facing, 3);
   expect(estPocket(rect("pocket", est), tool, st)).toBeCloseTo(LEGIT.pocket, 3);
@@ -121,7 +121,7 @@ function expectRect(est: PlanInputLayer["est"]) {
 describe("descriptor fields guard: loop_count / depth_mm", () => {
   test("controls: legit rect prices, legit loop_count/depth scale", () => {
     expectRect({});
-    expect(estProfile(rect("profile", { loop_count: 2 }), tool, st)).toBeCloseTo(16.353, 3);
+    expect(estProfile(rect("profile", { loop_count: 2 }), tool, st)).toBeCloseTo(16.369, 3); // +capramp 2 contours
     expect(estPocket(rect("pocket", { depth_mm: 0 }), tool, st)).toBeCloseTo(8.884, 3);
   });
 
@@ -182,7 +182,10 @@ describe("descriptor fields guard: min_width_mm / edge_ys_mm", () => {
   test("edge_ys_mm: non-finite entries add no phantom raster lines", () => {
     expect(facingLineYs([0, 0, 30, 20], [], 3.175, 2.54)).toHaveLength(7);
     expect(facingLineYs([0, 0, 30, 20], [10], 3.175, 2.54)).toHaveLength(9);
-    expect(estFacing(rect("facing", { edge_ys_mm: [10] }), tool, st)).toBeCloseTo(42.865, 3);
+    // Interior edge_y contradicts the full-rect proof:
+    // rect flown form prices, candidate overcount 42.865
+    // superseded (facingabovebandmeanrun).
+    expect(estFacing(rect("facing", { edge_ys_mm: [10] }), tool, st)).toBeCloseTo(LEGIT.facing, 3);
     for (const v of [[NaN], [NaN, NaN, NaN], [Infinity], [-Infinity], [1e12], ["x"], [null]] as unknown[][]) {
       expect(facingLineYs([0, 0, 30, 20], v as number[], 3.175, 2.54)).toHaveLength(7);
       expect(estFacing(rect("facing", { edge_ys_mm: v as number[] }), tool, st))
@@ -236,7 +239,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
       (e) => { isl(e).start_mm = [1e9, 0]; },
       (e) => { child(e).start_mm = [NaN, 0]; },
     ];
-    muts.forEach((m,i)=>expect(annPrice(m)).toBeCloseTo([0,4,7].includes(i)?26.357:27.607,3)); // stacked measured
+    muts.forEach((m,i)=>expect(annPrice(m)).toBeCloseTo([0,1,4,7,8].includes(i)?26.357:27.607,3)); // stacked measured
   });
 
   test("finish: hostile island/child perim prices no contour", () => {
