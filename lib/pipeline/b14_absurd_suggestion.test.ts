@@ -42,7 +42,11 @@ import {
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const TMP = "/tmp/b14-absurd-suggestion-test";
-const BARTOP_P07 = "/home/hatch/workspace/camwise-corpus/jobs/b2six-bartop/parts/P07_P07.step";
+// Fixture resolves via CAMWISE_CORPUS (dir containing jobs/b2six-bartop)
+// or the scratch-bartop job dir; cleanup Dec 21 removed camwise-corpus.
+const BARTOP_P07 = process.env.CAMWISE_CORPUS
+  ? `${process.env.CAMWISE_CORPUS}/jobs/b2six-bartop/parts/P07_P07.step`
+  : "/home/hatch/workspace/scratch-bartop/bartop-job/parts/P07_P07.step";
 
 // The parity runner's default config (classify.test.ts): no
 // material, tol 0.01, no min-tool, no --only. No bed rides in it

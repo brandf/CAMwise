@@ -211,7 +211,9 @@ describe("corpus-b8: partial material fit", () => {
     // gap 5.0e-4) failed orient() with internal_error before the
     // search ran — on the base tree, with or without --material.
     // The corpus STEP is read read-only (sha256-pinned).
-    const step = "/home/hatch/workspace/camwise-corpus/jobs/b2six-bartop/inputs/input.step";
+    const step = process.env.CAMWISE_CORPUS
+      ? `${process.env.CAMWISE_CORPUS}/jobs/b2six-bartop/inputs/input.step`
+      : "/home/hatch/workspace/scratch-bartop/bartop-job/inputs/input.step";
     expect(existsSync(step)).toBe(true);
     const sha = createHash("sha256").update(readFileSync(step)).digest("hex");
     expect(sha).toBe("717f2d989f4b80ee7e94071b8f2c9a78d24d0dc50b6448436d6c25acc89b6a8c");
