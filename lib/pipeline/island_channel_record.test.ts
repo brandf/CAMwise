@@ -196,7 +196,7 @@ describe("island shallow excursion record", () => {
   test("classifier emission: shallow notch and tab both record", () => {
     expect(islandContourFields(loop(SHALLOW_NOTCH), poly(SHALLOW_NOTCH)))
       .toEqual({
-        contour_factor: 5.425, contour_max_mm: 14.794, // stacked offsetLoop forms to ~14.79 (notch fills, body contour)
+        contour_factor: 5.425, contour_max_mm: 6.667, // chunk51 probe: offsetLoop forms to 6.66, null 6.67-9.99, form only at exactly d=10.00 (measure-zero, no band), null >=10.01; stacked 14.794 superseded
         contour_shallow_excursions: [[20, 1]],
       });
     expect(islandContourFields(loop(SHALLOW_TAB), poly(SHALLOW_TAB)))

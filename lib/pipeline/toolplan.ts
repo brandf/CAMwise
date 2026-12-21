@@ -1209,7 +1209,23 @@ function bogusWideRecordedHosts(
     if (
       typeof gap !== "number" || !Number.isFinite(gap) || gap < 0 ||
       !plausibleRecordBox(ib) || !inside(ib, merged) ||
-      childBoxes.some((cb) => inside(ib, cb))
+      // Child-contained exemption premise is the child
+      // subtraction standing (suite-debt chunk51): a gap
+      // above every containing child's side gap refutes the
+      // child host (islandoutsidechild), so the island
+      // prices as the parent island its record describes
+      // and the bogus-wide clamp applies to that parent
+      // form — exempting it priced full loops + child +
+      // island (43.867) with neither subtraction nor clip.
+      (childBoxes.some((cb) => inside(ib, cb) && gap <= sideGap(ib, cb) + 0.002) ||
+        // Beside other islands the attribution/completion
+        // gate owns the refusal (childhostattrib chunk45:
+        // refuted child beside an attributed clip prices
+        // whole 78.412); the clamp must not invent the
+        // completion that gate refuses. Sole-island form
+        // attribution is complete via the ring host proof.
+        ((e.islands?.length ?? 0) !== 1 &&
+          childBoxes.some((cb) => inside(ib, cb))))
     ) return;
     if (isl.loop_index !== undefined) {
       // Attributed: the named host only, never reassigned.

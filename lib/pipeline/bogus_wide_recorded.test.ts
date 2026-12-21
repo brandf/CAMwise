@@ -390,14 +390,25 @@ describe("standing forms byte-identical (no host invented)", () => {
     }
   });
 
-  test("child-hosted bogus 20: child subtraction stands, no parent clip invented", () => {
+  test("child-contained bogus 20: refuted child host, parent clamp composes", () => {
+    // Suite-debt chunk51 composition: gap 20 exceeds the
+    // child bbox side gap 4.5, so islandoutsidechild
+    // refutes the child host (genuine child + overstated
+    // gap prices as the parent island its record
+    // describes) and the bogus-wide clamp then applies to
+    // that parent form. Stacked price was 43.867 (full
+    // loops + child + island, neither subtraction nor
+    // clip); composed: loop 0 + island clipped, clean
+    // loop + child contour stand, 25.172. Consistent-gap
+    // child form (gap 4.5 / absent) still subtracts at
+    // 24.406 with no clip note (probe chunk51).
     const L = layer({ est: { child_outers: [{
       bbox_mm: [30, 25, 80, 75] as Bbox, perimeter_mm: 200, shrink: 6.283,
       start_mm: [80, 50] as [number, number],
     }] } });
-    expect(fin(L, "EM6.35")!.seconds).toBeCloseTo(24.4, 1);
-    expect(fin(L, "EM6.35")!.note).not.toContain("clips loop");
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(24.406, 3);
+    expect(fin(L, "EM6.35")!.seconds).toBeCloseTo(25.2, 1);
+    expect(fin(L, "EM6.35")!.note).toContain("clips loop 1 of 2");
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(25.172, 3);
   });
 });
 
