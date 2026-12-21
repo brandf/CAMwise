@@ -267,6 +267,6 @@ describe("parent-outer channel pricing byte-identical", () => {
         contour_outer_notches: [[4, 20]],
       },
     };
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.176, 3); // guard 27.160 + capramp3d 0.016
   });
 });

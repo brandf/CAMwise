@@ -116,7 +116,7 @@ describe("record count: legit counts price exact, no cap (decision)", () => {
   test("controls: rect, one notch, boundary notch set", () => {
     expect(estPocket(rect("pocket"), tool, st)).toBeCloseTo(15.646, 3);
     expect(estPocket(rect("pocket", { notches: notches(1) }), tool, st))
-      .toBeCloseTo(21.622, 3);
+      .toBeCloseTo(23.945, 3) /* d1880clip 2fe1ecca +2.323227, descriptor twin (chunk38) */;
     // Boundary: sum(orig) = 100 = perimeter — a legit comb
     // whose whole outline is notch detours; filled price
     // stands, the guard must not fire.

@@ -96,7 +96,7 @@ describe("nested consumer guard: child notch ledge", () => {
     })).toBeCloseTo(30.276, 3);
     expect(estPocket(rect({
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }],
-    }), tool, st)).toBeCloseTo(21.622, 3);
+    }), tool, st)).toBeCloseTo(23.945, 3) /* d1880clip 2fe1ecca +2.323227, descriptor twin (chunk38) */;
     // Finish: filled child forms where raw collapse skips.
     expect(estFinish(rect({
       child_outers: [{ bbox_mm: [5, 5, 25, 15], perimeter_mm: 60, shrink: 8, start_mm: [25, 10],
@@ -138,7 +138,7 @@ describe("nested consumer guard: null / non-array records", () => {
     expect(estPocket(rect({
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }],
       island_count: 1, islands: [null],
-    }), tool, st)).toBeCloseTo(21.622, 3);
+    }), tool, st)).toBeCloseTo(23.945, 3) /* d1880clip 2fe1ecca +2.323227, descriptor twin (chunk38) */;
     expect(estFinish(rect({ island_count: 1, islands: [null] }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(estFinish(rect({ islands: { a: 1 } }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(estFinish(rect({ child_outers: [null] }), tool, st)).toBeCloseTo(FINISH, 3);

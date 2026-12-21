@@ -123,8 +123,9 @@ describe("THROUGH_CUT ring bbox: no reader, no emission (decision pin)", () => {
   test("stored/hand ring bbox never moves estProfile/estFinish", () => {
     const baseProfile = estProfile(throughCut(ABSENT), tool, st);
     const baseFinish = estFinish(throughCut(ABSENT), tool, st, []);
-    // Measured on base: 49.682625100914244 / 15.606548802682891.
-    expect(baseProfile).toBeCloseTo(49.682625100914244, 12);
+    // Measured on base: 49.682625100914244 / 15.606548802682891;
+    // + capramp3d 2 contours x 0.015782 = 49.714189 (chunk38).
+    expect(baseProfile).toBeCloseTo(49.71418897851764, 12);
     expect(baseFinish).toBeCloseTo(15.606548802682891, 12);
     const variants: Record<string, ReturnType<typeof ring>[]> = {
       valid: [ring(35.4, 8, [0, 0, 10, 10]), ring(209.949, 2 * Math.PI, [20, 0, 80, 60])],
