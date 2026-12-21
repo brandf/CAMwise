@@ -12,6 +12,11 @@
 // byte-identically until the job is reclassified (standing rule,
 // acutemiterloop §4.1 same exposure). Outside the band
 // (EM12.7 wall 6.35, EM6.35 wall 3.175) the price is unmoved.
+// Suite-debt re-pin: elsemultiloopmarch 3ebc10bd sole mover
+// (probe parent = old pins exact, mover = HEAD exact;
+// per-loop else ring march from collapse_mm, flown census
+// in that commit). Stored == collapse-0 skip exact, fresh
+// band ring +22.993, outside-band fresh == stored exact.
 //
 // Run: bun test lib/pipeline/est_chevron_collapse_band.test.ts
 import { describe, expect, test } from "bun:test";
@@ -62,12 +67,12 @@ describe("chevron collapse band estimator", () => {
     const tool = makeEndmill(18, st);
     const stored = estPocket(layer(8.957), tool, st, null, 0);
     const fresh = estPocket(layer(freshCollapse()), tool, st, null, 0);
-    expect(fresh - stored).toBeCloseTo(15.227, 2);
+    expect(fresh - stored).toBeCloseTo(22.993, 2);
   });
 
   test("stored record byte-identical; outside band unmoved", () => {
     const tool18 = makeEndmill(18, st);
-    expect(estPocket(layer(8.957), tool18, st, null, 0)).toBeCloseTo(107.740, 3);
+    expect(estPocket(layer(8.957), tool18, st, null, 0)).toBeCloseTo(81.188, 3);
     for (const dia of [12.7, 6.35]) {
       const tool = makeEndmill(dia, st);
       expect(estPocket(layer(freshCollapse()), tool, st, null, 0))

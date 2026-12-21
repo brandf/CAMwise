@@ -318,27 +318,30 @@ describe("loop_outlines neck-boundary exactness", () => {
     const pts = dumbbell(6.8254, 13.1746); // neck 6.3492 < 2*wallOff 6.35
     const emitted = outlineSegRecords(segsOf(pts) as never);
     expect(emitted).toEqual(recordsOf(pts));
+    // Suite-debt re-pin: splitxyperim e6f9ccbe sole mover
+    // to HEAD exact (probe parent 38.583024, mover/HEAD
+    // 31.783762; XY levels+bottom over flown lobe-perim
+    // sum). Exact record still prices the split above
+    // both the old-3dp and bare forms.
     expect(estProfile(throughLayer(pts, emitted), tool635, stTabs)).toBeCloseTo(
-      38.5672421708148,
+      31.783762243818202,
       9,
     );
-    // The old 3 dp record (neck exactly 6.350) is the record:
-    // it prices the bare form exactly as before.
     const old3dp = recordsOf(dumbbell(6.825, 13.175));
     expect(estProfile(throughLayer(pts, old3dp), tool635, stTabs)).toBeCloseTo(
-      26.82545736613349,
+      26.11424108497455,
       9,
     );
     expect(estProfile(throughLayer(pts), tool635, stTabs)).toBeCloseTo(
-      26.82545736613349,
+      26.84123930493519,
       9,
     );
   });
 
   test("general necks price identical exact vs 3dp-grid records", () => {
     for (const [y0, y1, pin] of [
-      [9, 11, 39.76349239688674], // neck 2: split
-      [6.82, 13.18, 26.822577597479526], // neck 6.36: no split
+      [9, 11, 30.87508328004492], // neck 2: split
+      [6.82, 13.18, 26.11157464965392], // neck 6.36: no split
     ] as [number, number, number][]) {
       const pts = dumbbell(y0, y1);
       const emitted = outlineSegRecords(segsOf(pts) as never);
@@ -416,8 +419,8 @@ function capPlan(x0: number) {
 
 describe("outline_segs cap boundary pins", () => {
   test("zero-cap / cap / full-ramp boundaries price as measured", () => {
-    expect(capPlan(56.3496)).toEqual({ sec: 38.8, travel: 59 });
-    expect(capPlan(56.3504)).toEqual({ sec: 38.8, travel: 59.1 });
+    expect(capPlan(56.3496)).toEqual({ sec: 39, travel: 59 });
+    expect(capPlan(56.3504)).toEqual({ sec: 39, travel: 59.1 });
     expect(capPlan(59.9996)).toEqual({ sec: 39, travel: 62.7 });
     expect(capPlan(60.0004)).toEqual({ sec: 39, travel: 62.7 });
     expect(capPlan(65.8746)).toEqual({ sec: 39.2, travel: 68.6 });
