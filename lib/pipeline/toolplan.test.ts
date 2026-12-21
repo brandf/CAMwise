@@ -1202,6 +1202,10 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // v426rampring0 re-pin (measured fresh 1029.4994): the slot
     // ring-0 ramp splits per loop over these records, +0.02 s
     // at 2 dp; tail/entry terms unchanged.
+    // Suite-debt chunk O: slotovercut e7dbcdbd slot rings at
+    // genWallOff 0.191 (oc 0.049): ring-0 merged length
+    // 66.777 -> 71.969 (+5.192 mm/level / feed 8 x 3 levels
+    // = +1.947, ramp hypot net +1.946); tail/entry unchanged.
     const layer = d060Layer();
     layer.est.loop_rings = [
       { perim_mm: 12.509, shrink: 8, collapse_mm: 0.238, notches: [
@@ -1226,7 +1230,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
     ];
     const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings(), null, 0, 0.049);
-    expect(got).toBeCloseTo(1029.50, 2);
+    expect(got).toBeCloseTo(1031.445, 2);
   });
 
   test("D18.80 filled clip model tracks motion (v426d1880clip)", () => {

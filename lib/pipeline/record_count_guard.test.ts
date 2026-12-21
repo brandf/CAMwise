@@ -263,6 +263,9 @@ describe("record count: host grid exact at boxInside tolerance edge", () => {
   // skipped ledge obstacles whose negative sdf forbids
   // ring intervals. Pre-fix 78007.606; gated, the ternary
   // path prices the forbidden intervals: 232585.820.
+  // Suite-debt chunk O: filledreclipphase composition
+  // -258.077, then d1880clip 2fe1ecca sole mover
+  // +21792.772 (probe parent/child); semantics unchanged.
   test("clear < 0: interval obstacle prefilter does not skip", () => {
     const tiny = makeEndmill(0.01, st);
     expect(estPocket(rect("pocket", {
@@ -272,6 +275,6 @@ describe("record count: host grid exact at boxInside tolerance edge", () => {
       islands: [{ perim_mm: 12.566, bbox_mm: [13, 8, 17, 12] as Bbox,
         start_mm: [17, 10] as [number, number],
         outward_mm: [1, 0] as [number, number] }],
-    }), tiny, st)).toBeCloseTo(232585.820, 3);
+    }), tiny, st)).toBeCloseTo(254120.515, 3);
   });
 });
