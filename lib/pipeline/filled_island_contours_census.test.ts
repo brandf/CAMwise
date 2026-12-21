@@ -170,6 +170,6 @@ describe("filled+island census decision pin (v426filledislandcontours)", () => {
     expect(a).toBe(b);
     expect(JSON.stringify(est)).toBe(snap);
     // Stored record predating island fields: filled-only.
-    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(118.30218748615303 // +APPROACH 0.200 exact, 6);
+    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(118.30218748615303, 6);
   });
 });

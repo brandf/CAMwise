@@ -180,10 +180,10 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
     expect(est(flatWide, 8)).toBeCloseTo(146.071025, 6);
     expect(est(flatWide, 3, 0.5)).toBeCloseTo(45.65953584415604, 6);
     // Drill profile is flat too (profileForPlanTool).
-    expect(est({ ...flatWide, kind: "drill" as const })).toBeCloseTo(46.65443908045129 // +APPROACH 0.200 exact, 6);
+    expect(est({ ...flatWide, kind: "drill" as const })).toBeCloseTo(46.65443908045129, 6);
     // Bull rc == 0 normalises flat (floorR = R), so it caps too.
     expect(est({ ...bull2, stepover_mm: 3.81, corner_radius_mm: 0 })).toBeCloseTo(
-      46.65443908045129 // +APPROACH 0.200 exact,
+      46.65443908045129,
       6,
     );
   });
@@ -199,13 +199,13 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
     const wide = { ...flat, stepover_mm: 3.81 };
     expect(est({ ...wide, kind: "ball-nose" as const })).toBeCloseTo(39.953565, 6);
     expect(est({ ...wide, kind: "v-bit" as const, angle_deg: 90 })).toBeCloseTo(
-      39.95356547545697 // +APPROACH 0.200 exact,
+      39.95356547545697,
       6,
     );
     // T-slot is outside the PlanTool kind union; a stored/hand
     // record carrying it must still price uncapped (floorR 0).
     expect(est({ ...wide, kind: "t-slot" } as unknown as PlanTool)).toBeCloseTo(
-      39.95356547545697 // +APPROACH 0.200 exact,
+      39.95356547545697,
       6,
     );
   });
