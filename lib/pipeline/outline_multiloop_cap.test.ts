@@ -47,7 +47,7 @@ const st = toolplanSettings({
   tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
 } as never);
 const tool = makeEndmill(6.35, st);
-const FULL_MULTI = 64.40855345029226; // measured fresh on base 919b377
+const FULL_MULTI = 64.45154742514573; // capramp3d composed +0.042994
 
 type Rec = import("../model/index.ts").OutlineSegRecord;
 type Anchor = [number, number, number, number];
@@ -163,7 +163,7 @@ describe("multi-loop outer profile: per-contour lead-in caps", () => {
     const unplaced = plan([drill(), multiLayer(), neighbour([[72, 20], [72, 80]])], false);
     expect(p01Seconds(unplaced)).toBe(64.4);
     // FULL_MULTI - 14.100/30 = 63.939 -> 63.9.
-    expect(p01Seconds(placed)).toBe(63.9);
+    expect(p01Seconds(placed)).toBe(64.0); // capramp3d composed +0.043, rounding
   });
 
   test("zero-cap contour: tangent neighbour prices 0 for that contour only", () => {

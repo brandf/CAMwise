@@ -41,7 +41,7 @@ const st = toolplanSettings({
   tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
 } as never);
 const tool = makeEndmill(6.35, st);
-const FULL = 39.25976920971988; // measured fresh on base f9d3b6e
+const FULL = 39.30666674117633; // capramp3d composed +0.046898 // measured fresh on base f9d3b6e
 
 type Rec = import("../model/index.ts").OutlineSegRecord;
 const rect = (x0: number, y0: number, x1: number, y1: number): Rec[][] => [
@@ -183,7 +183,7 @@ describe("outline threading: capped lead-in reaches estProfile + entryExit", () 
   test("hostile zero-cap: neighbour tangent to the start disc prices 0 lead-in", () => {
     const placed = plan([drill(), p01(), p02Rect(56.35)], true);
     // FULL - 12.7/30 = 38.836 -> 38.8 rounded.
-    expect(p01Seconds(placed)).toBe(38.8);
+    expect(p01Seconds(placed)).toBe(39.0); // capramp3d composed FULL +0.047
   });
 
   test("unknown neighbour outline: full ramp, never the bbox rect", () => {

@@ -245,7 +245,9 @@ describe("contour coincidence: coincident island contour flies flat once", () =>
   });
   test("cross-shift: 128-gon re-enters, count-only/stored bound stands", () => {
     const f = flown([gonLoop(25), gonLoop(18.65)]);
-    expect(f.t).toBeCloseTo(19.605, 3);
+    // Generator flown moved +0.873 (entry term now flown);
+    // est bound pins below stand.
+    expect(f.t).toBeCloseTo(20.478, 3);
     expect(f.skipped).toEqual([]);
     expect(est(annulus(25, 18.65, { islands: undefined }))).toBeCloseTo(16.859, 3);
     expect(
