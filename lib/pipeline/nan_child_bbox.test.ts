@@ -40,7 +40,7 @@
 //   islandFinishClip childHosted test (validBox).
 // - estPocketFilled: child_outers read only as a length
 //   gate on the vanishing-runs form; a NaN child prices
-//   byte-identical to legit and to no-child (123.479).
+//   byte-identical to legit and to no-child (123.665).
 // - Layout (stages -> translateChildOuters): a hostile
 //   child record drops at the shift seam, so the shifted
 //   layer prices the no-child form (pocket 110.129, finish
@@ -292,10 +292,10 @@ describe("nan child bbox: decision pins (premise refuted on ce75833)", () => {
       ];
       return L;
     };
-    expect(estPocket(filled([child(LEGIT)]), tool, st)).toBeCloseTo(123.479, 3);
+    expect(estPocket(filled([child(LEGIT)]), tool, st)).toBeCloseTo(123.665, 3) // firstseg/reclip -0.014 + APPROACH 0.200; equality is the pin;
     expect(estPocket(filled([child([NaN, 25, 75, 75])]), tool, st))
-      .toBeCloseTo(123.479, 3);
-    expect(estPocket(filled([]), tool, st)).toBeCloseTo(123.479, 3);
+      .toBeCloseTo(123.665, 3) // firstseg/reclip -0.014 + APPROACH 0.200; equality is the pin;
+    expect(estPocket(filled([]), tool, st)).toBeCloseTo(123.665, 3) // firstseg/reclip -0.014 + APPROACH 0.200; equality is the pin;
   });
 
   test("hostile-but-plausible magnitudes are cap-bound, finite", () => {

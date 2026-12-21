@@ -94,11 +94,11 @@ describe("intervalRing allocation census pins (v426intervalringalloc)", () => {
     expect(estPocket(layer(FILLED), makeEndmill(6.35, st), st))
       .toBe(118.30218748615303); // +APPROACH 0.200 exact
     expect(estPocket(CENTRE, makeEndmill(6.35, st), st))
-      .toBe(122.42389728131957);
+      .toBe(122.23930662047817); // firstseg/reclip composition -0.384591 + APPROACH 0.200; = interval_perf synthIsl pin
     expect(estPocket(CENTRE, makeEndmill(9.53, st), st))
-      .toBe(72.40252858842871);
+      .toBe(72.57525882194533); // composition -0.027270 + APPROACH 0.200; = interval_perf pin
     expect(estPocket(layer(FILLED), makeEndmill(9.53, st), st))
-      .toBe(68.35351401640403);
+      .toBe(68.55351401640404); // +APPROACH 0.200 exact (chunk2 missed)
   });
 
   test("hostile: NaN perim prices filled-only exact; covering/huge finite", () => {
