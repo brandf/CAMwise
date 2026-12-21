@@ -384,9 +384,9 @@ describe("GPU progressive playback on the real container job", () => {
   // equality that licenses reuse is pinned here: same slice /
   // move / time_s and gridsEqual vs the offline rebuild on the
   // same finished log. Serialised snapshot bytes are NOT
-  // identical: the captured grid allocates every prepass-seeded
-  // chunk (the CPU builder's snapshot shape), the rebuild only
-  // entry-touched chunks — same endpoints, larger file. The
+  // identical in shape only pre-snapprune: capture now prunes
+  // solid chunks (d735ad0d), so serialised bytes equal the
+  // rebuild's entry-touched bytes exact. The
   // delta log itself (data.bytes) is unchanged either way.
   test("finish reuses the snapshots captured during the run", async () => {
     const { dawn, p } = await gpuSession(containerPrep());
@@ -411,13 +411,15 @@ describe("GPU progressive playback on the real container job", () => {
       // Equality proof: the offline rebuild of the same log
       // (buildGridSnapshots replaces data.snapshots) produces the
       // same snapshot semantically — slice, move, time_s, grid —
-      // at a smaller serialised size (entry-touched chunks only).
+      // at the same serialised size: snapprune d735ad0d prunes
+      // solid chunks at capture, so captured bytes now equal
+      // the rebuild's entry-touched bytes exact (suite-debt).
       const rebuilt = buildGridSnapshots(data, p.prep);
       expect(rebuilt.map((s) => s.slice)).toEqual([7]);
       expect(rebuilt[0].move).toBe(captured[0].move);
       expect(rebuilt[0].time_s).toBe(captured[0].time_s);
       expect(gridsEqual(rebuilt[0].grid, captured[0].grid)).toBe(true);
-      expect(snapshotBytes(captured[0].grid)).toBeGreaterThan(snapshotBytes(rebuilt[0].grid));
+      expect(snapshotBytes(captured[0].grid)).toBe(snapshotBytes(rebuilt[0].grid));
     } finally {
       disposeGpuPlayback(p);
       dawn.dispose();
@@ -450,7 +452,7 @@ describe("GPU progressive playback on the real container job", () => {
         expect(rebuilt3[i].move).toBe(captured[i].move);
         expect(rebuilt3[i].time_s).toBe(captured[i].time_s);
         expect(gridsEqual(rebuilt3[i].grid, captured[i].grid)).toBe(true);
-        expect(snapshotBytes(captured[i].grid)).toBeGreaterThan(snapshotBytes(rebuilt3[i].grid));
+        expect(snapshotBytes(captured[i].grid)).toBe(snapshotBytes(rebuilt3[i].grid));
       }
     } finally {
       disposeGpuPlayback(p);
