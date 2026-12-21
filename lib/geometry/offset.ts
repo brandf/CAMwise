@@ -1940,6 +1940,19 @@ function offsetLoopRawDetailed(
     trace("per-segment offset array does not match loop");
     return null;
   }
+  // Hostile coordinates refuse (suite-debt chunk17): a NaN
+  // vertex priced a NaN-poisoned ring on sparse loops while
+  // Inf/dense forms already nulled — no invented geometry
+  // from non-finite input, uniform across loop sizes.
+  for (const s of loop.segs) {
+    const finite = s.kind === "line"
+      ? [s.p1.x, s.p1.y, s.p2.x, s.p2.y].every(Number.isFinite)
+      : [s.c.x, s.c.y, s.r, s.a0, s.a1].every(Number.isFinite);
+    if (!finite) {
+      trace("non-finite loop coordinate");
+      return null;
+    }
+  }
   if (!ccw) {
     segs = [...segs].reverse().map(segReverse);
     ds.reverse();

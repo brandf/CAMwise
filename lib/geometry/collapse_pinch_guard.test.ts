@@ -76,19 +76,22 @@ describe("loopCollapseMm pinch guard (v426collapsepinchguard)", () => {
     }
   });
 
-  test("rhombus/chevron collapse ~= 1 is ring-proof, not inradius", () => {
+  test("rhombus/chevron acute-miter forms; collapse is true collapse", () => {
+    // Superseded premise (chunk17): v426acutemiterloop fixed
+    // the acute-start null, so offsetLoop forms at EM3.175
+    // and pocketRings flies; collapse re-measures to the
+    // true form bound — rhombus 9.512 (inradius 9.487 +
+    // sliver), chevron 9.271 (single null from ~8.957, the
+    // offsetLoopAll lobe pocketRings' lobed march flies
+    // forms to 9.27, area 0.520 at 8.957 -> 0).
     const rhombus: [number, number][] = [[30, 0], [0, 10], [-30, 0], [0, -10]];
     const chevron: [number, number][] = [[0, 0], [40, 20], [0, 40], [10, 20]];
-    for (const shape of [rhombus, chevron]) {
-      // The generator's offsetLoop is null at EM3.175's wall
-      // offset, so a collapse at/below it correctly skips.
-      expect(forms(shape, 3.175)).toBe(false);
-      expect(emitted(shape)).toBeLessThanOrEqual(1.001);
-      expect(emitted(shape)).toBeGreaterThan(0.8);
-      // The trimming offsetter forms far past it (inradius
-      // regime) — collapse must not be read as that distance.
-      expect(offsetLoopAll(poly(shape).loop, -3.175).length).toBe(1);
-    }
+    expect(forms(rhombus, 3.175)).toBe(true);
+    expect(forms(chevron, 3.175)).toBe(true);
+    expect(emitted(rhombus)).toBe(9.512);
+    expect(emitted(chevron)).toBe(9.271);
+    expect(offsetLoopAll(poly(rhombus).loop, -3.175).length).toBe(1);
+    expect(offsetLoopAll(poly(chevron).loop, -3.175).length).toBe(1);
   });
 
   test("legit rect/circle/triangle collapse unmoved", () => {

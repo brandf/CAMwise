@@ -77,11 +77,9 @@ describe("incidentOffsets endpoint grid (v426incidentgrid)", () => {
     expect(offsetLoop(loop(sqPts), [1, NaN, 1, 1])).toBeNull();
     const dup = loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 40 }]);
     expect(summ(offsetLoop(dup, -3))).toEqual([4, 1156]);
-    const nanPt = offsetLoop(loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: NaN, y: 40 }, { x: 0, y: 40 }]), -3);
-    expect(nanPt?.length).toBe(4);
-    expect(Number.isNaN(Math.abs(areaOf(loopPoints({ segs: nanPt! }))))).toBe(true);
-    const infPt = offsetLoop(loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: Infinity, y: 40 }, { x: 0, y: 40 }]), -3);
-    expect(infPt?.length).toBe(4);
+    // Hostile coords refuse (null), never NaN/Inf rings (chunk17).
+    expect(offsetLoop(loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: NaN, y: 40 }, { x: 0, y: 40 }]), -3)).toBeNull();
+    expect(offsetLoop(loop([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: Infinity, y: 40 }, { x: 0, y: 40 }]), -3)).toBeNull();
     // Huge-coordinate squares: FP area shift at 1e9 and the
     // null verdict at 1e12 are base behaviour; the grid
     // fallback must not move either.

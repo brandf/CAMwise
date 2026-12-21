@@ -69,9 +69,9 @@ describe("distToLoop guard grid (v426distloopgrid)", () => {
     expect(offsetLoop(loop(gonPts(50)), NaN)).toBeNull();
     expect(offsetLoop(loop(gonPts(50)), Infinity)).toBeNull();
     const nanPts = gonPts(50); nanPts[10] = { x: NaN, y: 40 };
-    const nanOut = offsetLoop(loop(nanPts), -3);
-    expect(nanOut?.length).toBe(50);
-    expect(Number.isNaN(Math.abs(areaOf(loopPoints({ segs: nanOut! }))))).toBe(true);
+    // Hostile coord refuses (null), never a NaN-poisoned ring
+    // (chunk17; finite-coord guard in the capped scanner).
+    expect(offsetLoop(loop(nanPts), -3)).toBeNull();
     expect(summ(offsetLoop(loop(gonPts(200, 100, 1e6, -1e6)), -3))).toEqual([200, 29554.156982]);
     expect(summ(offsetLoop(loop(gonPts(200, 100, 1e9, 1e9)), -3))).toEqual([200, 30080]);
     const dup = gonPts(100); dup.splice(10, 0, { ...dup[10]! });

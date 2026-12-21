@@ -68,12 +68,15 @@ describe("offset connect index (v426offsetconnectindex)", () => {
 
   test("flatStats raster/strip/fallback pins", () => {
     const a = vcarveFlatStats(gon(200), 6, 0.5, { rasterInsetMm: 6 });
+    // Connected raster (chunk17): across travel folds into
+    // feed exactly (7263.301 + 105.641 = 7368.942), plunges
+    // 137 -> 1, lines/boundary unmoved.
     expect([r3(a.feedMm), a.plunges, r3(a.acrossMm), a.lines, r3(a.boundaryFeedMm), a.boundaryPlunges])
-      .toEqual([7263.301, 137, 105.641, 137, 213.615, 1]);
+      .toEqual([7368.942, 1, 0, 137, 213.615, 1]);
     const b = vcarveFlatStats(arcs(180), 6, 2, { rasterInsetMm: 6 });
-    expect([r3(b.feedMm), b.plunges, r3(b.acrossMm), b.lines]).toEqual([1810.342, 35, 105.076, 35]);
+    expect([r3(b.feedMm), b.plunges, r3(b.acrossMm), b.lines]).toEqual([1915.418, 1, 0, 35]); // connected: +105.076 across
     const c = vcarveFlatStats(rect(), 6, 0.5, { rasterInsetMm: 6 });
-    expect([r3(c.feedMm), c.plunges, r3(c.acrossMm), c.lines]).toEqual([9318.676, 137, 68, 137]);
+    expect([r3(c.feedMm), c.plunges, r3(c.acrossMm), c.lines]).toEqual([9386.676, 1, 0, 137]); // connected: +68 across
     const d = vcarveFlatStats(gon(65), 6, 1);
     expect([r3(d.feedMm), d.plunges, r3(d.acrossMm), d.lines]).toEqual([3549.959, 1, 0, 33]);
     const e = vcarveFlatStats(gon(65), 6, 0.5, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });

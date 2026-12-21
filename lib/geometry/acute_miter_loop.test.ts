@@ -87,12 +87,14 @@ describe("acute-miter loop start forms the ring offsetLoopAll forms", () => {
       expect(r.rings.length).toBe(3); // d = 3.175, 5.715, 8.255
     }
     // Rotated-start collapse on base (the honest value): rhombus
-    // 9.512 (inradius 9.487 + sliver tolerance), chevron 8.957,
+    // 9.512 (inradius 9.487 + sliver tolerance), chevron 9.271
+    // (chunk17: single offset null from ~8.957, but the
+    // offsetLoopAll lobe pocketRings flies forms to 9.27),
     // tri 4.881. Acute-start reported 1.001 / 1.001 / 0.241.
     expect(loopCollapseMm(polyLoop(RHOMBUS), loopPoints(polyLoop(RHOMBUS))))
       .toBeCloseTo(9.512, 2);
     expect(loopCollapseMm(polyLoop(CHEVRON), loopPoints(polyLoop(CHEVRON))))
-      .toBeCloseTo(8.957, 2);
+      .toBeCloseTo(9.271, 2);
     expect(loopCollapseMm(polyLoop(TRI), loopPoints(polyLoop(TRI))))
       .toBeCloseTo(4.881, 2);
   });

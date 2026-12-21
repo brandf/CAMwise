@@ -198,10 +198,13 @@ describe("readDxfLoops == dxfEntitiesToLoops == manual assembly", () => {
 });
 
 describe("input-domain differences (pinned, intentional)", () => {
-  test("text parser trims layer names; typed entities are verbatim", () => {
+  test("layer names verbatim on both paths (chunk17)", () => {
+    // Parser layer-name verbatim rule (dxf_read: code 8 never
+    // trimmed, ezdxf semantics) supersedes the trim pin:
+    // text and typed paths now agree exactly.
     const text = dxfOf(line(" L ", 0, 0, 10, 0));
-    expect([...readDxfLoops(text).keys()]).toEqual(["L"]);
-    expect(extractEntities(text).map((e) => e.layer)).toEqual(["L"]);
+    expect([...readDxfLoops(text).keys()]).toEqual([" L "]);
+    expect(extractEntities(text).map((e) => e.layer)).toEqual([" L "]);
     const typed: DxfEntity[] = [{ layer: " L ", type: "LINE", x1: 0, y1: 0, x2: 10, y2: 0 }];
     expect([...dxfEntitiesToLoops(typed).keys()]).toEqual([" L "]);
   });
