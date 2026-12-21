@@ -10828,6 +10828,52 @@ function sqdiscmultisplitDrops(collapse: unknown, width: unknown, wallOff: numbe
   );
 }
 
+/** Per-loop bbox collapse bounds (suite-debt chunk O):
+ * collapse_mm 9999 (never-collapses cap) reads as cutting
+ * in the march / entry / tail consumers although no ring
+ * can form past the loop's own bbox half-width (inradius
+ * <= min bbox dim / 2; sliver band +0.03, as
+ * pocketPerLoopBboxEmpty) — mixed 80x12+80x40 at oc-10
+ * priced 33.190 vs the plausible-collapse twin / single
+ * cutting loop 16.945. Bound each loop at minDim/2 + 0.03
+ * only when the per-loop bboxes are consistent with the
+ * merged descriptors (contained, union reproduces merged,
+ * perim spans its bbox, min_width does not refute the
+ * claimed min dim); absent/hostile bboxes bound nothing. */
+function loopBboxCollapseBounds(
+  layer: PlanInputLayer,
+  rings: LoopRingFit[],
+): (number | null)[] {
+  const bounds: (number | null)[] = rings.map(() => null);
+  const merged = layer.est.bbox_mm;
+  if (!plausibleBbox(merged)) return bounds;
+  const minWidth = minWidthMm(layer.est);
+  const union: [number, number, number, number] =
+    [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    const b = r.bbox_mm;
+    if (!plausibleBbox(b)) return bounds;
+    const w = b[2] - b[0];
+    const h = b[3] - b[1];
+    if (b[0] < merged[0] - 0.01 || b[1] < merged[1] - 0.01 ||
+        b[2] > merged[2] + 0.01 || b[3] > merged[3] + 0.01 ||
+        r.perim_mm < 2 * Math.max(w, h) - 0.01 ||
+        Math.min(w, h) < minWidth - 0.03) return bounds;
+    union[0] = Math.min(union[0], b[0]);
+    union[1] = Math.min(union[1], b[1]);
+    union[2] = Math.max(union[2], b[2]);
+    union[3] = Math.max(union[3], b[3]);
+  }
+  if (union.some((v: number, i: number) => Math.abs(v - merged[i]!) > 0.01)) {
+    return bounds;
+  }
+  rings.forEach((r, i) => {
+    const b = r.bbox_mm!;
+    bounds[i] = Math.min(b[2] - b[0], b[3] - b[1]) / 2 + 0.03;
+  });
+  return bounds;
+}
+
 function pocketCuttingRings(
   layer: PlanInputLayer,
   toolR: number,
@@ -10836,11 +10882,15 @@ function pocketCuttingRings(
 ): LoopRingFit[] | null {
   const rings = pocketLoopRings(layer, contours);
   if (rings === null) return null;
+  const bboxBounds = loopBboxCollapseBounds(layer, rings);
   return rings.filter((r, i) => {
     const filled = ringFilled(r, toolR);
     if (tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR))) && !bandFormsAt(r.collapse_bands_mm, genWallOff)) return false;
+    const effCollapse = bboxBounds[i] === null
+      ? r.collapse_mm
+      : Math.min(r.collapse_mm, bboxBounds[i]!);
         return (
-      (r.collapse_mm > genWallOff &&
+      (effCollapse > genWallOff &&
         !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) &&
         !sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) ||
       bandFormsAt(r.collapse_bands_mm, genWallOff) || filled ||
@@ -12359,20 +12409,25 @@ export function estPocket(
       // min(mrrT, .) cap bounds it at today's price.
       const rings = pocketLoopRings(layer, contours);
       if (rings !== null && !rings.some((r) => r.notches.some((n) => isLedgeNotch(n, toolR)))) {
+        const bboxBounds = loopBboxCollapseBounds(layer, rings);
         let ringLen = 0.0;
         let gapSum = 0;
         const ring0Lens: number[] = [];
-        for (const r of rings) {
+        for (let ri = 0; ri < rings.length; ri++) {
+          const r = rings[ri]!;
           // tangmix exact window: collapse reads past
           // genWallOff but no ring flies — march nothing.
           if (tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR))) && !bandFormsAt(r.collapse_bands_mm, genWallOff)) continue;
+          const collapseBound = bboxBounds[ri] === null
+            ? r.collapse_mm
+            : Math.min(r.collapse_mm, bboxBounds[ri]!);
           const sf = trimmedShrinkFactor(
-            r.shrink, r.perim_mm, genWallOff, r.collapse_mm > genWallOff,
+            r.shrink, r.perim_mm, genWallOff, collapseBound > genWallOff,
           );
           let nRings = 0;
           for (let k = 0; k <= 10000; k++) {
             const d = genWallOff + k * pitch;
-            if (d >= r.collapse_mm - 1e-9) break;
+            if (d >= collapseBound - 1e-9) break;
             const lenK = r.perim_mm - sf * d;
             if (lenK <= 0) break;
             if (k === 0) ring0Lens.push(lenK);
@@ -12688,11 +12743,15 @@ export function estPocket(
   // (not the ramp length — the ramp term above is per-level only).
   const rings = pocketLoopRings(layer, contours);
   if (rings !== null) {
+    const bboxBounds = loopBboxCollapseBounds(layer, rings);
     let tailLen = 0;
     for (const [i, r] of rings.entries()) {
       const filled = ringFilled(r, toolR);
+      const effCollapse = bboxBounds[i] === null
+        ? r.collapse_mm
+        : Math.min(r.collapse_mm, bboxBounds[i]!);
       const skipped =
-        (r.collapse_mm <= genWallOff ||
+        (effCollapse <= genWallOff ||
           sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) ||
           sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff) ||
           tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR)))) &&

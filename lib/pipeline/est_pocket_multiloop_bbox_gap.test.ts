@@ -113,7 +113,11 @@ describe("multi-loop per-loop bbox proven-empty guard", () => {
         ],
       },
     } as Parameters<typeof estPocket>[0];
-    expect(estPocket(mixed, tool, st, null, 0, -10)).toBeCloseTo(63.42, 3);
+    // Suite-debt chunk O CODE FIX: capped collapse (9999)
+    // march/entry/tail now bound by per-loop bbox half+0.03;
+    // mixed = plausible-collapse twin = single 80x40 loop
+    // exact (was 63.420 absent-form, 33.190 march-only).
+    expect(estPocket(mixed, tool, st, null, 0, -10)).toBeCloseTo(16.945, 3);
   });
 
   test("hostile records never prove empty, stay finite", () => {
