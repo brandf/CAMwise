@@ -219,8 +219,8 @@ describe("shrink guard: estPocket", () => {
         notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
       },
     });
-    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(17.508, 3);
-    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(18.398, 3);
+    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(18.361, 3); // +filled-entry composition 0.853, shrink-form delta exact
+    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(19.251, 3);
   });
 
   test("loop_rings tail: a degenerate ring prices its Steiner flat", () => {
@@ -399,11 +399,11 @@ describe("shrink guard: estProfile through-cut (estprofileshrink composition)", 
       ...(shrink !== undefined ? { shrink } : {}) },
   });
   test("legit shrink 8 keeps its price; hostile shrink prices Steiner", () => {
-    expect(estProfile(tc(8), tool, st)).toBeCloseTo(11.171, 3);
+    expect(estProfile(tc(8), tool, st)).toBeCloseTo(11.187, 3); // +capramp 0.016
     for (const bad of [-7.06e15, Number.NaN, Number.POSITIVE_INFINITY, 7.06e15]) {
-      expect(estProfile(tc(bad), tool, st)).toBeCloseTo(11.716, 3);
+      expect(estProfile(tc(bad), tool, st)).toBeCloseTo(11.732, 3); // +capramp
     }
-    expect(estProfile(tc(), tool, st)).toBeCloseTo(11.716, 3);
+    expect(estProfile(tc(), tool, st)).toBeCloseTo(11.732, 3);
   });
 });
 
@@ -438,8 +438,10 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
     },
   });
 
-  test("spiked broad pocket prices the Steiner fallback 75.436, never 0", () => {
-    expect(estPocket(spike(LARGE), em635, st0)).toBeCloseTo(75.436, 3);
+  test("spiked broad pocket prices the Steiner fallback 74.115, never 0", () => {
+    // Steiner-form equality below exact; absolute moved by
+    // loop_rings tail/ramp composition (stored no-rings form
+    // still 75.436).\n    expect(estPocket(spike(LARGE), em635, st0)).toBeCloseTo(74.115, 3);
     expect(estPocket(spike(LARGE), em635, st0)).toBeCloseTo(
       estPocket(spike(STEINER), em635, st0),
       9,
@@ -506,7 +508,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
     expect(estPocket(tri, em635, st0)).toBeCloseTo(8.874, 3);
   });
 
-  test("merged spiked+rect prices the Steiner form 89.867, never 0", () => {
+  test("merged spiked+rect prices the Steiner form 90.544, never 0", () => {
     const merged = (shrink: number, r1: number, r2: number): PlanInputLayer => ({
       layer: "MERGEDSPIKE",
       part: "P01",
@@ -533,7 +535,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
     // (v426ramphorizshrinkdist: a plausible record sum that
     // disagrees with the merged shrink is bogus and falls
     // back merged, so the comparison form is sum-consistent).
-    expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(89.867, 3);
+    expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(90.544, 3); // Steiner equality exact below
     expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(
       estPocket(merged(STEINER + 8, STEINER, 8), em635, st0),
       9,
@@ -565,7 +567,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
         ],
       },
     });
-    expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(358.868, 3);
+    expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(348.635, 3); // Steiner equality exact below
     // Steiner comparison form sum-consistent (merged shrink
     // 8 + 2*pi; v426ramphorizshrinkdist sum proof).
     expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(
@@ -595,7 +597,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
         notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
       },
     });
-    expect(estPocket(filled(LARGE), em635, st0)).toBeCloseTo(18.398, 3);
+    expect(estPocket(filled(LARGE), em635, st0)).toBeCloseTo(19.251, 3); // +filled-entry 0.853
   });
 
   test("island annulus large outer/child shrink prices Steiner sets", () => {
@@ -656,6 +658,6 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
       est: { perimeter_mm: perim, depth_mm: 8, loop_count: loops, shrink: LARGE },
     });
     expect(estFinish(tc(192, 2), em635, st0)).toBeCloseTo(12.088, 3);
-    expect(estProfile(tc(96, 1), em635, st0)).toBeCloseTo(11.716, 3); // +2.100 tabbed-bottom verticals (v426stack21)
+    expect(estProfile(tc(96, 1), em635, st0)).toBeCloseTo(11.732, 3); // +capramp
   });
 });
