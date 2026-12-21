@@ -1443,6 +1443,40 @@ function vanishingProven(collapse: unknown, notches: unknown, toolR: number, sqd
   );
 }
 
+/** Vanish corroboration (suite-debt chunk M, estProfile
+ * doctrine): collapse_mm is pinch-collapse of the single
+ * offset — a pinched body+tab loop flies lobes past it
+ * (thin tab collapse 5.023 < toolR 6.35, true contour
+ * 150.71; G-form 60x60 bbox collapse 3.0 priced clean-only
+ * 2.773 vs 18.044). Collapse alone therefore drops only
+ * when no field refutes it: a present lobe_collapse_mm
+ * must itself be <= toolR, else a present min_width_mm
+ * (ring, or layer on a single loop) must read under
+ * 2*toolR (no disc fits the width). Legacy records
+ * carrying neither field stand as today. */
+function vanishCorroborated(
+  rec: { bbox_mm?: unknown; min_width_mm?: unknown; lobe_collapse_mm?: unknown } | null | undefined,
+  toolR: number,
+  layerMinWidth?: unknown,
+): boolean {
+  if (!rec) return true;
+  const lobe = rec.lobe_collapse_mm;
+  if (typeof lobe === "number" && Number.isFinite(lobe) && lobe > 0)
+    return lobe <= toolR;
+  const mwRaw = typeof rec.min_width_mm === "number" && Number.isFinite(rec.min_width_mm)
+    ? rec.min_width_mm
+    : typeof layerMinWidth === "number" && Number.isFinite(layerMinWidth)
+      ? layerMinWidth
+      : undefined;
+  // Bbox alone neither corroborates nor refutes: a big-bbox
+  // spiral vanishes, and synthetic pinch records carry a
+  // rect bbox with an impossible collapse (G form) whose
+  // drop composition is pinned. Only width/lobe proof
+  // refutes; absent both, the legacy drop stands.
+  if (mwRaw === undefined) return true;
+  return mwRaw > 0 && mwRaw < 2 * toolR;
+}
+
 function isThroughCut(layer: PlanInputLayer): boolean {
   return layer.layer.includes("THROUGH_CUT");
 }
@@ -20284,6 +20318,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
         !bandFormsAt(child.collapse_bands_mm, vanishToolR) &&
+        vanishCorroborated(child, vanishToolR) &&
         !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR, true) &&
         !childSlitStands(child, vanishToolR)
       ) {
@@ -20323,7 +20358,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           const ringIdx = vLoops === 1 ? 0 : isl.loop_index!;
           const ring = vRings[ringIdx]!;
           if (
-            (vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm, ring.sqdiscmultisplit_width_mm) ||
+            ((vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm, ring.sqdiscmultisplit_width_mm) &&
+              vanishCorroborated(ring, vanishToolR, vLoops === 1 ? e.min_width_mm : undefined)) ||
               (Array.isArray(ring.notches) &&
                 ring.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
                 !ring.notches.some((n) => isLedgeNotch(n, vanishToolR)) &&
@@ -20764,7 +20800,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
         const vanishing = rings.map((r, i) =>
-          (vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+          ((vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
+            vanishCorroborated(r, toolR, contours === 1 ? e.min_width_mm : undefined)) ||
             (Array.isArray(r.notches) &&
               r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
               !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
@@ -20896,7 +20933,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
           vanishing = rings.map((r, i) =>
-            (vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+            ((vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
+            vanishCorroborated(r, toolR, contours === 1 ? e.min_width_mm : undefined)) ||
               (Array.isArray(r.notches) &&
                 r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
                 !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&

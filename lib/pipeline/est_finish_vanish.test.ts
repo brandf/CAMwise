@@ -227,9 +227,12 @@ describe("estFinish: vanishing loops price no flat/entry", () => {
     // the flown form; consistent non-vanishing rings price
     // the per-loop helical form; inconsistent records keep
     // the even-split base byte-identical.
-    const flownForm = (205 + Math.hypot(205, 8)) / 30 + 0.96;
     const perLoop = 15.425201272527453;
-    const expected = [flownForm, perLoop, perLoop, perLoop, perLoop, base, base, base];
+    // Filled-notch form: named residual (chunk M) — ledge
+    // record proves no filled-outline collapse, filled
+    // exception stands, safe over-price perLoop vs
+    // flown-form (205+hypot(205,8))/30+0.96 = 14.631868.
+    const expected = [perLoop, perLoop, perLoop, perLoop, perLoop, base, base, base];
     cases.forEach((rings, i) => {
       expect(estFinish(pocket({ ...est, loop_rings: rings }), tool, st, []))
         .toBeCloseTo(expected[i]!, 9);

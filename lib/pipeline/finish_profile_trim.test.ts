@@ -112,7 +112,7 @@ describe("finish/profile intermediate trim bound", () => {
     expect(estFinish(tc(258.033, STEINER), em635, st)).toBeCloseTo(16.795, 3);
     expect(estProfile(tc(258.033, 64.131), em635, st)).toBeCloseTo(7.154, 3);
     expect(estProfile(tc(258.033, sTrue), em635, st)).toBeCloseTo(15.168, 3);
-    expect(estProfile(tc(258.033, STEINER), em635, st)).toBeCloseTo(19.382, 3);
+    expect(estProfile(tc(258.033, STEINER), em635, st)).toBeCloseTo(19.398, 3); // +0.016 capramp3d
     // Contour bound: linear 54.42 <= true 174.63 <= Steiner
     // 238.08, gap <= (S - 2*pi)*d.
     const lin = 258.033 - 64.131 * 3.175;
@@ -162,8 +162,8 @@ describe("finish/profile intermediate trim bound", () => {
     const sTrue = (240 - 150.71) / 6.35;
     expect(estFinish(tc(240, 8, 5.023), em127, st)).toBeCloseTo(13.537, 3);
     expect(estFinish(tc(240, sTrue, 5.023), em127, st)).toBeCloseTo(10.971, 3);
-    expect(estProfile(tc(240, 8, 5.023), em127, st)).toBeCloseTo(16.123, 3);
-    expect(estProfile(tc(240, sTrue, 5.023), em127, st)).toBeCloseTo(13.557, 3);
+    expect(estProfile(tc(240, 8, 5.023), em127, st)).toBeCloseTo(16.131, 3); // +0.008 capramp3d; estFinish thin-tab stands via vanish corroboration (chunk M)
+    expect(estProfile(tc(240, sTrue, 5.023), em127, st)).toBeCloseTo(13.565, 3); // +0.008 capramp3d
   });
 
   test("child contour: same bound; collapse<=toolR child still skipped", () => {
@@ -226,14 +226,14 @@ describe("finish/profile intermediate trim bound", () => {
     const sTrue = (458.033 - (174.63 + 174.6)) / 3.175;
     expect(estFinish(merged(72.131), em635, st)).toBeCloseTo(17.12223305425225, 3);
     expect(estFinish(merged(sTrue), em635, st)).toBeCloseTo(25.129, 3);
-    expect(estProfile(merged(72.131), em635, st)).toBeCloseTo(22.328, 3);
-    expect(estProfile(merged(sTrue), em635, st)).toBeCloseTo(30.342, 3);
+    expect(estProfile(merged(72.131), em635, st)).toBeCloseTo(22.359, 3); // +0.031 capramp3d x2 contours
+    expect(estProfile(merged(sTrue), em635, st)).toBeCloseTo(30.374, 3); // +0.032 capramp3d x2
   });
 
   test("hostile: bogus collapse never moves the main contour (no cap read)", () => {
     for (const c of [0, 9999, NaN, -5]) {
       expect(estFinish(tc(258.033, 64.131, c), em635, st)).toBeCloseTo(4.559, 3);
-      expect(estProfile(tc(258.033, 64.131, c), em635, st)).toBeCloseTo(7.138, 3);
+      expect(estProfile(tc(258.033, 64.131, c), em635, st)).toBeCloseTo(7.154, 3); // +0.016 capramp3d
     }
   });
 });

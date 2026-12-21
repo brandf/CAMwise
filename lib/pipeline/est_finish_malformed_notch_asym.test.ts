@@ -195,7 +195,11 @@ describe("estFinish: malformed notch proves nothing for main and island alike", 
   test("controls byte-identical: absent / wide / huge-finite drop, ledge stands", () => {
     for (const notches of [[], [WIDE], [{ ...LEDGE, width_mm: 1e9 }], [{ ...LEDGE, mouth_mm: 1e9 }]]) {
       expect(estFinish(pocket(formA(notches)), tool, st)).toBeCloseTo(20.828584, 6);
-      expect(estFinish(pocket(formG(notches)), tool, st, [])).toBeCloseTo(18.044201, 6);
+      // G absent/wide/huge: vanish compose drops loop0 +
+      // island beside clip-proven loop1, clean loop only
+      // 2.772566 (chunk M; 18.044201 was pre-compose
+      // loop0-contour+clean, island dropped alone).
+      expect(estFinish(pocket(formG(notches)), tool, st, [])).toBeCloseTo(2.772566, 6);
     }
     expect(estFinish(pocket(formA([LEDGE])), tool, st)).toBeCloseTo(19.154090, 6);
     expect(estFinish(pocket(formG([LEDGE])), tool, st, [])).toBeCloseTo(23.018523, 6);

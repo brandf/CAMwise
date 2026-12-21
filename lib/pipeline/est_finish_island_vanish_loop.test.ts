@@ -236,7 +236,11 @@ describe("estFinish: vanishing-island controls price as today", () => {
       ...A,
       loop_rings: [ring(52, 8, 3.0, [0, 0, 20, 6], [notch]), A.loop_rings[1]!],
     };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(12.202823, 6) /* filled outline 6 mm wide vanishes at toolR; B+C stack measured fresh */;
+    // Named residual (header): ledge record proves no
+    // filled-outline collapse, vanishingProven filled
+    // exception stands — safe over-price 19.154090 vs
+    // flown-form 12.202823 (chunk M decision pin).
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(19.154090, 6);
   });
 
   test("hostile collapse values never drop", () => {
