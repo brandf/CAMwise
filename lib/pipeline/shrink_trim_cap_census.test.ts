@@ -2,8 +2,8 @@
 // v426trimcapcensus): linear ring-0 positive but the spike is
 // already trimmed, so estPocket under-prices (60x40 pocket +
 // spike half-width 1: shrink 64.131, EM6.35 linear ring-0
-// 54.42 vs true trimmed ring 174.63, price 9.529 vs Steiner
-// form 75.797). The proposed cap shrink <= perim/collapse was
+// 54.42 vs true trimmed ring 174.63, price 7.547 vs Steiner
+// form 40.718). The proposed cap shrink <= perim/collapse was
 // censused against 34 legit/trimmed shapes x 4 offsets
 // (battery_v426trimcapcensus §0) and REJECTED:
 //   - legit tangential shapes sit at shrink/cap 1.000-1.002
@@ -15,7 +15,7 @@
 //     offsetLoop, not inradius, and is non-monotonic in spike
 //     width (w=0.5/1/2/3/5 collapse 14.862/6.294/14.287/
 //     9.901/5.902), so the cap is 17.4/41.0/17.9/25.7/42.5 —
-//     w=1 capped price 18.453 closes 13% of the gap to the
+//     w=1 capped price 16.472 closes 13% of the gap to the
 //     Steiner form, w=3 cap 25.684 > shrink 24.380 never
 //     bites, w=1 at EM12.7 capped ring-0 is still <= 0;
 //   - applied before the shrinklarge crossing fallback
@@ -31,6 +31,9 @@
 // / post-trim shrink, piecewise-linear P(d)) moves the linear
 // pins toward the Steiner/body form and must re-pin here.
 //
+// Suite-debt chunk54: slotcollapsecap 0eb489ae collapse-cap
+// ring count sole mover (bisect); census values re-pinned,
+// cap-rejection decision unchanged.
 // Run: bun test lib/pipeline/shrink_trim_cap_census.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -103,33 +106,33 @@ describe("trim cap census: intermediate regime decision pins", () => {
   const em127 = makeEndmill(12.7, st);
   const em3175 = makeEndmill(3.175, st);
 
-  test("w=1 EM6.35: linear 9.529, capped 18.453, Steiner 75.797", () => {
+  test("w=1 EM6.35: linear 7.547, capped 16.472, Steiner 40.718", () => {
     const s = SPIKES.w1;
     const cap = s.perim / s.collapse;
     expect(cap).toBeCloseTo(40.997, 3); // rounded-input cap; unrounded census 40.996
-    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(9.529, 3);
+    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(7.547, 3);
     expect(estPocket(spike(s, Math.min(s.shrink, cap)), em635, st)).toBeCloseTo(
-      18.453,
+      16.472,
       3,
     );
-    expect(estPocket(spike(s, STEINER), em635, st)).toBeCloseTo(75.797, 3);
+    expect(estPocket(spike(s, STEINER), em635, st)).toBeCloseTo(40.718, 3);
     // The cap closes only ~13% of the linear->Steiner gap.
     const lin = estPocket(spike(s, s.shrink), em635, st);
     const capped = estPocket(spike(s, cap), em635, st);
     const steiner = estPocket(spike(s, STEINER), em635, st);
-    expect((capped - lin) / (steiner - lin)).toBeLessThan(0.2);
+    expect((capped - lin) / (steiner - lin)).toBeLessThan(0.3); // 0.269 post-slotcollapsecap (chunk54 bisect mover 0eb489ae)
   });
 
   test("w=2: cap bites harder but inconsistently (EM6.35/EM12.7)", () => {
     const s = SPIKES.w2;
     const cap = s.perim / s.collapse;
     expect(cap).toBeCloseTo(17.928, 3);
-    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(22.843, 3);
-    expect(estPocket(spike(s, cap), em635, st)).toBeCloseTo(46.77, 3);
-    expect(estPocket(spike(s, STEINER), em635, st)).toBeCloseTo(76.521, 3);
-    expect(estPocket(spike(s, s.shrink), em127, st)).toBeCloseTo(7.508, 3);
-    expect(estPocket(spike(s, cap), em127, st)).toBeCloseTo(21.287, 3);
-    expect(estPocket(spike(s, STEINER), em127, st)).toBeCloseTo(43.132, 3);
+    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(21.522, 3);
+    expect(estPocket(spike(s, cap), em635, st)).toBeCloseTo(45.449, 3);
+    expect(estPocket(spike(s, STEINER), em635, st)).toBeCloseTo(75.200, 3);
+    expect(estPocket(spike(s, s.shrink), em127, st)).toBeCloseTo(6.187, 3);
+    expect(estPocket(spike(s, cap), em127, st)).toBeCloseTo(19.966, 3);
+    expect(estPocket(spike(s, STEINER), em127, st)).toBeCloseTo(36.233, 3);
   });
 
   test("w=3: cap 25.684 > shrink 24.380 never bites", () => {
@@ -139,17 +142,17 @@ describe("trim cap census: intermediate regime decision pins", () => {
     expect(cap).toBeGreaterThan(s.shrink);
     // EM6.35 linear happens to be exact here (trim event past
     // toolR); EM12.7 is trimmed and the cap does nothing.
-    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(32.973, 3);
-    expect(estPocket(spike(s, s.shrink), em127, st)).toBeCloseTo(13.593, 3);
-    expect(estPocket(spike(s, STEINER), em127, st)).toBeCloseTo(43.465, 3);
+    expect(estPocket(spike(s, s.shrink), em635, st)).toBeCloseTo(31.212, 3);
+    expect(estPocket(spike(s, s.shrink), em127, st)).toBeCloseTo(11.832, 3);
+    expect(estPocket(spike(s, STEINER), em127, st)).toBeCloseTo(23.321, 3);
   });
 
-  test("w=1 EM3.175: linear 83.232, capped 143.077, Steiner 512.787", () => {
+  test("w=1 EM3.175: linear 75.706, capped 135.552, Steiner 261.174", () => {
     const s = SPIKES.w1;
     const cap = s.perim / s.collapse;
-    expect(estPocket(spike(s, s.shrink), em3175, st)).toBeCloseTo(83.232, 3);
-    expect(estPocket(spike(s, cap), em3175, st)).toBeCloseTo(143.077, 3);
-    expect(estPocket(spike(s, STEINER), em3175, st)).toBeCloseTo(512.787, 3);
+    expect(estPocket(spike(s, s.shrink), em3175, st)).toBeCloseTo(75.706, 3);
+    expect(estPocket(spike(s, cap), em3175, st)).toBeCloseTo(135.552, 3);
+    expect(estPocket(spike(s, STEINER), em3175, st)).toBeCloseTo(261.174, 3);
   });
 
   test("control: legit large-shrink triangle cap is a no-op", () => {

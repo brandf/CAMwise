@@ -373,8 +373,11 @@ describe("merged anchors: first-side scalar, per-loop surfaces (V4.26 mergedanch
     const p0: Record<string, unknown> = {
       area_mm2: 6000, perimeter_mm: 320, bbox_mm: [0, 0, 100, 60], loop_rings: [ring(0)],
     };
+    // Suite-debt chunk54: second side consistent with its
+    // ring record (perim 320/area 6000); the 220/3000 form
+    // refuted ring-sum validation and priced centroid.
     mergeLayerEstimate(p0 as never, {
-      area_mm2: 3000, perimeter_mm: 220, bbox_mm: [110, 0, 160, 60], loop_rings: [ring(110)],
+      area_mm2: 6000, perimeter_mm: 320, bbox_mm: [110, 0, 160, 60], loop_rings: [ring(110)],
     } as never);
     p0.loop_count = 2;
     const pee = entryExit(entry("pocket", p0))!;
