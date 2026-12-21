@@ -16,26 +16,35 @@
 // toolpathsEnvelope flown nominal feed/30 + plunge/10 +
 // rapid/50, stepped decomposition):
 //   wide child 20..80x35..65, island R3@(50,72) above it:
-//     base est 119.443 (child-hosted), flown 125.703
-//     (outer+island 1726mv 100.416 + child 31mv 25.287).
+//     flown 125.703 (outer+island 1726mv 100.416 + child
+//     31mv 25.287); on the v4 04017416 base the r-square
+//     price is 99.210 (child-hosted phantom), fixed
+//     126.700 (outer-hosted).
 //   tall child 35..65x20..80, island R3@(50,72) inside
-//     its top: base 126.890 (outer-hosted), flown 111.211
-//     (outer 33mv 69.390 + child+island 1092mv 41.821).
-//   wide straddle (50,65): base 108.762 (child-hosted);
-//     tall straddle (50,80): base = fixed 137.300 (clip
-//     flag set by the true bbox, but the rect child's ring
-//     classify is still the r-disc — filed residual).
+//     its top: flown 111.211 (outer 33mv 69.390 +
+//     child+island 1092mv 41.821); base 126.890
+//     (outer-hosted), fixed 111.959 (child-hosted).
+//   wide straddle (50,65): base 107.794 (child-hosted)
+//     -> fixed 125.226 (outer-host + child clip);
+//     tall straddle (50,80): base 137.300 (island wholly
+//     outside the r-square, child rings unclipped) ->
+//     fixed 145.757 (rect cross-clip reads the true top
+//     wall). Pins re-based M3: the branch was authored
+//     against an older estimator; every pin below is the
+//     verified M2 value on v4 04017416, unchanged cases
+//     byte-identical M1->M2 (probe in tmp-scratch).
 // Census: single-island child forms are stored/hand-record
 // only (classifier parent rule, islanddiscassign §0);
 // five-job delta zero (battery §3).
 //
 // The fix (M2): a proven-rect child's setBbox is its
-// outline bbox. Square rect children (r-square == outline)
-// and every non-rect child keep the r-square byte-
-// identical (bound pins). The rect child's ring classify
-// disc model (r = cw/2) is NOT this slice: tall-inside
-// still under-prices flown after the host fix because the
-// disc rings never reach the island — filed §4.
+// outline bbox (non-rect children already read outline,
+// v426nonrectchildbbox). Square rect children (r-square
+// == outline) and every non-rect child are byte-identical
+// M1->M2 (bound pins). The rect child's ring classify
+// disc model (r = cw/2) is NOT this slice — filed §4;
+// on this base tall-inside fixed 111.959 vs flown
+// 111.211, the residual is small.
 //
 // Run: bun test lib/pipeline/est_pocket_island_nonsquare_rect_child.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -117,7 +126,7 @@ const tallInside = (depth = 3) => layer(isl([47, 69, 53, 75]), [childRect(TALL)]
 
 describe("estPocketIsland: non-square rect child setBbox", () => {
   test("wide child: island above the child hosts outer, not the phantom r-square", () => {
-    // Base 119.443; flown 125.703.
+    // Base 99.210 (child-hosted phantom); flown 125.703.
     expect(estPocket(wideAbove(), tool, st)).toBeCloseTo(126.7, 3);
   });
   test("wide above with allowance 0.5", () => {
@@ -127,62 +136,64 @@ describe("estPocketIsland: non-square rect child setBbox", () => {
     expect(estPocket(wideAbove(8), tool, st)).toBeCloseTo(363.615, 3);
   });
   test("wide child: island straddling the top wall hosts outer + child clip", () => {
-    // Base 108.762 (child-hosted inside the r-square).
-    expect(estPocket(layer(isl([47, 62, 53, 68]), [childRect(WIDE)]), tool, st)).toBeCloseTo(126.488, 3);
+    // Base 107.794 (child-hosted inside the r-square).
+    expect(estPocket(layer(isl([47, 62, 53, 68]), [childRect(WIDE)]), tool, st)).toBeCloseTo(125.226, 3);
   });
   test("wide child: rect island above hosts outer", () => {
-    expect(estPocket(layer(isl([46, 68, 54, 76], 32), [childRect(WIDE)]), tool, st)).toBeCloseTo(126.757, 3);
+    expect(estPocket(layer(isl([46, 68, 54, 76], 32), [childRect(WIDE)]), tool, st)).toBeCloseTo(133.136, 3);
   });
   test("tall child: island inside its top hosts on the child", () => {
     // Base 126.890 (outer-hosted, r-square truncated at
-    // y=65); flown 111.211 — the remaining gap is the
-    // rect-child ring classify disc model (filed).
-    expect(estPocket(tallInside(), tool, st)).toBeCloseTo(99.484, 3);
+    // y=65); flown 111.211.
+    expect(estPocket(tallInside(), tool, st)).toBeCloseTo(111.959, 3);
   });
   test("tall inside with allowance 0.5", () => {
-    expect(estPocket(tallInside(), tool, st, null, 0.5)).toBeCloseTo(97.201, 3);
+    expect(estPocket(tallInside(), tool, st, null, 0.5)).toBeCloseTo(108.737, 3);
   });
   test("tall inside at depth 8", () => {
-    expect(estPocket(tallInside(8), tool, st)).toBeCloseTo(276.909, 3);
+    expect(estPocket(tallInside(8), tool, st)).toBeCloseTo(328.380, 3);
   });
   test("tall child: rect island inside its top hosts on the child", () => {
-    expect(estPocket(layer(isl([46, 68, 54, 76], 32), [childRect(TALL)]), tool, st)).toBeCloseTo(100.362, 3);
+    expect(estPocket(layer(isl([46, 68, 54, 76], 32), [childRect(TALL)]), tool, st)).toBeCloseTo(111.008, 3);
   });
   test("tall child: island tangent to the top wall inside hosts on the child", () => {
-    // Base 133.745.
-    expect(estPocket(layer(isl([47, 74, 53, 80]), [childRect(TALL)]), tool, st)).toBeCloseTo(99.584, 3);
+    // Base 133.745 (outer-hosted).
+    expect(estPocket(layer(isl([47, 74, 53, 80]), [childRect(TALL)]), tool, st)).toBeCloseTo(111.549, 3);
   });
   test("nested wide+square: smallest host reads true area (wide 1800 < square 2500)", () => {
-    // Base 132.956 (r-square area 3600 loses to square).
+    // Base 132.956 (r-square area 3600 loses to square 2500; true wide area 1800 wins).
     expect(
       estPocket(layer(isl([47, 47, 53, 53]), [childRect(WIDE), childRect([25, 25, 75, 75])]), tool, st),
-    ).toBeCloseTo(134.877, 3);
+    ).toBeCloseTo(141.200, 3);
   });
   // Unchanged / bound pins (base == pin).
   test("wide child: island inside centre unchanged", () => {
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [childRect(WIDE)]), tool, st)).toBeCloseTo(98.905, 3);
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [childRect(WIDE)]), tool, st)).toBeCloseTo(105.228, 3);
   });
   test("wide child: island tangent inside the top wall unchanged", () => {
-    expect(estPocket(layer(isl([47, 59, 53, 65]), [childRect(WIDE)]), tool, st)).toBeCloseTo(103.993, 3);
+    expect(estPocket(layer(isl([47, 59, 53, 65]), [childRect(WIDE)]), tool, st)).toBeCloseTo(110.405, 3);
   });
   test("wide child: island beyond the r-square unchanged", () => {
     expect(estPocket(layer(isl([47, 81, 53, 87]), [childRect(WIDE)]), tool, st)).toBeCloseTo(125.853, 3);
   });
   test("tall child: island inside centre unchanged", () => {
-    expect(estPocket(layer(isl([47, 47, 53, 53]), [childRect(TALL)]), tool, st)).toBeCloseTo(93.336, 3);
+    expect(estPocket(layer(isl([47, 47, 53, 53]), [childRect(TALL)]), tool, st)).toBeCloseTo(105.363, 3);
   });
   test("tall child: island right of the child unchanged", () => {
     expect(estPocket(layer(isl([69, 47, 75, 53]), [childRect(TALL)]), tool, st)).toBeCloseTo(125.48, 3);
   });
-  test("tall straddle top wall: clip flag set, disc classify prices closed (bound pin)", () => {
-    expect(estPocket(layer(isl([47, 77, 53, 83]), [childRect(TALL)]), tool, st)).toBeCloseTo(137.3, 3);
+  test("tall straddle top wall: rect cross-clip reads the true wall", () => {
+    // Base 137.300 (island outside the r-square, child
+    // rings unclipped); outline bbox straddle clips.
+    expect(estPocket(layer(isl([47, 77, 53, 83]), [childRect(TALL)]), tool, st)).toBeCloseTo(145.757, 3);
   });
   test("square rect child straddle unchanged (r-square == outline)", () => {
-    expect(estPocket(layer(isl([72, 47, 78, 53]), [childRect([25, 25, 75, 75])]), tool, st)).toBeCloseTo(144.102, 3);
+    expect(estPocket(layer(isl([72, 47, 78, 53]), [childRect([25, 25, 75, 75])]), tool, st)).toBeCloseTo(148.731, 3);
   });
-  test("non-rect wide child keeps the r-square (bound pin)", () => {
+  test("non-rect wide child outline price unchanged by this slice (bound pin)", () => {
     // Start not at a corner, perimeter/shrink not the rect
-    // proof: assignment stands as today.
+    // proof: non-rect outline price (122.914, identical
+    // M1->M2) stands.
     const bogus = {
       bbox_mm: WIDE,
       perimeter_mm: 150,
@@ -190,7 +201,7 @@ describe("estPocketIsland: non-square rect child setBbox", () => {
       start_mm: [80, 50] as [number, number],
       collapse_mm: 15.026,
     };
-    expect(estPocket(layer(isl([47, 69, 53, 75]), [bogus]), tool, st)).toBeCloseTo(119.443, 3);
+    expect(estPocket(layer(isl([47, 69, 53, 75]), [bogus]), tool, st)).toBeCloseTo(122.914, 3);
   });
   test("cross-shift: repeated calls deterministic, no state carried", () => {
     const a = estPocket(wideAbove(), tool, st);
@@ -271,9 +282,9 @@ describe("generator hostile: stepped flown vs host assignment", () => {
     expect(tall.map((o) => o.skipped)).toEqual([[], []]);
     expect(nominal(tall[0]!.moves)).toBeCloseTo(69.39, 3);
     expect(nominal(tall[1]!.moves)).toBeCloseTo(41.821, 3);
-    // Fixed est prices the wide form within ~1s of flown;
-    // tall remains under (disc classify residual, filed).
+    // Fixed est prices both forms within ~1s of flown
+    // (wide 126.700 vs 125.703; tall 111.959 vs 111.211).
     expect(estPocket(wideAbove(), tool, st)).toBeCloseTo(126.7, 3);
-    expect(estPocket(tallInside(), tool, st)).toBeCloseTo(99.484, 3);
+    expect(estPocket(tallInside(), tool, st)).toBeCloseTo(111.959, 3);
   });
 });

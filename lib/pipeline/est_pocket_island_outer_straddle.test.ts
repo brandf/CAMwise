@@ -42,8 +42,9 @@
 // a flown-validated one; the tangency discontinuity and
 // the flown gap are filed residuals (battery §4).
 //
-// Hostile: a non-square rect child reads its r-square
-// setBbox as-is (islanddiscassign §4.5); a bogus island
+// Hostile: a non-square rect child's setBbox is its
+// outline bbox (v426nonsquarerectchild; was r-square,
+// islanddiscassign §4.5); a bogus island
 // perimeter below the record-consistency bound refuses the
 // branch to the MRR (v426bogusislandfields, in this base);
 // a child perimeter off pi*w does not change the outer
@@ -200,7 +201,7 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
     expect(estPocket(L, tool, st)).toBeCloseTo(143.5, 3); // cohort F re-pin: rect keep zone
   });
 
-  test("rect child 50x30 corner-start: outer clips, child reads r-square setBbox", () => {
+  test("rect child 50x30 corner-start: outer clips, child reads outline setBbox", () => {
     // Base 96.012.
     const L = layer(islC(82, 50, 10), [childRect([57, 35, 107, 65], true)]);
     expect(estPocket(L, tool, st)).toBeCloseTo(140.297, 3); // cohort F re-pin: ringclip rect-child inset rings
@@ -214,14 +215,16 @@ describe("estPocketIsland: outer-wall straddle clips the outer rings", () => {
     expect(estPocket(L, tool, st)).toBeCloseTo(139.647, 3);
   });
 
-  test("non-square rect child r-square hostile: island outside true rect, inside r-square", () => {
+  test("non-square rect child outline hostile: island outside true rect, inside old r-square", () => {
     // Island R3@(88,68) bbox 85..91 x 65..71: true rect
-    // 57..107 x 35..65 excludes it (y > 65), the r-square
-    // setBbox 57..107 x 25..75 contains it, so it hosts on
-    // the child and the outer set clips (disc extent
-    // hypot(38,18) + 3 = 45.05 > 40). Base 109.061.
+    // 57..107 x 35..65 excludes it (y > 65) and the outer
+    // bbox excludes it too (x 91 > 90), so no set hosts it
+    // and it prices at the no-host fallback. The r-square
+    // setBbox 57..107 x 25..75 contained it, child-hosting
+    // it and clipping the outer set (102.764, cohort F).
+    // v426nonsquarerectchild: setBbox is the outline bbox.
     const L = layer(islC(88, 68, 3), [childRect([57, 35, 107, 65], true)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(102.764, 3); // cohort F re-pin: ringclip inset-rect child rings, island outside true rect
+    expect(estPocket(L, tool, st)).toBeCloseTo(74.538, 3);
   });
 
   test("bogus island perim 80 (rect-proof value): clip + contour as recorded", () => {

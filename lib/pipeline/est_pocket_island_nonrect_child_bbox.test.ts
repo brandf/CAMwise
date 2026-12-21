@@ -239,8 +239,11 @@ describe("estPocketIsland: non-rect non-square child setBbox", () => {
     const sq = { bbox_mm: SQ, perimeter_mm: 202, shrink: 8, start_mm: [75, 50] as [number, number], collapse_mm: 25.026 };
     expect(estPocket(layer(isl([72, 47, 78, 53]), [sq]), tool, st)).toBeCloseTo(144.11, 3);
   });
-  test("proven-rect wide child keeps r-square here (bound pin, nonsquarerectchild owns it)", () => {
-    expect(estPocket(layer(isl([47, 69, 53, 75]), [rect(WIDE)]), tool, st)).toBeCloseTo(99.210, 3);
+  test("proven-rect wide child reads outline bbox (v426nonsquarerectchild landed)", () => {
+    // Was the r-square bound pin 99.210 (island above the
+    // wide child child-hosted on the phantom height);
+    // outline bbox hosts it outer: 126.700, flown 125.703.
+    expect(estPocket(layer(isl([47, 69, 53, 75]), [rect(WIDE)]), tool, st)).toBeCloseTo(126.700, 3);
   });
   test("cross-shift: repeated calls deterministic, no state carried", () => {
     const a = estPocket(wideAbove(), tool, st);
