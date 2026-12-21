@@ -415,6 +415,37 @@ describe("validateStock (synthetic)", () => {
     expect(p.attachment_area_mm2).toBeGreaterThan(0);
   });
 
+  test("attachment counts the escape component only, not the grazing ring", () => {
+    // Chunk R (regen adjudication): kookabus P02's reported
+    // attachment was 1402.4 mm², of which 1381.6 was the
+    // tangent grazing row along the part's top edge — visited
+    // by the release fill (kerf-core, full part height) but
+    // not part of the bridge that escapes to the sheet (the
+    // hole web, 20.8 mm²). Attachment is the release path's
+    // cross-section, so it sums only the visited sheet
+    // component containing the escape column. Synthetic
+    // analogue: a filled grazing row along the top edge
+    // (edgeAt set, so it cannot itself escape) plus a
+    // 1-column bridge on the left. Old sum: grazing row
+    // 10 cols × 0.1 × 10 = 10 plus bridge 1 = 11. Fixed: 1.
+    const overlay = syntheticOverlay({ kerf: 3 });
+    for (let j = 14; j <= 16; j++)
+      for (let i = 4; i <= 15; i++) overlay.edgeAt[col(i, j)] = 1;
+    const grazing = new Set(rectCols(20, 5, 15, 15, 16));
+    const bridge = new Set([col(4, 10), col(3, 10), col(2, 10)]);
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return 10;
+      if (grazing.has(c) || bridge.has(c)) return 10;
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    const p = v.parts[0]!;
+    expect(p.released).toBe(false);
+    expect(p.error).toBe("stock_not_released");
+    expect(p.attachment_area_mm2).toBeCloseTo(1, 6);
+  });
+
   test("clean cut with tabs: PASS, released", () => {
     // Two tab columns in the kerf ring hold 1 mm; the rest of
     // the ring is cut through.

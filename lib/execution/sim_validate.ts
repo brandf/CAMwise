@@ -2469,11 +2469,43 @@ export function validateStock(
       }
     }
     // Attachment area: the Z-overlap cross-section where
-    // visited extra stock joins the part.
+    // visited extra stock joins the part — restricted to the
+    // visited sheet component containing the escape column.
+    // The release fill also visits the tangent grazing ring
+    // (kerf-core columns at full part height along a straight
+    // edge, where the profile disc only touches the outline);
+    // that ring cannot itself escape (the edge-clear rule
+    // above) and is not part of the bridge, but summing every
+    // visited sheet column counted it whenever a bridge
+    // existed elsewhere (chunk R: kookabus P02 attachment
+    // 1402.4 mm², of which 1381.6 was the top-edge grazing
+    // row and 20.8 the hole web that actually escapes).
     let attachment = 0;
     if (!released) {
+      // Component of visited sheet columns containing the
+      // escape column (sheet-to-sheet adjacency only; the
+      // part boundary seeds do not join components).
+      const comp = marks;
+      // marks currently holds `visited`; snapshot the escape
+      // component into a fresh pass over it: 1 = visited,
+      // 2 = in escape component.
+      let csp = 0;
+      if (escapeCol >= 0) {
+        comp[escapeCol] = 2;
+        csp = stackPush(csp, escapeCol);
+        while (csp > 0) {
+          const c = stack[--csp]!;
+          const ci = c % nx, cj = (c / nx) | 0;
+          const nb = [ci > 0 ? c - 1 : -1, ci + 1 < nx ? c + 1 : -1, cj > 0 ? c - nx : -1, cj + 1 < ny ? c + nx : -1];
+          for (const d of nb) {
+            if (d < 0 || comp[d] !== 1 || overlay.partAt[d] !== 0) continue;
+            comp[d] = 2;
+            csp = stackPush(csp, d);
+          }
+        }
+      }
       for (let col = 0; col < n; col++) {
-        if (!visited[col] || overlay.partAt[col] !== 0) continue;
+        if (comp[col] !== 2 || overlay.partAt[col] !== 0) continue;
         const ci = col % nx, cj = (col / nx) | 0;
         const nb = [ci > 0 ? col - 1 : -1, ci + 1 < nx ? col + 1 : -1, cj > 0 ? col - nx : -1, cj + 1 < ny ? col + nx : -1];
         for (const d of nb) {
