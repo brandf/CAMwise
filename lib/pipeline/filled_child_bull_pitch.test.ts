@@ -134,47 +134,47 @@ describe("filled child runs step at generator pitch (floorR cap)", () => {
   test("bull-nose filled child runs march at floorR, not stepover", () => {
     // Base 12.853 (= flat, 3-ring march); generator flies 6
     // rings; pitch model 23.970.
-    expect(incr(bull2)).toBeCloseTo(23.969751, 6);
+    expect(incr(bull2)).toBeCloseTo(24.810635, 6); // +forward-flat composition
   });
 
   test("bull pitch applies on every level (depth 8)", () => {
-    expect(incr(bull2, true, 8)).toBeCloseTo(84.763283, 6);
+    expect(incr(bull2, true, 8)).toBeCloseTo(87.285936, 6); // 3 levels x forward delta 0.841 exact
   });
 
   test("flat tool with stepover > toolR caps run pitch at toolR", () => {
     // Base 9.428 (2-ring march at 3.81); generator flies 3
     // rings at pitch 3.175; model 11.865.
     const flatWide = { ...flat, stepover_mm: 3.81 };
-    expect(incr(flatWide)).toBeCloseTo(11.865171, 6);
-    expect(incr(flatWide, true, 8)).toBeCloseTo(42.68922, 6);
+    expect(incr(flatWide)).toBeCloseTo(12.251055, 6); // +forward-flat
+    expect(incr(flatWide, true, 8)).toBeCloseTo(43.846872, 6); // 3x forward delta 0.386 exact
     expect(incr({ ...flatWide, kind: "drill" as const })).toBeCloseTo(
-      11.865171,
+      12.251055,
       6,
     );
   });
 
   test("no cap when floorR >= stepover: flat and bull R0.50 unchanged", () => {
-    expect(incr(flat)).toBeCloseTo(12.853365, 6);
+    expect(incr(flat)).toBeCloseTo(13.202339, 6); // forward-flat flown exact 13.202 (d854aa7b)
     expect(incr(makeBullNosePlanTool(6.35, 0.5, st))).toBeCloseTo(
-      12.853365,
+      13.202339,
       6,
     );
   });
 
   test("narrow child: inner pitch rings clip to nothing, bull = flat", () => {
-    expect(incr(bull2, false)).toBeCloseTo(2.460602, 6);
-    expect(incr(flat, false)).toBeCloseTo(2.460602, 6);
+    expect(incr(bull2, false)).toBeCloseTo(2.486209, 6); // +forward-flat
+    expect(incr(flat, false)).toBeCloseTo(2.486209, 6);
   });
 
   test("ball-nose / V-bit floorR is 0 — never capped at wide stepover", () => {
     const wide = { ...flat, stepover_mm: 3.81 };
     expect(incr({ ...wide, kind: "ball-nose" as const })).toBeCloseTo(
-      9.427884,
+      9.732268, // +forward-flat
       6,
     );
     expect(
       incr({ ...wide, kind: "v-bit" as const, angle_deg: 90 }),
-    ).toBeCloseTo(9.427884, 6);
+    ).toBeCloseTo(9.732268, 6); // +forward-flat
   });
 
   test("bull-nose with absent / NaN / >= R corner radius invents no cap", () => {
@@ -187,7 +187,7 @@ describe("filled child runs step at generator pitch (floorR cap)", () => {
       { ...wide, corner_radius_mm: 3.175 },
       { ...wide, corner_radius_mm: 4 },
     ]) {
-      expect(incr(tool)).toBeCloseTo(9.427884, 6);
+      expect(incr(tool)).toBeCloseTo(9.732268, 6); // +forward-flat
     }
   });
 

@@ -171,7 +171,11 @@ describe("filled child slit ring past bbox half", () => {
     const c = child({
       notches: [{ ...NOTCH, bbox_mm: [62, 80, 58, 70] }],
     });
-    expect(incr(c)).toBeCloseTo(24.337927, 5);
+    // Malformed notch (inverted bbox) never fills
+    // (filledChildRuns/childFilledPerim guards): prices as
+    // the absent/wide-notch controls, collapse cap 0. The
+    // old 24.338 pin priced the inverted ledge as filled.
+    expect(incr(c)).toBeCloseTo(0, 9);
   });
 
   test("cross-shift: repeat identical, record unmutated", () => {
