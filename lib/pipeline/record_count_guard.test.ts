@@ -117,11 +117,13 @@ describe("record count: legit counts price exact, no cap (decision)", () => {
     expect(estPocket(rect("pocket"), tool, st)).toBeCloseTo(15.646, 3);
     expect(estPocket(rect("pocket", { notches: notches(1) }), tool, st))
       .toBeCloseTo(23.945, 3) /* d1880clip 2fe1ecca +2.323227, descriptor twin (chunk38) */;
-    // Boundary: sum(orig) = 100 = perimeter — a legit comb
-    // whose whole outline is notch detours; filled price
-    // stands, the guard must not fire.
+    // Boundary: sum(orig) = 100 = perimeter. The 10 records
+    // are identical (same ledge bbox), so the interval model
+    // unions them to the one-ledge price exactly (suite-debt
+    // chunk L: dup n>=1 invariant 23.945, distinct bboxes
+    // price differently; pre-union sum pin was 7.003).
     expect(estPocket(rect("pocket", { notches: notches(10) }), tool, st))
-      .toBeCloseTo(7.003, 3);
+      .toBeCloseTo(23.945, 3);
     expect(estFinish(rect("pocket", { child_outers: [child()] }), tool, st))
       .toBeCloseTo(9.098, 3);
     expect(estFinish(rect("pocket", {

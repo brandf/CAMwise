@@ -165,9 +165,11 @@ describe("island admission corner_angles_deg guard (v426ringfeedangles)", () => 
   test("legit controls stand: rect admission, absent MRR, [] circular", () => {
     expect(estPocket(islandLayer([90, 90, 90, 90]), tool, st, null, 0, 0)).toBeCloseTo(84.864907, 6);
     expect(estPocket(islandLayer(undefined), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
-    // [] is the legit circular form; plausible-but-wrong on a
-    // rect record stands (caps guard bogus, not geometry).
-    expect(estPocket(islandLayer([]), tool, st, null, 0, 0)).toBeCloseTo(67.848598, 6);
+    // [] is the legit circular form; on a rect record the
+    // shape proof (v426angleshapeproof) now refuses it to the
+    // absent-field twin (suite-debt chunk L; was 67.848598
+    // circular-model price).
+    expect(estPocket(islandLayer([]), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
   });
 
   test("hostile field: MRR fallback, never throws, never invents circular/rect", () => {
