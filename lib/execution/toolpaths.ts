@@ -626,6 +626,108 @@ function tabSpans(total: number, count: number, length: number): [number, number
   }
   return spans;
 }
+// Placed tab spans: tabSpans' even spacing, shifted along the
+// contour when the even centre would be cut away by a NON-LOCAL
+// part of the same layer's bottom pass. A folded/narrow loop can
+// run a second edge within a tool radius of the tab centre (the
+// kookabus P03 THROUGH_CUT slit: parallel edges 0.03 mm apart on
+// the offset contour, EM0.50 — two of three even-spaced tabs sat
+// on the neighbouring edge's zBot disc and simmed to 0, failing
+// the verifier's two-sided tab probes 2/22, worst 3 mm). The tab
+// material only exists where no zBot disc reaches, so a centre
+// (sampled at centre ± length/4) must clear every contour sample
+// that actually flies at zBot — outside every lifted span — by
+// more than the tool radius. (A narrow slot's opposite edge is
+// within a radius of every centre, but where that edge rides
+// another tab's lifted span it cuts nothing below tab height;
+// full-coverage contours never reach zBot at all.)
+// Healthy even centres never move (byte-identical toolpaths);
+// a doomed centre shifts by the smallest offset that clears,
+// bounded so spans cannot cross their neighbours, and a span
+// with no clear centre in range is dropped (the entry's tab
+// count/positions already record placed tabs, not the request).
+// Shifting changes no lift/drop count, so no estimate moves; a
+// dropped tab leaves the estimator pricing one lift/drop pair
+// (~2*thickness/plunge) the generator no longer flies.
+function placedTabSpans(
+  contours: { segs: Seg[]; perim: number }[],
+  tabCounts: number[],
+  length: number,
+  toolR: number,
+): [number, number][][] {
+  const step = Math.min(0.25, Math.max(0.02, toolR / 2));
+  const samples = contours.map((c) => {
+    const pts: Pt[] = [];
+    const ss: number[] = [];
+    const n = Math.max(8, Math.ceil(c.perim / step));
+    for (let k = 0; k < n; k++) {
+      const s = (k * c.perim) / n;
+      ss.push(s);
+      pts.push(pointAtArc(c.segs, s));
+    }
+    return { pts, ss };
+  });
+  const initial = contours.map((c, ci) =>
+    tabSpans(c.perim, tabCounts[ci] ?? 0, length));
+  const liftedInitial = contours.map((c, ci) =>
+    extendTabSpans(initial[ci]!, toolR, c.perim));
+  const inLifted = (lifted: [number, number][], s: number): boolean =>
+    lifted.some(([a, b]) => s >= a && s <= b);
+  const clear = (ci: number, centre: number): boolean => {
+    const c = contours[ci]!;
+    const probes = [centre - length / 4, centre, centre + length / 4]
+      .map((s) => pointAtArc(c.segs, s));
+    // Own contour: the candidate span's lifted window replaces
+    // its even span's; sibling spans keep their even windows.
+    const ownSpans = initial[ci]!.map(([a, b]) =>
+      Math.abs((a + b) / 2 - centre) <= (c.perim / Math.max(1, tabCounts[ci] ?? 1)) / 2
+        ? [centre - length / 2, centre + length / 2] as [number, number]
+        : [a, b] as [number, number]);
+    const ownLifted = extendTabSpans(ownSpans, toolR, c.perim);
+    for (let cj = 0; cj < contours.length; cj++) {
+      const { pts, ss } = samples[cj]!;
+      const lifted = cj === ci ? ownLifted : liftedInitial[cj]!;
+      for (let k = 0; k < pts.length; k++) {
+        if (inLifted(lifted, ss[k]!)) continue;
+        if (cj === ci) {
+          let d = Math.abs(ss[k]! - centre) % c.perim;
+          if (d > c.perim / 2) d = c.perim - d;
+          if (d <= length / 2 + toolR) continue;
+        }
+        for (const p of probes) {
+          if (dist(pts[k]!, p) <= toolR) return false;
+        }
+      }
+    }
+    return true;
+  };
+  return contours.map((c, ci) => {
+    const count = tabCounts[ci] ?? 0;
+    const spans = tabSpans(c.perim, count, length);
+    if (!spans.length) return spans;
+    const spacing = count > 0 ? c.perim / count : c.perim;
+    const maxShift = Math.max(0, spacing / 2 - length / 2);
+    const shiftStep = Math.max(0.25, length / 20);
+    const out: [number, number][] = [];
+    for (const [s0, s1] of spans) {
+      const centre = (s0 + s1) / 2;
+      if (clear(ci, centre)) { out.push([s0, s1]); continue; }
+      let placed: [number, number] | null = null;
+      for (let k = 1; k * shiftStep <= maxShift + 1e-9 && !placed; k++) {
+        for (const delta of [k * shiftStep, -k * shiftStep]) {
+          const cand = centre + delta;
+          if (cand < length / 2 || cand > c.perim - length / 2) continue;
+          if (clear(ci, cand)) {
+            placed = [cand - length / 2, cand + length / 2];
+            break;
+          }
+        }
+      }
+      if (placed) out.push(placed);
+    }
+    return out.sort((a, b) => a[0] - b[0]);
+  });
+}
 // Extend each tab span by one tool radius on both sides, splitting
 // across the contour start when the extension wraps. The tool must
 // already be at tab height when its disc first touches the span:
@@ -5050,6 +5152,13 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   }
   // Tabs (bottom pass only) are distributed across the loops.
   const tabCounts = useTabs ? distributeTabs(contours.map((c) => c.perim), tabCount, plan.tabs!.length_mm) : contours.map(() => 0);
+  // Placed spans (even spacing shifted off non-local zBot discs;
+  // see placedTabSpans) — the one span set every consumer below
+  // (positions record, bottom traversal, finish mapping) reads,
+  // so the declared tabs are the tabs actually flown.
+  const placedSpans: [number, number][][] = useTabs
+    ? placedTabSpans(contours, tabCounts, plan.tabs!.length_mm, toolR)
+    : contours.map(() => []);
   const tabPositions: { loop: number; s_mm: number }[] = [];
   // Guarded: tabSpans reads plan.tabs.length_mm as an argument, so
   // the loop must not run when the plan carries no tabs at all —
@@ -5060,7 +5169,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // envelope with `plan.tabs.length_mm` on null.)
   if (useTabs) {
     contours.forEach((c, ci) => {
-      for (const [s0, s1] of tabSpans(c.perim, tabCounts[ci], plan.tabs!.length_mm)) {
+      for (const [s0, s1] of placedSpans[ci]!) {
         tabPositions.push({ loop: c.loopIndex, s_mm: r3((s0 + s1) / 2) });
       }
     });
@@ -5204,7 +5313,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     if (isBottom && useTabs) {
       contours.forEach((c, ci) => {
         const start = segStart(c.segs[0]);
-        const spans = tabSpans(c.perim, tabCounts[ci], plan.tabs!.length_mm);
+        const spans = placedSpans[ci]!;
         const lifted = extendTabSpans(spans, toolR, c.perim);
         const tabHeight = zBot + tabThick;
         // Entry height: the descent ended at tabHeight, so a tool
@@ -5376,7 +5485,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
           : null;
       if (geoSpans !== null) {
         for (const rough of roughList) {
-          for (const [s0, s1] of tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)) {
+          for (const [s0, s1] of placedSpans[rough.ci]!) {
             const centre = pointAtArc(rough.segs, (s0 + s1) / 2);
             let owner = -1;
             let ownerS = 0;
@@ -5397,7 +5506,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         const spans: [number, number][] = geoSpans !== null
           ? geoSpans[lobeIdx]!
           : useTabs && rough
-            ? tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)
+            ? placedSpans[rough.ci]!
                 .map(([s0, s1]): [number, number] => [s0 * perim / rough.perim, s1 * perim / rough.perim])
             : [];
         for (const [s0, s1] of spans) {

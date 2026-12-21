@@ -41,6 +41,16 @@ const heights: Float32Array = (() => {
   for (const s of loaded.slices) applySliceForward(replay, s);
   console.log(`replayed grid endpoint-1 for col ${FAIL_COL}: ${gridEndpointValue(replay, FAIL_COL, 1)} (integrity failure: log replays to 22, GPU grid holds 0)`);
   const h = gridToHeights(replay);
+  // B7: heights above the stock top cannot exist. The log was
+  // built at the suggested top (22 mm); the replay grid's top
+  // is the tallest CUT part (21.8 mm), and unclamped delta
+  // entries reintroduce ramp heights in (21.8, 22] plus the
+  // untouched 22 mm columns — 19,900,895 columns, banded
+  // 19,898,880 survivors at exactly +0.20 vs the CPU oracle
+  // (chunk Q). Clamp to the replay top on write.
+  for (let i = 0; i < h.length; i++) {
+    if (h[i]! > replay.topMm) h[i] = replay.topMm;
+  }
   // Save the replayed heights alongside delta.bin now (the
   // deliverable), before the CPU comparison.
   mkdirSync(join(OUT_DIR, "sim"), { recursive: true });

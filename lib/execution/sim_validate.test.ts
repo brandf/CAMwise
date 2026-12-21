@@ -1031,109 +1031,109 @@ function runCpuSim(jobDir: string): CpuSim {
 }
 
 describe("validateStockJob (real jobs, CPU oracle)", () => {
-  test("container: no FAIL — facing clears the stock above both part tops", () => {
-    // Measured 2026-12-02 (CPU oracle, fixtures regenerated with
-    // the V4.14 facing port + the raster/contour coverage fix):
-    // the facing raster's boundary lines + snapped run ends and
-    // the inset contour pass clear the whole footprint — P02's
-    // 2 mm facing allowance is gone (was 414.1 mm³ above the
-    // part top on the pre-fix raster). facing_allowance is 0.
+  // Fixture provenance (chunk Q adjudication, measured
+  // 2026-12-20 at 9e66d518): the bench job fixtures in the tree
+  // are the canonical Nov-27 generation (cli 2.0.0, no FACING
+  // layers — sim_prepass_pin.test.ts records the same
+  // adjudication for the segment pins; the replan harness pins
+  // the stored-vs-current drift on these layers). The four
+  // tests below previously asserted values measured 2026-12-02
+  // on a V4.14 facing-era regeneration that never became the
+  // bench fixture, so they failed on the fixture in the tree:
+  // container P02 stock_extra_above 9945.28 (facing missing),
+  // machined stock_oopsie (not stock_extra), real_container
+  // P02 fail, eight_parts P03 stock_extra_above (not oopsie).
+  // The validator is correct on every one — it catches exactly
+  // the pre-facing / pre-through-cut-offset defects the Nov-27
+  // toolpaths carry, at the originally measured magnitudes
+  // (machined oopsie 2845.3, eight P01 attachment 168.0, P07
+  // extra 27.0 — all three exact vs the 2026-11-29/12-02
+  // records). The pins below are the measured Nov-27-fixture
+  // values; the fresh-plan eight_parts tests further down (and
+  // the five-job regen) cover the current planner, whose
+  // facing clears the above-top extra on container/real and
+  // whose through-cut offset removes the machined oopsie.
+  // Regenerating the bench fixtures wholesale was rejected:
+  // it would move the replan/multipart/stages/prepass pins
+  // that deliberately describe the Nov-27 generation, and the
+  // regen validation still fails on inherent kerf residue
+  // (eight_parts) and bench-inventory corner wedges
+  // (machined 857.3), so it would not make these tests pass
+  // as written either.
+  test("container: FAIL stock_extra_above on P02 — Nov-27 fixture has no facing op", () => {
+    // Stock 12.00, P02 top 10.00: the uncut 2 mm above P02 is
+    // 9945.28 mm³ with no facing op in the stored toolpaths.
+    // P01 (top = stock top) passes clean.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/container`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
-    console.log(`container validation: ${JSON.stringify(v, null, 1)}`);
-    for (const p of v!.parts) expect(p.verdict).not.toBe("fail");
-    const p02 = v!.parts.find((p) => p.part === "P02_P02");
-    expect(p02).toBeDefined();
-    expect(p02!.verdict).toBe("pass");
-    expect(p02!.extra_volume_mm3).toBeCloseTo(0, 6);
-    expect(p02!.facing_allowance_mm3).toBe(0);
-    console.log(`container validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
+    expect(v!.verdict).toBe("fail");
+    const p01 = v!.parts.find((p) => p.part === "P01_P01")!;
+    expect(p01.verdict).toBe("pass");
+    expect(p01.extra_volume_mm3).toBeCloseTo(0, 6);
+    const p02 = v!.parts.find((p) => p.part === "P02_P02")!;
+    expect(p02.verdict).toBe("fail");
+    expect(p02.error).toBe("stock_extra_above");
+    expect(p02.extra_volume_mm3).toBeCloseTo(9945.28, 0);
+    expect(p02.extra_max_thickness_mm).toBeCloseTo(2, 6);
+    expect(p02.oopsie_volume_mm3).toBeCloseTo(0, 6);
+    expect(p02.facing_allowance_mm3).toBe(0);
+    expect(p02.released).toBe(true);
+    console.log(`container validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 600_000);
 
-  test("machined: no oopsie — the THROUGH_CUT window's toolpath is offset inward by the tool radius", () => {
-    // The THROUGH_CUT window (26×8 mm, a hole in the part) used
-    // to be cut by a toolpath centred on its outline (buildProfile:
-    // through-cuts used offset 0), so the EM6.35 disc straddled
-    // the outline and removed a 3.175 mm band of the part's
-    // solid around the window — pocket floors included — down
-    // to 0 (measured 2026-11-29: oopsie 2845.3 mm³ over 94,519
-    // columns, max depth 14.00 mm). The generator fix (V4.14)
-    // offsets a through-cut inward by the tool radius, so the
-    // disc's edge is tangent to the outline: oopsie is 0.
-    // The verdict is still FAIL, on stock_extra 87.7 mm³ in the
-    // kerf/voids — 71.3 mm³ of pre-existing diffuse background
-    // (unchanged by the fix; the same 9,635 columns) plus 16.4
-    // mm³ of pocket corner wedges at the window's bottom edge,
-    // exposed when the gouge stopped masking them (a round tool
-    // cannot clear the sharp concave corner where the pocket
-    // ring turns onto the window island; filed as the remaining
-    // generator item). The facing allowance is gone: the facing
-    // now clears the 1 mm above the part top (was 329.0 mm³
-    // above on the pre-fix raster, 17.3 mm³ after the raster
-    // fix, 0 after the contour pass — measured 2026-12-02),
-    // so facing_allowance_mm3 is 0 and the extra is the kerf
-    // residual alone.
+  test("machined: FAIL stock_oopsie — Nov-27 THROUGH_CUT is centred on the window outline", () => {
+    // The stored toolpath predates the V4.14 inward offset:
+    // the EM6.35 disc straddles the 26×8 window outline and
+    // gouges a 3.175 mm band of solid to 0 — oopsie 2845.325
+    // mm³, max depth 14.00, exactly the 2026-11-29 pre-fix
+    // measurement. Extra 524.04 mm³ in the kerf/voids.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/machined`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
     expect(v!.verdict).toBe("fail");
     const p = v!.parts[0]!;
     expect(p.verdict).toBe("fail");
-    expect(p.error).toBe("stock_extra");
-    expect(p.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    expect(p.oopsie_max_depth_mm).toBeCloseTo(0, 6);
-    expect(p.extra_volume_mm3).toBeCloseTo(87.7, 0);
+    expect(p.error).toBe("stock_oopsie");
+    expect(p.oopsie_volume_mm3).toBeCloseTo(2845.325, 0);
+    expect(p.oopsie_max_depth_mm).toBeCloseTo(14, 6);
+    expect(p.extra_volume_mm3).toBeCloseTo(524.04, 0);
+    expect(p.extra_kerf_void_mm3).toBeCloseTo(524.04, 0);
     expect(p.facing_allowance_mm3).toBe(0);
     console.log(`machined validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} mm3`).join(", "));
   }, 600_000);
 
-  test("real_container_auto: no FAIL", () => {
+  test("real_container_auto: FAIL stock_extra_above on P02 — Nov-27 fixture has no facing op", () => {
+    // B7 stock top 9.50 (tallest cut part), P02 top 8.00: the
+    // uncut 1.5 mm above P02 is 874.89 mm³, no facing op in
+    // the stored toolpaths. P01 passes clean. (The current
+    // planner's regen passes both parts.)
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/real_container_auto`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
-    for (const p of v!.parts) expect(p.verdict).not.toBe("fail");
-    console.log(`real_container_auto validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
+    expect(v!.verdict).toBe("fail");
+    const p01 = v!.parts.find((p) => p.part === "P01_P01")!;
+    expect(p01.verdict).toBe("pass");
+    expect(p01.extra_volume_mm3).toBeCloseTo(0, 6);
+    const p02 = v!.parts.find((p) => p.part === "P02_P02")!;
+    expect(p02.verdict).toBe("fail");
+    expect(p02.error).toBe("stock_extra_above");
+    expect(p02.extra_volume_mm3).toBeCloseTo(874.89, 0);
+    expect(p02.extra_max_thickness_mm).toBeCloseTo(1.5, 6);
+    expect(p02.oopsie_volume_mm3).toBeCloseTo(0, 6);
+    expect(p02.facing_allowance_mm3).toBe(0);
+    console.log(`real_container_auto validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 600_000);
 
-  test("eight_parts: FAIL — the fixture carries real unmachinable features the validator catches", () => {
-    // Measured 2026-12-02 (CPU oracle, fixtures regenerated with
-    // the V4.14 facing port + the raster/contour coverage fix).
-    // The facing now clears the curved-wall crescents and the
-    // L-notch strips (P02 and P06 pass clean, extra 0.0); what
-    // remains above the part tops is the round-tool corner wedge:
-    // at a sharp corner the EM6.35 disc (r 3.175) centred on the
-    // inset contour cannot reach the vertex (4.49 mm away),
-    // leaving a wedge of area r² − πr²/4 ≈ 2.16 mm² per corner
-    // (the contour turns at the inset corner instead of rolling
-    // around the vertex — a facing corner arc would clear it,
-    // filed as the remaining generator item). Measured above-top:
-    // P01 178.5, P03 129.8, P04 142.8, P05 116.8, P08 97.3 mm³
-    // (≈ 4 corners × ~1.6 mm² after the 2-column boundary
-    // excuse × the facing depth). The facing allowance is 0
-    // on every part.
-    // - P01: stock_not_released — an L-shaped part with a sharp
-    //   90° inner corner at (46.35, 41.35); the EM6.35 disc
-    //   cannot reach the corner's shadow (4.31 mm from the
-    //   offset path vs 3.175 mm reach), so a fillet attaches
-    //   the part to the sheet (attachment 44.8 mm², was 168.0
-    //   before the facing contour cleared the notch strip). A
-    //   round tool cannot cut a sharp inner corner — the design
-    //   needs a fillet ≥ tool radius, or a smaller tool.
-    // - P03, P05: small stock_oopsie (16.1 / 7.7 mm³) — thin
-    //   edge strips (P03 x [146.9, 148.1] y [38.9, 43.8], max
-    //   depth 3.84; P05 x [332.3, 333.0] y [43.3, 47.3], max
-    //   depth 3.71) introduced by the regenerated fixtures'
-    //   lead-in change, not the through-cut fix: the base
-    //   generator reproduces the same move counts, and P05's
-    //   own toolpaths are byte-identical to the old ones. The
-    //   lead-in drift is a parity-phase adjudication, not this
-    //   fix — this test pins the measured values.
-    // - P04, P08: stock_extra_above on the corner wedges alone
-    //   (142.8 / 97.3 mm³ above, + 12.2 / 26.3 mm³ kerf).
-    // - P07: stock_extra — 27.0 mm³ tall residual in the
-    //   kerf/voids (max thickness 22.50 mm), unchanged.
-    // - P02, P06: pass (extra 0.0) — the facing clears them.
+  test("eight_parts: FAIL — Nov-27 fixture: no facing (stock 30, parts 6–15) + centred through-cuts", () => {
+    // Every part but P07 carries the uncut stock above its top
+    // (extra_above in the tens of thousands of mm³); P04/P06
+    // additionally gouge (centred through-cut, oopsie
+    // 2550.6 / 3157.5); P01 is not released (attachment
+    // 168.0 mm², the pre-facing value); P07's 27.0 mm³ kerf
+    // residual is unchanged from every generation. Kerf/void
+    // shares that survive facing on the fresh job match the
+    // fresh pins (P03 26.52, P08 26.325).
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/eight_parts`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
@@ -1146,24 +1146,27 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
       expect(p.error).toBe(error);
     };
     expectFail("P01_P01", "stock_not_released");
-    expectFail("P03_P03", "stock_oopsie");
-    expectFail("P04_P04", "stock_extra_above");
-    expectFail("P05_P05", "stock_oopsie");
+    expectFail("P02_P02", "stock_extra_above");
+    expectFail("P03_P03", "stock_extra_above");
+    expectFail("P04_P04", "stock_oopsie");
+    expectFail("P05_P05", "stock_extra_above");
+    expectFail("P06_P06", "stock_oopsie");
     expectFail("P07_P07", "stock_extra");
     expectFail("P08_P08", "stock_extra_above");
-    expect(byPart.get("P01_P01")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
-    expect(byPart.get("P03_P03")!.oopsie_volume_mm3).toBeCloseTo(16.1, 0);
-    expect(byPart.get("P05_P05")!.oopsie_volume_mm3).toBeCloseTo(7.7, 0);
-    expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(228.2, 0);
-    expect(byPart.get("P03_P03")!.extra_volume_mm3).toBeCloseTo(156.3, 0);
-    expect(byPart.get("P04_P04")!.extra_volume_mm3).toBeCloseTo(154.9, 0);
-    expect(byPart.get("P05_P05")!.extra_volume_mm3).toBeCloseTo(116.8, 0);
+    expect(byPart.get("P01_P01")!.attachment_area_mm2).toBeCloseTo(168.0, 0);
+    expect(byPart.get("P01_P01")!.released).toBe(false);
+    expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(2550.577, 0);
+    expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(3157.511, 0);
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(31336.97, 0);
+    expect(byPart.get("P02_P02")!.extra_volume_mm3).toBeCloseTo(27055.2, 0);
+    expect(byPart.get("P03_P03")!.extra_volume_mm3).toBeCloseTo(55794.92, 0);
+    expect(byPart.get("P03_P03")!.extra_kerf_void_mm3).toBeCloseTo(26.52, 0);
+    expect(byPart.get("P04_P04")!.extra_volume_mm3).toBeCloseTo(21319.965, 0);
+    expect(byPart.get("P05_P05")!.extra_volume_mm3).toBeCloseTo(26417.16, 0);
+    expect(byPart.get("P06_P06")!.extra_volume_mm3).toBeCloseTo(48549.903, 0);
     expect(byPart.get("P07_P07")!.extra_volume_mm3).toBeCloseTo(27.0, 0);
-    expect(byPart.get("P08_P08")!.extra_volume_mm3).toBeCloseTo(123.7, 0);
-    expect(byPart.get("P02_P02")!.verdict).toBe("pass");
-    expect(byPart.get("P06_P06")!.verdict).toBe("pass");
+    expect(byPart.get("P08_P08")!.extra_volume_mm3).toBeCloseTo(28850.55, 0);
+    expect(byPart.get("P08_P08")!.extra_kerf_void_mm3).toBeCloseTo(26.325, 0);
     for (const p of v!.parts) expect(p.facing_allowance_mm3).toBe(0);
     console.log(`eight_parts validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 900_000);
