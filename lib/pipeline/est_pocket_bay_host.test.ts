@@ -211,31 +211,37 @@ describe("bay host composition (v426bayhostcompose)", () => {
     expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(88.936673, 6);
   });
 
-  // Hostile + cross-shift: unproven records price exactly as
-  // today (MRR/shrink-sum 96.647662 for the 80x80 r5 form).
+  // Hostile + cross-shift: unproven records price the
+  // else-branch ring sum. Pins decomposed (suite-debt
+  // chunk35): elsemrrcap f421328a uncapped cutT to fullT
+  // (+3.163100 on the 80x80 r5 form, +1.850764 area+100,
+  // +5.309093 NaN perim; probe c9315d28->f421328a exact),
+  // then slotcollapsecap 0eb489ae capped else ring count
+  // at validated collapse_mm (-3.959944 where loop_rings
+  // survives the mutation; proven bay exempt, chunk28).
   const mut = (f: (l: any) => void) => {
     const l: any = JSON.parse(JSON.stringify(bay(80, 80, 5, 35.051)));
     f(l);
     return estPocket(l, tool, st, null, 0, 0);
   };
   test("cross-shift: no loop_rings (old stored record) byte-identical", () => {
-    // Composed with baymouthconnect: else-branch price +
-    // land-corner diagonal delta 0.490981.
-    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(97.138643, 6);
+    // Else-branch price + land-corner diagonal 0.490981
+    // + elsemrrcap 3.163100.
+    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(100.301743, 6);
   });
   test("cross-shift: no corner angles byte-identical", () => {
-    expect(mut((l) => delete l.est.corner_angles_deg)).toBeCloseTo(96.647662, 6);
+    expect(mut((l) => delete l.est.corner_angles_deg)).toBeCloseTo(95.850818, 6);
   });
   test("hostile: area inconsistent with bay proof refuses", () => {
-    // area +100 also moves the MRR term: pin is the MRR-path
-    // price measured on base, not the bay ring price.
-    expect(mut((l) => (l.est.area_mm2 += 100))).toBeCloseTo(97.959998, 6);
+    // Bay proof refuses; else price = 97.959998
+    // + elsemrrcap 1.850764 - slotcollapsecap 3.959944.
+    expect(mut((l) => (l.est.area_mm2 += 100))).toBeCloseTo(95.850818, 6);
   });
   test("hostile: four angles (rect claim on bay scalars) refuses", () => {
-    expect(mut((l) => (l.est.corner_angles_deg = [90, 90, 90, 90]))).toBeCloseTo(96.647662, 6);
+    expect(mut((l) => (l.est.corner_angles_deg = [90, 90, 90, 90]))).toBeCloseTo(95.850818, 6);
   });
   test("hostile: collapse below wall offset prices no bay rings", () => {
-    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1))).toBeCloseTo(97.138643, 6);
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1))).toBeCloseTo(100.301743, 6);
   });
   test("hostile: huge collapse capped at centred land, same price", () => {
     expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(131.753498, 6);
@@ -243,6 +249,6 @@ describe("bay host composition (v426bayhostcompose)", () => {
   test("hostile: NaN perimeter never invents a bay price", () => {
     const l: any = bay(80, 80, 5, 35.051);
     l.est.perimeter_mm = NaN;
-    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(96.790729, 6);
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(102.099822, 6);
   });
 });

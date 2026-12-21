@@ -210,12 +210,13 @@ describe("bay mouth/land-corner connectors (v426baymouthconnect)", () => {
     expect(ringFeedFactor(l)).toBeCloseTo(Math.SQRT2, 9);
     const a = estPocket(l, tool, st, null, 0, 0);
     expect(estPocket(l, tool, st, null, 0, 0)).toBe(a);
-    // Old stored record (no start_mm / loop_rings): base price.
+    // Old stored record (no start_mm / loop_rings): else
+    // price 96.647662 + elsemrrcap f421328a 3.163100.
     const old = mut((x) => {
       delete x.est.start_mm;
       delete x.est.loop_rings;
     });
     expect(ringFeedFactor(old)).toBe(1);
-    expect(estPocket(old, tool, st, null, 0, 0)).toBeCloseTo(96.647662, 6);
+    expect(estPocket(old, tool, st, null, 0, 0)).toBeCloseTo(99.810762, 6);
   });
 });

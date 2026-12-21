@@ -234,7 +234,8 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     return estPocket(l, tool, st, null, 0, 0);
   };
   test("cross-shift: no loop_rings (old stored) byte-identical", () => {
-    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(97.138643, 6);
+    // 97.138643 + elsemrrcap f421328a 3.163100 (chunk35).
+    expect(mut((l) => delete l.est.loop_rings)).toBeCloseTo(100.301743, 6);
   });
   test("cross-shift: repeat plan byte-identical", () => {
     const l = bay(80, 80, 5, 20.051);
@@ -250,7 +251,7 @@ describe("bay centre offset (v426baycentreoffset)", () => {
     expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(131.753498, 6);
   });
   test("hostile: collapse negative/huge bounded finite, unchanged", () => {
-    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = -5))).toBeCloseTo(97.138643, 6);
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = -5))).toBeCloseTo(100.301743, 6);
     expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(131.753498, 6);
   });
 });
