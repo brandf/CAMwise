@@ -199,8 +199,12 @@ describe("flown adjacency across a degenerate loop skips", () => {
 
 describe("unprovable / non-degenerate forms price as today (controls)", () => {
   test("aligned coincident pair, no degenerate loop: unchanged", () => {
-    const a = layer(80, [rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1])]);
-    const b = layer(80, [rec(40, [0, 0], [1, 1]), rec(40, [30, 0], [1, 1])]);
+    // min_width 10: rec's 5 is under 2*wallOff, so the
+    // all-vanish proof (profilevanishbundle) prices both
+    // forms 0 — the coincident control needs survivors.
+    const wide = (r: ThroughCutLoopRecord) => ({ ...r, min_width_mm: 10 });
+    const a = layer(80, [wide(rec(40, [0, 0], [1, 1])), wide(rec(40, [0, 0], [1, 1]))]);
+    const b = layer(80, [wide(rec(40, [0, 0], [1, 1])), wide(rec(40, [30, 0], [1, 1]))]);
     expect(estProfile(a, tool, stTabs) - estProfile(b, tool, stTabs))
       .toBeCloseTo(-4.1 - 2 * SKIP, 9);
   });

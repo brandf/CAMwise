@@ -84,10 +84,14 @@ describe("wallOff boundary island clip (v426walloffboundaryclip)", () => {
     }
   });
 
-  test("exact 0.01 and deep forms fly whole rings, unchanged", () => {
+  test("exact 0.01 clips (walloff001clip); deep form flies whole rings", () => {
+    // v426walloff001clip c71a0438: gap 0 at thr 0 clips —
+    // 2017.920 whole-through-island -> 1746.523 clipped,
+    // identical to the rescued float form. Deep <0.01
+    // whole stance unchanged.
     const exact = rectC15(0.01);
-    expect(exact).toMatchObject({ rings: 12, whole: 12, runs: 0, dropped: 0 });
-    expect(exact.len).toBeCloseTo(2017.92, 2);
+    expect(exact).toMatchObject({ rings: 11, whole: 6, runs: 12, dropped: 0 });
+    expect(exact.len).toBeCloseTo(1746.523, 2);
     const deep = rectC15(0.005);
     expect(deep).toMatchObject({ rings: 12, whole: 12, runs: 0, dropped: 0 });
     expect(deep.len).toBeCloseTo(2018.405, 2);
