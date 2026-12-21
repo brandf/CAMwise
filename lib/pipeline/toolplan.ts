@@ -14235,7 +14235,14 @@ function outerContourPerim(
         ) {
           continue;
         }
-        if (entry.length >= 3) {
+        // Unequal form is exactly [w, h, minArm]; longer
+        // tuples are the symmetric lands forms
+        // [w, h, landPrev, landNext(, riserPrev, riserNext)]
+        // (v426twonotchinteract/channel) — reading a land as
+        // minArm inflated the apex past the identity and
+        // Steinered the narrow-channel V4x20 lands 1+1 form
+        // (30.764 vs guard 27.160).
+        if (entry.length === 3) {
           if (
             typeof minArm !== "number" || !Number.isFinite(minArm) ||
             minArm <= 0 || minArm >= w
@@ -14259,8 +14266,27 @@ function outerContourPerim(
       }
       if (apexSum > 0) {
         let kinkTerm = 0;
+        // Arc-tied kink allowance: a kink record whose delta
+        // matches a recorded arc's endpoint kink
+        // (delta = |theta|/2, socket315 delta 2.749 beside
+        // theta -5.498; bite delta pi/2 beside -pi) is
+        // geometrically validated by the arc record itself
+        // (arc aggregate guard above), so its term earns
+        // allowance past the 16/loop cap — the cap alone
+        // Steinered the legit socket+V form (kink terms
+        // 20.26, slack 0.148 uncapped, price 43.150 Steiner
+        // vs flown-form 43.830). At most two records per arc
+        // per field (the arc's two endpoints; in/out fields
+        // duplicate the same junctions). Unmatched kink
+        // records (thin-leaf, gated hostile) stay capped.
+        let arcTiedTerm = 0;
+        const arcThetas = (Array.isArray(e.contour_arcs) ? e.contour_arcs : [])
+          .filter((a) => Array.isArray(a) && typeof a[0] === "number" &&
+            Number.isFinite(a[0]) && a[0] !== 0)
+          .map((a) => Math.abs(a[0] as number));
         for (const field of [e.contour_kink_joins_out, e.contour_kink_joins]) {
           if (!Array.isArray(field)) continue;
+          const arcSlots = arcThetas.map(() => 2);
           for (const rec of field) {
             if (!Array.isArray(rec)) continue;
             const delta: unknown = rec[0];
@@ -14269,10 +14295,19 @@ function outerContourPerim(
               delta > 0 && delta < Math.PI
             ) {
               kinkTerm += 2 * Math.tan(delta / 2);
+              const ai = arcThetas.findIndex((t, i) =>
+                arcSlots[i]! > 0 && Math.abs(delta - t / 2) <= 0.002);
+              if (ai >= 0) {
+                arcSlots[ai]!--;
+                arcTiedTerm += 2 * Math.tan(delta / 2);
+              }
             }
           }
         }
-        const allowance = Math.min(16 * Math.max(1, contours), kinkTerm);
+        const allowance = Math.max(
+          Math.min(16 * Math.max(1, contours), kinkTerm),
+          Math.min(arcTiedTerm, kinkTerm),
+        );
         const tol = sharpJoinTol + vTol + 0.0005 * Math.max(1, contours);
         if (apexSum > b - e.contour_sharp + allowance + tol) return steiner;
       }
@@ -19758,14 +19793,18 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         typeof wallGap === "number" && Number.isFinite(wallGap) &&
         wallGap >= 0 && wallGap <= 0.01
       ) {
-        // Hairline bound, lifted only by a validated curved
-        // proving-wall reach witness (v426curvedprovingwall);
-        // recorded gap 0 and absent/bogus witness price as
-        // today.
+        // Hairline bound, lifted by a validated curved
+        // proving-wall reach witness (v426curvedprovingwall)
+        // or the straight-face reach witness
+        // (v426reachfaceproof, whose unconditional proof the
+        // curved arm must not shadow: thick touching island
+        // + witness flies 0 clipped, est 23.269 without it);
+        // absent/bogus witnesses price as today.
         const hairlineBboxGap = loopBb !== null
           ? Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3])
           : null;
-        return curvedWitnessProves(isl, ib, loopBb, wallGap, hairlineBboxGap);
+        return reachWitnessProvesClip(isl, ib, loopBb, wallGap, hairlineBboxGap) ||
+          curvedWitnessProves(isl, ib, loopBb, wallGap, hairlineBboxGap);
       }
       if (loopBb !== null) {
         bboxGap = Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]);

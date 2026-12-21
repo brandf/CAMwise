@@ -109,16 +109,18 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
     expect(estProfile(socket270, makeEndmill(8, st), st)).toBeCloseTo(34.640, 3);
   });
 
-  test("socket315 + V4x10 EM6.35: estProfile 43.359 — closure term fires, V trim interaction stands", () => {
+  test("socket315 + V4x10 EM6.35: estProfile 42.672 — closure + V trim stacked", () => {
+    // Spike 44.533 - C 1.174 - I 0.703 + capramp 0.016
+    // = 42.672 exact (old pin subtracted C only).
     const v = layer({
       perimeter_mm: 360.058, depth_mm: 8, loop_count: 1,
       contour_sharp: 21.389, contour_round: 20.309,
-      contour_round_joins: joins(6),
+      contour_round_joins: [[1.571, 10.025], [1.571, 10.025], [1.373, 10.025], [1.373, 10.025], [1.571, 10.025], [1.571, 10.025]], // V-mouth joins theta=phi (round 20.309)
       contour_arcs: [[-5.498, 5]],
       contour_outer_v_notches: [[4, 10]],
       contour_kink_joins_out: [[2.749, 0.002, 0.19], [2.749, 0.002, 0.19]],
     });
-    expect(estProfile(v, tool, st)).toBeCloseTo(43.359, 3);
+    expect(estProfile(v, tool, st)).toBeCloseTo(42.672, 3);
   });
 
   test("merged two loops, two socket315: term per arc, estProfile 81.193", () => {

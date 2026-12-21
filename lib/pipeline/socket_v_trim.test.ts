@@ -83,6 +83,14 @@ function layer(est: PlanInputLayer["est"]): PlanInputLayer {
 }
 const joins = (n: number): [number, number][] =>
   Array.from({ length: n }, () => [1.571, 10.025]);
+// Socket+V joins: 4 rect corners + 2 V-mouth joins theta=phi
+// 1.373 (round 20.309 = 4*3.571 + 2*3.012; joins(6) all-corner
+// form is aggregate-inconsistent and Steinered by the join
+// guard, masking the trim interaction).
+const vJoins: [number, number][] = [
+  [1.571, 10.025], [1.571, 10.025], [1.373, 10.025],
+  [1.373, 10.025], [1.571, 10.025], [1.571, 10.025],
+];
 
 // Socket phi315 r5 + V4x10 in a 110x50 outline (a = 1.913).
 const sockV = (
@@ -93,7 +101,7 @@ const sockV = (
   layer({
     perimeter_mm: 360.058, depth_mm: 8, loop_count: 1,
     contour_sharp: 21.389, contour_round: 20.309,
-    contour_round_joins: joins(6),
+    contour_round_joins: vJoins,
     contour_arcs: arcs,
     contour_outer_v_notches: v,
     contour_kink_joins_out: [[2.749, 0.002, 0.19], [2.749, 0.002, 0.19]],
@@ -102,14 +110,21 @@ const sockV = (
 const A = sockV([[-5.498, 5]], [[4, 10]]);
 
 describe("socket V trim interaction (v426socketvtrim)", () => {
-  test("socket315+V4x10 EM6.35: estProfile 43.830, estFinish 26.761 (not spike 44.533/27.229)", () => {
-    // I = spike-bridge = 7.027 mm at 3 charges / feed 30.
-    expect(estProfile(A, tool, st)).toBeCloseTo(43.83, 3);
-    expect(estFinish(A, tool, st)).toBeCloseTo(26.761, 3);
+  test("socket315+V4x10 EM6.35: estProfile 42.672, estFinish 25.978 (stacked C+I)", () => {
+    // Stacked composition (suite-debt chunk26): spike
+    // 44.533 - closure C 11.737mm*0.1 - interaction I
+    // 7.027mm*0.1 + capramp 0.016 = 42.672 exact; finish
+    // 27.229 - (C+I)*2/30 = 25.978. The old pins subtracted
+    // I only (43.830/26.761) and read Steiner 43.150 while
+    // the join-aggregate + kink-cap guards masked both terms.
+    expect(estProfile(A, tool, st)).toBeCloseTo(42.672, 3);
+    expect(estFinish(A, tool, st)).toBeCloseTo(25.978, 3);
   });
 
-  test("socket315+V6x12 miter regime EM6.35: estProfile 43.144 (not miter 43.284)", () => {
-    expect(estProfile(sockV([[-5.498, 5]], [[6, 12]]), tool, st)).toBeCloseTo(43.144, 3);
+  test("socket315+V6x12 miter regime EM6.35: estProfile 41.986 (stacked C+I)", () => {
+    // Miter 43.284 - I 1.398mm*0.1 - C 1.174 + capramp
+    // 0.016 = 41.986 exact (old pin subtracted I only).
+    expect(estProfile(sockV([[-5.498, 5]], [[6, 12]]), tool, st)).toBeCloseTo(41.986, 3);
   });
 
   test("socket315+shallow notch10x1 EM6.35: estProfile 48.665 (not detour 49.967)", () => {
@@ -133,7 +148,9 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
   });
 
   test("cross-shift EM9 (d=4.5): estProfile 45.782; socket270 r6.35 EM10 (d=5): 46.523", () => {
-    expect(estProfile(A, makeEndmill(9, st), st)).toBeCloseTo(45.782, 3);
+    // EM9 stacked: old I-only pin 45.782 - C(d4.5)
+    // 20.371mm*0.1 + capramp ~0.011 = 43.756.
+    expect(estProfile(A, makeEndmill(9, st), st)).toBeCloseTo(43.756, 3);
     expect(estProfile(sockV([[-4.712, 6.35]], [[4, 10]]), makeEndmill(10, st), st))
       .toBeCloseTo(46.523, 3);
   });
@@ -147,11 +164,13 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
       .toBeCloseTo(47.828, 3);
   });
 
-  test("control merged two loops: no interaction without loop proof, stands 89.586", () => {
+  test("control merged two loops: no interaction, closure per arc 87.270", () => {
+    // Old pin 89.586 = 2x spike-form; stacked closure
+    // -2*(C 1.174 - capramp 0.016) = 87.270 exact.
     const merged = layer({
       perimeter_mm: 720.116, depth_mm: 8, loop_count: 2,
       contour_sharp: 42.778, contour_round: 40.618,
-      contour_round_joins: joins(12),
+      contour_round_joins: [...vJoins, ...vJoins],
       contour_arcs: [[-5.498, 5], [-5.498, 5]],
       contour_outer_v_notches: [[4, 10], [4, 10]],
       contour_kink_joins_out: [
@@ -159,15 +178,17 @@ describe("socket V trim interaction (v426socketvtrim)", () => {
         [2.749, 0.002, 0.19], [2.749, 0.002, 0.19],
       ],
     });
-    expect(estProfile(merged, tool, st)).toBeCloseTo(89.586, 3);
+    expect(estProfile(merged, tool, st)).toBeCloseTo(87.27, 3);
   });
 
   test("controls bogus/absent keep base price: arc theta -7 / absent fields 43.150, bogus V 43.150", () => {
     expect(estProfile(sockV([[-7, 5]], [[4, 10]]), tool, st)).toBeCloseTo(43.150, 3);
     expect(estProfile(layer({ perimeter_mm: 360.058, depth_mm: 8, loop_count: 1 }), tool, st))
       .toBeCloseTo(43.150, 3);
+    // Bogus V records price nothing; closure C still fires
+    // on the socket arc: 43.150 - 1.174 = 41.976 exact.
     expect(estProfile(sockV([[-5.498, 5]], [[Number.NaN, 10], [-4, 10]]), tool, st))
-      .toBeCloseTo(43.150, 3);
+      .toBeCloseTo(41.976, 3);
   });
 
   test("control tiny perim: Steiner fallback stands 6.9460", () => {

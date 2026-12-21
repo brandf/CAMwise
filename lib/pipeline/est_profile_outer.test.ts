@@ -3203,7 +3203,8 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(27.214, 3);
   });
 
-  test("narrow channel V4x20 lands 1+1: land price skipped (guard 27.160)", () => {
+  test("narrow channel V4x20 lands 1+1: land price skipped (guard 27.176)", () => {
+    // Guard 27.160 + capramp3d 0.016 exact.
     // Channel width 6 < 2d: the whole channel fills, flown
     // far under the model (battery §4) — the per-land price
     // must not stack on that residual.
@@ -3214,7 +3215,7 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
         [1.471, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
       contour_outer_v_notches: rec([[4, 20, 1, 1]]),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.176, 3);
   });
 
   test("bogus / legacy lands price as no land: guard 30.870", () => {
