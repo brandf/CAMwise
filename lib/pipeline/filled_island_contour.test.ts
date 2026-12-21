@@ -26,6 +26,11 @@
 // forward flat ends runs at their end, chord priced).
 //
 // Run: bun test lib/pipeline/filled_island_contour.test.ts (pure).
+// Suite-debt chunk M: pins re-measured at d1880clip
+// composition (2fe1ecca sole mover bisect-proven
+// c2f889c1 110.956805 -> 117.488581 filled-only;
+// rectangle intercept + toolR-0.01 clip + true starts
+// + APPROACH, flown-closer chunk I adjudication).
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -90,7 +95,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // combo pins likewise 117.217 -> 116.691 (-0.527),
     // 138.196 -> 136.952 (-1.244), 113.066 -> 112.823
     // (-0.243), each measured fresh branch vs base.
-    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(110.95680485810557, 6);
+    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(117.48858148553899, 6);
   });
 
   test("filled + 1 island: contour priced, rings island-clipped (interval total)", () => {
@@ -100,14 +105,14 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // Interval total measured Dec 10, 2026 (v426filledislandclip):
     // filled-only band total 139.955 + contour term + horizontals
     // - ledge/island ring-clip saving = 117.217.
-    expect(got).toBeCloseTo(116.92541225271871, 6);
+    expect(got).toBeCloseTo(122.33722274659675, 6);
   });
 
   test("filled + 2 islands: both contours, rings clipped (interval total)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 2, islands: [ISL1, ISL2] }), tool, st,
     );
-    expect(got).toBeCloseTo(137.56609984180486, 6);
+    expect(got).toBeCloseTo(142.42001056167038, 6);
   });
 
   test("allowance widens contour and island clip (interval total)", () => {
@@ -116,7 +121,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st, null, 0.5,
     );
-    expect(got).toBeCloseTo(113.0064915599473, 6);
+    expect(got).toBeCloseTo(118.24207955260734, 6);
   });
 
   test("control: island_count without matching records prices as today", () => {

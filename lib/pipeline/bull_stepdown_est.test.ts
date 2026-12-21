@@ -153,7 +153,7 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       "pocket",
       6,
     );
-    expect(estPocket(L, flatEff, st)).toBeCloseTo(167.849836, 6); // v426filledbandchord interval ring model (was band 211.702)
+    expect(estPocket(L, flatEff, st)).toBeCloseTo(177.372824, 6); // v426filledbandchord interval ring model (was band 211.702)
     // v426bullfilledpitch: bull steps at generator pitch
     // (floorR 1.175) = flatEff at stepover = pitch.
     expect(estPocket(L, bull, st)).toBeCloseTo(

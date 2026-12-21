@@ -42,6 +42,9 @@
 // runs unclipped — fillednotchrunclip §4.2, filed there.
 //
 // Run: bun test lib/pipeline/filled_island_contours_census.test.ts (pure).
+// Suite-debt chunk M: census pins at d1880clip
+// composition; two-island est 155.365 nearer flown
+// 155.072 than prior pin 156.370.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -99,7 +102,7 @@ describe("filled+island census decision pin (v426filledislandcontours)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 2, islands: [ISL1, ISL2] }), tool, st,
     );
-    expect(got).toBeCloseTo(156.36986401619055, 6);
+    expect(got).toBeCloseTo(155.365216038141, 6);
     expect(Math.abs(got - 155.072)).toBeLessThan(2.0);
     // Dropping either contour term would move this by >3 s.
     expect(got).toBeGreaterThan(
@@ -111,7 +114,7 @@ describe("filled+island census decision pin (v426filledislandcontours)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st, null, 0.5,
     );
-    expect(got).toBeCloseTo(123.5534601153704, 6);
+    expect(got).toBeCloseTo(123.55741986761937, 6);
     expect(Math.abs(got - 122.917)).toBeLessThan(2.0);
   });
 
@@ -120,9 +123,9 @@ describe("filled+island census decision pin (v426filledislandcontours)", () => {
     // on the partial level); depth 1.5 = single shallow
     // level, ramp drop = depth. Exact pins measured fresh.
     expect(estPocket(layer({ ...FILLED, island_count: 1, islands: [ISL1] }, 7), tool, st))
-      .toBeCloseTo(195.47878426987847, 6);
+      .toBeCloseTo(195.2826740697374, 6);
     expect(estPocket(layer({ ...FILLED, island_count: 1, islands: [ISL1] }, 1.5), tool, st))
-      .toBeCloseTo(61.725578221374654, 6);
+      .toBeCloseTo(61.79354148799432, 6);
   });
 
   test("hostile island records price filled-only, byte-identical", () => {

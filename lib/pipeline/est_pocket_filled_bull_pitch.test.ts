@@ -57,6 +57,8 @@
 //
 // Run: bun test lib/pipeline/est_pocket_filled_bull_pitch.test.ts
 // Suite-debt re-pin (2026-12-20): filled APPROACH +0.200 d1880clip; fresh.
+// Suite-debt chunk M: synthLayer pins at d1880clip
+// composition (sole mover, see filled_island_contour).
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -157,7 +159,7 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
     // 110.957 (-0.124): first-segment phase excess removed,
     // measured fresh branch vs base. Depth-3 topslot-form
     // pins above unmoved (backward/closed runs only).
-    expect(estPocket(synthLayer(6), bull2, st)).toBeCloseTo(226.48095536107058, 6);
+    expect(estPocket(synthLayer(6), bull2, st)).toBeCloseTo(239.81074335490504, 6);
   });
 
   test("multi-level: pitch applies on every level (depth 6 / 8)", () => {
@@ -170,8 +172,8 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("filled + island: rings pitched, contour term unchanged in kind", () => {
-    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(232.14111149627885, 6);
-    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(116.92541225271871, 6);
+    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(243.04505028962058, 6);
+    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(122.33722274659675, 6);
   });
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {
@@ -192,7 +194,7 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
     expect(est(flat)).toBeCloseTo(55.811278, 6);
     expect(est(makeBullNosePlanTool(6.35, 0.5, st))).toBeCloseTo(55.811278, 6);
     expect(est(makeBullNosePlanTool(6.35, 0.635, st))).toBeCloseTo(55.81127765011255, 6);
-    expect(estPocket(synthLayer(6), flat, st)).toBeCloseTo(110.95680485810557, 6);
+    expect(estPocket(synthLayer(6), flat, st)).toBeCloseTo(117.48858148553899, 6);
   });
 
   test("ball-nose / V-bit / T-slot floorR is 0 — never capped, even at wide stepover", () => {
