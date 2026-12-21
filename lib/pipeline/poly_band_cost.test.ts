@@ -94,10 +94,15 @@ function w2Bottom(n: number): { segs: ClassSeg[]; poly: Pt[] } {
 }
 
 describe("poly band cost cap >256 segs: census decision pins", () => {
-  test("w2 bottom300 (n305): max 9999 past largest standard offset, forms at 1.5 charged via max", () => {
+  test("w2 bottom300 (n305): max 1.542, forms at 1.5 charged via max, null above", () => {
+    // Suite-debt chunk L: chunk11 single-form islandContourMaxMm
+    // superseded the lobe-recovery 9999 — offsetLoop is null at
+    // 1.542/2/3.175/6.35/12.85 (probed), so the finite max is
+    // the generator-consistent vanish bound, not a charge gap.
     const s = w2Bottom(300);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBe(9999);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBe(1.542);
     expect(formsAt(s.poly, 1.5)).toBe(true);
+    expect(formsAt(s.poly, 3.175)).toBe(false);
   }, 120_000);
 
   test("dent n512: max collapses to 0.090, no standard offset forms above", () => {
