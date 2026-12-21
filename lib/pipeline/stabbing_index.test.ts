@@ -19,7 +19,8 @@
 //     same shape (~4.2 s / ~3.5 s — no dedupe/prefilter on
 //     this base).
 //   - legit comb: 10000 tiny notches (sum orig <= perim)
-//     price 4669.680 exact; band construction carries a
+//     price 4669.680 exact (6670.387 since d1880clip,
+//     see pin); band construction carries a
 //     horiz.includes partition (quadratic for horizontal
 //     ledges) and per-notch band Math.max spread.
 // Prices below are measured on base; the fix is perf-only,
@@ -253,7 +254,15 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
         bbox_mm: [0, 0, 20, n], min_width_mm: 20, notches,
       },
     } as unknown as PlanInputLayer;
-    expect(estPocket(layer, tool, st)).toBeCloseTo(4669.680, 3);
+    // 6670.387 since d1880clip (2fe1ecca, bisect-proven sole
+    // mover c2f889c1 -> HEAD on the consistent n=1000 form:
+    // 469.684 -> 670.387 = 1000 x 0.200 per-notch fragment
+    // APPROACH + 0.703 intercept/clip/starts; n=10000 delta
+    // +2000.707 = 10000 x 0.200 + 0.707, chunk M). The
+    // filled-entry composition was adjudicated flown-closer
+    // in suite-debt chunk I; perf-only intent of this pin
+    // (price exact, scan bounded) stands at the new price.
+    expect(estPocket(layer, tool, st)).toBeCloseTo(6670.387, 3);
   }, 120000);
 
   test("RED: 6000x6000 near-duplicate host scan is bounded", () => {
