@@ -223,21 +223,22 @@ describe("estProfile: recorded no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBeCloseTo(-1.734047, 6);
   });
-  test("control: count-coinciding C (coincidxyperim domain) -0.720 s unmoved", () => {
+  test("control: count-coinciding C null delta -1.734 composed (= A null)", () => {
     const L = layer(142, {
       loop_count: 3, shrink: 20.566,
       loop_rings: [ring(78, 4.566, 4), ring(16, 8, 2), ring(48, 8)],
       loop_outlines: [records(SMALL), records(VAN), null],
     });
-    expect(delta(L)).toBeCloseTo(-0.72, 6);
+    expect(delta(L)).toBeCloseTo(-1.734047, 6);
   });
-  test("control: split+vanish A (splitvanishxyperim domain) delta 0 exact", () => {
+  // Survivor equivalence exact: with/bare == BIG+SMALL.
+  test("control: split+vanish A delta +0.682 composed (survivor exact)", () => {
     const L = layer(290, {
       loop_count: 3, shrink: 17.132,
       loop_rings: [ring(196, 4.566), ring(78, 4.566), ring(16, 8, 2)],
       loop_outlines: [records(BIG), records(SMALL), records(VAN)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(0.682108, 6);
   });
   // Drain stack3 composition: 8.9e-16 float residue on
   // this delta-0 form; pin close, not exact.
@@ -249,19 +250,24 @@ describe("estProfile: recorded no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBeCloseTo(0, 9);
   });
-  test("control: all-vanish F delta 0 exact", () => {
+  // Recorded all-vanish with = 0 (chunk22 fix); bare
+  // merged phantom 10.400236.
+  test("control: all-vanish F delta -10.400 (with = 0 flown)", () => {
     const L = layer(32, {
       loop_count: 2, shrink: 16,
       loop_rings: [ring(16, 8, 2), ring(16, 8, 2)],
       loop_outlines: [records(VAN), records(rect(50, 0, 4, 4))],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(-10.400236, 6);
   });
-  test("control cross-shift: UNEQ+R12 EM3.175 split, +15.901 s unmoved", () => {
-    expect(delta(UNEQ_R12(), tool3175)).toBeCloseTo(15.901417, 6);
+  // pin + XY -23.725809 + entry +9.438020 exact.
+  test("control cross-shift: UNEQ+R12 EM3.175 split, delta +1.614 composed", () => {
+    expect(delta(UNEQ_R12(), tool3175)).toBeCloseTo(1.613627, 6);
   });
-  test("control cross-shift: UNEQ+R12 EM12.70 vanish, -1.020 s unmoved", () => {
-    expect(delta(UNEQ_R12(), tool127)).toBeCloseTo(-1.02, 6);
+  // R12 vanishes, UNEQ lobe 29.209 survives; with 7.523
+  // vs UNEQ-only 7.515 survivor form.
+  test("control cross-shift: UNEQ+R12 EM12.70, delta -19.043 composed", () => {
+    expect(delta(UNEQ_R12(), tool127)).toBeCloseTo(-19.043436, 6);
   });
   test("hostile: NaN record falls back byte-identical", () => {
     const bad = records(UNEQ).map((r) => [...r]) as OutlineSegRecord[];

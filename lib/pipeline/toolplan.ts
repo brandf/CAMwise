@@ -17090,6 +17090,32 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const lobeRecord = isThroughCut(layer)
     ? lobeContourPerims(e, origContours, wallOff)
     : null;
+  // Recorded all-vanish (suite-debt chunk22): a complete
+  // loop_outlines record whose every wire offsets empty
+  // proves the generator flies no contour — price 0, not
+  // the merged phantom (C EM12.70 priced 18.565 > bare
+  // 17.301). A null wire is not proof (outlineVanished
+  // false); a ring collapse above wallOff vetoes, mirroring
+  // the loops-record all-vanish zeroing above.
+  if (
+    lobeRecord !== null &&
+    lobeRecord.outlineVanished.length === origContours &&
+    lobeRecord.outlineVanished.every(Boolean)
+  ) {
+    const rings = e.loop_rings;
+    const ringsVeto =
+      Array.isArray(rings) &&
+      rings.length === origContours &&
+      rings.some(
+        (r) =>
+          r !== null &&
+          typeof r === "object" &&
+          typeof r.collapse_mm === "number" &&
+          Number.isFinite(r.collapse_mm) &&
+          r.collapse_mm > wallOff,
+      );
+    if (!ringsVeto) return 0;
+  }
   // Partial multi-loop vanishing proofs
   // (v426profilevanishloops, pocketvanishsibling §4.3),
   // unioned into the one vanishing/eff computation above

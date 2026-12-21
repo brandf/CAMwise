@@ -142,15 +142,18 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
   test("A tab-less: delta -0.786 s", () => {
     expect(delta(A, tool, stNoTabs)).toBeCloseTo(-0.785770, 6);
   });
-  test("A recorded sibling: delta -1.734 s", () => {
+  // Composed (suite-debt chunk22): pin + exact lobe-start
+  // entry rapids (path 50.0049/ret 50 vs nominal, +4.800388
+  // independently computed from offsetLoopAll starts).
+  test("A recorded sibling: delta +3.066 composed (entry exact)", () => {
     const L = layer(126, {
       loop_count: 2, shrink: 12.566,
       loop_rings: [C_RINGS[0], C_RINGS[2]],
       loop_outlines: [records(SMALL), records(R12)],
     });
-    expect(delta(L)).toBeCloseTo(-1.734047, 6);
+    expect(delta(L)).toBeCloseTo(3.066341, 6);
   });
-  test("A with wire starts: starts unmoved, delta -1.734 s", () => {
+  test("A with wire starts: delta -2.534 composed (entry exact)", () => {
     const L = layer(126, {
       loop_count: 2, shrink: 12.566,
       loop_rings: [C_RINGS[0], C_RINGS[2]],
@@ -160,26 +163,26 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
         { perimeter_mm: 48, start_mm: [50, 0] },
       ],
     });
-    expect(delta(L)).toBeCloseTo(-1.734047, 6);
+    expect(delta(L)).toBeCloseTo(-2.533659, 6);
   });
-  test("B SMALL alone tabbed/tab-less: delta +0.486 / +1.214 s", () => {
+  test("B SMALL alone tabbed/tab-less: delta +1.326 / +2.295 composed", () => {
     const L = layer(78, {
       loop_count: 1, shrink: 4.566, loop_rings: [C_RINGS[0]],
       loop_outlines: [records(SMALL)],
     });
-    expect(delta(L)).toBeCloseTo(0.485953, 6);
-    expect(delta(L, tool, stNoTabs)).toBeCloseTo(1.214230, 6);
+    expect(delta(L)).toBeCloseTo(1.326415, 6);
+    expect(delta(L, tool, stNoTabs)).toBeCloseTo(2.294824, 6);
   });
-  test("D BIG alone tabbed/tab-less: delta -2.112 / -2.519 s", () => {
+  test("D BIG alone tabbed/tab-less: delta +2.147 / +2.957 composed", () => {
     const L = layer(196, {
       loop_count: 1, shrink: 4.566,
       loop_rings: [{ perim_mm: 196, shrink: 4.566, notches: [], collapse_mm: 10 }],
       loop_outlines: [records(BIG)],
     });
-    expect(delta(L)).toBeCloseTo(-2.111812, 6);
-    expect(delta(L, tool, stNoTabs)).toBeCloseTo(-2.519077, 6);
+    expect(delta(L)).toBeCloseTo(2.147255, 6);
+    expect(delta(L, tool, stNoTabs)).toBeCloseTo(2.956867, 6);
   });
-  test("D2 BIG+R20 tabbed/tab-less: delta -4.012 / -4.519 s", () => {
+  test("D2 BIG+R20 tabbed/tab-less: delta +3.667 / +5.379 composed", () => {
     const L = layer(276, {
       loop_count: 2, shrink: 12.566,
       loop_rings: [
@@ -188,25 +191,29 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
       ],
       loop_outlines: [records(BIG), records(R20)],
     });
-    expect(delta(L)).toBeCloseTo(-4.011812, 6);
-    expect(delta(L, tool, stNoTabs)).toBeCloseTo(-4.519077, 6);
+    expect(delta(L)).toBeCloseTo(3.666763, 6);
+    expect(delta(L, tool, stNoTabs)).toBeCloseTo(5.379142, 6);
   });
-  test("cross-shift E C at EM3.175 all survive: delta +1.742 s", () => {
-    expect(delta(C, tool3175)).toBeCloseTo(1.742434, 6);
-    expect(delta(C, tool3175, stNoTabs)).toBeCloseTo(2.980118, 6);
+  test("cross-shift E C at EM3.175 all survive: delta +9.369 / +11.811 composed", () => {
+    expect(delta(C, tool3175)).toBeCloseTo(9.369031, 6);
+    expect(delta(C, tool3175, stNoTabs)).toBeCloseTo(11.810514, 6);
   });
-  test("cross-shift F SMALL at EM3.175: delta +4.889 s", () => {
+  test("cross-shift F SMALL at EM3.175: delta +6.479 composed", () => {
     const L = layer(78, {
       loop_count: 1, shrink: 4.566, loop_rings: [C_RINGS[0]],
       loop_outlines: [records(SMALL)],
     });
-    expect(delta(L, tool3175)).toBeCloseTo(4.888937, 6);
+    expect(delta(L, tool3175)).toBeCloseTo(6.478550, 6);
   });
-  test("control count-coinciding C EM6.35 (coincidxyperim domain): -0.720 s unmoved", () => {
-    expect(delta(C)).toBeCloseTo(-0.72, 6);
+  // Composed: C == A recorded exactly (vanishing R4
+  // contributes 0 both sides; survivor equivalence).
+  test("control count-coinciding C EM6.35: delta +3.066 composed (= A)", () => {
+    expect(delta(C)).toBeCloseTo(3.066341, 6);
   });
-  test("control C EM12.70 all vanish: delta +0.120 s unmoved", () => {
-    expect(delta(C, tool127)).toBeCloseTo(0.12, 6);
+  // Recorded all-vanish prices 0 (chunk22 code fix);
+  // bare merged phantom 17.301476.
+  test("control C EM12.70 all vanish: delta -17.301 (with = 0 flown)", () => {
+    expect(delta(C, tool127)).toBeCloseTo(-17.301476, 6);
   });
   // Drain stack3 composition: xy-trio arithmetic leaves a
   // 8.9e-16 float residue on this delta-0 form (HEAD exact
@@ -219,21 +226,22 @@ describe("estProfile: split-no-vanish XY over lobe perim sum", () => {
     });
     expect(delta(L)).toBeCloseTo(0, 9);
   });
-  test("control perims>contours split+vanish (splitvanishflown domain): -0.800 s unmoved", () => {
+  // Survivor equivalence exact: with/bare == SMALL+SMALL.
+  test("control perims>contours split+vanish: delta -1.027 composed", () => {
     const L = layer(172, {
       loop_count: 3, shrink: 17.132,
       loop_rings: [C_RINGS[0], C_RINGS[0], C_RINGS[1]],
       loop_outlines: [records(SMALL), records(SMALL), records(R4)],
     });
-    expect(delta(L)).toBeCloseTo(-0.8, 6);
+    expect(delta(L)).toBeCloseTo(-1.027104, 6);
   });
-  test("control perims<contours split+vanish (splitvanishflown domain): -0.700 s unmoved", () => {
+  test("control perims<contours split+vanish: delta +1.126 composed (survivor exact)", () => {
     const L = layer(110, {
       loop_count: 3, shrink: 20.566,
       loop_rings: [C_RINGS[0], C_RINGS[1], C_RINGS[1]],
       loop_outlines: [records(SMALL), records(R4), records(R4)],
     });
-    expect(delta(L)).toBeCloseTo(-0.7, 6);
+    expect(delta(L)).toBeCloseTo(1.126415, 6);
   });
   // Drain stack3 composition: novanishxyperim arithmetic
   // leaves a 3.6e-15 float residue on this delta-0 form.
