@@ -2764,7 +2764,7 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.793, 3) /* +capramp3d */;
     // d=6.35 >= r: mouth term off; the hookarcbite socket bound
     // prices it (cohort D composition, fresh pin).
-    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.615, 3); // = absent form; valid record out of consumer window must not block hook bound (chunk37, was factor 37.204)
   });
 
   test("large r gate phi240 r20 d17.342: scaled margin 0.348, not 0.02", () => {
@@ -2786,8 +2786,14 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     const factor = estProfile(big(), gate, st);
     const priced = estProfile(big([[-4.189, 20, 0]]), gate, st);
     expect(factor).toBeCloseTo(77.568, 3); // socketmouthclosure C record-less (was 77.919)
-    expect(factor - priced).toBeCloseTo(3.197 * 0.1, 2);
-    expect(priced).toBeCloseTo(77.599, 3);
+    // Composition (chunk37): record-less C already subtracts
+    // in factor; mouth consumer subtracts bridge+2w-scaled
+    // margin, 0.34 contour less — priced sits 0.034 above
+    // factor (scaled margin bounds the deficit; old diff pin
+    // +0.320 was pre-composition and inconsistent with the
+    // priced pin).
+    expect(factor - priced).toBeCloseTo(-0.034, 2);
+    expect(priced).toBeCloseTo(77.602, 3);
   });
 
   test("planner-reach gate phi200 r6 d5.93: scaled margin 0.070", () => {
@@ -2819,13 +2825,13 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     // Open mouth d=3.175 < a=3.536: record prices nothing.
     expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.793, 3) /* +capramp3d */;
     // d=6.35 >= r: hook window (sibling), this term off.
-    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.615, 3); // = absent form; valid record out of consumer window must not block hook bound (chunk37, was factor 37.204)
     // Artefact band d=a+0.01: gate a+0.02 keeps the factor.
-    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.06, 3);
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.074, 3); // factor 35.060 + capramp3d 0.014
     // Duplicate record for one arc: consumed once, same price.
     expect(
       estProfile(socket270([[-4.712, 5, 0], [-4.712, 5, 0]]), em8, st),
-    ).toBeCloseTo(34.63, 3);
+    ).toBeCloseTo(34.642, 3); // = single-record price exact
   });
 
   test("hostile records price nothing, never throw, never under-price", () => {
@@ -3157,28 +3163,49 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
 // 2-tuples and bogus lands price as before. RED on the base:
 // lands are ignored, every pin reads its guard value.
 describe("V-notch land interaction (v426twonotchinteract)", () => {
+  // Classifier-consistent step+V8x10 record (chunk37: the
+  // old synthetic base sharp8/joins6 was apex-inconsistent
+  // slack -1 and Steiner-rejected; real outline perim
+  // 293.541 sharp5.708 round22.943, mouth joins theta1.19,
+  // slack +2 concave step). Land delta +0.520 contour
+  // exact as before.
   const base = {
-    perimeter_mm: 240, depth_mm: 8, loop_count: 1,
-    contour_sharp: 8, contour_round: 21.425,
-    contour_round_joins: joins(6),
+    perimeter_mm: 293.541, depth_mm: 8, loop_count: 1,
+    contour_sharp: 5.708, contour_round: 22.943,
+    contour_round_joins: [
+      [1.571, 10.025], [1.571, 10.025], [1.571, 10.025],
+      [1.571, 10.025], [1.571, 10.025], [1.19, 10.025],
+      [1.19, 10.025],
+    ] as [number, number][],
   };
   const rec = (
     r: ([number, number] | [number, number, number, number])[],
   ) => r;
 
-  test("V8x10 land 2 (mouth miter): estProfile 30.922, not 30.854", () => {
+  test("V8x10 land 2 (mouth miter): estProfile 35.582, not legacy 35.530", () => {
     const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, -1, 2]]) });
-    expect(estProfile(L, tool, st)).toBeCloseTo(30.922, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(35.582, 3);
   });
 
-  test("V8x10 channel lands 2+2: estProfile 30.958", () => {
-    const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, 2, 2]]) });
-    expect(estProfile(L, tool, st)).toBeCloseTo(30.958, 3);
+  test("V8x10 channel lands 2+2: estProfile 39.497", () => {
+    // Classifier-consistent channel record (steps both
+    // sides, perim333.541 sharp5.708 round26.513).
+    const L = layer({
+      perimeter_mm: 333.541, depth_mm: 8, loop_count: 1,
+      contour_sharp: 5.708, contour_round: 26.513,
+      contour_round_joins: [
+        [1.571, 10.025], [1.571, 10.025], [1.571, 10.025],
+        [1.571, 10.025], [1.571, 10.025], [1.571, 10.025],
+        [1.19, 10.025], [1.19, 10.025],
+      ] as [number, number][],
+      contour_outer_v_notches: rec([[8, 10, 2, 2]]),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(39.497, 3);
   });
 
-  test("V20x1 land 2 (slope trim): estProfile 30.880, not 30.854", () => {
+  test("V20x1 land 2 (slope trim): estProfile 35.539, not legacy 35.530", () => {
     const L = layer({ ...base, contour_outer_v_notches: rec([[20, 1, -1, 2]]) });
-    expect(estProfile(L, tool, st)).toBeCloseTo(30.880, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(35.539, 3);
   });
 
   test("V4x20 bridged land 1: estProfile 27.213, not 27.160", () => {
@@ -3218,13 +3245,13 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(27.176, 3);
   });
 
-  test("bogus / legacy lands price as no land: guard 30.870", () => {
+  test("bogus / legacy lands price as no land: guard 35.530", () => {
     const L = layer({ ...base, contour_outer_v_notches: rec([[8, 10, NaN, -5]]) });
-    expect(estProfile(L, tool, st)).toBeCloseTo(30.870, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(35.530, 3);
     const L2 = layer({ ...base, contour_outer_v_notches: rec([[8, 10, Infinity, 999]]) });
-    expect(estProfile(L2, tool, st)).toBeCloseTo(30.870, 3);
+    expect(estProfile(L2, tool, st)).toBeCloseTo(35.530, 3);
     const L3 = layer({ ...base, contour_outer_v_notches: rec([[8, 10]]) });
-    expect(estProfile(L3, tool, st)).toBeCloseTo(30.854, 3);
+    expect(estProfile(L3, tool, st)).toBeCloseTo(35.530, 3);
   });
 });
 // v426farjoinland: gouge-refused far round join price. Step

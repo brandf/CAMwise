@@ -15845,9 +15845,31 @@ function outerContourPerim(
         Math.abs((rec as [number, number])[0] - theta) <= 0.01 &&
         Math.abs((rec as [number, number])[1] - r) <= 0.01,
     );
+    const mouthRec = mouthIdx >= 0 ? mouthRecs[mouthIdx] : undefined;
     if (mouthIdx >= 0) mouthRecs.splice(mouthIdx, 1);
+    // A valid mouth record only prices in its consumer
+    // window a+0.02 < d < r (mouthclosedbite below); at
+    // d >= r it must not block the bounded hook term —
+    // neither priced and the factor over-priced socket270
+    // EM12.7 by 15.88 contour (suite-debt chunk37). Hostile
+    // records (invalid wall/phi) still block: factor
+    // stands, never under. Artefact band a < d <= a+0.02
+    // keeps the factor (duplicate lobe).
+    let mouthBlocks = mouthIdx >= 0;
+    if (mouthBlocks && d >= r && Array.isArray(mouthRec)) {
+      const [mTheta, mR, mW] = mouthRec as [number, number, number];
+      const mPhi = -mTheta;
+      if (
+        Number.isFinite(mTheta) && Number.isFinite(mR) &&
+        Number.isFinite(mW) && mPhi > Math.PI + 0.01 &&
+        mPhi < 2 * Math.PI - 0.01 && mR > 0 && mW >= 0 &&
+        2 * mW < perim
+      ) {
+        mouthBlocks = false;
+      }
+    }
     if (
-      mouthIdx < 0 &&
+      !mouthBlocks &&
       !hookConsumed.has(idx) &&
       theta < -Math.PI - 0.01 &&
       theta >= -2 * Math.PI &&
