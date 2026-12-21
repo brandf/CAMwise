@@ -3781,7 +3781,7 @@ function estPocketFilled(
   // is unconditional (filledbandchord), so the obstacles
   // gate flipped with it: ledge obstacles price
   // filled-only rings too, islands or not.
-  const obstacles = [
+  const obstaclesRaw = [
     ...ledgeRects.map((rect) => ({
       bbox: rect, r: 0, clear: toolR - 0.01, island: false,
     })),
@@ -3807,10 +3807,21 @@ function estPocketFilled(
       cx0: bx0 + ob.r, cx1: bx1 - ob.r,
       cy0: by0 + ob.r, cy1: by1 - ob.r,
     };
-  }).filter((ob, i, all) =>
-    all.findIndex((o) =>
-      o.bbox.join(",") === ob.bbox.join(",") && o.r === ob.r &&
-      o.clear === ob.clear && o.island === ob.island) === i);
+  });
+  // Identical-obstacle dedup, first occurrence wins
+  // (suite-debt chunk P): the findIndex form was O(n^2)
+  // bbox string joins — a 10000-notch comb paid ~50M
+  // joins (~42 s) before pricing a ring. Set key carries
+  // the same equality (bbox join + r + clear + island).
+  const obstacles = (() => {
+    const seen = new Set<string>();
+    return obstaclesRaw.filter((ob) => {
+      const key = `${ob.bbox.join(",")}|${ob.r}|${ob.clear}|${ob.island}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  })();
   // Interval ring model (unconditional, see header): rect
   // ring at inset d, forbidden intervals from ledges and
   // islands unioned on its perimeter; survivors are runs.

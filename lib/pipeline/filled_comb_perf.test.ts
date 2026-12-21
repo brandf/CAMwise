@@ -88,16 +88,18 @@ describe("filled comb perf (v426combfilledperf)", () => {
   test("comb prices bit-identical at 3dp (base pins)", () => {
     expect(estPocket(mk(10000, 20, 20000, combN(1000)), tool, st))
       .toBeCloseTo(7677.904, 3);
-    expect(estPocket(sparse500(), tool, st)).toBeCloseTo(4965.202, 3);
+    // Suite-debt: d1880clip 2fe1ecca sole mover probe
+    // (parent sparse pin exact, mover = HEAD 4906.101).
+    expect(estPocket(sparse500(), tool, st)).toBeCloseTo(4906.101, 3);
     expect(estPocket(mk(10000, 200, 20400, combN(200)), tool, st))
-      .toBeCloseTo(103371.458, 3);
+      .toBeCloseTo(103371.658, 3); // +0.200 APPROACH exact
     expect(estPocket(mk(10000, 20, 20000, combN(200), {
       island_count: 1,
       islands: [{
         perim_mm: 62.832, bbox_mm: [5000, 8, 5020, 12],
         start_mm: [5020, 10], outward_mm: [1, 0],
       }],
-    }), tool, st)).toBeCloseTo(8210.173, 3);
+    }), tool, st)).toBeCloseTo(8210.236, 3); // composed +0.063, = filled_comb_decision pin
   }, 120_000);
 
   test("10000-notch comb prices fast, price unmoved", () => {
