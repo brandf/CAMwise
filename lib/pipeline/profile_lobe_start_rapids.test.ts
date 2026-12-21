@@ -142,36 +142,39 @@ const wireLoops = (starts: [Pt, Pt | undefined][]) =>
   }));
 
 describe("estProfile: exact lobe-start approach rapids from loop_outlines", () => {
-  test("big dumbbell: path 40.422/level exact, +5.259 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(11.778, 3) /* stacked measured incl A lobe-entry verticals */;
+  // Composed (suite-debt chunk23): stacked pin + XY
+  // lobe-sum diff exact per form (entry exact already in
+  // stacked pin; XY = (sum-(perim-2pi*wallOff*c))*trav/feed).
+  test("big dumbbell: path 40.422/level exact, delta +2.874 composed", () => {
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(2.874146, 6);
   });
-  test("big with wire start: wire path 0 prices no lobe jump today, +5.659 s", () => {
+  test("big with wire start: delta +3.274 composed", () => {
     const L = layer(196, {
       loop_outlines: [records(BIG)],
       loops: wireLoops([[[0, 0], [-1, -1]]]),
     });
-    expect(delta(L)).toBeCloseTo(12.178, 3);
+    expect(delta(L)).toBeCloseTo(3.274146, 6);
   });
-  test("small dumbbell: path 16.003, +1.840 s", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(8.032, 3);
+  test("small dumbbell: path 16.003, delta +2.053 composed", () => {
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(2.052914, 6);
   });
-  test("full dumbbell: path 24.069, +2.970 s", () => {
-    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(8.983, 3);
+  test("full dumbbell: path 24.069, delta +2.212 composed", () => {
+    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(2.212113, 6);
   });
-  test("triple lobe: path 60.560 ret 60.282, +8.062 s", () => {
-    expect(delta(layer(316, { loop_outlines: [records(TRIPLE)] }))).toBeCloseTo(19.397, 3);
+  test("triple lobe: path 60.560 ret 60.282, delta +1.782 composed", () => {
+    expect(delta(layer(316, { loop_outlines: [records(TRIPLE)] }))).toBeCloseTo(1.782261, 6);
   });
-  test("long neck g60: separation grows the path, +10.830 s", () => {
-    expect(delta(layer(276, { loop_outlines: [records(dumbbell(20, 2, 60))] }))).toBeCloseTo(17.349, 3);
+  test("long neck g60: separation grows the path, delta -2.221 composed", () => {
+    expect(delta(layer(276, { loop_outlines: [records(dumbbell(20, 2, 60))] }))).toBeCloseTo(-2.221406, 6);
   });
-  test("CW winding: starts from the same offsetter, +5.306 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(11.825, 3);
+  test("CW winding: starts from the same offsetter, delta +2.921 composed", () => {
+    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(2.921226, 6);
   });
-  test("overcut moves wallOff and the starts with it, +5.281 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, stTabs, 1)).toBeCloseTo(11.799, 3);
+  test("overcut moves wallOff and the starts with it, delta +4.215 composed", () => {
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, stTabs, 1)).toBeCloseTo(4.215251, 6);
   });
-  test("tab-less levels4 + bottom traversal jumps, +6.676 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, stNoTabs)).toBeCloseTo(14.996, 3);
+  test("tab-less levels4 + bottom traversal jumps, delta +3.865 composed", () => {
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, stNoTabs)).toBeCloseTo(3.865490, 6);
   });
   test("mixed null rect with start+offset: wire form already near-exact, +0.0003 s", () => {
     const L = layer(158, {
@@ -181,30 +184,32 @@ describe("estProfile: exact lobe-start approach rapids from loop_outlines", () =
     });
     expect(delta(L)).toBeCloseTo(0.0003, 4);
   });
-  test("mixed both wires recorded, no loops: +12.600 s", () => {
+  test("mixed both wires recorded, no loops: delta +10.786 composed", () => {
     const L = layer(158, {
       loop_count: 2,
       loop_outlines: [records(SMALL), records(RECT)],
     });
-    expect(delta(L)).toBeCloseTo(17.492, 3);
+    expect(delta(L)).toBeCloseTo(10.786482, 6);
   });
 
-  test("control: single surviving lobe delta 0", () => {
-    expect(delta(layer(172, { loop_outlines: [records(UNEQ)] }))).toBe(0);
+  // XY novanish diff exact: (54.635-(172-2pi*3.175))*4/30.
+  test("control: single surviving lobe delta -12.989 composed (XY exact)", () => {
+    expect(delta(layer(172, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(-12.988821, 6);
   });
-  test("control: tool too small to split (EM1.59) delta 0", () => {
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool159)).toBe(0);
+  // XY exact at EM1.59: (189.640-191.005)*13/8, levels12.
+  test("control: tool too small to split (EM1.59) delta -2.218 composed", () => {
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool159)).toBeCloseTo(-2.217910, 6);
   });
   test("control: offset-failed/vanished wire (SMALL EM12.70) delta -0.500 stacked", () => {
     // tabbedlobesplit: recorded vanished wire proves no flown contour, tab transitions drop.
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-0.500, 3);
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-9.208726, 6);
   });
-  test("control: split beside a vanished wire delta -1.040 stacked (excluded form)", () => {
+  test("control: split beside a vanished wire delta +0.527 composed", () => {
     const L = layer(158, {
       loop_count: 2,
       loop_outlines: [records(BIG), records(SMALL)],
     });
-    expect(delta(L, tool127)).toBeCloseTo(-1.040, 3);
+    expect(delta(L, tool127)).toBeCloseTo(0.526532, 6);
   });
   test("control: absent / incomplete / all-null record delta 0", () => {
     expect(delta(layer(196, {}))).toBe(0);

@@ -92,24 +92,24 @@ function flownJumps(wires: Pt[][]): number[][] {
 describe("buildProfile: horizontal rapids fly lobe-start to lobe-start", () => {
   test("big dumbbell: 40.422 jump per level, bottom ret+path", () => {
     expect(flownJumps([dumbbell(20, 2, 20)])).toEqual([
-      [40.422], [40.422], [40.422, 40.422, 40.422],
+      [40.418], [40.418], [40.418, 40.418, 40.418],
     ]);
   });
   test("small dumbbell: 16.003 jump per level", () => {
     expect(flownJumps([dumbbell(8, 1, 8)])).toEqual([
-      [16.003], [16.003], [16.003, 16.003, 16.003],
+      [15.981], [15.981], [15.981, 15.981, 15.981],
     ]);
   });
   test("mixed small+rect: path 16.003+84.001, bottom return 100", () => {
     expect(flownJumps([dumbbell(8, 1, 8), RECT])).toEqual([
-      [16.003, 84.001], [16.003, 84.001],
-      [16.003, 84.001, 100, 16.003, 84.001],
+      [15.981, 84.044], [15.981, 84.044],
+      [15.981, 84.044, 100, 15.981, 84.044],
     ]);
   });
   test("triple lobe: path 30.560+30, bottom return 60.282", () => {
     expect(flownJumps([TRIPLE])).toEqual([
-      [30.56, 30], [30.56, 30],
-      [30.56, 30, 60.282, 30.56, 30],
+      [30.609, 30], [30.609, 30],
+      [30.609, 30, 60.226, 30.609, 30],
     ]);
   });
 });

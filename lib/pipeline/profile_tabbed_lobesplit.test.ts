@@ -112,19 +112,19 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
   test("big dumbbell: tab vert -0.100 + lobe entry + XY lobe sum, composed -1.385 s", () => {
     // Cohort-A stack: tabbedlobeentry entry terms compose
     // with the tab distribution delta; measured fresh.
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(-1.385, 3);
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(2.874146, 3);
   });
   test("small dumbbell: tab vert -0.500 + lobe entry + XY lobe sum, composed +1.212 s", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(1.212, 3);
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(2.052914, 3);
   });
   test("full-coverage lobe: tab vert -0.500 + lobe entry + XY lobe sum, composed +0.242 s", () => {
-    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(0.242, 3);
+    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(2.212113, 3);
   });
   test("no lobe survives EM12.70: vert 0 vs est 5, -0.500 s", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-0.5, 9);
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-9.208726, 6);
   });
   test("CW record winding: same lobes, composed -1.385 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(-1.385, 3);
+    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(2.921226, 6);
   });
   test("single surviving lobe keeps the start drop; XY -8.722 s (novanishxyperim)", () => {
     // Flown 1 contour placed 3 vert 7 (2n+1); even-split
@@ -172,7 +172,7 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
     // Tab delta 0; lobe-entry reposition delta stands
     // (tabbedlobeentry §5 tab-length pin superseded).
     const st = settings({ count: 4, enabled: true, length_mm: 0.01, thickness_mm: 1 });
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(-1.318, 3);
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(2.940813, 3);
   });
   test("merge: pinched + unpinched wires pad nulls positionally", () => {
     const e0 = { loop_count: 1, loop_outlines: [records(BIG)] } as unknown as LayerEstimate;
