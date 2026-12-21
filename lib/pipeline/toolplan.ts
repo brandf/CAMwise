@@ -6795,7 +6795,7 @@ function estPocketIsland(
   const outerRing =
     Array.isArray(e.loop_rings) && e.loop_rings.length === 1 ? e.loop_rings[0]! : null;
   const outerEvents =
-    outerRing !== null &&
+    outerRing !== null && typeof outerRing === "object" &&
     Math.abs(outerRing.perim_mm - perim) <= 0.0025 &&
     plausibleTrimEvents(outerRing.trim_events, perim)
       ? outerRing.trim_events
@@ -11548,7 +11548,9 @@ export function estPocket(
     // record (v426filledtrimknots); a merged/absent record
     // keeps the linear filled model.
     const trimRecords =
-      e.loop_rings?.length === 1 ? e.loop_rings[0]!.filled_trim_events : undefined;
+      Array.isArray(e.loop_rings) && e.loop_rings.length === 1 &&
+      e.loop_rings[0] !== null && typeof e.loop_rings[0] === "object"
+        ? e.loop_rings[0]!.filled_trim_events : undefined;
     return estPocketFilled(
       layer, tool, st, ledges, bbox, shrink, allowance,
       overcutMm, trimRecords, shrinkFactor(shrink0),
@@ -11717,6 +11719,7 @@ export function estPocket(
   if (
     contours === 1 && (e.island_count ?? 0) === 0 && ledges.length === 0 &&
     Array.isArray(e.loop_rings) && e.loop_rings.length === 1 &&
+    e.loop_rings[0] !== null && typeof e.loop_rings[0] === "object" &&
     (sqdiscsplitDrops(
       e.loop_rings[0]!.collapse_mm,
       e.loop_rings[0]!.sqdiscsplit_width_mm,

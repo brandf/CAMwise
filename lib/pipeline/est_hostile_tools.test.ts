@@ -87,9 +87,9 @@ const withField = (f: string, v: number): PlanTool =>
 describe("hostile tool estimators (v426esthostiletools)", () => {
   test("controls: legit EM6.35 prices exact", () => {
     const [f, o, t, fin, b] = all(base);
-    expect(f).toBeCloseTo(105.06124450055256, 9);
-    expect(o).toBeCloseTo(18.596607556686344, 9);
-    expect(t).toBeCloseTo(15.15, 9);
+    expect(f).toBeCloseTo(105.33832187499999, 9); // b3fa73d8 above-band meanRun (pre 105.06124450055256 exact)
+    expect(o).toBeCloseTo(18.612389495488042, 9); // capramp3d +0.015782
+    expect(t).toBeCloseTo(15.165781938801697, 9); // capramp3d +0.015782
     expect(fin).toBeCloseTo(12.56343541219442, 9);
     expect(b).toBeCloseTo(7.756921946304623, 9);
   });
