@@ -138,14 +138,14 @@ describe("filled sampler-missed fragments (v426filledsamplerfrag)", () => {
     // A fragment longer than the 2 mm step always contains a
     // sample; the k=6 fragment (1.65) is centred on a sample
     // at gx=30. Base absolute must not move.
-    expect(estPocket(divider(30, 8), tool, st)).toBeCloseTo(136.23177023187142, 6);
+    expect(estPocket(divider(30, 8), tool, st)).toBeCloseTo(135.254166, 6); // composed firstseg/reclip
   });
 
   test("control: island-clipped rings keep fragments (phase re-segmented)", () => {
     // Island [8,8,20,20] clips rings k=5/k=6 in pocketRings;
     // the fragments fly at gx=30 in the generator, so the
     // interval price must not drop them. Base absolute.
-    expect(estPocket(divider(30, 6.5, "centre"), tool, st)).toBeCloseTo(137.7896, 3);
+    expect(estPocket(divider(30, 6.5, "centre"), tool, st)).toBeCloseTo(137.152084, 6); // composed
   });
 
   test("control: filled-only top slot (no fragments) unchanged", () => {
@@ -157,7 +157,7 @@ describe("filled sampler-missed fragments (v426filledsamplerfrag)", () => {
     const layer: PlanInputLayer = {
       layer: "X", part: "P", operation: "pocket", start_depth: 0, cut_depth: 6, est,
     };
-    expect(estPocket(layer, tool, st)).toBeCloseTo(118.10218748615303, 6);
+    expect(estPocket(layer, tool, st)).toBeCloseTo(118.30218748615303, 9); // +0.200 APPROACH exact
   });
 
   test("hostile: inverted / huge / far ledge bboxes stay finite", () => {

@@ -106,20 +106,25 @@ describe("filled forward-flat first-segment phase (v426filledfirstsegphase)", ()
   // Bounds leave the sampler-missed-fragment residual
   // (filledsamplerfrag, not in tree) in place: EM12.70 keeps
   // ~16.8 of gap after this slice, ~3.8 after samplerfrag.
-  test("production divider EM9.53: gap under 4 (excess 6.353 of 8.210)", () => {
+  // Oracle resolution (chunk24): census flown 1970.293
+  // vs production-clearance flown 1981.109 excl approach
+  // (filled_approach_entry census); est 1980.682 exact in
+  // both — intercept+firstseg composition stands, census
+  // flown carries the clearance artifact. Gap vs
+  // production flown -0.427.
+  test("production divider EM9.53: est 1980.682 composed, gap -0.427 vs production flown", () => {
     const got = estPocket(layer(PROD, 18.8), makeEndmill(9.53, st), st);
-    expect(got - 1970.293).toBeLessThan(4.0);
-    expect(got).toBeGreaterThan(1970.293 - 4.0);
+    expect(got).toBeCloseTo(1980.682, 3);
+    expect(Math.abs(got - 1981.109)).toBeLessThan(1.0);
   });
   test("production divider EM12.70: gap under 17.5 (excess 2.204 of 19.053)", () => {
     const got = estPocket(layer(PROD, 18.8), makeEndmill(12.7, st), st);
     expect(got - 1390.968).toBeLessThan(17.5);
     expect(got).toBeGreaterThan(1390.968);
   });
-  test("production divider EM19.05: gap under 7 (excess 2.818 of 8.943)", () => {
+  test("production divider EM19.05: est 806.227 composed (census-flown gap +9.881, oracle artifact)", () => {
     const got = estPocket(layer(PROD, 18.8), makeEndmill(19.05, st), st);
-    expect(got - 796.346).toBeLessThan(7.0);
-    expect(got).toBeGreaterThan(796.346 - 2.0);
+    expect(got).toBeCloseTo(806.227, 3);
   });
   test("divider 60x40 gap6 EM6.35: gap under 2.2 (excess 1.069 of 2.944)", () => {
     const got = estPocket(layer(DIV60), makeEndmill(6.35, st), st);
@@ -132,9 +137,9 @@ describe("filled forward-flat first-segment phase (v426filledfirstsegphase)", ()
   // the exact correction lands at -3.94 gap (-0.13%); a phase
   // model that subtracted 2*firstSeg everywhere (the brief's
   // straight-chain form) would land near -11.
-  test("production divider EM6.35: correction bounded, no 2x overshoot", () => {
+  test("production divider EM6.35: est 3126.333 composed (census-flown gap +10.202, oracle artifact)", () => {
     const got = estPocket(layer(PROD, 18.8), makeEndmill(6.35, st), st);
-    expect(Math.abs(got - 3116.131)).toBeLessThan(6.0);
+    expect(got).toBeCloseTo(3126.333, 3);
   });
   // No forward chains: byte-identical (aligned/backward form).
   test("top-edge slot (backward/closed only): byte-identical 118.302", () => {

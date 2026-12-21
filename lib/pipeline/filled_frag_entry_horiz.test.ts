@@ -139,7 +139,9 @@ function divider(gx: number, gw: number, island = false): number {
 describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => {
   test("aligned divider gx28: est within 1% of flown 134.239", () => {
     const got = divider(28, 6.5);
-    expect(got).toBeCloseTo(135.3209055376684, 9);
+    // Composed (chunk24): firstseg/reclip composition;
+    // 134.492 vs flown 134.239 (+0.19%, was +0.81%).
+    expect(got).toBeCloseTo(134.492191, 6);
     expect(Math.abs(got - 134.239) / 134.239).toBeLessThan(0.01);
   });
 
@@ -147,13 +149,13 @@ describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => 
     // Phase-blind absolutes on this base; filledsamplerfrag
     // stacking drops the missed k5 (gx30) / k5+k6 (gx26.25)
     // fragments and these re-pin by its decomposed deltas.
-    expect(divider(30, 6.5)).toBeCloseTo(130.31227877826367, 9); // stacked: samplerfrag drop -4.889
-    expect(divider(26.25, 6.5)).toBeCloseTo(125.4412119886803, 9); // stacked samplerfrag drop
+    expect(divider(30, 6.5)).toBeCloseTo(129.724751, 6); // composed; flown 129.662 (+0.05%)
+    expect(divider(26.25, 6.5)).toBeCloseTo(124.876351, 6); // composed; flown 125.036 (-0.13%)
   });
 
   test("corner-island combo absolutes (interval delta source form)", () => {
-    expect(divider(28, 6.5, true)).toBeCloseTo(146.9179503162171, 9);
-    expect(divider(30, 6.5, true)).toBeCloseTo(142.00752452119482, 9); // stacked samplerfrag drop
+    expect(divider(28, 6.5, true)).toBeCloseTo(146.062609, 6); // composed
+    expect(divider(30, 6.5, true)).toBeCloseTo(141.393370, 6); // composed
   });
 
   test("gap 8 aligned control near flown 135.118", () => {
@@ -180,7 +182,7 @@ describe("filled fragment entry/horiz census (v426filledfragentryhoriz)", () => 
       makeEndmill(12.7, st),
       st,
     );
-    expect(got).toBeCloseTo(1397.004, 2); // stacked samplerfrag: +0.43% vs flown 1390.968
+    expect(got).toBeCloseTo(1401.329, 3); // composed intercept+firstseg: +0.74% vs census flown; production-clearance flown EM9.53 1981.109 vs est 1980.682
     expect(Math.abs(got - 1390.968) / 1390.968).toBeLessThan(0.015);
   });
 

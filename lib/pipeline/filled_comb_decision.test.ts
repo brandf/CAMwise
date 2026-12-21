@@ -96,7 +96,7 @@ describe("filled comb decision pin (v426combnotchperf)", () => {
         perim_mm: 62.832, bbox_mm: [5000, 8, 5020, 12],
         start_mm: [5020, 10], outward_mm: [1, 0],
       }],
-    }), tool, st)).toBeCloseTo(8210.173, 3);
+    }), tool, st)).toBeCloseTo(8210.236, 3); // composed +0.063
   }, 120_000);
 
   test("hostile notch records never invent geometry or prices", () => {

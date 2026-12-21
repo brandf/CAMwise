@@ -100,7 +100,7 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     // fragment order; measured fresh on branch, decomposed
     // in filled_zero_main.test.ts.
     void runLens;
-    expect(got).toBeCloseTo(132.12754325657485, 6); // interval model, measured on stack
+    expect(got).toBeCloseTo(131.802829, 6); // composed firstseg/reclip
   });
 
   test("control: band 10-14 has no two-fragment ring", () => {
@@ -111,6 +111,6 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     // decomposed), measured fresh on branch; no
     // two-fragment term moves.
     const got = estPocket(filledLayer(10, 14), tool, st);
-    expect(got).toBeCloseTo(123.63173436134727, 6); // interval model, measured on stack
+    expect(got).toBeCloseTo(122.914551, 6); // composed firstseg/reclip
   });
 });
