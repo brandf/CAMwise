@@ -54,14 +54,16 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     expect(raster.boundaryPlunges).toBe(1);
     const strip = vcarveFlatStats(bump(5), 6, 0.5, { rasterInsetMm: 6, maxInsetMm: 9.175 });
     expect(strip.boundaryFeedMm).toBeCloseTo(178.549, 2);
-    // Production lobe form: offsetLoopAll empties here, so the
-    // boundaryLobes price stays 0 and the fallback supplement
-    // covers the flat — unchanged.
+    // Production lobe form (chunk52): offsetLoopAll now
+    // forms the polygonized lobe (trim recovery; census-era
+    // it emptied), so boundaryLobes prices its flown length
+    // 153.822 (healed inset 152 + bump stub) and the
+    // fallback feed drops by the covered supplement.
     const lobes = vcarveFlatStats(bump(5), 6, 0.5, { rasterInsetMm: 6, boundaryLobes: true });
-    expect(lobes.boundaryFeedMm).toBe(0);
+    expect(lobes.boundaryFeedMm).toBeCloseTo(153.822, 2);
     const fallback = vcarveFlatStats(bump(5), 6, 0.5);
-    expect(fallback.boundaryFeedMm).toBe(0);
-    expect(fallback.feedMm).toBeCloseTo(2749.222, 2);
+    expect(fallback.boundaryFeedMm).toBeCloseTo(153.822, 2);
+    expect(fallback.feedMm).toBeCloseTo(2646.812, 2);
   });
 
   test("two bumps r5, toolR 6: both gaps priced (delta 10.183)", () => {

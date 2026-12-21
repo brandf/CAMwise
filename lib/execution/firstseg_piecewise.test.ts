@@ -74,29 +74,34 @@ function segAt(
 }
 
 describe("profileFirstSegPwRecord forms", () => {
-  test("outer rounded climb: regime piece + point knots at jump radii", () => {
+  // Suite-debt chunk52: canonicalContour mirror (merge +
+  // min-start rotation) in the record paths — climb/rev
+  // forms swap vs the stacked pins, flown pins below hold
+  // both (climb 9.988 = 6.109+1.222*3.175 regime, rev
+  // 2.854 point knot).
+  test("outer rounded climb: plain regime piece", () => {
     expect(profileFirstSegPwRecord(rrect(40, 20, 5), true, false)).toEqual([
-      [0, 12, 1.745, 0.349],
-      [0.794, 0.794, 7.079, 0],
-      [3.175, 3.175, 9.988, 0],
-      [9.525, 9.525, 17.746, 0],
+      [0, 12, 6.109, 1.222],
     ]);
   });
-  test("outer rounded rev: plain regime piece, no sampled jumps", () => {
+  test("outer rounded rev: regime piece + point knots at jump radii", () => {
     expect(profileFirstSegPwRecord(rrect(40, 20, 5), true, true)).toEqual([
-      [0, 12, 1.745, 0.349],
+      [0, 12, 6.109, 1.222],
+      [0.794, 0.794, 2.022, 0],
+      [3.175, 3.175, 2.854, 0],
+      [9.525, 9.525, 5.07, 0],
     ]);
   });
   test("through rounded climb: two regimes, boundary bisected at r=5", () => {
     expect(profileFirstSegPwRecord(rrect(40, 20, 5), false, false)).toEqual([
-      [0, 5, 30, 0],
-      [5.043, 9.525, 40, -2],
+      [0, 4.985, 7.854, -1.571],
+      [4.993, 9.525, 40, -2],
     ]);
   });
   test("through rounded rev: two regimes", () => {
     expect(profileFirstSegPwRecord(rrect(40, 20, 5), false, true)).toEqual([
-      [0, 4.985, 7.854, -1.571],
-      [4.993, 9.525, 20, -2],
+      [0, 5, 10, 0],
+      [5.043, 9.525, 20, -2],
     ]);
   });
   test("outer rect / through 8x8: single piece = single-window form", () => {
@@ -206,7 +211,7 @@ function flownFirstSeg(ops: any[], layer: string): number {
 }
 
 describe("record seg(d) == generator flown first segment (placed-0)", () => {
-  test("outer rounded climb EM6.35: point knot 9.988 == flown (not regime 2.854)", () => {
+  test("outer rounded climb EM6.35: regime 9.988 == flown", () => {
     const ops = build(
       lw("PROFILE", RR),
       [L("PROFILE", 111.416)],
@@ -216,7 +221,7 @@ describe("record seg(d) == generator flown first segment (placed-0)", () => {
     expect(segAt(rec, 3.175)).toBeCloseTo(flownFirstSeg(ops, "PROFILE"), 2);
     expect(flownFirstSeg(ops, "PROFILE")).toBeCloseTo(9.988, 2);
   });
-  test("outer rounded grain-x EM6.35: rev regime 2.854 == flown", () => {
+  test("outer rounded grain-x EM6.35: rev point knot 2.854 == flown", () => {
     const ops = build(
       lw("PROFILE", RR),
       [L("PROFILE", 111.416)],
@@ -240,7 +245,7 @@ describe("record seg(d) == generator flown first segment (placed-0)", () => {
     const rec = profileFirstSegPwRecord(rrect(40, 20, 5), false, false);
     expect(segAt(rec, 6.35)).toBeCloseTo(flownFirstSeg(ops, "THROUGH_CUT"), 2);
   });
-  test("through rounded grain-x EM6.35: rev seg 2.867 == flown", () => {
+  test("through rounded grain-x EM6.35: rev seg 10 == flown", () => {
     const ops = build(
       lw("PROFILE", OUTER) + lw("THROUGH_CUT", RR),
       [L("PROFILE", 880), L("THROUGH_CUT", 111.416)],

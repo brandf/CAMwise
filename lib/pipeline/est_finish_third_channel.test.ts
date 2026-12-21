@@ -258,7 +258,7 @@ const islPoly = (tabX: number) => poly("POCKET_D4.00",
 const EAST_DXF = rect("POCKET_D8.00", 80, 20, 140, 80);
 const SOUTH_DXF = rect("POCKET_D12.00", 20, -40, 80, 20);
 describe("generator: third channel clips, legit twin flies", () => {
-  test("third 6.2 flies 0, legit 10 flies 50, est separates", () => {
+  test("third 6.2 flies 0, legit 10 flies 46, est separates", () => {
     const clipped = fly("thirdclip",
       NOTCH + islPoly(51.2) + EAST_DXF + SOUTH_DXF,
       [host(51.2, third62), east(), south()]);
@@ -272,7 +272,7 @@ describe("generator: third channel clips, legit twin flies", () => {
         wall_gap3_face_mm: [45, 55, 45, 40],
         wall_gap3_clip_mm: [5, 13, 0, 0],
       }), east(), south()]);
-    expect(legit.moves).toBe(50);
+    expect(legit.moves).toBe(46); // chunk52: canonical/merged contour segs, contours complete, est unmoved
     expect(legit.estS).toBeCloseTo(27.133, 3);
   });
 });

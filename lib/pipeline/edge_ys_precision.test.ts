@@ -102,9 +102,13 @@ function facingLayer(edgeYs: number[]): PlanInputLayer {
     operation: "facing",
     cut_depth: 3,
     est: {
-      area_mm2: 3520,
+      // L-wire scalars (chunk52): full-rect scalars fired
+      // the above-band rect gate, pricing the rect form and
+      // ignoring edge_ys (both 68.372); the record must
+      // describe the L wire whose edge it carries.
+      area_mm2: 2447.8,
       perimeter_mm: 248,
-      min_width_mm: 44,
+      min_width_mm: 40,
       depth_mm: 3,
       bbox_mm: BBOX,
       loop_count: 1,
@@ -183,12 +187,12 @@ describe("edge_ys_mm 6dp decision (v426edgeys6dp)", () => {
     expect(cand6.length).toBe(19);
     expect(flownLines(ey, 6.35)).toBe(19);
     expect(estFacing(facingLayer([0, ey, 44]), tool, SETTINGS)).toBeCloseTo(
-      71.689,
+      54.602,
       3,
     );
     expect(
       estFacing(facingLayer([0, r6(ey), 44]), tool, SETTINGS),
-    ).toBeCloseTo(75.147, 3);
+    ).toBeCloseTo(57.111, 3); // one candidate line = +2.509
   });
 
   test("bounds gate: 6dp candidate overcounts the run-less bbox-edge inset", () => {

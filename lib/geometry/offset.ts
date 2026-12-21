@@ -3696,12 +3696,75 @@ export function loopTrimEvents(
  * pin in tabbed_firstseg.test.ts holds the mirror to the
  * generator. Grain/conventional reversal is not modelled
  * (the estimator prices the climb default everywhere). */
+/** Canonical contour mirror (execution canonicalContour,
+ * suite-debt chunk52): merge collinear/concentric neighbours,
+ * rotate to the min (x, y) seg start. buildProfile flies the
+ * canonical traversal; the first-seg record mirrors missed it,
+ * so a through rev record priced the climb contour's last seg
+ * (arc stub 2.866) while the generator flies the canonical
+ * west line (10) first. Geometry cannot import execution;
+ * the flown pins hold the mirror. */
+function canonicalFirstSegContour(segs: Seg[]): Seg[] {
+  if (segs.length <= 1) return segs;
+  const arcSpanOf = (a: Extract<Seg, { kind: "arc" }>) =>
+    norm(a.ccw ? a.a1 - a.a0 : a.a0 - a.a1) || TAU;
+  const mergePair = (a: Seg, b: Seg): Seg | null => {
+    if (dist(segEnd(a), segStart(b)) > 1e-9) return null;
+    if (a.kind === "line" && b.kind === "line") {
+      const ux = a.p2.x - a.p1.x, uy = a.p2.y - a.p1.y;
+      const vx = b.p2.x - b.p1.x, vy = b.p2.y - b.p1.y;
+      const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      if (lu === 0) return b;
+      if (lv === 0) return a;
+      if (Math.abs(ux * vy - uy * vx) > 1e-9 * lu * lv) return null;
+      if (ux * vx + uy * vy <= 0) return null;
+      return { kind: "line", p1: a.p1, p2: b.p2 };
+    }
+    if (a.kind === "arc" && b.kind === "arc" && a.ccw === b.ccw &&
+        dist(a.c, b.c) <= 1e-9 && Math.abs(a.r - b.r) <= 1e-9) {
+      const gap = norm(a.ccw ? b.a0 - a.a1 : a.a1 - b.a0);
+      if (gap > 1e-9 && gap < TAU - 1e-9) return null;
+      return { ...a, a1: a.a0 + (a.ccw ? 1 : -1) * (arcSpanOf(a) + arcSpanOf(b)) };
+    }
+    return null;
+  };
+  let ring = [...segs];
+  for (let merged = true; merged && ring.length > 1;) {
+    merged = false;
+    const out: Seg[] = [];
+    for (const sg of ring) {
+      const m = out.length ? mergePair(out[out.length - 1]!, sg) : null;
+      if (m) { out[out.length - 1] = m; merged = true; }
+      else out.push(sg);
+    }
+    ring = out;
+    if (ring.length > 1) {
+      const m = mergePair(ring[ring.length - 1]!, ring[0]!);
+      if (m) { ring = [m, ...ring.slice(1, -1)]; merged = true; }
+    }
+  }
+  if (ring.length <= 1) return ring;
+  let best = 0;
+  for (let i = 1; i < ring.length; i++) {
+    const a = segStart(ring[i]!), b = segStart(ring[best]!);
+    const ea = segEnd(ring[i]!), eb = segEnd(ring[best]!);
+    if (a.x < b.x - 1e-12 ||
+        (Math.abs(a.x - b.x) <= 1e-12 && (a.y < b.y - 1e-12 ||
+          (Math.abs(a.y - b.y) <= 1e-12 && (ea.x < eb.x - 1e-12 ||
+            (Math.abs(ea.x - eb.x) <= 1e-12 && ea.y < eb.y - 1e-12)))))) {
+      best = i;
+    }
+  }
+  return best === 0 ? ring : [...ring.slice(best), ...ring.slice(0, best)];
+}
+
 function profileFirstSegAt(loop: Loop, d: number, outer: boolean): number | null {
   const offs = offsetLoopAll(loop, outer ? d : -d);
   if (offs.length !== 1 || !offs[0]!.length) return null;
-  let segs = offs[0]!;
+  let segs = canonicalFirstSegContour(
+    outer ? [...offs[0]!].reverse().map(segReverse) : offs[0]!,
+  );
   if (outer) {
-    segs = [...segs].reverse().map(segReverse);
     const pts = loopPoints({ segs });
     if (!pts.length) return null;
     const c = {
@@ -5367,7 +5430,9 @@ function nestingDepth(loops: Loop[], pts: Pt[][]): number[] {
 function profileFirstSegRevAt(loop: Loop, d: number, outer: boolean): number | null {
   const offs = offsetLoopAll(loop, outer ? d : -d);
   if (offs.length !== 1 || !offs[0]!.length) return null;
-  let segs = outer ? offs[0]! : [...offs[0]!].reverse().map(segReverse);
+  let segs = canonicalFirstSegContour(
+    outer ? offs[0]! : [...offs[0]!].reverse().map(segReverse),
+  );
   if (outer) {
     const pts = loopPoints({ segs });
     if (!pts.length) return null;

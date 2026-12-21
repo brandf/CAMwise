@@ -75,14 +75,15 @@ describe("profileFirstSegRecord forms", () => {
     expect(profileFirstSegRecord(circle(40), true)).toEqual([251.327, 6.283, 12]);
   });
   test("through rounded rect: regime break caps dMax at 4.763", () => {
-    // Constant 30 while corner arcs survive (d <= r=5);
-    // past it the first seg becomes 40 - 2d.
-    expect(profileFirstSegRecord(rrect(40, 20, 5), false)).toEqual([30, 0, 4.763]);
+    // Canonical first seg is the SW corner arc stub
+    // (chunk52 canonical mirror): (pi/2)(5-d) while corner
+    // arcs survive; regime break past d=5 caps dMax.
+    expect(profileFirstSegRecord(rrect(40, 20, 5), false)).toEqual([7.854, -1.571, 4.763]);
   });
-  test("outer rounded rect: farthest jump caps dMax at 0.5", () => {
+  test("outer rounded rect: canonical regime verifies to dMax 12", () => {
     const rec = profileFirstSegRecord(rrect(40, 20, 5), true);
     expect(rec).not.toBeNull();
-    expect(rec![2]).toBe(0.5);
+    expect(rec![2]).toBe(12); // chunk52: canonical climb regime 6.109+1.222d, no jump
   });
   test("tiny loop vanishing at d=0.25: no record (bound stands)", () => {
     expect(profileFirstSegRecord(rect(0.4, 0.4), false)).toBeNull();
