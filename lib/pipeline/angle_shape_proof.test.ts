@@ -197,23 +197,24 @@ describe("angle shape proof (v426angleshapeproof)", () => {
     });
   }
 
-  // Decision pin: falsified consistently in every named
-  // field, the record IS a square rectangle / a circle as
-  // far as angles/perim/shrink/start/bbox can prove; only
-  // the area (or loop_rings) witness disagrees. Admits,
-  // pinned — residual filed in the battery log §4.
-  test("decision: [90x4] + rect perim/shrink/start, circle area admits rect", () => {
+  // Decision pin superseded (suite-debt chunk L): the area
+  // witness (v426areawitnessproof, angleshapeproof §4.1)
+  // landed after this pin — both fully-falsified forms now
+  // refuse to the absent-field twin exactly.
+  test("decision: [90x4] + rect perim/shrink/start, circle area refuses to twin", () => {
     const l = circle();
     l.est.corner_angles_deg = [90, 90, 90, 90];
     l.est.perimeter_mm = 240;
     l.est.shrink = 8;
     l.est.start_mm = [20, 20];
-    expect(price(l)).toBeCloseTo(57.964447, 6);
+    expect(price(l)).toBe(twin(l));
+    expect(price(l)).toBeCloseTo(36.702402, 6);
   });
-  test("decision: [] + circle perim/shrink/start, rect area admits circle", () => {
+  test("decision: [] + circle perim/shrink/start, rect area refuses to twin", () => {
     const l = circle();
     l.est.area_mm2 = 3600 - Math.PI * 225;
-    expect(price(l)).toBeCloseTo(34.309426, 6);
+    expect(price(l)).toBe(twin(l));
+    expect(price(l)).toBeCloseTo(45.305987, 6);
   });
 
   // Composition pin: degenerate / large-plausible shrink is

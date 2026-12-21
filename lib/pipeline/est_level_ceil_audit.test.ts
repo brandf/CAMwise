@@ -243,15 +243,17 @@ describe("hostile grid: bull / zero / hostile depth+stepdown (finishvcarvelevels
       .toBe(estFinish(pocket(9), makeEndmill(12.7, st), st, []));
   });
 
-  test("zero depth: finish prices the flat contour, vcarve its stats", () => {
-    // No phantom level at depth 0 and no negative: depth enters
-    // continuously, so zero is the flat-contour price, not 0
-    // and not a level step above it.
-    expect(estFinish(pocket(0), tool, st, []))
-      .toBeCloseTo(15.470059109980319, 12);
+  test("zero depth: finish prices nothing (zero_depth skip), vcarve its stats", () => {
+    // Suite-debt chunk L: v426finishzerodepth superseded the
+    // flat-contour pin — buildPocket zLevels is empty at depth
+    // 0 and the finish entry flies nothing (zero_depth skip),
+    // so estFinish prices 0, not the flat contour twice. The
+    // discontinuity at 0 is the generator's skip boundary;
+    // any positive depth prices the contour continuously.
+    expect(estFinish(pocket(0), tool, st, [])).toBe(0);
     expect(estVCarve(vcarveStats(0), vbit, st)).toBeCloseTo(266.76486, 9);
-    expect(estFinish(pocket(0.001), tool, st, [])
-      - estFinish(pocket(0), tool, st, [])).toBeLessThan(1e-3);
+    expect(estFinish(pocket(0.001), tool, st, []))
+      .toBeCloseTo(15.47007911005606, 9);
   });
 
   test("hostile depth: finish falls back to the zero-depth price", () => {

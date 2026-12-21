@@ -101,7 +101,9 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
   test("estProfile: bull prices at effective stepdown 2, not raw 0.5 (-78.973 s)", () => {
     // Base: 109.138 (20 levels at 0.5); generator flies
     // 5 levels at 2: 30.165.
-    expect(estProfile(profileLayer, flatEff, st)).toBeCloseTo(30.165456, 6);
+    // Suite-debt chunk L: +0.008124 = capramp3d through-cut excess
+    // (hypot(12.7, 2.5) - 12.7) / 30 exact; bull == flatEff holds.
+    expect(estProfile(profileLayer, flatEff, st)).toBeCloseTo(30.173580, 6);
     expect(estProfile(profileLayer, bull, st)).toBeCloseTo(
       estProfile(profileLayer, flatEff, st),
       9,

@@ -39,21 +39,26 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const pin = (s: ReturnType<typeof vcarveFlatStats>) =>
   [r3(s.feedMm), s.plunges, r3(s.acrossMm), s.lines, r3(s.boundaryFeedMm), s.boundaryPlunges];
 
+// Suite-debt chunk L: raster stats now price the connected
+// serpentine the generator flies — feed_new = feed_old +
+// across_old exact on every pin, plunges lines -> 1, across 0;
+// NaN-seg boundaryPlunges 1 -> 0 (hostile guard). Pins updated
+// by that decomposition, verified fresh.
 describe("flatStats keep index (v426flatstatskeepindex)", () => {
   test("dense raster keep grid: gon/arc pins", () => {
     expect(pin(vcarveFlatStats(gon(200), 6, 0.5, { rasterInsetMm: 6 })))
-      .toEqual([7263.301, 137, 105.641, 137, 213.615, 1]);
+      .toEqual([7368.942, 1, 0, 137, 213.615, 1]);
     expect(pin(vcarveFlatStats(gon(500), 6, 2, { rasterInsetMm: 6 })))
-      .toEqual([1810.236, 35, 105.104, 35, 213.626, 1]);
+      .toEqual([1915.340, 1, 0, 35, 213.626, 1]);
     expect(pin(vcarveFlatStats(arcs(180), 6, 0.5, { rasterInsetMm: 6 })))
-      .toEqual([7265.678, 137, 105.184, 137, 213.628, 1]);
+      .toEqual([7370.861, 1, 0, 137, 213.628, 1]);
     expect(pin(vcarveFlatStats(gon(200), 6, 2, { rasterInsetMm: 20 })))
-      .toEqual([623.087, 21, 61.726, 21, 213.615, 1]);
+      .toEqual([684.813, 1, 0, 21, 213.615, 1]);
   }, 60_000);
 
   test("clean + untouched modes: rect, empty, strip, fallback", () => {
     expect(pin(vcarveFlatStats(rect(), 6, 0.5, { rasterInsetMm: 6 })))
-      .toEqual([9318.676, 137, 68, 137, 272, 1]);
+      .toEqual([9386.676, 1, 0, 137, 272, 1]);
     expect(pin(vcarveFlatStats({ layer: "", closed: true, segs: [] }, 6, 0.5, { rasterInsetMm: 6 })))
       .toEqual([0, 0, 0, 0, 0, 0]);
     expect(pin(vcarveFlatStats(gon(65), 6, 1)))
@@ -66,11 +71,11 @@ describe("flatStats keep index (v426flatstatskeepindex)", () => {
     const nanLoop = gon(200);
     (nanLoop.segs[10] as { p1: Pt }).p1 = { x: NaN, y: 0 };
     const a = vcarveFlatStats(nanLoop, 6, 2, { rasterInsetMm: 6 });
-    expect([a.feedMm, a.plunges, a.acrossMm, a.lines, a.boundaryPlunges]).toEqual([0, 0, 0, 0, 1]);
+    expect([a.feedMm, a.plunges, a.acrossMm, a.lines, a.boundaryPlunges]).toEqual([0, 0, 0, 0, 0]);
     expect(pin(vcarveFlatStats(gon(200), 6, 2, { rasterInsetMm: 0.005 })))
       .toEqual([2628.543, 1, 0, 41, 213.615, 1]);
     const b = vcarveFlatStats(gon(200, 40, 2e7, 0), 6, 2, { rasterInsetMm: 6 });
-    expect([r3(b.feedMm), b.plunges, r3(b.acrossMm), b.lines]).toEqual([1809.088, 35, 105.528, 35]);
+    expect([r3(b.feedMm), b.plunges, r3(b.acrossMm), b.lines]).toEqual([1914.616, 1, 0, 35]);
     for (const inset of [NaN, -6, Infinity]) {
       const s = vcarveFlatStats(gon(200), 6, 0.5, { rasterInsetMm: inset });
       expect([s.feedMm, s.plunges, s.lines]).toEqual([0, 0, 0]);
@@ -79,13 +84,13 @@ describe("flatStats keep index (v426flatstatskeepindex)", () => {
 
   test("cross-shift: shift1e5, reversed, repeat, unmutated", () => {
     const a = vcarveFlatStats(gon(200, 40, 1e5, -1e5), 6, 2, { rasterInsetMm: 6 });
-    expect(pin(a)).toEqual([1809.088, 35, 105.528, 35, 213.615, 1]);
+    expect(pin(a)).toEqual([1914.616, 1, 0, 35, 213.615, 1]);
     expect(a.firstPt).toEqual({ x: 99999.41064453125, y: -100034 });
     const rev = gon(200);
     rev.segs = [...rev.segs].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s);
     expect(pin(vcarveFlatStats(rev, 6, 2, { rasterInsetMm: 6 })))
-      .toEqual([1809.088, 35, 105.528, 35, 213.615, 1]);
+      .toEqual([1914.616, 1, 0, 35, 213.615, 1]);
     const loop = gon(200);
     const before = JSON.stringify(loop);
     const c1 = vcarveFlatStats(loop, 6, 2, { rasterInsetMm: 6 });
