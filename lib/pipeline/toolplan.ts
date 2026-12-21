@@ -11974,7 +11974,15 @@ export function estPocket(
     // min_width reads — cap the count at the validated
     // loop_rings collapse (absent/hostile/ledge-filled
     // records keep today's count byte-identical).
-    const slotCap = collapseRingCap(layer, contours, toolR, genWallOff, pitch);
+    // A proven bay's collapse_mm is the mouth-land bound
+    // (bayhostcompose), not a pinch collapse: at/below
+    // wallOff the bay ring model stands down to this
+    // branch, and reading the land bound as a ring cap
+    // priced the 80x80 bay at one ring (21.055 vs else
+    // 97.139). Unproven forms keep the slot cap.
+    const slotCap = bay !== null
+      ? null
+      : collapseRingCap(layer, contours, toolR, genWallOff, pitch);
     const rings = Math.min(
       202,
       Math.max(
@@ -12124,7 +12132,9 @@ export function estPocket(
       // Collapse cap (v426slotcollapsecap), as the slot arm:
       // the bbox-half bound prices rings past a pinch
       // collapse (tri-notch parent: 7 priced, 2 flown).
-      const elseCap = collapseRingCap(layer, contours, toolR, genWallOff, pitch);
+      const elseCap = bay !== null
+        ? null // bay land bound, not pinch collapse (slot arm note)
+        : collapseRingCap(layer, contours, toolR, genWallOff, pitch);
       const nRings = Math.min(
         202,
         Math.max(
