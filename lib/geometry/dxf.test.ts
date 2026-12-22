@@ -1414,8 +1414,13 @@ describe("DXF signature — code-2 section/table names (v426sigcode2pad)", () =>
     expect(
       dxfSignature(P([...HDR, ...entSec("ENTITIES", [...LINE, [2, "BLOCKS"], ...LINE2])])),
     ).toBe("fe2d9569cf67817ecd8e2278ecf53b2cbbadafb857e452e1426a70f293d07c47");
-    // Typed stream keeps the LINE after an INSERT too.
-    expect(extractEntities(P([...HDR, ...entSec("ENTITIES", [...INSERT, ...LINE])]))).toHaveLength(1);
+    // Typed stream keeps the LINE after an INSERT too
+    // (INSERT itself signs as UNKNOWN since v426sigunknowntyped
+    // landed after this pin was written; pure v4 already
+    // returns [UNKNOWN, LINE] here).
+    expect(
+      extractEntities(P([...HDR, ...entSec("ENTITIES", [...INSERT, ...LINE])])).map((e) => e.type),
+    ).toEqual(["UNKNOWN", "LINE"]);
     expect(parseDxf(P([...HDR, ...entSec("ENTITIES", [...INSERT, ...LINE])])).map((e) => e.ent))
       .toEqual(["INSERT", "LINE"]);
   });
