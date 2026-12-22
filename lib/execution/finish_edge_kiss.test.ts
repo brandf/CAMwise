@@ -149,6 +149,23 @@ describe("ball-nose finish edge-kiss vs neighbour wall (v427ballnoseedgekiss)", 
     expect(fin.moves.length).toBeGreaterThan(0);
   });
 
+  test("pocket floor below every edge, footprint as island, flies", () => {
+    // Pocket floor z=4 surrounds the patch but does not cover the
+    // footprint (even-odd island): F outside = 4, below the ball
+    // envelope (edge z 5-7) — no kiss. Interior samples must not
+    // be judged against the stock top.
+    const out = run({
+      layers: [{ layer: "POCKET", operation: "pocket", start_depth: 0, cut_depth: 6 }],
+      planLayers: [{
+        operation: "pocket", kind: "endmill", layer: "POCKET",
+        tool_id: "T2", allowance_mm: 0, tabs: null,
+      }],
+      tools: [EM],
+      dxf: lwpolyline("POCKET", SURROUND) + lwpolyline("POCKET", OUTLINE),
+    });
+    expect(out.ok).toBe(true);
+  });
+
   test("patch crowning the part top flies (envelope never below stock top)", () => {
     const crown = {
       ...SURFACE,

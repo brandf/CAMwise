@@ -102,7 +102,7 @@ import {
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
 } from "../geometry/index.ts";
-import { finishRasterToolpaths } from "../geometry/index.ts";
+import { finishRasterToolpaths, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
 
 // F13 step-boundary overcut: the geometry core lives in
@@ -5711,9 +5711,229 @@ function boreDiscCleared(
 // first tool-centre point sits above the part top by up to R.
 // The edge passes run ON the patch boundary (see the raster's
 // comment): where the surface meets a neighbour wall ABOVE the
-// edge, the ball kisses the wall's base — the sim verifier
-// catches that as gouge.
-function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number): ToolpathEntry {
+// edge, the ball overhangs the footprint and kisses the wall's
+// base. That used to surface only downstream as a sim-verify
+// gouge FAIL (v427ballnoseedgekiss: synth patch z=5 in stock
+// top 10, 131211 gouge columns, worst 5 mm); generation now
+// refuses it pre-posting by name (finish_edge_kiss) when the
+// ball envelope outside the footprint cuts below the intended
+// neighbour floor. An edge inset/clip would lose required edge
+// coverage — that sub-choice is Brandon's, not picked silently
+// here (gated-queue item 5).
+
+/** One neighbour layer's intended floor, for the edge-kiss
+ * check: the sim verifier's F semantics (stock-top default,
+ * pocket/facing even-odd fill, profile kerf capsule, drill
+ * discs, sibling finish surface) restricted to what generation
+ * knows before posting. Approximations all err toward NOT
+ * refusing (skipped pocket loops, tabs, vcarve fill and
+ * step-overcut declarations are not modelled, so a kiss only
+ * those would excuse still refuses; a kiss only those create
+ * stays the sim verifier's catch, as before). */
+type NeighbourFloor = {
+  layer: string;
+  operation: string;
+  floorZ: number;
+  loops: { loop: Loop; pts: Pt[]; x0: number; y0: number; x1: number; y1: number }[];
+  overcutMm: number;
+  kerfReachMm: number;
+  centres: [number, number][];
+  centreRadiusMm: number;
+  surface?: FinishSurface;
+};
+type FinishNeighbourCtx = { stockTop: number; floors: NeighbourFloor[] };
+
+function finishNeighbourCtx(
+  layers: JobLayer[], planLayers: PlanLayer[], tools: Map<string, JobTool>,
+  loopsByLayer: Map<string, Loop[]>, partByName: Map<string, JobPart>,
+  fallbackPart: JobPart, stockTop: number,
+): FinishNeighbourCtx {
+  const floors: NeighbourFloor[] = [];
+  for (const jl of layers) {
+    const part = (jl.part ? partByName.get(jl.part) : undefined) ?? fallbackPart;
+    const zTop = jl.operation === "facing" ? stockTop : part.top_z - jl.start_depth;
+    const floorZ = typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
+      ? jl.floor_z : zTop - jl.cut_depth;
+    let overcutMm = 0;
+    let kerfReachMm = 0;
+    for (const pl of planLayers) {
+      if (pl.layer !== jl.layer) continue;
+      overcutMm = Math.max(overcutMm, pl.overcut_mm_per_side ?? 0);
+      const t = tools.get(pl.tool_id);
+      if (t && Number.isFinite(t.dia_mm)) {
+        // Kerf reach from the loop: the contour centre rides
+        // R + allowance outside the loop and the sim's F capsule
+        // extends another R around that path.
+        kerfReachMm = Math.max(kerfReachMm, t.dia_mm + Math.max(0, pl.allowance_mm ?? 0));
+      }
+    }
+    const loops = (loopsByLayer.get(jl.layer) ?? [])
+      .filter((loop) => loop.closed)
+      .map((loop) => {
+        const pts = loopPoints(loop);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of pts) {
+          if (p.x < x0) x0 = p.x;
+          if (p.y < y0) y0 = p.y;
+          if (p.x > x1) x1 = p.x;
+          if (p.y > y1) y1 = p.y;
+        }
+        return { loop, pts, x0, y0, x1, y1 };
+      });
+    floors.push({
+      layer: jl.layer, operation: jl.operation, floorZ, loops,
+      overcutMm, kerfReachMm,
+      centres: jl.centres ?? [],
+      centreRadiusMm: typeof jl.diameter === "number" && Number.isFinite(jl.diameter)
+        ? jl.diameter / 2 : 0,
+      ...(jl.operation === "finish" && jl.surface ? { surface: jl.surface } : {}),
+    });
+  }
+  return { stockTop, floors };
+}
+
+/** Intended floor at (x, y) and the layer that sets it (null =
+ * uncut stock top), mirroring sim_verify's F build. */
+function intendedFloorAt(
+  ctx: FinishNeighbourCtx, selfLayer: string, x: number, y: number,
+): { z: number; layer: string | null } {
+  let z = ctx.stockTop;
+  let layer: string | null = null;
+  const p = { x, y };
+  for (const f of ctx.floors) {
+    if (f.layer === selfLayer) continue;
+    let cand: number | null = null;
+    if (f.operation === "pocket" || f.operation === "facing") {
+      let inside = 0;
+      for (const l of f.loops) {
+        if (x < l.x0 - f.overcutMm || x > l.x1 + f.overcutMm
+          || y < l.y0 - f.overcutMm || y > l.y1 + f.overcutMm) continue;
+        if (pointInLoop(p, l.pts)) inside++;
+        else if (f.overcutMm > 0 && distToLoopExact(p, l.loop) <= f.overcutMm) inside++;
+      }
+      if (inside % 2 === 1) cand = f.floorZ;
+    } else if (f.operation === "profile") {
+      for (const l of f.loops) {
+        if (x < l.x0 - f.kerfReachMm || x > l.x1 + f.kerfReachMm
+          || y < l.y0 - f.kerfReachMm || y > l.y1 + f.kerfReachMm) continue;
+        if (distToLoopExact(p, l.loop) <= f.kerfReachMm) { cand = f.floorZ; break; }
+      }
+    } else if (f.operation === "drill" || f.operation === "bore") {
+      if (f.centreRadiusMm > 0) {
+        for (const [cx, cy] of f.centres) {
+          if (Math.hypot(x - cx, y - cy) <= f.centreRadiusMm) { cand = f.floorZ; break; }
+        }
+      }
+    } else if (f.operation === "finish" && f.surface) {
+      const [bx0, by0, bx1, by1] = f.surface.bbox;
+      if (x >= bx0 && x <= bx1 && y >= by0 && y <= by1) {
+        cand = nurbsSurfaceHeightAt(f.surface.nurbs, f.surface.uv, x, y);
+      }
+    }
+    if (cand !== null && cand < z) { z = cand; layer = f.layer; }
+  }
+  return { z, layer };
+}
+
+// Refuse when the ball, riding the patch boundary, would cut
+// below the intended floor OUTSIDE the footprint — the exact
+// columns sim-verify flags as gouge, named here pre-posting
+// instead. Samples ring each boundary tool centre (first/last
+// pass + pass endpoints, strided to ~1 mm spacing); the
+// envelope at a sample is the min over ALL raster centres
+// within R (bucketed), c.z - sqrt(R^2 - d^2). Tolerance 0.1 mm
+// matches the sim verifier's (pitch + 0.05 at 0.05 pitch).
+function refuseFinishEdgeKiss(
+  layer: JobLayer, surface: FinishSurface,
+  raster: { passes: { x: number; y: number; z: number }[][] },
+  R: number, ctx: FinishNeighbourCtx,
+): void {
+  const tol = 0.1;
+  // Footprint polygon from the surface's UV boundary.
+  const [uMin, uMax, vMin, vMax] = surface.uv;
+  const edgePts: Pt[] = [];
+  const edgeSteps = 64;
+  // Perimeter order: v=vMin edge, u=uMax, v=vMax reversed, u=uMin reversed.
+  const edgeUv: [number, number][] = [];
+  for (let i = 0; i <= edgeSteps; i++) edgeUv.push([uMin + ((uMax - uMin) * i) / edgeSteps, vMin]);
+  for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax, vMin + ((vMax - vMin) * i) / edgeSteps]);
+  for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax - ((uMax - uMin) * i) / edgeSteps, vMax]);
+  for (let i = 1; i < edgeSteps; i++) edgeUv.push([uMin, vMax - ((vMax - vMin) * i) / edgeSteps]);
+  for (const [u, v] of edgeUv) {
+    const sp = nurbsSurfacePointOriented(surface.nurbs, u, v, surface.normal);
+    edgePts.push({ x: sp.point.x, y: sp.point.y });
+  }
+  // Bucket every raster centre by R-sized cells for envelope queries.
+  const buckets = new Map<string, { x: number; y: number; z: number }[]>();
+  const key = (x: number, y: number) => `${Math.floor(x / R)},${Math.floor(y / R)}`;
+  for (const pass of raster.passes) {
+    for (const c of pass) {
+      const k = key(c.x, c.y);
+      const arr = buckets.get(k);
+      if (arr) arr.push(c); else buckets.set(k, [c]);
+    }
+  }
+  const envelopeAt = (x: number, y: number): number => {
+    let env = Infinity;
+    const cx = Math.floor(x / R), cy = Math.floor(y / R);
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cy - 1; j <= cy + 1; j++) {
+        for (const c of buckets.get(`${i},${j}`) ?? []) {
+          const d2 = (x - c.x) ** 2 + (y - c.y) ** 2;
+          if (d2 < R * R) env = Math.min(env, c.z - Math.sqrt(R * R - d2));
+        }
+      }
+    }
+    return env;
+  };
+  // Boundary centres: first/last pass points + every pass endpoint.
+  const boundary: { x: number; y: number; z: number }[] = [];
+  raster.passes.forEach((pass, pi) => {
+    if (pi === 0 || pi === raster.passes.length - 1) boundary.push(...pass);
+    else if (pass.length) boundary.push(pass[0]!, pass[pass.length - 1]!);
+  });
+  const stride = Math.max(1, Math.ceil(boundary.length / 800));
+  const radii = [0.15, 0.4, 0.65, 0.85, 0.97].map((f) => f * R);
+  const seen = new Set<string>();
+  let worst: { x: number; y: number; env: number; floor: number; layer: string | null; depth: number } | null = null;
+  for (let bi = 0; bi < boundary.length; bi += stride) {
+    const c = boundary[bi]!;
+    for (const r of radii) {
+      for (let a = 0; a < 12; a++) {
+        const x = c.x + r * Math.cos((a * Math.PI) / 6);
+        const y = c.y + r * Math.sin((a * Math.PI) / 6);
+        const dedupe = `${Math.round(x * 4)},${Math.round(y * 4)}`;
+        if (seen.has(dedupe)) continue;
+        seen.add(dedupe);
+        const env = envelopeAt(x, y);
+        // No material removed at/above the stock top: cannot gouge.
+        if (!(env < ctx.stockTop - tol)) continue;
+        if (pointInLoop({ x, y }, edgePts)) continue;
+        // On-boundary samples are inside/outside-ambiguous; the
+        // kiss shows at the next sample out regardless.
+        if (distToLoop({ x, y }, edgePts) < 0.02) continue;
+        const floor = intendedFloorAt(ctx, layer.layer, x, y);
+        const depth = floor.z - env;
+        if (depth > tol && (worst === null || depth > worst.depth)) {
+          worst = { x, y, env, floor: floor.z, layer: floor.layer, depth };
+        }
+      }
+    }
+  }
+  if (worst !== null) {
+    const neighbour = worst.layer !== null
+      ? `neighbour layer ${worst.layer} intended floor z=${r3(worst.floor)}`
+      : `uncut stock top z=${r3(worst.floor)}`;
+    fail("finish_edge_kiss",
+      `finish layer ${layer.layer}: ball-nose edge pass on the patch boundary would cut ` +
+      `${r3(worst.depth)} mm below the ${neighbour} at (${r3(worst.x)}, ${r3(worst.y)}) ` +
+      `(ball envelope z=${r3(worst.env)}, tool R=${r3(R)} mm) — the surface meets a neighbour ` +
+      `wall above the patch edge and the ball kisses its base; refusing pre-posting instead ` +
+      `of a downstream sim-verify gouge (an edge inset would lose required edge coverage)`);
+  }
+}
+
+function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, neighbours: FinishNeighbourCtx): ToolpathEntry {
   const surface = layer.surface;
   if (surface === undefined) fail("finish_no_surface", `finish layer ${layer.layer} has no surface payload in job.json`);
   // The raster below is ball-specific geometry (centre =
@@ -5735,6 +5955,7 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   const R = tool.dia_mm / 2;
   const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
   if (!raster.passes.length || !raster.passes[0]!.length) fail("finish_no_passes", `finish layer ${layer.layer}: the raster is empty`);
+  refuseFinishEdgeKiss(layer, surface, raster, R, neighbours);
   // The cut's Z band is the surface's exact Z range, from the
   // layer's own depths (the validator's model: z_top = part top
   // − start_depth, z_bottom = z_top − cut_depth) — not a sampled
@@ -5966,6 +6187,11 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // when non-empty, so jobs without an overcut keep a
     // byte-identical toolpaths section.
     const stepOvercutReport: StepOvercutReport[] = [];
+    // Neighbour intended floors for the finish edge-kiss refusal
+    // (v427ballnoseedgekiss), built once from the whole job.
+    const finishNeighbours = finishNeighbourCtx(
+      layers, planLayers, tools, loopsByLayer, partByName, parts[0]!, stockTop,
+    );
     for (const pl of planLayers) {
       // Cancellation lands per plan layer (V4.10 slice C).
       throwIfCancelled(signal);
@@ -6027,7 +6253,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         made = buildVCarve(jl, pl, tool, part, clearanceZ, cutLoops, flatTool ? { flatTool } : undefined);
       }
-      else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ)];
+      else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
       let moves = 0;
       for (const e of made) {

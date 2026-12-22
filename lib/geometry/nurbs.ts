@@ -592,10 +592,10 @@ export interface FinishRaster {
  * The edge passes run ON the patch boundary (no inset): the
  * surface's own edge is the cut boundary. Where the surface meets
  * a neighbour wall ABOVE the edge, the ball kisses the wall's
- * base — the sim verifier catches that as gouge (the wall's
- * intended floor is above the surface), so it fails loudly
- * rather than cutting silently; the dome fixture's edge is the
- * plate side, which sits BELOW the rim, so no kiss there.
+ * base — generation refuses that pre-posting by name
+ * (finish_edge_kiss, v427ballnoseedgekiss) rather than leaving
+ * it to a downstream sim-verify gouge; the dome fixture's edge
+ * is the plate side, which sits BELOW the rim, so no kiss there.
  */
 export function finishRasterToolpaths(
   surface: FinishSurface,
