@@ -53,6 +53,7 @@ import {
   type PartInfo,
   type ResolvedConfig,
   type RunConfig,
+  type SheetLayout,
 } from "../model/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import {
@@ -84,6 +85,7 @@ import {
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
   packShelf,
+  packSheets,
   pinClearanceMm,
   pinPositions,
   requiredUsableExtents,
@@ -95,6 +97,7 @@ import {
   webMinMm,
   PackError,
   type PackPlacement,
+  type SheetPacking,
 } from "./layout.ts";
 import {
   choosePlan,
@@ -873,7 +876,24 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // area (material minus clamp margin). Unbounded when no
   // material is given: a single row, exactly the old
   // behaviour, so the regressions do not move.
+  //
+  // F1 slice (a): a job that does not fit one sheet splits
+  // across sheets instead of dead-ending — bounded by the
+  // given material when there is one (today's fit_error), or
+  // by the configured bed (ctx.machine) when no material was
+  // given and the suggested sheet exceeds the bed (today's
+  // B14 warning over a 6450 mm suggestion). Each sheet packs
+  // within the usable area with its own layout; placements
+  // stay aligned with job.parts, in per-sheet coordinates.
+  // A single part larger than the usable area still refuses
+  // (material given) or keeps the warning path (no material —
+  // the part itself exceeds the bed, no split fixes it).
+  // Per-sheet guides/G-code is slice (b): the MULTI-SHEET
+  // flag below says so, and guides() refuses a multi-sheet
+  // job rather than clamping overlapped sheets as one.
   let placements: PackPlacement[] | null = null;
+  let sheetPackings: SheetPacking[] | null = null;
+  let sheetUsable: [number, number] | null = null;
   if (layoutMode === "side_by_side") {
     const rects = job.parts.map((p) => ({
       name: p.name,
@@ -881,17 +901,66 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       d: p.footprint_mm[1],
       tool_dia: profileDias[p.name] ?? null,
     }));
-    try {
-      placements = packShelf(
-        rects,
-        gap,
-        usable !== null ? usable[0] : null,
-        usable !== null ? usable[1] : null,
-        webMin,
-      );
-    } catch (e) {
-      if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
-      throw e;
+    const flattenSheets = (sheets: SheetPacking[]): PackPlacement[] => {
+      const byName = new Map<string, PackPlacement>();
+      for (const s of sheets) for (const pl of s.placements) byName.set(pl.name, pl);
+      return rects.map((r) => byName.get(r.name)!);
+    };
+    if (usable !== null) {
+      try {
+        placements = packShelf(rects, gap, usable[0], usable[1], webMin);
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+        let sheets: SheetPacking[];
+        try {
+          sheets = packSheets(rects, gap, usable[0], usable[1], webMin);
+        } catch (e2) {
+          if (e2 instanceof PackError) throw new CamwiseError("fit_error", e2.message, 1);
+          throw e2;
+        }
+        if (sheets.length <= 1) throw new CamwiseError("fit_error", e.message, 1);
+        sheetPackings = sheets;
+        sheetUsable = usable;
+        placements = flattenSheets(sheets);
+      }
+    } else {
+      placements = packShelf(rects, gap, null, null, webMin);
+      const bed = ctx.machine?.bed;
+      if (
+        bed !== undefined &&
+        Number.isFinite(bed.width_mm) &&
+        bed.width_mm > 0 &&
+        Number.isFinite(bed.depth_mm) &&
+        bed.depth_mm > 0
+      ) {
+        const [reqW, reqD] = requiredUsableExtents(placements, profileDias, webMin);
+        const maxH = Math.max(
+          0,
+          ...job.parts.map((p) =>
+            p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+          ),
+        );
+        const sug = suggestMaterial(reqW, reqD, maxH, margin);
+        if (sug.x > bed.width_mm || sug.y > bed.depth_mm) {
+          const bedUsable: [number, number] = [
+            bed.width_mm - 2 * margin,
+            bed.depth_mm - 2 * margin,
+          ];
+          try {
+            const sheets = packSheets(rects, gap, bedUsable[0], bedUsable[1], webMin);
+            if (sheets.length > 1) {
+              sheetPackings = sheets;
+              sheetUsable = bedUsable;
+              placements = flattenSheets(sheets);
+            }
+          } catch (e) {
+            if (!(e instanceof PackError)) throw e;
+            // A part larger than the bed usable area: no split
+            // fixes it — keep the unbounded layout + B14
+            // warning, exactly as before.
+          }
+        }
+      }
     }
   } else {
     // layout == "scene": keep scene XY; check the union fits.
@@ -938,13 +1007,60 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     suggestedMaterial = suggestMaterial(reqW, reqD, maxH, margin);
   }
 
+  // F1 slice (a): the sheet record. Per-sheet material is the
+  // given material, or that sheet's own suggestion (its parts'
+  // required extents + margin, its tallest part). The
+  // top-level suggestion becomes the largest per-sheet
+  // suggestion — the sheet size to buy, one per sheet — so it
+  // fits the bed the split was bounded by.
+  let sheetLayouts: SheetLayout[] | null = null;
+  if (sheetPackings !== null) {
+    const heightOf = new Map(
+      job.parts.map((p) => [
+        p.name,
+        p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+      ]),
+    );
+    sheetLayouts = sheetPackings.map((s) => {
+      let sheetMaterial: MaterialSpec;
+      if (material !== null) {
+        sheetMaterial = { x: material.x, y: material.y, thickness: material.thickness };
+      } else {
+        const [reqW, reqD] = requiredUsableExtents(s.placements, profileDias, webMin);
+        const maxH = Math.max(0, ...s.placements.map((pl) => heightOf.get(pl.name) ?? 0));
+        sheetMaterial = suggestMaterial(reqW, reqD, maxH, margin);
+      }
+      return {
+        index: s.index,
+        parts: s.placements.map((pl) => pl.name),
+        material: sheetMaterial,
+      };
+    });
+    if (material === null) {
+      suggestedMaterial = {
+        x: Math.max(...sheetLayouts.map((s) => s.material.x)),
+        y: Math.max(...sheetLayouts.map((s) => s.material.y)),
+        thickness: Math.max(...sheetLayouts.map((s) => s.material.thickness)),
+      };
+    }
+    job.flags.push(
+      `MULTI-SHEET: job split across ${sheetLayouts.length} sheets ` +
+        `(${sheetLayouts.map((s) => `sheet ${s.index + 1}: ${s.parts.join(", ")}`).join("; ")}) — ` +
+        `each sheet has its own layout in job.sheets / layout[].sheet; ` +
+        `per-sheet guides and G-code are not generated yet (F1 slice b), ` +
+        `do not cut this as one sheet`,
+    );
+  }
+
   // Registration pins (BRA-16 interface for BRA-13):
   // two-sided jobs only; positions are a reservation recorded
   // in the job, not a cut feature yet.
   let regPins: ReturnType<typeof pinPositions>["pins"] = [];
   let pinNote: string | null = null;
   if (twoSided) {
-    if (placements !== null) {
+    if (sheetPackings !== null) {
+      pinNote = "multi-sheet job: pin positions are per-sheet (F1 slice b)";
+    } else if (placements !== null) {
       const res = pinPositions(
         material,
         margin,
@@ -968,9 +1084,13 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // sheet positions, and the spacing record (check: null —
   // the re-check against the chosen plan is plan()'s job).
   if (placements !== null) {
+    const sheetOf = new Map<string, number>();
+    if (sheetPackings !== null) {
+      for (const s of sheetPackings) for (const pl of s.placements) sheetOf.set(pl.name, s.index);
+    }
     job.layout = job.parts.map((p, idx) => {
       const pl = placements![idx]!;
-      return {
+      const entry: LayoutPlacement = {
         name: p.name,
         x_mm: pyRound(margin + pl.x, 3),
         y_mm: pyRound(margin + pl.y, 3),
@@ -978,7 +1098,11 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         d_mm: pl.d,
         rotate_z_deg: pl.rotate_z,
         profile_tool_dia_mm: profileDias[p.name] ?? null,
-      } satisfies LayoutPlacement;
+      };
+      // F1 slice (a): the sheet index rides only on a
+      // multi-sheet job (single-sheet layout byte-identical).
+      if (sheetPackings !== null) entry.sheet = sheetOf.get(p.name)!;
+      return entry;
     });
     // The per-part sheet translation, from the RAW local
     // bbox (orient()): the classifier rounds the stock to
@@ -1360,8 +1484,20 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     suggestedMaterial !== null
       ? { x: suggestedMaterial.x, y: suggestedMaterial.y, thickness: suggestedMaterial.thickness }
       : null;
+  // F1 slice (a): the usable area a multi-sheet split was
+  // bounded by (the material's, or the bed's when no material
+  // was given); the sheets record rides only when split, and
+  // a re-layout that fits one sheet drops a stale record.
+  const effectiveUsable = usable ?? sheetUsable;
   job.usable_area_mm =
-    usable !== null ? { x: pyRound(usable[0], 3), y: pyRound(usable[1], 3) } : null;
+    effectiveUsable !== null
+      ? { x: pyRound(effectiveUsable[0], 3), y: pyRound(effectiveUsable[1], 3) }
+      : null;
+  if (sheetLayouts !== null) {
+    job.sheets = sheetLayouts;
+  } else {
+    delete job.sheets;
+  }
   job.registration_pins = twoSided ? regPins : null;
   writeJob(ctx.dir, job);
   return job;
@@ -1429,7 +1565,22 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
     const actualDias = planProfileTools(chosen);
     const gap = job.spacing?.gap_mm ?? 10;
     const webMin = job.spacing?.web_min_mm ?? config.web_min_mm;
-    const violations = verifySpacing(placements, actualDias, gap, webMin);
+    // F1 slice (a): spacing/edge-inset checks are per sheet —
+    // placements on different sheets share per-sheet
+    // coordinates and must not be checked against each other.
+    // A single-sheet job (no sheet index anywhere) is one
+    // group, exactly as before.
+    const bySheet = new Map<number, PackPlacement[]>();
+    job.layout.forEach((pl, idx) => {
+      const key = pl.sheet ?? 0;
+      const group = bySheet.get(key) ?? [];
+      group.push(placements[idx]!);
+      bySheet.set(key, group);
+    });
+    const violations: string[] = [];
+    for (const group of bySheet.values()) {
+      violations.push(...verifySpacing(group, actualDias, gap, webMin));
+    }
     const materialRaw = opts.material ?? config.material ?? null;
     const material =
       materialRaw !== null
@@ -1439,7 +1590,9 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
         : null;
     const usable = usableArea(material, margin);
     if (material !== null && usable !== null) {
-      violations.push(...verifyEdgeInsets(placements, actualDias, usable[0], usable[1], webMin));
+      for (const group of bySheet.values()) {
+        violations.push(...verifyEdgeInsets(group, actualDias, usable[0], usable[1], webMin));
+      }
     }
     if (violations.length > 0) {
       throw new CamwiseError(

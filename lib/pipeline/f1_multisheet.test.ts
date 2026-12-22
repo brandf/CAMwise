@@ -28,6 +28,9 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import type { Job, PartInfo } from "../model/job.ts";
 import { layout, type StageContext } from "./stages.ts";
+import { packSheets, PackError } from "./layout.ts";
+import { buildReport } from "./multipart.ts";
+import { computeGuides } from "./guides.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const SCRATCH = join(REPO, "..", "tmp-scratch");
@@ -153,7 +156,7 @@ function makeJob(parts: [string, number, number, number][]): Job {
 
 function runLayout(
   parts: [string, number, number, number][],
-  opts: { material?: { x: number; y: number; thickness: number } } = {},
+  opts: { material?: { x: number; y: number; thickness: number }; bed?: boolean } = {},
 ): Job {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, "f1-multisheet-"));
@@ -162,7 +165,7 @@ function runLayout(
       kernel: undefined,
       config: CONFIG,
       dir: jobDirFromPath(dir),
-      machine: { bed: BED },
+      machine: opts.bed === false ? undefined : { bed: BED },
     } as unknown as StageContext;
     return layout(ctx, makeJob(parts), opts);
   } finally {
@@ -175,7 +178,7 @@ describe("F1 slice (a) multi-sheet layout", () => {
     const job = runLayout(BARTOP);
     // The split is recorded, not just warned about.
     expect(job.sheets).toBeDefined();
-    expect(job.sheets!.length).toBeGreaterThanOrEqual(2);
+    expect(job.sheets!.length).toBe(2);
     // Every part assigned to exactly one sheet.
     const assigned = job.sheets!.flatMap((s) => s.parts);
     expect([...assigned].sort()).toEqual(BARTOP.map((p) => p[0]).sort());
@@ -228,5 +231,102 @@ describe("F1 slice (a) multi-sheet layout", () => {
     expect(job.flags.some((f) => f.startsWith("MULTI-SHEET:"))).toBe(false);
     // Unbounded single row + margin, exactly as before.
     expect(job.suggested_material).toEqual({ x: 420, y: 180, thickness: 20 });
+  });
+});
+
+describe("F1 slice (a) packSheets + guards", () => {
+  test("packSheets first-fit: later small part backfills sheet 1", () => {
+    const sheets = packSheets(
+      [
+        { name: "A", w: 1000, d: 1000, tool_dia: null },
+        { name: "B", w: 1000, d: 1000, tool_dia: null },
+        { name: "C", w: 100, d: 100, tool_dia: null },
+      ],
+      10,
+      1192.4,
+      1192.4,
+      5,
+    );
+    expect(sheets.length).toBe(2);
+    expect(sheets[0]!.placements.map((p) => p.name)).toEqual(["A", "C"]);
+    expect(sheets[1]!.placements.map((p) => p.name)).toEqual(["B"]);
+    for (const s of sheets) {
+      for (const p of s.placements) {
+        expect(p.x + p.w).toBeLessThanOrEqual(1192.4 + 0.051);
+        expect(p.y + p.d).toBeLessThanOrEqual(1192.4 + 0.051);
+      }
+    }
+  });
+
+  test("packSheets: empty input, and a part larger than the usable area refuses by name", () => {
+    expect(packSheets([], 10, 1192.4, 1192.4, 5)).toEqual([]);
+    expect(() =>
+      packSheets([{ name: "BIG", w: 2000, d: 500, tool_dia: null }], 10, 1192.4, 1192.4, 5),
+    ).toThrow(PackError);
+    expect(() =>
+      packSheets([{ name: "BIG", w: 2000, d: 500, tool_dia: null }], 10, 1192.4, 1192.4, 5),
+    ).toThrow(/BIG/);
+  });
+
+  test("no bed known: Bartop keeps the unbounded layout + warning path (no guessed split)", () => {
+    const job = runLayout(BARTOP, { bed: false });
+    expect(job.sheets).toBeUndefined();
+    expect(job.suggested_material!.x).toBeGreaterThan(BED.width_mm);
+  });
+
+  test("single part larger than the bed: no split, warning path stands", () => {
+    const job = runLayout([["P01_P01", 2000, 500, 19.05]]);
+    expect(job.sheets).toBeUndefined();
+    expect(job.suggested_material!.x).toBeGreaterThan(BED.width_mm);
+    expect(job.flags.some((f) => f.startsWith("MULTI-SHEET:"))).toBe(false);
+  });
+
+  test("report: sheets section lists each sheet; thickness warning names the split", () => {
+    const job = runLayout(BARTOP);
+    const report = buildReport({
+      stem: "BartopArcade",
+      material: null,
+      usable: [1192.4, 1192.4],
+      margin: MARGIN,
+      suggestedMaterial: job.suggested_material,
+      placements: job.layout.map((pl) => ({
+        name: pl.name,
+        x: pl.x_mm - MARGIN,
+        y: pl.y_mm - MARGIN,
+        w: pl.w_mm,
+        d: pl.d_mm,
+        rotate_z: pl.rotate_z_deg,
+      })),
+      gap: 10,
+      webMin: 5,
+      profileToolSource: "fit-rule maxima (no merged plan)",
+      profileDias: {},
+      prepared: job.parts.map((p) => ({ prefix: p.name })),
+      spacingCheck: null,
+      twoSided: false,
+      regPins: [],
+      pinNote: null,
+      partsOut: job.parts,
+      toolPlan: { plans: [], error: null },
+      combinedFlags: job.flags,
+      bed: BED,
+      sheets: job.sheets ?? [],
+    });
+    expect(report).toContain(`Multi-sheet job: split across ${job.sheets!.length} sheets`);
+    expect(report).toContain("- Sheet 1:");
+    expect(report).toContain("- Sheet 2:");
+    expect(report).toContain("do not cut as one sheet");
+    // The 277 mm thickness leg still warns, but no longer
+    // prescribes the split that already happened.
+    expect(report).toContain("277 mm is thicker than sane sheet stock (50 mm)");
+    expect(report).toContain(`split across ${job.sheets!.length} sheets below`);
+    expect(report).not.toContain("6450");
+  });
+
+  test("guides refuse a multi-sheet job by name (slice b, not silent single-sheet clamps)", () => {
+    const job = runLayout(BARTOP);
+    expect(() =>
+      computeGuides(job, "", {} as never, {} as never),
+    ).toThrow(/split across \d+ sheets/);
   });
 });

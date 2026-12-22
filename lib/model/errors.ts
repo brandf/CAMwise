@@ -47,6 +47,7 @@ export type CamwiseErrorName =
   | "guides_no_material"
   | "guides_no_clamps"
   | "guides_sheet_exceeds_bed"
+  | "guides_multi_sheet"
   | "guides_no_dxf"
   | "guides_inputs_missing"
   // toolpaths / rerun

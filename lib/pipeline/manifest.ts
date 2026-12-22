@@ -434,6 +434,7 @@ export async function convertJobToManifest(
       combinedFlags,
       excludedParts: job.excluded_parts ?? [],
       bed: opts.bed ?? null,
+      sheets: job.sheets ?? [],
     }),
   );
 

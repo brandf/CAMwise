@@ -72,6 +72,7 @@ import {
   type Plan,
   type ResolvedConfig,
   type RunConfig,
+  type SheetLayout,
   type Spacing,
 } from "../model/index.ts";
 import {
@@ -1095,6 +1096,10 @@ export function buildReport(args: {
    * on the Material line. Absent / null = bed unknown — the
    * bed leg is skipped, the thickness leg still runs. */
   bed?: BedDims | null;
+  /** F1 slice (a): the sheet assignment on a multi-sheet job.
+   * Absent / empty on a single-sheet job — the report stays
+   * byte-identical. */
+  sheets?: SheetLayout[];
 }): string {
   const {
     stem,
@@ -1117,6 +1122,7 @@ export function buildReport(args: {
     combinedFlags,
     excludedParts = [],
     bed = null,
+    sheets = [],
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1140,8 +1146,25 @@ export function buildReport(args: {
     // suggestion — the warning names the violation and points
     // at the multi-sheet split. Null when sane, so the report
     // stays byte-identical for sane suggestions.
-    const absurdWarning = suggestedMaterialWarning(suggestedMaterial, bed);
+    const absurdWarning = suggestedMaterialWarning(suggestedMaterial, bed, sheets.length);
     if (absurdWarning !== null) report.push(absurdWarning);
+  }
+  if (sheets.length > 1) {
+    // F1 slice (a): the split, sheet by sheet. Per-sheet
+    // guides/G-code is slice (b) — say so here, where the
+    // operator reads before cutting.
+    report.push(
+      `Multi-sheet job: split across ${sheets.length} sheets, each packed within the ` +
+        `usable area with its own layout (per-sheet guides/G-code not generated yet — ` +
+        `do not cut as one sheet):`,
+    );
+    for (const s of sheets) {
+      report.push(
+        `- Sheet ${s.index + 1}: ${pyFormatFixed(s.material.x, 0)} x ` +
+          `${pyFormatFixed(s.material.y, 0)} x ${pyFormatFixed(s.material.thickness, 0)} mm — ` +
+          s.parts.join(", "),
+      );
+    }
   }
   if (placements !== null) {
     const toolsTxt = prepared

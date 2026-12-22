@@ -180,11 +180,14 @@ export interface BedDims {
  * same comparison as the B9 guides refusal (x > bedW ||
  * y > bedD — the packed layout already chose the
  * orientation, so a spun sheet would need re-packing).
- * The remedy is the multi-sheet split (F1 territory — not
- * built; the report points at it) or a fitting --material. */
+ * The remedy is the multi-sheet split (F1 slice a — layout()
+ * splits against the bed when it knows it; this warning
+ * remains for the thickness leg and the no-bed / part-larger-
+ * than-bed cases) or a fitting --material. */
 export function suggestedMaterialWarning(
   sug: MaterialSpec,
   bed: BedDims | null,
+  sheetCount: number = 0,
 ): string | null {
   const reasons: string[] = [];
   if (
@@ -209,9 +212,16 @@ export function suggestedMaterialWarning(
     );
   }
   if (reasons.length === 0) return null;
+  // F1 slice (a): when the job already split, the remedy tail
+  // names the split instead of prescribing it again (the
+  // thickness leg can still fire on a split job).
+  const remedy =
+    sheetCount > 1
+      ? `the job is split across ${sheetCount} sheets below, or plan with a fitting --material.`
+      : `split the job across multiple sheets, or plan with a fitting --material.`;
   return (
     `WARNING: the suggested material is not a sheet you can buy — ${reasons.join("; ")}; ` +
-    `split the job across multiple sheets, or plan with a fitting --material.`
+    remedy
   );
 }
 
@@ -434,6 +444,58 @@ export function packShelf(
     }
   }
   return placements;
+}
+
+/** One sheet of a multi-sheet split (F1 slice a): its index
+ * (0-based, in assignment order) and the placements packed on
+ * it, in usable-area coordinates of that sheet. */
+export interface SheetPacking {
+  index: number;
+  placements: PackPlacement[];
+}
+
+/** Multi-sheet packing (F1 slice a): assign rects to sheets
+ * so every sheet packs within the usable area
+ * (usableW x usableD — the bed or the given material, minus
+ * clamp margin). First-fit in input order: each rect tries
+ * every existing sheet in index order (re-packed with
+ * packShelf, so the shelf/spacing rules are exactly the
+ * single-sheet ones) and starts a new sheet only when no
+ * existing sheet takes it. Deterministic; a sheet's placements
+ * are its final packShelf result, in that sheet's rect order.
+ * A single rect that does not fit the usable area in either
+ * spin cannot be split — packShelf's PackError naming it
+ * propagates. Empty input packs to no sheets. */
+export function packSheets(
+  rects: PackRect[],
+  gap: number,
+  usableW: number,
+  usableD: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): SheetPacking[] {
+  const sheets: { rects: PackRect[]; placements: PackPlacement[] }[] = [];
+  for (const r of rects) {
+    let placed = false;
+    for (const sheet of sheets) {
+      try {
+        sheet.placements = packShelf([...sheet.rects, r], gap, usableW, usableD, webMin);
+        sheet.rects.push(r);
+        placed = true;
+        break;
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+        // Does not fit this sheet; try the next one. (A rect
+        // that fits no sheet at all — larger than the usable
+        // area itself — fails the new-sheet pack below with
+        // the same named error.)
+      }
+    }
+    if (!placed) {
+      const placements = packShelf([r], gap, usableW, usableD, webMin);
+      sheets.push({ rects: [r], placements });
+    }
+  }
+  return sheets.map((s, index) => ({ index, placements: s.placements }));
 }
 
 /** Check the packed gaps against the tool-spacing rule, using

@@ -2277,6 +2277,23 @@ export interface LayoutPlacement {
   /** Null when the part has no profile layer (no kerf to
    * space by). */
   profile_tool_dia_mm: number | null;
+  /** F1 slice (a): the sheet this part is assigned to
+   * (0-based, into Job.sheets). x_mm/y_mm are coordinates on
+   * THAT sheet. Present only on a multi-sheet job — a
+   * single-sheet job's layout is byte-identical to before. */
+  sheet?: number;
+}
+
+/** One sheet of a multi-sheet job (F1 slice a): the parts
+ * assigned to it (their LayoutPlacement entries carry the
+ * per-sheet coordinates) and the sheet's material — the given
+ * --material, or the per-sheet suggestion when none was
+ * given. Per-sheet guides/G-code is F1 slice (b); until it
+ * lands a multi-sheet job is a layout, not a cut program. */
+export interface SheetLayout {
+  index: number;
+  parts: string[];
+  material: MaterialSpec;
 }
 
 /** The spacing rules the layout enforced (layout.py). gap_mm is
@@ -2953,6 +2970,16 @@ export interface Job {
   excluded_parts?: ExcludedPart[];
   layers: JobLayer[];
   layout: LayoutPlacement[];
+  /** F1 slice (a): the sheet assignment when the job did not
+   * fit one sheet (the given material, or the configured bed
+   * when no material was given) and layout() split it across
+   * sheets. ABSENT on a single-sheet job (the V4.17
+   * conditional-emission pattern), so a job that fits one
+   * sheet is byte-identical to before. When present,
+   * suggested_material is the largest per-sheet suggestion
+   * (the sheet size to buy, one per sheet) and each layout
+   * placement carries its sheet index. */
+  sheets?: SheetLayout[];
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */

@@ -1212,6 +1212,17 @@ export function momentBalance(
  * a named failure (placeholder slots, no clamps, no
  * material). */
 export function computeGuides(job: Job, dxfText: string, machine: Machine, clamps: ClampsFile): Workholding {
+  // F1 slice (a) guard: a multi-sheet job's placements are
+  // per-sheet coordinates — clamping them as one sheet would
+  // balance overlapped sheets against each other. Per-sheet
+  // guides are F1 slice (b); refuse by name until they land.
+  if (job.sheets !== undefined && job.sheets.length > 1) {
+    throw new CamwiseError(
+      "guides_multi_sheet",
+      `job is split across ${job.sheets.length} sheets — per-sheet workholding guides ` +
+        `are not generated yet (F1 slice b); do not clamp or cut it as one sheet`,
+    );
+  }
   assertRealTTrack(machine);
   checkClampMountable(clamps, machine);
 
