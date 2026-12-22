@@ -50,6 +50,12 @@
 // changed here, no assertion values touched, test-infra
 // only — five-job re-plan not owed.
 //
+// v427stalepinbatch M1 RED (v4 1df2a315): census 2 pass /
+// 1 fail — exactly one new kernel suite,
+// lib/pipeline/bullnose_island_base.test.ts (bullnose
+// 1df2a315; tracked teardown, 1 track site covering its
+// 4 tests). M2 adds it to the census.
+//
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";

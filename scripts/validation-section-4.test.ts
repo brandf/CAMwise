@@ -69,6 +69,15 @@
 // Slow steps (eight_parts ~15 s, kookabus check ~60 s, kookabus
 // full ~80 s) carry their own timeouts; the whole file runs in
 // ~6 minutes. Kookabus is a robustness sample, not ground truth.
+//
+// v427stalepinbatch M1 RED (v4 1df2a315, full-pass adjudication
+// 2026-12-22 §3): 17 pass / 8 fail. Tests 3/7/12/13/19/24
+// flags.length each exactly +1 (1->2, 0->1, 6->7, 16->17, 4->5,
+// 191->192) = the F3 THICKNESS OPTIONS flag (7bfe7004) on
+// multi-thickness jobs with no material given. Tests 16/17:
+// expected exit 1 (packed 122.40 > usable 120.00), received 0 —
+// F1 multi-sheet (68dcabd3) splits across sheets and succeeds.
+// M2 re-pins both; no production change.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";

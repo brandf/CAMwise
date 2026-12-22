@@ -525,6 +525,15 @@ function expectRegenDroppedStaleStamps(dir: string): void {
   expect(v.ok).toBe(true);
 }
 
+// v427stalepinbatch M1 RED (v4 1df2a315, adjudication §1,
+// bench fixture copied in): 2 pass / 1 fail — the no-change
+// test hand-builds sim from the bench section (checkpoints
+// .moves 433) but regen now produces 442 moves
+// (tangentialmarch 04017416, +9 feed moves), so
+// dropStaleSimStamps correctly drops the stamps and sim is
+// null at the assertion. M2 hand-builds the checkpoint
+// index consistent with regenerated stats.moves; the two
+// stale-drop tests stay untouched.
 describe("toolpaths regen on a pre-B7 job with a sim section (v426simckpt)", () => {
   test("regen publishes past stale sim checkpoints and drops the stale stamps", async () => {
     if (!existsSync(join(MACHINED_JOB, "job.json"))) {

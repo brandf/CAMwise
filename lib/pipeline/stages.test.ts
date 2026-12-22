@@ -465,6 +465,10 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
     // it, mirroring runMultiPart's combinedFlags); the TOOL
     // PLAN / REGISTRATION PINS flags added later stay
     // unprefixed.
+    // v427stalepinbatch M1 RED (v4 1df2a315): the loop rejects
+    // the unprefixed THICKNESS OPTIONS flag (F3 7bfe7004), so
+    // the coordinate assertions below never run. M2 allows
+    // that flag explicitly and lets the loop complete.
     for (const f of job.flags) {
       expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
     }
