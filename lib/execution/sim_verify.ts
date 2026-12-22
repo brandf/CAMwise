@@ -20,7 +20,10 @@
 //      = the entries' z_bottom_mm: the pocket floor, or the part
 //      top for a facing layer), hole bottoms (discs), profile kerf
 //      (the toolpath capsule, floor 0 or the layer floor), tab zones
-//      (tab thickness, read from the bottom pass's lift segments).
+//      (tab thickness, read from the bottom pass's lift segments),
+//      and declared F13 step overcuts (toolpaths.step_overcut: the
+//      pocket floor inside the deeper into region within maxMm of
+//      the source loop — applyDeclaredStepOvercut).
 //      Skipped loops are NOT covered —
 //      uncut by design, they must stay at stock height. Uncovered
 //      columns keep F = stock top.
@@ -205,6 +208,156 @@ export function fillEvenOdd(grid: DexelGrid, F: Float32Array, polys: Pt[][], val
       }
     }
   }
+}
+
+/** One layer as the step-overcut excuse sees it: name, operation,
+ * part, floor (z_bottom), and its closed, non-skipped loops. */
+export type StepOvercutLayerInfo = {
+  layer: string;
+  operation: string | null;
+  part: string | null;
+  floorMm: number;
+  loops: Loop[];
+};
+
+/** F13 step-boundary overcut in the intended-floor map (the B24
+ * handling's sibling): the generator declares each fired overcut in
+ * toolpaths.step_overcut ({layer, pass, into[], maxMm}) — the pocket
+ * ring rides the edge shared with a deeper removal region, so the
+ * tool disc cuts the into region down to the pocket floor, up to
+ * maxMm past the shared edge (the disc reach). Without this, F
+ * keeps the stock top over the into region's interior the profile
+ * kerf does not cover (the tab-held slug) and the deliberate
+ * overcut reads as gouge (machined POCKET_D5.00 into THROUGH_CUT:
+ * 12,247 columns, adjudication 2026-12-22 §2).
+ *
+ * The excuse is bounded exactly as the generator bounds the cut:
+ * F drops to the source pocket's floor only in columns that are
+ * (a) inside a declared into layer's removal region — a pocket's
+ * even-odd fill (outer minus islands) or a profile's loop union,
+ * the stepDeeperRegions definitions — and (b) within maxMm of the
+ * source loop. The into layer must be genuinely deeper than the
+ * source floor, on the same part, and a pocket/profile (the only
+ * regions the generator overcuts into); anything else — undeclared,
+ * non-deeper, beyond the far wall, outside the into loop, beyond
+ * maxMm — keeps its F and still counts as gouge. Declarations are
+ * read from the job's toolpaths section, so a stored job verifies
+ * the same as a fresh regen. Span/distance bounds carry the host
+ * floor path's pitch/2 expansion (see fillEvenOdd/fillDisc): the
+ * sim runs on the fine grid, F on the stock grid.
+ * Returns the number of columns lowered. */
+export function applyDeclaredStepOvercut(
+  grid: DexelGrid, F: Float32Array, decls: unknown,
+  source: StepOvercutLayerInfo, layers: StepOvercutLayerInfo[],
+): number {
+  if (!Array.isArray(decls) || source.operation !== "pocket") return 0;
+  if (!Number.isFinite(source.floorMm) || !source.loops.length) return 0;
+  const pitch = grid.pitchMm;
+  let lowered = 0;
+  // Source-loop distance: exact segments, indexed per bound when
+  // dense (the index is built for one query radius).
+  const srcIndexByBound = new Map<number, (SimLoopIndex | null)[]>();
+  const distToSource = (p: Pt, bound: number): number => {
+    let indexes = srcIndexByBound.get(bound);
+    if (!indexes) {
+      indexes = source.loops.map((loop) => simLoopIndex(loop.segs, bound));
+      srcIndexByBound.set(bound, indexes);
+    }
+    let d = Infinity;
+    for (let li = 0; li < source.loops.length; li++) {
+      const cand = indexes[li]?.capped(p, bound) ?? distToLoopExact(p, source.loops[li]!);
+      if (cand < d) d = cand;
+      if (d <= bound) break;
+    }
+    return d;
+  };
+  let sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity;
+  for (const loop of source.loops) {
+    for (const p of loopPointsFine(loop, pitch)) {
+      if (p.x < sx0) sx0 = p.x;
+      if (p.x > sx1) sx1 = p.x;
+      if (p.y < sy0) sy0 = p.y;
+      if (p.y > sy1) sy1 = p.y;
+    }
+  }
+  for (const raw of decls) {
+    const decl = raw as { layer?: unknown; into?: unknown; maxMm?: unknown } | null;
+    if (!decl || typeof decl !== "object" || decl.layer !== source.layer) continue;
+    const maxMm = decl.maxMm;
+    if (typeof maxMm !== "number" || !Number.isFinite(maxMm) || maxMm <= 0) continue;
+    if (!Array.isArray(decl.into)) continue;
+    const bound = maxMm + pitch / 2;
+    // A bound past the grid diagonal excuses on region alone —
+    // every column is within it of the source loop.
+    const gridDiag = Math.hypot(grid.nx * pitch, grid.ny * pitch);
+    for (const name of decl.into) {
+      if (typeof name !== "string" || name === source.layer) continue;
+      const into = layers.find((l) => l.layer === name);
+      if (!into || !into.loops.length) continue;
+      if (into.operation !== "pocket" && into.operation !== "profile") continue;
+      if ((into.part ?? null) !== (source.part ?? null)) continue;
+      if (!Number.isFinite(into.floorMm) || !(into.floorMm < source.floorMm - 1e-9)) continue;
+      const polys = into.loops.map((loop) => loopPointsFine(loop, pitch));
+      // Scan bbox: into region ∩ source bbox expanded by the bound.
+      let yLo = Infinity, yHi = -Infinity;
+      for (const poly of polys) for (const p of poly) {
+        if (p.y < yLo) yLo = p.y;
+        if (p.y > yHi) yHi = p.y;
+      }
+      yLo = Math.max(yLo, sy0 - bound);
+      yHi = Math.min(yHi, sy1 + bound);
+      if (!(yHi >= yLo)) continue;
+      const [j0, j1] = rowsInSpan(grid, yLo - pitch / 2, yHi + pitch / 2);
+      const xs: number[] = [];
+      for (let j = j0; j <= j1; j++) {
+        const y = grid.y0 + (j + 0.5) * pitch;
+        // Removal-region spans on this row: pocket = even-odd over
+        // all loops together (islands are holes); profile = union
+        // of each loop's interior (inner slots are regions too).
+        const spans: Span[] = [];
+        const crossingsOf = (poly: Pt[]): number[] => {
+          const out: number[] = [];
+          const n = poly.length;
+          for (let k = 0; k < n; k++) {
+            const a = poly[k]!, b = poly[(k + 1) % n]!;
+            if ((a.y <= y) !== (b.y <= y)) {
+              out.push(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y));
+            }
+          }
+          return out;
+        };
+        if (into.operation === "pocket") {
+          xs.length = 0;
+          for (const poly of polys) xs.push(...crossingsOf(poly));
+          xs.sort((p, q) => p - q);
+          for (let k = 0; k + 1 < xs.length; k += 2) spans.push([xs[k]!, xs[k + 1]!]);
+        } else {
+          for (const poly of polys) {
+            const cx = crossingsOf(poly).sort((p, q) => p - q);
+            for (let k = 0; k + 1 < cx.length; k += 2) spans.push([cx[k]!, cx[k + 1]!]);
+          }
+          spans.sort((p, q) => p[0] - q[0]);
+        }
+        const row = j * grid.nx;
+        for (const [a, b] of spans) {
+          const lo = Math.max(a, sx0 - bound), hi = Math.min(b, sx1 + bound);
+          if (!(hi >= lo)) continue;
+          const [i0, i1] = colsInSpan(grid, lo - pitch / 2, hi + pitch / 2);
+          for (let i = i0; i <= i1; i++) {
+            const idx = row + i;
+            if (!(F[idx]! > source.floorMm)) continue;
+            if (bound < gridDiag) {
+              const p = { x: grid.x0 + (i + 0.5) * pitch, y };
+              if (distToSource(p, bound) > bound) continue;
+            }
+            F[idx] = source.floorMm;
+            lowered++;
+          }
+        }
+      }
+    }
+  }
+  return lowered;
 }
 
 /** Even-odd spans of closed polygons per row (for the profile
@@ -661,7 +814,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     let F = new Float32Array(grid.heights.length);
     F.fill(grid.topMm);
 
-    const tp = job.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[] };
+    const tp = job.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[]; step_overcut?: unknown };
     const entriesByLayer = new Map<string, OpEntry[]>();
     for (const op of tp.operations ?? []) {
       if (!entriesByLayer.has(op.layer)) entriesByLayer.set(op.layer, []);
@@ -689,6 +842,21 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (typeof l.layer === "string" && o > 0) overcutByLayer.set(l.layer, o);
       }
     }
+
+    // F13 step-overcut layer infos (see applyDeclaredStepOvercut):
+    // closed, non-skipped loops per layer, floor = the layer's
+    // z_bottom. Built once; the pocket branch applies the declared
+    // excuse right after its own fill, mirroring B24 — later layers
+    // (the into profile's kerf/tab pass, a deeper pocket's fill)
+    // still overwrite F where their own intended floor rules.
+    const stepOvercutLayers: StepOvercutLayerInfo[] = loaded.layers.map((l) => {
+      const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+      return {
+        layer: l.layer, operation: l.operation, part: l.part,
+        floorMm: l.z_bottom_mm,
+        loops: l.loops.filter((loop, li) => loop.closed && !skipped.has(li)),
+      };
+    });
 
     const results: LayerResult[] = [];
     let totalProbes = 0, totalFailed = 0;
@@ -771,6 +939,16 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         });
         fillEvenOdd(grid, F, polys, floor);
+        // F13: a declared step overcut from this pocket lowers F
+        // to this floor inside the deeper into region within
+        // maxMm of the source loop (see applyDeclaredStepOvercut).
+        if (op === "pocket") {
+          applyDeclaredStepOvercut(grid, F, tp.step_overcut, {
+            layer: jl.layer, operation: jl.operation, part: jl.part,
+            floorMm: floor,
+            loops: jl.loops.filter((loop, li) => loop.closed && !skipped.has(li)),
+          }, stepOvercutLayers);
+        }
         if (!polys.length) {
           res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
           continue;

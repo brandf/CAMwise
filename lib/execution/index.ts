@@ -67,6 +67,7 @@ export {
   fillDisc,
   capsuleRowInterval,
   fillEvenOdd,
+  applyDeclaredStepOvercut,
   outlineSpansByRow,
   rasteriseCapsule,
   rasteriseCapsuleMask,
