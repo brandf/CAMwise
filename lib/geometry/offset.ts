@@ -5189,7 +5189,16 @@ function extractFaces(pieces: Pt[][]): Pt[][] {
   const addDir = (pts: Pt[], flip: boolean) => {
     const p = flip ? [...pts].reverse() : pts;
     const from = p[0]!, to = p[p.length - 1]!;
-    const angle = norm(Math.atan2(to.y - from.y, to.x - from.x));
+    // Half-edge order at a vertex is by TANGENT direction (the
+    // first sub-segment), not the chord to the far endpoint: a
+    // split piece of a sampled arc carries many points and its
+    // chord can sit tens of degrees off the tangent at the
+    // shared vertex, so chord ordering took the reverse edge at
+    // arc junctions and every face retraced itself to zero area
+    // (B18 drone bay: offsetLoopAll [] at EM6.35 profile radius,
+    // 4mm profiles 0 moves — v427b18droneprofile).
+    const nxt = p[1] ?? to;
+    const angle = norm(Math.atan2(nxt.y - from.y, nxt.x - from.x));
     const idx = edges.length;
     edges.push({ from, to, pts: p, angle });
     const k = vkey(from);
@@ -5214,8 +5223,10 @@ function extractFaces(pieces: Pt[][]): Pt[][] {
       const edge = edges[e]!;
       face.push(...edge.pts.slice(0, -1));
       // Next edge at `to`: the outgoing edge next clockwise from
-      // the reverse direction (back to `from`).
-      const backAngle = norm(Math.atan2(edge.from.y - edge.to.y, edge.from.x - edge.to.x));
+      // the reverse arrival direction — back along the last
+      // sub-segment (tangent), matching the ordering above.
+      const prevPt = edge.pts[edge.pts.length - 2] ?? edge.from;
+      const backAngle = norm(Math.atan2(prevPt.y - edge.to.y, prevPt.x - edge.to.x));
       const outs = byVertex.get(vkey(edge.to)) ?? [];
       let next = -1;
       for (let k = outs.length - 1; k >= 0; k--) {

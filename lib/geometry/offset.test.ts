@@ -1009,8 +1009,14 @@ describe("offsetLoopAll consecutive vanished arcs (v426vanishedarcbridge)", () =
   test("controls unmoved: single scallop / single socket (single path), surviving arcs, plain notch", () => {
     const a = stats(scallop(1, false), 5);
     expect(a.n).toBe(1);
-    expect(a.area).toBeCloseTo(7774.9, 0);
-    expect(a.per).toBeCloseTo(372.24, 1);
+    // Re-pinned v427b18droneprofile: extractFaces half-edge order
+    // by tangent (was chord) — the single-scallop split-path lobe
+    // was 7774.9/372.24, 1.7 mm2 under the analytic bridge area
+    // 7776.63 (plain 7778.54 minus two r5 cusp-arc deficits
+    // 1.91); now 7776.51/371.84, min midpoint dist 4.995, no
+    // inside midpoints — the true bridge contour.
+    expect(a.area).toBeCloseTo(7776.5, 0);
+    expect(a.per).toBeCloseTo(371.84, 1);
     const b = stats(scallop(3, true), 2.9); // arcs survive (r2 = 0.1)
     expect(b.n).toBe(1);
     expect(b.area).toBeCloseTo(6998.8, 0);
@@ -1159,7 +1165,7 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
     // socketnotchnull §4.4 form difference, pinned not unified.
     near(areas(socket(false, 1), 5), [7773.48]);
     near(areas(socket(false, 1), 6.35), [8280.80]);
-    near(areas(scallop(1, false), 5), [7774.94]);
+    near(areas(scallop(1, false), 5), [7776.51]); // tangent-order face walk, see controls pin above
     near(areas(scallop(3, true), 2.9), [6998.79]); // arcs survive
     near(areas(bumps(1), -2), [5343.29]);
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
