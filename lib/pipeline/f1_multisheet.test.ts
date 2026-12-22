@@ -8,8 +8,8 @@
 // splits the job into N sheets, each packed within the bed
 // usable area with its own layout, recorded on the job
 // (job.sheets + per-placement sheet index); per-sheet
-// guides/G-code is slice (b), out of scope — a multi-sheet job
-// must say so loudly instead of posing as one cuttable sheet.
+// guides/G-code is slice (b) (v427f1sheetguides) — a
+// multi-sheet job must never pose as one cuttable sheet.
 // Jobs that already fit one sheet stay byte-identical (no
 // sheets record, no sheet index, same suggestion).
 //
@@ -22,7 +22,7 @@
 //
 // Run: bun test lib/pipeline/f1_multisheet.test.ts
 import { describe, test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
@@ -203,7 +203,7 @@ describe("F1 slice (a) multi-sheet layout", () => {
     expect(job.suggested_material).not.toBeNull();
     expect(job.suggested_material!.x).toBeLessThanOrEqual(BED.width_mm);
     expect(job.suggested_material!.y).toBeLessThanOrEqual(BED.depth_mm);
-    // Loud flag: slice (b) guides/G-code are not per-sheet yet.
+    // Loud flag: guides/G-code are per-sheet (slice b).
     expect(job.flags.some((f) => f.startsWith("MULTI-SHEET:"))).toBe(true);
   });
 
@@ -323,10 +323,21 @@ describe("F1 slice (a) packSheets + guards", () => {
     expect(report).not.toContain("6450");
   });
 
-  test("guides refuse a multi-sheet job by name (slice b, not silent single-sheet clamps)", () => {
+  test("guides clamp each sheet separately (slice b, not silent single-sheet clamps)", () => {
     const job = runLayout(BARTOP);
-    expect(() =>
-      computeGuides(job, "", {} as never, {} as never),
-    ).toThrow(/split across \d+ sheets/);
+    const fixture = new URL("./testdata/guides-fixture/", import.meta.url).pathname;
+    const machine = JSON.parse(readFileSync(join(fixture, "machine.json"), "utf-8"));
+    const clamps = JSON.parse(readFileSync(join(fixture, "clamps.json"), "utf-8"));
+    const wh = computeGuides(job, "", machine, clamps);
+    expect(wh.sheets).toBeDefined();
+    expect(wh.sheets!.length).toBe(job.sheets!.length);
+    for (const [i, s] of wh.sheets!.entries()) {
+      expect(s.parts).toEqual(job.sheets![i]!.parts);
+      expect(s.workholding.sheet_mm).toEqual([
+        job.sheets![i]!.material.x,
+        job.sheets![i]!.material.y,
+      ]);
+      for (const c of s.workholding.clamps) expect(c.sheet).toBe(i);
+    }
   });
 });

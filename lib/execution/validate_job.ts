@@ -827,10 +827,16 @@ function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Che
     if (typeof e.post_id !== "string" || !e.post_id) {
       fail(`gcode[${i}].post_id is ${JSON.stringify(e.post_id)}, expected a non-empty string`); return;
     }
-    if (seen.has(e.post_id)) {
-      fail(`gcode has two entries for post ${e.post_id} — one entry per post run, latest replaces`); return;
+    // F1 slice (b): one entry per post PER SHEET on a
+    // multi-sheet job (sheet absent = the single-sheet entry).
+    if (e.sheet !== undefined && (!Number.isInteger(e.sheet) || (e.sheet as number) < 0)) {
+      fail(`gcode[${i}].sheet is ${JSON.stringify(e.sheet)}, expected a non-negative integer sheet index or absent`); return;
     }
-    seen.add(e.post_id);
+    const seenKey = `${e.post_id} ${e.sheet === undefined ? "" : e.sheet}`;
+    if (seen.has(seenKey)) {
+      fail(`gcode has two entries for post ${e.post_id}${e.sheet === undefined ? "" : ` sheet ${(e.sheet as number) + 1}`} — one entry per post run${e.sheet === undefined ? "" : " per sheet"}, latest replaces`); return;
+    }
+    seen.add(seenKey);
     if (typeof e.file !== "string" || !e.file) {
       fail(`gcode[${i}].file is ${JSON.stringify(e.file)}, expected a non-empty job-relative path`); return;
     }

@@ -888,9 +888,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // A single part larger than the usable area still refuses
   // (material given) or keeps the warning path (no material —
   // the part itself exceeds the bed, no split fixes it).
-  // Per-sheet guides/G-code is slice (b): the MULTI-SHEET
-  // flag below says so, and guides() refuses a multi-sheet
-  // job rather than clamping overlapped sheets as one.
+  // Per-sheet guides/G-code is slice (b): guides clamp each
+  // sheet separately and G-code posts one file per sheet —
+  // never the overlapped sheets as one.
   let placements: PackPlacement[] | null = null;
   let sheetPackings: SheetPacking[] | null = null;
   let sheetUsable: [number, number] | null = null;
@@ -1047,7 +1047,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       `MULTI-SHEET: job split across ${sheetLayouts.length} sheets ` +
         `(${sheetLayouts.map((s) => `sheet ${s.index + 1}: ${s.parts.join(", ")}`).join("; ")}) — ` +
         `each sheet has its own layout in job.sheets / layout[].sheet; ` +
-        `per-sheet guides and G-code are not generated yet (F1 slice b), ` +
+        `guides clamp each sheet separately and G-code posts one file per sheet (F1 slice b), ` +
         `do not cut this as one sheet`,
     );
   }

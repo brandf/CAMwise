@@ -2288,8 +2288,9 @@ export interface LayoutPlacement {
  * assigned to it (their LayoutPlacement entries carry the
  * per-sheet coordinates) and the sheet's material — the given
  * --material, or the per-sheet suggestion when none was
- * given. Per-sheet guides/G-code is F1 slice (b); until it
- * lands a multi-sheet job is a layout, not a cut program. */
+ * given. F1 slice (b): guides clamp each sheet against its
+ * own material/cuts (Workholding.sheets) and G-code posts
+ * one file per sheet (GcodeStamp.sheet). */
 export interface SheetLayout {
   index: number;
   parts: string[];
@@ -2590,6 +2591,11 @@ export interface WorkholdingForceCheck {
  * that slot; roles name what the clamp provides at that spot
  * (hold-down / friction / edge-push / pin, and support). */
 export interface PlacedClamp {
+  /** F1 slice (b): the sheet this clamp sits on (0-based,
+   * into Job.sheets). Present only on a multi-sheet job's
+   * aggregate clamp list — x_mm/y_mm are coordinates on
+   * THAT sheet. */
+  sheet?: number;
   clamp_id: string;
   method: string;
   contact_type: ClampContactType;
@@ -2689,7 +2695,24 @@ export interface WorkholdingAlternative {
  * placement assumption (the sheet's lower-left corner at the
  * bed origin) — if the operator places the sheet elsewhere,
  * the slot coordinates shift by the same offset. */
+/** One sheet's workholding on a multi-sheet job (F1 slice
+ * b): the full single-sheet guides result computed against
+ * that sheet's material and that sheet's cuts only. */
+export interface SheetWorkholding {
+  index: number;
+  parts: string[];
+  workholding: Workholding;
+}
+
 export interface Workholding {
+  /** F1 slice (b): per-sheet guides on a multi-sheet job.
+   * Present only when Job.sheets has >1 sheet; the top-level
+   * fields then aggregate (clamps tagged with their sheet,
+   * balance/force_model from the worst sheet, sheet_mm the
+   * largest sheet) and must not be read as one sheet's
+   * clamping — sheets[] is the cut program. Absent on a
+   * single-sheet job (byte-identical to before). */
+  sheets?: SheetWorkholding[];
   clamps: PlacedClamp[];
   balance: WorkholdingBalance;
   force_model: {
@@ -2720,6 +2743,10 @@ export interface Workholding {
  * verified:false means the file no longer replays the
  * toolpaths — the CLI refuses it (gcode_unverified). */
 export interface GcodeStamp {
+  /** F1 slice (b): the sheet this file cuts (0-based, into
+   * Job.sheets). Present only on a multi-sheet job — one
+   * entry per post PER SHEET. Absent on a single-sheet job. */
+  sheet?: number;
   file: string;
   generated_at: string;
   post_id: string;

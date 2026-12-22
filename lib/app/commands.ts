@@ -1159,7 +1159,14 @@ async function cmdGcodeVerify(
     "gcode verify",
     ["gcode_unverified", "gcode_sha_mismatch"],
   );
-  const entry = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
+  // F1 slice (b): one entry per sheet on a multi-sheet job;
+  // single-sheet is the one-element list, unchanged.
+  const sheetEntries: Obj[] = Array.isArray(body["gcodes"])
+    ? (body["gcodes"] as Obj[]).filter(isObj).map((e) => ({ ...e }))
+    : isObj(body["gcode"])
+      ? [{ ...(body["gcode"] as Obj) }]
+      : [];
+  const entry = sheetEntries[0] ?? {};
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
   // B17 verified-gate: the round-trip passing is necessary, not
   // sufficient — the stamp also needs a passing sim for the
@@ -1167,7 +1174,10 @@ async function cmdGcodeVerify(
   // still recorded); the gate only decides what `verified` means.
   // The gate catches what the round-trip cannot: a +0.001 mm move
   // replays identically, but its fingerprint differs.
-  const roundtripOk = body["ok"] === true && entry["verified"] === true;
+  const roundtripOk =
+    body["ok"] === true &&
+    sheetEntries.length > 0 &&
+    sheetEntries.every((e) => e["verified"] === true);
   const { job } = loadJobFile(jobDir);
   const gate = simGate(job);
   const observed = roundtripOk && gate.open;
@@ -1180,11 +1190,16 @@ async function cmdGcodeVerify(
         `recorded unverified in job.json + manifest.json; the file is for inspection only, never ready to run`
       : null;
   const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
-  const recorded = entries.find((e) => isObj(e) && e["post_id"] === postId) ?? null;
-  if (recorded !== null) {
-    let changed = false;
-    if (Boolean(recorded["verified"]) !== observed) {
-      recorded["verified"] = observed;
+  // Sync every recorded entry for this post (per sheet): a
+  // sheet whose file verified keeps its stamp only while the
+  // sim gate is open; a sheet that failed round-trip (or has
+  // no envelope result) is stamped unverified.
+  let changed = false;
+  for (const recorded of entries.filter((e) => isObj(e) && e["post_id"] === postId)) {
+    const result = sheetEntries.find((e) => e["sheet"] === recorded["sheet"]);
+    const sheetObserved = observed && result?.["verified"] === true;
+    if (Boolean(recorded["verified"]) !== sheetObserved) {
+      recorded["verified"] = sheetObserved;
       changed = true;
     }
     // The reason rides with the stamp: set it when the gate
@@ -1192,7 +1207,7 @@ async function cmdGcodeVerify(
     // stamp is true, and when the round-trip itself failed (the
     // round-trip failure is the reason there, carried in the
     // error message as before — no new code for it).
-    if (observed || !roundtripOk) {
+    if (sheetObserved || !roundtripOk) {
       if ("verified_reason" in recorded) {
         delete recorded["verified_reason"];
         changed = true;
@@ -1201,7 +1216,7 @@ async function cmdGcodeVerify(
       recorded["verified_reason"] = gate.reason;
       changed = true;
     }
-    const actualSha = body["sha256"];
+    const actualSha = result?.["sha256"];
     if (typeof actualSha === "string" && actualSha !== "" && recorded["sha256"] !== actualSha) {
       recorded["sha256"] = actualSha;
       changed = true;
@@ -1212,26 +1227,32 @@ async function cmdGcodeVerify(
         }
       }
     }
-    if (changed) {
-      // Refresh the derived motion record from the toolpaths
-      // as they sit now before the validating publish — a hand
-      // edit to the moves stales the recorded motion, and the
-      // stale record must not block the stamp sync.
-      await refreshToolpathsMotion(jobDir, job);
-      await publishJobValidated(jobDir, job, "gcode_invalid");
-    }
+  }
+  if (changed) {
+    // Refresh the derived motion record from the toolpaths
+    // as they sit now before the validating publish — a hand
+    // edit to the moves stales the recorded motion, and the
+    // stale record must not block the stamp sync.
+    await refreshToolpathsMotion(jobDir, job);
+    await publishJobValidated(jobDir, job, "gcode_invalid");
   }
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
   if (observed) {
-    const sha = typeof entry["sha256"] === "string" ? entry["sha256"] : "";
     const lines = [
       `gcode for ${jobDir} (post ${postId}, verified)`,
-      `  ${entry["file"]} — sha ${sha.slice(0, 12)}… matches the recorded entry; round-trip: ` +
-        `${roundtrip["mismatched"] ?? "?"} mismatched / ${roundtrip["columns"] ?? "?"} columns after the ` +
+      ...sheetEntries.map((e) => {
+        const sha = typeof e["sha256"] === "string" ? e["sha256"] : "";
+        const sheet = typeof e["sheet"] === "number" ? `sheet ${e["sheet"] + 1}: ` : "";
+        return `  ${sheet}${e["file"]} — sha ${sha.slice(0, 12)}… matches the recorded entry`;
+      }),
+      `  round-trip: ${roundtrip["mismatched"] ?? "?"} mismatched / ${roundtrip["columns"] ?? "?"} columns after the ` +
         `band test (largest cluster ${roundtrip["maxCluster"] ?? "?"}, max diff ${roundtrip["maxDiffMm"] ?? "?"} mm)`,
     ];
-    return { payload: { job: finalJob, gcode: entry, roundtrip }, human: lines.join("\n") };
+    return {
+      payload: { job: finalJob, gcode: entry, gcodes: sheetEntries, roundtrip },
+      human: lines.join("\n"),
+    };
   }
   // Refusal: in --json mode print nothing here — the error is
   // the only stdout object; the synced entry is on disk.
@@ -1239,7 +1260,10 @@ async function cmdGcodeVerify(
     console.log(
       [
         `gcode for ${jobDir} (post ${postId}, UNVERIFIED — do not run)`,
-        `  ${entry["file"]} — the recorded stamp is now unverified in job.json + manifest.json; the file is for inspection only`,
+        ...sheetEntries.map(
+          (e) =>
+            `  ${typeof e["sheet"] === "number" ? `sheet ${e["sheet"] + 1}: ` : ""}${e["file"]} — the recorded stamp is now unverified in job.json + manifest.json; the file is for inspection only`,
+        ),
       ].join("\n"),
     );
   }
@@ -1272,18 +1296,37 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
   const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified"]);
-  const entry: Obj = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
-  entry["generated_at"] = nowIso();
+  // F1 slice (b): one entry per sheet on a multi-sheet job;
+  // single-sheet is the one-element list, unchanged. A fresh
+  // post replaces every entry for the post (including a stale
+  // pre-slice-b merged entry with no sheet).
+  const sheetEntries: Obj[] = (
+    Array.isArray(body["gcodes"])
+      ? (body["gcodes"] as Obj[]).filter(isObj)
+      : isObj(body["gcode"])
+        ? [body["gcode"] as Obj]
+        : []
+  ).map((e) => ({ ...e, generated_at: nowIso() }));
+  const entry: Obj = sheetEntries[0] ?? {};
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
   const posted = isObj(body["posted"]) ? (body["posted"] as Obj) : {};
   const { job } = loadJobFile(jobDir);
   let entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
+  const replacedFiles = new Set(
+    entries
+      .filter((e) => isObj(e) && e["post_id"] === entry["post_id"])
+      .map((e) => e["file"])
+      .filter((f): f is string => typeof f === "string"),
+  );
   entries = entries.filter((e) => !(isObj(e) && e["post_id"] === entry["post_id"]));
-  entries.push(entry);
+  entries.push(...sheetEntries);
   job["gcode"] = entries;
   let outputs = Array.isArray(job["outputs"]) ? (job["outputs"] as Obj[]) : [];
-  outputs = outputs.filter((o) => !(isObj(o) && o["file"] === entry["file"]));
-  outputs.push({ file: entry["file"], sha256: entry["sha256"] });
+  const newFiles = new Set(sheetEntries.map((e) => e["file"]));
+  outputs = outputs.filter(
+    (o) => !(isObj(o) && (newFiles.has(o["file"]) || replacedFiles.has(o["file"] as string))),
+  );
+  for (const e of sheetEntries) outputs.push({ file: e["file"], sha256: e["sha256"] });
   job["outputs"] = outputs;
   const profile = job["machine_profile"];
   if (isObj(profile)) profile["post_processor"] = entry["post_id"];
@@ -1294,10 +1337,25 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   await publishJobValidated(jobDir, job, "gcode_invalid");
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
-  const verified = entry["verified"] === true;
+  const verified =
+    sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true);
   const lines = gcodeHumanLines(jobDir, entry, roundtrip, posted, verified);
+  if (sheetEntries.length > 1) {
+    lines.splice(
+      1,
+      1,
+      ...sheetEntries.map(
+        (e) =>
+          `  sheet ${(e["sheet"] as number) + 1}: ${e["file"]} — ${e["verified"] === true ? "verified" : "UNVERIFIED — do not run"} (sha ${String(e["sha256"] ?? "").slice(0, 12)}…)`,
+      ),
+      `  ${posted["lines"] ?? "?"} lines total, ${roundtrip["movesParsed"] ?? "?"} moves parsed — entries written to job.json + manifest.json`,
+    );
+  }
   if (verified) {
-    return { payload: { job: finalJob, gcode: entry, roundtrip, posted }, human: lines.join("\n") };
+    return {
+      payload: { job: finalJob, gcode: entry, gcodes: sheetEntries, roundtrip, posted },
+      human: lines.join("\n"),
+    };
   }
   // Unverified: the entry IS published (above), but the
   // command fails. In --json mode print nothing here — the

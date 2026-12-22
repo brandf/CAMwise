@@ -1151,11 +1151,11 @@ export function buildReport(args: {
   }
   if (sheets.length > 1) {
     // F1 slice (a): the split, sheet by sheet. Per-sheet
-    // guides/G-code is slice (b) — say so here, where the
+    // guides/G-code (slice b) — say so here, where the
     // operator reads before cutting.
     report.push(
       `Multi-sheet job: split across ${sheets.length} sheets, each packed within the ` +
-        `usable area with its own layout (per-sheet guides/G-code not generated yet — ` +
+        `usable area with its own layout (guides and G-code are per sheet — ` +
         `do not cut as one sheet):`,
     );
     for (const s of sheets) {

@@ -8,7 +8,9 @@
 // Flow: load job.json -> resolve the post (getPost, `post_unknown`
 // on an unknown id) -> postJob (the post's own limit checks —
 // `post_limit_exceeded` refuses, never clamps) -> write
-// gcode/<job-id>-<post-id>.nc -> parse the file back
+// gcode/<job-id>-<post-id>.nc (F1 slice b: a multi-sheet job
+// writes gcode/<job-id>-sheet<N>-<post-id>.nc per sheet, each
+// with only that sheet's operations) -> parse the file back
 // (ts/gcode_parse.ts) -> round-trip re-simulate it
 // (ts/gcode_verify.ts) -> print one JSON object on stdout
 // (progress on stderr).
@@ -81,13 +83,113 @@ export function stockTopMm(job: Record<string, unknown>): number {
   fail("post_no_stock_top", "job has no part z_top (or top-level z_top) — cannot determine the stock top");
 }
 
+/** One sheet's posting context (F1 slice b): the job record
+ * filtered to that sheet (parts/layers/operations only, no
+ * recorded whole-job sim stock) and its own stock top.
+ * index null = the single-sheet job, unfiltered. */
+interface SheetContext {
+  index: number | null;
+  job: Record<string, unknown>;
+  operations: Record<string, unknown>[];
+  stockTop: number;
+}
+
+/** Partition a job's toolpath operations by sheet (F1 slice
+ * b). Single-sheet: one unfiltered context, exactly as
+ * before. Multi-sheet: operations join their sheet through
+ * layer -> part -> job.sheets; an operation on no sheet
+ * refuses by name (gcode_multi_sheet_unassigned) — never
+ * silently dropped, never merged into another sheet's file.
+ * The per-sheet stock top follows the B7 rule on the filtered
+ * job: explicit material thickness (the same board each
+ * sheet) or that sheet's tallest CUT part — the per-sheet
+ * suggestion never sets the board. */
+function sheetContexts(
+  job: Record<string, unknown>,
+  tp: Record<string, unknown>,
+): SheetContext[] {
+  const operations = tp.operations as Record<string, unknown>[];
+  const sheets = job.sheets;
+  if (!Array.isArray(sheets) || sheets.length <= 1) {
+    return [{ index: null, job, operations, stockTop: stockTopMm(job) }];
+  }
+  const sheetOf = new Map<string, number>();
+  for (const sheet of sheets as Record<string, unknown>[]) {
+    const index = sheet.index as number;
+    for (const name of (sheet.parts as string[]) ?? []) {
+      if (sheetOf.has(name)) {
+        fail(
+          "gcode_multi_sheet_unassigned",
+          `part ${name} is assigned to both sheet ${sheetOf.get(name)! + 1} and sheet ${index + 1} — G-code cannot cut it on two sheets; re-plan the job`,
+        );
+      }
+      sheetOf.set(name, index);
+    }
+  }
+  const layerPart = new Map<string, string>();
+  for (const layer of (job.layers as Record<string, unknown>[]) ?? []) {
+    if (isObj(layer) && typeof layer.layer === "string" && typeof layer.part === "string") {
+      layerPart.set(layer.layer, layer.part);
+    }
+  }
+  const opsBySheet = new Map<number, Record<string, unknown>[]>();
+  for (const sheet of sheets as Record<string, unknown>[]) {
+    opsBySheet.set(sheet.index as number, []);
+  }
+  for (const op of operations) {
+    const part = typeof op.layer === "string" ? layerPart.get(op.layer) : undefined;
+    const sheet = part !== undefined ? sheetOf.get(part) : undefined;
+    if (sheet === undefined) {
+      fail(
+        "gcode_multi_sheet_unassigned",
+        `toolpath operation on layer ${JSON.stringify(op.layer ?? null)} (part ${JSON.stringify(part ?? null)}) is assigned to no sheet on a ${sheets.length}-sheet job — G-code will not guess its sheet, drop it, or merge it into another sheet's file; re-plan the job`,
+      );
+    }
+    opsBySheet.get(sheet)!.push(op);
+  }
+  return (sheets as Record<string, unknown>[]).map((sheet) => {
+    const index = sheet.index as number;
+    const names = new Set((sheet.parts as string[]) ?? []);
+    const filtered: Record<string, unknown> = {
+      ...job,
+      sheets: undefined,
+      // The recorded sim stock describes the whole job; a
+      // sheet verifies against stock derived from its own
+      // cuts, never the overlapped whole.
+      sim: null,
+      suggested_material: sheet.material ?? job.suggested_material ?? null,
+      parts: ((job.parts as Record<string, unknown>[]) ?? []).filter(
+        (p) => isObj(p) && names.has(p.name as string),
+      ),
+      layers: ((job.layers as Record<string, unknown>[]) ?? []).filter(
+        (l) => isObj(l) && names.has(l.part as string),
+      ),
+      toolpaths: { ...tp, operations: opsBySheet.get(index)! },
+    };
+    return {
+      index,
+      job: filtered,
+      operations: opsBySheet.get(index)!,
+      stockTop: stockTopMm(filtered),
+    };
+  });
+}
+
 /** Post (or re-verify) a job's G-code, in-process. Returns
  * the CLI envelope for either branch: {ok:true, ...} on a posted
  * + verified file, the {ok:false, error, message, ...} envelope
  * otherwise (gcode_unverified / gcode_sha_mismatch /
  * gcode_not_posted / gcode_file_missing are returned, not
  * thrown — the caller records the entry first, then fails).
- * main() prints it; the CLI calls it directly. */
+ * main() prints it; the CLI calls it directly.
+ *
+ * F1 slice (b): a multi-sheet job posts one file per sheet
+ * (gcode/<job-id>-sheet<N>-<post-id>.nc, entry.sheet = N-1),
+ * each round-trip verified against that sheet's operations
+ * only; the envelope carries every entry in `gcodes` (and
+ * the first in `gcode`, the historical field). --verify
+ * re-verifies every sheet's recorded file. A single-sheet
+ * job's file name, entry and messages are unchanged. */
 export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolean, signal?: AbortSignal | null): Record<string, unknown> {
   try {
     let raw: string;
@@ -126,142 +228,220 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       });
       if (toolNumber !== null) toolByNumber.set(toolNumber, t.id);
     }
-
-    const jobIn: JobIn = {
-      job_id: typeof job!.job_id === "string" ? job!.job_id : undefined,
-      toolpaths: tp as JobIn["toolpaths"],
-      planTools,
-      stockTopMm: stockTopMm(job!),
-      // The job's Z-zero (ts/z_zero.ts): missing reads as "top",
-      // the historical post behaviour — a corrupt value fails
-      // here as job_invalid rather than posting under the wrong
-      // zero. The validator (ts/validate_job.ts) refuses it at
-      // publish time; this is the defence for hand-built jobs.
-      zZero: ((): ZZero => {
-        try {
-          return zZeroOf(job!);
-        } catch (e: any) {
-          fail("job_invalid", e?.message ?? "job z_zero is corrupt");
-        }
-      })(),
-    };
+    // The job's Z-zero (ts/z_zero.ts): missing reads as "top",
+    // the historical post behaviour — a corrupt value fails
+    // here as job_invalid rather than posting under the wrong
+    // zero. The validator (ts/validate_job.ts) refuses it at
+    // publish time; this is the defence for hand-built jobs.
+    const zZero: ZZero = (() => {
+      try {
+        return zZeroOf(job!);
+      } catch (e: any) {
+        fail("job_invalid", e?.message ?? "job z_zero is corrupt");
+      }
+    })();
     const post = getPost(postId);
+    const contexts = sheetContexts(job!, tp as Record<string, unknown>);
+    const multi = contexts.length > 1 || contexts[0]!.index !== null;
+    const sheetLabel = (ctx: SheetContext) =>
+      ctx.index === null ? "" : `sheet ${ctx.index + 1} `;
 
-    // --- V3.8 --verify: re-verify the recorded file, write nothing.
+    // --- V3.8 --verify: re-verify the recorded file(s), write nothing.
     if (verifyMode) {
       const entries = Array.isArray(job!.gcode) ? job!.gcode : [];
-      const recorded = (entries as Record<string, unknown>[]).find(
-        (e) => isObj(e) && e.post_id === post.id,
-      ) as Record<string, unknown> | undefined;
-      if (!recorded || typeof recorded.file !== "string" || !recorded.file) {
-        return {
-          ok: false, error: "gcode_not_posted",
-          message: `no G-code entry for post ${post.id} in ${jobDir} — post it first (\`camwise gcode --post ${post.id}\`)`,
-          gcode: null,
-        };
-      }
-      const absFile = resolve(jobDir, recorded.file as string);
-      const absDir = resolve(jobDir);
-      if (absFile !== absDir && !absFile.startsWith(absDir + sep)) {
-        fail("job_invalid", `recorded G-code file ${JSON.stringify(recorded.file)} escapes the job dir — not a verifiable entry`);
-      }
-      if (!existsSync(absFile)) {
-        return {
-          ok: false, error: "gcode_file_missing",
-          message: `recorded G-code file ${recorded.file} (post ${post.id}) is missing from the job dir — the verified stamp cannot stand for a file that is not there`,
-          gcode: { ...recorded, verified: false },
-        };
-      }
-      const text = readFileSync(absFile, "utf-8");
-      const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
-      if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
-        return {
-          ok: false, error: "gcode_sha_mismatch",
-          message:
-            `recorded G-code file ${recorded.file} (post ${post.id}) no longer matches its entry: ` +
-            `on disk sha256 ${actualSha.slice(0, 12)}…, recorded ${String(recorded.sha256).slice(0, 12)}… — ` +
-            `the file was changed after it was verified; it is not the verified file`,
-          gcode: { ...recorded, verified: false },
+      const results: Record<string, unknown>[] = [];
+      const failures: { error: string; message: string }[] = [];
+      for (const ctx of contexts) {
+        const recorded = (entries as Record<string, unknown>[]).find(
+          (e) =>
+            isObj(e) &&
+            e.post_id === post.id &&
+            (ctx.index === null ? e.sheet === undefined : e.sheet === ctx.index),
+        ) as Record<string, unknown> | undefined;
+        if (!recorded || typeof recorded.file !== "string" || !recorded.file) {
+          failures.push({
+            error: "gcode_not_posted",
+            message: multi
+              ? `no G-code entry for post ${post.id} ${sheetLabel(ctx)}in ${jobDir} — post it first (\`camwise gcode --post ${post.id}\` posts every sheet)`
+              : `no G-code entry for post ${post.id} in ${jobDir} — post it first (\`camwise gcode --post ${post.id}\`)`,
+          });
+          continue;
+        }
+        const absFile = resolve(jobDir, recorded.file as string);
+        const absDir = resolve(jobDir);
+        if (absFile !== absDir && !absFile.startsWith(absDir + sep)) {
+          fail("job_invalid", `recorded G-code file ${JSON.stringify(recorded.file)} escapes the job dir — not a verifiable entry`);
+        }
+        if (!existsSync(absFile)) {
+          failures.push({
+            error: "gcode_file_missing",
+            message: `recorded G-code file ${recorded.file} (post ${post.id}${multi ? `, ${sheetLabel(ctx).trim()}` : ""}) is missing from the job dir — the verified stamp cannot stand for a file that is not there`,
+          });
+          results.push({ ...recorded, verified: false });
+          continue;
+        }
+        const text = readFileSync(absFile, "utf-8");
+        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
+          failures.push({
+            error: "gcode_sha_mismatch",
+            message:
+              `recorded G-code file ${recorded.file} (post ${post.id}${multi ? `, ${sheetLabel(ctx).trim()}` : ""}) no longer matches its entry: ` +
+              `on disk sha256 ${actualSha.slice(0, 12)}…, recorded ${String(recorded.sha256).slice(0, 12)}… — ` +
+              `the file was changed after it was verified; it is not the verified file`,
+          });
+          results.push({ ...recorded, verified: false, _sha256: actualSha });
+          continue;
+        }
+        const parsed = parseGcode(text, { stockTopMm: ctx.stockTop, zZero, toolByNumber });
+        // Cancellation lands before the re-simulation (V4.10
+        // slice C) — the sweep itself checks every 1024 moves.
+        throwIfCancelled(signal);
+        const roundtrip = roundTripVerify(ctx.job, parsed, signal);
+        const entry: Record<string, unknown> = {
+          post_id: post.id,
+          ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          file: recorded.file as string,
           sha256: actualSha,
+          verified: roundtrip.verified,
+          _roundtrip: roundtrip,
         };
+        results.push(entry);
+        if (!roundtrip.verified) {
+          failures.push({
+            error: "gcode_unverified",
+            message:
+              `recorded G-code through ${post.id}${multi ? ` (${sheetLabel(ctx).trim()})` : ""} does NOT round-trip against the current toolpaths: ` +
+              `${roundtrip.mismatched} of ${roundtrip.columns} dexel columns still differ after the band test ` +
+              `(largest mismatch cluster ${roundtrip.maxCluster} columns, max ${roundtrip.maxDiffMm} mm) — ` +
+              `the file or the toolpaths changed after posting; it is never ready to run`,
+          });
+        }
       }
-      const parsed = parseGcode(text, { stockTopMm: jobIn.stockTopMm, zZero: jobIn.zZero, toolByNumber });
-      // Cancellation lands before the re-simulation (V4.10
-      // slice C) — the sweep itself checks every 1024 moves.
-      throwIfCancelled(signal);
-      const roundtrip = roundTripVerify(job!, parsed, signal);
-      const entry = {
-        post_id: post.id,
-        file: recorded.file as string,
-        sha256: actualSha,
-        verified: roundtrip.verified,
-      };
-      if (!roundtrip.verified) {
+      const gcodes = results.map(({ _roundtrip, _sha256, ...entry }) => entry);
+      const roundtrips = results
+        .map((r) => r._roundtrip as Record<string, unknown> | undefined)
+        .filter((r): r is Record<string, unknown> => r !== undefined);
+      const roundtrip = aggregateRoundtrips(roundtrips);
+      if (failures.length > 0) {
+        const first = gcodes[0] ?? null;
         return {
-          ok: false, error: "gcode_unverified",
-          message:
-            `recorded G-code through ${post.id} does NOT round-trip against the current toolpaths: ` +
-            `${roundtrip.mismatched} of ${roundtrip.columns} dexel columns still differ after the band test ` +
-            `(largest mismatch cluster ${roundtrip.maxCluster} columns, max ${roundtrip.maxDiffMm} mm) — ` +
-            `the file or the toolpaths changed after posting; it is never ready to run`,
-          gcode: entry,
-          roundtrip,
-          sha256: actualSha,
+          ok: false,
+          error: failures[0]!.error,
+          message: failures.map((f) => f.message).join("; "),
+          gcode: first,
+          gcodes,
+          ...(roundtrips.length > 0 ? { roundtrip } : {}),
+          ...(typeof results[0]?._sha256 === "string"
+            ? { sha256: results[0]._sha256 }
+            : typeof first?.sha256 === "string"
+              ? { sha256: first.sha256 }
+              : {}),
         };
       }
+      const first = gcodes[0]!;
       return {
         ok: true,
         post_id: post.id,
-        file: entry.file,
-        sha256: actualSha,
+        file: first.file,
+        sha256: first.sha256,
         verified: true,
-        gcode: entry,
+        gcode: first,
+        gcodes,
         roundtrip,
       };
     }
 
-    const posted = postJob(jobIn, post);
-
-    const jobId = typeof job!.job_id === "string" ? job!.job_id : "job";    const relFile = `gcode/${jobId}-${post.id}.nc`;
-    mkdirSync(join(jobDir, "gcode"), { recursive: true });
-    writeFileSync(join(jobDir, relFile), posted.text, "utf-8");
-    const sha256 = createHash("sha256").update(posted.text, "utf-8").digest("hex");
-
-    // Round-trip: parse the file we just wrote and re-simulate it.
-    // Cancellation lands before the re-simulation (V4.10 slice
-    // C) — the sweep itself checks every 1024 moves.
-    throwIfCancelled(signal);
-    const parsed = parseGcode(posted.text, { stockTopMm: jobIn.stockTopMm, zZero: jobIn.zZero, toolByNumber });
-    const roundtrip = roundTripVerify(job!, parsed, signal);
-
-    const entry = {
-      post_id: post.id,
-      file: relFile,
-      sha256,
-      verified: roundtrip.verified,
-    };
-    if (!roundtrip.verified) {
+    // --- Post: one file per sheet (one file total single-sheet).
+    // Every sheet posts (and writes) even if another sheet's
+    // round-trip fails — the unverified entries are recorded
+    // as such, never presented as ready to run. A limit/tool
+    // refusal (postJob throw) still writes nothing further;
+    // sheets already written stay on disk unrecorded, exactly
+    // as a single-sheet refusal leaves its file unwritten —
+    // the partition above runs before any write, so an
+    // unassigned operation writes no file at all.
+    const jobId = typeof job!.job_id === "string" ? job!.job_id : "job";
+    const gcodes: Record<string, unknown>[] = [];
+    const roundtrips: Record<string, unknown>[] = [];
+    let postedLines = 0;
+    const postedMoves = { rapid: 0, feed: 0, arc: 0, total: 0 };
+    const postedTools: unknown[] = [];
+    const unverifiedSheets: string[] = [];
+    for (const ctx of contexts) {
+      const jobIn: JobIn = {
+        job_id: typeof job!.job_id === "string" ? job!.job_id : undefined,
+        toolpaths: { ...(tp as Record<string, unknown>), operations: ctx.operations } as JobIn["toolpaths"],
+        planTools,
+        stockTopMm: ctx.stockTop,
+        zZero,
+      };
+      const posted = postJob(jobIn, post);
+      const relFile =
+        ctx.index === null
+          ? `gcode/${jobId}-${post.id}.nc`
+          : `gcode/${jobId}-sheet${ctx.index + 1}-${post.id}.nc`;
+      mkdirSync(join(jobDir, "gcode"), { recursive: true });
+      writeFileSync(join(jobDir, relFile), posted.text, "utf-8");
+      const sha256 = createHash("sha256").update(posted.text, "utf-8").digest("hex");
+      // Round-trip: parse the file we just wrote and re-simulate
+      // it against this sheet's operations. Cancellation lands
+      // before the re-simulation (V4.10 slice C).
+      throwIfCancelled(signal);
+      const parsed = parseGcode(posted.text, { stockTopMm: ctx.stockTop, zZero, toolByNumber });
+      const roundtrip = roundTripVerify(ctx.job, parsed, signal);
+      roundtrips.push(roundtrip as unknown as Record<string, unknown>);
+      gcodes.push({
+        post_id: post.id,
+        ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+        file: relFile,
+        sha256,
+        verified: roundtrip.verified,
+      });
+      postedLines += posted.lines;
+      postedMoves.rapid += posted.moves.rapid;
+      postedMoves.feed += posted.moves.feed;
+      postedMoves.arc += posted.moves.arc;
+      postedMoves.total += posted.moves.total;
+      for (const t of posted.tools) {
+        if (!postedTools.some((x) => isObj(x) && isObj(t) && x.id === t.id)) postedTools.push(t);
+      }
+      if (!roundtrip.verified) {
+        unverifiedSheets.push(
+          multi
+            ? `${sheetLabel(ctx).trim()} (${relFile}: ${roundtrip.mismatched} of ${roundtrip.columns} columns differ, largest cluster ${roundtrip.maxCluster}, max ${roundtrip.maxDiffMm} mm)`
+            : `${roundtrip.mismatched} of ${roundtrip.columns} dexel columns still differ after the band test (largest mismatch cluster ${roundtrip.maxCluster} columns, max ${roundtrip.maxDiffMm} mm)`,
+        );
+      }
+    }
+    const roundtrip = aggregateRoundtrips(roundtrips);
+    const first = gcodes[0]!;
+    const posted = { lines: postedLines, moves: postedMoves, tools: postedTools };
+    if (unverifiedSheets.length > 0) {
       return {
-        ok: false, error: "gcode_unverified",
-        message:
-          `posted G-code through ${post.id} does NOT round-trip: ` +
-          `${roundtrip.mismatched} of ${roundtrip.columns} dexel columns still differ after the band test ` +
-          `(largest mismatch cluster ${roundtrip.maxCluster} columns, max ${roundtrip.maxDiffMm} mm) — the file is on disk for inspection ` +
-          `(${relFile}) and the entry is recorded unverified; it is never ready to run`,
-        gcode: entry,
+        ok: false,
+        error: "gcode_unverified",
+        message: multi
+          ? `posted G-code through ${post.id} does NOT round-trip on ${unverifiedSheets.join("; ")} — the files are on disk for inspection and the entries are recorded unverified; they are never ready to run`
+          : `posted G-code through ${post.id} does NOT round-trip: ` +
+            `${unverifiedSheets[0]} — the file is on disk for inspection ` +
+            `(${first.file}) and the entry is recorded unverified; it is never ready to run`,
+        gcode: first,
+        gcodes,
         roundtrip,
-        posted: { lines: posted.lines, moves: posted.moves, tools: posted.tools },
+        posted,
       };
     }
     return {
       ok: true,
       post_id: post.id,
-      file: relFile,
-      sha256,
+      file: first.file,
+      sha256: first.sha256,
       verified: true,
-      gcode: entry,
+      gcode: first,
+      gcodes,
       roundtrip,
-      posted: { lines: posted.lines, moves: posted.moves, tools: posted.tools },
+      posted,
     };
   } catch (e: any) {
     if (e instanceof CamwiseError) {
@@ -280,6 +460,26 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
   }
 }
 
+/** Sum per-sheet round-trips into the envelope's headline
+ * numbers (single-sheet: the one round-trip, unchanged). */
+function aggregateRoundtrips(
+  roundtrips: Record<string, unknown>[],
+): Record<string, unknown> {
+  if (roundtrips.length === 1) return roundtrips[0]!;
+  const num = (key: string) =>
+    roundtrips.reduce((sum, r) => sum + (typeof r[key] === "number" ? (r[key] as number) : 0), 0);
+  const max = (key: string) =>
+    roundtrips.reduce((m, r) => Math.max(m, typeof r[key] === "number" ? (r[key] as number) : 0), 0);
+  return {
+    verified: roundtrips.every((r) => r.verified === true),
+    mismatched: num("mismatched"),
+    columns: num("columns"),
+    maxCluster: max("maxCluster"),
+    maxDiffMm: max("maxDiffMm"),
+    toleranceMm: max("toleranceMm"),
+    movesParsed: num("movesParsed"),
+  };
+}
 
 export function main(): void {
   const argv = process.argv.slice(2);

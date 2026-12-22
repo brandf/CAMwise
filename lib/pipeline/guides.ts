@@ -51,6 +51,7 @@ import {
   type Machine,
   type MachineSlot,
   type PlacedClamp,
+  type SheetWorkholding,
   type Workholding,
   type WorkholdingBalance,
 } from "../model/index.ts";
@@ -1210,19 +1211,130 @@ export function momentBalance(
  * the recorded provenance on a rerun replay). Returns the
  * ``workholding`` dict for job.json. Raises a CamwiseError on
  * a named failure (placeholder slots, no clamps, no
- * material). */
+ * material).
+ *
+ * F1 slice (b): a multi-sheet job's placements are per-sheet
+ * coordinates — clamping them as one sheet would balance
+ * overlapped sheets against each other. Each sheet is guided
+ * separately (its own material, parts, layers and plan layers
+ * only; the DXF cut geometry is selected by layer, so the
+ * other sheets' outlines never enter its keep-outs or
+ * balance) and the results aggregate with every clamp tagged
+ * by sheet. A part or layer assigned to no sheet refuses by
+ * name — never silently dropped, never clamped as one sheet.
+ * A single-sheet job takes the original path unchanged. */
 export function computeGuides(job: Job, dxfText: string, machine: Machine, clamps: ClampsFile): Workholding {
-  // F1 slice (a) guard: a multi-sheet job's placements are
-  // per-sheet coordinates — clamping them as one sheet would
-  // balance overlapped sheets against each other. Per-sheet
-  // guides are F1 slice (b); refuse by name until they land.
-  if (job.sheets !== undefined && job.sheets.length > 1) {
-    throw new CamwiseError(
-      "guides_multi_sheet",
-      `job is split across ${job.sheets.length} sheets — per-sheet workholding guides ` +
-        `are not generated yet (F1 slice b); do not clamp or cut it as one sheet`,
-    );
+  if (job.sheets === undefined || job.sheets.length <= 1) {
+    return computeGuidesSingleSheet(job, dxfText, machine, clamps);
   }
+  const sheetOf = new Map<string, number>();
+  for (const sheet of job.sheets) {
+    for (const name of sheet.parts) {
+      if (sheetOf.has(name)) {
+        throw new CamwiseError(
+          "guides_multi_sheet_unassigned",
+          `part ${name} is assigned to both sheet ${sheetOf.get(name)! + 1} and sheet ${sheet.index + 1} — guides cannot clamp it on two sheets; re-plan the job`,
+        );
+      }
+      sheetOf.set(name, sheet.index);
+    }
+  }
+  for (const part of job.parts ?? []) {
+    if (!sheetOf.has(part.name)) {
+      throw new CamwiseError(
+        "guides_multi_sheet_unassigned",
+        `part ${part.name} is assigned to no sheet on a ${job.sheets.length}-sheet job — guides will not guess its sheet or clamp the job as one sheet; re-plan the job`,
+      );
+    }
+  }
+  for (const layer of job.layers ?? []) {
+    if (!layer.part || !sheetOf.has(layer.part)) {
+      throw new CamwiseError(
+        "guides_multi_sheet_unassigned",
+        `layer ${layer.layer} belongs to part ${JSON.stringify(layer.part ?? null)}, assigned to no sheet on a ${job.sheets.length}-sheet job — guides will not guess its sheet; re-plan the job`,
+      );
+    }
+  }
+  const perSheet: SheetWorkholding[] = job.sheets.map((sheet) => {
+    const names = new Set(sheet.parts);
+    const layerNames = new Set(
+      (job.layers ?? []).filter((l) => names.has(l.part)).map((l) => l.layer),
+    );
+    const subJob: Job = {
+      ...job,
+      sheets: undefined,
+      material: sheet.material,
+      suggested_material: sheet.material,
+      parts: (job.parts ?? []).filter((p) => names.has(p.name)),
+      layers: (job.layers ?? []).filter((l) => names.has(l.part)),
+      layout: (job.layout ?? []).filter((pl) => pl.sheet === sheet.index || names.has(pl.name)),
+      tool_plan: {
+        ...job.tool_plan,
+        plans: (job.tool_plan?.plans ?? []).map((plan) => ({
+          ...plan,
+          layers: (plan.layers ?? []).filter((l) => layerNames.has(l.layer)),
+        })),
+      },
+      workholding: null,
+    };
+    const workholding = computeGuidesSingleSheet(subJob, dxfText, machine, clamps);
+    for (const clamp of workholding.clamps) clamp.sheet = sheet.index;
+    return { index: sheet.index, parts: [...sheet.parts], workholding };
+  });
+  // Aggregate: clamps tagged by sheet; balance/force headline
+  // from the worst sheet (insufficient > unproven > proven,
+  // then largest required hold-down) so the top level never
+  // reads better than any sheet it summarises.
+  const rank = { insufficient: 2, unproven: 1, proven: 0 } as const;
+  const worst = [...perSheet].sort((a, b) => {
+    const byVerdict = rank[b.workholding.balance.verdict] - rank[a.workholding.balance.verdict];
+    if (byVerdict !== 0) return byVerdict;
+    return (
+      (b.workholding.balance.required_hold_down_max_n ?? -1) -
+      (a.workholding.balance.required_hold_down_max_n ?? -1)
+    );
+  })[0]!;
+  const perLayer = perSheet.flatMap((s) => s.workholding.force_model.per_layer);
+  const worstForceLayer = perLayer.reduce<ForceLayerEstimate | null>(
+    (best, l) => (best === null || l.force_n > best.force_n ? l : best),
+    null,
+  );
+  return {
+    sheets: perSheet,
+    clamps: perSheet.flatMap((s) => s.workholding.clamps),
+    balance: worst.workholding.balance,
+    alternatives: perSheet[0]!.workholding.alternatives,
+    recommendation:
+      `Multi-sheet job (${perSheet.length} sheets) — clamp and cut one sheet at a time; ` +
+      `clamp coordinates are per-sheet. ` +
+      perSheet
+        .map((s) => `Sheet ${s.index + 1} (${s.parts.join(", ")}): ${s.workholding.recommendation}`)
+        .join(" "),
+    force_model: {
+      ...worst.workholding.force_model,
+      worst_force_n: worstForceLayer?.force_n ?? null,
+      worst_layer: worstForceLayer?.layer ?? null,
+      per_layer: perLayer,
+    },
+    sheet_mm: [
+      Math.max(...perSheet.map((s) => s.workholding.sheet_mm[0])),
+      Math.max(...perSheet.map((s) => s.workholding.sheet_mm[1])),
+    ],
+    sheet_origin_on_bed_mm: [...perSheet[0]!.workholding.sheet_origin_on_bed_mm],
+    origin_keep_out_mm: Math.max(...perSheet.map((s) => s.workholding.origin_keep_out_mm)),
+    notes: [
+      "Guides computed per sheet (F1 slice b): each sheet's clamps balance that sheet's cuts on that sheet's material only — see workholding.sheets. The top-level balance is the worst sheet's.",
+      ...perSheet.flatMap((s) =>
+        s.workholding.notes.map((n) => `Sheet ${s.index + 1}: ${n}`),
+      ),
+    ],
+    provenance: perSheet[0]!.workholding.provenance,
+  };
+}
+
+/** The single-sheet guides computation (the original
+ * computeGuides body): one sheet's material, parts and cuts. */
+function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, clamps: ClampsFile): Workholding {
   assertRealTTrack(machine);
   checkClampMountable(clamps, machine);
 
@@ -1892,10 +2004,31 @@ function compareKey(a: readonly number[], b: readonly number[]): number {
 
 // ---------------------------------------------------------------- outputs
 
-/** The report.md section (replaces any earlier one). */
+/** The report.md section (replaces any earlier one). A
+ * multi-sheet job (F1 slice b) reports each sheet under its
+ * own heading — clamp coordinates are per-sheet, so one
+ * merged list would invite clamping sheet 2 at sheet 1's
+ * positions. Single-sheet output is unchanged. */
 export function guidesReportSection(workholding: Workholding): string {
+  if (workholding.sheets !== undefined && workholding.sheets.length > 1) {
+    const lines: string[] = ["", "## Workholding guides (V2.9)", "", workholding.recommendation, ""];
+    for (const sheet of workholding.sheets) {
+      lines.push(
+        `### Sheet ${sheet.index + 1} — ${sheet.parts.join(", ")} ` +
+          `(${pyFormatG(sheet.workholding.sheet_mm[0], 6)} x ${pyFormatG(sheet.workholding.sheet_mm[1], 6)} mm)`,
+        "",
+        guidesReportBody(sheet.workholding),
+      );
+    }
+    return lines.join("\n");
+  }
+  return ["", "## Workholding guides (V2.9)", "", guidesReportBody(workholding)].join("\n");
+}
+
+/** One sheet's guides report body (recommendation first). */
+function guidesReportBody(workholding: Workholding): string {
   const fm = workholding.force_model;
-  const lines: string[] = ["", "## Workholding guides (V2.9)", "", workholding.recommendation, ""];
+  const lines: string[] = [workholding.recommendation, ""];
   const b = workholding.balance;
   lines.push(`${b.note}`, "");
   const wc = b.worst_cut;
@@ -1973,6 +2106,11 @@ export function guidesReportSection(workholding: Workholding): string {
 
 /** Add the GUIDE_CLAMP layer to a job DXF: the clamp
  * footprints as closed rectangles at their sheet positions.
+ * On a multi-sheet job (F1 slice b) every sheet's clamps land
+ * on the one layer at their per-sheet coordinates — the DXF
+ * geometry itself is per-sheet overlapped the same way, and
+ * job.json workholding.sheets / clamp.sheet say which sheet
+ * each footprint belongs to.
  * Idempotent: any earlier guide geometry is removed first,
  * then the layer is re-added. The file is re-emitted through
  * the library writer — the cut geometry round-trips with the
