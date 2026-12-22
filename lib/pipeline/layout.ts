@@ -38,7 +38,13 @@
 // translation happens at the boundary, not here).
 import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
 import { pyFormatG } from "./toolplan.ts";
-import type { ClampEntry, MaterialSpec } from "../model/index.ts";
+import type {
+  ClampEntry,
+  MaterialSpec,
+  ThicknessOption,
+  ThicknessOptionBoard,
+  ThicknessOptions,
+} from "../model/index.ts";
 
 export const DEFAULT_CLAMP_MARGIN_MM = 15.0;
 /** Floor for the clamp margin (Brandon, Nov 25, 2026): the
@@ -628,6 +634,173 @@ export function requiredUsableExtents(
     reqD = Math.max(reqD, p.y + p.d + inset);
   }
   return [reqW, reqD];
+}
+
+/** One part as the thickness-options pricing reads it (F3). */
+export interface ThicknessPart {
+  name: string;
+  w: number;
+  d: number;
+  height: number;
+  tool_dia: number | null;
+}
+
+/** Both priced thickness options for a multi-thickness job
+ * (F3, DroneAll), or null when the parts span a single
+ * thickness (heights within TOL_MM — one stock choice is not
+ * a forced choice). `oneBoard` is the as-laid-out suggested
+ * material: option 1 cuts every part from that one board and
+ * faces the thinner parts down to their thickness. Option 2
+ * packs each thickness group onto its own board(s) — bounded
+ * by `usable` (the bed usable area) when known, splitting a
+ * group across boards the F1 way when it does not fit one;
+ * unbounded (the old single-row suggestion shape) when no bed
+ * is known or a part exceeds the usable area (the B14 warning
+ * path already names that). Pricing is the exact cost
+ * drivers — boards/setups, stock volume, facing removal
+ * (bbox-area upper bound) — never an invented price: config
+ * carries no material price. `choice` is null: presenting
+ * both options with no silent default is the feature;
+ * picking one is the operator's (Brandon's) call. */
+export function thicknessOptions(
+  parts: ThicknessPart[],
+  oneBoard: MaterialSpec,
+  gap: number,
+  margin: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+  usable: [number, number] | null = null,
+): ThicknessOptions | null {
+  // A hostile/stored record with non-finite dims gets no
+  // options record rather than NaN pricing.
+  if (
+    parts.some(
+      (p) =>
+        !Number.isFinite(p.height) ||
+        !Number.isFinite(p.w) ||
+        !Number.isFinite(p.d) ||
+        p.height <= 0 ||
+        p.w <= 0 ||
+        p.d <= 0,
+    )
+  ) {
+    return null;
+  }
+  const sorted = [...parts].sort((a, b) => a.height - b.height);
+  const groups: ThicknessPart[][] = [];
+  for (const p of sorted) {
+    const g = groups[groups.length - 1];
+    if (g !== undefined && p.height - g[0]!.height <= TOL_MM) g.push(p);
+    else groups.push([p]);
+  }
+  if (groups.length < 2) return null;
+  const maxH = Math.max(...parts.map((p) => p.height));
+  const price = (
+    id: ThicknessOption["id"],
+    boards: ThicknessOptionBoard[],
+    facing: ThicknessPart[],
+    facingBaseH: (p: ThicknessPart) => number,
+  ): ThicknessOption => ({
+    id,
+    boards,
+    board_count: boards.length,
+    setups: boards.length,
+    stock_volume_mm3: pyRound(
+      boards.reduce((s, b) => s + b.material.x * b.material.y * b.material.thickness, 0),
+      3,
+    ),
+    facing_parts: facing.map((p) => p.name),
+    facing_removal_bbox_mm3: pyRound(
+      facing.reduce((s, p) => s + p.w * p.d * Math.max(0, facingBaseH(p) - p.height), 0),
+      3,
+    ),
+  });
+  const oneFacing = parts.filter((p) => maxH - p.height > TOL_MM);
+  const one = price(
+    "one_board_facing",
+    [{ material: oneBoard, parts: parts.map((p) => p.name) }],
+    oneFacing,
+    () => maxH,
+  );
+  const perBoards: ThicknessOptionBoard[] = [];
+  for (const g of groups) {
+    // Keep the job's part order inside the group (the layout
+    // order), not the height sort.
+    const members = parts.filter((p) => g.includes(p));
+    const rects: PackRect[] = members.map((p) => ({
+      name: p.name,
+      w: p.w,
+      d: p.d,
+      tool_dia: p.tool_dia,
+    }));
+    const toolDias = Object.fromEntries(members.map((p) => [p.name, p.tool_dia]));
+    const groupMaxH = Math.max(...members.map((p) => p.height));
+    let packings: PackPlacement[][];
+    if (usable !== null) {
+      try {
+        packings = [packShelf(rects, gap, usable[0], usable[1], webMin)];
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+        try {
+          packings = packSheets(rects, gap, usable[0], usable[1], webMin).map(
+            (s) => s.placements,
+          );
+        } catch (e2) {
+          if (!(e2 instanceof PackError)) throw e2;
+          // A part larger than the usable area: no board fits
+          // it — the unbounded suggestion shape stands (B14
+          // warning names it), exactly as the one-board path.
+          packings = [packShelf(rects, gap, null, null, webMin)];
+        }
+      }
+    } else {
+      packings = [packShelf(rects, gap, null, null, webMin)];
+    }
+    for (const placements of packings) {
+      const [reqW, reqD] = requiredUsableExtents(placements, toolDias, webMin);
+      perBoards.push({
+        material: suggestMaterial(reqW, reqD, groupMaxH, margin),
+        parts: placements.map((pl) => pl.name),
+      });
+    }
+  }
+  const per = price("per_thickness_boards", perBoards, [], () => 0);
+  return {
+    part_thicknesses_mm: groups.map((g) =>
+      pyRound(Math.max(...g.map((p) => p.height)), 3),
+    ),
+    options: [one, per],
+    choice: null,
+  };
+}
+
+/** The thickness-options lines both surfaces print (F3):
+ * report.md (buildReport) and `camwise job` (formatJobHuman)
+ * carry the same words, so the operator reads one pricing
+ * whichever surface they open. */
+export function thicknessOptionLines(opts: ThicknessOptions): string[] {
+  const lines = [
+    `Thickness options — parts span ${opts.part_thicknesses_mm.map((t) => pyFormatFixed(t, 1)).join(" / ")} mm; ` +
+      `no default chosen (pick before buying stock; the layout as written is the one-board option):`,
+  ];
+  for (const o of opts.options) {
+    const label = o.id === "one_board_facing" ? "one board + facing" : "per-thickness boards";
+    const boards = o.boards
+      .map(
+        (b) =>
+          `${pyFormatFixed(b.material.x, 0)} x ${pyFormatFixed(b.material.y, 0)} x ` +
+          `${pyFormatFixed(b.material.thickness, 0)} mm (${b.parts.join(", ")})`,
+      )
+      .join("; ");
+    const facing =
+      o.facing_parts.length > 0
+        ? `facing ${o.facing_parts.join(", ")} (${pyFormatFixed(o.facing_removal_bbox_mm3 / 1000, 1)} cm3 removal, bbox estimate)`
+        : "no facing";
+    lines.push(
+      `- ${label}: ${boards} — ${o.board_count} board(s), ${o.setups} setup(s), ` +
+        `${pyFormatFixed(o.stock_volume_mm3 / 1e6, 3)} L stock, ${facing}`,
+    );
+  }
+  return lines;
 }
 
 /** The clamp margin IS the web on the outside (Brandon, Nov 25,

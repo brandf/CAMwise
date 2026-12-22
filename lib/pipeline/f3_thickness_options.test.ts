@@ -277,6 +277,14 @@ describe("F3 thickness options", () => {
     expect(optionsOf(job)).toBeUndefined();
   });
 
+  test("hostile non-finite height: no NaN pricing record", () => {
+    const job = runLayout([
+      ["a", 200, 150, Number.NaN],
+      ["b", 180, 120, 12],
+    ]);
+    expect(optionsOf(job)).toBeUndefined();
+  });
+
   test("explicit material: operator already chose stock, no options", () => {
     const job = runLayout(DRONE, { material: { x: 800, y: 400, thickness: 12 } });
     expect(optionsOf(job)).toBeUndefined();

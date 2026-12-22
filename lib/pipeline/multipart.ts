@@ -74,6 +74,7 @@ import {
   type RunConfig,
   type SheetLayout,
   type Spacing,
+  type ThicknessOptions,
 } from "../model/index.ts";
 import {
   classifySolids,
@@ -106,6 +107,7 @@ import {
   requiredUsableExtents,
   suggestMaterial,
   suggestedMaterialWarning,
+  thicknessOptionLines,
   TOL_MM,
   usableArea,
   verifyEdgeInsets,
@@ -1100,6 +1102,10 @@ export function buildReport(args: {
    * Absent / empty on a single-sheet job — the report stays
    * byte-identical. */
   sheets?: SheetLayout[];
+  /** F3: both priced thickness options on a multi-thickness
+   * job. Absent / null otherwise — the report stays
+   * byte-identical. */
+  thicknessOptions?: ThicknessOptions | null;
 }): string {
   const {
     stem,
@@ -1123,6 +1129,7 @@ export function buildReport(args: {
     excludedParts = [],
     bed = null,
     sheets = [],
+    thicknessOptions = null,
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1165,6 +1172,11 @@ export function buildReport(args: {
           s.parts.join(", "),
       );
     }
+  }
+  if (thicknessOptions !== null) {
+    // F3: both priced options where the operator reads
+    // before buying stock — no silent default.
+    report.push(...thicknessOptionLines(thicknessOptions));
   }
   if (placements !== null) {
     const toolsTxt = prepared

@@ -90,6 +90,7 @@ import {
   pinPositions,
   requiredUsableExtents,
   suggestMaterial,
+  thicknessOptions,
   TOL_MM,
   usableArea,
   verifyEdgeInsets,
@@ -1050,6 +1051,56 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         `guides clamp each sheet separately and G-code posts one file per sheet (F1 slice b), ` +
         `do not cut this as one sheet`,
     );
+  }
+
+  // F3 thickness options (DroneAll): parts spanning two or
+  // more thicknesses with no material given were forced into
+  // the one suggested board, thinner parts silently faced
+  // down. Present BOTH priced options (one board + facing vs
+  // per-thickness boards) on the job + a loud flag, choice
+  // null — no silent default (picking one is Brandon's call).
+  // The as-laid-out layout stays the one-board option, labeled
+  // as such. Explicit material = stock already chosen;
+  // multi-sheet = per-sheet stock already assigned; both stay
+  // byte-identical (no record, no flag).
+  if (material === null && placements !== null && sheetPackings === null && suggestedMaterial !== null) {
+    const bed = ctx.machine?.bed;
+    const bedUsable: [number, number] | null =
+      bed !== undefined &&
+      Number.isFinite(bed.width_mm) &&
+      bed.width_mm > 2 * margin &&
+      Number.isFinite(bed.depth_mm) &&
+      bed.depth_mm > 2 * margin
+        ? [bed.width_mm - 2 * margin, bed.depth_mm - 2 * margin]
+        : null;
+    const opts = thicknessOptions(
+      job.parts.map((p) => ({
+        name: p.name,
+        w: p.footprint_mm[0],
+        d: p.footprint_mm[1],
+        height:
+          p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+        tool_dia: profileDias[p.name] ?? null,
+      })),
+      suggestedMaterial,
+      gap,
+      margin,
+      webMin,
+      bedUsable,
+    );
+    if (opts !== null) {
+      job.thickness_options = opts;
+      const [one, per] = opts.options as [typeof opts.options[0], typeof opts.options[0]];
+      job.flags.push(
+        `THICKNESS OPTIONS: parts span ${opts.part_thicknesses_mm.map((t) => pyFormatFixed(t, 1)).join(" / ")} mm — ` +
+          `one board + facing (${one.board_count} board, ${one.setups} setup, ` +
+          `${pyFormatFixed(one.stock_volume_mm3 / 1e6, 3)} L stock, facing ${one.facing_parts.join(", ")}) vs ` +
+          `per-thickness boards (${per.board_count} boards, ${per.setups} setups, ` +
+          `${pyFormatFixed(per.stock_volume_mm3 / 1e6, 3)} L stock, no facing); ` +
+          `no default chosen — the layout as written is the one-board option, ` +
+          `pick before buying stock (job.thickness_options, report.md)`,
+      );
+    }
   }
 
   // Registration pins (BRA-16 interface for BRA-13):

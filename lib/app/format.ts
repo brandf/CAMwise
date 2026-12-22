@@ -9,7 +9,8 @@
 
 import { pyFormatFixed } from "../geometry/index.ts";
 import { CamwiseError, zZeroOf } from "../model/index.ts";
-import { pyStrFloat } from "../pipeline/index.ts";
+import { pyStrFloat, thicknessOptionLines } from "../pipeline/index.ts";
+import type { ThicknessOptions } from "../model/index.ts";
 import {
   displayTools,
   inventoryState,
@@ -298,6 +299,14 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
     lines.push(
       `suggested material: ${pyFormatFixed(num(sug["x"]), 0)} x ${pyFormatFixed(num(sug["y"]), 0)} x ${pyFormatFixed(num(sug["thickness"]), 0)} mm`,
     );
+  }
+  // F3: both priced thickness options, same words as
+  // report.md — shown only when the record exists, so other
+  // jobs print exactly as before. No silent default.
+  if (manifest["thickness_options"]) {
+    const optLines = thicknessOptionLines(manifest["thickness_options"] as ThicknessOptions);
+    optLines[0] = optLines[0]!.replace("Thickness options", "thickness options:");
+    lines.push(...optLines);
   }
   // V4.21a: the sheet's grain direction, where the job's stock
   // is described — shown only when the sheet's grain was

@@ -2321,6 +2321,46 @@ export interface SuggestedMaterial {
   thickness: number;
 }
 
+/** One board of a thickness option (F3): the stock to buy and
+ * the parts cut from it. */
+export interface ThicknessOptionBoard {
+  material: MaterialSpec;
+  parts: string[];
+}
+
+/** One priced thickness option (F3): the boards, and the
+ * pricing the operator compares — board count / setups, total
+ * stock volume to buy, and the facing removal (bbox-area
+ * estimate: footprint area x depth faced down; the facing
+ * layer cuts the part outline, so this is an upper bound).
+ * There is no material price in config, so the pricing is the
+ * exact cost drivers, never an invented dollar figure. */
+export interface ThicknessOption {
+  id: "one_board_facing" | "per_thickness_boards";
+  boards: ThicknessOptionBoard[];
+  board_count: number;
+  setups: number;
+  stock_volume_mm3: number;
+  facing_parts: string[];
+  facing_removal_bbox_mm3: number;
+}
+
+/** The thickness options for a multi-thickness job (F3,
+ * DroneAll): parts of two or more thicknesses were forced
+ * into one stock choice — one suggested board at the tallest
+ * thickness, thinner parts silently faced down. The plan now
+ * presents BOTH priced options (one board + facing vs a
+ * board per thickness) and records NO choice: `choice` stays
+ * null until the operator picks — silently picking a default
+ * would be Brandon's call. The as-laid-out layout /
+ * suggested_material is the one-board option, labeled as
+ * such, not a chosen default. */
+export interface ThicknessOptions {
+  part_thicknesses_mm: number[];
+  options: ThicknessOption[];
+  choice: "one_board_facing" | "per_thickness_boards" | null;
+}
+
 /** Tabs on one plan layer (toolplan tabs rule: <80 mm perimeter
  * → 2, <150 → 3, else 4; profile layers only, never drilled /
  * bored holes). Null when the layer takes no tabs. */
@@ -3007,6 +3047,14 @@ export interface Job {
    * (the sheet size to buy, one per sheet) and each layout
    * placement carries its sheet index. */
   sheets?: SheetLayout[];
+  /** F3: both priced thickness options when the parts span
+   * two or more thicknesses and no material was given (the
+   * operator has not chosen stock yet). ABSENT on a
+   * single-thickness job, an explicit-material job (stock
+   * already chosen), and a multi-sheet job (the split already
+   * assigns per-sheet stock) — those jobs are byte-identical
+   * to before. `choice` is null: no silent default. */
+  thickness_options?: ThicknessOptions;
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */
