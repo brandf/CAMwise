@@ -29,6 +29,17 @@
 // (toolinvalidcode names it tool_invalid at stack).
 //
 // Run: bun test lib/execution/tool_magnitude_bounds.test.ts
+//
+// RED on v4 2754fe8e (v427toolmagnitudepin M1, pre-push full pass
+// Dec 22): 8 pass / 2 fail — "legit tools fly byte-identical" finish
+// leg (295 moves) and "huge legit custom tool" finish leg (dia 100)
+// now refuse finish_edge_kiss (v427ballnoseedgekiss 2754fe8e): the
+// synth planar patch z=5 sits below stock top, ball overhangs the
+// footprint into the wall base — named refusal is intended behavior,
+// this pin's flight expectation is stale. Intent adjudication: the
+// magnitude intent is legit tools fly byte-identical, so M2 moves
+// legit finish legs to crowning geometry (patch at stock top) and
+// asserts the below-top geometry refuses finish_edge_kiss by name.
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
