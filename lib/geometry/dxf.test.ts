@@ -1546,8 +1546,15 @@ describe("DXF signature — pseudo-entities in ENTITIES (v426sigblockentlayer)",
 
   test("typed stream keeps contents; cross-shift write drops pseudo-entities", () => {
     const text = E(block("WIDGET") + line(5) + endblk("WIDGET") + line());
-    expect(extractEntities(text).map((e) => [e.layer, e.type])).toEqual([
+    // Pseudo-entities carry as UNKNOWN (layer, ent) in file
+    // order (v426sigunknowntyped, landed after this pin was
+    // written): contents keep their geometry between them.
+    expect(
+      extractEntities(text).map((e) => [e.layer, e.type === "UNKNOWN" ? e.ent : e.type]),
+    ).toEqual([
+      ["0", "BLOCK"],
       ["WALL", "LINE"],
+      ["0", "ENDBLK"],
       ["WALL", "LINE"],
     ]);
     // Writer emits pipeline types only: re-signing the written
