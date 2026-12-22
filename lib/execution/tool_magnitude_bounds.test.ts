@@ -74,13 +74,28 @@ const SURFACE = {
   normal: { x: 0, y: 0, z: 1 }, centerUv: [0.5, 0.5],
 };
 
+// Crowning variant: patch at stock top (material thickness 10),
+// so the ball edge pass kisses nothing above the patch edge and
+// legit finish tools fly (v427ballnoseedgekiss crowning case).
+// The z=5 SURFACE below stock top now refuses finish_edge_kiss.
+const SURFACE_CROWN = {
+  ...SURFACE,
+  nurbs: {
+    ...SURFACE.nurbs,
+    poles: [
+      [{ x: 0, y: 0, z: 10 }, { x: 0, y: 12, z: 10 }],
+      [{ x: 20, y: 0, z: 10 }, { x: 20, y: 12, z: 10 }],
+    ],
+  },
+};
+
 type Tool = Record<string, unknown>;
 const EM: Tool = {
   id: "T", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
   plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 2.54,
 };
 
-function runJob(op: string, tools: Tool[], opts: { size?: number; est?: Record<string, unknown> } = {}) {
+function runJob(op: string, tools: Tool[], opts: { size?: number; est?: Record<string, unknown>; crown?: boolean } = {}) {
   const dir = mkdtempSync(join(SCRATCH, "job-"));
   DIRS.push(dir);
   const s = opts.size ?? 40;
@@ -92,7 +107,7 @@ function runJob(op: string, tools: Tool[], opts: { size?: number; est?: Record<s
   };
   if (op !== "facing") layer["floor_z"] = 2;
   if (op === "drill") { layer["centres"] = [[20, 20]]; layer["diameter"] = tools[0]!["dia_mm"]; }
-  if (op === "finish") layer["surface"] = SURFACE;
+  if (op === "finish") layer["surface"] = opts.crown ? SURFACE_CROWN : SURFACE;
   const job = {
     job_version: 3, job_id: "magnitude", config_snapshot: {}, z_top: 8,
     parts: [{ name: "P", height_mm: 8, z_top: 8, top_z: 8 }],
@@ -174,12 +189,18 @@ describe("tool magnitude bounds — legit tools unmoved", () => {
     expect(runJob("facing", [EM]).moves).toBe(79);
     expect(runJob("profile", [EM]).moves).toBe(34);
     expect(runJob("drill", [{ ...EM, kind: "drill", stepover_mm: 0 }]).moves).toBe(3);
-    expect(runJob("finish", [{ ...EM, kind: "ball-nose", stepover_mm: 2 }]).moves).toBe(295);
+    // Crowning patch: legit ball flies byte-identical 295 moves.
+    // Below-top patch (z=5) refuses finish_edge_kiss by name
+    // (v427ballnoseedgekiss) — not a magnitude refusal.
+    expect(runJob("finish", [{ ...EM, kind: "ball-nose", stepover_mm: 2 }], { crown: true }).moves).toBe(295);
+    const kiss = runJob("finish", [{ ...EM, kind: "ball-nose", stepover_mm: 2 }]);
+    expect(kiss.env.ok).toBe(false);
+    expect(kiss.env.error).toBe("finish_edge_kiss");
   });
 
   test("huge legit custom tool within bounds still flies", () => {
     // 100 mm surfacing/ball tool, 25.4 mm pocket tool.
-    expect(runJob("finish", [{ ...EM, kind: "ball-nose", dia_mm: 100, stepover_mm: 2 }]).env.ok).toBe(true);
+    expect(runJob("finish", [{ ...EM, kind: "ball-nose", dia_mm: 100, stepover_mm: 2 }], { crown: true }).env.ok).toBe(true);
     expect(runJob("pocket", [{ ...EM, dia_mm: 25.4, stepover_mm: 10.16 }]).env.ok).toBe(true);
     expect(runJob("profile", [{ ...EM, dia_mm: 1000, stepover_mm: 400 }]).env.ok).toBe(true);
   });
