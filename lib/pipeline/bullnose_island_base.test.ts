@@ -113,8 +113,8 @@ function pocketLayer(man: PartManifest) {
   return layer!;
 }
 
-const WALL_OUTER = [-30, -20, 30, 20];
-const WALL_ISLAND = [-10, -8, 10, 8];
+const WALL_OUTER: [number, number, number, number] = [-30, -20, 30, 20];
+const WALL_ISLAND: [number, number, number, number] = [-10, -8, 10, 8];
 
 describe("bull-nose island-base + non-uniform floor fillets (v427bullnoseislandbase)", () => {
   test("outer R2 + island R2: island outline shrinks to the island wall", async () => {

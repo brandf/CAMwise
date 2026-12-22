@@ -259,6 +259,112 @@ describe("bull-nose pocket end to end (toolpathsEnvelope)", () => {
   });
 });
 
+// ---- island-base fillet: rough floor level keeps off the island ----
+// v427bullnoseislandbase: the classifier now shrinks a filleted
+// island's outline to the island wall, so the generator's rough
+// must not descend to the floor on the island contour (the
+// island's wall ring — a flat disc at the floor cuts the
+// island-base fillet, measured oopsie 22.6 mm3 on the fixture)
+// nor on island-clipped inner rings at the clip distance (disc
+// edge allowance from the wall, inside the fillet zone). The
+// floor level (innerOnly) skips the island contour and re-clips
+// rings/runs to centre-path clearance toolR + floor_stock from
+// the island; the bull-nose finish contour shapes the fillet.
+describe("bull-nose island-base floor level (toolpathsEnvelope)", () => {
+  test("rough floor level keeps toolR + floor_stock from the island; finish contour reaches it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bullnose-island-"));
+    SYNTH_DIRS.push(dir);
+    // 60x40 pocket around a 20x16 island (wall outlines, as the
+    // classifier emits them), floor z9, depth 5.
+    const outer: [number, number][] = [[-30, -20], [30, -20], [30, 20], [-30, 20]];
+    const island: [number, number][] = [[-10, -8], [-10, 8], [10, 8], [10, -8]];
+    writeFileSync(
+      join(dir, "job.dxf"),
+      `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("POCKET_D5.00", outer)}${lwpolyline("POCKET_D5.00", island)}  0\nENDSEC\n  0\nEOF\n`,
+    );
+    const job = {
+      job_version: 2,
+      job_id: "bullnose-island-synthetic",
+      z_top: 14.0,
+      parts: null,
+      material: null,
+      suggested_material: { x: 120, y: 80, thickness: 14 },
+      layers: [
+        { layer: "POCKET_D5.00", operation: "pocket", start_depth: 0, cut_depth: 5.0,
+          floor_z: 9, est: { depth_mm: 5.0, area_mm2: 2080, min_width_mm: 8, perimeter_mm: 200, floor_fillet_radius_mm: 2 } },
+      ],
+      tool_plan: {
+        chosen: "A",
+        plans: [{
+          id: "A",
+          tools: [
+            { id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 2.54 },
+            { id: "BR6.35R2.00", kind: "bull-nose", dia_mm: 6.35, corner_radius_mm: 2, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 2.54 },
+          ],
+          layers: [
+            { operation: "pocket", kind: "rough", layer: "POCKET_D5.00", tool_id: "EM6.35", allowance_mm: 0.5, floor_stock_mm: 2, tabs: null },
+            { operation: "pocket", kind: "finish", layer: "POCKET_D5.00", tool_id: "BR6.35R2.00", allowance_mm: 0, tabs: null },
+          ],
+        }],
+      },
+      cut_order: ["drill", "pocket", "profile"],
+    };
+    writeFileSync(join(dir, "job.json"), JSON.stringify(job, null, 2));
+    type MoveOut = { t: string; x?: number; y?: number; z?: number };
+    const out = toolpathsEnvelope(dir) as unknown as {
+      ok: boolean;
+      toolpaths?: {
+        operations: {
+          operation: string;
+          pass: { kind: string };
+          moves: MoveOut[];
+        }[];
+      };
+    };
+    expect(out.ok).toBe(true);
+    const distIsland = (x: number, y: number): number => {
+      const dx = Math.max(Math.abs(x) - 10, 0);
+      const dy = Math.max(Math.abs(y) - 8, 0);
+      return dx > 0 || dy > 0 ? Math.hypot(dx, dy) : -Math.min(10 - Math.abs(x), 8 - Math.abs(y));
+    };
+    // Sample every feed segment; at the floor (z <= 9.01) the
+    // rough centre path must stay toolR + floor_stock - 0.01
+    // from the island wall.
+    const rough = out.toolpaths!.operations.filter(
+      (o) => o.operation === "pocket" && o.pass.kind === "rough",
+    );
+    expect(rough.length).toBeGreaterThan(0);
+    let minFloorGap = Infinity;
+    for (const op of rough) {
+      let prev: { x: number; y: number; z: number } | null = null;
+      for (const m of op.moves) {
+        if (m.x === undefined || m.y === undefined || m.z === undefined) continue;
+        if (prev && m.t !== "rapid") {
+          const n = Math.max(1, Math.ceil(Math.hypot(m.x - prev.x, m.y - prev.y) / 0.05));
+          for (let i = 0; i <= n; i++) {
+            const x = prev.x + ((m.x - prev.x) * i) / n;
+            const y = prev.y + ((m.y - prev.y) * i) / n;
+            const z = prev.z + ((m.z - prev.z) * i) / n;
+            if (z <= 9.01) minFloorGap = Math.min(minFloorGap, distIsland(x, y));
+          }
+        }
+        prev = { x: m.x, y: m.y, z: m.z };
+      }
+    }
+    expect(minFloorGap).toBeGreaterThanOrEqual(3.175 + 2 - 0.01);
+    // The finish contour does reach the island (centre path
+    // toolR from the wall at the floor).
+    const finish = out.toolpaths!.operations.find(
+      (o) => o.operation === "pocket" && o.pass.kind === "finish",
+    )!;
+    const finishFloor = finish.moves.filter(
+      (m) => m.t !== "rapid" && m.z !== undefined && m.z <= 9.01 && m.x !== undefined,
+    );
+    expect(finishFloor.length).toBeGreaterThan(0);
+    expect(Math.min(...finishFloor.map((m) => distIsland(m.x!, m.y!)))).toBeLessThan(3.175 + 0.01);
+  });
+});
+
 // ---- V4.14 follow-up F1: a closed LWPOLYLINE must close in the generator ----
 // The same 20x20 pocket as makePocketJob, closed flag (70 = 1) only,
 // no repeated first point: the flag is the only thing saying the loop

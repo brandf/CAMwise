@@ -1400,37 +1400,52 @@ export function polyPocketCollapseFields(
     : { collapse_mm };
 }
 
-/** Expand a pocket floor outline outward by d (V4.17): the
- * pocket's WALL outline is the floor outline offset outward by
- * the floor-fillet radius — the generator cuts the wall at the
- * outline, so the layer must carry the wall, not the floor
- * (a floor outline leaves a (wall − floor) ledge around the
- * pocket above the fillet, which sim-verify flags as uncut).
- * Mitered joins: the wall planes meet sharply at the plan
- * corners; the offsetter's round join would round them by d.
- * Returns null when the outline carries a seg kind the
- * offsetter cannot carry (a densified spline "poly") — the
- * caller keeps the floor outline and flags it, never silently.
- * A single-circle outline expands by radius (no offsetter
- * needed); an arc's traversal direction comes from whether its
- * centre is inside the loop (convex arc: same sense as the
- * loop; concave arc: opposite) — the stored a0→a1 always runs
- * CCW, so the direction is not in the angles. */
+/** Offset a pocket floor outline to its WALL outline (V4.17,
+ * island-base v427bullnoseislandbase): the outer wall outline is
+ * the floor outline offset outward by the floor-fillet radius,
+ * and an island's wall outline is its floor outline offset
+ * INWARD by the island-base fillet radius — the generator cuts
+ * the wall at the outline, so the layer must carry the wall,
+ * not the floor (a floor outline leaves a ledge around the
+ * pocket / island above the fillet, which sim-verify flags as
+ * uncut; expanding a sharp boundary by another boundary's
+ * radius gouges it). d is signed (positive expands the enclosed
+ * area, negative shrinks it) and may be per-segment, so
+ * non-uniform fillet radii move each segment by its own radius
+ * (a sharp segment moves 0); a uniform array collapses to the
+ * scalar form, byte-identical to the V4.17 expansion. Mitered
+ * joins: the wall planes meet sharply at the plan corners; the
+ * offsetter's round join would round them by d. Returns null
+ * when the outline carries a seg kind the offsetter cannot
+ * carry (a densified spline "poly") — the caller keeps the
+ * floor outline and flags it, never silently. A single-circle
+ * outline offsets by radius (no offsetter needed); an arc's
+ * traversal direction comes from whether its centre is inside
+ * the loop (convex arc: same sense as the loop; concave arc:
+ * opposite) — the stored a0→a1 always runs CCW, so the
+ * direction is not in the angles. */
 function expandPocketOutline(
   segs: ClassSeg[],
   poly: Pt[],
-  d: number,
+  dIn: number | number[],
 ): { segs: ClassSeg[]; poly: Pt[] } | null {
-  if (!segs.length || !poly.length || !(d > 0)) return null;
+  if (!segs.length || !poly.length) return null;
+  if (Array.isArray(dIn) && dIn.length !== segs.length) return null;
+  const d: number | number[] =
+    Array.isArray(dIn) && dIn.every((v) => v === dIn[0]) ? dIn[0]! : dIn;
+  if (typeof d === "number" && !(d !== 0 && Number.isFinite(d))) return null;
+  if (Array.isArray(d) && d.some((v) => !Number.isFinite(v))) return null;
   if (segs.some((s) => s.kind === "poly")) return null;
   if (segs.length === 1 && segs[0]!.kind === "circle") {
     const c = segs[0]!;
-    const expanded: ClassSeg[] = [{ kind: "circle", c: c.c, r: c.r + d }];
+    const dd = typeof d === "number" ? d : d[0]!;
+    if (!(c.r + dd > 0)) return null;
+    const expanded: ClassSeg[] = [{ kind: "circle", c: c.c, r: c.r + dd }];
     const expandedPoly = poly.map((pt) => {
       const dx = pt.x - c.c.x;
       const dy = pt.y - c.c.y;
       const len = Math.hypot(dx, dy) || 1;
-      return { x: c.c.x + (dx / len) * (c.r + d), y: c.c.y + (dy / len) * (c.r + d) };
+      return { x: c.c.x + (dx / len) * (c.r + dd), y: c.c.y + (dy / len) * (c.r + dd) };
     });
     return { segs: expanded, poly: expandedPoly };
   }
@@ -7220,9 +7235,12 @@ export function islandWallGapSecondMm(
  * (v426sharedstepfillet, childfilletexpand §4.4): the
  * generator's stepDeeperRegions reads the sibling's layer
  * loops, and a floor-filleted sibling's layer carries the
- * V4.17 fillet-expanded WALL outline (outer) with raw island
- * inner loops — so the region measured here is the expanded
- * outer poly with innerPolys unchanged, not the floor poly.
+ * V4.17 fillet-expanded WALL outline (outer) with island
+ * outlines shrunk to their walls (v427bullnoseislandbase;
+ * the caller passes those innerPolys) — so the region
+ * measured here is the expanded outer poly with the island
+ * wall polys, not the floor poly. filletRc is the OUTER
+ * boundary's radius only.
  * A filleted sibling whose wall shares the proving face
  * (floor edge inset filletRc from it) previously skipped
  * outright and emitted no pair. Fillet-less (or a hostile
@@ -8809,11 +8827,145 @@ async function classifySolid(
   // est (the surface payload itself carries only geometry).
   const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number }[] = [];
   const overrides = opts.postMethodOverrides;
-  // V4.17: floor-fillet radius per pocket (the bull-nose signal).
-  // A fillet face located at a pocket floor records its radius
-  // here (min across the floor's fillet faces); the pocket layer
-  // below carries it as est.floor_fillet_radius_mm.
-  const floorFilletByPocket = new Map<PocketRec, number>();
+  // V4.17: floor-fillet radii per pocket (the bull-nose signal);
+  // v427bullnoseislandbase: attributed per boundary segment, so
+  // the outer outline expands by the OUTER fillet radius and an
+  // island outline shrinks by the ISLAND-base radius, each
+  // segment by its own radius when they differ. A single
+  // min-radius across both boundaries left a ledge ring around a
+  // filleted island and gouged a sharp outer wall when only the
+  // island was filleted. min (the tightest radius) is the
+  // bull-nose tool radius the layer carries as
+  // est.floor_fillet_radius_mm; max > min is flagged at layer
+  // build (one bull-nose cannot match differing profiles).
+  // legacyOuterR: a fillet face locateFeature places at the
+  // pocket floor but geometric attribution cannot pin to a
+  // segment (spline wall, trimmed face) — it keeps the V4.17
+  // behaviour (outer expansion by that radius) rather than
+  // dropping the fillet.
+  interface FloorFilletRec {
+    min: number;
+    max: number;
+    outerSegR: (number | null)[];
+    innerSegR: Map<number, (number | null)[]>;
+    legacyOuterR: number | null;
+  }
+  const floorFilletByPocket = new Map<PocketRec, FloorFilletRec>();
+  const floorFilletRecFor = (p: PocketRec): FloorFilletRec => {
+    let rec = floorFilletByPocket.get(p);
+    if (!rec) {
+      rec = {
+        min: Infinity,
+        max: 0,
+        outerSegR: new Array<number | null>(p.segs.length).fill(null),
+        innerSegR: new Map(),
+        legacyOuterR: null,
+      };
+      floorFilletByPocket.set(p, rec);
+    }
+    return rec;
+  };
+  const recordFloorFillet = (
+    p: PocketRec,
+    radius: number,
+    loop: "outer" | number,
+    seg: number,
+  ): void => {
+    const rec = floorFilletRecFor(p);
+    const r = pyRound(radius, 3);
+    rec.min = Math.min(rec.min, r);
+    rec.max = Math.max(rec.max, r);
+    const arr =
+      loop === "outer"
+        ? rec.outerSegR
+        : (rec.innerSegR.get(loop) ??
+          rec.innerSegR
+            .set(loop, new Array<number | null>(p.inner[loop]?.length ?? 0).fill(null))
+            .get(loop)!);
+    if (seg >= 0 && seg < arr.length) {
+      // Two faces on one segment (split fillet): the smaller
+      // radius moves the outline (never gouge); max above still
+      // records the larger for the differing-radii flag.
+      arr[seg] = arr[seg] === null ? r : Math.min(arr[seg]!, r);
+    }
+  };
+  /** The outer boundary's governing fillet radius (min across
+   * attributed outer segments + any legacy face), or undefined
+   * when the outer wall is sharp / unfilleted. Shared-step
+   * region expansion reads this — an island-only fillet must not
+   * expand a sibling's outer outline. */
+  const outerFloorFilletRc = (p: PocketRec): number | undefined => {
+    const rec = floorFilletByPocket.get(p);
+    if (!rec) return undefined;
+    const vals = rec.outerSegR.filter((v): v is number => v !== null);
+    if (rec.legacyOuterR !== null) vals.push(rec.legacyOuterR);
+    return vals.length ? Math.min(...vals) : undefined;
+  };
+  /** A pocket's island outlines at their walls (shrunk by the
+   * island-base fillet radii, floor wire when sharp or when the
+   * shrink cannot run) — the outlines its layer carries, for
+   * shared-step region measurement. */
+  const islandWallPolys = (p: PocketRec): Pt[][] => {
+    const rec = floorFilletByPocket.get(p);
+    if (!rec) return p.innerPolys;
+    return p.innerPolys.map((poly, wi) => {
+      const ds = (p.inner[wi] ?? []).map((_, i) => -(rec.innerSegR.get(wi)?.[i] ?? 0));
+      if (!ds.some((d) => d < 0)) return poly;
+      return expandPocketOutline(p.inner[wi]!, poly, ds)?.poly ?? poly;
+    });
+  };
+  /** Attribute a fillet face to the pocket-floor boundary
+   * segment it rounds, or null. A floor fillet's face bbox sits
+   * exactly on the floor (zmin = floor z, z-span = radius), and
+   * its UV-centre surface point (the 45° point of the quarter
+   * fillet) sits radius/√2 from the floor outline segment it
+   * rounds — outside the outer loop, inside an island loop.
+   * locateFeature alone misses radii above ~2.9 mm (the centre
+   * sits more than its 2.0 mm boundary test outside the floor
+   * outline) and cannot tell island-base from outer-wall
+   * fillets at all. */
+  const attributeFloorFillet = (
+    info: NonPrismInfo,
+  ): { pocket: PocketRec; loop: "outer" | number; seg: number } | null => {
+    const r = info.radius;
+    if (typeof r !== "number" || !(r > 0) || !Number.isFinite(r)) return null;
+    const f = info.face;
+    // A circular groove (B12 half-torus channel) is not a floor
+    // fillet: its centre sits at the bbox Z extreme with a ±Z
+    // normal, where a quarter fillet's centre sits strictly
+    // inside the Z span. Never attribute a groove.
+    if (
+      typeof info.majorRadius === "number" &&
+      Math.abs(f.bbox.zmax - f.bbox.zmin - r) <= 0.05 &&
+      (Math.abs(f.center.z - f.bbox.zmin) <= 0.05 ||
+        Math.abs(f.center.z - f.bbox.zmax) <= 0.05) &&
+      Math.abs(f.normal.z) > 0.9
+    ) {
+      return null;
+    }
+    const want = r / Math.SQRT2;
+    const tol = Math.max(0.15, 0.08 * r);
+    let best: { pocket: PocketRec; loop: "outer" | number; seg: number; err: number } | null =
+      null;
+    for (const p of pockets) {
+      if (!p.poly.length) continue;
+      if (Math.abs(f.bbox.zmin - p.z) > 0.1) continue;
+      if (Math.abs(f.bbox.zmax - f.bbox.zmin - r) > Math.max(0.1, 0.05 * r)) continue;
+      const loops: { loop: "outer" | number; segs: ClassSeg[] }[] = [
+        { loop: "outer", segs: p.segs },
+        ...p.inner.map((segs, wi) => ({ loop: wi as number, segs })),
+      ];
+      for (const { loop, segs } of loops) {
+        for (let si = 0; si < segs.length; si++) {
+          const err = Math.abs(distToClassSegs(f.center.x, f.center.y, [segs[si]!]) - want);
+          if (err <= tol && (best === null || err < best.err)) {
+            best = { pocket: p, loop, seg: si, err };
+          }
+        }
+      }
+    }
+    return best === null ? null : { pocket: best.pocket, loop: best.loop, seg: best.seg };
+  };
   for (const info0 of nonprismInfo) {
     let info = info0;
     const f = info.face;
@@ -8863,10 +9015,27 @@ async function classifySolid(
     // V4.17: a fillet at a pocket floor is the bull-nose signal —
     // its radius is recorded on the pocket (below), so the
     // planner can emit a bull-nose finish for it. Only the floor
-    // counts: a top-edge fillet is a roundover, not a floor fillet.
-    if (kind === "fillet" && locKey === "pocket_floor" && pocket !== null && typeof info.radius === "number") {
-      const prev = floorFilletByPocket.get(pocket);
-      floorFilletByPocket.set(pocket, prev === undefined ? pyRound(info.radius, 3) : pyRound(Math.min(prev, info.radius), 3));
+    // counts: a top-edge fillet is a roundover, not a floor
+    // fillet. Geometric attribution (v427bullnoseislandbase)
+    // pins the face to its boundary segment and also locates it
+    // for the post-processing entry (an R3+ outer fillet's centre
+    // sits past locateFeature's boundary test and filed as
+    // decision_needed); unattributed faces keep the V4.17
+    // locateFeature record as a legacy outer radius.
+    if (kind === "fillet" && typeof info.radius === "number") {
+      const attributed = attributeFloorFillet(info);
+      if (attributed !== null) {
+        recordFloorFillet(attributed.pocket, info.radius, attributed.loop, attributed.seg);
+        locKey = "pocket_floor";
+        locText = `pocket floor (Z ${fmt(attributed.pocket.z)})`;
+        pocket = attributed.pocket;
+      } else if (locKey === "pocket_floor" && pocket !== null) {
+        const rec = floorFilletRecFor(pocket);
+        const r = pyRound(info.radius, 3);
+        rec.min = Math.min(rec.min, r);
+        rec.max = Math.max(rec.max, r);
+        rec.legacyOuterR = rec.legacyOuterR === null ? r : Math.min(rec.legacyOuterR, r);
+      }
     }
     let feature: string;
     if (kind === "taper" && locKey === "hole") feature = "countersink";
@@ -9270,20 +9439,38 @@ async function classifySolid(
     // outline (the floor outline expanded outward by the fillet
     // radius) — the generator cuts the wall at the outline, so a
     // floor outline would leave a ledge around the pocket above
-    // the fillet. When the outline cannot be expanded (a spline
+    // the fillet. v427bullnoseislandbase: each outer segment
+    // expands by its OWN attributed radius (0 for a sharp
+    // segment; an island-only fillet expands nothing here), and
+    // the island outlines shrink by theirs in the inner-wire
+    // loop below. When the outline cannot be expanded (a spline
     // the offsetter cannot carry), the floor outline stands and
-    // the flag names it — never silent.
+    // the flag names it — never silent. filletRc (the min
+    // radius across both boundaries) is the bull-nose tool
+    // radius the est carries.
     let segs = p.segs;
     let poly = p.poly;
-    const filletRc = floorFilletByPocket.get(p);
-    if (filletRc !== undefined) {
-      const expanded = expandPocketOutline(p.segs, p.poly, filletRc);
-      if (expanded) {
-        segs = expanded.segs;
-        poly = expanded.poly;
-      } else {
+    const fillet = floorFilletByPocket.get(p);
+    const filletRc = fillet?.min;
+    if (fillet !== undefined) {
+      const outerDs = p.segs.map(
+        (_, i) => fillet.outerSegR[i] ?? fillet.legacyOuterR ?? 0,
+      );
+      if (outerDs.some((d) => d > 0)) {
+        const expanded = expandPocketOutline(p.segs, p.poly, outerDs);
+        if (expanded) {
+          segs = expanded.segs;
+          poly = expanded.poly;
+        } else {
+          const outerMax = Math.max(...outerDs);
+          flags.push(
+            `POCKET OUTLINE NOT EXPANDED (${name}): floor fillet R${fmt(outerMax)} mm, but the floor outline carries a spline the offsetter cannot expand — the layer keeps the floor outline, so the wall stands ${fmt(outerMax)} mm inside the model above the fillet`,
+          );
+        }
+      }
+      if (fillet.max - fillet.min > 0.001) {
         flags.push(
-          `POCKET OUTLINE NOT EXPANDED (${name}): floor fillet R${fmt(filletRc)} mm, but the floor outline carries a spline the offsetter cannot expand — the layer keeps the floor outline, so the wall stands ${fmt(filletRc)} mm inside the model above the fillet`,
+          `FLOOR FILLET RADII DIFFER (${name}): radii R${fmt(fillet.min)}–R${fmt(fillet.max)} mm — each boundary outline moves by its own radius, but the bull-nose finish is R${fmt(fillet.min)} (the tightest), so larger fillets are cut to the R${fmt(fillet.min)} profile, not the modelled radius`,
         );
       }
     }
@@ -9632,8 +9819,15 @@ async function classifySolid(
     const loopIndex =
       (layers[layerIndex.get(name)!]?.est.loop_rings?.length ?? 0) - 1;
     for (let wi = 0; wi < p.inner.length; wi++) {
-      const innerSegs = p.inner[wi]!;
-      const innerPoly = p.innerPolys[wi]!;
+      // The floor inner wire as classified; an island's outline
+      // is shrunk to the island wall below (island-base fillet),
+      // so the explained-wire checks and the flat-floor channel
+      // width keep reading the original wire while the island
+      // records / DXF carry the shrunk one.
+      const innerSegsOrig = p.inner[wi]!;
+      const innerPolyOrig = p.innerPolys[wi]!;
+      let innerSegs = innerSegsOrig;
+      let innerPoly = innerPolyOrig;
       if (!innerPoly.length) continue;
       const cx = innerPoly.reduce((s, pt) => s + pt.x, 0) / innerPoly.length;
       const cy = innerPoly.reduce((s, pt) => s + pt.y, 0) / innerPoly.length;
@@ -9666,6 +9860,31 @@ async function classifySolid(
       }
       if (explained === null && wireIsIsland(kernel, solid, innerPoly, p.z)) {
         explained = "island";
+        // Island-base floor fillet (v427bullnoseislandbase): the
+        // floor inner wire sits one fillet radius OUTSIDE the
+        // island wall (the fillet's floor tangent), so the layer
+        // outline shrinks inward by each segment's own island
+        // radius to the wall — unshrunk, the pocket clears only
+        // to the tangent and leaves a ledge ring around the
+        // island above the fillet (stock_extra). A sharp island
+        // base (no attributed radius) does not move. When the
+        // outline cannot shrink (spline), the floor wire stands
+        // and the flag names it — never silent.
+        const innerDs = innerSegsOrig.map(
+          (_, i) => -(fillet?.innerSegR.get(wi)?.[i] ?? 0),
+        );
+        if (innerDs.some((d) => d < 0)) {
+          const shrunk = expandPocketOutline(innerSegsOrig, innerPolyOrig, innerDs);
+          if (shrunk) {
+            innerSegs = shrunk.segs;
+            innerPoly = shrunk.poly;
+          } else {
+            const innerMax = Math.max(...innerDs.map((d) => -d));
+            flags.push(
+              `ISLAND OUTLINE NOT SHRUNK (${name}): island-base fillet R${fmt(innerMax)} mm, but the island floor outline carries a spline the offsetter cannot shrink — the layer keeps the floor outline, so a ${fmt(innerMax)} mm ledge ring stands around the island above the fillet`,
+            );
+          }
+        }
         islandPolys.push(innerPoly);
         // v426notchgap: the TRUE island-to-wall gap, exact
         // (V4.26 notchwallgapexact: the 3 dp floor flipped
@@ -9726,8 +9945,8 @@ async function classifySolid(
               .filter((q) => q !== p && !q.suppressed &&
                 q.depth > p.depth && q.poly.length > 2)
               .map((q) => sharedStepSiblingRegion(
-                q.segs, q.poly, q.innerPolys,
-                floorFilletByPocket.get(q)))
+                q.segs, q.poly, islandWallPolys(q),
+                outerFloorFilletRc(q)))
               .filter((r): r is SharedStepRegion => r !== null))
           : null;
         // v426islandthicknessfield: the island region's
@@ -9763,12 +9982,18 @@ async function classifySolid(
                 filletedDeeper: pockets
                   .filter((q) => q !== p && !q.suppressed &&
                     q.depth > p.depth && floorFilletByPocket.has(q))
-                  .map((q) => ({
-                    expandedPoly: expandPocketOutline(
-                      q.segs, q.poly, floorFilletByPocket.get(q)!,
-                    )?.poly ?? null,
-                    innerPolys: q.innerPolys,
-                  })),
+                  .map((q) => {
+                    const outerRc = outerFloorFilletRc(q);
+                    return {
+                      // Island-only fillet: the outer outline
+                      // already is the wall (identity), never
+                      // expanded by the island radius.
+                      expandedPoly: outerRc === undefined
+                        ? q.poly
+                        : expandPocketOutline(q.segs, q.poly, outerRc)?.poly ?? null,
+                      innerPolys: islandWallPolys(q),
+                    };
+                  }),
               });
               return islandStepPairsMm(
                 fo.face, fo.otherGapMm, { x: cx, y: cy }, regions,
@@ -9925,22 +10150,26 @@ async function classifySolid(
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);
         // The island narrows the pocket: fold the narrowest
-        // annulus gap into the layer's fit width.
+        // annulus gap into the layer's fit width. The bbox gap
+        // reads the ORIGINAL floor wires (outer floor outline to
+        // island floor wire): with floor fillets that is the
+        // flat-floor channel width (wall channel minus both
+        // radii), the tool-fit width the planner prices on —
+        // shrinking the island outline to its wall must not
+        // widen it. The true wall-to-wall gap (wallGap, on the
+        // expanded/shrunk outlines) stays in the fold so a
+        // degenerate bbox measurement can never widen the fit
+        // width either.
         const oxs = p.poly.map((pt) => pt.x);
         const oys = p.poly.map((pt) => pt.y);
-        const ixs = innerPoly.map((pt) => pt.x);
-        const iys = innerPoly.map((pt) => pt.y);
+        const ixs = innerPolyOrig.map((pt) => pt.x);
+        const iys = innerPolyOrig.map((pt) => pt.y);
         const bboxGap = Math.min(
           Math.min(...ixs) - Math.min(...oxs),
           Math.max(...oxs) - Math.max(...ixs),
           Math.min(...iys) - Math.min(...oys),
           Math.max(...oys) - Math.max(...iys),
         );
-        // The true gap is never wider than the bbox gap (the
-        // ray from the island's extreme point to its bbox side
-        // exits the pocket within the bbox gap), so the min is
-        // the true gap; both stay in the fold so a degenerate
-        // true-gap measurement can never widen the fit width.
         // A zero gap (island touching the wall) does not fold —
         // min_width 0 would refuse the whole pocket; the
         // planner's wall_gap_mm guard refuses the won't-fly

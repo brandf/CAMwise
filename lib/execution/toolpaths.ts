@@ -2314,11 +2314,41 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // every ring at the stock leaves the centre floor high by the
   // stock (the sim caught exactly that: 839/1692 probes 2 mm
   // above the floor). The extra floor level traverses the inner
-  // rings only (k >= 1); the wall ring (k = 0) never descends
-  // below the stock, so the fillet zone is the finish's alone.
+  // rings only (k >= 1); the wall ring (k = 0) and the island
+  // contours (the islands' wall rings) never descend below the
+  // stock, so both fillet zones are the finish's alone.
   // A pocket with no inner ring needs no extra level — the
   // finish's disc spans a single-ring pocket's floor.
   const floorStock = !isFinish ? (plan.floor_stock_mm ?? 0) : 0;
+  // Floor-level island clearance (v427bullnoseislandbase): an
+  // inner ring clipped by an island passes at the clip distance
+  // (toolR + allowance) from the island wall, so its flat disc
+  // at the floor cuts the island-base fillet zone (disc edge
+  // allowance from the wall, inside the fillet). On the floor
+  // level only, rings/runs re-clip to keep the centre path at
+  // least toolR + floorStock from every island (disc edge
+  // floorStock from the wall, outside the fillet zone); the
+  // strip left is the bull-nose finish contour's. Returns null
+  // when the whole ring/run already clears (traverse as today),
+  // else the clear sub-runs (exact-gap verified; a sub-run that
+  // still violates drops — it is island-adjacent floor strip
+  // the finish covers, never a gouge).
+  const floorIslandRuns = (
+    segs: Seg[],
+    islands: PocketGeom["outers"][number]["islands"],
+    closed: boolean,
+  ): Seg[][] | null => {
+    if (!islands.length || floorStock <= 0) return null;
+    const clear = toolR + floorStock;
+    if (ringIslandGap(segs, islands, clear, closed) >= clear - 0.01) return null;
+    const keep = (p: Pt): boolean =>
+      islands.every(
+        (isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= clear + 0.1,
+      );
+    return clipRing(segs, keep, 0.25).filter(
+      (run) => ringIslandGap(run, islands, clear) >= clear - 0.01,
+    );
+  };
   const hasInnerRing = ringSets.some((rs) => rs.rough.rings.some((item) => item.k >= 1));
   const levelDescs: { levelZ: number; li: number; innerOnly: boolean; bottomZ: number }[] =
     levels.map((levelZ, li) => ({ levelZ, li, innerOnly: false, bottomZ: zBot }));
@@ -2400,11 +2430,24 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           // V4.17: the floor level (innerOnly) skips the wall
           // ring — it never descends below the floor stock.
           if (innerOnly && item.k === 0) continue;
-          if (item.segs) {
-            const start = segStart(item.segs[0]);
+          // Floor level: re-clip island-adjacent rings/runs to
+          // the island fillet clearance (floorIslandRuns); a
+          // whole ring that fails it traverses as its clear
+          // sub-runs, exactly like an island-clipped ring.
+          const floorRuns = innerOnly
+            ? item.segs
+              ? floorIslandRuns(item.segs, rs.outer.islands, true)
+              : item.runs.flatMap(
+                  (run) => floorIslandRuns(run, rs.outer.islands, false) ?? [run],
+                )
+            : null;
+          const itemSegs = floorRuns === null ? item.segs : null;
+          const itemRuns = floorRuns ?? item.runs;
+          if (itemSegs) {
+            const start = segStart(itemSegs[0]);
             if (first) {
               enterRingFromClearance(start, false);
-              entry.moves.push(...contourMoves(item.segs, prevZ, levelZ));
+              entry.moves.push(...contourMoves(itemSegs, prevZ, levelZ));
               cur = start;
               // Single-ring pocket: the ramp IS the only traversal,
               // so the floor is left sloped (prevZ -> levelZ around
@@ -2423,14 +2466,18 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // machined finish pockets' corners, where the probes
               // sit above the floor.)
               if (isBottom) {
-                entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+                entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               }
-            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur && dist(cur, start) > 0.001) {
+            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur && dist(cur, start) > 0.001 &&
+              // Floor level: the feed chord itself must keep the
+              // island fillet clearance, else re-enter below.
+              (!innerOnly || !rs.outer.islands.length ||
+                ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + floorStock) >= toolR + floorStock - 0.01)) {
               entry.moves.push(mvFeed(start.x, start.y, levelZ)); // feed between rings at depth
-              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               cur = start;
             } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur) {
-              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               cur = start;
             } else {
               // Re-enter from clearance (a clipped ring intervenes,
@@ -2438,13 +2485,13 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // flatten — nothing else flattens this ring's ramp
               // slope, exactly as for a filled-loop run.
               const entryZ = enterRingFromClearance(start, true);
-              entry.moves.push(...contourMoves(item.segs, entryZ, levelZ));
-              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              entry.moves.push(...contourMoves(itemSegs, entryZ, levelZ));
+              entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               cur = start;
             }
             prevK = item.k; lastWasRun = false; first = false; prevLobed = item.lobed === true;
           } else {
-            for (const run of item.runs) {
+            for (const run of itemRuns) {
               const start = segStart(run[0]);
               const entryZ = enterRingFromClearance(start, true);
               entry.moves.push(...contourMoves(run, entryZ, levelZ));
@@ -2478,6 +2525,13 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
                   [{ kind: "line", p1: runEnd, p2: chordTo }],
                   rs.outer.islands, toolR + allowance,
                 ) >= toolR + allowance - 0.01 &&
+                // Floor level: the chord must also keep the
+                // island fillet clearance (floorIslandRuns).
+                (!innerOnly ||
+                  ringIslandGap(
+                    [{ kind: "line", p1: runEnd, p2: chordTo }],
+                    rs.outer.islands, toolR + floorStock,
+                  ) >= toolR + floorStock - 0.01) &&
                 chordBoundaryGap(runEnd, chordTo, rs.outer.loop) >=
                   toolR + allowance - 0.01;
               if (chordSafe) {
@@ -2502,7 +2556,15 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // feed between the two island contours clips island 0's
         // edge, B17). Ramping in is the same entry a ring or run
         // re-entry uses, so it never plunges either.
-        for (const isl of rs.outer.islands) {
+        // The floor level (innerOnly, bull-nose floor stock) skips
+        // the island contour like the wall ring: the contour is
+        // the island's wall ring, and a flat rough descending to
+        // the floor on it cuts the island-base fillet away (the
+        // disc reaches allowance from the island wall, inside the
+        // fillet zone — v427bullnoseislandbase measured oopsie
+        // 22.6 mm3, max depth 0.68, on the R2 island fixture).
+        // The bull-nose finish contour shapes the island base.
+        for (const isl of innerOnly ? [] : rs.outer.islands) {
           const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
           if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
           const rev = islandContour(ic, oi);
@@ -2566,7 +2628,15 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // previous level and reads as a plunge. The feed to entryZ
         // is always through open space: the previous level cleared
         // the pocket down to prevZ, and entryZ >= prevZ.
-        const allRuns = rs.runs;
+        // Floor level: re-clip island-adjacent runs to the
+        // island fillet clearance, as in the unfilled branch.
+        const allRuns = innerOnly
+          ? rs.runs.flatMap(({ k, run }) =>
+              (floorIslandRuns(run, rs.outer.islands, false) ?? [run]).map(
+                (r) => ({ k, run: r }),
+              ),
+            )
+          : rs.runs;
         for (const { k, run } of allRuns) {
           // V4.17: the floor level (innerOnly) skips the wall
           // ring's runs — they never descend below the stock.
@@ -2583,11 +2653,19 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           // distance to every ledge keeps the clip clearance
           // (ringLedgeGap, the same primitive that verified the
           // run itself); a closed run's chord is zero-length.
-          const chordSafe = dist(runEnd, start) < 1e-9 ||
+          const chordSafe = (dist(runEnd, start) < 1e-9 ||
             ringLedgeGap(
               [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
               rs.rough.ledges, toolR,
-            ) >= toolR - 0.01;
+            ) >= toolR - 0.01) &&
+            // Floor level: the chord must also keep the island
+            // fillet clearance (floorIslandRuns).
+            (!innerOnly || !rs.outer.islands.length ||
+              dist(runEnd, start) < 1e-9 ||
+              ringIslandGap(
+                [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
+                rs.outer.islands, toolR + floorStock,
+              ) >= toolR + floorStock - 0.01);
           if (chordSafe) {
             entry.moves.push(...contourMoves(run, levelZ, levelZ));
             cur = runEnd;
@@ -2604,7 +2682,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // tool goes around the island material. Re-entered from
       // clearance with a ramp, as in the unfilled branch: a feed at
       // depth to the contour start can cross an island (B17).
-      for (const isl of rs.outer.islands) {
+      // Skipped on the floor level (innerOnly) like the unfilled
+      // branch: the island contour is the island's wall ring and
+      // stops at the floor stock; the bull-nose finish shapes
+      // the island-base fillet.
+      for (const isl of innerOnly ? [] : rs.outer.islands) {
         const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
