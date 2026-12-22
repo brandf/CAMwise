@@ -461,15 +461,20 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
   test("classify flags are prefixed and their coordinates translated", async () => {
     const job = await runStages("eight_parts-flags", "test/eight_parts.step", {});
     const ref = refManifest("eight_parts");
-    // Every flag carries its part's [prefix] (orient() adds
-    // it, mirroring runMultiPart's combinedFlags); the TOOL
-    // PLAN / REGISTRATION PINS flags added later stay
-    // unprefixed.
-    // v427stalepinbatch M1 RED (v4 1df2a315): the loop rejects
-    // the unprefixed THICKNESS OPTIONS flag (F3 7bfe7004), so
-    // the coordinate assertions below never run. M2 allows
-    // that flag explicitly and lets the loop complete.
+    // Every classify flag carries its part's [prefix]
+    // (orient() adds it, mirroring runMultiPart's
+    // combinedFlags); the TOOL PLAN / REGISTRATION PINS
+    // flags added later stay unprefixed, as does the
+    // job-level THICKNESS OPTIONS flag (F3 7bfe7004,
+    // v427stalepinbatch re-pin: eight_parts spans multiple
+    // thicknesses with no material given). Exactly one
+    // THICKNESS OPTIONS flag, and the loop completes so the
+    // coordinate assertions below actually run.
+    expect(
+      job.flags.filter((f) => f.startsWith("THICKNESS OPTIONS:")).length,
+    ).toBe(1);
     for (const f of job.flags) {
+      if (f.startsWith("THICKNESS OPTIONS:")) continue;
       expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
     }
     // The 2 dp coordinate pairs translate exactly (the

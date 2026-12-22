@@ -40,12 +40,14 @@
 //     margin + kerf (rc Bottom (21.35,21.35), not (20,20)) and
 //     the packed bounds count the kerfs (rc-150 packed 122.40
 //     vs usable 120.00). Consequences asserted below:
-//     rc-150x100x10 FAILS under plan A (was PASSES); the
-//     smallest fitting sheet is 160x100x10; plan B fails the
-//     same packing error now (B24: every candidate profiles
-//     with EM6.35, so no --plan rescues the narrow sheet);
-//     the bra20 small-tools config fails the same
-//     way; eight_parts 500x300x19 PLANS all 8 (B8: the fit
+//     rc-150x100x10 no longer fits one sheet (was PASSES) —
+//     since F1 multi-sheet (68dcabd3) it splits P01/P02
+//     across 2 sheets of 150x100x10 and succeeds, under
+//     plan A, plan B, and the bra20 small-tools config
+//     alike (B24: every candidate profiles with EM6.35, so
+//     no --plan packs both parts on one narrow sheet);
+//     160x100x10 still fits one sheet; eight_parts
+//     500x300x19 PLANS all 8 (B8: the fit
 //     check is orientation-aware — the 12x20x30 part lays
 //     flat at 12 — not the as-is height 30.00 mm); suggested
 //     material is 160x90x10 for the
@@ -70,14 +72,15 @@
 // full ~80 s) carry their own timeouts; the whole file runs in
 // ~6 minutes. Kookabus is a robustness sample, not ground truth.
 //
-// v427stalepinbatch M1 RED (v4 1df2a315, full-pass adjudication
-// 2026-12-22 §3): 17 pass / 8 fail. Tests 3/7/12/13/19/24
-// flags.length each exactly +1 (1->2, 0->1, 6->7, 16->17, 4->5,
-// 191->192) = the F3 THICKNESS OPTIONS flag (7bfe7004) on
-// multi-thickness jobs with no material given. Tests 16/17:
-// expected exit 1 (packed 122.40 > usable 120.00), received 0 —
-// F1 multi-sheet (68dcabd3) splits across sheets and succeeds.
-// M2 re-pins both; no production change.
+// v427stalepinbatch re-pin (v4 1df2a315, full-pass adjudication
+// 2026-12-22 §3): tests 3/7/12/13/19/24 flags.length each
+// exactly +1 (1->2, 0->1, 6->7, 16->17, 4->5, 191->192) = the
+// F3 THICKNESS OPTIONS flag (7bfe7004) on multi-thickness jobs
+// with no material given; each test pins that flag explicitly
+// so the +1 cannot hide a swapped flag. Tests 16/17: the
+// 150x100x10 packing failure is gone — F1 multi-sheet
+// (68dcabd3) splits P01/P02 across 2 sheets and succeeds;
+// sheet count/assignment/layout pinned, not just exit 0.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -147,6 +150,26 @@ function postSet(j: Record<string, any>): Set<string> {
   return new Set((j.post_process as any[]).map((p) => `${p.feature}:${p.method}`));
 }
 
+/** The rc 150x100x10 multi-sheet split (F1 68dcabd3): both
+ * parts packed 122.40 > usable 120.00 on one sheet, so P01
+ * and P02 each get their own 150x100x10 sheet at the same
+ * sheet-frame position; the MULTI-SHEET flag names it. */
+function expectRc150Split(j: Record<string, any>): void {
+  expect(j.layers.length).toBe(10);
+  expect(j.material).toEqual({ thickness: 10, x: 150, y: 100 });
+  expect(j.sheets).toEqual([
+    { index: 0, material: { thickness: 10, x: 150, y: 100 }, parts: ["P01_P01"] },
+    { index: 1, material: { thickness: 10, x: 150, y: 100 }, parts: ["P02_P02"] },
+  ]);
+  expect(
+    (j.layout as any[]).map((p) => [p.name, p.sheet, p.x_mm, p.y_mm]),
+  ).toEqual([
+    ["P01_P01", 0, 21.35, 21.35],
+    ["P02_P02", 1, 21.35, 21.35],
+  ]);
+  expect(j.flags.filter((f: string) => f.startsWith("MULTI-SHEET:")).length).toBe(1);
+}
+
 describe("VALIDATION.md §4 regressions", () => {
   test(
     "1. test_part: 8 layers, 6 holes, 3 pockets, 1 flag",
@@ -179,16 +202,19 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "3. two_part: 2 parts, 6 layers, 1 flag; suggested 180x80x10; spacing from plan A",
+    "3. two_part: 2 parts, 6 layers, 2 flags; suggested 180x80x10; spacing from plan A",
     () => {
       const r = plan("test/two_part.step", "multi_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
       expect(j.layers.length).toBe(6);
-      expect(j.flags.length).toBe(1);
+      // +1 THICKNESS OPTIONS (F3 7bfe7004): 8/10 mm parts, no
+      // material given.
+      expect(j.flags.length).toBe(2);
       expect(j.flags[0]).toContain("POCKET NOT FROM TOP");
       expect(j.flags[0]).toContain("floor Z 3.00");
+      expect(j.flags[1]).toStartWith("THICKNESS OPTIONS:");
       expect(j.suggested_material).toEqual({ thickness: 10, x: 180, y: 80 });
       expect(j.spacing.profile_tools_from).toBe("plan A");
       // P02 at sheet x 94.288 (kerf-inset: 19.763 + 60 + 14.525 gap);
@@ -251,14 +277,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "7. rotated_container: Bottom +Y, Top -Y; 2 parts, 6 layers, 0 flags",
+    "7. rotated_container: Bottom +Y, Top -Y; 2 parts, 6 layers, 1 flag",
     () => {
       const r = plan("test/rotated_container.step", "rotated_out", ["--auto", "--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
       expect(j.layers.length).toBe(6);
-      expect(j.flags.length).toBe(0);
+      // The only flag is THICKNESS OPTIONS (F3 7bfe7004).
+      expect(j.flags.length).toBe(1);
+      expect(j.flags[0]).toStartWith("THICKNESS OPTIONS:");
       expect(partByLabel(j, "P01").orientation_search.best).toBe("+Y");
       expect(partByLabel(j, "P02").orientation_search.best).toBe("-Y");
       // The per-part layer lists are the classifier's (per-part
@@ -360,14 +388,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 842.3 s",
+    "12. real_container --auto: 2 parts, 10 layers, 7 flags; Plan A 2 tools / 842.3 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
       expect(j.layers.length).toBe(10);
-      expect(j.flags.length).toBe(6);
+      // 6 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
+      expect(j.flags.length).toBe(7);
+      expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       // Facing pockets: P01 has 3 DXF circles, P02 has 1.
       expect(circleRadii(join(r.dir, "real_container.dxf"), "P01_P01__POCKET_D1.50")).toEqual([15, 17.97, 23]);
       expect(circleRadii(join(r.dir, "real_container.dxf"), "P02_P02__POCKET_D1.50")).toEqual([18]);
@@ -450,13 +480,15 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "13. real_container without --auto: 7 layers / 16 flags (Top pocket + holes flagged)",
+    "13. real_container without --auto: 7 layers / 17 flags (Top pocket + holes flagged)",
     () => {
       const r = plan("test/real_container.step", "rc_noauto", []);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.layers.length).toBe(7);
-      expect(j.flags.length).toBe(16);
+      // 16 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
+      expect(j.flags.length).toBe(17);
+      expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       expect(partByLabel(j, "P01").layers.length).toBe(5);
       expect(partByLabel(j, "P02").layers).toEqual(["FACING", "PROFILE_THRU"]);
       expect(j.flags.filter((f: string) => f.includes("POCKET NOT FROM TOP")).length).toBe(2);
@@ -495,45 +527,46 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "16. real_container 150x100x10: plan A FAILS (packed 122.40 > usable 120.00); 160 fits; plan B fails the same way",
+    "16. real_container 150x100x10: splits across 2 sheets (packed 122.40 > usable 120.00); 160 fits one sheet; plan B splits the same way",
     () => {
-      const dirA = join(WORK, "rc_150");
-      const rA = runBun(["plan", "test/real_container.step", "-o", dirA, "--auto", "--material", "150x100x10"]);
-      expect(rA.code).toBe(1);
-      expect(rA.err + rA.out).toContain("fit_error");
-      expect(rA.err + rA.out).toContain("122.40 mm exceeds usable area 120.00 x 70.00 mm");
-      expect(existsSync(dirA)).toBe(false);
+      // F1 multi-sheet (68dcabd3): the old fit_error dead-end
+      // is a 2-sheet split now, sheet assignment pinned.
+      const rA = plan("test/real_container.step", "rc_150", ["--auto", "--material", "150x100x10"]);
+      expect(rA.code).toBe(0);
+      expectRc150Split(job(rA.dir));
       const r160 = plan("test/real_container.step", "rc_160", ["--auto", "--material", "160x100x10"]);
       expect(r160.code).toBe(0);
-      expect(job(r160.dir).layers.length).toBe(10);
+      const j160 = job(r160.dir);
+      expect(j160.layers.length).toBe(10);
+      // One sheet: no sheets record, no per-placement sheet.
+      expect(j160.sheets).toBeUndefined();
+      expect((j160.layout as any[]).map((p) => p.sheet)).toEqual([undefined, undefined]);
       // B24: plan B used to rescue the narrow sheet with its
       // smaller profile tools (EM4.76, 805.1 s), but every
       // candidate now profiles with EM6.35 — the overcut lets
       // the 1/4" tool cut the step pocket, so no set without
-      // it survives the ranking — and Python fails the same
-      // way (profile tools from chosen plan B: 6.35 mm both
-      // parts, packed 122.40 mm). No --plan rescues 150 mm.
+      // it survives the ranking (profile tools from chosen
+      // plan B: 6.35 mm both parts, packed 122.40 mm). No
+      // --plan packs both parts on one 150 mm sheet; plan B
+      // splits across the same 2 sheets as plan A.
       const rB = plan("test/real_container.step", "rc_planB", ["--auto", "--material", "150x100x10", "--plan", "B"]);
-      expect(rB.code).toBe(1);
-      expect(rB.err + rB.out).toContain("fit_error");
-      expect(rB.err + rB.out).toContain("122.40 mm exceeds usable area 120.00 x 70.00 mm");
-      expect(existsSync(rB.dir)).toBe(false);
+      expect(rB.code).toBe(0);
+      const jB = job(rB.dir);
+      expect(jB.tool_plan.chosen).toBe("B");
+      expectRc150Split(jB);
     },
     FAST,
   );
 
   test(
-    "17. real_container 150x100x10 with the bra20 small-tools config: same packing failure",
+    "17. real_container 150x100x10 with the bra20 small-tools config: same 2-sheet split",
     () => {
-      const dir = join(WORK, "rc_small");
-      const r = runBun([
-        "plan", "test/real_container.step", "-o", dir, "--auto", "--material", "150x100x10",
+      const r = plan("test/real_container.step", "rc_small", [
+        "--auto", "--material", "150x100x10",
         "--config", "test/bra20_small_tools_config.json",
       ]);
-      expect(r.code).toBe(1);
-      expect(r.err + r.out).toContain("fit_error");
-      expect(r.err + r.out).toContain("122.40 mm exceeds usable area 120.00 x 70.00 mm");
-      expect(existsSync(dir)).toBe(false);
+      expect(r.code).toBe(0);
+      expectRc150Split(job(r.dir));
     },
     FAST,
   );
@@ -559,14 +592,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1483.9 s",
+    "19. eight_parts --auto: 8 parts, 29 layers, 5 flags; P08 orients +X; Plan A 2 tools / 1483.9 s",
     () => {
       const r = plan("test/eight_parts.step", "eight_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(8);
       expect(j.layers.length).toBe(29);
-      expect(j.flags.length).toBe(4);
+      // 4 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
+      expect(j.flags.length).toBe(5);
+      expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("THROUGH CUT")).length).toBe(2);
       expect(j.flags.filter((f: string) => f.includes("DRILL FROM SURFACE")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("COUNTERBORE THRU HOLE")).length).toBe(1);
@@ -725,14 +760,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "24. kookabus full: no crash; layers 21, flags 191; plan exists; spacing from plan A",
+    "24. kookabus full: no crash; layers 21, flags 192; plan exists; spacing from plan A",
     () => {
       const r = plan("test/external/kookabus-03-enclosure.step", "kookabus_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(3);
       expect(j.layers.length).toBe(21);
-      expect(j.flags.length).toBe(191);
+      // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
+      expect(j.flags.length).toBe(192);
+      expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
       // Tool order is first-use order: the facing runs EM9.53 first.

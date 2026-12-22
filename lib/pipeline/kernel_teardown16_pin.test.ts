@@ -50,11 +50,10 @@
 // changed here, no assertion values touched, test-infra
 // only — five-job re-plan not owed.
 //
-// v427stalepinbatch M1 RED (v4 1df2a315): census 2 pass /
-// 1 fail — exactly one new kernel suite,
+// v427stalepinbatch re-pin (v4 1df2a315): census gains
 // lib/pipeline/bullnose_island_base.test.ts (bullnose
-// 1df2a315; tracked teardown, 1 track site covering its
-// 4 tests). M2 adds it to the census.
+// 1df2a315; tracked teardown, 1 track site at the shared
+// classify helper covering its 4 tests).
 //
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
@@ -101,6 +100,9 @@ const SIXTEEN: Record<string, number> = {
   "lib/pipeline/pocket_descriptor_precision.test.ts": 1,
   "lib/pipeline/pocket_ring_width.test.ts": 1,
   "lib/pipeline/through_cut_layer_bbox.test.ts": 1,
+  // Bullnose island-base suite (1df2a315): 1 track site at
+  // the shared classify helper covers all 4 tests.
+  "lib/pipeline/bullnose_island_base.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).

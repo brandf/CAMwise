@@ -525,15 +525,14 @@ function expectRegenDroppedStaleStamps(dir: string): void {
   expect(v.ok).toBe(true);
 }
 
-// v427stalepinbatch M1 RED (v4 1df2a315, adjudication §1,
-// bench fixture copied in): 2 pass / 1 fail — the no-change
-// test hand-builds sim from the bench section (checkpoints
-// .moves 433) but regen now produces 442 moves
-// (tangentialmarch 04017416, +9 feed moves), so
-// dropStaleSimStamps correctly drops the stamps and sim is
-// null at the assertion. M2 hand-builds the checkpoint
-// index consistent with regenerated stats.moves; the two
-// stale-drop tests stay untouched.
+// v427stalepinbatch re-pin (v4 1df2a315, adjudication §1):
+// the no-change test hand-builds the checkpoint index
+// consistent with the regenerated toolpaths (stats.moves
+// 442 since tangentialmarch 04017416, +9 feed moves over
+// the bench section's stored 433) instead of inheriting
+// the bench job's stale index, which dropStaleSimStamps
+// correctly dropped. The two stale-drop tests above the
+// no-change test stay untouched.
 describe("toolpaths regen on a pre-B7 job with a sim section (v426simckpt)", () => {
   test("regen publishes past stale sim checkpoints and drops the stale stamps", async () => {
     if (!existsSync(join(MACHINED_JOB, "job.json"))) {
@@ -586,14 +585,30 @@ describe("toolpaths regen on a pre-B7 job with a sim section (v426simckpt)", () 
         filter: (src) => basename(src) !== "sim" && basename(src) !== "delta.bin",
       });
       // Fresh toolpaths first, then hand-build the sim section
-      // the way a passing sim --verify would: the stored section's
-      // stock/pitch/checkpoint index (its move count matches the
-      // regenerated toolpaths) with the fingerprint stamped to
-      // the current toolpaths, validation pass, delta log planted.
+      // the way a passing sim --verify would: the stored
+      // section's stock/pitch, a checkpoint index consistent
+      // with the regenerated toolpaths (moves + last
+      // checkpoint move = regenerated stats.moves, 442 since
+      // tangentialmarch 04017416 — the bench section's stored
+      // 433 index describes the old toolpaths and regen
+      // correctly drops it as stale), the fingerprint stamped
+      // to the current toolpaths, validation pass, delta log
+      // planted.
       await cmdToolpaths(ctx(home), { job_dir: dir });
       const job = readJob(dir);
+      const benchSim = readJob(MACHINED_JOB).sim as Record<string, unknown>;
+      const benchCp = benchSim.checkpoints as Record<string, unknown>;
+      const regenMoves = (
+        (job.toolpaths as Record<string, unknown>).stats as Record<string, unknown>
+      ).moves as number;
+      expect(regenMoves).toBe(442);
+      const cps = (benchCp.checkpoints as Record<string, unknown>[]).map(
+        (c) => ({ ...c }),
+      );
+      cps[cps.length - 1]!.move = regenMoves;
       job.sim = {
-        ...(readJob(MACHINED_JOB).sim as Record<string, unknown>),
+        ...benchSim,
+        checkpoints: { ...benchCp, moves: regenMoves, checkpoints: cps },
         toolpaths_sha256: toolpathsSha256(job.toolpaths),
       };
       job.validation = {
