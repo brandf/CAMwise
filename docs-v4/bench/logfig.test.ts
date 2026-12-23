@@ -30,7 +30,7 @@
 // (staging_proof.ts, gpudefect_proof.ts, spec changelog) are fine and
 // are not asserted absent — only the CURRENT (measured) claim is.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { describe, expect, test } from "bun:test";
 
@@ -49,6 +49,13 @@ const SPEC =
     "files",
     "V4_SIM_SPEC.md",
   );
+// The spec lives outside the tracked tree (goal files/); in an
+// exact-tree (git archive) run it is absent and the three spec
+// tests skip by name instead of ENOENTing (gated-queue item G).
+// When the spec IS present (default path or LOGFIG_SPEC) they run
+// and assert exactly as before — the skip fires only on absence.
+const SPEC_PRESENT = existsSync(SPEC);
+const SPEC_SKIP = `[skips when V4_SIM_SPEC.md absent at ${SPEC} — set LOGFIG_SPEC]`;
 const STAGING_PROOF = join(dirname(import.meta.path), "staging_proof.ts");
 const GPUDEFECT_PROOF = join(dirname(import.meta.path), "gpudefect_proof.ts");
 
@@ -92,7 +99,7 @@ function assertFigure(
 }
 
 describe("§6.2 Kookabus delta-log figure (Dec 7 correction)", () => {
-  test("spec §1.3 body states the measured figure", () => {
+  test.skipIf(!SPEC_PRESENT)("spec §1.3 body states the measured figure " + SPEC_SKIP, () => {
     const spec = flat(SPEC);
     const body = section(spec, "### §1.3", "### §1.4");
     // The superseded Nov 28 figure is still NAMED in the body, framed
@@ -111,7 +118,7 @@ describe("§6.2 Kookabus delta-log figure (Dec 7 correction)", () => {
     );
   });
 
-  test("spec §6.3 body states the measured figure", () => {
+  test.skipIf(!SPEC_PRESENT)("spec §6.3 body states the measured figure " + SPEC_SKIP, () => {
     const spec = flat(SPEC);
     const body = section(spec, "### §6.3", "### §6.4");
     // As §1.3: the superseded figure is still named, framed as
@@ -159,7 +166,7 @@ describe("§6.2 Kookabus delta-log figure (Dec 7 correction)", () => {
     expect(MEASURED_MB).toBeLessThan(1121.27);
   });
 
-  test("spec changelog history is preserved (append-only)", () => {
+  test.skipIf(!SPEC_PRESENT)("spec changelog history is preserved (append-only) " + SPEC_SKIP, () => {
     const spec = flat(SPEC);
     // Nov 28 GPU-defect-fix changelog line records what was believed
     // then; the correction goes in the body + a NEW Dec 7 line, never

@@ -29,7 +29,7 @@
 // call (main's test spawns `bun ts/toolpaths.ts` as a subprocess).
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { stockTopMm } from "./gcode";
 import { pocketRings, pocketGeometry, facingRaster, toolpathsEnvelope } from "./toolpaths";
@@ -44,6 +44,17 @@ const CONTAINER_JOB = join(
   "jobs",
   "20261126-175634-real-container",
 );
+
+// The two frozen jobs live outside the tracked tree; in an
+// exact-tree (git archive) run they are absent and the tests that
+// read them skip by name instead of ENOENTing (gated-queue item
+// G). When a job IS present its tests run and assert exactly as
+// before — the skip fires only on absence. The synthetic-job and
+// raster tests are in-tree and always run.
+const DRONE_PRESENT = existsSync(join(DRONE_JOB, "job.json"));
+const CONTAINER_PRESENT = existsSync(join(CONTAINER_JOB, "job.json"));
+const DRONE_SKIP = `[skips when drone job absent at ${join(DRONE_JOB, "job.json")}]`;
+const CONTAINER_SKIP = `[skips when container job absent at ${join(CONTAINER_JOB, "job.json")}]`;
 
 type Op = {
   layer: string;
@@ -147,16 +158,19 @@ function makeSyntheticJob(): string {
 }
 
 describe("B16 bottom-aligned Z + facing", () => {
-  test("stock top is the board thickness in both jobs", () => {
-    expect(stockTopMm(readJob(DRONE_JOB))).toBe(5.0);
-    // The container job suggests 10 mm stock, but the suggestion
-    // never sets the board (B7): the tallest cut part is 9.5,
-    // which is also what the job's stored toolpaths carry
-    // (clearance 14.5, generated pre-B1).
-    expect(stockTopMm(readJob(CONTAINER_JOB))).toBe(9.5);
-  });
+  test.skipIf(!(DRONE_PRESENT && CONTAINER_PRESENT))(
+    "stock top is the board thickness in both jobs " + DRONE_SKIP + " " + CONTAINER_SKIP,
+    () => {
+      expect(stockTopMm(readJob(DRONE_JOB))).toBe(5.0);
+      // The container job suggests 10 mm stock, but the suggestion
+      // never sets the board (B7): the tallest cut part is 9.5,
+      // which is also what the job's stored toolpaths carry
+      // (clearance 14.5, generated pre-B1).
+      expect(stockTopMm(readJob(CONTAINER_JOB))).toBe(9.5);
+    },
+  );
 
-  test("drone 2 mm parts sit on the stock bottom, not buried", () => {
+  test.skipIf(!DRONE_PRESENT)("drone 2 mm parts sit on the stock bottom, not buried " + DRONE_SKIP, () => {
     const job = readJob(DRONE_JOB);
     const stockTop = stockTopMm(job);
     const section = runGenerator(DRONE_JOB);
@@ -192,7 +206,7 @@ describe("B16 bottom-aligned Z + facing", () => {
     // behaviour change.
   }, 30000);
 
-  test("container Top and Bottom sit on the stock bottom, no skin", () => {
+  test.skipIf(!CONTAINER_PRESENT)("container Top and Bottom sit on the stock bottom, no skin " + CONTAINER_SKIP, () => {
     const job = readJob(CONTAINER_JOB);
     const stockTop = stockTopMm(job);
     const section = runGenerator(CONTAINER_JOB);
