@@ -190,6 +190,13 @@ export interface ToolplanSettings {
    * (decideLoopCutDirection) for the placed-0 diagonal.
    * Absent/null = no grain recorded, no flip. */
   grain_direction?: GrainDirection | null;
+  /** Adaptive clearing (v428adaptiveclear), resolved from
+   * toolplan.adaptive_clearing / adaptive_engagement_mm.
+   * Absent/false = conventional rings, byte-identical plans;
+   * planTools stamps clearing:"adaptive" on pocket
+   * rough/endmill layers and estPocket prices the morph. */
+  adaptive_clearing?: boolean;
+  adaptive_engagement_mm?: number | null;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -293,6 +300,9 @@ export function toolplanSettings(
   }
   st.tool_defaults = resolveToolDefaults(crib ?? DEFAULT_TOOL_CRIB, cfg);
   if (cfg.holder !== undefined) st.holder_config = cfg.holder;
+  if (cfg.adaptive_clearing) st.adaptive_clearing = true;
+  if (cfg.adaptive_clearing && cfg.adaptive_engagement_mm !== undefined)
+    st.adaptive_engagement_mm = cfg.adaptive_engagement_mm;
   return st;
 }
 
@@ -11754,6 +11764,38 @@ export function estPocket(
   if (layer.operation === "facing") {
     const facingDepth = layer.est.depth_mm ?? layer.cut_depth;
     if (!(facingDepth > 0) || !Number.isFinite(facingDepth)) return 0;
+  }
+  // Adaptive clearing (v428adaptiveclear): price the morph
+  // spiral with the ring model at engagement pitch (the morph
+  // turns track the offset rings at that pitch) x the measured
+  // morph factor 1.1 (wall + innermost ring traversals vs
+  // conventional ring sum; square/circle probes +9-13% path).
+  // Only where the generator can fly it as far as descriptors
+  // can tell: pocket, no islands, no filled notches, no
+  // overcut, at least two rings fit at engagement pitch.
+  // Elsewhere the generator falls back to conventional rings
+  // by name and the conventional price stands. Ring-topology
+  // change (L-shape) is invisible to descriptors: priced
+  // adaptive, flown conventional — conservative when
+  // engagement < stepover, named residual (ADb).
+  if (
+    st.adaptive_clearing && layer.operation === "pocket" &&
+    overcutMm === 0 && islandCountOf(layer.est) === 0 &&
+    !(layer.est.notches?.length) &&
+    tool.dia_mm > 0 && Number.isFinite(tool.dia_mm)
+  ) {
+    const engagement = st.adaptive_engagement_mm ?? tool.stepover_mm;
+    if (
+      Number.isFinite(engagement) && engagement > 0 &&
+      engagement <= tool.dia_mm &&
+      minWidthMm(layer.est) > 2 * (tool.dia_mm / 2 + Math.max(0, allowance) + engagement)
+    ) {
+      return 1.1 * estPocket(
+        layer, { ...tool, stepover_mm: engagement },
+        { ...st, adaptive_clearing: false },
+        area, allowance, overcutMm, siblings,
+      );
+    }
   }
   // Hostile tool/allowance/overcut guard
   // (v426ringcounthostiletool, ringcollapsecnt §4.4): the
@@ -26771,8 +26813,21 @@ export function planTools(
             // configured direction byte-identical (climb by
             // default in the generator).
             ...(st.cut_direction ? { cut_direction: st.cut_direction } : {}),
+            // Adaptive clearing (v428adaptiveclear): only pocket
+            // rough/endmill layers, only when configured — absent
+            // keeps flag-off plans byte-identical.
+            ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
+              ? {
+                  clearing: "adaptive" as const,
+                  ...(st.adaptive_engagement_mm != null
+                    ? { adaptive_engagement_mm: st.adaptive_engagement_mm }
+                    : {}),
+                }
+              : {}),
             tabs: tabsMemo(e._L),
-            note: e.note,
+            note: st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
+              ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
+              : e.note,
           })),
           tool_changes: changes,
           tools: toolsInOrder.map((t, i) => ({ ...t, tool_number: i + 1 })),

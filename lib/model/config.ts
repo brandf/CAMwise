@@ -239,6 +239,20 @@ export interface ToolplanConfig {
    * 6.35 mm), replacing the labelled default table; null
    * explicitly removes a class's chipload (derivation then
    * refuses feeds_speeds_missing_chipload). */
+  /** Adaptive (constant-engagement morph) pocket clearing
+   * (v428adaptiveclear): true flies the outside-in morph
+   * spiral on eligible pocket rough/endmill layers instead
+   * of concentric offset rings. Default false/absent =
+   * conventional rings, byte-identical plans. Ineligible
+   * loops fall back to conventional rings by name in the
+   * toolpath entry notes, never silently. */
+  adaptive_clearing?: boolean;
+  /** Radial engagement bound for adaptive clearing (mm):
+   * the morph spiral's turn pitch. Null/absent = the tool's
+   * stepover. Must be > 0 and <= tool dia (generator refuses
+   * adaptive_engagement_invalid otherwise). Smaller bounds
+   * engagement further at proportional path/time cost. */
+  adaptive_engagement_mm?: number | null;
   chipload_mm?: ChiploadOverrides;
   /** Machine limits the derivation clamps to (named clamps);
    * absent fields keep the Foreman defaults. */

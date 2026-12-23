@@ -998,6 +998,35 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
       checks.push({ name: "job.tool_plan.cut_direction", ok: false, detail: `layer cut_direction outside "climb" or "conventional": ${bad.join("; ")}` });
     }
   }
+  // Adaptive clearing on the plan layers (v428adaptiveclear):
+  // absent reads as conventional rings; only "adaptive" (with
+  // a positive finite engagement when present) is well-formed
+  // — anything else is tampered/hand-written and the
+  // generator refuses it by name too.
+  {
+    const bad: string[] = [];
+    const tp = (job as { tool_plan?: unknown }).tool_plan;
+    if (isObj(tp) && Array.isArray(tp["plans"])) {
+      for (const plan of tp["plans"] as unknown[]) {
+        if (!isObj(plan) || !Array.isArray(plan["layers"])) continue;
+        for (const layer of plan["layers"] as unknown[]) {
+          if (!isObj(layer)) continue;
+          const v = layer["clearing"];
+          if (v !== undefined && v !== "adaptive")
+            bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: clearing ${JSON.stringify(v)}`);
+          const eng = layer["adaptive_engagement_mm"];
+          if (eng !== undefined &&
+              !(typeof eng === "number" && Number.isFinite(eng) && eng > 0))
+            bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: adaptive_engagement_mm ${JSON.stringify(eng)}`);
+        }
+      }
+    }
+    if (bad.length === 0) {
+      checks.push({ name: "job.tool_plan.clearing", ok: true });
+    } else {
+      checks.push({ name: "job.tool_plan.clearing", ok: false, detail: `layer clearing outside "adaptive" / engagement not positive: ${bad.join("; ")}` });
+    }
+  }
   const hasTp = job.toolpaths !== undefined && job.toolpaths !== null;
   if (version === 3 && !hasTp) {
     checks.push({ name: "job.toolpaths_present", ok: false, detail: "job_version is 3 but toolpaths is absent" });

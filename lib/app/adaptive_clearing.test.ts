@@ -246,8 +246,11 @@ describe("adaptive morph core (unit)", () => {
       expect(s.p.y).toBeGreaterThanOrEqual(3.175 - 0.02);
       expect(s.p.y).toBeLessThanOrEqual(40 - 3.175 + 0.02);
     }
-    for (let x = 0.5; x < 60; x += 1)
-      for (let y = 0.5; y < 40; y += 1) {
+    // Grid inset a tool radius from the walls (the sim probe
+    // form): corner crescents inside that inset are round-tool
+    // geometry, conventional and adaptive alike.
+    for (let x = 3.5; x < 57; x += 1)
+      for (let y = 3.5; y < 37; y += 1) {
         const d = Math.min(...samples.map((s) => Math.hypot(s.p.x - x, s.p.y - y)));
         expect(d, `floor point ${x},${y}`).toBeLessThanOrEqual(3.175);
       }

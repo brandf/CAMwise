@@ -2554,6 +2554,16 @@ export interface PlanLayer {
    * critical edges run with the grain cuts conventional, every
    * other loop cuts this. Absent = "climb". */
   cut_direction?: CutDirection;
+  /** Pocket clearing strategy (v428adaptiveclear): "adaptive"
+   * flies the constant-engagement morph spiral on eligible
+   * loops (conventional fallback by name otherwise). Absent
+   * = conventional offset rings, byte-identical. Planner
+   * stamps it only from config toolplan.adaptive_clearing,
+   * on pocket rough/endmill layers, never finish. */
+  clearing?: "adaptive";
+  /** Radial engagement bound (mm) for adaptive clearing;
+   * absent = tool stepover. */
+  adaptive_engagement_mm?: number;
   tabs: PlanLayerTabs | null;
   note: string;
   /** Setup this layer flies in (v428sidebtoolpaths, F2c):

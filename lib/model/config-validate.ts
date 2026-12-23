@@ -765,6 +765,7 @@ const TOOLPLAN_KEYS = new Set([
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
   "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
   "material_class", "chipload_mm", "machine_limits", "holder",
+  "adaptive_clearing", "adaptive_engagement_mm",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -865,6 +866,17 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       out[key] = v;
     } else if (key === "machine_limits") {
       validateMachineLimits(v, `${where}: toolplan`, configFail);
+      out[key] = v;
+    } else if (key === "adaptive_clearing") {
+      // Adaptive clearing flag (v428adaptiveclear): a bool,
+      // default off (conventional rings byte-identical).
+      if (typeof v !== "boolean") configFail(`${where}: 'adaptive_clearing' must be true/false`);
+      out[key] = v;
+    } else if (key === "adaptive_engagement_mm") {
+      // Radial engagement bound (mm); null = tool stepover.
+      // The per-tool upper bound (<= dia) is the generator's
+      // adaptive_engagement_invalid refusal.
+      if (v !== null) requireNum(value, key, where, 0, true);
       out[key] = v;
     } else if (key === "through_cut_flute") {
       // V4.21d: the flute direction the through-cut tools carry —

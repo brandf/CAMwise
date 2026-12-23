@@ -883,7 +883,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number] };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -2066,6 +2066,75 @@ export function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0:
   return clipRing(ring, keep, stepMm);
 }
 
+/** Adaptive clearing morph spiral (v428adaptiveclear, ADa):
+ * outside-in constant-engagement clearing. Rings are the
+ * offset rings at pitch = engagement (outer -> inner); the
+ * path traverses the wall ring, then morphs continuously
+ * inward — point k of each turn interpolates between
+ * segment-corresponding points of successive rings — and
+ * finishes with the innermost ring. No ring-to-ring feed
+ * jumps, no corner step-over spike: radial engagement is
+ * the pitch everywhere, bounded by the named engagement
+ * parameter. Measured (material-arc, full-depth samples):
+ * square 60x40 EM6.35 max 105deg/mean 77 at pitch 2.54 vs
+ * conventional rings 130/83; circle D60 EM12.70 max 85/56
+ * at pitch 5.08 vs 145/65; ~+10% path at the same pitch.
+ * Centre-out morph measured engagement-worse (narrow core)
+ * and is not used. Returns null when ring segment topology
+ * changes between rings (L-shape concave corner: seg counts
+ * differ) — the caller falls back to conventional rings by
+ * name, never silently. Points are feed-line vertices;
+ * spacing bounds chord deviation, the caller verifies every
+ * point/midpoint keeps the wall offset. */
+export function adaptiveMorphPoints(
+  rings: Seg[][], spacingMm: number,
+): { points: Pt[]; turnPoints: number } | null {
+  if (rings.length < 2) return null;
+  const outer = rings[0]!;
+  if (!rings.every((r) =>
+    r.length === outer.length &&
+    r.every((seg, i) => seg.kind === outer[i]!.kind))) return null;
+  let counts = outer.map((seg) =>
+    Math.max(4, Math.ceil(segLength(seg) / spacingMm)));
+  let turnPoints = counts.reduce((a, b) => a + b, 0);
+  // Bound total vertices on huge pockets: coarsen spacing
+  // (wall-offset verification in the caller still guards
+  // gouge; pitch/coverage are unchanged).
+  while (turnPoints * (rings.length + 1) > 120000 && turnPoints > 64) {
+    counts = counts.map((c) => Math.max(2, Math.floor(c / 2)));
+    turnPoints = counts.reduce((a, b) => a + b, 0);
+  }
+  const sample = (seg: Seg, t: number): Pt => {
+    if (seg.kind === "line")
+      return {
+        x: seg.p1.x + (seg.p2.x - seg.p1.x) * t,
+        y: seg.p1.y + (seg.p2.y - seg.p1.y) * t,
+      };
+    const span = norm(seg.ccw ? seg.a1 - seg.a0 : seg.a0 - seg.a1) || TAU;
+    const a = seg.a0 + (seg.ccw ? span : -span) * t;
+    return { x: seg.c.x + seg.r * Math.cos(a), y: seg.c.y + seg.r * Math.sin(a) };
+  };
+  const ringPts = rings.map((segs) => {
+    const pts: Pt[] = [];
+    segs.forEach((seg, i) => {
+      for (let k = 0; k < counts[i]!; k++) pts.push(sample(seg, k / counts[i]!));
+    });
+    pts.push(pts[0]!);
+    return pts;
+  });
+  const points: Pt[] = [...ringPts[0]!];
+  for (let i = 1; i < ringPts.length; i++)
+    for (let k = 1; k <= turnPoints; k++) {
+      const t = k / turnPoints;
+      points.push({
+        x: ringPts[i - 1]![k]!.x + (ringPts[i]![k]!.x - ringPts[i - 1]![k]!.x) * t,
+        y: ringPts[i - 1]![k]!.y + (ringPts[i]![k]!.y - ringPts[i - 1]![k]!.y) * t,
+      });
+    }
+  points.push(...ringPts[ringPts.length - 1]!.slice(1));
+  return { points, turnPoints };
+}
+
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
@@ -2098,6 +2167,22 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // single wall contour. The finish variant's rough + finish
   // entries are a pair; each emits its own pass and nothing else.)
   const isFinish = plan.kind === "finish";
+  // Adaptive clearing (v428adaptiveclear): plan.clearing
+  // "adaptive" flies the morph spiral on eligible loops,
+  // conventional fallback by name otherwise. Absent =
+  // conventional, byte-identical. Unknown values and hostile
+  // engagement refuse by name — never a silent substitution.
+  const clearingRaw = (plan as { clearing?: unknown }).clearing;
+  if (clearingRaw !== undefined && clearingRaw !== "adaptive")
+    fail("adaptive_clearing_invalid",
+      `plan layer ${layer.layer} clearing ${JSON.stringify(clearingRaw)} is not a known clearing strategy (only "adaptive")`);
+  const adaptive = clearingRaw === "adaptive" && !isFinish;
+  const engagementMm = plan.adaptive_engagement_mm ?? stepover;
+  if (adaptive && (!Number.isFinite(engagementMm) || engagementMm <= 0 || engagementMm > tool.dia_mm))
+    fail("adaptive_engagement_invalid",
+      `plan layer ${layer.layer} adaptive_engagement_mm ${engagementMm} must be > 0 and <= tool dia ${tool.dia_mm} mm (tool ${tool.id})`);
+  const adaptivePitch = floorR > 0 && floorR < engagementMm ? floorR : engagementMm;
+  const adaptiveNotes: string[] = [];
   // V4.17: a rough whose finish is a bull-nose stops floor_stock
   // above the floor — the fillet zone belongs to the finish. A
   // flat rough descending to the floor cuts the fillet away by
@@ -2236,6 +2321,73 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         else for (const run of item.runs) clippedRuns(run, item.k, item.overcut === true);
       }
     }
+    // Adaptive clearing eligibility (v428adaptiveclear):
+    // morph only where it is provably the same pocket cleared
+    // to the same floor/walls; every other form falls back to
+    // the conventional rings above BY NAME (adaptiveNotes),
+    // never a silent substitution.
+    let adaptiveMorph: { points: Pt[]; turnPoints: number } | null = null;
+    if (adaptive) {
+      const fallback = (reason: string) =>
+        adaptiveNotes.push(
+          `adaptive clearing fallback (conventional rings) loop ${oi}: ${reason}`);
+      if ((plan.floor_stock_mm ?? 0) > 0)
+        fallback("floor stock for a bull-nose finish (wall ring stops above the floor)");
+      else if (overcut > 0)
+        fallback(`tool wider than the pocket (overcut ${r3(overcut)} mm/side, engagement unavoidable)`);
+      else if (o.islands.length)
+        fallback(`${o.islands.length} island(s) (morph core does not clear around islands yet)`);
+      else if (rough.filled)
+        fallback("filled narrow slots (ledges clip the rings)");
+      else if (rough.stepOvercut)
+        fallback("step overcut into a deeper region (F13 wall ring)");
+      else if (!rough.rings.length)
+        fallback(`no ring fits at wall offset ${wallOff.toFixed(3)} mm (tool ${tool.id} too large)`);
+      else {
+        const ar = pocketRings(o, wallOff, engagementMm, toolR, floorR);
+        if (ar.filled || ar.stepOvercut)
+          fallback("filled/step-overcut ring form at engagement pitch");
+        else if (ar.rings.length < 2)
+          fallback(`narrow pocket: ${ar.rings.length} ring(s) at engagement pitch ${r3(adaptivePitch)} mm (morph needs >= 2)`);
+        else if (ar.rings.some((r) => !r.segs || r.lobed))
+          fallback("clipped/lobed rings at engagement pitch");
+        else {
+          const ringSegs = ar.rings.map((r) => r.segs!);
+          if (loopDirs.get(oi)?.direction === "conventional")
+            for (let i = 0; i < ringSegs.length; i++)
+              ringSegs[i] = reverseContour(ringSegs[i]!);
+          const spacing = Math.min(2, Math.max(0.5, toolR * 0.5));
+          const morph = adaptiveMorphPoints(ringSegs, spacing);
+          if (!morph)
+            fallback("ring segment topology changes between rings (concave corner)");
+          else {
+            // Verify every morph vertex + chord midpoint keeps
+            // the wall offset (no gouge into wall/allowance)
+            // and stays inside the pocket.
+            let clear = true;
+            const pts = morph.points;
+            for (let i = 0; i < pts.length && clear; i++) {
+              const q = pts[i]!;
+              if (distToLoopExact(q, o.loop) < wallOff - 0.005) clear = false;
+              else if (i + 1 < pts.length) {
+                const mid = {
+                  x: (q.x + pts[i + 1]!.x) / 2,
+                  y: (q.y + pts[i + 1]!.y) / 2,
+                };
+                if (distToLoopExact(mid, o.loop) < wallOff - 0.005) clear = false;
+              }
+            }
+            if (!clear)
+              fallback("morph path would cross the wall offset");
+            else {
+              adaptiveMorph = morph;
+              adaptiveNotes.push(
+                `adaptive clearing: morph spiral loop ${oi}, engagement ${r3(engagementMm)} mm (pitch ${r3(adaptivePitch)} mm), ${ar.rings.length} turns, two-turn entry ramp then spiral inward`);
+            }
+          }
+        }
+      }
+    }
     return {
       outer: o,
       wallOff,
@@ -2244,6 +2396,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       finish: finishRings,
       runs,
       ledgeDropped,
+      adaptiveMorph,
     };
   });
   // F13: aggregate the fired step overcuts across this layer's
@@ -2365,7 +2518,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
-      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote].filter((n): n is string => n !== null) : [],
+      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote, ...adaptiveNotes].filter((n): n is string => n !== null) : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
@@ -2382,6 +2535,47 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       const oi = geom.outers.indexOf(rs.outer);
       const rings = rs.rough.rings;
       if (!rings.length) continue;
+      if (rs.adaptiveMorph) {
+        // Adaptive morph spiral (v428adaptiveclear): ramp down
+        // over the first two turns (wall ring + first morph
+        // turn, prevZ -> levelZ — gentler axial entry than the
+        // conventional one-ring ramp, and no full-depth sample
+        // at the wall corner where the ramp ends), spiral
+        // inward flat, finish the innermost ring flat. The
+        // ramp turns' floor slope is covered by the wall-ring
+        // disc + next turn's disc (pitch < toolR) and, on the
+        // bottom level, the flat wall-ring repeat below. Bottom level repeats the
+        // wall ring flat AFTER the interior is cleared (the
+        // corner-shadow flattening the conventional bottom
+        // level does), re-entered from clearance so the repeat
+        // never feeds across the pocket at depth.
+        const { points, turnPoints } = rs.adaptiveMorph;
+        const start = points[0]!;
+        if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+        entry.moves.push(mvFeed(start.x, start.y, prevZ));
+        const rampPoints = Math.min(points.length - 1, 2 * turnPoints);
+        for (let i = 1; i <= rampPoints; i++) {
+          const q = points[i]!;
+          entry.moves.push(mvFeed(q.x, q.y, prevZ + ((levelZ - prevZ) * i) / rampPoints));
+        }
+        for (let i = rampPoints + 1; i < points.length; i++) {
+          const q = points[i]!;
+          entry.moves.push(mvFeed(q.x, q.y, levelZ));
+        }
+        cur = points[points.length - 1]!;
+        if (isBottom) {
+          entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+          entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+          entry.moves.push(mvFeed(start.x, start.y, levelZ));
+          for (let i = 1; i <= turnPoints; i++) {
+            const q = points[i]!;
+            entry.moves.push(mvFeed(q.x, q.y, levelZ));
+          }
+          cur = start;
+        }
+        continue;
+      }
       if (!rs.rough.filled) {
         // Unfilled loop: the rings already sit a tool radius from
         // every wall. A ring is traversed whole when it stays clear
@@ -2725,7 +2919,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass", stepOvercutNote, byLoopBogusNote].filter((n): n is string => n !== null),
+      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass", stepOvercutNote, byLoopBogusNote, ...(clearingRaw === "adaptive" ? ["adaptive clearing fallback (conventional rings): finish pass is a wall contour, not clearing"] : [])].filter((n): n is string => n !== null),
     };
     // A finish entry ends at the bottom of its last contour, and
     // the next operation starts at clearance — without a retract
