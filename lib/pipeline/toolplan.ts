@@ -76,16 +76,19 @@ import {
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import {
   DEFAULT_TOOL_CRIB,
+  defaultHolder,
   deriveFeedsSpeeds,
   resolveFeedsSpeedsConfig,
   resolveToolDefaults,
   type ChiploadOverrides,
   type FeedsDerivation,
+  type HolderDims,
   type MachineLimits,
   type MaterialClass,
   type ResolvedToolDefaults,
   type ToolCrib,
   type ToolDefaultsSource,
+  type ToolHolder,
 } from "../model/index.ts";
 import {
   DESCRIPTOR_BBOX_SIDE_CAP_MM,
@@ -155,6 +158,11 @@ export interface ToolplanSettings {
    * by tool id — only tools some source touched. Absent/empty
    * = planner defaults everywhere (byte-identical plans). */
   tool_defaults?: Record<string, ResolvedToolDefaults>;
+  /** Global holder override (v428holdercollision,
+   * toolplan.holder), for tools resolveToolDefaults did not
+   * materialize (not in any crib — drills). Known tools get
+   * it through tool_defaults with precedence applied. */
+  holder_config?: HolderDims | null;
   /** Material class for feeds/speeds derivation
    * (v428feedsspeeds), resolved by toolplanSettings from
    * toolplan.material_class. Absent/null = no derivation,
@@ -284,6 +292,7 @@ export function toolplanSettings(
     st.spindle_explicit = explicit.has("spindle_rpm") && cfg.spindle_rpm !== undefined;
   }
   st.tool_defaults = resolveToolDefaults(crib ?? DEFAULT_TOOL_CRIB, cfg);
+  if (cfg.holder !== undefined) st.holder_config = cfg.holder;
   return st;
 }
 
@@ -424,6 +433,37 @@ function toolDefaultsFor(st: ToolplanSettings, ids: string[]): ResolvedToolDefau
 
 type DefaultsSourceMap = NonNullable<PlanTool["defaults_source"]>;
 
+/** The holder a plan tool carries (v428holdercollision):
+ * per-field precedence override > global config > crib >
+ * labelled default-unproven. resolveToolDefaults already
+ * applied override/global/crib for known ids; the global
+ * config fallback here covers tools no crib lists (drills),
+ * and any field still absent takes the labelled default —
+ * never a silent invented measurement. */
+function holderFor(
+  st: ToolplanSettings,
+  d: ResolvedToolDefaults,
+  diaMm: number,
+): ToolHolder {
+  const fallback = defaultHolder(diaMm);
+  const holder: ToolHolder = {
+    dia_mm: fallback.dia_mm,
+    length_mm: fallback.length_mm,
+    sources: { ...fallback.sources },
+  };
+  for (const field of ["dia_mm", "length_mm"] as const) {
+    if (st.holder_config?.[field] !== undefined) {
+      holder[field] = st.holder_config[field]!;
+      holder.sources[field] = "config";
+    }
+    if (d.holder?.[field] !== undefined) {
+      holder[field] = d.holder[field]!;
+      holder.sources[field] = d.holder_sources?.[field] ?? "crib";
+    }
+  }
+  return holder;
+}
+
 /** The rates every make* shares, crib-aware (v428toolcrib)
  * and material-aware (v428feedsspeeds): resolved per-tool
  * defaults (override > config > crib) over the settings
@@ -450,6 +490,7 @@ function cribRates(
   stepoverPct: number | null;
   defaultsSource: DefaultsSourceMap | undefined;
   feedsDerivation: FeedsDerivation | undefined;
+  holder: ToolHolder;
 } {
   const d = toolDefaultsFor(st, ids);
   const sources: DefaultsSourceMap = {};
@@ -498,6 +539,7 @@ function cribRates(
     stepoverPct,
     defaultsSource: Object.keys(sources).length > 0 ? sources : undefined,
     feedsDerivation,
+    holder: holderFor(st, d, diaMm),
   };
 }
 
@@ -536,6 +578,7 @@ export function makeEndmill(
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
   };
 }
 
@@ -603,6 +646,7 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
   };
 }
 
@@ -658,6 +702,7 @@ export function makeBallNosePlanTool(diaMm: number, st: ToolplanSettings): PlanT
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
   };
 }
 
@@ -696,6 +741,7 @@ export function makeBullNosePlanTool(diaMm: number, cornerRadiusMm: number, st: 
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
   };
 }
 
@@ -730,6 +776,7 @@ export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
     tool_number: 0,
     peck: true,
     ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
+    holder: holderFor(st, d, diaMm),
   };
 }
 

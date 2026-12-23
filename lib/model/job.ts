@@ -27,7 +27,7 @@
 
 import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
-import type { ToolDefaultsSource } from "./tool_crib.ts";
+import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
 import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
 
@@ -2610,6 +2610,13 @@ export interface PlanTool {
    * (override/crib/config/planner formula supplied the rates).
    * Surfaced in the setup packet. */
   feeds_derivation?: FeedsDerivation;
+  /** Holder/shank dims (v428holdercollision): dia + exposed
+   * length (tip to holder face) with per-field sources —
+   * crib / config / config-override / labelled
+   * default-unproven. Stamped on every newly planned tool;
+   * absent on pre-slice stored plans, whose sim verify
+   * carries no holder section (byte-identical). */
+  holder?: ToolHolder;
 }
 
 /** One deliberate overcut (B24): a pocket/slot cut with a
@@ -3149,6 +3156,51 @@ export interface ClampCollisionSection {
   collisions: ClampCollisionEntry[];
 }
 
+/** One holder-cylinder overlap (v428holdercollision, COb):
+ * the holder body (radius holder_dia_mm/2, bottom face at
+ * tip_z + holder_length_mm) against a clamp box or the
+ * stock top/footprint. Clearance is signed: negative is
+ * overlap; the section's min_clearance_mm is the smallest
+ * signed clearance over every move (vertical gap when the
+ * holder passes over the box, XY gap when beside it). */
+export interface HolderCollisionEntry {
+  target: "clamp" | "stock_top";
+  clamp_id: string | null;
+  clamp_index: number | null;
+  clamp_x_mm: number | null;
+  clamp_y_mm: number | null;
+  clamp_sheet: number | null;
+  move_index: number;
+  type: "rapid" | "feed" | "arc";
+  operation: string;
+  layer: string;
+  tool_id: string;
+  holder_dia_mm: number;
+  holder_length_mm: number;
+  clearance_mm: number;
+}
+
+/** The holder-collision section, written beside `sim` by
+ * `camwise sim --verify` when the chosen plan's tools carry
+ * holder dims and (clamps are placed or a stock collision
+ * fired). A "fail" verdict never posts: cmdSim strips the
+ * sim fingerprint and throws `holder_collision`. Absent on
+ * pre-slice jobs with no holder data (byte-identical). */
+export interface HolderCollisionSection {
+  verdict: "pass" | "fail";
+  clamps_checked: number;
+  moves_checked: number;
+  tools_checked: number;
+  tools_without_holder: string[];
+  collision_count: number;
+  clamp_collision_count: number;
+  stock_collision_count: number;
+  min_clearance_mm: number | null;
+  min_clamp_clearance_mm: number | null;
+  min_stock_clearance_mm: number | null;
+  collisions: HolderCollisionEntry[];
+}
+
 /** One library as snapshotted into the job at plan time: its
  * load status, hash, and contents when loaded. Best-effort:
  * a missing file is "unavailable", a file that fails
@@ -3312,6 +3364,11 @@ export interface Job {
    * present only after `camwise sim --verify` on a job with
    * placed clamps; absent otherwise (byte-identical). */
   clamp_collision?: ClampCollisionSection;
+  /** The holder-collision verdict (v428holdercollision,
+   * COb): present only after `camwise sim --verify` on a
+   * job whose plan tools carry holder dims; absent
+   * otherwise (byte-identical). */
+  holder_collision?: HolderCollisionSection;
   flags: string[];
   /** The recorded answer to an AUTO-ORIENT AMBIGUOUS question
    * (B15, V4.25): which side the user chose up, or null when

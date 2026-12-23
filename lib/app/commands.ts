@@ -942,6 +942,10 @@ function dropStaleSimStamps(
     delete job["clamp_collision"];
     dropped = true;
   }
+  if (job["holder_collision"] != null) {
+    delete job["holder_collision"];
+    dropped = true;
+  }
   const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
   for (const e of entries) {
     if (isObj(e) && e["verified"] === true) {
@@ -1506,8 +1510,15 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   const clampSection = isObj(body["clamp_collision"])
     ? (body["clamp_collision"] as Obj) : null;
   const clampFailed = clampSection !== null && clampSection["verdict"] === "fail";
+  // Holder collision (v428holdercollision, COb): same gate
+  // rule — a holder/shank cylinder overlapping a clamp or
+  // the stock top crashes on the machine even when the
+  // cutter clears, so no fingerprint stamps.
+  const holderSection = isObj(body["holder_collision"])
+    ? (body["holder_collision"] as Obj) : null;
+  const holderFailed = holderSection !== null && holderSection["verdict"] === "fail";
   const simSection = isObj(body["sim"]) ? { ...(body["sim"] as Obj) } : {};
-  if (validationFailed || clampFailed) delete simSection["toolpaths_sha256"];
+  if (validationFailed || clampFailed || holderFailed) delete simSection["toolpaths_sha256"];
   job["sim"] = simSection;
   // Check B (F10): the validation section lands beside `sim`
   // once check A passes — a failed check A is never diagnosed
@@ -1519,6 +1530,8 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   // clamps that no longer exist.
   if (clampSection !== null) job["clamp_collision"] = clampSection;
   else delete job["clamp_collision"];
+  if (holderSection !== null) job["holder_collision"] = holderSection;
+  else delete job["holder_collision"];
   // Refresh the derived motion record first (the cmdGcode pattern):
   // a motion-only-stale stored job sims and stamps fresh, instead
   // of refusing at publish with the old stamps left on disk.
@@ -1574,6 +1587,14 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
         `min clearance ${clampSection["min_clearance_mm"] ?? "?"} mm)`,
     );
   }
+  if (holderSection !== null) {
+    lines.push(
+      `  holder collision: ${holderSection["verdict"] ?? "?"} ` +
+        `(${holderSection["clamps_checked"] ?? "?"} clamps, ` +
+        `${holderSection["collision_count"] ?? "?"} collisions, ` +
+        `min clearance ${holderSection["min_clearance_mm"] ?? "?"} mm)`,
+    );
+  }
   if (clampFailed) {
     if (!ctx.json) console.log(lines.join("\n"));
     throw new CamwiseError(
@@ -1581,6 +1602,16 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
       `clamp collision for ${jobDir}: ${typeof body["message"] === "string" ? body["message"] : "tool cylinder overlaps a placed clamp"}` +
         (validationFailed ? "; stock validation also failed — see job.json \"validation\"" : "") +
         `; see job.json "clamp_collision"`,
+      1,
+    );
+  }
+  if (holderFailed) {
+    if (!ctx.json) console.log(lines.join("\n"));
+    throw new CamwiseError(
+      "holder_collision",
+      `holder collision for ${jobDir}: ${typeof body["message"] === "string" ? body["message"] : "holder cylinder overlaps a placed clamp or the stock top"}` +
+        (validationFailed ? "; stock validation also failed — see job.json \"validation\"" : "") +
+        `; see job.json "holder_collision"`,
       1,
     );
   }

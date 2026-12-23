@@ -74,7 +74,7 @@ import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync
 import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
-import { checkClampCollisions } from "./clamp_check.ts";
+import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
 import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
@@ -673,14 +673,17 @@ type LayerResult = {
 
 /** Verify a job's sim against the intended geometry,
  * in-process. Returns the CLI envelope: the verdict object
- * ({ok:true/false, error: null/"sim_mismatch"/"clamp_collision",
- * message, sim, timing, seek, layers, global, counts}) — ok is
- * the stock-match verdict (check A), not just success. When the
- * job carries placed clamps the envelope also carries
- * `clamp_collision` (the tool-cylinder check, COa) and
- * `verified` (check A AND check B AND no clamp collision);
- * a clamp collision with matching stock is ok:true,
- * verified:false, error:"clamp_collision". On a named failure
+ * ({ok:true/false, error: null/"sim_mismatch"/"clamp_collision"/
+ * "holder_collision", message, sim, timing, seek, layers,
+ * global, counts}) — ok is the stock-match verdict (check A),
+ * not just success. When the job carries placed clamps the
+ * envelope also carries `clamp_collision` (the tool-cylinder
+ * check, COa) and `verified` (check A AND check B AND no
+ * clamp/holder collision); when the plan tools carry holder
+ * dims it also carries `holder_collision` (the holder/shank
+ * check, COb). A clamp/holder collision with matching stock
+ * is ok:true, verified:false, error naming the collision.
+ * On a named failure
  * or an internal error it returns the {ok:false, error,
  * message} envelope instead. On PASS it writes the delta log
  * (sim/delta.bin) into the job dir, as the subprocess did.
@@ -1746,6 +1749,109 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         `${firstCollision.layer}, ${firstCollision.toolId}, clearance ${r3(firstCollision.clearanceMm)} mm); ` +
         `${clampSummary.collisionCount} colliding move/clamp overlap(s) — move the clamp or re-run guides`
       : null;
+    // Holder collision (v428holdercollision, COb): the
+    // holder/shank cylinder (dims stamped on the chosen
+    // plan's tools at plan time — crib/config/labelled
+    // default) against the same clamp boxes and the stock
+    // top. A holder strike is a named verify failure beside
+    // clamp_collision: `verified` requires no holder
+    // collision and cmdSim strips the fingerprint + throws
+    // `holder_collision`. No holder data on any plan tool
+    // (pre-slice stored job): no section, byte-identical
+    // envelope. Holder data but no placed clamps and no
+    // stock collision: also no section (the clean no-clamp
+    // envelope is unchanged); a stock-top strike still
+    // names itself. Multi-sheet jobs skip the stock rect
+    // (coordinates are per-sheet; the clamp check pairs by
+    // sheet) — stated residual.
+    const holderByTool = new Map<string, { dia_mm: number; length_mm: number }>();
+    {
+      const tpHolder = job.tool_plan as
+        | { chosen?: unknown; plans?: { id?: unknown; tools?: { id?: unknown; holder?: { dia_mm?: unknown; length_mm?: unknown } }[] }[] }
+        | undefined;
+      const plans = tpHolder?.plans ?? [];
+      const chosenPlan = plans.find((p) => p.id === tpHolder?.chosen)
+        ?? plans[Math.max(0, Math.min(plans.length - 1,
+          (typeof tpHolder?.chosen === "string" ? tpHolder.chosen.charCodeAt(0) : 65) - 65))];
+      for (const t of chosenPlan?.tools ?? []) {
+        if (typeof t.id === "string"
+          && typeof t.holder?.dia_mm === "number" && t.holder.dia_mm > 0
+          && typeof t.holder?.length_mm === "number" && t.holder.length_mm > 0) {
+          holderByTool.set(t.id, {
+            dia_mm: t.holder.dia_mm, length_mm: t.holder.length_mm,
+          });
+        }
+      }
+    }
+    const holderSummary = holderByTool.size > 0
+      ? checkHolderCollisions(
+          flat, boxes,
+          (toolId) => holderByTool.get(toolId) ?? null,
+          {
+            stock: sheetByLayer.size > 0 ? null : {
+              x0Mm: prep.stock.x_min,
+              y0Mm: prep.stock.y_min,
+              x1Mm: prep.stock.x_min + prep.stock.x_mm,
+              y1Mm: prep.stock.y_min + prep.stock.y_mm,
+              topMm: prep.stock.top_mm,
+            },
+            opSheet: (layer) => sheetByLayer.get(layer) ?? null,
+            boxesForLayer: twoSided ? mirroredBoxes : undefined,
+          },
+        )
+      : null;
+    const holderSection = holderSummary === null
+      || (boxes.length === 0 && holderSummary.verdict === "pass")
+      ? null
+      : {
+          verdict: holderSummary.verdict,
+          clamps_checked: holderSummary.clampsChecked,
+          moves_checked: holderSummary.movesChecked,
+          tools_checked: holderSummary.toolsChecked,
+          tools_without_holder: holderSummary.toolsWithoutHolder,
+          collision_count: holderSummary.collisionCount,
+          clamp_collision_count: holderSummary.clampCollisionCount,
+          stock_collision_count: holderSummary.stockCollisionCount,
+          min_clearance_mm: holderSummary.minClearanceMm === null
+            ? null : r3(holderSummary.minClearanceMm),
+          min_clamp_clearance_mm: holderSummary.minClampClearanceMm === null
+            ? null : r3(holderSummary.minClampClearanceMm),
+          min_stock_clearance_mm: holderSummary.minStockClearanceMm === null
+            ? null : r3(holderSummary.minStockClearanceMm),
+          collisions: holderSummary.collisions.map((c) => ({
+            target: c.target,
+            clamp_id: c.clampId,
+            clamp_index: c.clampIndex,
+            clamp_x_mm: c.clampXMm,
+            clamp_y_mm: c.clampYMm,
+            clamp_sheet: c.clampSheet,
+            move_index: c.moveIndex,
+            type: c.type,
+            operation: c.operation,
+            layer: c.layer,
+            tool_id: c.toolId,
+            holder_dia_mm: c.holderDiaMm,
+            holder_length_mm: c.holderLengthMm,
+            clearance_mm: r3(c.clearanceMm),
+          })),
+        };
+    const holderFail = holderSummary !== null && holderSummary.verdict === "fail";
+    const firstHolderCollision = holderSummary?.collisions.find((c) => c.target === "clamp")
+      ?? holderSummary?.collisions[0];
+    const holderMessage = holderFail && firstHolderCollision
+      ? `holder_collision: holder cylinder (dia ${firstHolderCollision.holderDiaMm} mm, ` +
+        `stickout ${firstHolderCollision.holderLengthMm} mm, ${firstHolderCollision.toolId}) overlaps ` +
+        (firstHolderCollision.target === "clamp"
+          ? `clamp ${firstHolderCollision.clampId} (clamp ${(firstHolderCollision.clampIndex ?? 0) + 1} ` +
+            `at ${firstHolderCollision.clampXMm}, ${firstHolderCollision.clampYMm})`
+          : "the stock top") +
+        ` at move ${firstHolderCollision.moveIndex} (${firstHolderCollision.type}, ` +
+        `${firstHolderCollision.operation} ${firstHolderCollision.layer}, ` +
+        `clearance ${r3(firstHolderCollision.clearanceMm)} mm); ` +
+        `${holderSummary.collisionCount} colliding move overlap(s) ` +
+        `(${holderSummary.clampCollisionCount} clamp, ${holderSummary.stockCollisionCount} stock top) — ` +
+        `move the clamp, record a longer stickout, or re-run guides`
+      : null;
     cleanupTmpSnapshots();
     // Side-B verdict (F2d): verified:true only when BOTH
     // sides verify — a side-B failure is a named error
@@ -1758,18 +1864,21 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const sideBFirst = sideBFail ? sideB.failures[0] : undefined;
     return {
       ok,
-      ...(clampSection === null && sideB === null ? {} : {
+      ...(clampSection === null && holderSection === null && sideB === null ? {} : {
         verified:
-          ok && validation?.verdict !== "fail" && !clampFail && !sideBFail,
+          ok && validation?.verdict !== "fail" && !clampFail && !holderFail && !sideBFail,
         ...(clampSection === null ? {} : { clamp_collision: clampSection }),
+        ...(holderSection === null ? {} : { holder_collision: holderSection }),
       }),
       error: !ok
         ? (sideBFirst?.code ?? "sim_mismatch")
         : clampFail
           ? "clamp_collision"
-          : sideBFirst
-            ? sideBFirst.code
-            : null,
+          : holderFail
+            ? "holder_collision"
+            : sideBFirst
+              ? sideBFirst.code
+              : null,
       message: [
         ok
           ? `simmed stock matches the intended geometry (${totalProbes} probes, 0 failed; ${gougeColumns} gouge columns; ${boundaryColumns} boundary columns within ${r3(boundaryTol)} mm of a wall, excused)`
@@ -1779,6 +1888,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             ].join("; "),
         ...(sideB ? [sideB.reason] : []),
         ...(clampMessage ? [clampMessage] : []),
+        ...(holderMessage ? [holderMessage] : []),
       ].join("; "),
       job_id: loaded.job_id,
       sim: simSection,

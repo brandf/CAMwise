@@ -604,6 +604,254 @@ export function checkClampCollisions(
   };
 }
 
+// ---------------------------------------------------------------- holder
+//
+// The holder/shank collision check (v428holdercollision,
+// COb): the tool cylinder above is the cutter; the holder
+// is the larger-diameter body above the flute — collet nut
+// or chuck — whose strike on a clamp or the stock top is
+// the classic first-live-cut failure the tool check cannot
+// see (the cutter clears, the holder does not). Model: a
+// cylinder of radius holder dia/2 whose bottom face rides
+// at tip_z + holder length (the exposed stickout recorded
+// per tool in the crib/config/plan), extending upward. It
+// overlaps a clamp box (bed to stock top, the minimum
+// column) exactly when the bottom face is below the box
+// top AND the axis XY distance to the footprint rect is
+// under the holder radius; likewise the stock top over
+// the stock footprint (conservative: against the stock
+// top plane, not the remaining material — a wide cleared
+// pocket the holder could descend into still reads as a
+// stock collision when the stickout is shorter than the
+// cut depth; record a longer stickout if that is the real
+// setup). Clearance is signed and always reported when a
+// holder is known: XY gap (segment-to-rect minus radius,
+// over the portion with the bottom face at/below the box
+// top, arc sagitta subtracted as in the tool check) when
+// the holder reaches the box's height, else the vertical
+// gap of the bottom face above the box top (combined
+// Euclidean with the XY gap when both separate — a lower
+// bound, conservative). Collision is clearance < -1e-9;
+// a graze (0) passes and reports 0. A tool with no holder
+// data is named in toolsWithoutHolder and not checked —
+// dims are never invented here (the plan stamps labelled
+// defaults; a pre-slice stored job simply has none).
+
+export type HolderDimsLike = { dia_mm: number; length_mm: number };
+
+export type HolderStockRect = {
+  x0Mm: number; y0Mm: number; x1Mm: number; y1Mm: number; topMm: number;
+};
+
+export type HolderCollision = {
+  target: "clamp" | "stock_top";
+  clampId: string | null;
+  clampIndex: number | null;
+  clampXMm: number | null;
+  clampYMm: number | null;
+  clampSheet: number | null;
+  moveIndex: number;
+  type: "rapid" | "feed" | "arc";
+  operation: string;
+  layer: string;
+  toolId: string;
+  holderDiaMm: number;
+  holderLengthMm: number;
+  clearanceMm: number;
+};
+
+export type HolderCollisionSummary = {
+  verdict: "pass" | "fail";
+  clampsChecked: number;
+  movesChecked: number;
+  toolsChecked: number;
+  toolsWithoutHolder: string[];
+  collisionCount: number;
+  clampCollisionCount: number;
+  stockCollisionCount: number;
+  collisions: HolderCollision[];
+  minClearanceMm: number | null;
+  minClampClearanceMm: number | null;
+  minStockClearanceMm: number | null;
+};
+
+/** Signed holder clearance of one chord against one rect
+ * top: see the model note above. `tipTopZ` is the tip z at
+ * which the holder bottom face reaches the box top. */
+function holderChordClearance(
+  a: Pt3, b: Pt3,
+  x0: number, y0: number, x1: number, y1: number,
+  boxTop: number, radius: number, lengthMm: number, sagitta: number,
+): number {
+  const clipped = clipBelowTop(a, b, boxTop - lengthMm);
+  if (clipped) {
+    const [ca, cb] = clipped;
+    return segmentRectDistance2D(ca, cb, x0, y0, x1, y1) - radius - sagitta;
+  }
+  // Holder bottom face stays above the box top on this
+  // chord: vertical gap, combined with the XY gap when the
+  // cylinder also misses sideways.
+  const dz = Math.min(a.z, b.z) + lengthMm - boxTop;
+  const g = segmentRectDistance2D(a, b, x0, y0, x1, y1) - radius - sagitta;
+  return g > 0 ? Math.hypot(g, dz) : dz;
+}
+
+/** Holder-cylinder vs clamp boxes + stock top over a job's
+ * flattened toolpaths. `holderForTool` resolves a tool id
+ * to its recorded holder dims (null = no data, named and
+ * unchecked). Sheet/box resolution mirrors
+ * checkClampCollisions. Pure, same frame rule. */
+export function checkHolderCollisions(
+  flat: FlatToolpaths,
+  boxes: ClampBox[],
+  holderForTool: (toolId: string) => HolderDimsLike | null,
+  opts?: {
+    stock?: HolderStockRect | null;
+    opSheet?: (layer: string) => number | null;
+    boxesForLayer?: (layer: string) => ClampBox[] | null;
+  },
+): HolderCollisionSummary {
+  // Clamp hits list before stock hits (the cap must never
+  // crowd out the named clamp the operator moves).
+  const clampCollisions: HolderCollision[] = [];
+  const stockCollisions: HolderCollision[] = [];
+  let clampCollisionCount = 0;
+  let stockCollisionCount = 0;
+  let minClamp: number | null = null;
+  let minStock: number | null = null;
+  const toolsChecked = new Set<string>();
+  const toolsWithout = new Set<string>();
+  const stock = opts?.stock ?? null;
+  const toRects = (list: ClampBox[]) =>
+    list.map((box) => ({
+      box,
+      x0: box.xMm - box.wMm / 2, x1: box.xMm + box.wMm / 2,
+      y0: box.yMm - box.dMm / 2, y1: box.yMm + box.dMm / 2,
+    }));
+  const rects = toRects(boxes);
+  const rectCache = new Map<string, ReturnType<typeof toRects>>();
+  const rectsFor = (layer: string | undefined) => {
+    if (!opts?.boxesForLayer || layer === undefined) return rects;
+    let cached = rectCache.get(layer);
+    if (!cached) {
+      const list = opts.boxesForLayer(layer);
+      cached = list ? toRects(list) : rects;
+      rectCache.set(layer, cached);
+    }
+    return cached;
+  };
+  for (const move of flat.moves) {
+    const op = flat.operations[move.opIndex];
+    const toolId = op ? op.toolId : "?";
+    const holder = op ? holderForTool(toolId) : null;
+    if (!holder || !(holder.dia_mm > 0) || !(holder.length_mm > 0)) {
+      if (op) toolsWithout.add(toolId);
+      continue;
+    }
+    toolsChecked.add(toolId);
+    const radius = holder.dia_mm / 2;
+    let stepDeg = ARC_SAMPLE_DEG;
+    let sagitta = 0;
+    if (move.t === "arc" && move.radius != null && move.radius > COLLISION_SAGITTA_MM) {
+      const half = Math.acos(1 - COLLISION_SAGITTA_MM / move.radius);
+      stepDeg = Math.min(ARC_SAMPLE_DEG, (half * 2 * 180) / Math.PI);
+      sagitta = COLLISION_SAGITTA_MM;
+    }
+    const moveSheet = op && opts?.opSheet ? opts.opSheet(op.layer) : null;
+    const moveRects = rectsFor(op?.layer);
+    const pts = sampleMove(move, stepDeg);
+    // Worst clearance per clamp for this move, plus stock.
+    const worstClamp = new Map<number, number>();
+    let worstStock: number | null = null;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      for (let ci = 0; ci < moveRects.length; ci++) {
+        const r = moveRects[ci]!;
+        if (r.box.sheet != null && moveSheet != null && r.box.sheet !== moveSheet) {
+          continue;
+        }
+        const clearance = holderChordClearance(
+          a, b, r.x0, r.y0, r.x1, r.y1,
+          r.box.z1Mm, radius, holder.length_mm, sagitta,
+        );
+        if (minClamp === null || clearance < minClamp) minClamp = clearance;
+        const prev = worstClamp.get(ci);
+        if (prev === undefined || clearance < prev) worstClamp.set(ci, clearance);
+      }
+      if (stock) {
+        const clearance = holderChordClearance(
+          a, b, stock.x0Mm, stock.y0Mm, stock.x1Mm, stock.y1Mm,
+          stock.topMm, radius, holder.length_mm, sagitta,
+        );
+        if (minStock === null || clearance < minStock) minStock = clearance;
+        if (worstStock === null || clearance < worstStock) worstStock = clearance;
+      }
+    }
+    for (const [ci, clearance] of worstClamp) {
+      if (clearance >= -1e-9) continue;
+      clampCollisionCount++;
+      if (clampCollisions.length < CLAMP_COLLISION_LIST_CAP) {
+        const box = moveRects[ci]!.box;
+        clampCollisions.push({
+          target: "clamp",
+          clampId: box.id,
+          clampIndex: ci,
+          clampXMm: box.xMm,
+          clampYMm: box.yMm,
+          clampSheet: box.sheet ?? null,
+          moveIndex: move.index,
+          type: move.t,
+          operation: op ? op.operation : "?",
+          layer: op ? op.layer : "?",
+          toolId,
+          holderDiaMm: holder.dia_mm,
+          holderLengthMm: holder.length_mm,
+          clearanceMm: clearance,
+        });
+      }
+    }
+    if (worstStock !== null && worstStock < -1e-9) {
+      stockCollisionCount++;
+      if (stockCollisions.length < CLAMP_COLLISION_LIST_CAP) {
+        stockCollisions.push({
+          target: "stock_top",
+          clampId: null,
+          clampIndex: null,
+          clampXMm: null,
+          clampYMm: null,
+          clampSheet: null,
+          moveIndex: move.index,
+          type: move.t,
+          operation: op ? op.operation : "?",
+          layer: op ? op.layer : "?",
+          toolId,
+          holderDiaMm: holder.dia_mm,
+          holderLengthMm: holder.length_mm,
+          clearanceMm: worstStock,
+        });
+      }
+    }
+  }
+  const collisionCount = clampCollisionCount + stockCollisionCount;
+  const mins = [minClamp, minStock].filter((v): v is number => v !== null);
+  return {
+    verdict: collisionCount > 0 ? "fail" : "pass",
+    clampsChecked: boxes.length,
+    movesChecked: flat.moves.length,
+    toolsChecked: toolsChecked.size,
+    toolsWithoutHolder: [...toolsWithout].sort(),
+    collisionCount,
+    clampCollisionCount,
+    stockCollisionCount,
+    collisions: [...clampCollisions, ...stockCollisions]
+      .slice(0, CLAMP_COLLISION_LIST_CAP),
+    minClearanceMm: mins.length ? Math.min(...mins) : null,
+    minClampClearanceMm: minClamp,
+    minStockClearanceMm: minStock,
+  };
+}
+
 const fmt1 = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
 
 /** The one-line summary the view shows (move numbers are

@@ -14,7 +14,7 @@ export type { CutDirection };
 // except the z_zero fallback.
 
 import type { FluteDirection } from "./tools.ts";
-import type { ToolCrib, ToolOverride } from "./tool_crib.ts";
+import type { HolderDims, ToolCrib, ToolOverride } from "./tool_crib.ts";
 import type { ChiploadOverrides, MachineLimits, MaterialClass } from "./feeds_speeds.ts";
 
 /** How a clamp holds the sheet (V3.16 contact-balance model).
@@ -224,6 +224,12 @@ export interface ToolplanConfig {
    * and the global values above. The id must name a crib or
    * default-crib tool (tool_crib_unknown_tool otherwise). */
   tool_overrides?: Record<string, ToolOverride>;
+  /** Global holder/shank override (v428holdercollision):
+   * holder dia + exposed length (tip to holder face) for
+   * every tool, winning over crib holder dims and losing to
+   * a per-tool override's holder. Null/absent = crib holder
+   * or the labelled default-unproven holder. */
+  holder?: HolderDims | null;
   /** Material class for feeds/speeds derivation
    * (v428feedsspeeds): softwood/hardwood/ply/mdf/acrylic.
    * Null/absent = no derivation, planner-default feeds

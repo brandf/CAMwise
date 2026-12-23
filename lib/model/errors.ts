@@ -85,6 +85,9 @@ export type CamwiseErrorName =
   // sim verify: tool cylinder overlaps a placed clamp box
   // (v428clampcollision, COa)
   | "clamp_collision"
+  // sim verify: holder/shank cylinder overlaps a clamp box
+  // or the stock top (v428holdercollision, COb)
+  | "holder_collision"
   // guides (mldxf_guides.py — verified against its GuidesError
   // names; V4.8 ports the module whole)
   | "guides_margin_too_small"

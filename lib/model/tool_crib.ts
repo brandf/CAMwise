@@ -59,6 +59,55 @@ export interface ToolCribFeeds {
   stepover_pct?: number;
 }
 
+/** Holder/shank dimensions (v428holdercollision, COb): the
+ * larger-diameter body above the flute. dia_mm is the holder
+ * (collet nut / chuck) diameter; length_mm is the EXPOSED
+ * length from the tool tip to the holder face (stickout) —
+ * the dimension that positions the holder cylinder for the
+ * sim-verify collision check (bottom face at tip_z +
+ * length_mm, extending up). The holder body's own length
+ * upward never reaches a clamp box (bed to stock top) or
+ * the stock top, so it is not modelled. Either field may be
+ * recorded alone; the other falls through the precedence. */
+export interface HolderDims {
+  dia_mm?: number;
+  length_mm?: number;
+}
+
+/** Where a holder field's value came from.
+ * "default-unproven" is the labelled sane default below —
+ * never a measured holder. */
+export type HolderSource = "crib" | "config" | "config-override" | "default-unproven";
+
+/** A plan tool's resolved holder: both dims present, each
+ * with its source. Stamped on every plan tool so sim verify
+ * checks the holder the plan actually assumed. */
+export interface ToolHolder {
+  dia_mm: number;
+  length_mm: number;
+  sources: { dia_mm: HolderSource; length_mm: HolderSource };
+}
+
+/** Labelled default holder (v428holdercollision): a 3/4in
+ * collet-nut-class body on 1in of stickout — sane for a
+ * trim-router spindle, explicitly NOT measured on Brandon's
+ * tools. Record the real holder in the crib or config; the
+ * source label travels with the number so nobody mistakes
+ * the default for a measurement. The diameter never reads
+ * narrower than the cutter itself. */
+export const DEFAULT_HOLDER_DIA_MM = 19.05;
+export const DEFAULT_HOLDER_LENGTH_MM = 25.4;
+export const DEFAULT_HOLDER_PROVENANCE =
+  "default-unproven: 19.05 mm holder dia / 25.4 mm stickout assumed, not measured — record the real holder in the tool crib or toolplan.holder";
+
+export function defaultHolder(toolDiaMm: number): ToolHolder {
+  return {
+    dia_mm: Math.max(DEFAULT_HOLDER_DIA_MM, toolDiaMm),
+    length_mm: DEFAULT_HOLDER_LENGTH_MM,
+    sources: { dia_mm: "default-unproven", length_mm: "default-unproven" },
+  };
+}
+
 /** One crib entry. The id carries the diameter (EM6.35,
  * D2.25, BN6.35, BR6.35R2.00, VB90-6.35); native_label is the
  * compact native designation and must agree with dia_mm. */
@@ -69,6 +118,8 @@ export interface ToolCribEntry {
   native_label: string;
   notes?: string;
   feeds?: ToolCribFeeds;
+  /** Recorded holder/shank dims (v428holdercollision). */
+  holder?: HolderDims;
   /** Endmill-only flute direction (V4.21d). */
   flute?: FluteDirection | null;
   /** Bull-nose corner radius (required for kind bull-nose,
@@ -93,9 +144,11 @@ export interface ToolCrib {
 export type ToolDefaultsSource = "crib" | "config" | "config-override" | "material-derived";
 
 /** A per-tool config override (toolplan.tool_overrides[<id>]):
- * same fields as crib feeds, wins over crib and global
- * config. */
-export type ToolOverride = ToolCribFeeds;
+ * same fields as crib feeds plus holder dims, wins over
+ * crib and global config. */
+export interface ToolOverride extends ToolCribFeeds {
+  holder?: HolderDims;
+}
 
 /** Resolved per-tool defaults for the planner: only fields a
  * crib/config/override supplied, with their sources. Absent
@@ -107,6 +160,11 @@ export interface ResolvedToolDefaults {
   stepdown_mm?: number;
   stepover_pct?: number;
   sources: Partial<Record<keyof ToolCribFeeds, ToolDefaultsSource>>;
+  /** Holder dims a non-default source supplied, per field
+   * (v428holdercollision): override > global config > crib.
+   * Absent fields take the labelled default at plan time. */
+  holder?: HolderDims;
+  holder_sources?: Partial<Record<keyof HolderDims, HolderSource>>;
 }
 
 /** The shipped default crib (tool-crib.default.json, kept
@@ -140,9 +198,10 @@ const DIA_TOLERANCE_MM = 0.01;
 
 const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
-  "corner_radius_mm", "angle_deg",
+  "corner_radius_mm", "angle_deg", "holder",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
+const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
 const CRIB_KEYS = new Set(["version", "notes", "tools"]);
 
 type Fail = (message: string) => never;
@@ -252,6 +311,33 @@ export function validateToolFeeds(value: unknown, where: string, fail: Fail): vo
   }
 }
 
+/** Validate one holder block (crib entry, global config, or
+ * per-tool override — one shape, v428holdercollision). Both
+ * fields optional (partial recording merges per field), each
+ * a positive number when present; an empty block records
+ * nothing and refuses rather than silently defaulting. */
+export function validateHolderDims(value: unknown, where: string, fail: Fail): void {
+  if (!isObj(value)) fail(`${where}: holder must be an object {dia_mm, length_mm}`);
+  checkKeys(value, HOLDER_KEYS, new Set(), `${where}: holder`, fail);
+  if (!("dia_mm" in value) && !("length_mm" in value)) {
+    fail(`${where}: holder records neither dia_mm nor length_mm — record a dimension or drop the holder block`);
+  }
+  for (const key of ["dia_mm", "length_mm"] as const) {
+    if (key in value && !(isNum(value[key]) && (value[key] as number) > 0)) {
+      fail(`${where}: holder '${key}' must be a positive number, got ${JSON.stringify(value[key])}`);
+    }
+  }
+}
+
+/** Validate one per-tool config override: feeds fields plus
+ * an optional holder block. */
+export function validateToolOverride(value: unknown, where: string, fail: Fail): void {
+  if (!isObj(value)) fail(`${where}: expected an object`);
+  const { holder, ...feeds } = value;
+  validateToolFeeds(feeds, where, fail);
+  if (holder !== undefined) validateHolderDims(holder, where, fail);
+}
+
 /** Validate one crib entry. `fail` maps the refusal onto the
  * caller's error name (tool_crib_invalid here; config_error
  * for the legacy tools.json loader in config-validate, which
@@ -297,6 +383,7 @@ export function validateToolCribEntry(
   }
   checkNativeLabel(entry["native_label"], dia as number, where, fail);
   if ("feeds" in entry) validateToolFeeds(entry["feeds"], `${where}: feeds`, fail);
+  if ("holder" in entry) validateHolderDims(entry["holder"], where, fail);
   if ("notes" in entry && typeof entry["notes"] !== "string") {
     fail(`${where}: 'notes' must be a string`);
   }
@@ -413,6 +500,9 @@ export interface CribConfigInput {
   stepdown_mm?: number;
   stepover_pct?: number;
   tool_overrides?: Record<string, ToolOverride>;
+  /** Global holder override (toolplan.holder): wins over a
+   * crib entry's holder, loses to a per-tool override. */
+  holder?: HolderDims | null;
   explicit_keys?: string[];
 }
 
@@ -440,7 +530,14 @@ export function resolveToolDefaults(
         1,
       );
     }
-    validateToolFeeds(overrides[id], `toolplan.tool_overrides[${JSON.stringify(id)}]`, (m) => {
+    validateToolOverride(overrides[id], `toolplan.tool_overrides[${JSON.stringify(id)}]`, (m) => {
+      throw new CamwiseError("config_error", m, 1);
+    });
+  }
+  // Global holder override (hand-built cfg bypassing file
+  // validation still refuses malformed dims by name).
+  if (cfg.holder !== undefined && cfg.holder !== null) {
+    validateHolderDims(cfg.holder, "toolplan", (m) => {
       throw new CamwiseError("config_error", m, 1);
     });
   }
@@ -489,7 +586,39 @@ export function resolveToolDefaults(
         if (source !== undefined) resolved.sources[field] = source;
       }
     }
-    if (FEED_FIELDS.some((f) => resolved[f] !== undefined)) out[id] = resolved;
+    // Holder dims (v428holdercollision), per field:
+    // per-tool override > global config > crib entry. Fields
+    // no source supplied stay absent here and take the
+    // labelled default when the plan tool is built.
+    const holder: HolderDims = {};
+    const holderSources: Partial<Record<keyof HolderDims, HolderSource>> = {};
+    for (const field of ["dia_mm", "length_mm"] as const) {
+      let value: number | undefined;
+      let source: HolderSource | undefined;
+      if (entry?.holder?.[field] !== undefined) {
+        value = entry.holder[field];
+        source = "crib";
+      }
+      if (cfg.holder?.[field] !== undefined) {
+        value = cfg.holder[field];
+        source = "config";
+      }
+      if (overrides[id]?.holder?.[field] !== undefined) {
+        value = overrides[id]!.holder![field];
+        source = "config-override";
+      }
+      if (value !== undefined) {
+        holder[field] = value;
+        holderSources[field] = source;
+      }
+    }
+    if (Object.keys(holder).length > 0) {
+      resolved.holder = holder;
+      resolved.holder_sources = holderSources;
+    }
+    if (FEED_FIELDS.some((f) => resolved[f] !== undefined) || resolved.holder) {
+      out[id] = resolved;
+    }
   }
   return out;
 }

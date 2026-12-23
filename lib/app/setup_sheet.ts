@@ -48,6 +48,7 @@ import {
   type PlacedClamp,
   type FeedsDerivation,
   type ToolDefaultsSource,
+  type ToolHolder,
   type Workholding,
 } from "../model/index.ts";
 import { buildFlipRegistration } from "../pipeline/index.ts";
@@ -105,6 +106,10 @@ export interface SetupTool {
    * feed and/or spindle — class, chipload, provenance
    * (labelled unproven default vs recorded), named clamps. */
   feeds_derivation?: FeedsDerivation;
+  /** Holder/shank dims (v428holdercollision): dia + exposed
+   * length with per-field sources, verbatim from the plan
+   * tool. Absent on pre-slice plans. */
+  holder?: ToolHolder;
 }
 
 export interface SetupLayer {
@@ -319,6 +324,9 @@ export function buildSetupSheet(
       ...(src.defaults_source ? { defaults_source: { ...src.defaults_source } } : {}),
       ...(src.feeds_derivation
         ? { feeds_derivation: { ...src.feeds_derivation, clamps: src.feeds_derivation.clamps.map((c) => ({ ...c })) } }
+        : {}),
+      ...(src.holder
+        ? { holder: { ...src.holder, sources: { ...src.holder.sources } } }
         : {}),
     });
   };
@@ -540,6 +548,18 @@ export function validateSetupSheet(packet: unknown): string[] {
       ) {
         problems.push(`tools_in_order ${t.tool_id} defaults_source malformed`);
       }
+      if (
+        t.holder !== undefined &&
+        (t.holder === null || typeof t.holder !== "object" ||
+          !(typeof t.holder.dia_mm === "number" && t.holder.dia_mm > 0) ||
+          !(typeof t.holder.length_mm === "number" && t.holder.length_mm > 0) ||
+          !t.holder.sources ||
+          ![t.holder.sources.dia_mm, t.holder.sources.length_mm].every(
+            (v) => v === "crib" || v === "config" || v === "config-override" || v === "default-unproven",
+          ))
+      ) {
+        problems.push(`tools_in_order ${t.tool_id} holder malformed`);
+      }
     }
   }
   if (!p.preflight || !Array.isArray(p.preflight.missing_stages)) {
@@ -658,10 +678,14 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
           ? `; CLAMPED ${t.feeds_derivation.clamps.map((c) => `${c.limit}: ${c.field} ${fmt(c.derived)} -> ${fmt(c.clamped_to)}`).join(", ")}`
           : "")
       : "";
+    const holder = t.holder
+      ? `; holder dia ${fmt(t.holder.dia_mm)} mm, stickout ${fmt(t.holder.length_mm)} mm ` +
+        `(dia=${t.holder.sources.dia_mm}, length=${t.holder.sources.length_mm})`
+      : "";
     lines.push(
       `${t.sequence}. T${t.tool_number} ${t.tool_id} ${t.name} (${t.kind}, dia ${fmt(t.dia_mm)} mm) — ` +
         `feed ${fmt(t.feed_mm_s)} mm/s, plunge ${fmt(t.plunge_mm_s)} mm/s, ${fmt(t.spindle_rpm)} rpm, ` +
-        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}${provenance}${derivation}`,
+        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}${provenance}${derivation}${holder}`,
     );
   }
   lines.push("");

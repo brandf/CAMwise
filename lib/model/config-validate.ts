@@ -68,8 +68,9 @@ import type {
 import type { ToolEntry, ToolsFile } from "./tools.ts";
 import { isFluteDirection } from "./tools.ts";
 import {
+  validateHolderDims,
   validateToolCribEntry,
-  validateToolFeeds,
+  validateToolOverride,
   type ToolCrib,
 } from "./tool_crib.ts";
 import {
@@ -763,7 +764,7 @@ const TOOLPLAN_KEYS = new Set([
   "max_overcut_mm_per_side",
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
   "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
-  "material_class", "chipload_mm", "machine_limits",
+  "material_class", "chipload_mm", "machine_limits", "holder",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -844,8 +845,14 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       // alone does not know the crib.
       if (!isObj(v)) configFail(`${where}: 'tool_overrides' must be an object keyed by tool id`);
       for (const toolId of Object.keys(v)) {
-        validateToolFeeds(v[toolId], `${where}: tool_overrides[${JSON.stringify(toolId)}]`, configFail);
+        validateToolOverride(v[toolId], `${where}: tool_overrides[${JSON.stringify(toolId)}]`, configFail);
       }
+      out[key] = v;
+    } else if (key === "holder") {
+      // Global holder override (v428holdercollision): null
+      // = crib holder / labelled default; a block records
+      // dia and/or exposed length, positive numbers only.
+      if (v !== null) validateHolderDims(v, `${where}: toolplan`, configFail);
       out[key] = v;
     } else if (key === "material_class") {
       // Feeds/speeds by material (v428feedsspeeds): a known

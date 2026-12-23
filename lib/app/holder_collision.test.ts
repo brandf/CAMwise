@@ -114,6 +114,8 @@ const MOVES: ToolpathsIn = {
       { t: "rapid", x: 80, y: 38, z: 14.5 },
     ],
   }],
+  skipped: [],
+  stats: { operations: 1, moves: 4, rapid: 2, feed: 2, arc: 0 },
 };
 
 describe("holder cylinder geometry (unit)", () => {
