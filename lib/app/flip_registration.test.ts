@@ -212,14 +212,17 @@ describe("v428flipreg flip registration (F2b)", () => {
     expect(dxf).toContain("CIRCLE");
 
     // Setup packet beside the G-code carries the same plan.
+    // F2c (v428sidebtoolpaths): a two-sided job posts one
+    // G-code file + packet per setup.
     const packet = JSON.parse(
-      readFileSync(join(dir, "gcode", "job-masso-mm.setup.json"), "utf-8"),
+      readFileSync(join(dir, "gcode", "job-side-a-masso-mm.setup.json"), "utf-8"),
     ) as Obj;
     expect(packet.flip_registration).toEqual(flip);
-    const md = readFileSync(join(dir, "gcode", "job-masso-mm.setup.md"), "utf-8");
+    const md = readFileSync(join(dir, "gcode", "job-side-a-masso-mm.setup.md"), "utf-8");
     expect(md).toContain("Flip registration");
     expect(md).toContain(sheet.flip_instruction);
-    expect(existsSync(join(dir, "gcode", "job-masso-mm.nc"))).toBe(true);
+    expect(existsSync(join(dir, "gcode", "job-side-a-masso-mm.nc"))).toBe(true);
+    expect(existsSync(join(dir, "gcode", "job-side-b-masso-mm.nc"))).toBe(true);
   }, 120_000);
 
   test("hostile: no clear symmetric pair -> named refusal, no holes", async () => {

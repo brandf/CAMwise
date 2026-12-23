@@ -113,6 +113,16 @@ export interface FlipBottomFeature {
   side_b_centre_mm: [number, number];
   side_a_footprint_mm: [number, number, number, number];
   side_b_footprint_mm: [number, number, number, number];
+  /** Drill records only (v428sidebtoolpaths): the hole
+   * diameter and, when it opens on a bottom pocket's
+   * ceiling, its start depth from the bottom face — the
+   * side-B drill layer's inputs. Absent on pockets. */
+  dia_mm?: number;
+  start_depth_mm?: number;
+  /** Pocket records only: floor area, the rectangularity
+   * proof the side-B pocket gate reads (area == footprint
+   * bbox area means the floor fills its bbox). */
+  area_mm2?: number;
 }
 
 /** The flip-registration plan for one sheet (v428flipreg,
@@ -2374,6 +2384,15 @@ export interface JobLayer {
   /** V4.15: the sculpted surface this layer finishes. Present
    * only on finish layers. */
   surface?: FinishSurface;
+  /** Side-B synthetic layer (v428sidebtoolpaths, F2c):
+   * "bottom" marks a layer synthesised at plan time from
+   * the bottom census — it has no DXF entities; its
+   * geometry is footprint_mm (pocket, side-A sheet frame)
+   * or centres/diameter (drill, side-A sheet frame), and
+   * the generator mirrors it into the flipped frame.
+   * Absent on every classifier layer (byte-identical). */
+  side?: "bottom";
+  footprint_mm?: [number, number, number, number];
 }
 
 /** One part's placement on the sheet (layout output). x_mm /
@@ -2536,6 +2555,13 @@ export interface PlanLayer {
   cut_direction?: CutDirection;
   tabs: PlanLayerTabs | null;
   note: string;
+  /** Setup this layer flies in (v428sidebtoolpaths, F2c):
+   * present only on a two-sided job with a side-B program —
+   * registration + top work "A", bottom features + the
+   * deferred outer profile "B" (profile-last across both
+   * setups, tabs riding the side-B profile). Absent on a
+   * one-sided plan, byte-identical to before. */
+  side?: "A" | "B";
 }
 
 /** One tool in a plan's complement. `peck` is drill-only
@@ -2670,6 +2696,10 @@ export type Move =
 export interface ToolpathOperation {
   operation: string;
   layer: string;
+  /** Setup (v428sidebtoolpaths): present only on a
+   * two-sided job's operations — G-code posts one file per
+   * setup. Absent one-sided. */
+  side?: "A" | "B";
   tool_id: string;
   feed_mm_s: number;
   plunge_mm_s: number;
@@ -2908,6 +2938,10 @@ export interface GcodeStamp {
    * Job.sheets). Present only on a multi-sheet job — one
    * entry per post PER SHEET. Absent on a single-sheet job. */
   sheet?: number;
+  /** Setup (v428sidebtoolpaths): present only on a
+   * two-sided job — one entry per post per setup (per
+   * sheet). Absent one-sided. */
+  side?: "A" | "B";
   file: string;
   generated_at: string;
   post_id: string;
@@ -3023,6 +3057,13 @@ export interface ValidationSection {
 }
 
 export interface SimSection {
+  /** Side-B sim residual (v428sidebtoolpaths): present only
+   * on a two-sided job. The heightfield sim verifies each
+   * setup's cuts against its intended floors (check A) and
+   * the clamp check per setup, but cannot represent the
+   * flipped stock state, so check B (finished stock IS the
+   * part) is this named residual — never a silent pass. */
+  side_b_sim?: { verdict: "residual"; reason: string };
   pitch_mm: number;
   pitch_coarse: boolean;
   coarse_reason: string | null;

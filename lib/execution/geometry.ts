@@ -51,6 +51,9 @@ import {
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
+import { mirrorFootprint, mirrorPoint } from "../model/index.ts";
+import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
+import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
 const r3 = (n: number) => {
@@ -104,6 +107,10 @@ export type JobLayerGeometry = {
    * layer has no DXF loops (loops is []), its geometry is
    * this NURBS payload. Absent for every other layer. */
   surface?: FinishSurface;
+  /** Setup (v428sidebtoolpaths): present only on a
+   * two-sided job — loops are in that setup's frame
+   * (side-B loops mirrored through the flip datum). */
+  side?: "A" | "B";
 };
 
 export type LoadedJobGeometry = {
@@ -152,6 +159,59 @@ function asFinishSurface(v: unknown): FinishSurface | undefined {
  * DXF). Throws a NamedError (`.code`) on any failure — the CLI
  * maps it to its one-JSON-object output; library callers (the
  * V3.4 verifier) catch it the same way. */
+/** Mirror one DXF loop through the flip frame (side-B
+ * profile geometry for the sim's intended-floor map). */
+function mirrorLoop(loop: Loop, sheet: FlipSheetPlan): Loop {
+  const mp = (pt: Pt): Pt => {
+    const [x, y] = mirrorPoint(sheet, pt.x, pt.y);
+    return { x, y };
+  };
+  const segs: Seg[] = loop.segs.map((seg) => {
+    if (seg.kind === "line") return { kind: "line", p1: mp(seg.p1), p2: mp(seg.p2) };
+    const vertical = sheet.frame.axis === "vertical";
+    const ang = (a: number) => (vertical ? Math.PI - a : -a);
+    return {
+      kind: "arc",
+      c: mp(seg.c),
+      r: seg.r,
+      a0: ang(seg.a0),
+      a1: ang(seg.a1),
+      ccw: !seg.ccw,
+    };
+  });
+  return { layer: loop.layer, segs, closed: loop.closed };
+}
+
+function rectLoopOf(
+  layer: string,
+  fp: [number, number, number, number],
+): Loop {
+  const [x1, y1, x2, y2] = fp;
+  const pts: Pt[] = [
+    { x: x1, y: y1 },
+    { x: x2, y: y1 },
+    { x: x2, y: y2 },
+    { x: x1, y: y2 },
+  ];
+  return {
+    layer,
+    segs: pts.map((pt, i) => ({
+      kind: "line" as const,
+      p1: pt,
+      p2: pts[(i + 1) % pts.length]!,
+    })),
+    closed: true,
+  };
+}
+
+function circleLoopOf(layer: string, cx: number, cy: number, r: number): Loop {
+  return {
+    layer,
+    segs: [{ kind: "arc", c: { x: cx, y: cy }, r, a0: 0, a1: Math.PI * 2, ccw: true }],
+    closed: true,
+  };
+}
+
 export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   if (!existsSync(jobDir)) {
     fail("job_not_found", `job dir not found: ${jobDir}`);
@@ -180,6 +240,30 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     ? rawParts.map((p) => ({ name: String(p.name), z_top: num(p.z_top, `parts[].z_top`) }))
     : [{ name: "__single__", z_top: num(job.z_top, "z_top (single-part job)") }];
   const partByName = new Map(parts.map((p) => [p.name, p]));
+  // Side-B frame (v428sidebtoolpaths): flip datum + chosen
+  // plan side tags. Absent on a one-sided job — every
+  // layer below then loads exactly as before.
+  const flip = (job.flip_registration ?? null) as FlipRegistration | null;
+  const readySheets = new Map<number, FlipSheetPlan>(
+    (flip?.sheets ?? []).filter((sh) => sh.status === "ready").map((sh) => [sh.sheet, sh]),
+  );
+  const planSide = new Map<string, "A" | "B">();
+  {
+    const tp = job.tool_plan as
+      | { chosen?: unknown; plans?: { id?: unknown; layers?: { layer?: unknown; side?: unknown }[] }[] }
+      | undefined;
+    const chosen = (tp?.plans ?? []).find((pl) => pl.id === tp?.chosen);
+    for (const l of chosen?.layers ?? []) {
+      if (typeof l.layer === "string" && (l.side === "A" || l.side === "B")) {
+        planSide.set(l.layer, l.side);
+      }
+    }
+  }
+  const layoutSheetOf = (partName: string): number => {
+    const layout = Array.isArray(job.layout) ? (job.layout as Record<string, unknown>[]) : [];
+    const placement = layout.find((l) => l.name === partName);
+    return typeof placement?.sheet === "number" ? placement.sheet : 0;
+  };
   // The job's root DXF: prefer the file named after the job dir.
   const rootFiles = readdirSync(jobDir).filter((f: string) => f.toLowerCase().endsWith(".dxf"));
   const dxfName = rootFiles.find((f: string) => f === `${basename(jobDir)}.dxf`) ?? (rootFiles.length === 1 ? rootFiles[0] : undefined);
@@ -238,23 +322,59 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     }
     const startDepth = num(jl.start_depth, `${name}.start_depth`);
     const cutDepth = num(jl.cut_depth, `${name}.cut_depth`);
+    // Side-B synthetic / registration layers cut from the
+    // flipped stock top (sheet thickness); the deferred
+    // profile keeps its part-top Z band, mirrored in XY.
+    const sheetPlan = readySheets.get(layoutSheetOf(String(jl.part ?? ""))) ?? null;
+    const isBottom = jl.side === "bottom";
+    const isRegistration = name.startsWith("FLIP_REGISTRATION");
+    const side = planSide.get(name);
+    const thickness = sheetPlan?.thickness_mm ?? stockTopMm(job) ?? part.z_top;
     // A facing layer cuts from the stock top down to the part top
     // (B16) — its cut top is stockTop, not the part top. Every
     // other layer cuts from the part top down.
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : r3(part.z_top - startDepth);
-    const floorZ = typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
-      ? r3(jl.floor_z as number)
-      : r3(zTop - cutDepth);
-    const loops = loopsByLayer.get(name);
+      : isBottom || isRegistration
+        ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
+        : r3(part.z_top - startDepth);
+    const floorZ = isBottom || isRegistration
+      ? r3(thickness - startDepth - cutDepth)
+      : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
+        ? r3(jl.floor_z as number)
+        : r3(zTop - cutDepth);
+    let loops = loopsByLayer.get(name);
+    if ((isBottom || isRegistration) && sheetPlan) {
+      // Synthetic geometry from the layer record, mirrored
+      // into the setup frame (no DXF entities by design).
+      if (isRegistration) {
+        loops = sheetPlan.registration_holes.map((h) =>
+          circleLoopOf(name, h.x_mm, h.y_mm, h.diameter_mm / 2),
+        );
+      } else if (jl.operation === "pocket" && Array.isArray(jl.footprint_mm)) {
+        loops = [
+          rectLoopOf(
+            name,
+            mirrorFootprint(sheetPlan, jl.footprint_mm as [number, number, number, number]),
+          ),
+        ];
+      } else if (jl.operation === "drill" && Array.isArray(jl.centres)) {
+        const dia = typeof jl.diameter === "number" ? jl.diameter : 0;
+        loops = (jl.centres as [number, number][]).map(([cx, cy]) => {
+          const [mx, my] = mirrorPoint(sheetPlan, cx, cy);
+          return circleLoopOf(name, mx, my, dia / 2);
+        });
+      }
+    } else if (side === "B" && sheetPlan && loops) {
+      loops = loops.map((loop) => mirrorLoop(loop, sheetPlan));
+    }
     // V4.15: a finish layer has no DXF entities by design — its
     // geometry is the surface payload on the job layer. Anything
     // else without entities is still an error, and a finish layer
     // without a surface payload is a broken job, not an empty
     // plane (the payload is validated below).
     const surface = asFinishSurface(jl.surface);
-    if (!loops && !(jl.operation === "finish" && surface !== undefined)) {
+    if (!loops && !isBottom && !isRegistration && !(jl.operation === "finish" && surface !== undefined)) {
       fail("layer_missing_in_dxf", `job layer ${name} has no entities in ${dxfName}`);
     }
     if (jl.operation === "finish" && surface === undefined) {
@@ -305,6 +425,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       z_bottom_mm: floorZ,
       loops: cutLoops,
       floor_fillet_radius_mm: rc,
+      ...(side ? { side } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

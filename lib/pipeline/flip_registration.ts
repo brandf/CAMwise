@@ -225,6 +225,11 @@ function mapFeatures(
           Math.max(mx1, mx2),
           Math.max(my1, my2),
         ],
+        ...(f.dia_mm !== undefined ? { dia_mm: f.dia_mm } : {}),
+        ...(f.start_depth_mm !== undefined
+          ? { start_depth_mm: f.start_depth_mm }
+          : {}),
+        ...(f.area_mm2 !== undefined ? { area_mm2: f.area_mm2 } : {}),
       });
     }
   }
@@ -391,7 +396,9 @@ function planSheet(
     `, keeping the marked ${fence.edge} edge against the fence (${fence.line}); ` +
     "the holes swap onto the same dowel pins. " +
     `Side-B frame (sheet mm): ${formula}. ` +
-    "No side-B toolpaths are emitted yet (F2c) — this plan is the datum only.";
+    "Side-B program (F2c): bottom features fly after the flip in the mirrored frame, " +
+    "the outer profile last on side B with its tabs; re-clamp at the mirrored clamp " +
+    "positions. A non-rectangular bottom pocket is named not-flown in the flags, never bbox-cut.";
   return {
     sheet: sheetIndex,
     status: "ready",
@@ -545,6 +552,13 @@ export function flipRegistrationReportLines(flip: FlipRegistration): string[] {
           `-> side B (${fmt(f.side_b_centre_mm[0])}, ${fmt(f.side_b_centre_mm[1])}), depth ${fmt(f.depth_mm)} mm`,
       );
     }
+    lines.push(
+      "- Side-B program: registration holes drill on side A; after the flip the " +
+        "bottom features above fly in the mirrored frame, then the outer profile " +
+        "last on side B with its tabs (profile-last across both setups — tabs hold " +
+        "the part to the sheet through the flip). Re-clamp at the mirrored clamp " +
+        "positions; G-code posts one file per setup (side-a / side-b).",
+    );
     lines.push(`- Flip instruction: ${sheet.flip_instruction}`, "");
   }
   return lines;

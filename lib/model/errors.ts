@@ -77,6 +77,14 @@ export type CamwiseErrorName =
   // config override naming a tool in no crib
   | "tool_crib_invalid"
   | "tool_crib_unknown_tool"
+  // side-B toolpaths (v428sidebtoolpaths, F2c): a bottom
+  // feature colliding with the flip datum, a through
+  // feature censused as bottom work, or a two-sided job
+  // whose plan predates side-B synthesis
+  | "side_b_feature_collides_dowel"
+  | "side_b_feature_collides_fence"
+  | "side_b_through_feature"
+  | "side_b_plan_missing"
   // toolpaths / rerun
   | "tool_invalid"
   | "toolpaths_unavailable"

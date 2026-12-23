@@ -113,8 +113,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, isRectangularBottomPocket, isThroughBottomFeature, mirrorFootprint, mirrorPoint, sideBFeatureCollision } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -156,6 +156,9 @@ type ToolpathEntry = {
    * byte-identical to before. A warning, never a refusal: the
    * job still cuts. */
   tear_out_risks?: LoopTearOutRisk[];
+  /** Setup (v428sidebtoolpaths): present only on a
+   * two-sided job's operations. Absent one-sided. */
+  side?: "A" | "B";
 };
 
 type NamedError = { code: string; message: string };
@@ -880,8 +883,8 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
-type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number] };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
 // so the part's bottom is 0, the stock bottom.
@@ -6012,6 +6015,46 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   return entry;
 }
 
+// ---------------------------------------------------------------- side-B (F2c)
+/** Mirror generated moves into the flipped frame: the
+ * profile is built in side-A coordinates (DXF loops,
+ * lead-in keep-outs, tabs) and mirrored whole — arc centre
+ * offsets flip sign on the mirror axis and the sweep sense
+ * reverses, tab lifts land at the mirrored tab spots. */
+function mirrorMoves(entries: ToolpathEntry[], sheet: FlipSheetPlan): void {
+  for (const e of entries) {
+    e.moves = e.moves.map((m) => {
+      const [x, y] = mirrorPoint(sheet, m.x, m.y);
+      if (m.t === "arc") {
+        return sheet.frame.axis === "vertical"
+          ? { t: "arc" as const, x, y, z: m.z, i: r3(-m.i), j: m.j, cw: !m.cw }
+          : { t: "arc" as const, x, y, z: m.z, i: m.i, j: r3(-m.j), cw: !m.cw };
+      }
+      return { t: m.t, x, y, z: m.z };
+    });
+  }
+}
+
+/** The mirrored rectangle loop a side-B pocket clears. */
+function rectLoop(fp: [number, number, number, number]): Loop {
+  const [x1, y1, x2, y2] = fp;
+  const pts: Pt[] = [
+    { x: x1, y: y1 },
+    { x: x2, y: y1 },
+    { x: x2, y: y2 },
+    { x: x1, y: y2 },
+  ];
+  return {
+    layer: "",
+    segs: pts.map((pt, i) => ({
+      kind: "line" as const,
+      p1: pt,
+      p2: pts[(i + 1) % pts.length]!,
+    })),
+    closed: true,
+  };
+}
+
 // ---------------------------------------------------------------- main
 /** Generate the toolpaths for a job dir, in-process. Returns
  * the CLI envelope: {ok:true, toolpaths, stats} on success, the
@@ -6137,6 +6180,82 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // the plan's layers list is the dependency-aware machining
     // order, and the generator must not re-sort it by operation.
     const planLayers = plan.layers;
+    // ---- side-B program (v428sidebtoolpaths, F2c) ----
+    // Census + flip datum + synthesised plan layers decide
+    // the mode. Two-sided: registration + top work side A,
+    // bottom features + deferred profile side B. Flip
+    // refused after synthesis (guides finalised against
+    // clamps): side-B/registration layers record a named
+    // skip and the profile flies side A unmirrored — never
+    // a flip the datum refused. Census with a ready flip
+    // but no synthesised layers (a pre-F2c stored job)
+    // refuses by name instead of silently omitting side B,
+    // unless the plan already flagged every feature
+    // not-flown (non-rectangular / through).
+    const censusParts = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
+      .filter((pt) => Array.isArray(pt.bottom_features) && (pt.bottom_features as unknown[]).length > 0);
+    const flip = (job.flip_registration ?? null) as FlipRegistration | null;
+    const readySheets = new Map<number, FlipSheetPlan>(
+      (flip?.sheets ?? []).filter((sh) => sh.status === "ready").map((sh) => [sh.sheet, sh]),
+    );
+    const hasSideBLayers = planLayers.some(
+      (l) => l.side === "B" || l.layer.startsWith("FLIP_REGISTRATION"),
+    );
+    const flags = Array.isArray(job.flags) ? (job.flags as string[]) : [];
+    const notFlownFlagged = flags.some((f) => f.includes("SIDE-B") && f.includes("NOT FLOWN"));
+    let sideBMode: "none" | "two-sided" | "flip-refused" = "none";
+    if (censusParts.length > 0 && hasSideBLayers) {
+      sideBMode = readySheets.size > 0 ? "two-sided" : "flip-refused";
+    } else if (censusParts.length > 0 && readySheets.size > 0 && !notFlownFlagged) {
+      fail(
+        "side_b_plan_missing",
+        "this job carries bottom features and a ready flip registration but its plan " +
+          "has no side-B layers (planned before side-B synthesis) — re-plan the job " +
+          "so the side-B program is planned, instead of silently omitting second-side work",
+      );
+    }
+    const layoutSheetOf = (partName: string): number => {
+      const layout = Array.isArray(job.layout) ? (job.layout as Record<string, unknown>[]) : [];
+      const placement = layout.find((l) => l.name === partName);
+      return typeof placement?.sheet === "number" ? placement.sheet : 0;
+    };
+    const flipSheetFor = (jl: JobLayer): FlipSheetPlan | null =>
+      readySheets.get(layoutSheetOf(jl.part)) ?? null;
+    if (sideBMode === "two-sided") {
+      // Hostile checks against the FINAL datum (guides may
+      // have relocated the holes after plan synthesis): a
+      // flown bottom feature colliding with a dowel pin or
+      // the fence, or a through feature censused as bottom
+      // work, refuses by name — never a silent overlap or
+      // a double-cut.
+      for (const pt of censusParts) {
+        const sheet = readySheets.get(layoutSheetOf(String(pt.name)));
+        if (!sheet) continue;
+        const thickness = sheet.thickness_mm ?? stockTop;
+        for (const f of pt.bottom_features as BottomFeature[]) {
+          if (isThroughBottomFeature(f, thickness)) {
+            fail(
+              "side_b_through_feature",
+              `${String(pt.name)} bottom ${f.type} reaches the top face (floor Z ` +
+                `${f.floor_z_mm} of ${thickness} stock) — it is a through feature ` +
+                "side A already cuts; refusing to double-cut it on side B",
+            );
+          }
+          const flownEligible = f.type === "drill" || isRectangularBottomPocket(f);
+          if (!flownEligible) continue;
+          const collision = sideBFeatureCollision(sheet, f);
+          if (collision) {
+            fail(
+              collision.kind === "dowel"
+                ? "side_b_feature_collides_dowel"
+                : "side_b_feature_collides_fence",
+              `${String(pt.name)} bottom ${f.type}: ${collision.detail} — ` +
+                "move the feature, enlarge the stock, or re-layout, then re-run guides",
+            );
+          }
+        }
+      }
+    }
     const operations: ToolpathEntry[] = [];
     const skippedAll: { layer: string; loop: number; reason: string; detail: string }[] = [];
     // Layers that emitted at least one move, and the outer-loop
@@ -6210,13 +6329,76 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       // V4.15: a finish layer has no DXF entities by design —
       // its geometry is the surface payload on the job layer.
       // Anything else without entities is still an error.
-      if (loops === undefined && (pl.operation !== "finish" || jl.surface === undefined)) {
+      const synthetic = jl.side === "bottom" || pl.layer.startsWith("FLIP_REGISTRATION");
+      if (loops === undefined && !synthetic && (pl.operation !== "finish" || jl.surface === undefined)) {
         fail("layer_missing_in_dxf", `plan layer ${pl.layer} has no entities in ${dxfName}`);
       }
       const cutLoops = loops ?? [];
       let made: ToolpathEntry[] = [];
       let rapidDown = false;
-      if (pl.operation === "drill") {
+      const sheet = sideBMode === "two-sided" ? flipSheetFor(jl) : null;
+      const thickness = sheet?.thickness_mm ?? stockTop;
+      const bPart: JobPart = { ...part, top_z: thickness };
+      if (sideBMode === "flip-refused" && (pl.side === "B" || pl.layer.startsWith("FLIP_REGISTRATION"))) {
+        // The datum refused after synthesis: record the
+        // named skip, fly nothing for this layer. The
+        // profile (side B in the plan) flies side A below.
+        made = [{
+          operation: pl.operation === "drill" && pl.kind === "bore" ? "bore" : pl.operation,
+          layer: pl.layer, tool_id: tool.id,
+          feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+          pass: { kind: "rough", stepdown_index: pl.operation === "drill" ? null : 0 },
+          z_mm: null, z_top_mm: r3(thickness), z_bottom_mm: r3(thickness - jl.start_depth - jl.cut_depth),
+          tabs: null, moves: [],
+          skipped: [{
+            loop: 0, reason: "flip_refused",
+            detail: "flip registration refused at guides — side-B work is not flown and the profile stays on side A; do not flip this sheet",
+          }],
+          notes: ["flip registration refused — layer not flown (see job flags)"],
+          side: pl.side ?? "B",
+        }];
+      }
+      else if (pl.layer.startsWith("FLIP_REGISTRATION") && sheet) {
+        // Registration holes at the FINAL datum pair.
+        const regLayer: JobLayer = {
+          ...jl,
+          centres: sheet.registration_holes.map((h) => [h.x_mm, h.y_mm] as [number, number]),
+          diameter: sheet.registration_holes[0]?.diameter_mm ?? jl.diameter,
+          cut_depth: thickness,
+        };
+        made = [buildDrill(regLayer, pl, tool, bPart, clearanceZ, false)];
+        made[0]!.notes.push(
+          `flip registration holes D${regLayer.diameter} drilled on side A through ` +
+            "the stock into the spoilboard (dowel datum for side B)",
+        );
+      }
+      else if (jl.side === "bottom" && pl.operation === "pocket" && sheet) {
+        const fp = jl.footprint_mm;
+        if (!fp) fail("job_invalid", `side-B pocket layer ${pl.layer} carries no footprint_mm`);
+        const mirrored = mirrorFootprint(sheet, fp!);
+        made = buildPocket(
+          jl, pl, tool, bPart, clearanceZ, [rectLoop(mirrored)],
+          { zTop: thickness, zBot: thickness - jl.cut_depth }, null, undefined, stepOvercutReport,
+        );
+        for (const e of made) {
+          e.notes.push(
+            `side-B bottom pocket in the flipped frame: footprint ` +
+              `(${mirrored[0]},${mirrored[1]})..(${mirrored[2]},${mirrored[3]}), ` +
+              `floor Z ${r3(thickness - jl.cut_depth)} (depth ${jl.cut_depth} from the former bottom face)`,
+          );
+        }
+      }
+      else if (jl.side === "bottom" && pl.operation === "drill" && sheet) {
+        const drillLayer: JobLayer = {
+          ...jl,
+          centres: (jl.centres ?? []).map(([x, y]) => mirrorPoint(sheet, x, y)),
+        };
+        made = [buildDrill(drillLayer, pl, tool, bPart, clearanceZ, false)];
+        made[0]!.notes.push(
+          "side-B bottom drill in the flipped frame at the mirrored centre",
+        );
+      }
+      else if (pl.operation === "drill") {
         const dep = typeof jl.depends_on === "string" ? jl.depends_on : null;
         if (dep !== null
           && layerByName.get(dep)?.operation === "pocket" && emitted.has(dep)) {
@@ -6228,7 +6410,21 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
-      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain);
+      else if (pl.operation === "profile") {
+        made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain);
+        if (sideBMode === "two-sided" && pl.side === "B" && sheet) {
+          // Profile-last on side B: mirror the whole
+          // profile (tabs included) into the flipped frame.
+          mirrorMoves(made, sheet);
+          for (const e of made) {
+            e.notes.push(
+              "profile last on side B (mirrored into the flipped frame); tabs " +
+                "side-aware — they hold the part to the sheet through the flip " +
+                "and the side-B cuts, released by hand after side B",
+            );
+          }
+        }
+      }
       else if (pl.operation === "vcarve") {
         // V4.25 F1: the flat-clearing endmill, when the layer's est
         // names one and the chosen plan carries it — else the V-bit
@@ -6255,6 +6451,13 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
+      if (sideBMode !== "none") {
+        for (const e of made) {
+          if (e.side === undefined) {
+            e.side = sideBMode === "flip-refused" ? "A" : (pl.side ?? "A");
+          }
+        }
+      }
       let moves = 0;
       for (const e of made) {
         console.error(`toolpaths: ${e.layer} ${e.operation} pass=${e.pass.kind} level=${e.pass.stepdown_index} moves=${e.moves.length}`);
@@ -6277,7 +6480,10 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       generator: "ts/toolpaths.ts",
       plan: chosenLetter,
       clearance_z_mm: r3(clearanceZ),
-      z_model: "Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else tallest CUT part z_top — B7, suggested never sets it); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth",
+      z_model: "Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else tallest CUT part z_top — B7, suggested never sets it); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth" +
+        (sideBMode === "two-sided"
+          ? "; side-B operations are in the flipped frame (Z=0 at the spoilboard face after the flip, stock top = sheet thickness, XY mirrored through the flip datum)"
+          : ""),
       cut_order: cutOrder,
       operations,
       skipped: skippedAll,

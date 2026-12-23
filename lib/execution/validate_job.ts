@@ -50,7 +50,7 @@ const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "v
 // V4.24 slice 12 (g) adds "ledge_clip_unresolved" (a filled-loop
 // run that clips to nothing at a filled notch, even after the
 // 0.25 mm re-clip — the V3 clippedRuns port).
-const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "ledge_clip_unresolved", "finish_clipped_by_island", "vcarve_needs_clearing", "contour_offset_vanished", "island_contour_vanished"] as const;
+const SKIP_REASONS = ["flip_refused", "tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "ledge_clip_unresolved", "finish_clipped_by_island", "vcarve_needs_clearing", "contour_offset_vanished", "island_contour_vanished"] as const;
 const MOVE_TYPES = ["rapid", "feed", "arc"] as const;
 const EXPECTED_GENERATOR = "ts/toolpaths.ts";
 const EXPECTED_TOOLPATHS_VERSION = 1;
@@ -181,12 +181,14 @@ function validateToolpaths(
   else pass("toolpaths.z_model");
 
   const layerNames = new Set<string>();
+  const layerSides = new Map<string, string>();
   const layerDepths = new Map<string, number>();
   const layerStarts = new Map<string, number>();
   if (Array.isArray(job.layers)) {
     for (const l of job.layers) {
       if (isObj(l) && typeof l.layer === "string") {
         layerNames.add(l.layer);
+        if (typeof l.side === "string") layerSides.set(l.layer, l.side);
         // Plausible depth only (the estimator's cap, toolplan
         // plausibleDepth: finite 0..1000; bench max 30). An
         // absent/implausible depth stays out of the map and the
@@ -348,6 +350,9 @@ function validateToolpaths(
     if (typeof entry.operation !== "string" || !(OPERATIONS as readonly string[]).includes(entry.operation)) {
       fail(`${where}.operation`, `operation is ${JSON.stringify(entry.operation)}, expected one of ${OPERATIONS.join("|")}`); opBad = true;
     }
+    if (entry.side !== undefined && entry.side !== "A" && entry.side !== "B") {
+      fail(`${where}.side`, `side is ${JSON.stringify(entry.side)}, expected "A"|"B" or absent`); opBad = true;
+    }
     if (typeof entry.layer !== "string" || (layerNames.size > 0 && !layerNames.has(entry.layer))) {
       fail(`${where}.layer`, `layer is ${JSON.stringify(entry.layer)} — not a layer in this job`); opBad = true;
     }
@@ -401,13 +406,20 @@ function validateToolpaths(
         const isDrillBore = entry.operation === "drill" || entry.operation === "bore";
         const isFacing = entry.operation === "facing";
         const isVcarve = entry.operation === "vcarve";
-        if (partZ !== null) {
+        // Side-B synthetic layers (v428sidebtoolpaths) cut
+        // from the flipped stock top (sheet thickness), as
+        // do registration holes; the deferred profile keeps
+        // the part-top model (its Z band is unchanged by
+        // the mirror).
+        const isSideBLayer = layerSides.get(entry.layer) === "bottom";
+        const isRegistration = entry.layer.startsWith("FLIP_REGISTRATION");
+        if (partZ !== null || isSideBLayer || isRegistration) {
           // A facing layer's cut top is the stock top, not the
           // part top (B16) — the facing clears the stock above
           // the part before any other cut of that part runs. When
           // the stock top cannot be determined there is no facing
           // expectation to check (topBase null skips the block).
-          const topBase = isFacing ? stockTopMm(job) : partZ;
+          const topBase = isFacing || isSideBLayer || isRegistration ? stockTopMm(job) : partZ;
           if (topBase !== null) {
             const expTop = isFacing ? topBase : isDrillBore ? topBase : topBase - start;
             if (!approx(entry.z_top_mm, expTop))
@@ -462,7 +474,7 @@ function validateToolpaths(
                 const floorStock = isObj(passObj) && typeof passObj.kind === "string" && typeof entry.layer === "string"
                   ? (planFloorStock.get(`${entry.layer}|${passObj.kind}`) ?? 0)
                   : 0;
-                const floorZ = isFacing ? partZ : (isDrillBore ? topBase - start : expTop) - (estDepth ?? 0);
+                const floorZ = isFacing ? (partZ ?? topBase) : (isDrillBore ? topBase - start : expTop) - (estDepth ?? 0);
                 // A rough entry whose level sits below the stock is
                 // the floor level (inner rings only, V4.17) — it
                 // reaches the floor; a level at/above the stock
@@ -832,7 +844,10 @@ function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Che
     if (e.sheet !== undefined && (!Number.isInteger(e.sheet) || (e.sheet as number) < 0)) {
       fail(`gcode[${i}].sheet is ${JSON.stringify(e.sheet)}, expected a non-negative integer sheet index or absent`); return;
     }
-    const seenKey = `${e.post_id} ${e.sheet === undefined ? "" : e.sheet}`;
+    if (e.side !== undefined && e.side !== "A" && e.side !== "B") {
+      fail(`gcode[${i}].side is ${JSON.stringify(e.side)}, expected "A"|"B" or absent`); return;
+    }
+    const seenKey = `${e.post_id}\n${e.sheet === undefined ? "" : e.sheet}\n${e.side === undefined ? "" : e.side}`;
     if (seen.has(seenKey)) {
       fail(`gcode has two entries for post ${e.post_id}${e.sheet === undefined ? "" : ` sheet ${(e.sheet as number) + 1}`} — one entry per post run${e.sheet === undefined ? "" : " per sheet"}, latest replaces`); return;
     }

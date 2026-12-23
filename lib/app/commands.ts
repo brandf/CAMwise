@@ -1223,7 +1223,7 @@ async function cmdGcodeVerify(
   // no envelope result) is stamped unverified.
   let changed = false;
   for (const recorded of entries.filter((e) => isObj(e) && e["post_id"] === postId)) {
-    const result = sheetEntries.find((e) => e["sheet"] === recorded["sheet"]);
+    const result = sheetEntries.find((e) => e["sheet"] === recorded["sheet"] && e["side"] === recorded["side"]);
     const sheetObserved = observed && result?.["verified"] === true;
     if (Boolean(recorded["verified"]) !== sheetObserved) {
       recorded["verified"] = sheetObserved;
@@ -1270,7 +1270,7 @@ async function cmdGcodeVerify(
       `gcode for ${jobDir} (post ${postId}, verified)`,
       ...sheetEntries.map((e) => {
         const sha = typeof e["sha256"] === "string" ? e["sha256"] : "";
-        const sheet = typeof e["sheet"] === "number" ? `sheet ${e["sheet"] + 1}: ` : "";
+        const sheet = (typeof e["sheet"] === "number" ? `sheet ${e["sheet"] + 1} ` : "") + (typeof e["side"] === "string" ? `side ${e["side"]}: ` : "");
         return `  ${sheet}${e["file"]} — sha ${sha.slice(0, 12)}… matches the recorded entry`;
       }),
       `  round-trip: ${roundtrip["mismatched"] ?? "?"} mismatched / ${roundtrip["columns"] ?? "?"} columns after the ` +

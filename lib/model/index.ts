@@ -13,4 +13,5 @@ export * from "./config.ts";
 export * from "./config-validate.ts";
 export * from "./z_zero.ts";
 export * from "./job.ts";
+export * from "./side_b.ts";
 export * from "./job-store.ts";

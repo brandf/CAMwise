@@ -89,9 +89,47 @@ export function stockTopMm(job: Record<string, unknown>): number {
  * index null = the single-sheet job, unfiltered. */
 interface SheetContext {
   index: number | null;
+  /** Setup (v428sidebtoolpaths): "A"/"B" on a two-sided
+   * job (one file per setup), null one-sided. */
+  side: "A" | "B" | null;
   job: Record<string, unknown>;
   operations: Record<string, unknown>[];
   stockTop: number;
+}
+
+/** Split sheet contexts by setup: a sheet whose operations
+ * carry side-B work posts two files (side A, then side B
+ * after the flip); a one-sided sheet is unchanged. */
+function setupContexts(
+  job: Record<string, unknown>,
+  tp: Record<string, unknown>,
+  sheets: SheetContext[],
+): SheetContext[] {
+  const out: SheetContext[] = [];
+  for (const ctx of sheets) {
+    const hasB = ctx.operations.some((o) => o.side === "B");
+    if (!hasB) {
+      out.push(ctx);
+      continue;
+    }
+    for (const side of ["A", "B"] as const) {
+      const operations = ctx.operations.filter(
+        (o) => (o.side === "B" ? "B" : "A") === side,
+      );
+      out.push({
+        ...ctx,
+        side,
+        operations,
+        job: {
+          ...ctx.job,
+          toolpaths: { ...(ctx.job.toolpaths as Record<string, unknown>), operations },
+        },
+      });
+    }
+  }
+  void job;
+  void tp;
+  return out;
 }
 
 /** Partition a job's toolpath operations by sheet (F1 slice
@@ -111,7 +149,9 @@ function sheetContexts(
   const operations = tp.operations as Record<string, unknown>[];
   const sheets = job.sheets;
   if (!Array.isArray(sheets) || sheets.length <= 1) {
-    return [{ index: null, job, operations, stockTop: stockTopMm(job) }];
+    return setupContexts(job, tp, [
+      { index: null, side: null, job, operations, stockTop: stockTopMm(job) },
+    ]);
   }
   const sheetOf = new Map<string, number>();
   for (const sheet of sheets as Record<string, unknown>[]) {
@@ -147,7 +187,7 @@ function sheetContexts(
     }
     opsBySheet.get(sheet)!.push(op);
   }
-  return (sheets as Record<string, unknown>[]).map((sheet) => {
+  return setupContexts(job, tp, (sheets as Record<string, unknown>[]).map((sheet) => {
     const index = sheet.index as number;
     const names = new Set((sheet.parts as string[]) ?? []);
     const filtered: Record<string, unknown> = {
@@ -168,11 +208,12 @@ function sheetContexts(
     };
     return {
       index,
+      side: null,
       job: filtered,
       operations: opsBySheet.get(index)!,
       stockTop: stockTopMm(filtered),
     };
-  });
+  }));
 }
 
 /** Post (or re-verify) a job's G-code, in-process. Returns
@@ -244,7 +285,8 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     const contexts = sheetContexts(job!, tp as Record<string, unknown>);
     const multi = contexts.length > 1 || contexts[0]!.index !== null;
     const sheetLabel = (ctx: SheetContext) =>
-      ctx.index === null ? "" : `sheet ${ctx.index + 1} `;
+      (ctx.index === null ? "" : `sheet ${ctx.index + 1} `) +
+      (ctx.side === null ? "" : `side ${ctx.side} `);
 
     // --- V3.8 --verify: re-verify the recorded file(s), write nothing.
     if (verifyMode) {
@@ -256,7 +298,8 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           (e) =>
             isObj(e) &&
             e.post_id === post.id &&
-            (ctx.index === null ? e.sheet === undefined : e.sheet === ctx.index),
+            (ctx.index === null ? e.sheet === undefined : e.sheet === ctx.index) &&
+            (ctx.side === null ? e.side === undefined : e.side === ctx.side),
         ) as Record<string, unknown> | undefined;
         if (!recorded || typeof recorded.file !== "string" || !recorded.file) {
           failures.push({
@@ -301,6 +344,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         const entry: Record<string, unknown> = {
           post_id: post.id,
           ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          ...(ctx.side !== null ? { side: ctx.side } : {}),
           file: recorded.file as string,
           sha256: actualSha,
           verified: roundtrip.verified,
@@ -378,9 +422,13 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       };
       const posted = postJob(jobIn, post);
       const relFile =
-        ctx.index === null
+        ctx.index === null && ctx.side === null
           ? `gcode/${jobId}-${post.id}.nc`
-          : `gcode/${jobId}-sheet${ctx.index + 1}-${post.id}.nc`;
+          : ctx.index === null
+            ? `gcode/${jobId}-side-${ctx.side!.toLowerCase()}-${post.id}.nc`
+            : ctx.side === null
+              ? `gcode/${jobId}-sheet${ctx.index + 1}-${post.id}.nc`
+              : `gcode/${jobId}-sheet${ctx.index + 1}-side-${ctx.side.toLowerCase()}-${post.id}.nc`;
       mkdirSync(join(jobDir, "gcode"), { recursive: true });
       writeFileSync(join(jobDir, relFile), posted.text, "utf-8");
       const sha256 = createHash("sha256").update(posted.text, "utf-8").digest("hex");
@@ -394,6 +442,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       gcodes.push({
         post_id: post.id,
         ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+        ...(ctx.side !== null ? { side: ctx.side } : {}),
         file: relFile,
         sha256,
         verified: roundtrip.verified,

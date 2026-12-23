@@ -12,4 +12,5 @@ export * from "./multipart.ts";
 export * from "./manifest.ts";
 export * from "./guides.ts";
 export * from "./flip_registration.ts";
+export * from "./side_b.ts";
 export * from "./vcarve_stats_sanitize.ts";

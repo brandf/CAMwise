@@ -112,6 +112,7 @@ import {
 } from "./toolplan.ts";
 import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
 import { applyFlipRegistration, buildFlipRegistration } from "./flip_registration.ts";
+import { synthesizeSideB } from "./side_b.ts";
 import { translateBboxMm } from "./descriptors.ts";
 import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
@@ -1619,6 +1620,12 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
     settings,
     planId,
   );
+  // Side-B program (v428sidebtoolpaths, F2c): append the
+  // second setup to every candidate plan before choosing —
+  // registration on side A, bottom features on side B,
+  // profile last on side B with tabs. One-sided jobs are
+  // untouched (byte-identical plans).
+  synthesizeSideB(job, toolPlan.plans);
   let chosen: ReturnType<typeof choosePlan> = null;
   if (toolPlan.plans.length > 0) {
     const chosenPlan = choosePlan(toolPlan.plans, planId)!;
@@ -1762,6 +1769,23 @@ export function guides(ctx: Pick<StageContext, "machine" | "clamps" | "dir">, jo
   // DXF/report surfaces stay byte-identical.
   const flip = buildFlipRegistration(job, { clamps: workholding.clamps });
   applyFlipRegistration(job, flip);
+  // Side-B registration layers (F2c) were synthesised at
+  // plan time against the layout-time datum; guides may
+  // have relocated the pair against the clamps — refresh
+  // the layer centres so the record never names a stale
+  // datum (the generator reads the final flip holes).
+  if (flip !== null) {
+    for (const sheet of flip.sheets) {
+      if (sheet.status !== "ready") continue;
+      for (const layer of job.layers) {
+        if (layer.layer.startsWith("FLIP_REGISTRATION")) {
+          layer.centres = sheet.registration_holes.map(
+            (h) => [h.x_mm, h.y_mm] as [number, number],
+          );
+        }
+      }
+    }
+  }
   writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps, flip), "utf-8");
   const reportPath = join(ctx.dir.root, "report.md");
   const section = guidesReportSection(workholding, flip);

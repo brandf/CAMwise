@@ -488,6 +488,7 @@ export function checkClampCollisions(
   boxes: ClampBox[],
   toolDiaMm?: (toolId: string) => number | null,
   opSheet?: (layer: string) => number | null,
+  boxesForLayer?: (layer: string) => ClampBox[] | null,
 ): ClampCollisionSummary {
   const collisions: ClampCollision[] = [];
   let collisionCount = 0;
@@ -499,11 +500,28 @@ export function checkClampCollisions(
       collisions, minClearanceMm: null,
     };
   }
-  const rects = boxes.map((box) => ({
-    box,
-    x0: box.xMm - box.wMm / 2, x1: box.xMm + box.wMm / 2,
-    y0: box.yMm - box.dMm / 2, y1: box.yMm + box.dMm / 2,
-  }));
+  const toRects = (list: ClampBox[]) =>
+    list.map((box) => ({
+      box,
+      x0: box.xMm - box.wMm / 2, x1: box.xMm + box.wMm / 2,
+      y0: box.yMm - box.dMm / 2, y1: box.yMm + box.dMm / 2,
+    }));
+  const rects = toRects(boxes);
+  // Per-layer boxes (v428sidebtoolpaths): side-B moves check
+  // against the mirrored clamp positions (the operator
+  // re-clamps mirrored after the flip), side-A moves
+  // against the placed clamps. Cached by layer.
+  const rectCache = new Map<string, ReturnType<typeof toRects>>();
+  const rectsFor = (layer: string | undefined) => {
+    if (!boxesForLayer || layer === undefined) return rects;
+    let cached = rectCache.get(layer);
+    if (!cached) {
+      const list = boxesForLayer(layer);
+      cached = list ? toRects(list) : rects;
+      rectCache.set(layer, cached);
+    }
+    return cached;
+  };
   for (const move of flat.moves) {
     const op = flat.operations[move.opIndex];
     const dia = (op && toolDiaMm ? toolDiaMm(op.toolId) : null) ?? op?.toolDiaMm ?? null;
@@ -518,6 +536,8 @@ export function checkClampCollisions(
       sagitta = COLLISION_SAGITTA_MM;
     }
     const moveSheet = op && opSheet ? opSheet(op.layer) : null;
+    const moveRects = rectsFor(op?.layer);
+    const moveBoxes = moveRects.map((r) => r.box);
     const pts = sampleMove(move, stepDeg);
     // Worst (smallest) clearance per clamp for this move, plus
     // whether the tip axis entered the footprint interior (the
@@ -526,8 +546,8 @@ export function checkClampCollisions(
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
-      for (let ci = 0; ci < rects.length; ci++) {
-        const r = rects[ci]!;
+      for (let ci = 0; ci < moveRects.length; ci++) {
+        const r = moveRects[ci]!;
         // Multi-sheet: coordinates are per-sheet, so a clamp
         // only collides with its own sheet's moves. Unknown on
         // either side pairs (single-sheet jobs are untagged).
@@ -556,7 +576,7 @@ export function checkClampCollisions(
       if (clearance >= -1e-9 && !inside) continue;
       collisionCount++;
       if (collisions.length < CLAMP_COLLISION_LIST_CAP) {
-        const box = boxes[ci]!;
+        const box = moveBoxes[ci]!;
         collisions.push({
           clampId: box.id,
           clampIndex: ci,

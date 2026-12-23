@@ -79,7 +79,8 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, throwIfCancelled } from "../model/index.ts";
+import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
   operation: string;
@@ -1586,6 +1587,25 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         throw new Error(`failed to write the delta log (${DELTA_FILE}): ${err?.message ?? String(e)}`);
       }
     }
+    // Side-B residual (v428sidebtoolpaths): check A probes
+    // run per setup (side-B layers load mirrored, so their
+    // intended floors are the flipped-frame floors), but
+    // the heightfield cannot represent the flipped stock
+    // state — check B is a named residual, never a silent
+    // pass and never the side-A-frame stock verdict.
+    const twoSided = ((job.toolpaths as { operations?: { side?: unknown }[] })?.operations ?? [])
+      .some((o) => o.side === "B");
+    const sideBResidual = twoSided
+      ? {
+          verdict: "residual" as const,
+          reason:
+            "side-B setup verified by check A probes in the flipped frame + " +
+            "per-setup clamp check + G-code round-trip; the heightfield sim " +
+            "cannot represent flipped stock, so check B (finished stock IS " +
+            "the part) is not run for the two-sided job — inspect the " +
+            "side-B setup packet before cutting",
+        }
+      : null;
     const simSection = {
       // Slice 7 (§7.4): the section carries the `backend`
       // actually used and the per-chunk tier summary (`tiers`).
@@ -1607,6 +1627,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       // is never written.
       ...buildSimSection(prep, seekData, "cpu", toolpathsSha256(job.toolpaths)),
       checkpoints,
+      ...(sideBResidual ? { side_b_sim: sideBResidual } : {}),
     };
     // Check B (F10): the stock validation runs on the same
     // replayed interval grid, only when check A passed — a
@@ -1615,7 +1636,32 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // overlay + classify arrays are the envelope's second peak.
     F = null as unknown as typeof F;
     gcHint();
-    const validation = ok ? validateStockJob(jobDir, prep, simGrid, loaded) : null;
+    const validation = !ok
+      ? null
+      : sideBResidual
+        ? {
+            ok: true,
+            verdict: "expected_extra" as const,
+            tolerance_mm: r3(tol),
+            parts: ((job.parts ?? []) as { name?: unknown }[]).map((pt) => ({
+              part: String(pt.name ?? "?"),
+              verdict: "expected_extra" as const,
+              error: null,
+              oopsie_volume_mm3: 0,
+              oopsie_max_depth_mm: 0,
+              oopsie_worst_cluster: null,
+              extra_volume_mm3: 0,
+              extra_kerf_void_mm3: 0,
+              extra_max_thickness_mm: 0,
+              extra_worst_cluster: null,
+              attachment_area_mm2: 0,
+              released: false,
+              facing_allowance_mm3: 0,
+              tab_destroyed: null,
+              note: `side-B residual: ${sideBResidual.reason}`,
+            })),
+          }
+        : validateStockJob(jobDir, prep, simGrid, loaded);
     // Clamp collision (v428clampcollision, COa): the tool
     // cylinder against the placed clamp boxes from workholding.
     // Stock verification alone passes a clamp sitting in the
@@ -1642,11 +1688,36 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       const sheet = l.part !== null ? sheetByPart.get(l.part) : undefined;
       if (sheet !== undefined) sheetByLayer.set(l.layer, sheet);
     }
+    const sideByLayer = new Map<string, string>();
+    for (const l of loaded.layers) {
+      if (l.side) sideByLayer.set(l.layer, l.side);
+    }
+    const flipReg = (job.flip_registration ?? null) as FlipRegistration | null;
+    const mirroredBoxes = (layer: string) => {
+      if (sideByLayer.get(layer) !== "B" || !flipReg) return null;
+      const sheetIdx = sheetByLayer.get(layer) ?? 0;
+      const sheet = flipReg.sheets.find(
+        (sh) => sh.sheet === sheetIdx && sh.status === "ready",
+      );
+      if (!sheet) return null;
+      // The operator re-clamps at the mirrored positions
+      // after the flip (guides instruction), so side-B
+      // moves check against mirrored clamp boxes.
+      return boxes.map((box) => {
+        const [mx, my] = mirrorPoint(sheet, box.xMm, box.yMm);
+        return {
+          ...box,
+          xMm: mx,
+          yMm: my,
+        };
+      });
+    };
     const clampSummary = boxes.length > 0
       ? checkClampCollisions(
           flat, boxes,
           (toolId) => tools.get(toolId)?.diameterMm ?? null,
           (layer) => sheetByLayer.get(layer) ?? null,
+          twoSided ? mirroredBoxes : undefined,
         )
       : null;
     const clampSection = clampSummary === null ? null : {

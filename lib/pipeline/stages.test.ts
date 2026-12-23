@@ -453,8 +453,13 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // total 743.3 -> 665.2 (-77.8 zero-depth facing phantom
     // seconds, -0.3 priced travel; measured fresh, this
     // test's own invocation).
-    expectClose(a.cutting_seconds, 365.2, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 665.2, 1e-6);
+    // v428sidebtoolpaths (F2c) re-pin: machined carries a
+    // bottom blind drill D5 depth 4 — the side-B program
+    // adds registration bore 18.0 + side-B drill 2.2 =
+    // +20.2 cutting (365.2 -> 385.4); registration slots
+    // beside the EM3.17 work, so changes stay 300.
+    expectClose(a.cutting_seconds, 385.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 685.4, 1e-6);
   }, 120_000);
 });
 
@@ -504,7 +509,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9546.7 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 13484.8 s (F2c side-B)", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -585,8 +590,21 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // composition on the D18.80 pocket); total 9546.7 ==
     // fresh five-job regen naive total (full-pass-final
     // bc961f5d).
-    expectClose(a.cutting_seconds, 8346.7, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9546.7, 1e-6);
+    // v428sidebtoolpaths (F2c) re-pin: a FRESH classify
+    // censuses the enclosure's bottom work (P01/P02/P03
+    // underside slots + recesses + blind drills) and the
+    // plan now flies it on side B — cutting 8346.7 ->
+    // 11084.8 (+2738.1 = registration bore 17.1 + side-B
+    // pockets/drills 2721.0 at mechanistic estimates),
+    // changes 1200 -> 2400 (+4: registration EM4.76 and
+    // the side-B tool groups). Non-rectangular bottom
+    // pockets (P01 6x, P02 recess, P03 recess) are named
+    // SIDE-B POCKET NOT FLOWN, never bbox-cut. The stored
+    // bench job predates the census, so the validation-4
+    // T24 replan pin stays 9546.7 — fresh-plan and stored-
+    // replan totals diverge until the bench regen.
+    expectClose(a.cutting_seconds, 11084.8, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 13484.8, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
@@ -598,9 +616,22 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     const i2 = expectedLayers.indexOf("P02_P02__THROUGH_CUT");
     const i3 = expectedLayers.indexOf("P03_P03__THROUGH_CUT");
     [expectedLayers[i2], expectedLayers[i3]] = [expectedLayers[i3]!, expectedLayers[i2]!];
-    expect(job.tool_plan.plans[0]!.layers.filter((l: any) => l.operation !== "facing").map((l: any) => l.layer)).toEqual(
-      expectedLayers,
-    );
+    // F2c synthetic layers (registration + side-B) are
+    // filtered out of the ref-order comparison; the side-A
+    // order is unchanged.
+    expect(
+      job.tool_plan.plans[0]!.layers
+        .filter(
+          (l: any) =>
+            l.operation !== "facing" &&
+            !l.layer.includes("SIDE_B") &&
+            !l.layer.startsWith("FLIP_REGISTRATION"),
+        )
+        .map((l: any) => l.layer),
+    ).toEqual(expectedLayers);
+    expect(
+      job.tool_plan.plans[0]!.layers.some((l: any) => l.layer.includes("SIDE_B")),
+    ).toBe(true);
   }, 120_000);
 });
 

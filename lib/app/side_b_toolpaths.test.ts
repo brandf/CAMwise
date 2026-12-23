@@ -173,14 +173,14 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     const planLayers: Obj[] = plan.layers;
     const regLayer = planLayers.find((l) => l.layer.includes("REGISTRATION"));
     expect(regLayer).toBeDefined();
-    expect(regLayer.side).toBe("A");
+    expect(regLayer!.side).toBe("A");
     const bPocket = planLayers.find((l) => l.layer.includes("SIDE_B") && l.operation === "pocket");
     const bDrill = planLayers.find((l) => l.layer.includes("SIDE_B") && l.operation === "drill");
     expect(bPocket).toBeDefined();
     expect(bDrill).toBeDefined();
-    expect(bPocket.side).toBe("B");
-    expect(bDrill.side).toBe("B");
-    expect(bPocket.seconds).toBeGreaterThan(0);
+    expect(bPocket!.side).toBe("B");
+    expect(bDrill!.side).toBe("B");
+    expect(bPocket!.seconds).toBeGreaterThan(0);
     const profileLayers = planLayers.filter((l) => l.operation === "profile");
     expect(profileLayers.length).toBeGreaterThan(0);
     for (const l of profileLayers) {
@@ -198,8 +198,8 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     expect(firstProfile).toBeGreaterThan(lastNonProfile);
     // Job layers carry the synthetic records (side-tagged).
     const jobLayers: Obj[] = job.layers;
-    expect(jobLayers.find((l) => l.layer === bPocket.layer)?.side).toBe("bottom");
-    expect(jobLayers.find((l) => l.layer === regLayer.layer)).toBeDefined();
+    expect(jobLayers.find((l) => l.layer === bPocket!.layer)?.side).toBe("bottom");
+    expect(jobLayers.find((l) => l.layer === regLayer!.layer)).toBeDefined();
 
     // Guides: side-B program in report + DXF guide layer.
     const report = readFileSync(join(dir, "report.md"), "utf-8");
@@ -218,7 +218,7 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     const sides = ops.map((o) => o.side);
     expect(sides.join("")).toMatch(/^A+B+$/);
     // Registration holes drill on side A at the datum pair.
-    const regOps = ops.filter((o) => o.layer === regLayer.layer);
+    const regOps = ops.filter((o) => o.layer === regLayer!.layer);
     expect(regOps).toHaveLength(1);
     expect(regOps[0].side).toBe("A");
     for (const h of sheet.registration_holes) {
@@ -229,7 +229,7 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     }
     // Side-B pocket centre mirrors EXACTLY; floor at
     // thickness - depth in the flipped frame.
-    const pocketOps = ops.filter((o) => o.layer === bPocket.layer);
+    const pocketOps = ops.filter((o) => o.layer === bPocket!.layer);
     expect(pocketOps.length).toBeGreaterThan(0);
     expect(pocketOps.every((o) => o.side === "B")).toBe(true);
     expect(cutCentre(pocketOps[pocketOps.length - 1], clearance)).toEqual(
@@ -238,7 +238,7 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     expect(pocketOps[0].z_top_mm).toBe(12);
     expect(pocketOps[0].z_bottom_mm).toBe(8);
     // Side-B drill at the mirrored centre, depth 5.
-    const drillOps = ops.filter((o) => o.layer === bDrill.layer);
+    const drillOps = ops.filter((o) => o.layer === bDrill!.layer);
     expect(drillOps).toHaveLength(1);
     expect(drillOps[0].side).toBe("B");
     expect(drillOps[0].z_bottom_mm).toBe(7);
@@ -281,7 +281,11 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     // Side-B file carries the mirrored pocket centre region;
     // side-A file does not cut the profile.
     const bText = readFileSync(join(dir, bySide.B.file), "utf-8");
-    expect(bText).toContain(`X${pocketFeat.side_b_centre_mm[0].toFixed(3)}`.slice(0, 6));
+    const bXs = [...bText.matchAll(/X(-?[\d.]+)/g)].map((m) => Number(m[1]));
+    const cx = pocketFeat.side_b_centre_mm[0];
+    // Pocket wall moves bracket the mirrored centre.
+    expect(bXs.some((x) => x > cx - 15 && x < cx - 10)).toBe(true);
+    expect(bXs.some((x) => x > cx + 10 && x < cx + 15)).toBe(true);
 
     // Sim verify: passes, side-B residual named on the sim
     // section, check B verdict is the named residual (never
@@ -307,8 +311,8 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     // footprint whose mirror is a 20x20 square on the hole.
     let job = structuredClone(base);
     const pocket = job.parts[0].bottom_features.find((f: Obj) => f.type === "pocket");
-    pocket.footprint_mm = [w - (hole.x_mm + 10), hole.y_mm - 10, w - (hole.x_mm - 10), hole.y_mm + 10];
-    pocket.area_mm2 = 400;
+    pocket.footprint_mm = [w - (hole.x_mm + 6), hole.y_mm - 6, w - (hole.x_mm - 6), hole.y_mm + 6];
+    pocket.area_mm2 = 144;
     writeJob(dir, job);
     await expect(cmdToolpaths(ctx(), { job_dir: dir })).rejects.toMatchObject({
       errorName: "side_b_feature_collides_dowel",

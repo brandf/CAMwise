@@ -1,0 +1,523 @@
+// pipeline/side_b.ts — side-B plan synthesis
+// (v428sidebtoolpaths, F2c).
+//
+// After planTools prices the top-side layers, this stage
+// appends the second setup to every candidate plan from
+// the F2a census + F2b flip datum: registration holes
+// drilled first on side A, bottom pockets/drills on side B
+// in the flipped frame, and the outer profile deferred to
+// LAST on side B (profile-last across both setups — a
+// profile cut on side A releases the part before the flip
+// and it can never register; tabs ride the side-B profile
+// and hold the part to the sheet through the flip and the
+// side-B cuts). One-sided jobs (no census, no ready flip
+// sheet, or no flown bottom feature) are untouched:
+// no synthetic layers, no side tags, byte-identical plans.
+//
+// Flown-feature gate: drills are exact by centre/dia;
+// pockets fly only when the census proves the floor is
+// its footprint rectangle (area == bbox area, model/
+// side_b.ts). A non-rectangular bottom pocket is flagged
+// SIDE-B POCKET NOT FLOWN with its footprint — never
+// bbox-cut into a boss island or round recess. A through
+// feature censused as bottom work is flagged and excluded
+// (the generator refuses a hand-edited one by name).
+//
+// Seconds are a stated mechanistic estimate (levels x
+// clearing path / feed, helix/plunge for drills) added to
+// each plan's cutting_seconds; tool changes are recomputed
+// over the reordered layer list. The generator's
+// motion_time_s remains the measured number.
+
+import {
+  isRectangularBottomPocket,
+  isThroughBottomFeature,
+  type BottomFeature,
+  type Job,
+  type JobLayer,
+  type Plan,
+  type PlanLayer,
+  type PlanTool,
+} from "../model/index.ts";
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const r3 = (n: number) => {
+  const v = Math.round(n * 1000) / 1000;
+  return v === 0 ? 0 : v;
+};
+const fmt = (n: number) => n.toFixed(2);
+
+interface FlownFeature {
+  part: string;
+  sheet: number;
+  feature: BottomFeature;
+  layerName: string;
+}
+
+function sheetOfPart(job: Job, part: string): number {
+  const placement = (job.layout ?? []).find((l) => l.name === part);
+  return placement?.sheet ?? 0;
+}
+
+function uniqueName(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) {
+    taken.add(base);
+    return base;
+  }
+  for (let i = 2; ; i++) {
+    const name = `${base}_${i}`;
+    if (!taken.has(name)) {
+      taken.add(name);
+      return name;
+    }
+  }
+}
+
+const STANDARD_ENDMILLS = [12.7, 9.525, 6.35, 4.7625, 3.175, 1.5875, 1.0, 0.8, 0.5];
+
+/** Largest endmill no wider than maxDia — from the plan's
+ * tools, or added to the plan from the standard sizes
+ * (rates cloned from the plan's smallest endmill, stepdown
+ * capped at half the diameter) when the plan carries none
+ * that fits: a registration bore must not fail because the
+ * side-A plan only needed a big endmill. Null only when no
+ * standard size fits either. */
+function ensureEndmill(plan: Plan, maxDia: number, maxAddedRatio = Infinity): PlanTool | null {
+  const fitting = plan.tools
+    .filter((t) => t.kind === "endmill" && t.dia_mm <= maxDia + 1e-9)
+    .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+  const diaCap = fitting
+    ? Math.min(maxDia, fitting.dia_mm * maxAddedRatio)
+    : maxDia;
+  const dia = STANDARD_ENDMILLS.find((d) => d <= diaCap + 1e-9);
+  // A plan tool that fits wins unless a standard size is
+  // materially larger (a D6 registration bore must not
+  // helix for minutes with the plan's EM1.00 when EM4.76
+  // is a standard size).
+  if (fitting && (dia === undefined || dia <= fitting.dia_mm * 1.55)) {
+    return fitting;
+  }
+  if (dia === undefined) return fitting ?? null;
+  const ref = plan.tools
+    .filter((t) => t.kind === "endmill")
+    .sort(
+      (a, b) =>
+        Math.abs(Math.log(a.dia_mm / dia)) - Math.abs(Math.log(b.dia_mm / dia)),
+    )[0];
+  if (!ref) return fitting ?? null;
+  const scale = dia / ref.dia_mm;
+  const id = `EM${dia.toFixed(2)}`;
+  const existing = plan.tools.find((t) => t.id === id);
+  if (existing) return existing;
+  const tool: PlanTool = {
+    id,
+    kind: "endmill",
+    dia_mm: dia,
+    name: `End Mill ${dia} mm (added for the side-B program)`,
+    feed_mm_s: r1(ref.feed_mm_s * scale),
+    plunge_mm_s: r1(ref.plunge_mm_s * scale),
+    spindle_rpm: ref.spindle_rpm,
+    stepdown_mm: Math.min(ref.stepdown_mm * scale, dia / 2),
+    stepover_mm: dia * 0.4,
+    tool_number: Math.max(0, ...plan.tools.map((t) => t.tool_number)) + 1,
+  };
+  plan.tools.push(tool);
+  return tool;
+}
+
+function pickPocketTool(plan: Plan, minWidth: number): PlanTool | null {
+  // Pocket tool: a standard size up to 1.6x the plan's
+  // largest fitting endmill may be added (kookabus slots
+  // EM1.00 -> EM1.59), but never the biggest tool that
+  // fits the width — the census carries no corner radius,
+  // so an added EM12.70 in a 30 mm pocket would silently
+  // round corners the plan never priced.
+  return (
+    ensureEndmill(plan, minWidth, 1.6) ??
+    plan.tools
+      .filter((t) => t.kind === "endmill")
+      .sort((a, b) => a.dia_mm - b.dia_mm)[0] ??
+    null
+  );
+}
+
+function pickDrillTool(
+  plan: Plan,
+  dia: number,
+): { tool: PlanTool; kind: "drill" | "bore" } | null {
+  const exact = plan.tools.find(
+    (t) => t.kind === "drill" && Math.abs(t.dia_mm - dia) < 1e-9,
+  );
+  if (exact) return { tool: exact, kind: "drill" };
+  const bore = ensureEndmill(plan, dia - 0.1 - 1e-9);
+  if (bore) return { tool: bore, kind: "bore" };
+  const any = plan.tools
+    .filter((t) => t.kind === "endmill" || t.kind === "drill")
+    .sort((a, b) => a.dia_mm - b.dia_mm)[0];
+  return any ? { tool: any, kind: "bore" } : null;
+}
+
+function pocketSeconds(tool: PlanTool, f: BottomFeature): number {
+  const [x1, y1, x2, y2] = f.footprint_mm;
+  const area = Math.abs((x2 - x1) * (y2 - y1));
+  const perim = 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1));
+  const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
+  const levels = Math.max(1, Math.ceil(f.depth_mm / Math.max(tool.stepdown_mm, 0.1) - 1e-9));
+  const pathPerLevel = area / Math.max(stepover, 0.1) + perim;
+  return r1(
+    (levels * pathPerLevel) / Math.max(tool.feed_mm_s, 0.1) +
+      f.depth_mm / Math.max(tool.plunge_mm_s, 0.1),
+  );
+}
+
+function drillSeconds(
+  tool: PlanTool,
+  kind: "drill" | "bore",
+  dia: number,
+  depth: number,
+  count: number,
+): number {
+  if (kind === "drill") {
+    const pecks = Math.max(1, Math.ceil(depth / Math.max(tool.dia_mm, 0.1) - 1e-9));
+    return r1(count * ((pecks * depth) / Math.max(tool.plunge_mm_s, 0.1) + pecks));
+  }
+  const rh = Math.max((dia - tool.dia_mm) / 2, 0.1);
+  const revs = Math.max(1, Math.ceil(depth / Math.max(tool.stepdown_mm, 0.1) - 1e-9));
+  const helix = revs * 2 * Math.PI * rh + 2 * Math.PI * rh;
+  return r1(count * (helix / Math.max(tool.feed_mm_s, 0.1) + depth / Math.max(tool.plunge_mm_s, 0.1)));
+}
+
+/** Append the side-B program to the job + candidate plans.
+ * Returns true when a side-B program was synthesised.
+ * Idempotent: a job already carrying synthetic layers is
+ * left as-is. */
+export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
+  if (
+    job.layers.some(
+      (l) => l.side === "bottom" || l.layer.startsWith("FLIP_REGISTRATION"),
+    )
+  ) {
+    return true;
+  }
+  const censusParts = (job.parts ?? []).filter(
+    (p) => p.bottom_features !== undefined && p.bottom_features.length > 0,
+  );
+  if (censusParts.length === 0) return false;
+
+  const flagOnce = (flag: string) => {
+    if (!job.flags.some((f) => f.startsWith(flag.slice(0, 40)))) {
+      job.flags.push(flag);
+    }
+  };
+
+  const flip = job.flip_registration;
+  const readySheets = (flip?.sheets ?? []).filter((s) => s.status === "ready");
+  if (readySheets.length === 0) {
+    flagOnce(
+      "SIDE-B NOT FLOWN: bottom features are censused but flip registration is " +
+        `${flip ? "refused" : "absent (no layout placement)"} — no side-B program; ` +
+        "the profile stays on side A and the bottom work is not cut",
+    );
+    return false;
+  }
+
+  const taken = new Set(job.layers.map((l) => l.layer));
+  const flown: FlownFeature[] = [];
+  const flownSheets = new Set<number>();
+  for (const sheet of readySheets) {
+    const thickness = sheet.thickness_mm ?? 0;
+    for (const part of censusParts) {
+      if (sheetOfPart(job, part.name) !== sheet.sheet) continue;
+      for (const f of part.bottom_features ?? []) {
+        // Double-cut guard: a census feature whose footprint
+        // + depth already exist as a side-A pocket/drill
+        // layer on the same part is that layer's floor
+        // censused from below (eight_parts P07 pocket) —
+        // side A already cuts it, never again on side B.
+        const alreadyCut = job.layers.find(
+          (l) =>
+            l.part === part.name &&
+            (l.operation === "pocket" || l.operation === "drill") &&
+            l.est?.bbox_mm != null &&
+            l.est.bbox_mm.every(
+              (v, i) => Math.abs(v - f.footprint_mm[i]!) <= 0.01,
+            ) &&
+            Math.abs(l.cut_depth - f.depth_mm) <= 0.01,
+        );
+        if (alreadyCut) {
+          flagOnce(
+            `[${part.name}] SIDE-B FEATURE ALREADY CUT FROM SIDE A: bottom ${f.type} ` +
+              `footprint (${fmt(f.footprint_mm[0])},${fmt(f.footprint_mm[1])})..` +
+              `(${fmt(f.footprint_mm[2])},${fmt(f.footprint_mm[3])}) depth ` +
+              `${fmt(f.depth_mm)} is layer ${alreadyCut.layer} — not double-cut on side B`,
+          );
+          continue;
+        }
+        if (isThroughBottomFeature(f, thickness)) {
+          flagOnce(
+            `[${part.name}] SIDE-B THROUGH FEATURE NOT FLOWN: bottom ${f.type} reaches ` +
+              `the top face (floor Z ${fmt(f.floor_z_mm)} of ${fmt(thickness)} stock) — ` +
+              "it is through work side A already cuts, never double-cut on side B",
+          );
+          continue;
+        }
+        if (f.type === "pocket" && !isRectangularBottomPocket(f)) {
+          const [x1, y1, x2, y2] = f.footprint_mm;
+          flagOnce(
+            `[${part.name}] SIDE-B POCKET NOT FLOWN: bottom pocket footprint ` +
+              `(${fmt(x1)},${fmt(y1)})..(${fmt(x2)},${fmt(y2)}) depth ${fmt(f.depth_mm)} ` +
+              `has floor area ${fmt(f.area_mm2 ?? 0)} mm2, not its bbox area ` +
+              `${fmt(Math.abs((x2 - x1) * (y2 - y1)))} mm2 — the census cannot prove ` +
+              "the floor shape (boss island / round recess / filleted corners), so " +
+              "it is not bbox-cut; cut it as manual second-side work",
+          );
+          continue;
+        }
+        const base =
+          f.type === "pocket"
+            ? `${part.name}__SIDE_B_POCKET_D${fmt(f.depth_mm)}`
+            : `${part.name}__SIDE_B_DRILL_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
+              (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
+        flown.push({
+          part: part.name,
+          sheet: sheet.sheet,
+          feature: f,
+          layerName: uniqueName(base, taken),
+        });
+        flownSheets.add(sheet.sheet);
+      }
+    }
+  }
+  if (flown.length === 0 || plans.length === 0) return false;
+
+  // Synthetic job layers (side-A sheet frame; the generator
+  // mirrors them through the final flip datum).
+  const newLayers: JobLayer[] = [];
+  const registrationLayers: { sheet: number; layerName: string; dia: number; thickness: number }[] = [];
+  for (const sheet of readySheets) {
+    if (!flownSheets.has(sheet.sheet)) continue;
+    const dia = sheet.registration_holes[0]?.diameter_mm ?? 6;
+    const thickness = sheet.thickness_mm ?? 0;
+    const multi = (job.sheets?.length ?? 0) > 1;
+    const layerName = uniqueName(
+      multi
+        ? `FLIP_REGISTRATION_SHEET${sheet.sheet + 1}_D${fmt(dia)}`
+        : `FLIP_REGISTRATION_D${fmt(dia)}`,
+      taken,
+    );
+    const firstPart =
+      (job.layout ?? []).find((l) => (l.sheet ?? 0) === sheet.sheet)?.name ??
+      censusParts[0]!.name;
+    registrationLayers.push({ sheet: sheet.sheet, layerName, dia, thickness });
+    newLayers.push({
+      layer: layerName,
+      part: firstPart,
+      operation: "drill",
+      start_depth: 0,
+      cut_depth: r3(thickness),
+      segment_count: sheet.registration_holes.length,
+      centres: sheet.registration_holes.map(
+        (h) => [h.x_mm, h.y_mm] as [number, number],
+      ),
+      diameter: dia,
+      est: {
+        depth_mm: r3(thickness),
+        hole_count: sheet.registration_holes.length,
+        hole_dia_mm: dia,
+      },
+    });
+  }
+  // Pockets shallow -> deep, then drills (a drill opening
+  // on a pocket ceiling cuts after its pocket).
+  const orderedFlown = [
+    ...flown.filter((x) => x.feature.type === "pocket").sort((a, b) => a.feature.depth_mm - b.feature.depth_mm),
+    ...flown.filter((x) => x.feature.type === "drill"),
+  ];
+  for (const x of orderedFlown) {
+    const f = x.feature;
+    if (f.type === "pocket") {
+      const [x1, y1, x2, y2] = f.footprint_mm;
+      newLayers.push({
+        layer: x.layerName,
+        part: x.part,
+        operation: "pocket",
+        start_depth: 0,
+        cut_depth: r3(f.depth_mm),
+        depth_total: r3(f.depth_mm),
+        segment_count: 4,
+        est: {
+          area_mm2: f.area_mm2,
+          perimeter_mm: 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1)),
+          min_width_mm: Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)),
+          corner_radius_mm: 0,
+          depth_mm: r3(f.depth_mm),
+          bbox_mm: f.footprint_mm,
+          loop_count: 1,
+        },
+        side: "bottom",
+        footprint_mm: f.footprint_mm,
+      });
+    } else {
+      const parent = orderedFlown.find(
+        (y) =>
+          y.feature.type === "pocket" &&
+          y.part === x.part &&
+          f.centre_mm !== undefined &&
+          f.centre_mm[0] >= y.feature.footprint_mm[0] &&
+          f.centre_mm[0] <= y.feature.footprint_mm[2] &&
+          f.centre_mm[1] >= y.feature.footprint_mm[1] &&
+          f.centre_mm[1] <= y.feature.footprint_mm[3],
+      );
+      newLayers.push({
+        layer: x.layerName,
+        part: x.part,
+        operation: "drill",
+        start_depth: r3(f.start_depth_mm ?? 0),
+        cut_depth: r3(f.depth_mm),
+        segment_count: 1,
+        centres: f.centre_mm ? [f.centre_mm] : [],
+        diameter: f.dia_mm,
+        ...(parent ? { depends_on: parent.layerName } : {}),
+        est: { depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm },
+        side: "bottom",
+      });
+    }
+  }
+  job.layers.push(...newLayers);
+
+  const layerSheet = (layer: string): number => {
+    const jl = job.layers.find((l) => l.layer === layer);
+    return jl ? sheetOfPart(job, jl.part) : 0;
+  };
+
+  for (const plan of plans) {
+    const added: PlanLayer[] = [];
+    for (const reg of registrationLayers) {
+      const picked = pickDrillTool(plan, reg.dia);
+      if (!picked) continue;
+      added.push({
+        layer: reg.layerName,
+        operation: "drill",
+        kind: picked.kind,
+        tool_id: picked.tool.id,
+        seconds: drillSeconds(picked.tool, picked.kind, reg.dia, reg.thickness, 2),
+        allowance_mm: 0,
+        overcut_mm_per_side: 0,
+        tabs: null,
+        note:
+          "flip registration holes drilled on side A through the stock into the " +
+          "spoilboard (dowel datum for the side-B setup)",
+        side: "A",
+      });
+    }
+    for (const x of orderedFlown) {
+      const f = x.feature;
+      if (f.type === "pocket") {
+        const [x1, y1, x2, y2] = f.footprint_mm;
+        const minWidth = Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        const tool = pickPocketTool(plan, minWidth);
+        if (!tool) continue;
+        added.push({
+          layer: x.layerName,
+          operation: "pocket",
+          kind: "endmill",
+          tool_id: tool.id,
+          seconds: pocketSeconds(tool, f),
+          allowance_mm: 0,
+          overcut_mm_per_side: 0,
+          tabs: null,
+          note:
+            `side-B bottom pocket in the flipped frame, depth ${fmt(f.depth_mm)} ` +
+            "from the former bottom face" +
+            (tool.dia_mm > minWidth
+              ? ` — tool ${tool.id} is wider than the ${fmt(minWidth)} mm pocket, the generator records the skip`
+              : ""),
+          side: "B",
+        });
+      } else {
+        const picked = pickDrillTool(plan, f.dia_mm ?? 0);
+        if (!picked) continue;
+        added.push({
+          layer: x.layerName,
+          operation: "drill",
+          kind: picked.kind,
+          tool_id: picked.tool.id,
+          seconds: drillSeconds(picked.tool, picked.kind, f.dia_mm ?? 0, f.depth_mm, 1),
+          allowance_mm: 0,
+          overcut_mm_per_side: 0,
+          tabs: null,
+          note:
+            `side-B bottom drill D${fmt(f.dia_mm ?? 0)} in the flipped frame, depth ` +
+            `${fmt(f.depth_mm)}` +
+            (f.start_depth_mm
+              ? ` from the side-B pocket floor (start depth ${fmt(f.start_depth_mm)})`
+              : " from the former bottom face"),
+          side: "B",
+        });
+      }
+    }
+
+    // Reorder: registration first, side-A non-profile work,
+    // side-B features, then profile last — side-B-sheet
+    // profiles on side B with tabs, other sheets' profiles
+    // on side A after them (profile-last per sheet).
+    const existing = plan.layers;
+    const aWork = existing.filter((l) => l.operation !== "profile");
+    const profiles = existing.filter((l) => l.operation === "profile");
+    for (const l of aWork) l.side = "A";
+    const bProfiles: PlanLayer[] = [];
+    const aProfiles: PlanLayer[] = [];
+    for (const l of profiles) {
+      if (flownSheets.has(layerSheet(l.layer))) {
+        l.side = "B";
+        if (!l.note.includes("tabs side-aware")) {
+          l.note =
+            `${l.note ? `${l.note}; ` : ""}tabs side-aware: profile deferred to ` +
+            "side B last (after the flip and the side-B features), tabs hold the " +
+            "part to the sheet through both setups";
+        }
+        bProfiles.push(l);
+      } else {
+        l.side = "A";
+        aProfiles.push(l);
+      }
+    }
+    const reg = added.filter((l) => l.side === "A");
+    // Side-B work grouped by tool (stable, first-appearance
+    // order): pockets were ordered shallow -> deep, so a
+    // parent pocket's tool group still precedes a nested
+    // child's, and drills keep their depends_on pocket
+    // ahead of them.
+    const bWork: PlanLayer[] = [];
+    {
+      const byTool = new Map<string, PlanLayer[]>();
+      for (const l of added.filter((x) => x.side === "B")) {
+        const group = byTool.get(l.tool_id) ?? [];
+        group.push(l);
+        byTool.set(l.tool_id, group);
+      }
+      for (const group of byTool.values()) bWork.push(...group);
+    }
+    // Registration holes can drill any time on side A —
+    // slot each beside the first side-A layer already
+    // running its tool, so the datum adds no tool change
+    // the plan did not already pay.
+    const aOrdered = [...aWork];
+    for (const r of reg) {
+      const idx = aOrdered.findIndex((l) => l.tool_id === r.tool_id);
+      if (idx >= 0) aOrdered.splice(idx, 0, r);
+      else aOrdered.push(r);
+    }
+    plan.layers = [...aOrdered, ...bWork, ...bProfiles, ...aProfiles];
+    plan.cutting_seconds = r1(
+      plan.cutting_seconds + added.reduce((s, l) => s + l.seconds, 0),
+    );
+    let changes = 0;
+    for (let i = 1; i < plan.layers.length; i++) {
+      if (plan.layers[i]!.tool_id !== plan.layers[i - 1]!.tool_id) changes++;
+    }
+    plan.tool_changes = changes;
+    plan.change_seconds = r1(changes * plan.tool_change_seconds);
+  }
+  return true;
+}

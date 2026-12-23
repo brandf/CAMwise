@@ -112,6 +112,9 @@ export interface SetupLayer {
   seconds: number;
   tabs: { count: number; length_mm: number; thickness_mm: number } | null;
   note: string;
+  /** Setup (v428sidebtoolpaths): present only on a
+   * two-sided job's layers. */
+  side?: "A" | "B";
 }
 
 export interface SetupSheetSection {
@@ -127,7 +130,7 @@ export interface SetupSheetSection {
   } | null;
   tools_in_order: string[];
   layers: string[];
-  gcode: { file: string; post_id: string; sha256: string; verified: boolean }[];
+  gcode: { file: string; post_id: string; sha256: string; verified: boolean; side?: "A" | "B" }[];
 }
 
 export interface SetupSheetPacket {
@@ -153,7 +156,7 @@ export interface SetupSheetPacket {
     } | null;
     toolpaths_motion_seconds: number | null;
   };
-  gcode: { file: string; post_id: string; sha256: string; verified: boolean; sheet?: number }[];
+  gcode: { file: string; post_id: string; sha256: string; verified: boolean; sheet?: number; side?: "A" | "B" }[];
   warnings: {
     flags: string[];
     dependency_warnings: string[];
@@ -280,6 +283,7 @@ export function buildSetupSheet(
       seconds: l.seconds,
       tabs: l.tabs ?? null,
       note: l.note ?? "",
+      ...(l.side ? { side: l.side } : {}),
     };
   });
 
@@ -397,7 +401,13 @@ export function buildSetupSheet(
       layers: sheetLayers.map((l) => l.layer),
       gcode: (job.gcode ?? [])
         .filter((g) => (g.sheet ?? 0) === def.index)
-        .map((g) => ({ file: g.file, post_id: g.post_id, sha256: g.sha256, verified: g.verified })),
+        .map((g) => ({
+          file: g.file,
+          post_id: g.post_id,
+          sha256: g.sha256,
+          verified: g.verified,
+          ...(g.side ? { side: g.side } : {}),
+        })),
     };
   });
 
@@ -444,6 +454,7 @@ export function buildSetupSheet(
       sha256: g.sha256,
       verified: g.verified,
       ...(g.sheet !== undefined ? { sheet: g.sheet } : {}),
+      ...(g.side ? { side: g.side } : {}),
     })),
     warnings: {
       flags: [...(job.flags ?? [])],
@@ -565,7 +576,7 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
       );
       if (part.bottom_features && part.bottom_features.length > 0) {
         lines.push(
-          `  - SECOND-SIDE work: ${part.bottom_features.length} bottom feature(s) this setup cannot cut from the top`,
+          `  - SECOND-SIDE work: ${part.bottom_features.length} bottom feature(s) cut on side B after the flip (see Side-B program)`,
         );
       }
     }
@@ -580,7 +591,7 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
       lines.push("- Workholding: guides not run — no clamp positions (see missing stages)");
     }
     for (const g of sheet.gcode) {
-      lines.push(`- G-code: ${g.file} (${g.post_id}, ${g.verified ? "verified" : "UNVERIFIED — do not run"})`);
+      lines.push(`- G-code: ${g.file} (${g.post_id}${g.side ? `, side ${g.side}` : ""}, ${g.verified ? "verified" : "UNVERIFIED — do not run"})`);
     }
     lines.push("");
   }
@@ -611,6 +622,15 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
           );
         }
       }
+      if (sheet.status === "ready") {
+        lines.push(
+          "- Side-B program: registration holes drill on side A; after the flip " +
+            "the bottom features fly in the mirrored frame, then the outer profile " +
+            "last on side B with its tabs (profile-last across both setups). " +
+            "G-code posts one file per setup (side-a / side-b); re-clamp at the " +
+            "mirrored clamp positions for side B.",
+        );
+      }
       lines.push(`- Flip instruction: ${sheet.flip_instruction}`);
     }
     lines.push("");
@@ -633,7 +653,7 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
   for (const l of packet.layers_in_order) {
     const tabs = l.tabs ? `, tabs x${l.tabs.count}` : "";
     lines.push(
-      `${l.sequence}. ${l.layer} (${l.operation}/${l.kind}, ${l.tool_id}, est ${fmt(l.seconds)} s${tabs})${l.note ? ` — ${l.note}` : ""}`,
+      `${l.sequence}. ${l.layer} (${l.operation}/${l.kind}, ${l.tool_id}, est ${fmt(l.seconds)} s${tabs}${l.side ? `, side ${l.side}` : ""})${l.note ? ` — ${l.note}` : ""}`,
     );
   }
   lines.push("");

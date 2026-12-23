@@ -71,6 +71,10 @@ export const GUIDE_LAYER_COLOR = 3;
  * (v428flipreg): dowel-hole circles + the fence datum line.
  * Present only on a two-sided job with a ready plan. */
 export const GUIDE_FLIP_LAYER = "GUIDE_FLIP_REG";
+/** The layer the side-B program footprints are drawn on
+ * (v428sidebtoolpaths): mirrored bottom-feature footprints
+ * in the flipped frame. Present only on a ready flip plan. */
+export const GUIDE_SIDE_B_LAYER = "GUIDE_SIDE_B";
 
 // --- documented constants (mldxf_guides.py — see its module
 // docstring for the reasoning; the numbers are planning values,
@@ -2554,7 +2558,10 @@ export function addGuideLayer(
   flip?: FlipRegistration | null,
 ): string {
   const ents: DxfEntity[] = extractEntities(dxfText).filter(
-    (e) => e.layer !== GUIDE_LAYER && e.layer !== GUIDE_FLIP_LAYER,
+    (e) =>
+      e.layer !== GUIDE_LAYER &&
+      e.layer !== GUIDE_FLIP_LAYER &&
+      e.layer !== GUIDE_SIDE_B_LAYER,
   );
   for (const c of clamps) {
     const w = c.footprint_mm[0]!;
@@ -2601,11 +2608,39 @@ export function addGuideLayer(
       );
     }
   }
+  // Side-B program footprints (v428sidebtoolpaths): the
+  // mirrored bottom-feature footprints the second setup
+  // cuts, on GUIDE_SIDE_B — the operator sees where side B
+  // lands before flipping. Ready plans only.
+  let sideBDrawn = false;
+  if (flip) {
+    for (const sheet of flip.sheets) {
+      if (sheet.status !== "ready") continue;
+      for (const f of sheet.bottom_features) {
+        const [x1, y1, x2, y2] = f.side_b_footprint_mm;
+        ents.push({
+          layer: GUIDE_SIDE_B_LAYER,
+          type: "LWPOLYLINE",
+          pts: [
+            { x: x1, y: y1 },
+            { x: x2, y: y1 },
+            { x: x2, y: y2 },
+            { x: x1, y: y2 },
+          ],
+          closed: true,
+        });
+        sideBDrawn = true;
+      }
+    }
+  }
   const layers = dxfLayers(dxfText).filter(
-    (l) => flipDrawn || l !== GUIDE_FLIP_LAYER,
+    (l) =>
+      (flipDrawn || l !== GUIDE_FLIP_LAYER) &&
+      (sideBDrawn || l !== GUIDE_SIDE_B_LAYER),
   );
   if (!layers.includes(GUIDE_LAYER)) layers.push(GUIDE_LAYER);
   if (flipDrawn && !layers.includes(GUIDE_FLIP_LAYER)) layers.push(GUIDE_FLIP_LAYER);
+  if (sideBDrawn && !layers.includes(GUIDE_SIDE_B_LAYER)) layers.push(GUIDE_SIDE_B_LAYER);
   return writeDxf(ents, layers);
 }
 
