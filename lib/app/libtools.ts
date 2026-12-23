@@ -15,8 +15,12 @@
 //   auto    read-only / writes nothing — runs immediately
 //           (readJob, classify, verify, inspectJob, geometry).
 //   confirm writes a job dir — requires the explicit flag
-//           arguments.confirm === true; without it the call
-//           is refused by name (confirmation_required) before
+//           arguments.confirm === true (agent intent) AND a
+//           human panel approval (V5.11b, lib/app/mcp.ts gate
+//           over lib/app/confirm_undo.ts); without the flag
+//           the call is refused by name
+//           (confirmation_required), on panel deny/timeout
+//           confirmation_denied/confirmation_timeout, before
 //           the handler runs, so nothing is written
 //           (plan, toolpaths, guides, gcode, rerun).
 //   never   not an agent operation at all — refused by name
@@ -126,7 +130,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Full pipeline: classify, lay out, plan tools, write the job dir — " +
-      "the CLI `plan` stage. Writes; requires confirm:true.",
+      "the CLI `plan` stage. Writes; requires confirm:true and panel approval.",
     args: [
       ...planArgs,
       { name: "out", dest: "out", kind: "string", description: "Output job directory." },
@@ -146,7 +150,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Generate toolpaths for a finished job, rewriting its job.json — " +
-      "the CLI `toolpaths` stage. Writes; requires confirm:true.",
+      "the CLI `toolpaths` stage. Writes; requires confirm:true and panel approval.",
     args: [jobDirArg],
     handler: cmdToolpaths,
   },
@@ -178,7 +182,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Workholding guides (slot-based clamp placement) for a finished job — " +
-      "the CLI `guides` stage. Writes; requires confirm:true.",
+      "the CLI `guides` stage. Writes; requires confirm:true and panel approval.",
     args: [jobDirArg],
     handler: cmdGuides,
   },
@@ -187,7 +191,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Post G-code through a native post, round-trip verified, entry recorded — " +
-      "the CLI `gcode` stage. Writes; requires confirm:true.",
+      "the CLI `gcode` stage. Writes; requires confirm:true and panel approval.",
     args: [
       jobDirArg,
       { name: "post", dest: "post", kind: "string", description: "Post-processor id (e.g. masso-mm)." },
@@ -200,7 +204,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
     tier: "confirm",
     description:
       "Reproduce a job from its job.json config snapshot — the CLI `rerun` " +
-      "stage. Writes; requires confirm:true.",
+      "stage. Writes; requires confirm:true and panel approval.",
     args: [jobDirArg],
     handler: cmdRerun,
   },
@@ -256,8 +260,10 @@ export function mcpToolDescriptors(): Record<string, unknown>[] {
       properties["confirm"] = {
         type: "boolean",
         description:
-          "Explicit confirmation for this writing stage. Must be true; " +
-          "without it the server refuses by name (confirmation_required) and writes nothing.",
+          "Explicit confirmation intent for this writing stage. Must be true; " +
+          "without it the server refuses by name (confirmation_required) and writes nothing. " +
+          "With it, the call blocks until a human approves in the agent panel " +
+          "(confirmation_denied/confirmation_timeout on deny/timeout).",
       };
     }
     return {
@@ -285,7 +291,7 @@ function usageError(tool: string, message: string): CamwiseError {
 /** Validate call arguments against the tool's declared
  * schema. Anything malformed is usage_error by name —
  * before the ladder, before the handler, before any write. */
-function validateArgs(tool: StageTool, args: Record<string, unknown>): void {
+export function validateStageArgs(tool: StageTool, args: Record<string, unknown>): void {
   const declared = new Map(tool.args.map((arg) => [arg.name, arg]));
   for (const key of Object.keys(args)) {
     if (key === "confirm" && tool.tier === "confirm") continue;
@@ -334,7 +340,7 @@ export async function callStageTool(
     // reaching here without a handler is a wiring bug.
     throw new CamwiseError("internal_error", `stage tool has no handler: ${name}`, 2);
   }
-  validateArgs(tool, args);
+  validateStageArgs(tool, args);
   if (tool.tier === "confirm" && args["confirm"] !== true) {
     throw new CamwiseError(
       "confirmation_required",

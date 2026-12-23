@@ -1328,6 +1328,25 @@ aside.agent-panel.collapsed .agent-panel-body { display: none; }
 .agent-panel-card-head { margin: 0; font-family: monospace; font-size: var(--text-sm); }
 .agent-panel-card-meta { margin: 0.15em 0 0; color: var(--muted); font-size: var(--text-sm); }
 .agent-panel-prose { margin: 0.25em 0 0; white-space: pre-wrap; }
+/* Confirmation ladder + undo (V5.11b): approval cards are the
+ * human decision surface; undo rows restore agent actions. */
+.agent-panel-approval {
+  border: 1px solid var(--accent); border-radius: var(--radius-sm);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-approval-head { margin: 0; font-weight: 600; font-size: var(--text-sm); }
+.agent-panel-actions { display: flex; gap: 0.4em; margin-top: 0.4em; }
+.agent-panel-actions button {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-hover); color: var(--text);
+  padding: 0.25em 0.8em; cursor: pointer;
+}
+.agent-panel-actions button[data-action="approve"] { border-color: var(--accent); }
+.agent-panel-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-panel-undo {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 0.4em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
 .agent-panel-stale { border: 1px solid var(--danger); border-radius: var(--radius-sm); padding: 0.4em 0.6em; }
 @media (max-width: 720px) {
   body, body.agent-panel-collapsed { padding-right: 1em; }

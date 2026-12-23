@@ -52,6 +52,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -79,23 +80,57 @@ interface CallLine {
   rpcError?: string;
 }
 
+/** Panel approver stand-in (V5.11b): confirm-tier calls block
+ * for panel approval; this watcher plays the human in the
+ * panel by approving each rendezvous request in the scratch
+ * agent-state dir. The real panel leg is
+ * server/agent_confirm_undo_e2e.test.ts. */
+function startApprover(stateDir: string): () => void {
+  const dir = join(stateDir, "agent-approvals");
+  const timer = setInterval(() => {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (!name.endsWith(".request.json")) continue;
+      try {
+        const req = JSON.parse(readFileSync(join(dir, name), "utf-8"));
+        const decision = join(dir, `${req.id}.decision.json`);
+        if (!existsSync(decision)) {
+          writeFileSync(decision, JSON.stringify({
+            id: req.id, decision: "approve", binding: req.binding,
+            tool: req.tool, session_id: req.session_id,
+            decided_at: new Date().toISOString(), decided_by: "panel",
+          }) + "\n");
+        }
+      } catch { /* request mid-write; next tick */ }
+    }
+  }, 100);
+  return () => clearInterval(timer);
+}
+
 async function runScript(
   wrapper: string,
   calls: Obj[],
 ): Promise<{ code: number; toolsLine: Obj | undefined; lines: CallLine[]; stderr: string }> {
   const scriptPath = join(wrapper, "mcp-script.json");
   writeFileSync(scriptPath, JSON.stringify(calls));
+  const stateDir = join(wrapper, "agent-state");
+  const stopApprover = startApprover(stateDir);
   const proc = Bun.spawn(
     [process.execPath, CLIENT_ENTRY, "--transport", "stdio", "--script", scriptPath, "--timeout-ms", "600000"],
     {
       cwd: REPO,
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, TMPDIR: SCRATCH, MLDXF_HOME: BENCH_HOME },
+      env: {
+        ...process.env, TMPDIR: SCRATCH, MLDXF_HOME: BENCH_HOME,
+        CAMWISE_AGENT_STATE_DIR: stateDir,
+      },
     },
   );
   const stdout = await new Response(proc.stdout).text();
   const code = await proc.exited;
+  stopApprover();
   const stderr = await new Response(proc.stderr).text();
   const parsed = stdout.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Obj);
   return {

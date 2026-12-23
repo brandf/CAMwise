@@ -62,6 +62,16 @@ export interface ActivityEntry {
   /** The call arguments verbatim (confirm included, so the
    * call is replayable), size-capped — see sanitize. */
   arguments: Record<string, unknown>;
+  /** Panel approval record (V5.11b), present on confirm-tier
+   * calls that reached the panel gate. */
+  approval?: {
+    request_id: string;
+    decision: "approved" | "denied" | "timeout" | "forged";
+    decided_by: "panel";
+  };
+  /** Undo snapshot id (V5.11b), present when an approved
+   * confirm action snapshotted the job dir. */
+  undo_id?: string;
 }
 
 /** The summary readJob / the setup packet surface. Absent
@@ -85,6 +95,9 @@ export interface ActivitySummary {
  * failed by name. */
 const REFUSAL_ERRORS = new Set([
   "confirmation_required",
+  "confirmation_denied",
+  "confirmation_timeout",
+  "confirmation_forged",
   "tool_never_allowed",
   "usage_error",
   "unknown_tool",
@@ -188,6 +201,10 @@ export interface NormalizedActivityEntry {
   duration_ms: number;
   message: string | null;
   argument_keys: string[];
+  /** Panel approval decision (V5.11b), sanitized; null when
+   * the entry carries none. */
+  approval_decision: string | null;
+  undo_id: string | null;
 }
 
 function cleanString(value: unknown, cap: number, keepNewlines = false): string | null {
@@ -241,6 +258,14 @@ export function normalizeActivityEntry(entry: ActivityEntry): NormalizedActivity
     argument_keys: Object.keys(argsRaw)
       .slice(0, 12)
       .map((k) => cleanString(k, 64) ?? ""),
+    approval_decision: (() => {
+      const a = (typeof raw.approval === "object" && raw.approval !== null)
+        ? raw.approval as Record<string, unknown> : {};
+      const d = cleanString(a.decision, 32);
+      return d === "approved" || d === "denied" || d === "timeout" || d === "forged"
+        ? d : null;
+    })(),
+    undo_id: cleanString(raw.undo_id, 128),
   };
 }
 
@@ -291,6 +316,8 @@ export interface ActivityAppend {
   error: string | null;
   durationMs: number;
   arguments: Record<string, unknown>;
+  approval?: ActivityEntry["approval"];
+  undoId?: string;
   /** Injectable clock for tests; defaults to wall time. */
   nowMs?: number;
 }
@@ -328,6 +355,8 @@ export function appendActivityEntry(
       error: append.error,
       duration_ms: Math.round(append.durationMs),
       arguments: sanitizeActivityArguments(append.arguments),
+      ...(append.approval ? { approval: append.approval } : {}),
+      ...(append.undoId ? { undo_id: append.undoId } : {}),
     };
     // A truncated last line keeps its own line: the new entry
     // starts fresh after it instead of merging into the damage.

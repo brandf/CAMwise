@@ -37,6 +37,21 @@ export type CamwiseErrorName =
   // MCP confirmation ladder (V5.7 library tools, lib/app/libtools.ts)
   | "confirmation_required"
   | "tool_never_allowed"
+  // Confirmation ladder UI+enforcement, undo (V5.11b,
+  // lib/app/confirm_undo.ts): panel deny/timeout/forged
+  // decision refuse the MCP call; endpoint/undo refusals are
+  // rendered by the web server from the same union.
+  | "confirmation_denied"
+  | "confirmation_timeout"
+  | "confirmation_forged"
+  | "approval_not_found"
+  | "approval_binding_mismatch"
+  | "approval_already_decided"
+  | "approval_expired"
+  | "approval_tool_never_allowed"
+  | "undo_not_found"
+  | "undo_already_undone"
+  | "undo_intervening_edit"
   // MCP sessions/auth/localhost (V5.10, lib/app/mcp.ts)
   | "mcp_session_required"
   | "mcp_session_unknown"

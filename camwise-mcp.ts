@@ -14,7 +14,9 @@
 // stderr. Stdio mode prints nothing but protocol on stdout.
 // Tools: the generated stage registry (lib/app/libtools.ts)
 // over lib/app/mcp.ts — readJob + classify/plan/toolpaths/
-// verify/... with the confirmation ladder server-enforced.
+// verify/... with the confirmation ladder server-enforced:
+// confirm-tier calls block for agent-panel approval (V5.11b)
+// and snapshot the job dir for panel undo.
 
 import { serveMcpStdio, startMcpHttpServer } from "./lib/app/mcp.ts";
 import { CamwiseError } from "./lib/model/index.ts";

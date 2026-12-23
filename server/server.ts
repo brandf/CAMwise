@@ -77,9 +77,17 @@ import { invokeCli } from "../lib/app/cli.ts";
 // Agent activity truth (V5.3a): the dock panel reads the MCP
 // activity log summaries from the job dirs, read-only.
 import {
-  activitySummary, normalizeActivityEntry, readActivityLog,
-  RECENT_ACTIVITY_CAP,
+  activitySummary, appendActivityEntry, normalizeActivityEntry,
+  readActivityLog, RECENT_ACTIVITY_CAP,
 } from "../lib/app/activity_log.ts";
+// Confirmation ladder UI+enforcement, undo (V5.11b): pending
+// panel approvals + undoable agent actions ride the activity
+// payload; decisions/undo POST back here and rendezvous with
+// the MCP process through the shared home (confirm_undo.ts).
+import {
+  decideApproval, listPendingApprovals, listUndoable, performUndo,
+} from "../lib/app/confirm_undo.ts";
+import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
 import { ensureView3dBundle } from "../lib/app/view_build.ts";
@@ -853,7 +861,103 @@ async function handleAgentActivity(): Promise<Response> {
     jobs,
     jobs_with_activity: withActivity,
     truncated: withActivity > jobs.length,
+    // V5.11b: confirm-tier calls blocked on panel approval
+    // (never-tier never offered) and undoable agent actions.
+    // Request fields are length-capped: a forged request file
+    // cannot bloat the panel; the panel renders textContent.
+    pending_approvals: listPendingApprovals().map((a) => ({
+      id: a.id,
+      tool: a.tool.slice(0, 128),
+      tier: a.tier,
+      session_id: a.session_id.slice(0, 128),
+      client: {
+        name: a.client.name.slice(0, 128),
+        version: a.client.version.slice(0, 64),
+      },
+      job_dir: a.job_dir?.slice(0, 512) ?? null,
+      argument_keys: a.argument_keys,
+      binding: a.binding,
+      requested_at: a.requested_at,
+      expires_at: a.expires_at,
+    })),
+    undoable: listUndoable().slice(0, 20).map((u) => ({
+      id: u.id,
+      tool: u.tool.slice(0, 128),
+      job_dir: u.job_dir.slice(0, 512),
+      session_id: u.session_id.slice(0, 128),
+      created_at: u.created_at,
+    })),
   });
+}
+
+const AGENT_ERROR_STATUS: Record<string, number> = {
+  approval_not_found: 404,
+  approval_binding_mismatch: 403,
+  approval_tool_never_allowed: 403,
+  approval_already_decided: 409,
+  approval_expired: 410,
+  undo_not_found: 404,
+  undo_already_undone: 409,
+  undo_intervening_edit: 409,
+  usage_error: 400,
+};
+
+function agentErrorResponse(e: unknown): Response {
+  if (e instanceof CamwiseError) {
+    return errorResponse(
+      e.errorName, e.message, AGENT_ERROR_STATUS[e.errorName] ?? 400,
+    );
+  }
+  throw e;
+}
+
+/** Panel decision on a blocked confirm-tier call (V5.11b):
+ * POST /api/agent/approvals/:id {decision, binding}. The
+ * binding must match the pending request exactly — a decision
+ * for a different action/session refuses by name and the call
+ * stays blocked. */
+async function handleAgentApproval(id: string, req: Request): Promise<Response> {
+  const body = await req.json().catch(() => null) as
+    { decision?: unknown; binding?: unknown } | null;
+  try {
+    const record = decideApproval(id, body?.decision, body?.binding);
+    return jsonResponse({ ok: true, approval: record });
+  } catch (e) {
+    return agentErrorResponse(e);
+  }
+}
+
+/** Panel undo of an agent action (V5.11b):
+ * POST /api/agent/undo/:id. Restores the job dir byte-equal
+ * to pre-action state (activity.jsonl excepted; the undo is
+ * logged there). Intervening manual edits refuse by name. */
+async function handleAgentUndo(id: string): Promise<Response> {
+  try {
+    const manifest = performUndo(id);
+    if (manifest.existed && existsSync(join(manifest.job_dir, "job.json"))) {
+      await appendActivityEntry(manifest.job_dir, {
+        sessionId: "panel",
+        client: { name: "agent-panel", version: "" },
+        tool: "undo",
+        tier: "confirm",
+        error: null,
+        durationMs: 0,
+        arguments: { undo_id: manifest.id, tool: manifest.tool },
+        undoId: manifest.id,
+      }).catch((e) => console.error(`activity_log_unwritable: undo ${id}: ${e}`));
+    }
+    return jsonResponse({
+      ok: true,
+      undo: {
+        id: manifest.id,
+        tool: manifest.tool,
+        job_dir: manifest.job_dir,
+        undone_at: manifest.undone_at,
+      },
+    });
+  } catch (e) {
+    return agentErrorResponse(e);
+  }
 }
 
 // ---------------------------------------------------------------- HTTP helpers
@@ -1744,6 +1848,12 @@ async function handleRequest(req: Request): Promise<Response> {
       });
     if (req.method === "GET" && url.pathname === "/api/agent/activity")
       return await handleAgentActivity();
+    if (req.method === "POST" && parts[0] === "api" &&
+        parts[1] === "agent" && parts[2] === "approvals" && parts[3])
+      return await handleAgentApproval(decodeURIComponent(parts[3]), req);
+    if (req.method === "POST" && parts[0] === "api" &&
+        parts[1] === "agent" && parts[2] === "undo" && parts[3])
+      return await handleAgentUndo(decodeURIComponent(parts[3]));
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);

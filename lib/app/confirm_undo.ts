@@ -1,0 +1,547 @@
+// app/confirm_undo.ts — confirmation ladder UI+enforcement,
+// undo (V5.11b, v428confirmundo).
+//
+// Agentic-first: the human approves outcomes in the agent
+// panel, not click-driven setup. A confirm-tier (Ask) MCP call
+// carrying confirm:true — the agent's declared intent — now
+// also BLOCKS until a human approves or denies it in the
+// panel; confirm:true alone is no longer self-consent. Deny
+// and timeout refuse by name (confirmation_denied /
+// confirmation_timeout) before any handler runs, so the job
+// dir is unchanged (the refusal itself is recorded in
+// activity.jsonl by the dispatcher).
+//
+// The MCP process and the web server are separate processes,
+// so the rendezvous is file-based under the shared home
+// (CAMWISE_AGENT_STATE_DIR relocates the root for both sides;
+// pointing it somewhere the panel cannot see fails closed by
+// timeout, never open):
+//   <root>/agent-approvals/<id>.request.json   MCP side writes
+//   <root>/agent-approvals/<id>.decision.json  web server writes
+//                                              on panel decision
+// A decision is bound to the exact request: binding is a
+// sha256 over {id, tool, session_id, job_dir, arguments
+// digest}, echoed by the panel from the server payload and
+// re-validated by both sides. A forged decision, or one for a
+// different action/session, refuses by name
+// (approval_binding_mismatch at the endpoint,
+// confirmation_forged at the MCP side, fail-closed). This is
+// a localhost trust boundary: the binding stops cross-action
+// and cross-session replay; it is not a defence against a
+// local process with write access to the home (that process
+// could write the job dir directly). Never-tier tools are
+// never offered: a forged never-tier request is excluded from
+// the panel payload and its decision refused by name
+// (approval_tool_never_allowed).
+//
+// Undo: before an approved confirm action runs, the job dir
+// is snapshotted under <root>/agent-undo/<id>/ (files/ copy +
+// manifest.json with pre/post sha256 manifests).
+// activity.jsonl is excluded from snapshot, manifests, and
+// restore — it is the append-only flight recorder, and the
+// undo itself is logged there; byte-equal means every other
+// file. A plan into a fresh out dir snapshots "absent" and
+// its undo removes the created dir. Undo refuses by name
+// (undo_intervening_edit, files named) when the current tree
+// no longer matches the post-action manifest — a manual edit
+// since the action is never clobbered. Repeat undo refuses
+// undo_already_undone; unknown id undo_not_found.
+
+import { createHash } from "node:crypto";
+import {
+  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync,
+  renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { CamwiseError, resolveHome } from "../model/index.ts";
+import { CONFIRMATION_LADDER } from "./libtools.ts";
+import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
+
+export const CONFIRM_TIMEOUT_DEFAULT_MS = 180_000;
+const POLL_MS = 100;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/;
+
+export function agentStateRoot(): string {
+  const override = process.env.CAMWISE_AGENT_STATE_DIR;
+  return override && override.trim() ? override : resolveHome();
+}
+export function approvalsDir(): string {
+  return join(agentStateRoot(), "agent-approvals");
+}
+export function undoRootDir(): string {
+  return join(agentStateRoot(), "agent-undo");
+}
+
+export function confirmTimeoutMs(): number {
+  const raw = Number(process.env.CAMWISE_CONFIRM_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0
+    ? Math.floor(raw)
+    : CONFIRM_TIMEOUT_DEFAULT_MS;
+}
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+}
+
+function sha256(text: string | Buffer): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+export interface ApprovalRequest {
+  id: string;
+  tool: string;
+  tier: string;
+  session_id: string;
+  client: { name: string; version: string };
+  job_dir: string | null;
+  argument_keys: string[];
+  binding: string;
+  requested_at: string;
+  expires_at: string;
+}
+
+export interface ApprovalDecision {
+  id: string;
+  decision: "approve" | "deny";
+  binding: string;
+  tool: string;
+  session_id: string;
+  decided_at: string;
+  decided_by: "panel";
+}
+
+function bindingFor(parts: {
+  id: string;
+  tool: string;
+  session_id: string;
+  job_dir: string | null;
+  arguments: Record<string, unknown>;
+}): string {
+  return sha256(canonical({
+    id: parts.id,
+    tool: parts.tool,
+    session_id: parts.session_id,
+    job_dir: parts.job_dir,
+    arguments_digest: sha256(canonical(parts.arguments)),
+  }));
+}
+
+function writeJsonAtomic(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf-8");
+  renameSync(tmp, path);
+}
+
+function readJson(path: string): unknown | null {
+  try {
+    return JSON.parse(readFileSync(path, "utf-8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function asRequest(value: unknown): ApprovalRequest | null {
+  if (typeof value !== "object" || value === null) return null;
+  const r = value as Record<string, unknown>;
+  if (
+    typeof r.id !== "string" || !SAFE_ID.test(r.id) ||
+    typeof r.tool !== "string" || typeof r.tier !== "string" ||
+    typeof r.session_id !== "string" || typeof r.binding !== "string" ||
+    typeof r.requested_at !== "string" || typeof r.expires_at !== "string"
+  ) return null;
+  const client = (typeof r.client === "object" && r.client !== null)
+    ? r.client as Record<string, unknown> : {};
+  return {
+    id: r.id,
+    tool: r.tool,
+    tier: r.tier,
+    session_id: r.session_id,
+    client: {
+      name: typeof client.name === "string" ? client.name : "unknown",
+      version: typeof client.version === "string" ? client.version : "",
+    },
+    job_dir: typeof r.job_dir === "string" ? r.job_dir : null,
+    argument_keys: Array.isArray(r.argument_keys)
+      ? r.argument_keys.filter((k): k is string => typeof k === "string").slice(0, 12)
+      : [],
+    binding: r.binding,
+    requested_at: r.requested_at,
+    expires_at: r.expires_at,
+  };
+}
+
+/** Pending confirm-tier approvals for the panel payload.
+ * Never-tier / unknown-tool / malformed / expired requests are
+ * never offered. Read-only: writes nothing. */
+export function listPendingApprovals(nowMs: number = Date.now()): ApprovalRequest[] {
+  const dir = approvalsDir();
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: ApprovalRequest[] = [];
+  for (const name of names.sort()) {
+    if (!name.endsWith(".request.json")) continue;
+    const req = asRequest(readJson(join(dir, name)));
+    if (!req) continue;
+    if (CONFIRMATION_LADDER[req.tool] !== "confirm" || req.tier !== "confirm") continue;
+    if (Date.parse(req.expires_at) <= nowMs) continue;
+    if (existsSync(join(dir, `${req.id}.decision.json`))) continue;
+    out.push(req);
+  }
+  return out;
+}
+
+/** Record a panel decision. Throws named CamwiseErrors the
+ * server renders: approval_not_found, approval_tool_never_allowed,
+ * approval_expired, approval_binding_mismatch,
+ * approval_already_decided, usage_error. */
+export function decideApproval(
+  id: string,
+  decision: unknown,
+  binding: unknown,
+  nowMs: number = Date.now(),
+): ApprovalDecision {
+  if (decision !== "approve" && decision !== "deny") {
+    throw new CamwiseError("usage_error", "decision must be approve|deny", 1);
+  }
+  if (!SAFE_ID.test(id)) {
+    throw new CamwiseError("approval_not_found", `no pending approval: ${id}`, 1);
+  }
+  const dir = approvalsDir();
+  const req = asRequest(readJson(join(dir, `${id}.request.json`)));
+  if (!req || req.id !== id) {
+    throw new CamwiseError("approval_not_found", `no pending approval: ${id}`, 1);
+  }
+  if (CONFIRMATION_LADDER[req.tool] !== "confirm" || req.tier !== "confirm") {
+    throw new CamwiseError(
+      "approval_tool_never_allowed",
+      `${req.tool} is never-tier on the confirmation ladder — it is not offered for approval and will not run`,
+      1,
+    );
+  }
+  if (Date.parse(req.expires_at) <= nowMs) {
+    throw new CamwiseError(
+      "approval_expired",
+      `approval ${id} for ${req.tool} expired at ${req.expires_at} — the call was refused by timeout`,
+      1,
+    );
+  }
+  if (typeof binding !== "string" || binding !== req.binding) {
+    throw new CamwiseError(
+      "approval_binding_mismatch",
+      `approval binding does not match the pending ${req.tool} request — a decision for a different action/session does not approve this one`,
+      1,
+    );
+  }
+  const decisionPath = join(dir, `${id}.decision.json`);
+  if (existsSync(decisionPath)) {
+    throw new CamwiseError(
+      "approval_already_decided",
+      `approval ${id} for ${req.tool} was already decided`,
+      1,
+    );
+  }
+  const record: ApprovalDecision = {
+    id,
+    decision,
+    binding: req.binding,
+    tool: req.tool,
+    session_id: req.session_id,
+    decided_at: new Date(nowMs).toISOString(),
+    decided_by: "panel",
+  };
+  writeJsonAtomic(decisionPath, record);
+  return record;
+}
+
+export interface ApprovalOutcome {
+  requestId: string;
+  decision: "approved" | "denied";
+}
+
+/** MCP side: publish the request and block until the panel
+ * decides, the timeout refuses, or a forged decision
+ * fail-closes. Resolves only on approval; throws
+ * confirmation_denied / confirmation_timeout /
+ * confirmation_forged. Request+decision files are cleaned up
+ * on every outcome. */
+export async function requestPanelApproval(input: {
+  tool: string;
+  sessionId: string;
+  client: { name: string; version: string };
+  jobDir: string | null;
+  arguments: Record<string, unknown>;
+  timeoutMs?: number;
+  /** Called with the request id once published, so refusals
+   * can record it too. */
+  onRequest?: (requestId: string) => void;
+}): Promise<ApprovalOutcome> {
+  const timeoutMs = input.timeoutMs ?? confirmTimeoutMs();
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const request: ApprovalRequest = {
+    id,
+    tool: input.tool,
+    tier: "confirm",
+    session_id: input.sessionId,
+    client: input.client,
+    job_dir: input.jobDir,
+    argument_keys: Object.keys(input.arguments).slice(0, 12),
+    binding: bindingFor({
+      id,
+      tool: input.tool,
+      session_id: input.sessionId,
+      job_dir: input.jobDir,
+      arguments: input.arguments,
+    }),
+    requested_at: new Date(now).toISOString(),
+    expires_at: new Date(now + timeoutMs).toISOString(),
+  };
+  const dir = approvalsDir();
+  const requestPath = join(dir, `${id}.request.json`);
+  const decisionPath = join(dir, `${id}.decision.json`);
+  writeJsonAtomic(requestPath, request);
+  input.onRequest?.(id);
+  const cleanup = () => {
+    rmSync(requestPath, { force: true });
+    rmSync(decisionPath, { force: true });
+  };
+  const deadline = now + timeoutMs;
+  try {
+    for (;;) {
+      if (existsSync(decisionPath)) {
+        const raw = readJson(decisionPath);
+        const d = (typeof raw === "object" && raw !== null)
+          ? raw as Record<string, unknown> : null;
+        if (
+          !d || d.id !== id || d.binding !== request.binding ||
+          d.tool !== input.tool || d.session_id !== input.sessionId ||
+          (d.decision !== "approve" && d.decision !== "deny")
+        ) {
+          throw new CamwiseError(
+            "confirmation_forged",
+            `${input.tool}: approval decision does not match this request (binding/tool/session) — refused fail-closed, nothing was written`,
+            1,
+          );
+        }
+        if (d.decision === "deny") {
+          throw new CamwiseError(
+            "confirmation_denied",
+            `${input.tool} was denied in the agent panel — nothing was written`,
+            1,
+          );
+        }
+        return { requestId: id, decision: "approved" };
+      }
+      if (Date.now() >= deadline) {
+        throw new CamwiseError(
+          "confirmation_timeout",
+          `${input.tool}: no panel approval within ${timeoutMs}ms — refused by name, nothing was written. Open the agent panel and re-call.`,
+          1,
+        );
+      }
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  } finally {
+    cleanup();
+  }
+}
+
+// ---------------------------------------------------------------- undo
+
+export interface UndoManifest {
+  id: string;
+  tool: string;
+  session_id: string;
+  client: { name: string; version: string };
+  job_dir: string;
+  existed: boolean;
+  created_at: string;
+  pre: Record<string, string>;
+  post: Record<string, string> | null;
+  undone_at: string | null;
+}
+
+/** sha256 per file under root, activity.jsonl at the root
+ * excepted (append-only recorder). Missing root = empty. */
+export function hashJobTree(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (dir: string, rel: string): void => {
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const p = join(dir, name);
+      const r = rel ? `${rel}/${name}` : name;
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) walk(p, r);
+      else if (r !== ACTIVITY_LOG_FILE) out[r] = sha256(readFileSync(p));
+    }
+  };
+  walk(root, "");
+  return out;
+}
+
+function copyTree(src: string, dst: string, rel = ""): void {
+  mkdirSync(dst, { recursive: true });
+  for (const name of readdirSync(src).sort()) {
+    const p = join(src, name);
+    const r = rel ? `${rel}/${name}` : name;
+    if (statSync(p).isDirectory()) copyTree(p, join(dst, name), r);
+    else if (r !== ACTIVITY_LOG_FILE) copyFileSync(p, join(dst, name));
+  }
+}
+
+function manifestPath(id: string): string {
+  return join(undoRootDir(), id, "manifest.json");
+}
+
+function asManifest(value: unknown): UndoManifest | null {
+  if (typeof value !== "object" || value === null) return null;
+  const m = value as Record<string, unknown>;
+  if (
+    typeof m.id !== "string" || !SAFE_ID.test(m.id) ||
+    typeof m.tool !== "string" || typeof m.job_dir !== "string" ||
+    typeof m.existed !== "boolean" || typeof m.created_at !== "string" ||
+    typeof m.pre !== "object" || m.pre === null
+  ) return null;
+  const client = (typeof m.client === "object" && m.client !== null)
+    ? m.client as Record<string, unknown> : {};
+  return {
+    id: m.id,
+    tool: m.tool,
+    session_id: typeof m.session_id === "string" ? m.session_id : "unknown",
+    client: {
+      name: typeof client.name === "string" ? client.name : "unknown",
+      version: typeof client.version === "string" ? client.version : "",
+    },
+    job_dir: m.job_dir,
+    existed: m.existed,
+    created_at: m.created_at,
+    pre: m.pre as Record<string, string>,
+    post: (typeof m.post === "object" && m.post !== null)
+      ? m.post as Record<string, string> : null,
+    undone_at: typeof m.undone_at === "string" ? m.undone_at : null,
+  };
+}
+
+/** Snapshot the job dir before an approved confirm action.
+ * A fresh plan out dir snapshots as absent. Returns the undo
+ * id; finalizeUndo records the post-action manifest. */
+export function snapshotForUndo(input: {
+  tool: string;
+  sessionId: string;
+  client: { name: string; version: string };
+  jobDir: string;
+}): string {
+  const id = crypto.randomUUID();
+  const existed = existsSync(input.jobDir);
+  const manifest: UndoManifest = {
+    id,
+    tool: input.tool,
+    session_id: input.sessionId,
+    client: input.client,
+    job_dir: input.jobDir,
+    existed,
+    created_at: new Date().toISOString(),
+    pre: existed ? hashJobTree(input.jobDir) : {},
+    post: null,
+    undone_at: null,
+  };
+  if (existed) copyTree(input.jobDir, join(undoRootDir(), id, "files"));
+  writeJsonAtomic(manifestPath(id), manifest);
+  return id;
+}
+
+export function finalizeUndo(id: string): void {
+  const manifest = asManifest(readJson(manifestPath(id)));
+  if (!manifest) return;
+  manifest.post = hashJobTree(manifest.job_dir);
+  writeJsonAtomic(manifestPath(id), manifest);
+}
+
+/** Undoable actions for the panel payload, newest first.
+ * Read-only. */
+export function listUndoable(): UndoManifest[] {
+  let names: string[];
+  try {
+    names = readdirSync(undoRootDir());
+  } catch {
+    return [];
+  }
+  const out: UndoManifest[] = [];
+  for (const name of names) {
+    const m = asManifest(readJson(manifestPath(name)));
+    if (m && m.post !== null && m.undone_at === null) out.push(m);
+  }
+  return out.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+}
+
+function diffFiles(
+  a: Record<string, string>, b: Record<string, string>,
+): string[] {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].filter((k) => a[k] !== b[k]).sort();
+}
+
+/** Restore the pre-action job dir byte-equal (activity.jsonl
+ * excepted). Throws undo_not_found / undo_already_undone /
+ * undo_intervening_edit by name; on intervening edit nothing
+ * is touched. */
+export function performUndo(id: string): UndoManifest {
+  if (!SAFE_ID.test(id)) {
+    throw new CamwiseError("undo_not_found", `no undo record: ${id}`, 1);
+  }
+  const manifest = asManifest(readJson(manifestPath(id)));
+  if (!manifest || manifest.id !== id || manifest.post === null) {
+    throw new CamwiseError("undo_not_found", `no undo record: ${id}`, 1);
+  }
+  if (manifest.undone_at !== null) {
+    throw new CamwiseError(
+      "undo_already_undone",
+      `${manifest.tool} on ${manifest.job_dir} was already undone at ${manifest.undone_at}`,
+      1,
+    );
+  }
+  const current = hashJobTree(manifest.job_dir);
+  const changed = diffFiles(current, manifest.post);
+  if (changed.length > 0) {
+    throw new CamwiseError(
+      "undo_intervening_edit",
+      `undo of ${manifest.tool} refused: ${changed.length} file(s) changed since the action (${changed.slice(0, 12).join(", ")}) — manual edits are never clobbered`,
+      1,
+    );
+  }
+  if (!manifest.existed) {
+    rmSync(manifest.job_dir, { recursive: true, force: true });
+  } else {
+    // Clear current contents except the flight recorder, then
+    // restore the snapshot copy.
+    for (const name of readdirSync(manifest.job_dir)) {
+      if (name === ACTIVITY_LOG_FILE) continue;
+      rmSync(join(manifest.job_dir, name), { recursive: true, force: true });
+    }
+    copyTree(join(undoRootDir(), id, "files"), manifest.job_dir);
+  }
+  manifest.undone_at = new Date().toISOString();
+  writeJsonAtomic(manifestPath(id), manifest);
+  return manifest;
+}

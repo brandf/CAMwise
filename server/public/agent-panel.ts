@@ -4,9 +4,12 @@
  * Agentic-first presence surface: a right-side docked panel on
  * every tab showing MCP session/activity truth from the job
  * dirs (GET /api/agent/activity, read-only), so agent work is
- * visible where the job lives. Steering/approval actions are
- * later V5.3 slices, not a click-driven operation tree bolted
- * on here.
+ * visible where the job lives. Confirmation ladder + undo
+ * (V5.11b): confirm-tier calls blocked on panel approval
+ * render approve/deny cards, undoable agent actions render
+ * undo rows; decisions POST to the server, which rendezvous
+ * with the MCP process through the shared home. Never-tier
+ * is never offered. Not a click-driven operation tree.
  *
  * Sync: the panel polls the endpoint every ~2s (in-flight
  * guard; paused while the document is hidden, immediate
@@ -20,7 +23,8 @@
  * named agent_job_gone; a failed poll after a successful sync
  * keeps the last render under a stale banner named
  * agent_activity_unavailable, never wipes to empty. The panel
- * writes no job files, ever.
+ * writes no job files itself; approval/undo POSTs are the
+ * human decision surface (V5.11b).
  *
  * Chrome state (collapsed, width) lives ONLY in localStorage
  * (mldxf:agentPanelChrome) — the panel never writes job files
@@ -41,6 +45,7 @@
 
 import type {
   AgentActivityEntry, AgentActivityJob, AgentPanel,
+  AgentPendingApproval, AgentUndoable,
 } from "./ui-types.ts";
 
 const AgentPanelDock = (() => {
@@ -222,6 +227,9 @@ const AgentPanelDock = (() => {
     let inFlight = false;
     let everSynced = false;
     let lastJobs: AgentActivityJob[] = [];
+    let pendingApprovals: AgentPendingApproval[] = [];
+    let undoable: AgentUndoable[] = [];
+    let actionError: string | null = null;
     let staleError: string | null = null;
     let lastSignature = "";
     const knownJobIds = new Set<string>();
@@ -257,6 +265,11 @@ const AgentPanelDock = (() => {
         card.appendChild(el("p", { class: "agent-panel-card-meta" },
           `args: ${e.argument_keys.join(", ")}`));
       }
+      if (e.approval_decision) {
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `panel approval: ${e.approval_decision}` +
+          (e.undo_id ? ` · undo ${e.undo_id}` : "")));
+      }
       if (e.message) {
         card.appendChild(el("p", { class: "agent-panel-prose" }, e.message));
       }
@@ -265,7 +278,10 @@ const AgentPanelDock = (() => {
 
     function render(): void {
       const gone = [...goneJobIds].sort();
-      const signature = JSON.stringify({ jobs: lastJobs, gone, staleError });
+      const signature = JSON.stringify({
+        jobs: lastJobs, gone, staleError,
+        pendingApprovals, undoable, actionError,
+      });
       if (signature === lastSignature) return; // deterministic, no churn
       lastSignature = signature;
       body.replaceChildren();
@@ -275,7 +291,52 @@ const AgentPanelDock = (() => {
           `agent_activity_unavailable: ${staleError}` +
           (everSynced ? " — showing last synced activity" : "")));
       }
-      if (lastJobs.length === 0 && gone.length === 0) {
+      if (actionError) {
+        body.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-action-error" },
+          actionError));
+      }
+      for (const a of pendingApprovals) {
+        const card = el("section", {
+          class: "agent-panel-approval",
+          "data-approval-id": a.id,
+        });
+        card.appendChild(el("p", { class: "agent-panel-approval-head" },
+          `Approve ${a.tool}? (${a.tier}-tier)`));
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `${a.session_id} (${a.client.name} ${a.client.version})` +
+          (a.job_dir ? ` · ${a.job_dir}` : "") +
+          (a.argument_keys.length
+            ? ` · args: ${a.argument_keys.join(", ")}` : "") +
+          ` · expires ${a.expires_at}`));
+        const actions = el("div", { class: "agent-panel-actions" });
+        const approve = el("button",
+          { type: "button", "data-action": "approve" }, "Approve");
+        const deny = el("button",
+          { type: "button", "data-action": "deny" }, "Deny");
+        approve.addEventListener("click", () => void decide(a, "approve"));
+        deny.addEventListener("click", () => void decide(a, "deny"));
+        actions.append(approve, deny);
+        card.appendChild(actions);
+        body.appendChild(card);
+      }
+      for (const u of undoable) {
+        const row = el("section", {
+          class: "agent-panel-undo",
+          "data-undo-id": u.id,
+        });
+        row.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `Undo ${u.tool} · ${u.job_dir} · ${u.created_at}`));
+        const actions = el("div", { class: "agent-panel-actions" });
+        const undo = el("button",
+          { type: "button", "data-action": "undo" }, "Undo");
+        undo.addEventListener("click", () => void performUndo(u));
+        actions.appendChild(undo);
+        row.appendChild(actions);
+        body.appendChild(row);
+      }
+      if (lastJobs.length === 0 && gone.length === 0 &&
+          pendingApprovals.length === 0 && undoable.length === 0) {
         if (!staleError) {
           body.appendChild(el("p", { class: "agent-panel-empty" },
             "No agent activity yet — agent sessions will appear " +
@@ -333,6 +394,43 @@ const AgentPanelDock = (() => {
       }
     }
 
+    async function postAction(
+      path: string, payload?: Record<string, unknown>,
+    ): Promise<void> {
+      try {
+        const resp = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload ?? {}),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          throw new Error(
+            `${data.error || `http_${resp.status}`}: ` +
+            `${data.message || resp.statusText || "request failed"}`,
+          );
+        }
+        actionError = null;
+      } catch (e) {
+        actionError = (e as Error).message;
+      }
+      lastSignature = "";
+      render();
+      void load();
+    }
+
+    function decide(
+      a: AgentPendingApproval, decision: "approve" | "deny",
+    ): Promise<void> {
+      return postAction(`/api/agent/approvals/${encodeURIComponent(a.id)}`, {
+        decision, binding: a.binding,
+      });
+    }
+
+    function performUndo(u: AgentUndoable): Promise<void> {
+      return postAction(`/api/agent/undo/${encodeURIComponent(u.id)}`);
+    }
+
     async function load(): Promise<void> {
       if (inFlight) return;
       inFlight = true;
@@ -355,6 +453,9 @@ const AgentPanelDock = (() => {
           goneJobIds.delete(id);
         }
         lastJobs = jobs;
+        pendingApprovals = Array.isArray(data.pending_approvals)
+          ? data.pending_approvals : [];
+        undoable = Array.isArray(data.undoable) ? data.undoable : [];
         staleError = null;
         everSynced = true;
       } catch (e) {

@@ -1,7 +1,8 @@
 // app/mcp.ts — the MCP head over the library (V5.1 transport
 // spike v428mcphello; V5.7 library tools v428libtools;
 // V5.10 sessions/auth/localhost v428mcpsessions; V5.11a
-// activity log in the job dir v428activitylog).
+// activity log in the job dir v428activitylog; V5.11b
+// confirmation ladder UI+enforcement, undo v428confirmundo).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
@@ -54,8 +55,13 @@
 // by name, before any tool runs. Sessions expire after an
 // idle TTL and DELETE terminates one immediately. The session
 // is identity + capability, not consent: confirm-tier tools
-// still require confirm:true inside a valid session (the
-// human approves outcomes, not click-driven setup). Binding
+// require confirm:true inside a valid session AND a human
+// panel approval (V5.11b, lib/app/confirm_undo.ts) — the call
+// blocks until approve/deny/timeout, the approval and an undo
+// snapshot id are recorded in the activity entry, and panel
+// undo restores the job dir byte-equal (activity.jsonl
+// excepted). The human approves outcomes, not click-driven
+// setup. Binding
 // is localhost-only, enforced at startup: a non-loopback host
 // is refused mcp_bind_forbidden before anything listens.
 // The official SDK would add a dependency tree to serve the
@@ -78,7 +84,12 @@ import {
   type ActivitySummary,
   type ActivityTier,
 } from "./activity_log.ts";
-import { callStageTool, mcpToolDescriptors, stageTool } from "./libtools.ts";
+import {
+  callStageTool, mcpToolDescriptors, stageTool, validateStageArgs,
+} from "./libtools.ts";
+import {
+  finalizeUndo, requestPanelApproval, snapshotForUndo,
+} from "./confirm_undo.ts";
 
 /** Protocol revisions this server speaks, newest first.
  * Negotiation: echo the client's version when supported,
@@ -248,6 +259,13 @@ interface ToolCallOutcome {
   error: string | null;
   args: Record<string, unknown>;
   resultJobDir: string | null;
+  /** Panel approval record (V5.11b) for the activity entry. */
+  approval?: {
+    request_id: string;
+    decision: "approved" | "denied" | "timeout" | "forged";
+    decided_by: "panel";
+  };
+  undoId?: string;
 }
 
 function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
@@ -258,7 +276,11 @@ function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
   });
 }
 
-async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<ToolCallOutcome> {
+async function callTool(
+  id: JsonRpcId,
+  params: Record<string, unknown>,
+  session: { id: string; client: { name: string; version: string } },
+): Promise<ToolCallOutcome> {
   const name = params.name;
   const rawArgs = params.arguments ?? {};
   const args =
@@ -284,7 +306,60 @@ async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise
       error: "usage_error",
     };
   }
+  // Confirmation gate (V5.11b): confirm-tier with confirm:true
+  // blocks for panel approval, then snapshots the job dir for
+  // undo before the handler runs. Malformed args and a missing
+  // confirm flag refuse before any human is prompted.
+  let approval: ToolCallOutcome["approval"];
+  let undoId: string | undefined;
   try {
+    if (tool.tier === "confirm" && args["confirm"] === true) {
+      validateStageArgs(tool, args);
+      const targetJobDir =
+        typeof args.jobDir === "string" ? args.jobDir
+        : tool.name === "plan" && typeof args.out === "string" ? args.out
+        : null;
+      let requestId = "";
+      try {
+        const outcome = await requestPanelApproval({
+          onRequest: (rid) => { requestId = rid; },
+          tool: tool.name,
+          sessionId: session.id,
+          client: session.client,
+          jobDir: targetJobDir,
+          arguments: args,
+        });
+        approval = {
+          request_id: outcome.requestId,
+          decision: "approved",
+          decided_by: "panel",
+        };
+      } catch (e) {
+        if (e instanceof CamwiseError) {
+          approval = {
+            request_id: requestId,
+            decision:
+              e.errorName === "confirmation_denied" ? "denied"
+              : e.errorName === "confirmation_timeout" ? "timeout"
+              : "forged",
+            decided_by: "panel",
+          };
+          return {
+            ...base, response: toolError(id, e.errorName, e.message),
+            error: e.errorName, approval,
+          };
+        }
+        throw e;
+      }
+      if (targetJobDir !== null) {
+        undoId = snapshotForUndo({
+          tool: tool.name,
+          sessionId: session.id,
+          client: session.client,
+          jobDir: targetJobDir,
+        });
+      }
+    }
     // readJob's body is the summary below (the direct-library
     // fallback); every other stage runs through the registry
     // (ladder + schema validation + CLI-envelope result).
@@ -312,18 +387,28 @@ async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise
       structured = await callStageTool(tool.name, args);
     }
     const job = (structured as { job?: { job_dir?: unknown } } | null)?.job;
+    if (undoId) finalizeUndo(undoId);
     return {
       ...base,
       response: toolResult(id, structured),
       error: null,
       resultJobDir: typeof job?.job_dir === "string" ? job.job_dir : null,
+      ...(approval ? { approval } : {}),
+      ...(undoId ? { undoId } : {}),
     };
   } catch (e) {
+    // A failed approved action still finalizes its snapshot:
+    // partial writes are undoable too.
+    if (undoId) finalizeUndo(undoId);
+    const extra = {
+      ...(approval ? { approval } : {}),
+      ...(undoId ? { undoId } : {}),
+    };
     if (e instanceof CamwiseError) {
-      return { ...base, response: toolError(id, e.errorName, e.message), error: e.errorName };
+      return { ...base, ...extra, response: toolError(id, e.errorName, e.message), error: e.errorName };
     }
     const message = e instanceof Error ? e.message : String(e);
-    return { ...base, response: toolError(id, "internal_error", message), error: "internal_error" };
+    return { ...base, ...extra, response: toolError(id, "internal_error", message), error: "internal_error" };
   }
 }
 
@@ -587,7 +672,7 @@ export class McpServerCore {
         return { response: result(id, { tools: MCP_TOOLS }) };
       case "tools/call": {
         const startedMs = performance.now();
-        const outcome = await callTool(id, params);
+        const outcome = await callTool(id, params, resolved.session);
         // Flight recorder (V5.11a): append the call to its
         // job dir's activity log before answering, so the
         // record is durable when the client sees the outcome.
@@ -602,6 +687,8 @@ export class McpServerCore {
               error: outcome.error,
               durationMs: performance.now() - startedMs,
               arguments: outcome.args,
+              ...(outcome.approval ? { approval: outcome.approval } : {}),
+              ...(outcome.undoId ? { undoId: outcome.undoId } : {}),
             });
           } catch (e) {
             // The stage already ran (or was refused); a

@@ -140,6 +140,31 @@ export interface AgentActivityEntry {
   duration_ms: number;
   message: string | null;
   argument_keys: string[];
+  /** Panel approval decision (V5.11b), null when none. */
+  approval_decision?: string | null;
+  undo_id?: string | null;
+}
+/** A confirm-tier call blocked on panel approval (V5.11b).
+ * Never-tier is never offered. Binding echoes back on POST. */
+export interface AgentPendingApproval {
+  id: string;
+  tool: string;
+  tier: string;
+  session_id: string;
+  client: { name: string; version: string };
+  job_dir: string | null;
+  argument_keys: string[];
+  binding: string;
+  requested_at: string;
+  expires_at: string;
+}
+/** An undoable agent action (V5.11b). */
+export interface AgentUndoable {
+  id: string;
+  tool: string;
+  job_dir: string;
+  session_id: string;
+  created_at: string;
 }
 export interface AgentActivityJob {
   id: string;
