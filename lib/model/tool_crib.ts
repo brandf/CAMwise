@@ -87,8 +87,10 @@ export interface ToolCrib {
 }
 
 /** Where a plan tool field's value came from, when it is not
- * the planner default. */
-export type ToolDefaultsSource = "crib" | "config" | "config-override";
+ * the planner default. "material-derived" (v428feedsspeeds):
+ * derived from the material class chipload table — the
+ * tool's feeds_derivation carries the provenance/clamps. */
+export type ToolDefaultsSource = "crib" | "config" | "config-override" | "material-derived";
 
 /** A per-tool config override (toolplan.tool_overrides[<id>]):
  * same fields as crib feeds, wins over crib and global

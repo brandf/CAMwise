@@ -46,6 +46,7 @@ import {
   type Job,
   type Plan,
   type PlacedClamp,
+  type FeedsDerivation,
   type ToolDefaultsSource,
   type Workholding,
 } from "../model/index.ts";
@@ -99,6 +100,11 @@ export interface SetupTool {
   defaults_source?: Partial<
     Record<"feed_mm_s" | "plunge_mm_s" | "spindle_rpm" | "stepdown_mm" | "stepover_mm", ToolDefaultsSource>
   >;
+  /** Feeds/speeds derivation (v428feedsspeeds): present only
+   * when the material-class chipload derivation supplied the
+   * feed and/or spindle — class, chipload, provenance
+   * (labelled unproven default vs recorded), named clamps. */
+  feeds_derivation?: FeedsDerivation;
 }
 
 export interface SetupLayer {
@@ -311,6 +317,9 @@ export function buildSetupSheet(
       stepover_mm: src.stepover_mm,
       layers: layersInOrder.filter((l) => l.tool_id === src.id).map((l) => l.layer),
       ...(src.defaults_source ? { defaults_source: { ...src.defaults_source } } : {}),
+      ...(src.feeds_derivation
+        ? { feeds_derivation: { ...src.feeds_derivation, clamps: src.feeds_derivation.clamps.map((c) => ({ ...c })) } }
+        : {}),
     });
   };
   for (const l of layersInOrder) pushTool(l.tool_id);
@@ -526,7 +535,7 @@ export function validateSetupSheet(packet: unknown): string[] {
         (t.defaults_source === null ||
           typeof t.defaults_source !== "object" ||
           !Object.values(t.defaults_source).every(
-            (v) => v === "crib" || v === "config" || v === "config-override",
+            (v) => v === "crib" || v === "config" || v === "config-override" || v === "material-derived",
           ))
       ) {
         problems.push(`tools_in_order ${t.tool_id} defaults_source malformed`);
@@ -641,10 +650,18 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
     const provenance = t.defaults_source
       ? `; defaults from ${Object.entries(t.defaults_source).map(([k, v]) => `${k}=${v}`).join(", ")}`
       : "";
+    const derivation = t.feeds_derivation
+      ? `; derived for ${t.feeds_derivation.material_class}: chipload ${fmt(t.feeds_derivation.chipload_mm)} mm/tooth ` +
+        `(${t.feeds_derivation.chipload_source}, ${t.feeds_derivation.flutes_assumed} flutes assumed, ` +
+        `surface speed ${fmt(t.feeds_derivation.surface_speed_m_min)} m/min; ${t.feeds_derivation.provenance})` +
+        (t.feeds_derivation.clamps.length > 0
+          ? `; CLAMPED ${t.feeds_derivation.clamps.map((c) => `${c.limit}: ${c.field} ${fmt(c.derived)} -> ${fmt(c.clamped_to)}`).join(", ")}`
+          : "")
+      : "";
     lines.push(
       `${t.sequence}. T${t.tool_number} ${t.tool_id} ${t.name} (${t.kind}, dia ${fmt(t.dia_mm)} mm) — ` +
         `feed ${fmt(t.feed_mm_s)} mm/s, plunge ${fmt(t.plunge_mm_s)} mm/s, ${fmt(t.spindle_rpm)} rpm, ` +
-        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}${provenance}`,
+        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}${provenance}${derivation}`,
     );
   }
   lines.push("");

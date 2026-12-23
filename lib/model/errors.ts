@@ -102,6 +102,11 @@ export type CamwiseErrorName =
   // config override naming a tool in no crib
   | "tool_crib_invalid"
   | "tool_crib_unknown_tool"
+  // feeds/speeds by material (v428feedsspeeds): unknown
+  // material class, and a chipload explicitly removed for
+  // the chosen class — refused by name, never invented
+  | "feeds_speeds_unknown_material"
+  | "feeds_speeds_missing_chipload"
   // side-B toolpaths (v428sidebtoolpaths, F2c): a bottom
   // feature colliding with the flip datum, a through
   // feature censused as bottom work, or a two-sided job

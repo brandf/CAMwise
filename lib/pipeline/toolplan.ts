@@ -76,7 +76,13 @@ import {
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import {
   DEFAULT_TOOL_CRIB,
+  deriveFeedsSpeeds,
+  resolveFeedsSpeedsConfig,
   resolveToolDefaults,
+  type ChiploadOverrides,
+  type FeedsDerivation,
+  type MachineLimits,
+  type MaterialClass,
   type ResolvedToolDefaults,
   type ToolCrib,
   type ToolDefaultsSource,
@@ -149,6 +155,22 @@ export interface ToolplanSettings {
    * by tool id — only tools some source touched. Absent/empty
    * = planner defaults everywhere (byte-identical plans). */
   tool_defaults?: Record<string, ResolvedToolDefaults>;
+  /** Material class for feeds/speeds derivation
+   * (v428feedsspeeds), resolved by toolplanSettings from
+   * toolplan.material_class. Absent/null = no derivation,
+   * planner-default feeds (byte-identical plans). */
+  material_class?: MaterialClass | null;
+  /** Recorded chipload overrides by class (config wins over
+   * the labelled default table). */
+  chipload_mm?: ChiploadOverrides;
+  /** Machine limits the derivation clamps to (named clamps);
+   * Foreman defaults when unconfigured. */
+  machine_limits?: MachineLimits;
+  /** Whether cfg explicitly set spindle_rpm (v428feedsspeeds):
+   * an explicit global spindle wins over the derived RPM even
+   * for tools resolveToolDefaults did not materialize (not in
+   * any crib); a merged code default does not. */
+  spindle_explicit?: boolean;
   /** F11: the per-layer cut direction from the resolved config
    * (toolplanSettings' second argument). Absent/null = unconfigured:
    * planTools emits NO cut_direction key and the layer defaults to
@@ -248,6 +270,19 @@ export function toolplanSettings(
   if (cfg.ball_nose_dia_mm !== undefined) st.ball_nose_dia_mm = cfg.ball_nose_dia_mm;
   if (cfg.ball_nose_scallop_mm !== undefined) st.ball_nose_scallop_mm = cfg.ball_nose_scallop_mm;
   if (cfg.through_cut_flute !== undefined) st.through_cut_flute = cfg.through_cut_flute;
+  // Feeds/speeds by material (v428feedsspeeds): resolve +
+  // refuse by name here (unknown material, missing chipload,
+  // malformed overrides) before any planning. Only materialize
+  // on the settings when configured, so an unconfigured run's
+  // settings (and plans) are unchanged.
+  const feedsCfg = resolveFeedsSpeedsConfig(cfg);
+  if (feedsCfg.material_class !== null) {
+    st.material_class = feedsCfg.material_class;
+    st.chipload_mm = feedsCfg.chipload_mm;
+    st.machine_limits = feedsCfg.machine_limits;
+    const explicit = new Set(cfg.explicit_keys ?? Object.keys(cfg));
+    st.spindle_explicit = explicit.has("spindle_rpm") && cfg.spindle_rpm !== undefined;
+  }
   st.tool_defaults = resolveToolDefaults(crib ?? DEFAULT_TOOL_CRIB, cfg);
   return st;
 }
@@ -389,13 +424,20 @@ function toolDefaultsFor(st: ToolplanSettings, ids: string[]): ResolvedToolDefau
 
 type DefaultsSourceMap = NonNullable<PlanTool["defaults_source"]>;
 
-/** The rates every make* shares, crib-aware (v428toolcrib):
- * resolved per-tool defaults (override > config > crib) over
- * the settings globals over the planner formula. Sources are
- * recorded only for non-planner-default values; a plunge
- * derived as feed/3 inherits the feed's source. Stepover is
- * returned as pct (null = caller derives its own, e.g. the
- * ball-nose scallop stepover). */
+/** The rates every make* shares, crib-aware (v428toolcrib)
+ * and material-aware (v428feedsspeeds): resolved per-tool
+ * defaults (override > config > crib) over the settings
+ * globals over the material-class chipload derivation over
+ * the planner formula. Sources are recorded only for
+ * non-planner-default values; a plunge derived as feed/3
+ * inherits the feed's source. Stepover is returned as pct
+ * (null = caller derives its own, e.g. the ball-nose scallop
+ * stepover). feedsDerivation is present only when the
+ * derivation actually supplied the feed and/or spindle — an
+ * override/crib/config value that displaces both leaves no
+ * derivation record (nothing was derived). When the spindle
+ * is fixed by override/crib/config but the feed derives, the
+ * feed follows the actual spindle (chipload held). */
 function cribRates(
   st: ToolplanSettings,
   ids: string[],
@@ -407,11 +449,21 @@ function cribRates(
   stepdown: number;
   stepoverPct: number | null;
   defaultsSource: DefaultsSourceMap | undefined;
+  feedsDerivation: FeedsDerivation | undefined;
 } {
   const d = toolDefaultsFor(st, ids);
   const sources: DefaultsSourceMap = {};
-  let feed = d.feed_mm_s ?? st.feed_mm_s;
-  const feedSource = d.sources.feed_mm_s ?? (st.feed_mm_s !== null ? "config" as ToolDefaultsSource : undefined);
+  // Spindle first: the derived feed follows the actual RPM.
+  const fixedSpindle = d.spindle_rpm ?? (st.spindle_explicit ? st.spindle_rpm : undefined);
+  const derived = st.material_class
+    ? deriveFeedsSpeeds(diaMm, st.material_class, st.chipload_mm ?? {}, st.machine_limits, fixedSpindle)
+    : null;
+  const feedFixed = d.feed_mm_s ?? st.feed_mm_s;
+  const feedDerived = feedFixed === null || feedFixed === undefined ? derived : null;
+  let feed = feedFixed ?? derived?.feed_mm_s;
+  const feedSource = d.sources.feed_mm_s
+    ?? (st.feed_mm_s !== null ? "config" as ToolDefaultsSource : undefined)
+    ?? (feedDerived ? "material-derived" as ToolDefaultsSource : undefined);
   if (feed === null || feed === undefined) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
   else if (feedSource) sources.feed_mm_s = feedSource;
   let plunge = d.plunge_mm_s ?? st.plunge_mm_s;
@@ -420,12 +472,24 @@ function cribRates(
   if (plungeSource && (d.plunge_mm_s !== undefined || st.plunge_mm_s !== null || sources.feed_mm_s)) {
     sources.plunge_mm_s = plungeSource;
   }
-  const spindle = d.spindle_rpm ?? st.spindle_rpm;
+  const spindleDerived = fixedSpindle === undefined ? derived : null;
+  const spindle = fixedSpindle ?? derived?.spindle_rpm ?? st.spindle_rpm;
   if (d.sources.spindle_rpm) sources.spindle_rpm = d.sources.spindle_rpm;
+  else if (spindleDerived) sources.spindle_rpm = "material-derived";
   const stepdown = Math.min(d.stepdown_mm ?? st.stepdown_mm, 0.5 * diaMm);
   if (d.sources.stepdown_mm) sources.stepdown_mm = d.sources.stepdown_mm;
   const stepoverPct = d.stepover_pct ?? null;
   if (d.sources.stepover_pct) sources.stepover_mm = d.sources.stepover_pct;
+  let feedsDerivation: FeedsDerivation | undefined;
+  if (derived && (feedDerived || spindleDerived)) {
+    const { spindle_rpm: _rpm, feed_mm_s: _feed, ...record } = derived;
+    feedsDerivation = {
+      ...record,
+      // Only clamps on values the derivation actually supplied.
+      clamps: record.clamps.filter((c) =>
+        c.field === "feed_mm_s" ? feedDerived !== null : spindleDerived !== null),
+    };
+  }
   return {
     feed,
     plunge,
@@ -433,6 +497,7 @@ function cribRates(
     stepdown,
     stepoverPct,
     defaultsSource: Object.keys(sources).length > 0 ? sources : undefined,
+    feedsDerivation,
   };
 }
 
@@ -470,6 +535,7 @@ export function makeEndmill(
     stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
   };
 }
 
@@ -536,6 +602,7 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
     stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
   };
 }
 
@@ -590,6 +657,7 @@ export function makeBallNosePlanTool(diaMm: number, st: ToolplanSettings): PlanT
     stepover_mm: pyRound(stepover, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
   };
 }
 
@@ -627,6 +695,7 @@ export function makeBullNosePlanTool(diaMm: number, cornerRadiusMm: number, st: 
     stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
   };
 }
 

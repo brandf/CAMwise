@@ -28,6 +28,7 @@
 import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource } from "./tool_crib.ts";
+import type { FeedsDerivation } from "./feeds_speeds.ts";
 import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
@@ -2601,6 +2602,14 @@ export interface PlanTool {
   defaults_source?: Partial<
     Record<"feed_mm_s" | "plunge_mm_s" | "spindle_rpm" | "stepdown_mm" | "stepover_mm", ToolDefaultsSource>
   >;
+  /** Feeds/speeds derivation (v428feedsspeeds): present only
+   * when the material-class chipload derivation supplied the
+   * feed and/or spindle — material class, effective chipload,
+   * provenance (labelled unproven default vs recorded), and
+   * every named machine-limit clamp. Absent = nothing derived
+   * (override/crib/config/planner formula supplied the rates).
+   * Surfaced in the setup packet. */
+  feeds_derivation?: FeedsDerivation;
 }
 
 /** One deliberate overcut (B24): a pocket/slot cut with a

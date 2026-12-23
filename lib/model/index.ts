@@ -9,6 +9,7 @@ export * from "./errors.ts";
 export * from "./progress.ts";
 export * from "./tools.ts";
 export * from "./tool_crib.ts";
+export * from "./feeds_speeds.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";
 export * from "./z_zero.ts";

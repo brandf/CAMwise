@@ -15,6 +15,7 @@ export type { CutDirection };
 
 import type { FluteDirection } from "./tools.ts";
 import type { ToolCrib, ToolOverride } from "./tool_crib.ts";
+import type { ChiploadOverrides, MachineLimits, MaterialClass } from "./feeds_speeds.ts";
 
 /** How a clamp holds the sheet (V3.16 contact-balance model).
  * top_down = hold-down at a point + lateral resistance via
@@ -223,6 +224,19 @@ export interface ToolplanConfig {
    * and the global values above. The id must name a crib or
    * default-crib tool (tool_crib_unknown_tool otherwise). */
   tool_overrides?: Record<string, ToolOverride>;
+  /** Material class for feeds/speeds derivation
+   * (v428feedsspeeds): softwood/hardwood/ply/mdf/acrylic.
+   * Null/absent = no derivation, planner-default feeds
+   * (byte-identical plans). Unknown class refuses by name. */
+  material_class?: MaterialClass | null;
+  /** Recorded chiploads by material class (mm/tooth at
+   * 6.35 mm), replacing the labelled default table; null
+   * explicitly removes a class's chipload (derivation then
+   * refuses feeds_speeds_missing_chipload). */
+  chipload_mm?: ChiploadOverrides;
+  /** Machine limits the derivation clamps to (named clamps);
+   * absent fields keep the Foreman defaults. */
+  machine_limits?: Partial<MachineLimits>;
   /** Internal provenance (v428toolcrib): the toolplan keys
    * the config file actually set, recorded by resolveConfig
    * so crib resolution can tell an explicit config

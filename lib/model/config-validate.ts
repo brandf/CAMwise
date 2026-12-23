@@ -72,6 +72,11 @@ import {
   validateToolFeeds,
   type ToolCrib,
 } from "./tool_crib.ts";
+import {
+  validateChiploadOverrides,
+  validateMachineLimits,
+  validateMaterialClass,
+} from "./feeds_speeds.ts";
 
 export const INCH_TO_MM = 25.4;
 
@@ -758,6 +763,7 @@ const TOOLPLAN_KEYS = new Set([
   "max_overcut_mm_per_side",
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
   "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
+  "material_class", "chipload_mm", "machine_limits",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -840,6 +846,18 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       for (const toolId of Object.keys(v)) {
         validateToolFeeds(v[toolId], `${where}: tool_overrides[${JSON.stringify(toolId)}]`, configFail);
       }
+      out[key] = v;
+    } else if (key === "material_class") {
+      // Feeds/speeds by material (v428feedsspeeds): a known
+      // class or null (planner-default feeds). An unknown
+      // material refuses by name, never a silent default.
+      validateMaterialClass(v, `${where}: toolplan`, configFail);
+      out[key] = v;
+    } else if (key === "chipload_mm") {
+      validateChiploadOverrides(v, `${where}: toolplan`, configFail);
+      out[key] = v;
+    } else if (key === "machine_limits") {
+      validateMachineLimits(v, `${where}: toolplan`, configFail);
       out[key] = v;
     } else if (key === "through_cut_flute") {
       // V4.21d: the flute direction the through-cut tools carry —

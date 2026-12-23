@@ -277,7 +277,21 @@ describe(`v428feedsspeeds bench container replan (pins/decomposition)${SKIP}`, (
     for (const tool of plain.plans[0]!.tools) {
       expect("feeds_derivation" in tool).toBe(false);
     }
-    const hw = replanJob(job as never, { ...cfg, material_class: "hardwood" } as never);
+    // explicit_keys mirrors cmdPlan provenance (material_class
+    // from the config file; the snapshot prefs spindle_rpm is
+    // a merged default, not an explicit config spindle).
+    const hw = replanJob(job as never, {
+      ...cfg, material_class: "hardwood", explicit_keys: ["material_class"],
+    } as never);
+    // Without explicit_keys the snapshot cfg's spindle_rpm
+    // counts explicit (the crib hand-built rule): spindle
+    // stays 20000 and the derived feed follows the actual RPM.
+    const hwFixedSpindle = replanJob(job as never, { ...cfg, material_class: "hardwood" } as never);
+    const fixed317 = hwFixedSpindle.plans[0]!.tools.find((t) => t.id === "EM3.17")!;
+    expect(fixed317.spindle_rpm).toBe(20000);
+    expect(fixed317.feed_mm_s).toBe(33.33);
+    expect(fixed317.defaults_source?.feed_mm_s).toBe("material-derived");
+    expect(fixed317.defaults_source?.spindle_rpm).toBeUndefined();
     // Decomposition: same tools/layers, seconds move only
     // because derived feeds are faster than the formula.
     expect(hw.plans[0]!.tools.map((t) => t.id)).toEqual(plain.plans[0]!.tools.map((t) => t.id));
