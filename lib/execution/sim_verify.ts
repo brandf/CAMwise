@@ -69,6 +69,7 @@ import { SLICE_CUT_SECONDS } from "./sim_prepass.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
 import { toolpathsSha256 } from "./toolpaths_hash.ts";
 import { validateStockJob, gcHint } from "./sim_validate.ts";
+import { jobNeedsSideBVerify, verifySideBSim } from "./side_b_sim.ts";
 import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
@@ -1587,23 +1588,39 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         throw new Error(`failed to write the delta log (${DELTA_FILE}): ${err?.message ?? String(e)}`);
       }
     }
-    // Side-B residual (v428sidebtoolpaths): check A probes
-    // run per setup (side-B layers load mirrored, so their
-    // intended floors are the flipped-frame floors), but
-    // the heightfield cannot represent the flipped stock
-    // state — check B is a named residual, never a silent
-    // pass and never the side-A-frame stock verdict.
+    // Side-B sim+verify (v428sidebsimverify, F2d): check A
+    // probes run per setup in each setup's frame; check B
+    // now runs across the flip — the stock is simulated
+    // side A -> mirrored frame -> side B on the interval
+    // grid and validated against the STEP-derived solid
+    // both sides (side_b_sim.ts). It runs even when check
+    // A failed, so a side-B gouge/leftover/misregistration
+    // is named with its location instead of hiding behind
+    // a generic sim_mismatch; the validation section still
+    // publishes only on a check-A pass (below). F is
+    // released first: validation's overlay + classify
+    // arrays are the envelope's second peak.
     const twoSided = ((job.toolpaths as { operations?: { side?: unknown }[] })?.operations ?? [])
       .some((o) => o.side === "B");
-    const sideBResidual = twoSided
+    F = null as unknown as typeof F;
+    gcHint();
+    const sideB = jobNeedsSideBVerify(job as Record<string, any>)
+      ? verifySideBSim({
+          jobDir,
+          job: job as Record<string, any>,
+          loaded,
+          prep,
+          gridDims: { nx: simGrid.nx, ny: simGrid.ny, pitchMm: simGrid.pitchMm },
+          tol,
+          signal,
+        })
+      : null;
+    const sideBSection = sideB
       ? {
-          verdict: "residual" as const,
-          reason:
-            "side-B setup verified by check A probes in the flipped frame + " +
-            "per-setup clamp check + G-code round-trip; the heightfield sim " +
-            "cannot represent flipped stock, so check B (finished stock IS " +
-            "the part) is not run for the two-sided job — inspect the " +
-            "side-B setup packet before cutting",
+          verdict: sideB.verdict,
+          reason: sideB.reason,
+          failures: sideB.failures,
+          residual: sideB.residual,
         }
       : null;
     const simSection = {
@@ -1627,40 +1644,18 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       // is never written.
       ...buildSimSection(prep, seekData, "cpu", toolpathsSha256(job.toolpaths)),
       checkpoints,
-      ...(sideBResidual ? { side_b_sim: sideBResidual } : {}),
+      ...(sideBSection ? { side_b_sim: sideBSection } : {}),
     };
     // Check B (F10): the stock validation runs on the same
     // replayed interval grid, only when check A passed — a
     // failed job is never diagnosed by B. It reuses the sim
-    // grid, no re-sim. F is released first: validation's
-    // overlay + classify arrays are the envelope's second peak.
-    F = null as unknown as typeof F;
-    gcHint();
+    // grid, no re-sim. A two-sided job's check B is the
+    // cross-flip validation above, on its own interval
+    // grid simmed across the flip.
     const validation = !ok
       ? null
-      : sideBResidual
-        ? {
-            ok: true,
-            verdict: "expected_extra" as const,
-            tolerance_mm: r3(tol),
-            parts: ((job.parts ?? []) as { name?: unknown }[]).map((pt) => ({
-              part: String(pt.name ?? "?"),
-              verdict: "expected_extra" as const,
-              error: null,
-              oopsie_volume_mm3: 0,
-              oopsie_max_depth_mm: 0,
-              oopsie_worst_cluster: null,
-              extra_volume_mm3: 0,
-              extra_kerf_void_mm3: 0,
-              extra_max_thickness_mm: 0,
-              extra_worst_cluster: null,
-              attachment_area_mm2: 0,
-              released: false,
-              facing_allowance_mm3: 0,
-              tab_destroyed: null,
-              note: `side-B residual: ${sideBResidual.reason}`,
-            })),
-          }
+      : sideB
+        ? sideB.validation
         : validateStockJob(jobDir, prep, simGrid, loaded);
     // Clamp collision (v428clampcollision, COa): the tool
     // cylinder against the placed clamp boxes from workholding.
@@ -1752,13 +1747,29 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         `${clampSummary.collisionCount} colliding move/clamp overlap(s) — move the clamp or re-run guides`
       : null;
     cleanupTmpSnapshots();
+    // Side-B verdict (F2d): verified:true only when BOTH
+    // sides verify — a side-B failure is a named error
+    // beside clamp_collision (`ok` still means check A
+    // stock matches; cmdSim strips the fingerprint and
+    // throws the named code via the validation section).
+    // A check-A failure with a side-B failure names the
+    // side-B code first (it carries the location).
+    const sideBFail = sideB !== null && sideB.verdict === "fail";
+    const sideBFirst = sideBFail ? sideB.failures[0] : undefined;
     return {
       ok,
-      ...(clampSection === null ? {} : {
-        verified: ok && validation?.verdict !== "fail" && !clampFail,
-        clamp_collision: clampSection,
+      ...(clampSection === null && sideB === null ? {} : {
+        verified:
+          ok && validation?.verdict !== "fail" && !clampFail && !sideBFail,
+        ...(clampSection === null ? {} : { clamp_collision: clampSection }),
       }),
-      error: !ok ? "sim_mismatch" : clampFail ? "clamp_collision" : null,
+      error: !ok
+        ? (sideBFirst?.code ?? "sim_mismatch")
+        : clampFail
+          ? "clamp_collision"
+          : sideBFirst
+            ? sideBFirst.code
+            : null,
       message: [
         ok
           ? `simmed stock matches the intended geometry (${totalProbes} probes, 0 failed; ${gougeColumns} gouge columns; ${boundaryColumns} boundary columns within ${r3(boundaryTol)} mm of a wall, excused)`
@@ -1766,6 +1777,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               ...failedLayers.map((r) => `${r.layer}: ${r.failed}/${r.probes} probes above floor (worst ${r3(r.worst_mm)} mm)`),
               ...(gougeColumns ? [`global: ${gougeColumns} columns below intended floor (worst ${r3(worstGouge)} mm)`] : []),
             ].join("; "),
+        ...(sideB ? [sideB.reason] : []),
         ...(clampMessage ? [clampMessage] : []),
       ].join("; "),
       job_id: loaded.job_id,

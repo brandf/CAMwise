@@ -1002,10 +1002,14 @@ function sweepSegmentIntervals(
   // bottom cannot cut anything either.)
   const zLo = Math.min(p0.z, p1.z);
   const zHi = Math.max(p0.z, p1.z);
-  // A segment entirely above the stock cuts nothing in either
-  // frame (a rapid in free space); a bottom segment entirely
-  // below the stock likewise (a rapid under the stock).
-  if (zLo >= grid.topMm) return 0;
+  // A top segment entirely above the stock cuts nothing (a
+  // rapid in free space); a bottom segment entirely below
+  // the stock likewise (a rapid under the stock). A bottom
+  // segment AT the stock top is the opposite: the tool from
+  // below reaches through the whole stock (the flipped
+  // profile's bottom pass, v428sidebsimverify) and empties
+  // the column — it must not early-out.
+  if (side === "top" && zLo >= grid.topMm) return 0;
   if (side === "bottom" && zHi <= 0) return 0;
   const { nx, ny, pitchMm: pitch, x0, y0 } = grid;
   const dx = p1.x - p0.x;

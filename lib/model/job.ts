@@ -3056,14 +3056,48 @@ export interface ValidationSection {
   parts: ValidationPartResult[];
 }
 
+/** One named side-B sim failure (v428sidebsimverify, F2d):
+ * the code an agent acts on, with the location in the
+ * side-A sheet frame when the failure has one. */
+export interface SideBSimFailure {
+  code: string;
+  message: string;
+  part: string | null;
+  layer: string | null;
+  x_mm: number | null;
+  y_mm: number | null;
+}
+
+/** The cross-flip residual (v428sidebsimverify): bottom
+ * features probed against the simulated stock interval,
+ * plus the check-B oopsie/extra volumes both sides. */
+export interface SideBSimResidual {
+  features_checked: number;
+  probes: number;
+  failed_probes: number;
+  gouge_mm3: number;
+  leftover_mm3: number;
+  worst_gouge_mm: number;
+  worst_leftover_mm: number;
+}
+
 export interface SimSection {
-  /** Side-B sim residual (v428sidebtoolpaths): present only
-   * on a two-sided job. The heightfield sim verifies each
-   * setup's cuts against its intended floors (check A) and
-   * the clamp check per setup, but cannot represent the
-   * flipped stock state, so check B (finished stock IS the
-   * part) is this named residual — never a silent pass. */
-  side_b_sim?: { verdict: "residual"; reason: string };
+  /** Side-B sim verdict (v428sidebsimverify, F2d): present
+   * only on a job with bottom census / side-B operations.
+   * The stock is simulated across the flip (side A top
+   * cuts, mirrored frame, side B bottom cuts on the
+   * interval grid) and check B runs on the result against
+   * the STEP-derived solid both sides — verdict "pass"
+   * only when both sides verify, "fail" with named
+   * failures otherwise. "residual" is the pre-F2d shape
+   * (check B not run), still readable on stored jobs; it
+   * never opens the verified gate. */
+  side_b_sim?: {
+    verdict: "pass" | "fail" | "residual";
+    reason: string;
+    failures?: SideBSimFailure[];
+    residual?: SideBSimResidual;
+  };
   pitch_mm: number;
   pitch_coarse: boolean;
   coarse_reason: string | null;

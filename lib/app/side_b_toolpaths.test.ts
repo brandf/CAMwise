@@ -156,7 +156,7 @@ function cutCentre(op: Obj, clearance: number): [number, number] {
 }
 
 describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
-  test("e2e two-sided: plan+toolpaths both setups, profile last on B, gcode per setup, sim residual named", async () => {
+  test("e2e two-sided: plan+toolpaths both setups, profile last on B, gcode per setup, sim verify across flip", async () => {
     const dir = await planGuides(twoSidedStep, "two");
     let job = readJob(dir);
     const flip = job.flip_registration;
@@ -287,13 +287,16 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     expect(bXs.some((x) => x > cx - 15 && x < cx - 10)).toBe(true);
     expect(bXs.some((x) => x > cx + 10 && x < cx + 15)).toBe(true);
 
-    // Sim verify: passes, side-B residual named on the sim
-    // section, check B verdict is the named residual (never
-    // a silent pass, never the A-frame stock verdict).
+    // Sim verify: passes across the flip (F2d) — side_b_sim
+    // verdict "pass" with the cross-flip residual reported,
+    // check B a real verdict both sides (never the pre-F2d
+    // named residual, never a silent pass).
     await cmdSim(ctx(), { job_dir: dir, verify: true });
     job = readJob(dir);
     expect(job.sim.side_b_sim).toBeDefined();
-    expect(job.sim.side_b_sim.verdict).toBe("residual");
+    expect(job.sim.side_b_sim.verdict).toBe("pass");
+    expect(job.sim.side_b_sim.residual.features_checked).toBeGreaterThanOrEqual(2);
+    expect(job.sim.side_b_sim.residual.failed_probes).toBe(0);
     expect(job.sim.side_b_sim.reason).toContain("side-B");
     expect(job.validation.verdict).not.toBe("fail");
     expect(JSON.stringify(job.validation)).toContain("side-B");

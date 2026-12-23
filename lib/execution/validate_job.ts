@@ -725,6 +725,47 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
       && (typeof sim.toolpaths_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sim.toolpaths_sha256))) {
     fail(`sim.toolpaths_sha256 is ${JSON.stringify(sim.toolpaths_sha256)}, expected 64 lowercase hex chars or absent (a pre-gate sim section)`); return;
   }
+  // Side-B sim verdict (v428sidebsimverify, F2d): absent on a
+  // one-sided job; present shape-checked so a malformed
+  // verdict cannot ride into the verified gate. "residual"
+  // is the pre-F2d stored shape — valid, never gate-opening.
+  if (sim.side_b_sim !== undefined) {
+    const sb = sim.side_b_sim;
+    if (!isObj(sb)) { fail(`sim.side_b_sim is ${JSON.stringify(sb)}, expected an object or absent`); return; }
+    if (sb.verdict !== "pass" && sb.verdict !== "fail" && sb.verdict !== "residual") {
+      fail(`sim.side_b_sim.verdict is ${JSON.stringify(sb.verdict)}, expected "pass"|"fail"|"residual"`); return;
+    }
+    if (typeof sb.reason !== "string" || !sb.reason) {
+      fail("sim.side_b_sim.reason is expected a non-empty string"); return;
+    }
+    if (sb.failures !== undefined) {
+      if (!Array.isArray(sb.failures)) { fail("sim.side_b_sim.failures is expected an array"); return; }
+      for (let i = 0; i < sb.failures.length; i++) {
+        const f = sb.failures[i];
+        if (!isObj(f) || typeof f.code !== "string" || !f.code || typeof f.message !== "string") {
+          fail(`sim.side_b_sim.failures[${i}] is expected {code, message, part, layer, x_mm, y_mm}`); return;
+        }
+        for (const k of ["part", "layer"] as const) {
+          if (f[k] !== null && typeof f[k] !== "string") {
+            fail(`sim.side_b_sim.failures[${i}].${k} is ${JSON.stringify(f[k])}, expected a string or null`); return;
+          }
+        }
+        for (const k of ["x_mm", "y_mm"] as const) {
+          if (f[k] !== null && !isFiniteNumber(f[k])) {
+            fail(`sim.side_b_sim.failures[${i}].${k} is ${JSON.stringify(f[k])}, expected a finite number or null`); return;
+          }
+        }
+      }
+    }
+    if (sb.residual !== undefined) {
+      if (!isObj(sb.residual)) { fail("sim.side_b_sim.residual is expected an object"); return; }
+      for (const k of ["features_checked", "probes", "failed_probes", "gouge_mm3", "leftover_mm3", "worst_gouge_mm", "worst_leftover_mm"] as const) {
+        if (!isFiniteNumber(sb.residual[k]) || (sb.residual[k] as number) < 0) {
+          fail(`sim.side_b_sim.residual.${k} is ${JSON.stringify(sb.residual[k])}, expected a non-negative finite number`); return;
+        }
+      }
+    }
+  }
   // V3.5: checkpoints is null (a pre-V3.5 sim section — still
   // valid, the job just has no seek state) or the checkpoint index
   // into the delta log (docs-v3/job_model_v3.md §6.2,

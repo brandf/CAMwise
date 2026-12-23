@@ -2861,6 +2861,24 @@ export function validateStockJob(
       z_bottom_mm: typeof o["z_bottom_mm"] === "number" ? o["z_bottom_mm"] : undefined,
       moves: Array.isArray(o["moves"]) ? (o["moves"] as ToolpathMoveIn[]) : undefined,
     }));
+  return validateStockWithEntries(jobDir, prep, simGrid, loaded, entries);
+}
+
+/** Check B with caller-supplied entries + loaded geometry
+ * (v428sidebsimverify): the cross-flip verifier transforms
+ * side-B layers/entries back into the side-A frame (loops
+ * mirrored back, bottom voids as [start, ceiling], tab band
+ * at the stock top) and validates its cross-flip interval
+ * grid through this same overlay/classifier — one check B,
+ * both setups. validateStockJob is the untransformed form. */
+export function validateStockWithEntries(
+  jobDir: string,
+  prep: PreparedSim,
+  simGrid: SimGrid,
+  loaded: LoadedJobGeometry,
+  entries: ToolpathEntryIn[],
+): ValidationSection {
+  const job = loaded.job as Record<string, unknown>;
   const toolRadiusById = new Map<string, number>();
   for (const [id, t] of prep.tools) toolRadiusById.set(id, t.radiusMm);
   // V-bit profiles for vcarve layers (the void's sloped floor

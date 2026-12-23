@@ -343,6 +343,49 @@ export function simGate(job: Record<string, unknown>): SimGateResult {
       };
     }
   }
+  // Side-B gate (v428sidebsimverify, F2d): a job with bottom
+  // census or flown side-B operations verifies only when the
+  // cross-flip sim passed — a pre-F2d "residual" verdict, a
+  // failing verdict, or no verdict at all never opens the
+  // gate, whatever the fingerprint says (the datum/census
+  // can be edited after the sim without touching toolpaths).
+  {
+    const parts = Array.isArray(job.parts) ? job.parts : [];
+    const census = parts.some(
+      (p) =>
+        typeof p === "object" && p !== null &&
+        Array.isArray((p as Record<string, unknown>).bottom_features) &&
+        ((p as Record<string, unknown>).bottom_features as unknown[]).length > 0,
+    );
+    const tp = job.toolpaths as { operations?: unknown[] } | undefined;
+    const sideBOps = Array.isArray(tp?.operations) && tp.operations.some(
+      (o) =>
+        typeof o === "object" && o !== null &&
+        (o as Record<string, unknown>).side === "B" &&
+        Array.isArray((o as Record<string, unknown>).moves) &&
+        ((o as Record<string, unknown>).moves as unknown[]).length > 0,
+    );
+    if (census || sideBOps) {
+      const sideB = (sim as Record<string, unknown>).side_b_sim as
+        | Record<string, unknown>
+        | undefined;
+      if (!sideB || sideB.verdict !== "pass") {
+        const failures = Array.isArray(sideB?.failures) ? sideB.failures : [];
+        const first = failures.find(
+          (f) => typeof f === "object" && f !== null &&
+            typeof (f as Record<string, unknown>).code === "string",
+        ) as Record<string, unknown> | undefined;
+        return {
+          open: false,
+          reason: "sim_failed",
+          message:
+            `the recorded sim did not verify both sides across the flip` +
+            `${first ? ` (${first.code}: ${first.message})` : sideB ? ` (side-B verdict ${JSON.stringify(sideB.verdict)})` : " (no side-B verdict recorded)"}` +
+            " — verified requires the cross-flip check B to pass; fix the side-B failure, then re-run `camwise sim --verify`",
+        };
+      }
+    }
+  }
   const recorded = (sim as Record<string, unknown>).toolpaths_sha256;
   if (typeof recorded !== "string" || recorded === "") {
     return {

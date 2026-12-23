@@ -100,6 +100,16 @@ export type CamwiseErrorName =
   | "side_b_feature_collides_fence"
   | "side_b_through_feature"
   | "side_b_plan_missing"
+  // side-B sim+verify (v428sidebsimverify, F2d): the
+  // cross-flip stock simulation's named failures — a datum
+  // that does not mirror onto itself, a bottom feature
+  // deeper than the stock, through work double-cut on
+  // side B, and residual gouge / leftover vs the solid
+  | "side_b_misregistered"
+  | "side_b_pocket_deeper_than_stock"
+  | "side_b_double_cut"
+  | "side_b_gouge"
+  | "side_b_leftover"
   // toolpaths / rerun
   | "tool_invalid"
   | "toolpaths_unavailable"

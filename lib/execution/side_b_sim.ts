@@ -1,0 +1,701 @@
+// execution/side_b_sim.ts — side-B sim+verify
+// (v428sidebsimverify, F2d).
+//
+// F2c flew the second setup but check B stayed a named
+// residual: the heightfield sim ran every move as a top
+// cut in whichever frame the move was written, so the
+// flipped stock state was never represented and
+// verified:true did not require both sides. This module
+// closes that: the stock is simulated ACROSS THE FLIP on
+// the interval grid (lib/execution/sim.ts) in the side-A
+// sheet frame — side-A operations as top cuts, side-B
+// operations mirrored back through the flip datum and
+// applied as bottom cuts (the interval engine's
+// CutSide "bottom": a flipped-frame tip at z_b removes
+// original-frame material below thickness - z_b). The
+// finished interval stock then runs the SAME check B as a
+// one-sided job (sim_validate.ts overlay + classifier)
+// against the STEP-derived solid on both sides: top
+// layers as top voids, bottom census/layers as bottom
+// voids [start_depth, ceiling], the deferred profile's
+// footprint in the original frame, its tabs as the band
+// at the stock top the flip leaves them in.
+//
+// Named failures, never a silent pass:
+//   side_b_misregistered — the datum does not mirror onto
+//     itself (dowel pair offset, centreline off the sheet
+//     centre, a bottom feature's side-B centre/footprint
+//     not the mirror of its side-A geometry, side-B work
+//     with no ready datum);
+//   side_b_pocket_deeper_than_stock — a bottom feature
+//     (or a side-B operation's floor) reaches past the
+//     stock thickness;
+//   side_b_double_cut — a through feature flown again on
+//     side B, or one layer flown on both setups;
+//   side_b_gouge / side_b_leftover — residual vs the
+//     solid at a bottom feature: material removed above
+//     the feature ceiling / material left below it, with
+//     the location. A not-flown bottom pocket is leftover
+//     by this rule — the part is not finished, so it is
+//     never verified.
+// verified:true requires this verdict "pass" (simGate in
+// toolpaths_hash.ts + the envelope's verified field).
+// One-sided jobs never enter here — byte-identical.
+import {
+  isThroughBottomFeature,
+  mirrorFootprint,
+  mirrorPoint,
+  round3,
+} from "../model/index.ts";
+import type {
+  BottomFeature,
+  FlipRegistration,
+  FlipSheetPlan,
+  SideBSimFailure,
+  SideBSimResidual,
+  ValidationSection,
+} from "../model/index.ts";
+import type { Loop, Pt, Seg } from "../geometry/index.ts";
+import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
+import { flattenToolpaths } from "./moves.ts";
+import type { ToolpathsIn } from "./moves.ts";
+import { simulateRangeIntervals } from "./sim.ts";
+import type { PreparedSim } from "./sim.ts";
+import { createSimGrid, gridColumnInterval } from "./sim_grid.ts";
+import type { SimGrid } from "./sim_grid.ts";
+import { validateStockWithEntries } from "./sim_validate.ts";
+import type { ToolpathEntryIn } from "./sim_validate.ts";
+
+type Obj = Record<string, any>;
+
+export interface SideBSimResult {
+  verdict: "pass" | "fail";
+  reason: string;
+  failures: SideBSimFailure[];
+  residual: SideBSimResidual;
+  /** Real check-B section from the cross-flip stock. */
+  validation: ValidationSection;
+}
+
+/** Does this job carry second-side work the verified gate
+ * must answer for — bottom census on any part, or flown
+ * side-B operations? */
+export function jobNeedsSideBVerify(job: Obj): boolean {
+  const parts = Array.isArray(job.parts) ? job.parts : [];
+  if (parts.some((p: Obj) => Array.isArray(p.bottom_features) && p.bottom_features.length > 0)) {
+    return true;
+  }
+  const ops = job.toolpaths?.operations;
+  return Array.isArray(ops) && ops.some((o: Obj) => o.side === "B" && Array.isArray(o.moves) && o.moves.length > 0);
+}
+
+const DATUM_TOL = 0.01;
+
+function mirrorLoopBack(loop: Loop, sheet: FlipSheetPlan): Loop {
+  const mp = (pt: Pt): Pt => {
+    const [x, y] = mirrorPoint(sheet, pt.x, pt.y);
+    return { x, y };
+  };
+  const vertical = sheet.frame.axis === "vertical";
+  const segs: Seg[] = loop.segs.map((seg) => {
+    if (seg.kind === "line") return { kind: "line", p1: mp(seg.p1), p2: mp(seg.p2) };
+    const ang = (a: number) => (vertical ? Math.PI - a : -a);
+    return { kind: "arc", c: mp(seg.c), r: seg.r, a0: ang(seg.a0), a1: ang(seg.a1), ccw: !seg.ccw };
+  });
+  return { layer: loop.layer, segs, closed: loop.closed };
+}
+
+function rectLoop(layer: string, fp: [number, number, number, number]): Loop {
+  const [x1, y1, x2, y2] = fp;
+  const pts: Pt[] = [
+    { x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 },
+  ];
+  return {
+    layer,
+    segs: pts.map((pt, i) => ({ kind: "line" as const, p1: pt, p2: pts[(i + 1) % pts.length]! })),
+    closed: true,
+  };
+}
+
+/** Rectangle with filleted corners — the floor a round tool
+ * can actually reach in a sharp-cornered bottom pocket.
+ * The census floor is the sharp rectangle; voiding the
+ * sharp rectangle in check B would read the unreachable
+ * corner wedges as leftover stock and fail every clean
+ * two-sided job (check A's probes inset by the tool
+ * radius for the same reason). Radius 0 = sharp rect. */
+function filletedRectLoop(
+  layer: string,
+  fp: [number, number, number, number],
+  radius: number,
+): Loop {
+  const [x1, y1, x2, y2] = fp;
+  const r = Math.min(radius, (x2 - x1) / 2, (y2 - y1) / 2);
+  if (!(r > 0.001)) return rectLoop(layer, fp);
+  const line = (ax: number, ay: number, bx: number, by: number): Seg =>
+    ({ kind: "line", p1: { x: ax, y: ay }, p2: { x: bx, y: by } });
+  const arc = (cx: number, cy: number, a0: number, a1: number): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw: true });
+  const H = Math.PI / 2;
+  return {
+    layer,
+    closed: true,
+    segs: [
+      line(x1 + r, y1, x2 - r, y1),
+      arc(x2 - r, y1 + r, -H, 0),
+      line(x2, y1 + r, x2, y2 - r),
+      arc(x2 - r, y2 - r, 0, H),
+      line(x2 - r, y2, x1 + r, y2),
+      arc(x1 + r, y2 - r, H, Math.PI),
+      line(x1, y2 - r, x1, y1 + r),
+      arc(x1 + r, y1 + r, Math.PI, Math.PI + H),
+    ],
+  };
+}
+
+function circleLoop(layer: string, cx: number, cy: number, r: number): Loop {
+  return {
+    layer,
+    segs: [{ kind: "arc", c: { x: cx, y: cy }, r, a0: 0, a1: Math.PI * 2, ccw: true }],
+    closed: true,
+  };
+}
+
+/** Run the cross-flip sim + check B for a two-sided job.
+ * `gridDims` is the envelope sim grid's frame (pitch/nx/ny
+ * the overlay rasterises on); the cross-flip grid is built
+ * fresh in that frame and simulated from the operations. */
+export function verifySideBSim(args: {
+  jobDir: string;
+  job: Obj;
+  loaded: LoadedJobGeometry;
+  prep: PreparedSim;
+  gridDims: { nx: number; ny: number; pitchMm: number };
+  tol: number;
+  signal?: AbortSignal | null;
+}): SideBSimResult {
+  const { jobDir, job, loaded, prep, gridDims, tol, signal } = args;
+  const failures: SideBSimFailure[] = [];
+  const fail = (
+    code: string,
+    message: string,
+    part: string | null = null,
+    layer: string | null = null,
+    x: number | null = null,
+    y: number | null = null,
+  ) => {
+    failures.push({
+      code,
+      message,
+      part,
+      layer,
+      x_mm: x === null ? null : round3(x),
+      y_mm: y === null ? null : round3(y),
+    });
+  };
+
+  const ops: Obj[] = Array.isArray(job.toolpaths?.operations) ? job.toolpaths.operations : [];
+  const parts: Obj[] = Array.isArray(job.parts) ? job.parts : [];
+  const jobLayers: Obj[] = Array.isArray(job.layers) ? job.layers : [];
+  const layerByName = new Map(jobLayers.map((l) => [String(l.layer), l]));
+  const sheetOfPart = (part: string | null): number => {
+    const layout = Array.isArray(job.layout) ? job.layout : [];
+    const placement = layout.find((l: Obj) => l.name === part);
+    return typeof placement?.sheet === "number" ? placement.sheet : 0;
+  };
+  const flip = (job.flip_registration ?? null) as FlipRegistration | null;
+  const readySheets = new Map<number, FlipSheetPlan>(
+    (flip?.sheets ?? []).filter((sh) => sh.status === "ready").map((sh) => [sh.sheet, sh]),
+  );
+  const sheetForPart = (part: string | null): FlipSheetPlan | null =>
+    readySheets.get(sheetOfPart(part)) ?? null;
+  const thicknessOf = (part: string | null): number =>
+    sheetForPart(part)?.thickness_mm ?? prep.stock.top_mm;
+
+  // ---- structural: the datum must mirror onto itself ----
+  for (const sheet of readySheets.values()) {
+    if (sheet.sheet_mm === null || sheet.thickness_mm === null) {
+      fail(
+        "side_b_misregistered",
+        `flip sheet ${sheet.sheet + 1} is ready but carries no sheet size/thickness — the side-B frame is undefined`,
+      );
+      continue;
+    }
+    const [w, h] = sheet.sheet_mm;
+    const centre = sheet.frame.axis === "vertical" ? w / 2 : h / 2;
+    if (sheet.frame.centreline_mm === null || Math.abs(sheet.frame.centreline_mm - centre) > DATUM_TOL) {
+      fail(
+        "side_b_misregistered",
+        `flip sheet ${sheet.sheet + 1} centreline ${sheet.frame.centreline_mm} is not the sheet centre ${round3(centre)} (${sheet.frame.axis} flip of ${w}x${h}) — the mirrored frame does not register on the sheet`,
+        null, null,
+        sheet.frame.axis === "vertical" ? sheet.frame.centreline_mm : w / 2,
+        sheet.frame.axis === "vertical" ? h / 2 : sheet.frame.centreline_mm,
+      );
+    }
+    const holes = sheet.registration_holes;
+    if (holes.length !== 2) {
+      fail(
+        "side_b_misregistered",
+        `flip sheet ${sheet.sheet + 1} carries ${holes.length} registration hole(s), expected the dowel pair — the flip cannot register`,
+      );
+    }
+    for (const hole of holes) {
+      const [mx, my] = mirrorPoint(sheet, hole.x_mm, hole.y_mm);
+      const hit = holes.some(
+        (o) => Math.abs(o.x_mm - mx) <= DATUM_TOL && Math.abs(o.y_mm - my) <= DATUM_TOL,
+      );
+      if (!hit) {
+        fail(
+          "side_b_misregistered",
+          `registration hole at (${hole.x_mm}, ${hole.y_mm}) mirrors to (${mx}, ${my}), where no dowel hole sits — the pair is offset and the flipped sheet cannot register on the pins (side-B work would land shifted)`,
+          null, null, hole.x_mm, hole.y_mm,
+        );
+      }
+    }
+    for (const f of sheet.bottom_features) {
+      const [mx, my] = mirrorPoint(sheet, f.side_a_centre_mm[0], f.side_a_centre_mm[1]);
+      const off = Math.hypot(mx - f.side_b_centre_mm[0], my - f.side_b_centre_mm[1]);
+      if (off > DATUM_TOL) {
+        fail(
+          "side_b_misregistered",
+          `${f.part} bottom ${f.type} side-B centre (${f.side_b_centre_mm[0]}, ${f.side_b_centre_mm[1]}) is ${round3(off)} mm from the mirror of its side-A centre (${mx}, ${my}) — the flip datum and the feature map disagree`,
+          f.part, null, f.side_b_centre_mm[0], f.side_b_centre_mm[1],
+        );
+        continue;
+      }
+      const mfp = mirrorFootprint(sheet, f.side_a_footprint_mm);
+      if (mfp.some((v, i) => Math.abs(v - f.side_b_footprint_mm[i]!) > DATUM_TOL)) {
+        fail(
+          "side_b_misregistered",
+          `${f.part} bottom ${f.type} side-B footprint (${f.side_b_footprint_mm.join(", ")}) is not the mirror of its side-A footprint (expected ${mfp.join(", ")}) — the flip datum and the feature map disagree`,
+          f.part, null, f.side_b_centre_mm[0], f.side_b_centre_mm[1],
+        );
+      }
+    }
+  }
+
+  // ---- structural: census depth / double-cut ----
+  /** The side-B job layer flying this census feature, if any. */
+  const flownLayerFor = (part: string, f: BottomFeature): Obj | null => {
+    for (const l of jobLayers) {
+      if (l.side !== "bottom" || l.part !== part) continue;
+      if (f.type === "pocket" && Array.isArray(l.footprint_mm)) {
+        if (l.footprint_mm.every((v: number, i: number) => Math.abs(v - f.footprint_mm[i]!) <= DATUM_TOL)) return l;
+      }
+      if (f.type === "drill" && Array.isArray(l.centres) && f.centre_mm) {
+        if (l.centres.some((c: number[]) => Math.abs(c[0]! - f.centre_mm![0]) <= DATUM_TOL && Math.abs(c[1]! - f.centre_mm![1]) <= DATUM_TOL)) return l;
+      }
+    }
+    return null;
+  };
+  /** F2c's already-cut guard: the census feature is a side-A
+   * layer's floor seen from below — side A already cuts it. */
+  const alreadyCutFromA = (part: string, f: BottomFeature): boolean =>
+    jobLayers.some(
+      (l) =>
+        l.part === part &&
+        l.side !== "bottom" &&
+        (l.operation === "pocket" || l.operation === "drill") &&
+        Array.isArray(l.est?.bbox_mm) &&
+        l.est.bbox_mm.every((v: number, i: number) => Math.abs(v - f.footprint_mm[i]!) <= DATUM_TOL) &&
+        Math.abs(l.cut_depth - f.depth_mm) <= DATUM_TOL,
+    );
+
+  interface CensusFeature { part: string; f: BottomFeature }
+  const census: CensusFeature[] = [];
+  for (const p of parts) {
+    for (const f of (p.bottom_features ?? []) as BottomFeature[]) {
+      census.push({ part: String(p.name), f });
+    }
+  }
+  for (const { part, f } of census) {
+    const thickness = thicknessOf(part);
+    const ceiling = Math.max(f.floor_z_mm, (f.start_depth_mm ?? 0) + f.depth_mm);
+    const cx = (f.footprint_mm[0] + f.footprint_mm[2]) / 2;
+    const cy = (f.footprint_mm[1] + f.footprint_mm[3]) / 2;
+    if (ceiling > thickness + 0.001) {
+      fail(
+        "side_b_pocket_deeper_than_stock",
+        `${part} bottom ${f.type} at (${round3(cx)}, ${round3(cy)}) reaches Z ${round3(ceiling)} in ${round3(thickness)} mm stock — deeper than the stock, the side-B cut would break through the part`,
+        part, flownLayerFor(part, f)?.layer ?? null, cx, cy,
+      );
+    } else if (isThroughBottomFeature(f, thickness)) {
+      const flown = flownLayerFor(part, f);
+      const flownOps = flown
+        ? ops.some((o) => o.layer === flown.layer && o.side === "B" && o.moves?.length > 0)
+        : false;
+      if (flown && flownOps) {
+        fail(
+          "side_b_double_cut",
+          `${part} bottom ${f.type} at (${round3(cx)}, ${round3(cy)}) reaches the top face (Z ${round3(ceiling)} of ${round3(thickness)} stock) and is flown again on side B as ${flown.layer} — through work side A already cuts, double-cut on the flip`,
+          part, flown.layer, cx, cy,
+        );
+      }
+    }
+  }
+  // One layer flown on both setups is a double cut (the
+  // profile defers whole to side B; features fly once).
+  {
+    const sidesByLayer = new Map<string, Set<string>>();
+    for (const o of ops) {
+      if (!o.moves?.length || (o.side !== "A" && o.side !== "B")) continue;
+      const set = sidesByLayer.get(o.layer) ?? new Set<string>();
+      set.add(o.side);
+      sidesByLayer.set(o.layer, set);
+    }
+    for (const [layer, sides] of sidesByLayer) {
+      if (sides.size > 1) {
+        fail(
+          "side_b_double_cut",
+          `layer ${layer} is flown on both setups (side A and side B) — the same work cut twice across the flip`,
+          layerByName.get(layer)?.part ?? null, layer,
+        );
+      }
+    }
+  }
+  for (const o of ops) {
+    if (o.side !== "B" || !o.moves?.length) continue;
+    const part = layerByName.get(o.layer)?.part ?? null;
+    if (!sheetForPart(part)) {
+      fail(
+        "side_b_misregistered",
+        `side-B operation ${o.layer} has no ready flip datum for its sheet — the mirrored frame it was cut in cannot register`,
+        part, o.layer,
+      );
+    }
+    if (typeof o.z_bottom_mm === "number" && o.z_bottom_mm < -0.001) {
+      const sheet = sheetForPart(part);
+      const first = o.moves.find((m: Obj) => m.t !== "rapid") ?? o.moves[0];
+      const [lx, ly] = sheet && first ? mirrorPoint(sheet, first.x, first.y) : [null, null];
+      fail(
+        "side_b_pocket_deeper_than_stock",
+        `side-B operation ${o.layer} floor Z ${o.z_bottom_mm} is below the flipped stock bottom — deeper than the stock, it breaks through the part`,
+        part, o.layer, lx, ly,
+      );
+    }
+  }
+
+  // ---- cross-flip stock simulation ----
+  const grid: SimGrid = createSimGrid(prep.stock, gridDims.pitchMm, gridDims.nx, gridDims.ny);
+  const clearance = typeof job.toolpaths?.clearance_z_mm === "number"
+    ? job.toolpaths.clearance_z_mm
+    : prep.stock.top_mm + 5;
+  // Runs of consecutive same-side operations, each flattened
+  // on its own so the setup boundary never chains a transit
+  // segment through the stock: a side-B run anchors below
+  // the stock (clearance mirrored), a side-A run above it.
+  let runStart = 0;
+  while (runStart < ops.length) {
+    const side = ops[runStart]!.side === "B" ? "B" : "A";
+    let runEnd = runStart + 1;
+    while (runEnd < ops.length && (ops[runEnd]!.side === "B" ? "B" : "A") === side) runEnd++;
+    const runOps = ops.slice(runStart, runEnd).map((o) => {
+      if (side === "A") return { ...o, side: "top" };
+      const part = layerByName.get(o.layer)?.part ?? null;
+      const sheet = sheetForPart(part);
+      const thickness = thicknessOf(part);
+      return {
+        ...o,
+        side: "bottom",
+        moves: (o.moves ?? []).map((m: Obj) => {
+          const [x, y] = sheet ? mirrorPoint(sheet, m.x, m.y) : [m.x, m.y];
+          const z = round3(thickness - m.z);
+          if (m.t === "arc") {
+            return sheet?.frame.axis === "horizontal"
+              ? { ...m, x, y, z, j: round3(-m.j), cw: !m.cw }
+              : { ...m, x, y, z, i: round3(-m.i), cw: !m.cw };
+          }
+          return { ...m, x, y, z };
+        }),
+      };
+    });
+    const thickness0 = thicknessOf(layerByName.get(ops[runStart]!.layer)?.part ?? null);
+    const flat = flattenToolpaths({
+      version: 1,
+      plan: "A",
+      clearance_z_mm: side === "B" ? round3(thickness0 - clearance) : clearance,
+      operations: runOps,
+      skipped: [],
+      stats: { operations: runOps.length, moves: 0, rapid: 0, feed: 0, arc: 0 },
+    } as unknown as ToolpathsIn);
+    simulateRangeIntervals(grid, flat, prep.tools, 0, flat.moves.length, null, signal);
+    runStart = runEnd;
+  }
+
+  // ---- check B overlay in the side-A frame ----
+  const toolRadiusForLayer = (layer: string): number => {
+    const op = ops.find((o) => o.layer === layer && o.moves?.length);
+    return op ? prep.tools.get(op.tool_id)?.radiusMm ?? 0 : 0;
+  };
+  const transformedLayers: JobLayerGeometry[] = [];
+  for (const l of loaded.layers) {
+    if (l.layer.startsWith("FLIP_REGISTRATION")) continue; // scrap datum, not part solid
+    const sheet = sheetForPart(l.part);
+    const jobLayer = layerByName.get(l.layer);
+    if (l.side === "B" && sheet) {
+      const thickness = sheet.thickness_mm ?? prep.stock.top_mm;
+      if (jobLayer?.side === "bottom" && l.operation === "pocket" && Array.isArray(jobLayer.footprint_mm)) {
+        // Bottom pocket void [0, ceiling], corners filleted
+        // at the flown tool radius (reachable floor).
+        transformedLayers.push({
+          ...l,
+          loops: [filletedRectLoop(l.layer, jobLayer.footprint_mm as [number, number, number, number], toolRadiusForLayer(l.layer))],
+          z_bottom_mm: 0,
+          z_top_mm: round3(thickness - l.z_bottom_mm),
+        });
+      } else if (jobLayer?.side === "bottom") {
+        transformedLayers.push({
+          ...l,
+          loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
+          z_bottom_mm: round3(thickness - l.z_top_mm),
+          z_top_mm: round3(thickness - l.z_bottom_mm),
+        });
+      } else {
+        // Deferred profile: footprint back in the original
+        // frame; Z band unchanged (through, tabs at top).
+        transformedLayers.push({
+          ...l,
+          loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
+        });
+      }
+    } else if (
+      l.operation === "pocket" &&
+      l.loops.length === 1 &&
+      l.loops[0]!.segs.length === 4 &&
+      l.loops[0]!.segs.every((s) => s.kind === "line")
+    ) {
+      // Sharp-cornered top pocket (synthetic box): same
+      // reachable-floor fillet, so corner wedges the tool
+      // cannot clear do not read as leftover. Classifier
+      // pockets carry their design corner arcs and never
+      // take this branch.
+      const pts = l.loops[0]!.segs.map((s) => (s as { p1: Pt }).p1);
+      const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+      const fp: [number, number, number, number] = [
+        Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys),
+      ];
+      const axisAligned = pts.every(
+        (p) => (p.x === fp[0] || p.x === fp[2]) && (p.y === fp[1] || p.y === fp[3]),
+      );
+      transformedLayers.push(
+        axisAligned
+          ? { ...l, loops: [filletedRectLoop(l.layer, fp, toolRadiusForLayer(l.layer))] }
+          : l,
+      );
+    } else {
+      transformedLayers.push(l);
+    }
+  }
+  // Census voids for bottom features no side-B layer flies
+  // (not-flown pocket, flip refused): the STEP solid voids
+  // them, so uncut material there is leftover, named below.
+  // Already-cut-from-A and through features are side-A
+  // work — their voids already stand in the overlay.
+  for (const { part, f } of census) {
+    const thickness = thicknessOf(part);
+    if (alreadyCutFromA(part, f)) continue;
+    if (isThroughBottomFeature(f, thickness) && f.floor_z_mm <= thickness + 0.001) continue;
+    if (flownLayerFor(part, f)) continue;
+    const ceiling = Math.min(
+      thickness,
+      Math.max(f.floor_z_mm, (f.start_depth_mm ?? 0) + f.depth_mm),
+    );
+    const layer = `${part}__CENSUS_BOTTOM_${f.type.toUpperCase()}`;
+    transformedLayers.push({
+      layer,
+      operation: f.type,
+      part,
+      z_top_mm: round3(ceiling),
+      z_bottom_mm: round3(f.start_depth_mm ?? 0),
+      loops: [
+        f.type === "drill" && f.centre_mm && f.dia_mm
+          ? circleLoop(layer, f.centre_mm[0], f.centre_mm[1], f.dia_mm / 2)
+          : rectLoop(layer, f.footprint_mm),
+      ],
+      floor_fillet_radius_mm: null,
+    });
+  }
+  const entries: ToolpathEntryIn[] = ops.map((o) => {
+    const part = layerByName.get(o.layer)?.part ?? null;
+    const sheet = o.side === "B" ? sheetForPart(part) : null;
+    if (!sheet) {
+      return {
+        layer: o.layer, operation: o.operation, tool_id: o.tool_id,
+        tabs: o.tabs ?? null, skipped: o.skipped ?? [],
+        z_bottom_mm: o.z_bottom_mm, moves: o.moves,
+      };
+    }
+    const thickness = sheet.thickness_mm ?? prep.stock.top_mm;
+    const tabThick = o.tabs?.thickness_mm;
+    return {
+      layer: o.layer, operation: o.operation, tool_id: o.tool_id,
+      tabs: o.tabs ?? null, skipped: o.skipped ?? [],
+      // Tab band in the original frame is [thickness-tab,
+      // thickness]; shifting the tabbed moves up by that
+      // band base lets scanTabRuns find the lifted runs
+      // exactly as on a side-A profile.
+      z_bottom_mm: tabThick !== undefined ? round3(thickness - tabThick) : o.z_bottom_mm,
+      moves: (o.moves ?? []).map((m: Obj) => {
+        const [x, y] = mirrorPoint(sheet, m.x, m.y);
+        const z = tabThick !== undefined
+          ? round3(m.z + thickness - tabThick)
+          : round3(thickness - m.z);
+        if (m.t === "arc") {
+          return sheet.frame.axis === "horizontal"
+            ? { ...m, x, y, z, j: round3(-m.j), cw: !m.cw }
+            : { ...m, x, y, z, i: round3(-m.i), cw: !m.cw };
+        }
+        return { ...m, x, y, z };
+      }),
+    };
+  });
+  const validation = validateStockWithEntries(
+    jobDir,
+    prep,
+    grid,
+    { ...loaded, layers: transformedLayers },
+    entries,
+  );
+
+  // ---- residual probes at the bottom features ----
+  const residual: SideBSimResidual = {
+    features_checked: 0,
+    probes: 0,
+    failed_probes: 0,
+    gouge_mm3: round3(validation.parts.reduce((s, p) => s + p.oopsie_volume_mm3, 0)),
+    leftover_mm3: round3(validation.parts.reduce((s, p) => s + p.extra_kerf_void_mm3, 0)),
+    worst_gouge_mm: 0,
+    worst_leftover_mm: 0,
+  };
+  const columnLo = (x: number, y: number): number | null => {
+    const i = Math.floor((x - grid.x0) / grid.pitchMm);
+    const j = Math.floor((y - grid.y0) / grid.pitchMm);
+    if (i < 0 || i >= grid.nx || j < 0 || j >= grid.ny) return null;
+    const col = j * grid.nx + i;
+    let lo: number | null = null;
+    for (let s = 0; s < 8; s++) {
+      const [a, b] = gridColumnInterval(grid, col, s);
+      if (b > a && (lo === null || a < lo)) lo = a;
+    }
+    return lo;
+  };
+  for (const { part, f } of census) {
+    const thickness = thicknessOf(part);
+    if (alreadyCutFromA(part, f)) continue;
+    if (isThroughBottomFeature(f, thickness) && f.floor_z_mm <= thickness + 0.001) continue;
+    const ceiling = Math.max(f.floor_z_mm, (f.start_depth_mm ?? 0) + f.depth_mm);
+    const [x1, y1, x2, y2] = f.footprint_mm;
+    const points: [number, number][] = [];
+    if (f.type === "drill" && f.centre_mm) {
+      const r = (f.dia_mm ?? 0) / 2;
+      points.push(
+        f.centre_mm,
+        [f.centre_mm[0] + r / 2, f.centre_mm[1]],
+        [f.centre_mm[0] - r / 2, f.centre_mm[1]],
+        [f.centre_mm[0], f.centre_mm[1] + r / 2],
+        [f.centre_mm[0], f.centre_mm[1] - r / 2],
+      );
+    } else {
+      const insetX = Math.min(2, (x2 - x1) / 4);
+      const insetY = Math.min(2, (y2 - y1) / 4);
+      for (let x = x1 + insetX; x <= x2 - insetX + 1e-9; x += 2) {
+        for (let y = y1 + insetY; y <= y2 - insetY + 1e-9; y += 2) {
+          points.push([x, y]);
+        }
+      }
+      if (!points.length) points.push([(x1 + x2) / 2, (y1 + y2) / 2]);
+    }
+    residual.features_checked++;
+    let worstGouge: { d: number; x: number; y: number } | null = null;
+    let worstLeftover: { d: number; x: number; y: number } | null = null;
+    for (const [x, y] of points) {
+      residual.probes++;
+      const lo = columnLo(x, y);
+      if (lo === null) {
+        // No material at all where the solid keeps the web
+        // above the ceiling — gouge through the feature.
+        residual.failed_probes++;
+        const d = Math.max(0, thickness - ceiling);
+        if (!worstGouge || d > worstGouge.d) worstGouge = { d, x, y };
+      } else if (lo > ceiling + tol) {
+        residual.failed_probes++;
+        const d = lo - ceiling;
+        if (!worstGouge || d > worstGouge.d) worstGouge = { d, x, y };
+      } else if (lo < ceiling - tol) {
+        residual.failed_probes++;
+        const d = ceiling - lo;
+        if (!worstLeftover || d > worstLeftover.d) worstLeftover = { d, x, y };
+      }
+    }
+    const layer = flownLayerFor(part, f)?.layer ?? null;
+    if (worstGouge) {
+      residual.worst_gouge_mm = Math.max(residual.worst_gouge_mm, round3(worstGouge.d));
+      fail(
+        "side_b_gouge",
+        `${part} bottom ${f.type} gouge at (${round3(worstGouge.x)}, ${round3(worstGouge.y)}): side-B cut removed ${round3(worstGouge.d)} mm of material above the feature ceiling Z ${round3(ceiling)} the part solid keeps`,
+        part, layer, worstGouge.x, worstGouge.y,
+      );
+    }
+    if (worstLeftover) {
+      residual.worst_leftover_mm = Math.max(residual.worst_leftover_mm, round3(worstLeftover.d));
+      fail(
+        "side_b_leftover",
+        `${part} bottom ${f.type} leftover at (${round3(worstLeftover.x)}, ${round3(worstLeftover.y)}): ${round3(worstLeftover.d)} mm of material remains below the feature ceiling Z ${round3(ceiling)}${layer ? "" : " — the feature was not flown on side B"}`,
+        part, layer, worstLeftover.x, worstLeftover.y,
+      );
+    }
+  }
+
+  // A check-B failure with no side-B name yet (stock_oopsie
+  // / stock_extra / not released on either side) still
+  // fails the side-B verdict — both sides must verify.
+  if (validation.verdict === "fail" && failures.length === 0) {
+    const bad = validation.parts.find((p) => p.verdict === "fail");
+    if (bad) {
+      fail(
+        bad.error ?? "stock_invalid",
+        `${bad.part}: ${bad.note ?? "stock validation failed across the flip"}`,
+        bad.part,
+        null,
+        (bad.oopsie_worst_cluster ?? bad.extra_worst_cluster)?.[0] ?? null,
+        (bad.oopsie_worst_cluster ?? bad.extra_worst_cluster)?.[1] ?? null,
+      );
+    }
+  }
+
+  const verdict = failures.length === 0 && validation.verdict !== "fail" ? "pass" : "fail";
+  // Force the validation section to carry the named
+  // failure: cmdSim strips the fingerprint and throws the
+  // part error, so a side-B failure can never post.
+  if (verdict === "fail" && failures.length > 0) {
+    const first = failures[0]!;
+    const target =
+      validation.parts.find((p) => p.part === first.part) ?? validation.parts[0];
+    if (target) {
+      target.verdict = "fail";
+      target.error = first.code;
+      if (!target.note?.includes(first.message)) {
+        target.note = [first.message, target.note].filter(Boolean).join("; ");
+      }
+    }
+    validation.verdict = "fail";
+    validation.ok = false;
+  }
+  for (const p of validation.parts) {
+    const note =
+      `side-B cross-flip check B: stock simulated across the flip ` +
+      `(side A top cuts + side B bottom cuts in the mirrored frame), ` +
+      `residual vs the STEP-derived solid both sides — ` +
+      `${residual.features_checked} bottom feature(s), ${residual.probes} probes, ` +
+      `gouge ${residual.gouge_mm3} mm³, leftover ${residual.leftover_mm3} mm³`;
+    p.note = p.note ? `${p.note}; ${note}` : note;
+  }
+  const reason =
+    verdict === "pass"
+      ? `side-B setup verified across the flip: stock simulated side A -> mirrored frame -> side B, ` +
+        `check B residual vs the STEP-derived solid both sides clean ` +
+        `(${residual.features_checked} bottom feature(s), ${residual.probes} probes, ` +
+        `gouge ${residual.gouge_mm3} mm³, leftover ${residual.leftover_mm3} mm³)`
+      : failures.map((f) => `${f.code}: ${f.message}`).join("; ");
+  return { verdict, reason, failures, residual, validation };
+}
