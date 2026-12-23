@@ -26,6 +26,19 @@
 //                                         structured | rpcError}).
 //                                         Tool errors are data,
 //                                         exit stays 0.
+//                                         Session discipline
+//                                         (V5.10): initialize issues
+//                                         a session id the probe
+//                                         presents on every later
+//                                         request (Mcp-Session-Id
+//                                         header on HTTP,
+//                                         params._meta.sessionId on
+//                                         both); a script entry may
+//                                         set session:"forged"|"omit"
+//                                         or beforeInitialize:true
+//                                         to exercise the named
+//                                         refusals. The tools line
+//                                         carries sessionId+session.
 //       [--fallback direct]               no server reachable:
 //                                         report mcp_server_unavailable
 //                                         and return the same state
@@ -51,13 +64,54 @@ interface RpcResponse {
   jsonrpc: "2.0";
   id: number | null;
   result?: Record<string, unknown>;
-  error?: { code: number; message: string };
+  error?: { code: number; message: string; data?: { error?: string } };
 }
 
+/** How a request presents the session (V5.10): the issued id,
+ * a forged id, or none at all (the hostile legs). */
+type SessionMode = "valid" | "forged" | "omit";
+const FORGED_SESSION_ID = "forged-session-id-not-issued-by-server";
+
 interface McpTransport {
-  request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  readonly sessionId: string | null;
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    opts?: { session?: SessionMode },
+  ): Promise<Record<string, unknown>>;
   notify(method: string): Promise<void>;
   close(): Promise<void>;
+}
+
+/** The session id a request presents, or null to present none.
+ * initialize itself never presents one. */
+function presentedSession(
+  method: string,
+  issued: string | null,
+  mode: SessionMode | undefined,
+): string | null {
+  if (method === "initialize" || mode === "omit") return null;
+  if (mode === "forged") return FORGED_SESSION_ID;
+  return issued;
+}
+
+function withSessionMeta(
+  params: Record<string, unknown>,
+  presented: string | null,
+): Record<string, unknown> {
+  if (presented === null) return params;
+  const meta = (params._meta ?? {}) as Record<string, unknown>;
+  return { ...params, _meta: { ...meta, sessionId: presented } };
+}
+
+/** A JSON-RPC error as a thrown Error carrying the named
+ * refusal (error.data.error) when the server sent one. */
+function rpcFailure(method: string, msg: RpcResponse): Error {
+  const name = msg.error?.data?.error;
+  return Object.assign(
+    new Error(`${method} failed: [${msg.error?.code}] ${msg.error?.message}`),
+    name ? { errorName: name } : {},
+  );
 }
 
 class StdioTransport implements McpTransport {
@@ -65,6 +119,7 @@ class StdioTransport implements McpTransport {
   private nextId = 1;
   private pending = new Map<number, (res: RpcResponse) => void>();
   private buffer = "";
+  sessionId: string | null = null;
 
   constructor() {
     this.proc = Bun.spawn([process.execPath, SERVER_ENTRY, "--stdio"], {
@@ -97,10 +152,15 @@ class StdioTransport implements McpTransport {
     (this.proc.stdin as { write(data: string): void }).write(`${JSON.stringify(payload)}\n`);
   }
 
-  async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async request(
+    method: string,
+    params: Record<string, unknown>,
+    opts?: { session?: SessionMode },
+  ): Promise<Record<string, unknown>> {
     const id = this.nextId++;
     const response = new Promise<RpcResponse>((resolve) => this.pending.set(id, resolve));
-    this.send({ jsonrpc: "2.0", id, method, params });
+    const presented = presentedSession(method, this.sessionId, opts?.session);
+    this.send({ jsonrpc: "2.0", id, method, params: withSessionMeta(params, presented) });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const msg = await Promise.race([
       response,
@@ -112,12 +172,16 @@ class StdioTransport implements McpTransport {
       }),
     ]).finally(() => clearTimeout(timer));
     this.pending.delete(id);
-    if (msg.error) throw new Error(`${method} failed: [${msg.error.code}] ${msg.error.message}`);
+    if (msg.error) throw rpcFailure(method, msg);
+    if (method === "initialize" && typeof msg.result?.sessionId === "string") {
+      this.sessionId = msg.result.sessionId;
+    }
     return msg.result ?? {};
   }
 
   async notify(method: string): Promise<void> {
-    this.send({ jsonrpc: "2.0", method });
+    const presented = presentedSession(method, this.sessionId, undefined);
+    this.send({ jsonrpc: "2.0", method, params: withSessionMeta({}, presented) });
   }
 
   async close(): Promise<void> {
@@ -128,9 +192,13 @@ class StdioTransport implements McpTransport {
 
 class HttpTransport implements McpTransport {
   private nextId = 1;
+  sessionId: string | null = null;
   constructor(private url: string) {}
 
-  private async post(payload: Record<string, unknown>): Promise<RpcResponse | null> {
+  private async post(
+    payload: Record<string, unknown>,
+    presented: string | null,
+  ): Promise<RpcResponse | null> {
     let res: Response;
     try {
       res = await fetch(this.url, {
@@ -138,6 +206,7 @@ class HttpTransport implements McpTransport {
         headers: {
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
+          ...(presented ? { "mcp-session-id": presented } : {}),
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -145,10 +214,14 @@ class HttpTransport implements McpTransport {
     } catch (e) {
       throw new McpUnavailable(`no MCP server at ${this.url}: ${e instanceof Error ? e.message : String(e)}`);
     }
+    // The session id rides the Mcp-Session-Id response header
+    // on initialize (streamable HTTP); capture it either way.
+    const issued = res.headers.get("mcp-session-id");
+    if (issued) this.sessionId = issued;
     if (res.status === 202) return null;
     const text = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status} from ${this.url}: ${text.slice(0, 200)}`);
     // Streamable HTTP may answer JSON or an SSE stream; accept both.
+    let msg: RpcResponse;
     if ((res.headers.get("content-type") ?? "").includes("text/event-stream")) {
       const data = text
         .split("\n")
@@ -156,23 +229,64 @@ class HttpTransport implements McpTransport {
         .map((line) => line.slice("data:".length).trim())
         .pop();
       if (!data) throw new Error("empty SSE response from MCP server");
-      return JSON.parse(data) as RpcResponse;
+      msg = JSON.parse(data) as RpcResponse;
+    } else {
+      try {
+        msg = JSON.parse(text) as RpcResponse;
+      } catch {
+        throw new Error(`HTTP ${res.status} from ${this.url}: ${text.slice(0, 200)}`);
+      }
     }
-    return JSON.parse(text) as RpcResponse;
+    // A named session refusal arrives as a JSON-RPC error with
+    // a non-200 status (400 missing / 404 unknown); surface the
+    // name, not the status.
+    if (!res.ok && !msg.error) {
+      throw new Error(`HTTP ${res.status} from ${this.url}: ${text.slice(0, 200)}`);
+    }
+    return msg;
   }
 
-  async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const msg = await this.post({ jsonrpc: "2.0", id: this.nextId++, method, params });
+  async request(
+    method: string,
+    params: Record<string, unknown>,
+    opts?: { session?: SessionMode },
+  ): Promise<Record<string, unknown>> {
+    const presented = presentedSession(method, this.sessionId, opts?.session);
+    const msg = await this.post(
+      { jsonrpc: "2.0", id: this.nextId++, method, params: withSessionMeta(params, presented) },
+      presented,
+    );
     if (!msg) throw new Error(`${method}: empty response`);
-    if (msg.error) throw new Error(`${method} failed: [${msg.error.code}] ${msg.error.message}`);
+    if (msg.error) throw rpcFailure(method, msg);
+    if (method === "initialize" && typeof msg.result?.sessionId === "string") {
+      this.sessionId = msg.result.sessionId;
+    }
     return msg.result ?? {};
   }
 
   async notify(method: string): Promise<void> {
-    await this.post({ jsonrpc: "2.0", method });
+    const presented = presentedSession(method, this.sessionId, undefined);
+    await this.post(
+      { jsonrpc: "2.0", method, params: withSessionMeta({}, presented) },
+      presented,
+    );
   }
 
-  async close(): Promise<void> {}
+  async close(): Promise<void> {
+    // Terminate the session (streamable HTTP DELETE); a server
+    // without sessions answers 405 and that is not a failure.
+    if (!this.sessionId) return;
+    try {
+      await fetch(this.url, {
+        method: "DELETE",
+        headers: { "mcp-session-id": this.sessionId },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      // Server already gone (kill/restart leg) — nothing to end.
+    }
+    this.sessionId = null;
+  }
 }
 
 /** One full client sequence: initialize, list, call readJob.
@@ -211,6 +325,8 @@ async function callReadJob(
       transport: transportName,
       protocolVersion: init.protocolVersion,
       serverInfo: init.serverInfo,
+      sessionId: transport.sessionId,
+      session: init.session ?? null,
       tools,
       callMs: Math.round(callMs * 100) / 100,
       totalMs: Math.round((performance.now() - totalStart) * 100) / 100,
@@ -234,31 +350,41 @@ async function runScript(
   const calls = JSON.parse(readFileSync(scriptPath, "utf-8")) as {
     name: string;
     arguments?: Record<string, unknown>;
+    session?: SessionMode;
+    beforeInitialize?: boolean;
   }[];
   const transport = makeTransport();
   try {
-    const init = await transport.request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "camwise-mcp-client-probe", version: "0.1.0" },
-    });
-    await transport.notify("notifications/initialized");
-    const listed = await transport.request("tools/list", {});
-    console.log(
-      JSON.stringify({
-        event: "tools",
-        transport: transportName,
-        protocolVersion: init.protocolVersion,
-        tools: listed.tools ?? [],
-      }),
-    );
+    let initialized = false;
+    const initialize = async (): Promise<void> => {
+      const init = await transport.request("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "camwise-mcp-client-probe", version: "0.1.0" },
+      });
+      await transport.notify("notifications/initialized");
+      const listed = await transport.request("tools/list", {});
+      console.log(
+        JSON.stringify({
+          event: "tools",
+          transport: transportName,
+          protocolVersion: init.protocolVersion,
+          sessionId: transport.sessionId,
+          session: init.session ?? null,
+          tools: listed.tools ?? [],
+        }),
+      );
+      initialized = true;
+    };
     for (const call of calls) {
+      if (!call.beforeInitialize && !initialized) await initialize();
       const start = performance.now();
       try {
-        const called = await transport.request("tools/call", {
-          name: call.name,
-          arguments: call.arguments ?? {},
-        });
+        const called = await transport.request(
+          "tools/call",
+          { name: call.name, arguments: call.arguments ?? {} },
+          { session: call.session },
+        );
         console.log(
           JSON.stringify({
             tool: call.name,
@@ -270,6 +396,7 @@ async function runScript(
         );
       } catch (e) {
         if (e instanceof McpUnavailable) throw e;
+        const named = e as Error & { errorName?: string };
         console.log(
           JSON.stringify({
             tool: call.name,
@@ -277,11 +404,16 @@ async function runScript(
             isError: true,
             callMs: Math.round((performance.now() - start) * 100) / 100,
             rpcError: e instanceof Error ? e.message : String(e),
-            structured: null,
+            // A named refusal (session discipline) is data in
+            // the same shape a tool error carries.
+            structured: named.errorName
+              ? { ok: false, error: named.errorName, message: named.message }
+              : null,
           }),
         );
       }
     }
+    if (!initialized) await initialize();
   } finally {
     await transport.close().catch(() => {});
   }
