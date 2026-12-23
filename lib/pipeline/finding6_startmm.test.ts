@@ -36,6 +36,7 @@
 // (test 1 needs the kernel, ~5 s; test 2 is pure.)
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { classifyStep } from "./classify.ts";
@@ -139,7 +140,7 @@ describe("classifyStep: kookabus P02 through-cut carries per-loop starts", () =>
   // leg timed out at its old 60000 under fleet load ~22-26
   // (twice, no assert failure); b14 classify-leg form.
   test("loops[4] with start_mm at the loops' true starts, in generator order", async () => {
-    const tmp = "/tmp/finding6-startmm-test";
+    const tmp = join(tmpdir(), "finding6-startmm-test");
     rmSync(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { recursive: true });
     const dir = jobDirFromPath(tmp);

@@ -95,6 +95,7 @@
 // dominates; the classify itself is <1 s per part).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -122,7 +123,7 @@ import { dxfSignature } from "../geometry/signature.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const REF = join(REPO, "docs-v4/parity/classify-ref");
-const TMP = "/tmp/classify-test";
+const TMP = join(tmpdir(), "classify-test");
 
 // The parity runner's default config (no material, tol 0.01,
 // no min-tool, no --only): the references were generated with

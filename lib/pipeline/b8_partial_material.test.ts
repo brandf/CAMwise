@@ -36,6 +36,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -56,7 +57,7 @@ import {
 } from "./stages.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/b8-partial-material-test";
+const TMP = join(tmpdir(), "b8-partial-material-test");
 
 // The stages parity runner's config (Python DEFAULTS:
 // spindle 20000, standard endmill sizes, real penalties,

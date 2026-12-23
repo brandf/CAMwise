@@ -1,4 +1,5 @@
 #!/bin/bash
+TMPDIR="${TMPDIR:-/tmp}"  # honor TMPDIR for scratch logs (v427tmpdirlegs)
 # BRA-18 validation run (2026-11-09) — VALIDATION.md section 4 in
 # full, with current (post-BRA-21) expectations, plus the BRA-18
 # checks: the standard endmill set now includes metric fine
@@ -86,15 +87,15 @@ print('parts', len(m['parts']), 'layers', len(m['layers']), 'flags', len(m['flag
 for L in m['layout']: print(' ', L)
 "
 echo "=== 16. BRA-16: real container --material 150x100x5 (expect named error, exit 1, no outputs) ==="
-$P multi_part.py test/real_container.step -o test/real_container_small_out --auto --material 150x100x5 >/tmp/small18.log 2>&1
+$P multi_part.py test/real_container.step -o test/real_container_small_out --auto --material 150x100x5 >$TMPDIR/small18.log 2>&1
 echo "exit=$?"
-grep -E "ERROR" /tmp/small18.log | head -3
+grep -E "ERROR" $TMPDIR/small18.log | head -3
 ls test/real_container_small_out 2>&1 | head -2
 echo "=== 17. BRA-16: test_part --material 500x300x19 passes; --material 30x30x5 exit 1, out dir empty ==="
 $P step_to_vcarve.py test/test_part.step -o test/out_mat --mode full --material 500x300x19 2>&1 | tail -1
-$P step_to_vcarve.py test/test_part.step -o test/out_small --mode full --material 30x30x5 >/tmp/small18b.log 2>&1
+$P step_to_vcarve.py test/test_part.step -o test/out_small --mode full --material 30x30x5 >$TMPDIR/small18b.log 2>&1
 echo "exit=$?"
-grep -E "ERROR" /tmp/small18b.log | head -2
+grep -E "ERROR" $TMPDIR/small18b.log | head -2
 ls test/out_small 2>&1 | head -2
 echo "=== 18. BRA-16: pins on real container (expect [(276.0, 24.0), (24.0, 176.0)]) ==="
 $P multi_part.py test/real_container.step -o test/real_container_pins_out --auto --parts test/bra16_twosided.json --material 300x200x10 2>&1 | grep -E "registration pins|parts:" | head -3
@@ -142,13 +143,13 @@ print('spacing:', m['spacing'])
 print('suggested:', m['suggested_material'])
 "
 echo "=== 23. BRA-20: real container 150x100x10 fails under plan A AND plan B (named errors, exit 1, no outputs) ==="
-$P multi_part.py test/real_container.step -o test/real_container_bra20_150 --auto --material 150x100x10 >/tmp/bra20a.log 2>&1
+$P multi_part.py test/real_container.step -o test/real_container_bra20_150 --auto --material 150x100x10 >$TMPDIR/bra20a.log 2>&1
 echo "plan A exit=$?"
-grep -E "ERROR: packed" /tmp/bra20a.log | head -1
+grep -E "ERROR: packed" $TMPDIR/bra20a.log | head -1
 ls test/real_container_bra20_150 2>&1 | head -1
-$P multi_part.py test/real_container.step -o test/real_container_bra20_150B --auto --material 150x100x10 --plan B >/tmp/bra20b.log 2>&1
+$P multi_part.py test/real_container.step -o test/real_container_bra20_150B --auto --material 150x100x10 --plan B >$TMPDIR/bra20b.log 2>&1
 echo "plan B exit=$?"
-grep -E "ERROR: packed" /tmp/bra20b.log | head -1
+grep -E "ERROR: packed" $TMPDIR/bra20b.log | head -1
 ls test/real_container_bra20_150B 2>&1 | head -1
 echo "=== 24. BRA-20: real container 150x100x10 passes with a tool-capped config (expect Bottom (20,20), Top (83.7,20), Plan A Drill 2.25 + EM 1/4 in) ==="
 $P multi_part.py test/real_container.step -o test/real_container_bra20_small --auto --material 150x100x10 --config test/bra20_small_tools_config.json 2>&1 | tail -1

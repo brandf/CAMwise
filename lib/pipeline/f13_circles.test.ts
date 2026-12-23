@@ -17,6 +17,7 @@
 // init dominates).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -25,7 +26,7 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/f13-circles-test";
+const TMP = join(tmpdir(), "f13-circles-test");
 
 const CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,

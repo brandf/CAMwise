@@ -14,6 +14,7 @@
 // (classify of each witness takes ~10–20 s; kernel init dominates.)
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -23,7 +24,7 @@ import type { ResolvedConfig } from "../model/config.ts";
 import { CamwiseError } from "../model/errors.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/b15-test";
+const TMP = join(tmpdir(), "b15-test");
 
 // The parity-runner default config (orient.test.ts).
 const CONFIG: ResolvedConfig = {

@@ -13,6 +13,7 @@
 // Run: bun test lib/pipeline/b10_profile_outline.test.ts (~30 s).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -21,7 +22,7 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/b10-profile-outline-test";
+const TMP = join(tmpdir(), "b10-profile-outline-test");
 
 // The parity runner's default config (lib/pipeline/classify.test.ts):
 // no material, tol 0.01, no min-tool, no --only.

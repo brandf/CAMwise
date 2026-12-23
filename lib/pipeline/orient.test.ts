@@ -21,6 +21,7 @@
 // the analyze half).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel, type ShapeHandle } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -37,7 +38,7 @@ import type { OrientationScore } from "../model/job.ts";
 import { solidBoundingBox } from "../geometry/bbox.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/orient-test";
+const TMP = join(tmpdir(), "orient-test");
 
 // The multipart parity runner's config (Python DEFAULTS:
 // spindle 20000, standard endmill sizes, real penalties,

@@ -32,6 +32,7 @@
 // generator on a minimal job dir built from the repo fixtures.)
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { segsPerimeter } from "../geometry/segments.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
@@ -182,7 +183,7 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
   // leg timed out at its old 60000 under fleet load ~22-26
   // (twice, no assert failure); b14 classify-leg form.
   test("min_width 0.361 (not the 1.438 bbox lie) and perimeter 57.84 (not 83.294)", async () => {
-    const tmp = "/tmp/through-cut-overcut-test";
+    const tmp = join(tmpdir(), "through-cut-overcut-test");
     rmSync(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { recursive: true });
     const dir = jobDirFromPath(tmp);
@@ -210,7 +211,7 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
 // 0.1705 and all four loops emit with no skips.
 describe("toolpathsEnvelope: the through-cut is actually generated", () => {
   test("all four loops emit, no skips, motion > 0", () => {
-    const jobDir = "/tmp/through-cut-overcut-job";
+    const jobDir = join(tmpdir(), "through-cut-overcut-job");
     rmSync(jobDir, { recursive: true, force: true });
     mkdirSync(jobDir, { recursive: true });
     copyFileSync(

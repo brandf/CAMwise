@@ -53,6 +53,7 @@
 // cutting only; still == the T24 pin).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
@@ -63,7 +64,7 @@ import { classify, layout, orient, plan, type PipelineOptions, type StageContext
 import { createKernelTeardown } from "./kernel_teardown.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/stages-test";
+const TMP = join(tmpdir(), "stages-test");
 
 // The multipart parity runner's config (Python DEFAULTS:
 // spindle 20000, standard endmill sizes, real penalties,

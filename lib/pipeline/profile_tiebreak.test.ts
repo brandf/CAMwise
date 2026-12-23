@@ -37,6 +37,7 @@
 //    named in the flag).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -45,7 +46,7 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/profile-tiebreak-test";
+const TMP = join(tmpdir(), "profile-tiebreak-test");
 
 // The parity runner's default config (same as classify.test.ts).
 const CONFIG: ResolvedConfig = {

@@ -9,6 +9,7 @@
 // init dominates; the classify itself is <1 s per part).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -18,7 +19,7 @@ import type { ResolvedConfig } from "../model/config.ts";
 import type { ClassSeg } from "../geometry/index.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/corner-angles-test";
+const TMP = join(tmpdir(), "corner-angles-test");
 
 // The parity runner's config (lib/pipeline/classify.test.ts):
 // no material, tol 0.01, no min-tool, no --only, all orientation

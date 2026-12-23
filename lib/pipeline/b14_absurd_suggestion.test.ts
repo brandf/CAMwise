@@ -27,6 +27,7 @@
 // Run: bun test lib/pipeline/b14_absurd_suggestion.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -41,7 +42,7 @@ import {
 } from "./layout.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/b14-absurd-suggestion-test";
+const TMP = join(tmpdir(), "b14-absurd-suggestion-test");
 // Fixture resolves via CAMWISE_CORPUS (dir containing jobs/b2six-bartop)
 // or the scratch-bartop job dir; cleanup Dec 21 removed camwise-corpus.
 const BARTOP_P07 = process.env.CAMWISE_CORPUS

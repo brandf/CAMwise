@@ -11,6 +11,7 @@
 // dominates; the classify itself is <1 s).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { createKernelTeardown } from "./kernel_teardown.ts";
@@ -19,7 +20,7 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = "/tmp/b12-ring-groove-test";
+const TMP = join(tmpdir(), "b12-ring-groove-test");
 
 // The parity runner's default config (lib/pipeline/classify.test.ts):
 // no material, tol 0.01, no min-tool, no --only.

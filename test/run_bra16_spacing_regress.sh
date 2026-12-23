@@ -1,4 +1,5 @@
 #!/bin/bash
+TMPDIR="${TMPDIR:-/tmp}"  # honor TMPDIR for scratch logs (v427tmpdirlegs)
 # BRA-16 tool-dependent spacing validation run (2026-11-09).
 # VALIDATION.md section 4 + BRA-16 checks, with the spacing rule on:
 # gaps are max(gap_mm, D_A + D_B + web_min), D from the planner fit
@@ -68,15 +69,15 @@ print('material:', m['material'], 'usable:', m['usable_area_mm'], 'suggested:', 
 for L in m['layout']: print(' ', L)
 "
 echo "=== 15. BRA-16: real container --material 150x100x10 (expect PACK FAILURE, named error, exit 1 — 1/2 in tools need 122.4 mm usable width, have 110) ==="
-$P multi_part.py test/real_container.step -o test/real_container_mat_out --auto --material 150x100x10 >/tmp/mat150.log 2>&1
+$P multi_part.py test/real_container.step -o test/real_container_mat_out --auto --material 150x100x10 >$TMPDIR/mat150.log 2>&1
 echo "exit=$?"
-grep -E "ERROR|orient search" /tmp/mat150.log | head -4
+grep -E "ERROR|orient search" $TMPDIR/mat150.log | head -4
 echo "=== 15b. BRA-16: real container --material 170x100x10 (expect pass, prune, 2 orientations each) ==="
 $P multi_part.py test/real_container.step -o test/real_container_mat_out --auto --material 170x100x10 2>&1 | grep -E "orient search|parts:" | head -5
 echo "=== 16. BRA-16: real container --material 150x100x5 (expect named error, exit 1, no outputs) ==="
-$P multi_part.py test/real_container.step -o test/real_container_small_out --auto --material 150x100x5 >/tmp/small16.log 2>&1
+$P multi_part.py test/real_container.step -o test/real_container_small_out --auto --material 150x100x5 >$TMPDIR/small16.log 2>&1
 echo "exit=$?"
-grep -E "ERROR" /tmp/small16.log | head -3
+grep -E "ERROR" $TMPDIR/small16.log | head -3
 ls test/real_container_small_out 2>&1 | head -2
 echo "=== 17. BRA-16: two-sided pins on real container (expect 2 pins, keep-out 18.7 mm) ==="
 $P multi_part.py test/real_container.step -o test/real_container_pins_out --auto --parts test/bra16_twosided.json --material 300x200x10 2>&1 | grep -E "registration pins|parts:" | head -3
@@ -88,7 +89,7 @@ print('layout:', m['layout'])
 "
 echo "=== 18. single-part material (expect pass 500x300x19; fail 30x30x5) ==="
 $P step_to_vcarve.py test/test_part.step -o test/out_mat --mode full --material 500x300x19 2>&1 | tail -1
-$P step_to_vcarve.py test/test_part.step -o test/out_small --mode full --material 30x30x5 >/tmp/single_small.log 2>&1; echo "exit=$?"; grep ERROR /tmp/single_small.log | head -2; ls test/out_small 2>&1 | head -2
+$P step_to_vcarve.py test/test_part.step -o test/out_small --mode full --material 30x30x5 >$TMPDIR/single_small.log 2>&1; echo "exit=$?"; grep ERROR $TMPDIR/single_small.log | head -2; ls test/out_small 2>&1 | head -2
 echo "=== 19. tool plan (expect container_auto_out plans A/B/C 5.4/5.7/6.1) ==="
 $P multi_part.py test/container.step -o test/container_auto_out --auto --mode full 2>&1 | tail -1
 $P -c "import json; m=json.load(open('test/container_auto_out/manifest.json')); print([(p['id'], len(p['tools']), p['tool_changes'], round(p['total_seconds']/60,1)) for p in m['tool_plan']['plans']])"
