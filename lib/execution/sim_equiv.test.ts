@@ -34,7 +34,7 @@
 // (dawn.test.ts).
 
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { prepareSim } from "./sim.ts";
 import { gridToHeights } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
@@ -45,6 +45,24 @@ import { acquireDawn } from "./dawn.ts";
 
 const JOBS_DIR = "docs-v4/bench/runs/jobs";
 const KOOKABUS_SIM_DIR = "docs-v4/bench/runs/staging_proof_kookabus/sim";
+
+// The bench jobs and the Kookabus grid are untracked artifacts;
+// in an exact-tree (git archive) run they are absent and each leg
+// skips by name instead of ENOENTing (gated-queue item G). When a
+// leg's fixture IS present (copied-in bench artifact) it runs and
+// asserts exactly as before — the skip fires only on absence. No
+// large bench artifact is committed to force green.
+const jobPresent = (name: string): boolean =>
+  existsSync(`${JOBS_DIR}/${name}/job.json`);
+const jobSkip = (name: string): string =>
+  `[skips when bench job absent at ${JOBS_DIR}/${name}/job.json]`;
+const KOOKABUS_PRESENT =
+  existsSync(`${KOOKABUS_SIM_DIR}/grid.json`) &&
+  existsSync(`${KOOKABUS_SIM_DIR}/grid.f32`) &&
+  jobPresent("kookabus");
+const KOOKABUS_SKIP =
+  `[skips when Kookabus grid absent at ${KOOKABUS_SIM_DIR}/grid.json + grid.f32 ` +
+  `or bench job absent at ${JOBS_DIR}/kookabus/job.json]`;
 
 /** GPU vs the CPU interval oracle, banded 0/0 at tol 0.1 mm (§12.1).
  * Both sides run on the PREPASS grid: the stock grid can be coarser
@@ -105,32 +123,34 @@ async function gpuVsOracleBanded(
 }
 
 describe("equivalence suite (§12.1) — the five acceptance jobs", () => {
-  test(
-    "machined: GPU vs the CPU oracle, banded 0/0",
+  test.skipIf(!jobPresent("machined"))(
+    "machined: GPU vs the CPU oracle, banded 0/0 " + jobSkip("machined"),
     async () => {
       await gpuVsOracleBanded("machined", `${JOBS_DIR}/machined/job.json`);
     },
     300_000,
   );
 
-  test(
-    "eight_parts: GPU vs the CPU oracle, banded 0/0",
+  test.skipIf(!jobPresent("eight_parts"))(
+    "eight_parts: GPU vs the CPU oracle, banded 0/0 " + jobSkip("eight_parts"),
     async () => {
       await gpuVsOracleBanded("eight_parts", `${JOBS_DIR}/eight_parts/job.json`);
     },
     300_000,
   );
 
-  test(
-    "real_container_auto: GPU vs the CPU oracle, banded 0/0",
+  test.skipIf(!jobPresent("real_container_auto"))(
+    "real_container_auto: GPU vs the CPU oracle, banded 0/0 " +
+      jobSkip("real_container_auto"),
     async () => {
       await gpuVsOracleBanded("real_container_auto", `${JOBS_DIR}/real_container_auto/job.json`);
     },
     300_000,
   );
 
-  test(
-    "kookabus (artifact): the replayed GPU-log grid vs the CPU oracle, banded 0/0",
+  test.skipIf(!KOOKABUS_PRESENT)(
+    "kookabus (artifact): the replayed GPU-log grid vs the CPU oracle, banded 0/0 " +
+      KOOKABUS_SKIP,
     () => {
       // No GPU run here: the grid is the replay of the fixed
       // GPU-built delta.bin (gpudefect_replay_grid.ts), on disk
