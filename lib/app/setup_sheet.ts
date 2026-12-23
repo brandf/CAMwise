@@ -42,11 +42,13 @@ import { dirname, join } from "node:path";
 import {
   planTotalSeconds,
   zZeroOf,
+  type FlipRegistration,
   type Job,
   type Plan,
   type PlacedClamp,
   type Workholding,
 } from "../model/index.ts";
+import { buildFlipRegistration } from "../pipeline/index.ts";
 
 export const SETUP_SHEET_SCHEMA = "camwise.setup-sheet";
 export const SETUP_SHEET_VERSION = 1;
@@ -154,6 +156,9 @@ export interface SetupSheetPacket {
     thickness_choice_unmade: boolean;
     orientation_choice_unanswered: boolean;
   };
+  /** Flip registration (v428flipreg, F2b): present only on a
+   * two-sided job (bottom-features census); absent one-sided. */
+  flip_registration?: FlipRegistration;
   missing_stages: { stage: string; detail: string }[];
   preflight: {
     gcode_verified: boolean | null;
@@ -377,6 +382,12 @@ export function buildSetupSheet(job: Job, sourceJobSha256: string | null = null)
   });
 
   const zZero = zZeroOf(job as unknown as Record<string, unknown>);
+  // Flip registration beside the G-code (v428flipreg): the
+  // recorded plan when guides finalised it, else derived from
+  // job state (census + layout + workholding clamps) so a
+  // pre-F2b two-sided job still posts its datum. Null (absent
+  // key) on a one-sided job.
+  const flipRegistration = job.flip_registration ?? buildFlipRegistration(job);
   const balanceVerdict = wh?.balance?.verdict ?? null;
 
   return {
@@ -426,6 +437,7 @@ export function buildSetupSheet(job: Job, sourceJobSha256: string | null = null)
         ? job.orientation_choice.choice === null
         : false,
     },
+    ...(flipRegistration ? { flip_registration: flipRegistration } : {}),
     missing_stages: missing,
     preflight: {
       gcode_verified:
@@ -458,6 +470,14 @@ export function validateSetupSheet(packet: unknown): string[] {
     problems.push("zeroing.z_zero missing/invalid");
   }
   if (!p.runtime || !("plan" in p.runtime)) problems.push("runtime.plan missing");
+  if (
+    p.flip_registration !== undefined &&
+    (p.flip_registration === null ||
+      (p.flip_registration.status !== "ready" && p.flip_registration.status !== "refused") ||
+      !Array.isArray(p.flip_registration.sheets))
+  ) {
+    problems.push("flip_registration malformed");
+  }
   if (!p.preflight || !Array.isArray(p.preflight.missing_stages)) {
     problems.push("preflight.missing_stages missing");
   }
@@ -517,6 +537,37 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
     }
     for (const g of sheet.gcode) {
       lines.push(`- G-code: ${g.file} (${g.post_id}, ${g.verified ? "verified" : "UNVERIFIED — do not run"})`);
+    }
+    lines.push("");
+  }
+  if (packet.flip_registration) {
+    lines.push("## Flip registration (second side)");
+    for (const sheet of packet.flip_registration.sheets) {
+      if (packet.flip_registration.sheets.length > 1) {
+        lines.push(`- Sheet ${sheet.sheet + 1}:`);
+      }
+      if (sheet.status === "refused") {
+        lines.push(`- REFUSED: ${sheet.reason}`);
+      } else {
+        for (const hole of sheet.registration_holes) {
+          lines.push(
+            `- Registration hole D${fmt(hole.diameter_mm)} at (${fmt(hole.x_mm)}, ${fmt(hole.y_mm)}) mm, through the ${fmt(hole.depth_mm)} mm stock into the spoilboard (dowel pin)`,
+          );
+        }
+        lines.push(
+          `- Fence datum: ${sheet.fence_datum.edge} edge (${sheet.fence_datum.line})`,
+          `- Side-B frame: ${sheet.frame.formula}`,
+        );
+        if (sheet.relocated && sheet.relocation_reason) {
+          lines.push(`- Relocated: ${sheet.relocation_reason}`);
+        }
+        for (const f of sheet.bottom_features) {
+          lines.push(
+            `- ${f.part} bottom ${f.type}: centre (${fmt(f.side_a_centre_mm[0])}, ${fmt(f.side_a_centre_mm[1])}) -> side B (${fmt(f.side_b_centre_mm[0])}, ${fmt(f.side_b_centre_mm[1])}), depth ${fmt(f.depth_mm)} mm`,
+          );
+        }
+      }
+      lines.push(`- Flip instruction: ${sheet.flip_instruction}`);
     }
     lines.push("");
   }

@@ -86,6 +86,81 @@ export interface BottomFeature {
   start_depth_mm?: number;
 }
 
+/** One dowel-pin registration hole (v428flipreg, F2b): sheet
+ * coordinates, drilled through the stock into the spoilboard
+ * on side A; the pair is mirror-symmetric about the flip
+ * centreline, so after the flip the holes swap onto the same
+ * dowel pins. */
+export interface FlipRegistrationHole {
+  x_mm: number;
+  y_mm: number;
+  diameter_mm: number;
+  depth_mm: number;
+  through: true;
+}
+
+/** One bottom feature mapped through the flip frame
+ * (v428flipreg): side-A centre/footprint in sheet coordinates
+ * and the exact mirrored side-B coordinates the second setup
+ * cuts at (F2c toolpaths consume these; none are emitted yet). */
+export interface FlipBottomFeature {
+  part: string;
+  type: "pocket" | "drill";
+  depth_mm: number;
+  floor_z_mm: number;
+  side_a_centre_mm: [number, number];
+  side_b_centre_mm: [number, number];
+  side_a_footprint_mm: [number, number, number, number];
+  side_b_footprint_mm: [number, number, number, number];
+}
+
+/** The flip-registration plan for one sheet (v428flipreg,
+ * F2b): a mirror-symmetric dowel-hole pair + the fence datum
+ * edge that stays against the fence through the flip + the
+ * mirrored side-B frame, computed by the agent; the human
+ * executes the physical flip. `status: "refused"` names why
+ * no clear pair exists (holes colliding with parts/clamps, no
+ * layout placement, no sheet size) and carries a DO NOT FLIP
+ * instruction instead of holes — never a silent overlap.
+ * `relocated` records that the preferred pair collided and
+ * the search moved it, with the collider named.
+ * `clamp_collision_checked` is false on the layout-time plan
+ * (clamps unknown until guides) and true once guides finalises
+ * it against the placed clamps. */
+export interface FlipSheetPlan {
+  sheet: number;
+  status: "ready" | "refused";
+  reason: string | null;
+  sheet_mm: [number, number] | null;
+  thickness_mm: number | null;
+  frame: {
+    axis: "vertical" | "horizontal";
+    centreline_mm: number | null;
+    formula: string | null;
+  };
+  fence_datum: {
+    edge: "bottom" | "left";
+    line: string;
+    instruction: string;
+  };
+  registration_holes: FlipRegistrationHole[];
+  hole_separation_mm: number | null;
+  relocated: boolean;
+  relocation_reason: string | null;
+  clamp_collision_checked: boolean;
+  bottom_features: FlipBottomFeature[];
+  flip_instruction: string;
+}
+
+/** The job's flip registration (v428flipreg, F2b): one sheet
+ * plan per sheet carrying bottom features. Conditionally
+ * emitted (the V4.17 pattern): a one-sided job carries no
+ * flip_registration key at all, byte-identical to before. */
+export interface FlipRegistration {
+  status: "ready" | "refused";
+  sheets: FlipSheetPlan[];
+}
+
 /** One orientation candidate, per part (the orientation search
  * ranks all six axis-aligned orientations). `score` is the
  * ranked minutes + penalties (the number the search sorts by);
@@ -3116,6 +3191,11 @@ export interface Job {
   orientation_choice?: OrientationChoiceRecord;
   cut_order: string[];
   inputs_embedded: boolean;
+  /** The flip-registration plan (v428flipreg, F2b): present
+   * only when a part carries bottom_features; ABSENT on a
+   * one-sided job. layout() computes it against the parts,
+   * guides() finalises it against the placed clamps. */
+  flip_registration?: FlipRegistration;
   registration_pins: unknown;
   usable_area_mm: unknown;
   /** Null until the CLI (V4.7) records the machine profile. */

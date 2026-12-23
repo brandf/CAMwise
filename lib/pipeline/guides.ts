@@ -46,6 +46,7 @@ import {
   clampContactType,
   type ClampEntry,
   type ClampsFile,
+  type FlipRegistration,
   type ForceLayerEstimate,
   type Job,
   type Machine,
@@ -57,6 +58,7 @@ import {
 } from "../model/index.ts";
 import { checkMarginForClamps } from "./layout.ts";
 import { pyFormatG, pyStrFloat } from "./toolplan.ts";
+import { flipRegistrationReportLines } from "./flip_registration.ts";
 
 /** The layer the guide footprints are drawn on (green in the
  * usual AutoCAD palette — the library writer emits colour 7
@@ -65,6 +67,10 @@ import { pyFormatG, pyStrFloat } from "./toolplan.ts";
  * signature and VCarve does not read it). */
 export const GUIDE_LAYER = "GUIDE_CLAMP";
 export const GUIDE_LAYER_COLOR = 3;
+/** The layer the flip-registration datum is drawn on
+ * (v428flipreg): dowel-hole circles + the fence datum line.
+ * Present only on a two-sided job with a ready plan. */
+export const GUIDE_FLIP_LAYER = "GUIDE_FLIP_REG";
 
 // --- documented constants (mldxf_guides.py — see its module
 // docstring for the reasoning; the numbers are planning values,
@@ -2009,7 +2015,11 @@ function compareKey(a: readonly number[], b: readonly number[]): number {
  * own heading — clamp coordinates are per-sheet, so one
  * merged list would invite clamping sheet 2 at sheet 1's
  * positions. Single-sheet output is unchanged. */
-export function guidesReportSection(workholding: Workholding): string {
+export function guidesReportSection(
+  workholding: Workholding,
+  flip?: FlipRegistration | null,
+): string {
+  const flipLines = flip ? flipRegistrationReportLines(flip) : [];
   if (workholding.sheets !== undefined && workholding.sheets.length > 1) {
     const lines: string[] = ["", "## Workholding guides (V2.9)", "", workholding.recommendation, ""];
     for (const sheet of workholding.sheets) {
@@ -2020,9 +2030,10 @@ export function guidesReportSection(workholding: Workholding): string {
         guidesReportBody(sheet.workholding),
       );
     }
+    lines.push(...flipLines);
     return lines.join("\n");
   }
-  return ["", "## Workholding guides (V2.9)", "", guidesReportBody(workholding)].join("\n");
+  return ["", "## Workholding guides (V2.9)", "", guidesReportBody(workholding), ...flipLines].join("\n");
 }
 
 /** One sheet's guides report body (recommendation first). */
@@ -2118,8 +2129,14 @@ function guidesReportBody(workholding: Workholding): string {
  * for a given entity stream; the layer list keeps the
  * original order with GUIDE_CLAMP at the end, where ezdxf
  * puts a new layer). */
-export function addGuideLayer(dxfText: string, clamps: readonly PlacedClamp[]): string {
-  const ents: DxfEntity[] = extractEntities(dxfText).filter((e) => e.layer !== GUIDE_LAYER);
+export function addGuideLayer(
+  dxfText: string,
+  clamps: readonly PlacedClamp[],
+  flip?: FlipRegistration | null,
+): string {
+  const ents: DxfEntity[] = extractEntities(dxfText).filter(
+    (e) => e.layer !== GUIDE_LAYER && e.layer !== GUIDE_FLIP_LAYER,
+  );
   for (const c of clamps) {
     const w = c.footprint_mm[0]!;
     const d = c.footprint_mm[1]!;
@@ -2139,8 +2156,37 @@ export function addGuideLayer(dxfText: string, clamps: readonly PlacedClamp[]): 
       closed: true,
     });
   }
-  const layers = dxfLayers(dxfText);
+  // Flip datum (v428flipreg): dowel-hole circles + the fence
+  // line on GUIDE_FLIP_REG, only for a ready plan. A refused
+  // or absent plan draws nothing (and strips any stale layer,
+  // so a one-sided re-run is byte-identical to before).
+  let flipDrawn = false;
+  if (flip) {
+    for (const sheet of flip.sheets) {
+      if (sheet.status !== "ready" || sheet.sheet_mm === null) continue;
+      for (const hole of sheet.registration_holes) {
+        ents.push({
+          layer: GUIDE_FLIP_LAYER,
+          type: "CIRCLE",
+          cx: hole.x_mm,
+          cy: hole.y_mm,
+          r: hole.diameter_mm / 2,
+        });
+        flipDrawn = true;
+      }
+      const [w, h] = sheet.sheet_mm;
+      ents.push(
+        sheet.fence_datum.edge === "bottom"
+          ? { layer: GUIDE_FLIP_LAYER, type: "LINE", x1: 0, y1: 0, x2: w, y2: 0 }
+          : { layer: GUIDE_FLIP_LAYER, type: "LINE", x1: 0, y1: 0, x2: 0, y2: h },
+      );
+    }
+  }
+  const layers = dxfLayers(dxfText).filter(
+    (l) => flipDrawn || l !== GUIDE_FLIP_LAYER,
+  );
   if (!layers.includes(GUIDE_LAYER)) layers.push(GUIDE_LAYER);
+  if (flipDrawn && !layers.includes(GUIDE_FLIP_LAYER)) layers.push(GUIDE_FLIP_LAYER);
   return writeDxf(ents, layers);
 }
 

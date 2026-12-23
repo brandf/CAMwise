@@ -203,6 +203,10 @@ describe("v428flipreg flip registration (F2b)", () => {
     const report = readFileSync(join(dir, "report.md"), "utf-8");
     expect(report).toContain("Flip registration");
     expect(report).toContain(sheet.flip_instruction);
+    // The plan-time pins line is refreshed to the final pair —
+    // the report never names the stale layout-time datum.
+    expect(report).toContain("Registration pins (two-sided flip, mirror about the flip axis): (7.5, 17.5) D6, (212.5, 17.5) D6");
+    expect(report).not.toContain("(7.5, 7.5) D6");
     const dxf = readFileSync(join(dir, "two_sided.dxf"), "utf-8");
     expect(dxf).toContain("GUIDE_FLIP_REG");
     expect(dxf).toContain("CIRCLE");

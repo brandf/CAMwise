@@ -111,6 +111,7 @@ import {
   toolplanSettings,
 } from "./toolplan.ts";
 import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
+import { applyFlipRegistration, buildFlipRegistration } from "./flip_registration.ts";
 import { translateBboxMm } from "./descriptors.ts";
 import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
@@ -1200,6 +1201,25 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         h.cx = pyRound(h.cx + dx, 2);
         h.cy = pyRound(h.cy + dy, 2);
       }
+      // The bottom census is absolute XY too (v428flipreg):
+      // F2a left footprint/centre in the part-local frame
+      // while stock/holes/flags moved to sheet frame, so a
+      // flip transform on the stored census mirrored the
+      // wrong coordinates. Translate at the classifier's
+      // 3 dp record precision, like the stock bbox.
+      if (p.bottom_features !== undefined) {
+        for (const f of p.bottom_features) {
+          f.footprint_mm = [
+            pyRound(f.footprint_mm[0] + dx, 3),
+            pyRound(f.footprint_mm[1] + dy, 3),
+            pyRound(f.footprint_mm[2] + dx, 3),
+            pyRound(f.footprint_mm[3] + dy, 3),
+          ];
+          if (f.centre_mm !== undefined) {
+            f.centre_mm = [pyRound(f.centre_mm[0] + dx, 3), pyRound(f.centre_mm[1] + dy, 3)];
+          }
+        }
+      }
       for (const L of job.layers) {
         if (L.part !== p.name) continue;
         if (L.centres !== undefined) {
@@ -1552,6 +1572,19 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     delete job.sheets;
   }
   job.registration_pins = twoSided ? regPins : null;
+  // Flip registration (v428flipreg, F2b): a census-carrying
+  // job gets its dowel-pair + fence datum + mirrored frame at
+  // layout time, against the parts (clamps unknown until
+  // guides finalises it). One-sided: no key, byte-identical.
+  applyFlipRegistration(
+    job,
+    buildFlipRegistration(job, {
+      pinDiameterMm: pinDia,
+      pinClearanceMm: pinClearance,
+      clamps: null,
+      sheetMaterial: material ?? suggestedMaterial,
+    }),
+  );
   writeJob(ctx.dir, job);
   return job;
 }
@@ -1723,11 +1756,43 @@ export function guides(ctx: Pick<StageContext, "machine" | "clamps" | "dir">, jo
   const dxfText = decodeDxfBytes(readFileSync(dxfPath));
   const workholding = computeGuides(job, dxfText, ctx.machine, ctx.clamps);
   job.workholding = workholding;
-  writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps), "utf-8");
+  // Flip registration finalised against the placed clamps
+  // (v428flipreg): the layout-time pair relocates or refuses
+  // by name when a clamp sits on it. One-sided: null, and the
+  // DXF/report surfaces stay byte-identical.
+  const flip = buildFlipRegistration(job, { clamps: workholding.clamps });
+  applyFlipRegistration(job, flip);
+  writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps, flip), "utf-8");
   const reportPath = join(ctx.dir.root, "report.md");
-  const section = guidesReportSection(workholding);
+  const section = guidesReportSection(workholding, flip);
   if (existsSync(reportPath)) {
-    writeFileSync(reportPath, replaceGuidesSection(readFileSync(reportPath, "utf-8"), section), "utf-8");
+    let report = replaceGuidesSection(readFileSync(reportPath, "utf-8"), section);
+    if (flip !== null) {
+      // The plan-time "Registration pins" line carries the
+      // layout-time pair; guides may have relocated/refused it
+      // against the clamps — refresh that line so the report
+      // never names two different datums (v428flipreg).
+      const pinLine =
+        flip.status === "refused"
+          ? "Registration pins: none — flip registration refused (see Flip registration below)"
+          : "Registration pins (two-sided flip, mirror about the flip axis): " +
+            flip.sheets
+              .map(
+                (s) =>
+                  (flip.sheets.length > 1 ? `sheet ${s.sheet + 1} ` : "") +
+                  s.registration_holes
+                    .map(
+                      (h) =>
+                        `(${pyFormatFixed(h.x_mm, 1)}, ${pyFormatFixed(h.y_mm, 1)}) D${pyFormatFixed(h.diameter_mm, 0)}`,
+                    )
+                    .join(", "),
+              )
+              .join("; ");
+      report = /^Registration pins.*$/m.test(report)
+        ? report.replace(/^Registration pins.*$/m, pinLine)
+        : report.replace(/\n/, `\n${pinLine}\n`);
+    }
+    writeFileSync(reportPath, report, "utf-8");
   } else {
     writeFileSync(reportPath, "# Workholding guides (V2.9)\n" + section, "utf-8");
   }
