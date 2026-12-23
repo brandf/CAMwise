@@ -129,6 +129,7 @@ import type {
   LayerOperation,
   PartInfo,
   HoleInfo,
+  BottomFeature,
   MaterialSpec,
   SuggestedMaterial,
   JobOutput,
@@ -276,6 +277,11 @@ export interface PartManifest {
   layers: PartManifestLayer[];
   holes: HoleInfo[];
   pocket_count: number;
+  /** The second-side census (v428bottomcensus): bottom-side
+   * pockets/drills named with type/footprint/depth. Present
+   * only when the part has bottom features — a one-sided
+   * manifest is byte-identical to before (V4.17 pattern). */
+  bottom_features?: BottomFeature[];
   post_process: PostProcessEntry[];
   flags: string[];
 }
@@ -8108,6 +8114,16 @@ async function classifySolid(
   };
 
   const pockets: PocketRec[] = [];
+  // The second-side census (v428bottomcensus, F2a): every
+  // bottom-side pocket/drill, named with type/footprint/depth
+  // in the flags, the report, and the structured
+  // bottom_features record — never a silent omission, and
+  // never a duplicate flag two distinct features share (the
+  // footprint distinguishes them). Census+report only: no
+  // side-B toolpaths, no flip planning (F2b/F2c). The flag
+  // prefixes stay POCKET/HOLE NOT FROM TOP — orient scoring
+  // counts them (orient.ts).
+  const bottomFeatures: BottomFeature[] = [];
   for (const { z, faces: fs } of zLevels) {
     if (Math.abs(z - zmax) < 0.05 || Math.abs(z - zmin) < 0.05) continue;
     for (const f of fs) {
@@ -8116,11 +8132,28 @@ async function classifySolid(
       // points INTO the cavity. +Z = the cavity opens upward
       // and the pocket is cuttable from the top. -Z = the
       // cavity opens on the bottom face (or the face is an
-      // undercut ceiling) — flagged, nothing emitted.
+      // undercut ceiling) — second-side work: censused with
+      // its footprint (the floor face's bbox; the area is the
+      // floor face's own, annular around a boss island),
+      // nothing emitted in this setup.
       const nz = f.normal.z;
       if (nz < -0.5) {
+        const fb = f.bbox;
+        bottomFeatures.push({
+          type: "pocket",
+          side: "bottom",
+          footprint_mm: [
+            pyRound(fb.xmin, 3),
+            pyRound(fb.ymin, 3),
+            pyRound(fb.xmax, 3),
+            pyRound(fb.ymax, 3),
+          ],
+          depth_mm: pyRound(z - zmin, 3),
+          floor_z_mm: pyRound(z, 3),
+          area_mm2: pyRound(f.area, 3),
+        });
         flags.push(
-          `POCKET NOT FROM TOP (cavity opens downward): floor Z ${fmt(z)}, depth ${fmt(z - zmin)} from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing`,
+          `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): footprint (${fmt(fb.xmin)},${fmt(fb.ymin)})..(${fmt(fb.xmax)},${fmt(fb.ymax)}) ${fmt(fb.xmax - fb.xmin)}x${fmt(fb.ymax - fb.ymin)} mm, floor Z ${fmt(z)}, depth ${fmt(z - zmin)} from the bottom face — no toolpath emitted in this setup; cut as second-side work after a flip`,
         );
         continue;
       }
@@ -9398,6 +9431,64 @@ async function classifySolid(
   // Drills first. A hole that opens on an intermediate face is
   // NOT undrillable: face the stock down to that face first,
   // then drill from there (BRA-14).
+  // Containment: a pocket-floor match is a Z match, not a
+  // containment match — a hole can share a pocket floor's Z
+  // without being inside the pocket. The hole opens on the
+  // floor only when its opening disc (dia/2 + 0.05) lies
+  // inside a pocket at that floor, clear of its boundary and
+  // islands (an island wire that IS the hole's own opening
+  // does not block it).
+  const holeOnPocketFloor = (h: HoleRec): PocketRec | null => {
+    const r = h.dia / 2.0 + 0.05;
+    for (const cand of pocketsByFloorZ.get(pyRound(h.z1, 3)) ?? []) {
+      if (!cand.poly.length) continue;
+      const ownOpening = (ip: Pt[]): boolean => {
+        const xs = ip.map((p) => p.x);
+        const ys = ip.map((p) => p.y);
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2.0;
+        const cy = (Math.min(...ys) + Math.max(...ys)) / 2.0;
+        return (
+          Math.abs(cx - h.cx) < 0.1 &&
+          Math.abs(cy - h.cy) < 0.1 &&
+          Math.abs(Math.max(...xs) - Math.min(...xs) - h.dia) < 0.2 &&
+          Math.abs(Math.max(...ys) - Math.min(...ys) - h.dia) < 0.2
+        );
+      };
+      if (
+        pointInPolygon(h.cx, h.cy, cand.poly) &&
+        distToPolyBoundary(h.cx, h.cy, cand.poly) >= r &&
+        (cand.innerPolys ?? []).every(
+          (ip) =>
+            ownOpening(ip) ||
+            (!pointInPolygon(h.cx, h.cy, ip) && distToPolyBoundary(h.cx, h.cy, ip) >= r),
+        )
+      ) {
+        return cand;
+      }
+    }
+    return null;
+  };
+  // Wide-counterbore thru fixup (v428bottomcensus): the
+  // counterbore fixup above only sees a wider coaxial HOLE;
+  // a counterbore wider than maxDrill is a top POCKET, so the
+  // thru hole under it read blind_bottom / HOLE NOT FROM TOP
+  // with no drill layer — a through feature a bottom census
+  // must never call second-side work. When the hole's top is
+  // a (non-suppressed) pocket floor it actually opens on, it
+  // is an internal drill from that floor, exactly like the
+  // internal branch below. A blind_bottom hole merely
+  // sharing the floor's Z outside the pocket stays
+  // blind_bottom and is censused as second-side.
+  for (const h of holes) {
+    if (h.kind !== "blind_bottom") continue;
+    if (!pocketFloorLayer.has(pyRound(h.z1, 3))) continue;
+    const pk = holeOnPocketFloor(h);
+    if (pk === null) continue;
+    h.kind = "internal";
+    flags.push(
+      `COUNTERBORE THRU HOLE: dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) under the ${pocketLayerName(pk)} counterbore floor Z ${fmt(h.z1)} — drilled from the pocket floor, not second-side work`,
+    );
+  }
   const surfaceFlags = new Set<string>();
   const sortedHoles = [...holes].sort((a, b) =>
     a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1) : a.dia - b.dia,
@@ -9417,40 +9508,7 @@ async function classifySolid(
         centre: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
       });
     } else if (h.kind === "internal" && pocketFloorLayer.has(pyRound(h.z1, 3))) {
-      // Containment: depends_on is a Z match, not a containment
-      // match — a hole can share a pocket floor's Z without being
-      // inside the pocket. Keep depends_on only when the hole's
-      // opening disc (dia/2 + 0.05) lies inside a pocket at that
-      // floor, clear of its boundary and islands.
-      const r = h.dia / 2.0 + 0.05;
-      let pk: PocketRec | null = null;
-      for (const cand of pocketsByFloorZ.get(pyRound(h.z1, 3)) ?? []) {
-        if (!cand.poly.length) continue;
-        const ownOpening = (ip: Pt[]): boolean => {
-          const xs = ip.map((p) => p.x);
-          const ys = ip.map((p) => p.y);
-          const cx = (Math.min(...xs) + Math.max(...xs)) / 2.0;
-          const cy = (Math.min(...ys) + Math.max(...ys)) / 2.0;
-          return (
-            Math.abs(cx - h.cx) < 0.1 &&
-            Math.abs(cy - h.cy) < 0.1 &&
-            Math.abs(Math.max(...xs) - Math.min(...xs) - h.dia) < 0.2 &&
-            Math.abs(Math.max(...ys) - Math.min(...ys) - h.dia) < 0.2
-          );
-        };
-        if (
-          pointInPolygon(h.cx, h.cy, cand.poly) &&
-          distToPolyBoundary(h.cx, h.cy, cand.poly) >= r &&
-          (cand.innerPolys ?? []).every(
-            (ip) =>
-              ownOpening(ip) ||
-              (!pointInPolygon(h.cx, h.cy, ip) && distToPolyBoundary(h.cx, h.cy, ip) >= r),
-          )
-        ) {
-          pk = cand;
-          break;
-        }
-      }
+      const pk = holeOnPocketFloor(h);
       if (pk === null) {
         flags.push(
           `HOLE NOT ON POCKET FLOOR (${h.kind}): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) Z ${fmt(h.z0)}..${fmt(h.z1)} — its Z matches the ${pocketFloorLayer.get(pyRound(h.z1, 3))} floor but the hole is not inside any pocket at that floor, so it opens on a face the classifier cannot identify — no toolpath emitted`,
@@ -9473,6 +9531,64 @@ async function classifySolid(
           `DRILL FROM SURFACE: dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) opens on the Z ${fmt(h.z1)} face — ${surf} faces it down first (start depth ${fmt(start)} mm), then drill ${fmt(depth)} mm from there`,
         );
       }
+    } else if (h.kind === "blind_bottom") {
+      // Second-side drill (v428bottomcensus): opens on the
+      // bottom face by construction — censused with dia,
+      // centre, footprint and depth from the bottom face.
+      bottomFeatures.push({
+        type: "drill",
+        side: "bottom",
+        footprint_mm: [
+          pyRound(h.cx - h.dia / 2, 3),
+          pyRound(h.cy - h.dia / 2, 3),
+          pyRound(h.cx + h.dia / 2, 3),
+          pyRound(h.cy + h.dia / 2, 3),
+        ],
+        depth_mm: pyRound(h.z1 - h.z0, 3),
+        floor_z_mm: pyRound(h.z1, 3),
+        centre_mm: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
+        dia_mm: pyRound(h.dia, 3),
+      });
+      flags.push(
+        `HOLE NOT FROM TOP (blind_bottom): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) Z ${fmt(h.z0)}..${fmt(h.z1)}, depth ${fmt(h.z1 - h.z0)} from the bottom face — second-side drill, no toolpath emitted in this setup; cut as second-side work after a flip`,
+      );
+    } else if (
+      h.kind === "internal" &&
+      bottomFeatures.some(
+        (f) =>
+          f.type === "pocket" &&
+          Math.abs(f.floor_z_mm - h.z0) < 0.05 &&
+          h.cx >= f.footprint_mm[0] &&
+          h.cx <= f.footprint_mm[2] &&
+          h.cy >= f.footprint_mm[1] &&
+          h.cy <= f.footprint_mm[3],
+      )
+    ) {
+      // Second-side drill opening on a bottom pocket's
+      // ceiling (v428bottomcensus): the evidence is the
+      // censused pocket floor at the hole's bottom Z with the
+      // centre inside its footprint. An internal hole with no
+      // such evidence (enclosed void, unidentified face) is
+      // NOT named second-side — it keeps the generic flag
+      // below, since neither setup may reach it.
+      bottomFeatures.push({
+        type: "drill",
+        side: "bottom",
+        footprint_mm: [
+          pyRound(h.cx - h.dia / 2, 3),
+          pyRound(h.cy - h.dia / 2, 3),
+          pyRound(h.cx + h.dia / 2, 3),
+          pyRound(h.cy + h.dia / 2, 3),
+        ],
+        depth_mm: pyRound(h.z1 - h.z0, 3),
+        floor_z_mm: pyRound(h.z1, 3),
+        centre_mm: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
+        dia_mm: pyRound(h.dia, 3),
+        start_depth_mm: pyRound(h.z0 - zmin, 3),
+      });
+      flags.push(
+        `HOLE NOT FROM TOP (internal): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) Z ${fmt(h.z0)}..${fmt(h.z1)}, opens on the second-side pocket floor Z ${fmt(h.z0)} — second-side drill, depth ${fmt(h.z1 - h.z0)} from that floor, no toolpath emitted in this setup; cut as second-side work after a flip`,
+      );
     } else {
       flags.push(
         `HOLE NOT FROM TOP (${h.kind}): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) Z ${fmt(h.z0)}..${fmt(h.z1)} — no toolpath emitted`,
@@ -11489,8 +11605,15 @@ async function classifySolid(
     const reason = pruneReason(bb, material);
     if (reason !== null) {
       // The caller maps this to the fit_error / exit 1 path.
+      // A fit failure writes no job/report, so the second-side
+      // census is named in the error itself — bottom work is
+      // not swallowed by a one-sided planning failure
+      // (v428bottomcensus hostile case).
+      const censusNote = bottomFeatures.length
+        ? `; second-side work present (bottom census): ${bottomFeatures.filter((f) => f.type === "pocket").length} pocket(s), ${bottomFeatures.filter((f) => f.type === "drill").length} drill(s) — named here because no job/report is written on a fit failure`
+        : "";
       throw new Error(
-        `ERROR: part does not fit material ${pyFormatFixed(material.x, 1)} x ${pyFormatFixed(material.y, 1)} x ${pyFormatFixed(material.thickness, 1)} mm: ${reason}`,
+        `ERROR: part does not fit material ${pyFormatFixed(material.x, 1)} x ${pyFormatFixed(material.y, 1)} x ${pyFormatFixed(material.thickness, 1)} mm: ${reason}${censusNote}`,
       );
     }
   }
@@ -11527,6 +11650,9 @@ async function classifySolid(
       kind: h.kind,
     })),
     pocket_count: pockets.length,
+    // Second-side census, conditional (v428bottomcensus): a
+    // one-sided manifest carries no bottom_features key.
+    ...(bottomFeatures.length ? { bottom_features: bottomFeatures } : {}),
     post_process: postProcess.map((e) => {
       // Python's dedup only adds a "count" key when a second
       // face collapses into the entry (count >= 2); a single
@@ -11593,6 +11719,30 @@ async function classifySolid(
   for (const p of pockets) {
     const sup = p.suppressed ? " — SUPPRESSED, no toolpath (non-vertical walls)" : "";
     report.push(`- floor Z ${fmt(p.z)}, total depth ${fmt(p.depth)}, start ${fmt(p.start)}, cut ${fmt(p.cut)}${sup}`);
+  }
+  // Second-side census section (v428bottomcensus): only when
+  // bottom features exist, so a one-sided report is
+  // byte-identical to before.
+  if (bottomFeatures.length) {
+    report.push(
+      `\nSecond-side work (bottom census, ${bottomFeatures.length} — cut after a flip, no toolpath in this setup):`,
+    );
+    for (const f of bottomFeatures) {
+      if (f.type === "pocket") {
+        const [x1, y1, x2, y2] = f.footprint_mm;
+        report.push(
+          `- pocket: footprint (${fmt(x1)},${fmt(y1)})..(${fmt(x2)},${fmt(y2)}) ${fmt(x2 - x1)}x${fmt(y2 - y1)} mm, floor Z ${fmt(f.floor_z_mm)}, depth ${fmt(f.depth_mm)} from the bottom face`,
+        );
+      } else if (f.start_depth_mm !== undefined) {
+        report.push(
+          `- drill: dia ${fmt(f.dia_mm ?? 0)} at (${fmt(f.centre_mm?.[0] ?? 0)},${fmt(f.centre_mm?.[1] ?? 0)}), depth ${fmt(f.depth_mm)} from the second-side pocket floor Z ${fmt(f.floor_z_mm - f.depth_mm)} (start depth ${fmt(f.start_depth_mm)} from the bottom face)`,
+        );
+      } else {
+        report.push(
+          `- drill: dia ${fmt(f.dia_mm ?? 0)} at (${fmt(f.centre_mm?.[0] ?? 0)},${fmt(f.centre_mm?.[1] ?? 0)}), depth ${fmt(f.depth_mm)} from the bottom face`,
+        );
+      }
+    }
   }
   report.push(`\nPost-processing plan (${postProcess.length} steps — features the prismatic blank does not have):`);
   for (const e of postProcess) {
@@ -11895,6 +12045,8 @@ export async function classifySolids(
       layers: manifest.layers.map((L) => L.layer),
       // orientation_search: absent until the search runs (V4.5).
       pocket_count: manifest.pocket_count,
+      // Second-side census (v428bottomcensus), conditional.
+      ...(manifest.bottom_features ? { bottom_features: manifest.bottom_features } : {}),
       // profile_tool_dia_mm: 0 until the plan runs (V4.6).
       profile_tool_dia_mm: 0,
       rotate_z_deg: 0,

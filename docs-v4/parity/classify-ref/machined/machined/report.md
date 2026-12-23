@@ -33,6 +33,9 @@ Pockets (4):
 - floor Z 8.00, total depth 6.00, start 0.00, cut 6.00 — SUPPRESSED, no toolpath (non-vertical walls)
 - floor Z 5.00, total depth 9.00, start 5.00, cut 4.00
 
+Second-side work (bottom census, 1 — cut after a flip, no toolpath in this setup):
+- drill: dia 5.00 at (-45.00,-28.00), depth 4.00 from the bottom face
+
 Post-processing plan (1 steps — features the prismatic blank does not have):
 - [cnc_3d] tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces): Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
 
@@ -45,5 +48,5 @@ Flags — read before cutting:
 - POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 — freeform wall, Z span 6.00 mm
 - THROUGH FEATURE MERGED WITH POCKET on top face — recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)
 - POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
-- HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00 — no toolpath emitted
+- HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00, depth 4.00 from the bottom face — second-side drill, no toolpath emitted in this setup; cut as second-side work after a flip
 - THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening

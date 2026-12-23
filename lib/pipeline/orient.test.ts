@@ -450,7 +450,7 @@ describe("classifyStep autoOrient", () => {
     }));
     expect(plain.parts[0]!.layers.length).toBe(1);
     expect(plain.parts[0]!.flags).toEqual([
-      "POCKET NOT FROM TOP (cavity opens downward): floor Z 17.00, depth 5.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+      "POCKET NOT FROM TOP (second-side pocket, cavity opens downward): footprint (-30.00,-30.00)..(30.00,30.00) 60.00x60.00 mm, floor Z 17.00, depth 5.00 from the bottom face — no toolpath emitted in this setup; cut as second-side work after a flip",
     ]);
     const oriented = await teardown.track(classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
       mode: "manifest",

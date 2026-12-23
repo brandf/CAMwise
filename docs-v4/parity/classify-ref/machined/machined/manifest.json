@@ -815,6 +815,25 @@
     }
   ],
   "pocket_count": 4,
+  "bottom_features": [
+    {
+      "type": "drill",
+      "side": "bottom",
+      "footprint_mm": [
+        -47.5,
+        -30.5,
+        -42.5,
+        -25.5
+      ],
+      "depth_mm": 4,
+      "floor_z_mm": 4,
+      "centre_mm": [
+        -45,
+        -28
+      ],
+      "dia_mm": 5
+    }
+  ],
   "post_process": [
     {
       "feature": "tapered wall",
@@ -836,7 +855,7 @@
     "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 \u2014 freeform wall, Z span 6.00 mm",
     "THROUGH FEATURE MERGED WITH POCKET on top face \u2014 recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)",
     "POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) \u2014 Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.",
-    "HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00 \u2014 no toolpath emitted",
+    "HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00, depth 4.00 from the bottom face \u2014 second-side drill, no toolpath emitted in this setup; cut as second-side work after a flip",
     "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening"
   ]
 }

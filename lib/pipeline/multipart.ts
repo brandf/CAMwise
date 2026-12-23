@@ -826,6 +826,8 @@ export async function runMultiPart(
       layers: man.layers.map((L) => L.layer),
       holes: man.holes,
       pocket_count: man.pocket_count,
+      // Second-side census (v428bottomcensus), conditional.
+      ...(man.bottom_features ? { bottom_features: man.bottom_features } : {}),
       ...(p.autoSearch !== null ? { orientation_search: p.autoSearch } : {}),
     };
     partsOut.push(pOut);

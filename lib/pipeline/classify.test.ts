@@ -82,7 +82,14 @@
 // the only diffs. Re-baselined 2026-12-11
 // (v426pocketringwidth): loop_rings[].min_width_mm on the
 // five pocket rings (container 60/60, machined 20/37/20),
-// measured fresh — the only diffs.) The reference DXF
+// measured fresh — the only diffs. Re-baselined 2026-12-23
+// (v428bottomcensus, F2a): machined's blind_bottom D5 is
+// second-side work — the manifest gains the conditional
+// bottom_features census record, its HOLE NOT FROM TOP flag
+// gains depth + second-side naming, and the report gains the
+// Second-side work section; container P01/P02 (no bottom
+// features in the parity frame) byte-identical, measured
+// fresh — the only diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);

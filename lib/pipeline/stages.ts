@@ -394,6 +394,8 @@ function partInfoFromManifest(
     layers: man.layers.map((L) => L.layer),
     ...(searchResult !== undefined ? { orientation_search: searchResult } : {}),
     pocket_count: man.pocket_count,
+    // Second-side census (v428bottomcensus), conditional.
+    ...(man.bottom_features ? { bottom_features: man.bottom_features } : {}),
     // profile_tool_dia_mm: 0 until layout() (V4.6) fills it
     // from the pre-pass plan / fit-rule maxima.
     profile_tool_dia_mm: 0,

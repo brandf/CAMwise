@@ -54,6 +54,38 @@ export interface HoleInfo {
   z1: number;
 }
 
+/** One bottom-side feature in the second-side census
+ * (v428bottomcensus, F2a): a pocket or drill whose floor
+ * normal is -Z, so it opens on the bottom face (or on a
+ * bottom pocket's ceiling) and no toolpath in the top setup
+ * cuts it. The census names it as second-side work with its
+ * geometry — type, footprint, depth — so the agent reports
+ * it with evidence instead of silently omitting it; side-B
+ * toolpaths and flip planning are later slices (F2b/F2c).
+ * `footprint_mm` is [x1, y1, x2, y2] in the part's local
+ * frame (the pocket floor's bbox, or the drill disc's);
+ * `depth_mm` is from the bottom face for a pocket and from
+ * its opening for a drill; `floor_z_mm` is the pocket
+ * ceiling / drill top Z. Pocket records carry `area_mm2`
+ * (the floor face area — annular when a boss island stands
+ * in the pocket); drill records carry `centre_mm`/`dia_mm`,
+ * plus `start_depth_mm` (opening depth from the bottom
+ * face) when the drill opens on a bottom pocket's ceiling
+ * rather than the bottom face itself. Conditionally emitted
+ * (the V4.17 pattern): a one-sided part carries no
+ * bottom_features key at all, byte-identical to before. */
+export interface BottomFeature {
+  type: "pocket" | "drill";
+  side: "bottom";
+  footprint_mm: [number, number, number, number];
+  depth_mm: number;
+  floor_z_mm: number;
+  area_mm2?: number;
+  centre_mm?: [number, number];
+  dia_mm?: number;
+  start_depth_mm?: number;
+}
+
 /** One orientation candidate, per part (the orientation search
  * ranks all six axis-aligned orientations). `score` is the
  * ranked minutes + penalties (the number the search sorts by);
@@ -152,6 +184,11 @@ export interface PartInfo {
   orientation_search?: OrientationSearchResult;
   pack_rotate_z_deg: number;
   pocket_count: number;
+  /** The second-side census (v428bottomcensus): present only
+   * when the part has bottom-side features; absent on a
+   * one-sided part. Coordinates are the classifying frame's,
+   * like `holes`. */
+  bottom_features?: BottomFeature[];
   /** Null when the part has no profile layer (no kerf to
    * space by) or the layout is scene (no pre-pass ran). */
   profile_tool_dia_mm: number | null;

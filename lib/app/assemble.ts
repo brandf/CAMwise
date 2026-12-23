@@ -812,6 +812,8 @@ export function assembleSinglePart(
     stock: partManifest.stock,
     holes: partManifest.holes,
     pocket_count: partManifest.pocket_count,
+    // Second-side census (v428bottomcensus), conditional.
+    ...(partManifest.bottom_features ? { bottom_features: partManifest.bottom_features } : {}),
     post_process: partManifest.post_process,
     suggested_material: partManifest.suggested_material,
     tool_plan: flatToolPlan,
