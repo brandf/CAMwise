@@ -12,3 +12,4 @@ export * from "./format.ts";
 export * from "./plan.ts";
 export * from "./commands.ts";
 export * from "./view_build.ts";
+export * from "./mcp.ts";

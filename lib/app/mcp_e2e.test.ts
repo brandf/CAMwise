@@ -87,12 +87,16 @@ class LineReader {
     const queued = this.lines.shift();
     if (queued !== undefined) return queued;
     if (this.done) return "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
     return await Promise.race([
       new Promise<string>((resolve) => this.waiters.push(resolve)),
-      new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error("timed out waiting for process output line")), timeoutMs),
-      ),
-    ]);
+      new Promise<string>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("timed out waiting for process output line")),
+          timeoutMs,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
 }
 
@@ -170,7 +174,7 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
       expect(lines.length).toBe(1);
       expect(lines[0]!.transport).toBe("stdio");
       expect(lines[0]!.tools).toContain("readJob");
-      expect(["2025-06-18", "2025-03-26", "2024-11-05"]).toContain(lines[0]!.protocolVersion);
+      expect(["2025-06-18", "2025-03-26", "2024-11-05"]).toContain(lines[0]!.protocolVersion as string);
       expect(typeof lines[0]!.callMs).toBe("number");
       expectStructured(lines[0]!);
     },
