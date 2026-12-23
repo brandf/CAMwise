@@ -29,6 +29,7 @@
 // over the reordered layer list. The generator's
 // motion_time_s remains the measured number.
 
+import { fmt as classifyFmt } from "../geometry/index.ts";
 import {
   isRectangularBottomPocket,
   isThroughBottomFeature,
@@ -289,6 +290,52 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     }
   }
   if (flown.length === 0 || plans.length === 0) return false;
+
+  // Flag consistency (v428validation4sidebpin): the
+  // classifier flagged each bottom feature "no toolpath
+  // emitted in this setup; cut as second-side work after a
+  // flip" before this stage existed in the plan. A flown
+  // feature's own flag now names its SIDE_B layer instead —
+  // the flag stays (it is the second-setup warning) but no
+  // longer denies the toolpath the plan emits. Matching is
+  // by the flag's own geometry text (classifyFmt is the
+  // classifier's Python-faithful 2dp format) scoped to the
+  // feature's part prefix; not-flown features and other
+  // parts' flags stay byte-identical.
+  const STALE_FLAG_SUFFIX =
+    "no toolpath emitted in this setup; cut as second-side work after a flip";
+  for (const x of flown) {
+    const f = x.feature;
+    const needles =
+      f.type === "pocket"
+        ? [
+            "POCKET NOT FROM TOP",
+            `footprint (${classifyFmt(f.footprint_mm[0])},${classifyFmt(f.footprint_mm[1])})..` +
+              `(${classifyFmt(f.footprint_mm[2])},${classifyFmt(f.footprint_mm[3])})`,
+            `depth ${classifyFmt(f.depth_mm)} from the bottom face`,
+          ]
+        : f.centre_mm !== undefined
+          ? [
+              "HOLE NOT FROM TOP",
+              `dia ${classifyFmt(f.dia_mm ?? 0)} at ` +
+                `(${classifyFmt(f.centre_mm[0])},${classifyFmt(f.centre_mm[1])})`,
+            ]
+          : null;
+    if (needles === null) continue;
+    const idx = job.flags.findIndex(
+      (flag) =>
+        flag.includes(STALE_FLAG_SUFFIX) &&
+        needles.every((n) => flag.includes(n)) &&
+        (flag.startsWith(`[${x.part}] `) || !flag.startsWith("[")),
+    );
+    if (idx >= 0) {
+      job.flags[idx] = job.flags[idx]!.replace(
+        STALE_FLAG_SUFFIX,
+        `side-B toolpath emitted as ${x.layerName} in the flipped setup ` +
+          "(flip on the registration datum, then cut)",
+      );
+    }
+  }
 
   // Synthetic job layers (side-A sheet frame; the generator
   // mirrors them through the final flip datum).

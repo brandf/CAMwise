@@ -81,6 +81,27 @@
 // 150x100x10 packing failure is gone — F1 multi-sheet
 // (68dcabd3) splits P01/P02 across 2 sheets and succeeds;
 // sheet count/assignment/layout pinned, not just exit 0.
+//
+// v428validation4sidebpin re-pin (v4 ad0d4ea4, parent
+// adjudication 2026-12-23): tests 3/13/24 layers moved with
+// the intended F2 side-B synthesis (bottom census + flip
+// registration + side-B toolpaths) — the side-B slices'
+// scoped proof never ran validation-4, so the pins went
+// stale, not a regression. Test 3 two_part 6 -> 8
+// (+FLIP_REGISTRATION_D6.00, +P02 SIDE_B_POCKET_D3.00);
+// test 13 rc no-auto 7 -> 16 (+registration, +8 P02
+// SIDE_B_DRILL_D2.25_D1.55, bottom pockets not flown),
+// flags 17 -> 18 (+SIDE-B POCKET NOT FLOWN); test 24
+// kookabus 21 -> 38 (+registration, +12 SIDE_B pockets,
+// +4 SIDE_B drills), flags 192 -> 195 (+3 SIDE-B POCKET
+// NOT FLOWN), Plan A +EM4.76/EM1.59/EM3.17, changes 4 -> 8,
+// total 9546.7 -> 13484.8 (= 9546.7 + 2738.1 added-layer
+// seconds + 4 x 300 change seconds). Each test pins the
+// side-B/registration layer names explicitly so the count
+// cannot hide a swap. Flown features' NOT FROM TOP flags
+// now name their SIDE_B layer (synthesizeSideB rewrites
+// "no toolpath emitted in this setup"); not-flown pocket
+// flags keep the no-toolpath text.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -202,18 +223,36 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "3. two_part: 2 parts, 6 layers, 2 flags; suggested 180x80x10; spacing from plan A",
+    "3. two_part: 2 parts, 8 layers, 2 flags; suggested 180x80x10; spacing from plan A",
     () => {
       const r = plan("test/two_part.step", "multi_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
-      expect(j.layers.length).toBe(6);
+      // 6 + FLIP_REGISTRATION_D6.00 (side A) + P02 bottom
+      // pocket flown on side B (F2 side-B synthesis).
+      expect(j.layers.length).toBe(8);
+      expect(layerNames(j)).toEqual([
+        "FLIP_REGISTRATION_D6.00",
+        "P01_P01__DRILL_D6.00_THRU",
+        "P02_P02__FACING",
+        "P02_P02__DRILL_D8.00_THRU",
+        "P01_P01__POCKET_D4.00",
+        "P02_P02__SIDE_B_POCKET_D3.00",
+        "P01_P01__PROFILE_THRU",
+        "P02_P02__PROFILE_THRU",
+      ]);
       // +1 THICKNESS OPTIONS (F3 7bfe7004): 8/10 mm parts, no
       // material given.
       expect(j.flags.length).toBe(2);
       expect(j.flags[0]).toContain("POCKET NOT FROM TOP");
       expect(j.flags[0]).toContain("floor Z 3.00");
+      // The pocket flies on side B: the flag names its layer
+      // instead of denying the toolpath.
+      expect(j.flags[0]).toContain(
+        "side-B toolpath emitted as P02_P02__SIDE_B_POCKET_D3.00",
+      );
+      expect(j.flags[0]).not.toContain("no toolpath emitted");
       expect(j.flags[1]).toStartWith("THICKNESS OPTIONS:");
       expect(j.suggested_material).toEqual({ thickness: 10, x: 180, y: 80 });
       expect(j.spacing.profile_tools_from).toBe("plan A");
@@ -480,19 +519,49 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "13. real_container without --auto: 7 layers / 17 flags (Top pocket + holes flagged)",
+    "13. real_container without --auto: 16 layers / 18 flags (Top pocket + holes flagged)",
     () => {
       const r = plan("test/real_container.step", "rc_noauto", []);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(7);
-      // 16 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
-      expect(j.flags.length).toBe(17);
+      // 7 + FLIP_REGISTRATION_D6.00 + 8 P02 bottom drills
+      // flown on side B; the two bottom pockets are
+      // non-rectangular and not flown (F2 side-B synthesis).
+      expect(j.layers.length).toBe(16);
+      expect(
+        layerNames(j).filter(
+          (n) => n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"),
+        ),
+      ).toEqual([
+        "FLIP_REGISTRATION_D6.00",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_2",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_3",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_4",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_5",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_6",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_7",
+        "P02_P02__SIDE_B_DRILL_D2.25_D1.55_8",
+      ]);
+      // 16 + THICKNESS OPTIONS (F3 7bfe7004, no material
+      // given) + SIDE-B POCKET NOT FLOWN.
+      expect(j.flags.length).toBe(18);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
+      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(1);
       expect(partByLabel(j, "P01").layers.length).toBe(5);
       expect(partByLabel(j, "P02").layers).toEqual(["FACING", "PROFILE_THRU"]);
-      expect(j.flags.filter((f: string) => f.includes("POCKET NOT FROM TOP")).length).toBe(2);
-      expect(j.flags.filter((f: string) => f.includes("HOLE NOT FROM TOP")).length).toBe(8);
+      const pocketFlags = j.flags.filter((f: string) => f.includes("POCKET NOT FROM TOP"));
+      expect(pocketFlags.length).toBe(2);
+      // Not flown: pocket flags keep the no-toolpath text.
+      expect(pocketFlags.every((f: string) => f.includes("no toolpath emitted"))).toBe(true);
+      const holeFlags = j.flags.filter((f: string) => f.includes("HOLE NOT FROM TOP"));
+      expect(holeFlags.length).toBe(8);
+      // Flown: every hole flag names its side-B drill layer.
+      expect(
+        holeFlags.every((f: string) =>
+          f.includes("side-B toolpath emitted as P02_P02__SIDE_B_DRILL_D2.25_D1.55"),
+        ),
+      ).toBe(true);
     },
     FAST,
   );
@@ -760,21 +829,53 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "24. kookabus full: no crash; layers 21, flags 192; plan exists; spacing from plan A",
+    "24. kookabus full: no crash; layers 38, flags 195; plan exists; spacing from plan A",
     () => {
       const r = plan("test/external/kookabus-03-enclosure.step", "kookabus_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(3);
-      expect(j.layers.length).toBe(21);
-      // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
-      expect(j.flags.length).toBe(192);
+      // 21 + FLIP_REGISTRATION_D6.00 + 12 SIDE_B pockets +
+      // 4 SIDE_B drills (F2 side-B synthesis).
+      expect(j.layers.length).toBe(38);
+      expect(
+        layerNames(j).filter(
+          (n) => n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"),
+        ),
+      ).toEqual([
+        "FLIP_REGISTRATION_D6.00",
+        "P03_P03__SIDE_B_POCKET_D3.30",
+        "P01_P01__SIDE_B_POCKET_D15.00",
+        "P01_P01__SIDE_B_POCKET_D17.50",
+        "P02_P02__SIDE_B_POCKET_D7.40",
+        "P02_P02__SIDE_B_POCKET_D7.40_2",
+        "P02_P02__SIDE_B_POCKET_D7.40_3",
+        "P02_P02__SIDE_B_POCKET_D7.40_4",
+        "P02_P02__SIDE_B_POCKET_D7.40_5",
+        "P02_P02__SIDE_B_POCKET_D7.40_6",
+        "P02_P02__SIDE_B_POCKET_D7.70",
+        "P02_P02__SIDE_B_POCKET_D10.12",
+        "P01_P01__SIDE_B_POCKET_D21.20",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
+      ]);
+      // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material
+      // given) + 3 SIDE-B POCKET NOT FLOWN (one per part).
+      expect(j.flags.length).toBe(195);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
+      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(3);
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
-      // Tool order is first-use order: the facing runs EM9.53 first.
-      expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
-      expect(planA.tool_changes).toBe(4);
+      // Tool order is first-use order: the facing runs EM9.53
+      // first; EM4.76 (registration bore), EM1.59 (side-B
+      // pockets) and EM3.17 (side-B drills) are added by the
+      // side-B program.
+      expect(planA.tools.map((t: any) => t.id)).toEqual([
+        "EM9.53", "EM0.50", "EM1.00", "EM4.76", "EM1.59", "EM3.17",
+      ]);
+      expect(planA.tool_changes).toBe(8);
       // Combined re-pin (rebase onto the entry-count tip cc25441):
       // entry-count moves Plan A 9680.1 -> 9643.0 (-37.1, D0.60
       // 9 entries/level instead of 11 contours; the D0.60 layer
@@ -879,7 +980,12 @@ describe("VALIDATION.md §4 regressions", () => {
       // all other plan-A layers identical; solo CLI
       // identical invocation land 9546.7 / HEAD 9541.4,
       // layers 21/flags 191 both).
-      expect(planA.total_seconds).toBe(9546.7);
+      // v428validation4sidebpin re-pin: 9546.7 -> 13484.8
+      // (+3938.1 = 2738.1 added registration/side-B layer
+      // seconds + 4 extra tool changes x 300 s; measured
+      // fresh CLI --mode full on v4 ad0d4ea4, the deltas add
+      // exactly).
+      expect(planA.total_seconds).toBe(13484.8);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
