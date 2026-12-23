@@ -37,6 +37,11 @@ export type CamwiseErrorName =
   // MCP confirmation ladder (V5.7 library tools, lib/app/libtools.ts)
   | "confirmation_required"
   | "tool_never_allowed"
+  // MCP sessions/auth/localhost (V5.10, lib/app/mcp.ts)
+  | "mcp_session_required"
+  | "mcp_session_unknown"
+  | "mcp_session_already_initialized"
+  | "mcp_bind_forbidden"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

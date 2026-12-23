@@ -1,5 +1,6 @@
 // app/mcp.ts — the MCP head over the library (V5.1 transport
-// spike v428mcphello; V5.7 library tools v428libtools).
+// spike v428mcphello; V5.7 library tools v428libtools;
+// V5.10 sessions/auth/localhost v428mcpsessions).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
@@ -14,15 +15,35 @@
 //
 // Transport decision (measured, docs-v4/spike-mcp/SPIKE.md):
 // hand-rolled MCP JSON-RPC, zero new dependencies. The surface
-// a stateless tool server needs is small and stable —
+// a tool server needs is small and stable —
 // initialize / notifications/initialized / ping / tools/list /
 // tools/call — over two transports:
 //   - stdio: newline-delimited JSON-RPC (the local-agent
 //     default; stdout is protocol-only, logs go to stderr);
-//   - streamable HTTP: stateless POST /mcp on 127.0.0.1,
-//     JSON responses, no session id, GET/DELETE 405 (no
-//     server-initiated SSE stream in the spike), Origin
-//     checked against DNS rebinding.
+//   - streamable HTTP: POST /mcp on loopback only, JSON
+//     responses, GET 405 (no server-initiated SSE stream),
+//     DELETE terminates a session, Origin + Host checked
+//     against DNS rebinding.
+//
+// Session discipline (V5.10): initialize is a handshake, not a
+// greeting — it issues an unguessable session id and records
+// identity (clientInfo) + capability (the confirmation-ladder
+// tiers the session may call, derived from the generated
+// registry). Every later request must present that session:
+// Mcp-Session-Id header on HTTP (the streamable-HTTP rule),
+// params._meta.sessionId on either transport; on stdio the
+// connection itself is bound to its session, so presenting
+// none is presenting the connection's session, while a forged
+// id is still refused. No session (call before initialize,
+// HTTP call with no id) is refused mcp_session_required; a
+// forged/unknown/expired/terminated id mcp_session_unknown —
+// by name, before any tool runs. Sessions expire after an
+// idle TTL and DELETE terminates one immediately. The session
+// is identity + capability, not consent: confirm-tier tools
+// still require confirm:true inside a valid session (the
+// human approves outcomes, not click-driven setup). Binding
+// is localhost-only, enforced at startup: a non-loopback host
+// is refused mcp_bind_forbidden before anything listens.
 // The official SDK would add a dependency tree to serve the
 // same five methods; if V5.7's tool registry needs sampling /
 // elicitation / resumable SSE, that is the point to re-decide
@@ -224,65 +245,295 @@ async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise
   }
 }
 
-/** Handle one MCP JSON-RPC message. Returns null for
- * notifications (no response owed). Stateless: initialize is
- * answered the same on either transport, tools work without
- * ceremony — the spike measures transport, not session state. */
-export async function handleMcpMessage(message: unknown): Promise<JsonRpcResponse | null> {
-  if (typeof message !== "object" || message === null) {
-    return rpcError(null, -32600, "invalid request: not an object");
+/** Idle lifetime of a session; a request presenting an
+ * expired id is refused mcp_session_unknown, same as forged. */
+export const MCP_SESSION_TTL_MS = 30 * 60_000;
+
+/** What initialize issues: identity (who the client says it
+ * is) + capability (the ladder tiers this session may call,
+ * derived from the generated registry — never-tier is not a
+ * capability any session gets). */
+export interface McpSessionInfo {
+  id: string;
+  client: { name: string; version: string };
+  protocolVersion: string;
+  capabilities: { tools: { tiers: string[]; confirmationLadder: true } };
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+interface McpSession extends McpSessionInfo {
+  lastSeenMs: number;
+  initializedNotification: boolean;
+}
+
+export interface McpHandleOutcome {
+  /** Null for notifications (no response owed). */
+  response: JsonRpcResponse | null;
+  /** Set on initialize: the issued session id (the HTTP
+   * transport renders it as the Mcp-Session-Id header). */
+  sessionId?: string;
+  /** HTTP status for a refusal (400 missing / 404 unknown
+   * session, per streamable HTTP); 200 otherwise. */
+  httpStatus?: number;
+}
+
+function sessionRefusal(
+  id: JsonRpcId,
+  errorName: "mcp_session_required" | "mcp_session_unknown" | "mcp_session_already_initialized",
+  message: string,
+): McpHandleOutcome {
+  const code =
+    errorName === "mcp_session_required" ? -32001 : errorName === "mcp_session_unknown" ? -32002 : -32003;
+  return {
+    response: { jsonrpc: "2.0", id, error: { code, message, data: { error: errorName } } },
+    httpStatus: errorName === "mcp_session_unknown" ? 404 : 400,
+  };
+}
+
+function sessionInfo(session: McpSession): McpSessionInfo {
+  const { lastSeenMs: _lastSeenMs, initializedNotification: _initialized, ...info } = session;
+  return info;
+}
+
+/** The session-aware MCP dispatcher. One core per server:
+ * HTTP cores hold many sessions (presented by header/_meta);
+ * a connection-bound core (stdio) binds its one session to
+ * the connection, so a request presenting no id presents the
+ * connection's session — but a forged id is refused anywhere,
+ * and a call before initialize has no session to present. */
+export class McpServerCore {
+  private sessions = new Map<string, McpSession>();
+  private connectionSessionId: string | null = null;
+
+  constructor(
+    private options: {
+      connectionBound?: boolean;
+      sessionTtlMs?: number;
+      now?: () => number;
+    } = {},
+  ) {}
+
+  get sessionCount(): number {
+    this.prune();
+    return this.sessions.size;
   }
-  const msg = message as Record<string, unknown>;
-  const id = (msg.id ?? null) as JsonRpcId;
-  const isNotification = msg.id === undefined;
-  const method = msg.method;
-  if (typeof method !== "string") {
-    return isNotification ? null : rpcError(id, -32600, "invalid request: missing method");
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
-  const params = (msg.params ?? {}) as Record<string, unknown>;
-  switch (method) {
-    case "initialize": {
-      const wanted = params.protocolVersion;
-      const protocolVersion =
-        typeof wanted === "string" && (MCP_PROTOCOL_VERSIONS as readonly string[]).includes(wanted)
-          ? wanted
-          : MCP_PROTOCOL_VERSIONS[0];
-      return result(id, {
+
+  private prune(): void {
+    const ttl = this.options.sessionTtlMs ?? MCP_SESSION_TTL_MS;
+    const cutoff = this.now() - ttl;
+    for (const [id, session] of this.sessions) {
+      if (session.lastSeenMs <= cutoff) this.sessions.delete(id);
+    }
+    if (this.connectionSessionId && !this.sessions.has(this.connectionSessionId)) {
+      this.connectionSessionId = null;
+    }
+  }
+
+  /** Terminate a session (HTTP DELETE). False when the id is
+   * unknown/expired — the caller renders the named refusal. */
+  terminate(sessionId: string): boolean {
+    this.prune();
+    const existed = this.sessions.delete(sessionId);
+    if (this.connectionSessionId === sessionId) this.connectionSessionId = null;
+    return existed;
+  }
+
+  private presentedId(
+    params: Record<string, unknown>,
+    headerSessionId: string | null | undefined,
+  ): { presented: string | null; mismatch: boolean } {
+    const meta = params._meta as Record<string, unknown> | undefined;
+    const metaId = typeof meta?.sessionId === "string" ? meta.sessionId : null;
+    const headerId = headerSessionId ?? null;
+    return {
+      presented: headerId ?? metaId,
+      mismatch: headerId !== null && metaId !== null && headerId !== metaId,
+    };
+  }
+
+  /** Resolve the session a non-initialize request runs under,
+   * or the named refusal. Touches lastSeen on success. */
+  private resolveSession(
+    id: JsonRpcId,
+    params: Record<string, unknown>,
+    headerSessionId: string | null | undefined,
+  ): { session: McpSession } | { refusal: McpHandleOutcome } {
+    this.prune();
+    const { presented, mismatch } = this.presentedId(params, headerSessionId);
+    if (mismatch) {
+      return {
+        refusal: sessionRefusal(
+          id,
+          "mcp_session_unknown",
+          "Mcp-Session-Id header and params._meta.sessionId disagree — present the one session id initialize issued",
+        ),
+      };
+    }
+    const sessionId = presented ?? this.connectionSessionId;
+    if (sessionId === null) {
+      return {
+        refusal: sessionRefusal(
+          id,
+          "mcp_session_required",
+          "no MCP session: call initialize first and present the issued session id (Mcp-Session-Id header / params._meta.sessionId) on every later request",
+        ),
+      };
+    }
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return {
+        refusal: sessionRefusal(
+          id,
+          "mcp_session_unknown",
+          "unknown MCP session id (forged, expired, or terminated) — call initialize to start a new session",
+        ),
+      };
+    }
+    session.lastSeenMs = this.now();
+    session.lastSeenAt = new Date(session.lastSeenMs).toISOString();
+    return { session };
+  }
+
+  private initialize(
+    id: JsonRpcId,
+    params: Record<string, unknown>,
+    headerSessionId: string | null | undefined,
+  ): McpHandleOutcome {
+    this.prune();
+    const { presented } = this.presentedId(params, headerSessionId);
+    if (presented !== null) {
+      return this.sessions.has(presented)
+        ? sessionRefusal(
+            id,
+            "mcp_session_already_initialized",
+            "this session is already initialized — initialize once per session, then present the issued session id",
+          )
+        : sessionRefusal(
+            id,
+            "mcp_session_unknown",
+            "initialize presented an unknown session id — initialize without one to start a new session",
+          );
+    }
+    if (this.options.connectionBound && this.connectionSessionId !== null) {
+      return sessionRefusal(
+        id,
+        "mcp_session_already_initialized",
+        "this connection already has an initialized session — initialize once per connection",
+      );
+    }
+    const wanted = params.protocolVersion;
+    const protocolVersion =
+      typeof wanted === "string" && (MCP_PROTOCOL_VERSIONS as readonly string[]).includes(wanted)
+        ? wanted
+        : MCP_PROTOCOL_VERSIONS[0];
+    const clientInfo = (params.clientInfo ?? {}) as Record<string, unknown>;
+    const nowMs = this.now();
+    const session: McpSession = {
+      id: crypto.randomUUID(),
+      client: {
+        name: typeof clientInfo.name === "string" ? clientInfo.name : "unknown",
+        version: typeof clientInfo.version === "string" ? clientInfo.version : "",
+      },
+      protocolVersion,
+      capabilities: {
+        tools: {
+          tiers: [...new Set(MCP_TOOLS.map((tool) => tool.confirmationTier as string))],
+          confirmationLadder: true,
+        },
+      },
+      createdAt: new Date(nowMs).toISOString(),
+      lastSeenAt: new Date(nowMs).toISOString(),
+      lastSeenMs: nowMs,
+      initializedNotification: false,
+    };
+    this.sessions.set(session.id, session);
+    if (this.options.connectionBound) this.connectionSessionId = session.id;
+    return {
+      sessionId: session.id,
+      response: result(id, {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: MCP_SERVER_INFO,
-      });
-    }
-    case "ping":
-      return result(id, {});
-    case "tools/list":
-      return result(id, { tools: MCP_TOOLS });
-    case "tools/call":
-      return await callTool(id, params);
-    default:
-      if (isNotification) return null; // notifications/initialized, cancelled, ...
-      return rpcError(id, -32601, `method not found: ${method}`);
+        sessionId: session.id,
+        session: sessionInfo(session),
+      }),
+    };
   }
-}
 
-/** Parse + handle one text frame; a malformed frame is a
- * -32700 parse error and the server stays alive for the next. */
-export async function handleMcpText(text: string): Promise<JsonRpcResponse | null> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return rpcError(null, -32700, "parse error: frame is not valid JSON");
+  /** Handle one MCP JSON-RPC message under session discipline.
+   * `sessionId` is the transport-presented id (HTTP header);
+   * params._meta.sessionId is honored on either transport. */
+  async handle(
+    message: unknown,
+    options: { sessionId?: string | null } = {},
+  ): Promise<McpHandleOutcome> {
+    if (typeof message !== "object" || message === null) {
+      return { response: rpcError(null, -32600, "invalid request: not an object") };
+    }
+    const msg = message as Record<string, unknown>;
+    const id = (msg.id ?? null) as JsonRpcId;
+    const isNotification = msg.id === undefined;
+    const method = msg.method;
+    if (typeof method !== "string") {
+      return { response: isNotification ? null : rpcError(id, -32600, "invalid request: missing method") };
+    }
+    const params = (msg.params ?? {}) as Record<string, unknown>;
+    if (method === "initialize" && !isNotification) {
+      return this.initialize(id, params, options.sessionId);
+    }
+    if (isNotification) {
+      // Notifications owe no response, refused or not; a valid
+      // one touches its session, notifications/initialized is
+      // recorded as the lifecycle completing.
+      const resolved = this.resolveSession(id, params, options.sessionId);
+      if ("session" in resolved && method === "notifications/initialized") {
+        resolved.session.initializedNotification = true;
+      }
+      return { response: null };
+    }
+    const resolved = this.resolveSession(id, params, options.sessionId);
+    if ("refusal" in resolved) return resolved.refusal;
+    switch (method) {
+      case "ping":
+        return { response: result(id, {}) };
+      case "tools/list":
+        return { response: result(id, { tools: MCP_TOOLS }) };
+      case "tools/call":
+        return { response: await callTool(id, params) };
+      default:
+        return { response: rpcError(id, -32601, `method not found: ${method}`) };
+    }
   }
-  return await handleMcpMessage(parsed);
+
+  /** Parse + handle one text frame; a malformed frame is a
+   * -32700 parse error and the server stays alive. */
+  async handleText(
+    text: string,
+    options: { sessionId?: string | null } = {},
+  ): Promise<McpHandleOutcome> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { response: rpcError(null, -32700, "parse error: frame is not valid JSON") };
+    }
+    return await this.handle(parsed, options);
+  }
 }
 
 /** stdio transport: newline-delimited JSON-RPC on stdin/stdout.
- * Stdout is protocol-only. Resolves at stdin EOF (client
+ * Stdout is protocol-only. The connection is bound to the
+ * session initialize issues. Resolves at stdin EOF (client
  * disconnect is a clean shutdown, not an error). */
 export async function serveMcpStdio(
   input: AsyncIterable<Uint8Array> = process.stdin as AsyncIterable<Uint8Array>,
   write: (line: string) => void = (line) => process.stdout.write(line),
+  core: McpServerCore = new McpServerCore({ connectionBound: true }),
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -294,7 +545,7 @@ export async function serveMcpStdio(
     const trimmed = line.trim();
     if (!trimmed) return;
     queue = queue.then(async () => {
-      const response = await handleMcpText(trimmed);
+      const { response } = await core.handleText(trimmed);
       if (response) write(`${JSON.stringify(response)}\n`);
     });
   };
@@ -310,62 +561,117 @@ export async function serveMcpStdio(
   await queue;
 }
 
+/** Loopback hosts the HTTP transport may bind / be addressed
+ * by: 127.0.0.0/8, ::1, localhost. Everything else — 0.0.0.0,
+ * ::, a LAN address, a hostname — is not localhost. */
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.toLowerCase().replace(/^\[|\]$/g, "");
+  if (normalized === "localhost" || normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") {
+    return true;
+  }
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized);
+  return match !== null && match.slice(1).every((octet) => Number(octet) <= 255);
+}
+
 function isLocalOrigin(origin: string): boolean {
   try {
-    const host = new URL(origin).hostname;
-    return host === "127.0.0.1" || host === "localhost" || host === "::1";
+    return isLoopbackHost(new URL(origin).hostname);
   } catch {
     return false;
   }
 }
 
-/** Streamable-HTTP transport, stateless: POST /mcp answers
- * JSON (no session id — nothing to resume in the spike),
- * notifications get 202, GET/DELETE get 405 (no
- * server-initiated SSE stream). /healthz is the one non-MCP
- * route, for readiness/fallback detection. Localhost only:
- * the caller binds 127.0.0.1 and a non-local Origin is
- * refused (DNS-rebinding protection). */
-export async function mcpHttpHandler(req: Request): Promise<Response> {
-  const url = new URL(req.url);
-  if (url.pathname === "/healthz") {
-    return Response.json({ ok: true, server: MCP_SERVER_INFO });
-  }
-  if (url.pathname !== "/mcp") {
-    return Response.json({ ok: false, error: "not_found" }, { status: 404 });
-  }
-  const origin = req.headers.get("origin");
-  if (origin && !isLocalOrigin(origin)) {
-    return Response.json({ ok: false, error: "origin_forbidden" }, { status: 403 });
-  }
-  if (req.method !== "POST") {
-    return Response.json(
-      { jsonrpc: "2.0", id: null, error: { code: -32000, message: "method not allowed: stateless spike, POST only" } },
-      { status: 405, headers: { allow: "POST" } },
-    );
-  }
-  const response = await handleMcpText(await req.text());
-  if (response === null) return new Response(null, { status: 202 });
-  return Response.json(response);
+/** Streamable-HTTP transport over a session core: POST /mcp
+ * answers JSON, initialize carries the Mcp-Session-Id header,
+ * notifications get 202, DELETE terminates the presented
+ * session (204; missing id 400 mcp_session_required, unknown
+ * 404 mcp_session_unknown), GET gets 405 (no server-initiated
+ * SSE stream). /healthz is the one non-MCP route, for
+ * readiness/fallback detection. Localhost only: the caller
+ * binds loopback (enforced in startMcpHttpServer) and a
+ * non-local Origin or Host is refused (DNS rebinding). */
+export function createMcpHttpHandler(
+  core: McpServerCore = new McpServerCore(),
+): (req: Request) => Promise<Response> {
+  return async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    if (url.pathname === "/healthz") {
+      return Response.json({ ok: true, server: MCP_SERVER_INFO, sessions: core.sessionCount });
+    }
+    if (url.pathname !== "/mcp") {
+      return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+    }
+    const origin = req.headers.get("origin");
+    if (origin && !isLocalOrigin(origin)) {
+      return Response.json({ ok: false, error: "origin_forbidden" }, { status: 403 });
+    }
+    if (!isLoopbackHost(url.hostname)) {
+      return Response.json(
+        { ok: false, error: "origin_forbidden", message: `non-localhost Host refused: ${url.hostname}` },
+        { status: 403 },
+      );
+    }
+    const presented = req.headers.get("mcp-session-id");
+    if (req.method === "DELETE") {
+      if (!presented) {
+        return Response.json(
+          { ok: false, error: "mcp_session_required", message: "DELETE requires the Mcp-Session-Id header" },
+          { status: 400 },
+        );
+      }
+      if (!core.terminate(presented)) {
+        return Response.json(
+          { ok: false, error: "mcp_session_unknown", message: "unknown MCP session id" },
+          { status: 404 },
+        );
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (req.method !== "POST") {
+      return Response.json(
+        { jsonrpc: "2.0", id: null, error: { code: -32000, message: "method not allowed: POST or DELETE only" } },
+        { status: 405, headers: { allow: "POST, DELETE" } },
+      );
+    }
+    const outcome = await core.handleText(await req.text(), { sessionId: presented });
+    if (outcome.response === null) return new Response(null, { status: 202 });
+    return Response.json(outcome.response, {
+      status: outcome.httpStatus ?? 200,
+      headers: outcome.sessionId ? { "mcp-session-id": outcome.sessionId } : {},
+    });
+  };
 }
 
 export interface McpHttpServer {
   port: number;
+  host: string;
   url: string;
   stop: () => void;
 }
 
-/** Bind the HTTP transport. Port 0 = ephemeral (tests, probes);
- * host is pinned to loopback unless the caller insists. */
+/** Bind the HTTP transport, loopback only. Port 0 = ephemeral
+ * (tests, probes). A non-loopback host is refused by name
+ * (mcp_bind_forbidden) before anything listens — there is no
+ * flag that exposes confirm-tier writes off-box. */
 export function startMcpHttpServer(options: { port?: number; host?: string } = {}): McpHttpServer {
+  const host = options.host ?? "127.0.0.1";
+  if (!isLoopbackHost(host)) {
+    throw new CamwiseError(
+      "mcp_bind_forbidden",
+      `refusing to bind MCP HTTP server to non-localhost host ${JSON.stringify(host)} — loopback only (127.0.0.1, ::1, localhost)`,
+      1,
+    );
+  }
   const server = Bun.serve({
     port: options.port ?? 0,
-    hostname: options.host ?? "127.0.0.1",
-    fetch: mcpHttpHandler,
+    hostname: host,
+    fetch: createMcpHttpHandler(),
   });
+  const urlHost = host === "localhost" ? "127.0.0.1" : host.includes(":") ? `[${host.replace(/^\[|\]$/g, "")}]` : host;
   return {
     port: server.port!,
-    url: `http://127.0.0.1:${server.port}/mcp`,
+    host,
+    url: `http://${urlHost}:${server.port}/mcp`,
     stop: () => server.stop(true),
   };
 }
