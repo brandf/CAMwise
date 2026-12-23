@@ -40,8 +40,10 @@
 // activity.jsonl is excluded from snapshot, manifests, and
 // restore — it is the append-only flight recorder, and the
 // undo itself is logged there; threads.json (V5.4a anchored
-// discussion) is excluded the same way, since undoing an
-// agent action must not roll back the conversation about it.
+// discussion) and highlights.json (V5.5 pointing) are
+// excluded the same way, since undoing an agent action must
+// not roll back the conversation about it or what the agent
+// was pointing at.
 // Byte-equal means every other file. A plan into a fresh
 // out dir snapshots "absent" and its undo removes the
 // created dir. Undo refuses by name
@@ -60,10 +62,12 @@ import { CamwiseError, resolveHome } from "../model/index.ts";
 import { CONFIRMATION_LADDER } from "./libtools.ts";
 import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
 import { THREADS_FILE } from "./anchor_threads.ts";
+import { HIGHLIGHTS_FILE } from "./highlight_intents.ts";
 
 /** Job-dir files undo never snapshots/restores: the flight
- * recorder and the anchored discussion (see header). */
-const UNDO_EXEMPT = new Set([ACTIVITY_LOG_FILE, THREADS_FILE]);
+ * recorder, the anchored discussion, and highlight pointing
+ * (see header). */
+const UNDO_EXEMPT = new Set([ACTIVITY_LOG_FILE, THREADS_FILE, HIGHLIGHTS_FILE]);
 
 export const CONFIRM_TIMEOUT_DEFAULT_MS = 180_000;
 const POLL_MS = 100;
@@ -541,8 +545,8 @@ export function performUndo(id: string): UndoManifest {
   if (!manifest.existed) {
     rmSync(manifest.job_dir, { recursive: true, force: true });
   } else {
-    // Clear current contents except the flight recorder and
-    // the discussion threads, then restore the snapshot copy.
+    // Clear current contents except the flight recorder,
+    // discussion threads, and highlights; restore the snapshot.
     for (const name of readdirSync(manifest.job_dir)) {
       if (UNDO_EXEMPT.has(name)) continue;
       rmSync(join(manifest.job_dir, name), { recursive: true, force: true });

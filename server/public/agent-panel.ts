@@ -59,11 +59,29 @@
  * text is textContent-only. Composer/reply drafts and focus
  * survive poll re-renders; an unchanged payload does not
  * churn the DOM.
+ *
+ * Highlight intents (V5.5, v428highlight): the agent points
+ * at an anchored control/row/preview feature with an intent
+ * (show/problem/changed/suggest) via POST
+ * /api/jobs/:id/highlights; this panel renders each active
+ * highlight as a card in #agent-panel-highlights AND
+ * decorates the anchored element in place
+ * (data-agent-highlight=<intent> + intent class on the
+ * part/clamp SVG hook, feature chip, or registry control
+ * element). An anchor with no rendered element on this page
+ * (e.g. control/view3d away from Job prep — 3D objects carry
+ * no anchor yet) is named highlight_target_unsupported on
+ * its card, never re-pointed at something else; orphaned
+ * anchors render anchor_orphaned on their snapshot and
+ * decorate nothing. Supersede is named on the replacing
+ * card; Brandon dismisses from the card, clearing card +
+ * decoration. All highlight text is textContent-only;
+ * highlighting never mutates job state.
  */
 "use strict";
 
 import type {
-  AgentActivityEntry, AgentActivityJob, AgentPanel,
+  AgentActivityEntry, AgentActivityJob, AgentHighlight, AgentPanel,
   AgentPendingApproval, AgentThread, AgentUndoable,
 } from "./ui-types.ts";
 
@@ -207,7 +225,16 @@ const AgentPanelDock = (() => {
       class: "agent-panel-threads",
       "aria-label": "Discussion threads",
     });
-    aside.append(resize, header, threadsSection, body);
+    // Highlight section (V5.5): own container above threads,
+    // rendered from GET /api/jobs/:id/highlights on the poll;
+    // decorations on anchored elements are applied separately
+    // so preview re-renders re-decorate on the next poll.
+    const highlightsSection = el("section", {
+      id: "agent-panel-highlights",
+      class: "agent-panel-highlights",
+      "aria-label": "Agent highlights",
+    });
+    aside.append(resize, header, highlightsSection, threadsSection, body);
     main.parentElement.insertBefore(aside, main.nextSibling);
     mounted = aside;
 
@@ -284,6 +311,15 @@ const AgentPanelDock = (() => {
     const composerDrafts = new Map<string, string>();
     let threadSignature = "";
     let threadInFlight = false;
+
+    // ---- highlight UI state (V5.5) ----
+    let highlightJobId: string | null = null;
+    let highlights: AgentHighlight[] = [];
+    let highlightCorrupt: { lines: number; numbers: number[] } | null = null;
+    let highlightFetchError: string | null = null;
+    let highlightActionError: string | null = null;
+    let highlightSignature = "";
+    let highlightInFlight = false;
 
     /** The job whose preview is on screen, by its directory/API
      * id stamped on the preview host (jobs.ts). The Jobs list's
@@ -657,6 +693,227 @@ const AgentPanelDock = (() => {
       renderThreads();
     }
 
+
+    /** Elements a highlight decorates: every [data-anchor-id]
+     * match inside this job's preview host, or for control
+     * anchors the registry control element itself in the tab.
+     * Empty = no rendered element on this page (named
+     * highlight_target_unsupported on the card). */
+    function highlightTargets(h: AgentHighlight): Element[] {
+      const main = document.getElementById("tab-main");
+      if (!main || h.anchor_status === "orphaned") return [];
+      const quoted = h.anchor.id.split("\\").join("\\\\")
+        .split('"').join('\\"');
+      const anchored = [...main.querySelectorAll(
+        `[data-anchor-id="${quoted}"]`)].filter((node) => {
+        const host = node.closest("[data-job-id]");
+        return host && host.getAttribute("data-job-id") === highlightJobId;
+      });
+      if (anchored.length) return anchored;
+      if (h.anchor.kind === "control") {
+        const role = h.anchor.data_role.split("\\").join("\\\\")
+          .split('"').join('\\"');
+        return [...main.querySelectorAll(`[data-role="${role}"]`)];
+      }
+      return [];
+    }
+
+    /** Apply/clear in-place decorations from the active set.
+     * Runs every poll so a preview re-render (tab switch, job
+     * reopen) re-decorates; orphaned/dismissed/superseded
+     * highlights decorate nothing. */
+    function applyHighlightDecorations(): Set<string> {
+      const main = document.getElementById("tab-main");
+      const unsupported = new Set<string>();
+      if (!main) return unsupported;
+      for (const node of main.querySelectorAll("[data-agent-highlight]")) {
+        node.removeAttribute("data-agent-highlight");
+        node.removeAttribute("data-agent-highlight-id");
+        node.classList.remove("agent-highlight",
+          "agent-highlight-show", "agent-highlight-problem",
+          "agent-highlight-changed", "agent-highlight-suggest");
+      }
+      for (const h of highlights) {
+        if (h.status !== "active") continue;
+        const targets = highlightTargets(h);
+        if (!targets.length && h.anchor_status !== "orphaned") {
+          unsupported.add(h.id);
+        }
+        for (const node of targets) {
+          node.setAttribute("data-agent-highlight", h.intent);
+          node.setAttribute("data-agent-highlight-id", h.id);
+          node.classList.add("agent-highlight",
+            `agent-highlight-${h.intent}`);
+        }
+      }
+      return unsupported;
+    }
+
+    function renderHighlights(unsupported: Set<string>): void {
+      const active = highlights.filter((h) => h.status === "active");
+      const signature = JSON.stringify({
+        job: highlightJobId, active, corrupt: highlightCorrupt,
+        fetchError: highlightFetchError,
+        actionError: highlightActionError,
+        unsupported: [...unsupported].sort(),
+      });
+      if (signature === highlightSignature) return;
+      highlightSignature = signature;
+      highlightsSection.replaceChildren();
+      const head = el("div", { class: "agent-panel-threads-head" });
+      head.appendChild(el("h3", { class: "agent-panel-threads-title" },
+        "Highlights"));
+      if (highlightJobId) {
+        head.appendChild(el("code", { class: "agent-panel-threads-job" },
+          highlightJobId));
+      }
+      highlightsSection.appendChild(head);
+      if (highlightFetchError) {
+        highlightsSection.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-stale" },
+          highlightFetchError +
+          (active.length ? " — showing last synced highlights" : "")));
+      }
+      if (highlightActionError) {
+        highlightsSection.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-action-error" },
+          highlightActionError));
+      }
+      if (highlightCorrupt) {
+        highlightsSection.appendChild(el("p",
+          { class: "agent-panel-error" },
+          `highlights_corrupt: ${highlightCorrupt.lines} corrupt ` +
+          `${highlightCorrupt.lines === 1 ? "line" : "lines"} in highlights.json` +
+          (highlightCorrupt.numbers.length
+            ? ` (line ${highlightCorrupt.numbers.join(", ")})` : "")));
+      }
+      if (!active.length) {
+        highlightsSection.appendChild(el("p",
+          { class: "agent-panel-empty" },
+          highlightJobId
+            ? "No active highlights — the agent points here " +
+              "when it wants to show you something."
+            : "Open a job — agent highlights on it appear here."));
+        return;
+      }
+      for (const h of active) {
+        const card = el("section", {
+          class: `agent-panel-highlight agent-panel-highlight-${h.intent}`,
+          "data-highlight-id": h.id,
+          "data-anchor-id": h.anchor.id,
+          "data-intent": h.intent,
+        });
+        card.appendChild(el("p", { class: "agent-panel-thread-head" },
+          `${h.intent} · ${h.anchor.id}`));
+        if (h.message) {
+          card.appendChild(el("p", { class: "agent-panel-prose" },
+            h.message));
+        }
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `${h.author} · ${h.created_at}`));
+        if (h.supersedes) {
+          card.appendChild(el("p", { class: "agent-panel-card-meta" },
+            `supersedes ${h.supersedes}`));
+        }
+        if (h.anchor_status === "orphaned") {
+          card.appendChild(el("p", { class: "agent-panel-error" },
+            `anchor_orphaned: ${h.anchor.id} is no longer in ` +
+            "this job — the highlight stays on its original " +
+            "anchor, never re-pointed."));
+        } else if (unsupported.has(h.id)) {
+          card.appendChild(el("p", { class: "agent-panel-error" },
+            `highlight_target_unsupported: no element for ` +
+            `${h.anchor.id} on this page — shown here, ` +
+            "never re-pointed."));
+        }
+        const actions = el("div", { class: "agent-panel-actions" });
+        const dismiss = el("button",
+          { type: "button", "data-action": "dismiss-highlight" },
+          "Dismiss");
+        dismiss.addEventListener("click",
+          () => void dismissHighlight(h.id));
+        actions.appendChild(dismiss);
+        card.appendChild(actions);
+        highlightsSection.appendChild(card);
+      }
+    }
+
+    async function dismissHighlight(highlightId: string): Promise<void> {
+      if (!highlightJobId) return;
+      try {
+        const resp = await fetch(
+          `/api/jobs/${encodeURIComponent(highlightJobId)}/highlights/` +
+          `${encodeURIComponent(highlightId)}/dismiss`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ author: "Brandon" }),
+          },
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          throw new Error(
+            `${data.error || `http_${resp.status}`}: ` +
+            `${data.message || resp.statusText || "request failed"}`,
+          );
+        }
+        highlightActionError = null;
+      } catch (e) {
+        highlightActionError = (e as Error).message;
+      }
+      highlightSignature = "";
+      renderHighlights(applyHighlightDecorations());
+      void loadHighlights();
+    }
+
+    async function loadHighlights(): Promise<void> {
+      const discovered = discoverThreadJobId();
+      if (discovered && discovered !== highlightJobId) {
+        highlightJobId = discovered;
+        highlights = [];
+        highlightCorrupt = null;
+      }
+      if (!highlightJobId) {
+        renderHighlights(applyHighlightDecorations());
+        return;
+      }
+      if (highlightInFlight) return;
+      highlightInFlight = true;
+      const jobId = highlightJobId;
+      try {
+        const resp = await fetch(
+          `/api/jobs/${encodeURIComponent(jobId)}/highlights`,
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          throw new Error(
+            `${data.error || `http_${resp.status}`}: ` +
+            `${data.message || resp.statusText || "request failed"}`,
+          );
+        }
+        if (highlightJobId === jobId) {
+          highlights = Array.isArray(data.highlights)
+            ? data.highlights : [];
+          highlightCorrupt = data.error === "highlights_corrupt"
+            ? {
+                lines: data.corrupt_lines || 0,
+                numbers: Array.isArray(data.corrupt_line_numbers)
+                  ? data.corrupt_line_numbers : [],
+              }
+            : null;
+          highlightFetchError = null;
+        }
+      } catch (e) {
+        if (highlightJobId === jobId) {
+          highlightFetchError =
+            `agent_highlights_unavailable: ${(e as Error).message}`;
+        }
+      } finally {
+        highlightInFlight = false;
+      }
+      renderHighlights(applyHighlightDecorations());
+    }
+
     function clientLabel(e: AgentActivityEntry): string {
       return e.client.version
         ? `${e.client.name} ${e.client.version}`
@@ -924,25 +1181,30 @@ const AgentPanelDock = (() => {
       if (!document.hidden) {
         void load();
         void loadThreads();
+        void loadHighlights();
       }
     }, POLL_MS);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) {
         void load();
         void loadThreads();
+        void loadHighlights();
       }
     });
 
     refresh.addEventListener("click", () => {
       void load();
       void loadThreads();
+      void loadHighlights();
     });
     apply();
     body.appendChild(el("p", { class: "agent-panel-empty" },
       "Loading agent activity…"));
     renderThreads();
+    renderHighlights(new Set());
     void load();
     void loadThreads();
+    void loadHighlights();
   }
 
   return { mount };

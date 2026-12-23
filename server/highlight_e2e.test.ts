@@ -38,6 +38,8 @@
 // ~/workspace/tmp-scratch.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test server/highlight_e2e.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync, cpSync, existsSync, mkdirSync, readFileSync,
   readdirSync, rmSync, statSync, writeFileSync,
@@ -254,7 +256,7 @@ function cardText(id: string): Promise<string> {
   return evalJs(`(() => {
     const card = document.querySelector(
       '#agent-panel-highlights [data-highlight-id=${JSON.stringify(id)}]');
-    return card ? card.textContent.replace(/\s+/g, ' ').trim() : '';
+    return card ? card.textContent.replace(/\\s+/g, ' ').trim() : '';
   })()`);
 }
 function decoration(anchorId: string): Promise<string | null> {

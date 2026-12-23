@@ -71,6 +71,13 @@ export type CamwiseErrorName =
   | "thread_already_resolved"
   | "thread_not_resolved"
   | "thread_body_required"
+  // Highlight intents (V5.5, lib/app/highlight_intents.ts):
+  // unknown intent / unknown or non-active highlight refuse
+  // by name; corrupt lines surface named, never thrown.
+  | "highlight_intent_unknown"
+  | "highlight_not_found"
+  | "highlight_not_active"
+  | "highlights_corrupt"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

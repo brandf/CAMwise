@@ -95,6 +95,13 @@ import {
   appendThreadMessage, createThread, readJobAnchors, readThreads,
   setThreadResolved,
 } from "../lib/app/anchor_threads.ts";
+// Highlight intents (V5.5): the agent points at an anchored
+// control/row/preview feature (show/problem/changed/suggest),
+// stored append-only in highlights.json; Brandon dismisses
+// from the panel. Highlighting writes no other job file.
+import {
+  createHighlight, dismissHighlight, readHighlights,
+} from "../lib/app/highlight_intents.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -979,6 +986,9 @@ const THREAD_ERROR_STATUS: Record<string, number> = {
   thread_body_required: 400,
   thread_already_resolved: 409,
   thread_not_resolved: 409,
+  highlight_not_found: 404,
+  highlight_intent_unknown: 400,
+  highlight_not_active: 409,
 };
 
 function threadErrorResponse(e: unknown): Response {
@@ -1071,6 +1081,74 @@ async function handleThreadAction(
       dir, threadId, action === "resolve", { author: body?.author },
     );
     return jsonResponse({ ok: true, thread });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Highlights for a job (V5.5): GET /api/jobs/:id/highlights.
+ * Read-only; all statuses (panel renders active), each with
+ * anchor_status anchored|orphaned (anchor_orphaned by name,
+ * snapshot unmoved), supersede named both ways, corrupt
+ * highlights.json lines as highlights_corrupt + numbers. */
+async function handleHighlights(id: string): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  try {
+    const { highlights, corruptLines } = readHighlights(dir);
+    return jsonResponse({
+      ok: true,
+      highlights,
+      corrupt_lines: corruptLines.length,
+      ...(corruptLines.length > 0
+        ? {
+            error: "highlights_corrupt",
+            corrupt_line_numbers: corruptLines.slice(0, 20),
+          }
+        : {}),
+    });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Emit a highlight intent (V5.5): POST /api/jobs/:id/highlights
+ * {anchor_id, intent, message, author}. Supersedes the
+ * anchor's active highlight (named in the response);
+ * anchor_unknown / highlight_intent_unknown refuse by name;
+ * the only job file written is highlights.json. */
+async function handleCreateHighlight(id: string, req: Request): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  const body = await req.json().catch(() => null) as
+    { anchor_id?: unknown; intent?: unknown; message?: unknown;
+      author?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const highlight = await createHighlight(dir, {
+      anchorId: body.anchor_id, intent: body.intent,
+      message: body.message, author: body.author,
+    });
+    return jsonResponse({ ok: true, highlight }, 201);
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Dismiss a highlight (V5.5): POST
+ * /api/jobs/:id/highlights/:highlightId/dismiss {author}.
+ * Non-active refuses highlight_not_active (409). */
+async function handleDismissHighlight(
+  id: string, highlightId: string, req: Request,
+): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  const body = await req.json().catch(() => ({})) as
+    { author?: unknown } | null;
+  try {
+    const highlight = await dismissHighlight(
+      dir, highlightId, { author: body?.author });
+    return jsonResponse({ ok: true, highlight });
   } catch (e) {
     return threadErrorResponse(e);
   }
@@ -1989,6 +2067,15 @@ async function handleRequest(req: Request): Promise<Response> {
           (parts[5] === "messages" || parts[5] === "resolve" || parts[5] === "reopen"))
         return await handleThreadAction(
           id, decodeURIComponent(parts[4]!), parts[5], req,
+        );
+      if (parts.length === 4 && parts[3] === "highlights" && req.method === "GET")
+        return await handleHighlights(id);
+      if (parts.length === 4 && parts[3] === "highlights" && req.method === "POST")
+        return await handleCreateHighlight(id, req);
+      if (parts.length === 6 && parts[3] === "highlights" &&
+          req.method === "POST" && parts[5] === "dismiss")
+        return await handleDismissHighlight(
+          id, decodeURIComponent(parts[4]!), req,
         );
       if (parts.length === 4 && parts[3] === "rerun" && req.method === "POST")
         return await handleRerun(id);

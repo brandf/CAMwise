@@ -1306,6 +1306,7 @@ aside.agent-panel.collapsed .agent-panel-resize { display: none; }
 }
 aside.agent-panel.collapsed .agent-panel-title,
 aside.agent-panel.collapsed .agent-panel-refresh,
+aside.agent-panel.collapsed .agent-panel-highlights,
 aside.agent-panel.collapsed .agent-panel-threads,
 aside.agent-panel.collapsed .agent-panel-body { display: none; }
 .agent-panel-empty { color: var(--muted); }
@@ -1390,6 +1391,28 @@ aside.agent-panel.collapsed .agent-panel-body { display: none; }
 .jobs-feature-anchor:hover { border-color: var(--accent); }
 .jobs-feature-anchor:focus-visible,
 [data-anchor-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Highlight intents (V5.5): agent pointing cards in the panel
+ * + in-place decoration of the anchored element. Intent
+ * colors: show accent, problem danger, changed warn,
+ * suggest success. Decoration is outline + soft background
+ * so SVG hooks, feature chips, and controls all read. */
+.agent-panel-highlights { border-bottom: 1px solid var(--border); padding: 0.5em 0; }
+.agent-panel-highlight {
+  border: 1px solid var(--border); border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-highlight-problem { border-left-color: var(--danger); }
+.agent-panel-highlight-changed { border-left-color: var(--warn-border); }
+.agent-panel-highlight-suggest { border-left-color: var(--success); }
+.agent-highlight { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-highlight-problem { outline-color: var(--danger); }
+.agent-highlight-changed { outline-color: var(--warn-border); }
+.agent-highlight-suggest { outline-color: var(--success); }
+button.agent-highlight, div.agent-highlight { background: var(--accent-soft); }
+button.agent-highlight-problem { background: var(--danger-bg); }
+button.agent-highlight-changed { background: var(--warn-bg); }
+button.agent-highlight-suggest { background: var(--success-bg); }
 @media (max-width: 720px) {
   body, body.agent-panel-collapsed { padding-right: 1em; }
   aside.agent-panel, aside.agent-panel.collapsed {

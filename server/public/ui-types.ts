@@ -197,6 +197,25 @@ export interface AgentThread {
   created_at: string;
   updated_at: string;
 }
+/** One highlight intent as GET /api/jobs/:id/highlights
+ * returns it (V5.5). anchor is the current anchor when
+ * anchored, the creation snapshot unchanged when orphaned
+ * (anchor_error "anchor_orphaned", never re-pointed);
+ * supersedes/superseded_by name the replacement both ways. */
+export interface AgentHighlight {
+  id: string;
+  anchor: AgentThreadAnchor;
+  anchor_status: "anchored" | "orphaned";
+  anchor_error?: "anchor_orphaned";
+  intent: "show" | "problem" | "changed" | "suggest";
+  message: string;
+  author: string;
+  status: "active" | "dismissed" | "superseded";
+  supersedes: string | null;
+  superseded_by?: string;
+  created_at: string;
+  updated_at: string;
+}
 export interface AgentActivityJob {
   id: string;
   activity: {
