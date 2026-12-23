@@ -3,12 +3,15 @@
 // The Bun CLI has no built-in WebGPU (navigator.gpu does not exist
 // in Bun), so the CLI's GPU backend is Google's Dawn via the npm
 // `webgpu` package — exact pin `webgpu@0.6.2`, a prebuilt N-API
-// addon (dawn.node) exposing `create()` (V4_SCOPE.md §6, SPIKE.md
-// §1–§2). One WGSL path: the device acquired here runs the same
-// GPU_SHADER_WGSL as the browser backend (lib/execution/sim_gpu.ts).
+// addon (dawn.node) exposing `create()` (V4_SCOPE.md §6;
+// docs-v4/spike-compute/SPIKE.md — §§11–12 in v4, §§1–10 incl.
+// the §1–§2 route evidence on the v4-compute branch only). One
+// WGSL path: the device acquired here runs the same GPU_SHADER_WGSL
+// as the browser backend (lib/execution/sim_gpu.ts).
 //
-// Acquisition, step by step (mirrors the spike probe,
-// docs-v4/spike-compute/probe-062.ts `acquireDawn`):
+// Acquisition, step by step (mirrors the spike probe's
+// `acquireDawn` in docs-v4/spike-compute/probe-062.ts — that
+// probe exists only on the v4-compute branch, not in v4):
 //   1. Dynamically import the `webgpu` package. Dynamic, not
 //      static: the browser bundle never reaches this module, and a
 //      static import would load the native addon at module load
@@ -34,12 +37,14 @@
 //      and throws a named error.
 //   6. Lifetime: dispose() destroys the device and removes the
 //      navigator.gpu reference this module installed — else the
-//      process hangs (SPIKE.md §2). Dispose is idempotent.
+//      process hangs (spike-compute SPIKE.md §2, v4-compute
+//      branch only). Dispose is idempotent.
 //
 // What this module does NOT do: pick the backend (compute.ts
 // detectBackend), choose the Vulkan driver (the system Vulkan
 // loader finds lavapipe via /usr/share/vulkan/icd.d/; the bundled
-// ICD is the separate bundling spike, V4_SIM_SPEC.md §9.3), or
+// ICD/loader proof is docs-v4/spike-compute/SPIKE.md §§11–12,
+// V4_SIM_SPEC.md §9.3), or
 // run a sim (simulateGpu in sim_gpu.ts takes the device).
 
 /** The info requestAdapterInfo() returns (empty when the adapter

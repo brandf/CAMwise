@@ -24,8 +24,10 @@
 //      back 42) and a non-computing adapter (the null backend) is
 //      treated as no adapter — a named error, never a fake device.
 //   3. Else, the virtual GPU → "lavapipe" (Bun CLI, bundled ICD)
-//      or "swiftshader" (browser) — those kinds land with the
-//      bundling spike (spec §9.3), not here.
+//      or "swiftshader" (browser) — those kinds are not here;
+//      the bundling proof (spec §9.3) is
+//      docs-v4/spike-compute/SPIKE.md §§11–12 (bundled ICD +
+//      loader PASS; 12.4 MB bundle + documented mesa install).
 //   4. Else, a NAMED ERROR (never a silent CPU fallback): the error
 //      names the missing piece and the install step.
 //

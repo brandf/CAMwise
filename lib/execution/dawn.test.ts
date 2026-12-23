@@ -4,9 +4,10 @@
 // the same input the spike probe measured) runs its GPU sim through
 // the library — createComputeBackend("dawn").run() — and the result
 // is compared against the CPU oracle (simulateAll) with the banded
-// comparison at tol 0.1 mm, as the probe measured (results-062.json:
-// banded 0/0). The raw numbers now match the probe's too: under the
-// B7 stock-top rule (6dddc6e — topMm = tallest CUT part's z_top
+// comparison at tol 0.1 mm, as the probe measured (banded 0/0;
+// raw output results-062.json, v4-compute branch only). The raw
+// numbers now match the probe's too: under the B7 stock-top rule
+// (6dddc6e — topMm = tallest CUT part's z_top
 // 9.5 mm, never the suggested board thickness 10 mm) the library
 // packs the same 3,521 segments the probe packed at topMm 9.5
 // (re-measured v426r3gpupins; the pre-B7 pin counted the above-top
@@ -18,7 +19,8 @@
 // silently: a missing GPU backend is a missing backend, not a
 // passing test. Each test that acquires a device disposes it in a
 // finally (device.destroy + navigator.gpu removal), or the test
-// process hangs (SPIKE.md §2).
+// process hangs (docs-v4/spike-compute/SPIKE.md §2, v4-compute
+// branch only; §§11–12 are in v4).
 
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
