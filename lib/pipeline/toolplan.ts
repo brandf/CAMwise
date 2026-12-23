@@ -75,6 +75,13 @@ import {
 } from "../model/index.ts";
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import {
+  DEFAULT_TOOL_CRIB,
+  resolveToolDefaults,
+  type ResolvedToolDefaults,
+  type ToolCrib,
+  type ToolDefaultsSource,
+} from "../model/index.ts";
+import {
   DESCRIPTOR_BBOX_SIDE_CAP_MM,
   DESCRIPTOR_COORD_CAP_MM,
   DESCRIPTOR_PERIM_CAP_MM,
@@ -138,6 +145,10 @@ export interface ToolplanSettings {
   /** V4.21d: the flute direction the through-cut (profile) tools carry, or null for a
    * plain endmill (the default). Only the profile layers swap — pockets keep plain endmills. */
   through_cut_flute: FluteDirection | null;
+  /** Resolved per-tool crib/config defaults (v428toolcrib),
+   * by tool id — only tools some source touched. Absent/empty
+   * = planner defaults everywhere (byte-identical plans). */
+  tool_defaults?: Record<string, ResolvedToolDefaults>;
   /** F11: the per-layer cut direction from the resolved config
    * (toolplanSettings' second argument). Absent/null = unconfigured:
    * planTools emits NO cut_direction key and the layer defaults to
@@ -206,6 +217,14 @@ export function toolplanSettings(
    * estProfile can mirror the generator's grain flip;
    * absent/null leaves the settings without the field. */
   grainDirection?: GrainDirection | null,
+  /** The tool crib (v428toolcrib): per-tool defaults from the
+   * home tools.json crib, resolved against cfg here — config
+   * overrides win, crib next, planner defaults last. Absent =
+   * DEFAULT_TOOL_CRIB (standard sizes, no feeds recorded), so
+   * plans are byte-identical to pre-crib. An override naming
+   * an unknown tool refuses tool_crib_unknown_tool here,
+   * before any planning. */
+  crib?: ToolCrib | null,
 ): ToolplanSettings {
   const st: ToolplanSettings = { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
   if (cutDirection !== undefined && cutDirection !== null) st.cut_direction = cutDirection;
@@ -229,6 +248,7 @@ export function toolplanSettings(
   if (cfg.ball_nose_dia_mm !== undefined) st.ball_nose_dia_mm = cfg.ball_nose_dia_mm;
   if (cfg.ball_nose_scallop_mm !== undefined) st.ball_nose_scallop_mm = cfg.ball_nose_scallop_mm;
   if (cfg.through_cut_flute !== undefined) st.through_cut_flute = cfg.through_cut_flute;
+  st.tool_defaults = resolveToolDefaults(crib ?? DEFAULT_TOOL_CRIB, cfg);
   return st;
 }
 
@@ -356,13 +376,79 @@ export function standardEndmillSizesMm(st: ToolplanSettings): number[] {
   return [...sizes].sort((a, b) => a - b);
 }
 
-export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
+/** Resolved crib/config defaults for a tool id (v428toolcrib),
+ * first matching id wins (a fluted EC6.35 falls back to the
+ * plain EM6.35 crib entry). Empty when no source touched it. */
+function toolDefaultsFor(st: ToolplanSettings, ids: string[]): ResolvedToolDefaults {
+  for (const id of ids) {
+    const d = st.tool_defaults?.[id];
+    if (d) return d;
+  }
+  return { sources: {} };
+}
+
+type DefaultsSourceMap = NonNullable<PlanTool["defaults_source"]>;
+
+/** The rates every make* shares, crib-aware (v428toolcrib):
+ * resolved per-tool defaults (override > config > crib) over
+ * the settings globals over the planner formula. Sources are
+ * recorded only for non-planner-default values; a plunge
+ * derived as feed/3 inherits the feed's source. Stepover is
+ * returned as pct (null = caller derives its own, e.g. the
+ * ball-nose scallop stepover). */
+function cribRates(
+  st: ToolplanSettings,
+  ids: string[],
+  diaMm: number,
+): {
+  feed: number;
+  plunge: number;
+  spindle: number;
+  stepdown: number;
+  stepoverPct: number | null;
+  defaultsSource: DefaultsSourceMap | undefined;
+} {
+  const d = toolDefaultsFor(st, ids);
+  const sources: DefaultsSourceMap = {};
+  let feed = d.feed_mm_s ?? st.feed_mm_s;
+  const feedSource = d.sources.feed_mm_s ?? (st.feed_mm_s !== null ? "config" as ToolDefaultsSource : undefined);
+  if (feed === null || feed === undefined) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
+  else if (feedSource) sources.feed_mm_s = feedSource;
+  let plunge = d.plunge_mm_s ?? st.plunge_mm_s;
+  const plungeSource = d.sources.plunge_mm_s ?? (st.plunge_mm_s !== null ? "config" as ToolDefaultsSource : feedSource);
+  if (plunge === null || plunge === undefined) plunge = feed / 3.0;
+  if (plungeSource && (d.plunge_mm_s !== undefined || st.plunge_mm_s !== null || sources.feed_mm_s)) {
+    sources.plunge_mm_s = plungeSource;
+  }
+  const spindle = d.spindle_rpm ?? st.spindle_rpm;
+  if (d.sources.spindle_rpm) sources.spindle_rpm = d.sources.spindle_rpm;
+  const stepdown = Math.min(d.stepdown_mm ?? st.stepdown_mm, 0.5 * diaMm);
+  if (d.sources.stepdown_mm) sources.stepdown_mm = d.sources.stepdown_mm;
+  const stepoverPct = d.stepover_pct ?? null;
+  if (d.sources.stepover_pct) sources.stepover_mm = d.sources.stepover_pct;
+  return {
+    feed,
+    plunge,
+    spindle,
+    stepdown,
+    stepoverPct,
+    defaultsSource: Object.keys(sources).length > 0 ? sources : undefined,
+  };
+}
+
+export function makeEndmill(
+  diaMm: number,
+  st: ToolplanSettings,
+  /** Crib lookup ids (v428toolcrib); default the EM id. A
+   * fluted variant passes [EC<dia>, EM<dia>]. */
+  lookupIds?: string[],
+): PlanTool {
   const diaIn = diaMm / INCH_TO_MM;
-  let feed = st.feed_mm_s;
-  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
-  let plunge = st.plunge_mm_s;
-  if (plunge === null) plunge = feed / 3.0;
-  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const id = `EM${pyFormatFixed(diaMm, 2)}`;
+  const rates = cribRates(st, lookupIds ?? [id], diaMm);
+  const feed = rates.feed;
+  const plunge = rates.plunge;
+  const stepdown = rates.stepdown;
   // Tool labels use the tool's native designation, compact:
   // an imperial endmill is "1/4in" — not "6.35 mm", not
   // "quarter-inch". Metric fine sizes are named in mm —
@@ -373,16 +459,17 @@ export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
     ? `End Mill ${inchName(diaIn)}in`
     : `End Mill ${pyFormatFixed(diaMm, 2)} mm`;
   return {
-    id: `EM${pyFormatFixed(diaMm, 2)}`,
+    id,
     kind: "endmill",
     dia_mm: pyRound(diaMm, 4),
     name,
     feed_mm_s: pyRound(feed, 2),
     plunge_mm_s: pyRound(plunge, 2),
-    spindle_rpm: Math.trunc(st.spindle_rpm),
+    spindle_rpm: Math.trunc(rates.spindle),
     stepdown_mm: pyRound(stepdown, 3),
-    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
   };
 }
 
@@ -399,8 +486,11 @@ export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
  * without an id collision; the name states the flute, so the
  * report and the manifest name the bit on the shelf. */
 export function makeFlutedEndmill(diaMm: number, flute: FluteDirection, st: ToolplanSettings): PlanTool {
-  const plain = makeEndmill(diaMm, st);
   const prefix = flute === "compression" ? "EC" : flute === "up-cut" ? "EU" : "ED";
+  const plain = makeEndmill(diaMm, st, [
+    `${prefix}${pyFormatFixed(diaMm, 2)}`,
+    `EM${pyFormatFixed(diaMm, 2)}`,
+  ]);
   const word = flute === "compression" ? "Compression" : flute === "up-cut" ? "Up-Cut" : "Down-Cut";
   return {
     ...plain,
@@ -431,22 +521,21 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
   if (typeof diaMm !== "number" || !Number.isFinite(diaMm) || diaMm <= 0) {
     throw new Error(`tool diameter must be a positive finite number (got ${diaMm})`);
   }
-  let feed = st.feed_mm_s;
-  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
-  let plunge = st.plunge_mm_s;
-  if (plunge === null) plunge = feed / 3.0;
+  const id = `VB${angleDeg}-${pyFormatFixed(diaMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
   return {
-    id: `VB${angleDeg}-${pyFormatFixed(diaMm, 2)}`,
+    id,
     kind: "v-bit",
     dia_mm: pyRound(diaMm, 4),
     angle_deg: angleDeg,
     name: `V-Bit ${angleDeg}° ${pyFormatFixed(diaMm, 2)} mm`,
-    feed_mm_s: pyRound(feed, 2),
-    plunge_mm_s: pyRound(plunge, 2),
-    spindle_rpm: Math.trunc(st.spindle_rpm),
-    stepdown_mm: pyRound(Math.min(st.stepdown_mm, 0.5 * diaMm), 3),
-    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
   };
 }
 
@@ -476,28 +565,31 @@ export function vcarveFlatEndmillDiaMm(vbitDiaMm: number, st: ToolplanSettings):
  * drills); tool_number is assigned at plan assembly (0 here). */
 export function makeBallNosePlanTool(diaMm: number, st: ToolplanSettings): PlanTool {
   const diaIn = diaMm / INCH_TO_MM;
-  let feed = st.feed_mm_s;
-  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
-  let plunge = st.plunge_mm_s;
-  if (plunge === null) plunge = feed / 3.0;
-  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const id = `BN${pyFormatFixed(diaMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
   const inchSizes = new Set(st.standard_endmills_in.map((i) => pyRound(i * INCH_TO_MM, 4)));
   const name = inchSizes.has(pyRound(diaMm, 4))
     ? `Ball Nose ${inchName(diaIn)}in`
     : `Ball Nose ${pyFormatFixed(diaMm, 2)} mm`;
   const R = diaMm / 2;
-  const stepover = Math.min(Math.sqrt(8 * R * st.ball_nose_scallop_mm), 0.5 * diaMm);
+  // A recorded crib/override stepover_pct wins over the
+  // scallop-derived finish stepover (the operator recorded
+  // it for this tool); absent, the scallop rule stands.
+  const stepover = rates.stepoverPct !== null
+    ? (diaMm * rates.stepoverPct) / 100.0
+    : Math.min(Math.sqrt(8 * R * st.ball_nose_scallop_mm), 0.5 * diaMm);
   return {
-    id: `BN${pyFormatFixed(diaMm, 2)}`,
+    id,
     kind: "ball-nose",
     dia_mm: pyRound(diaMm, 4),
     name,
-    feed_mm_s: pyRound(feed, 2),
-    plunge_mm_s: pyRound(plunge, 2),
-    spindle_rpm: Math.trunc(st.spindle_rpm),
-    stepdown_mm: pyRound(stepdown, 3),
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
     stepover_mm: pyRound(stepover, 3),
     tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
   };
 }
 
@@ -516,46 +608,59 @@ export function makeBullNosePlanTool(diaMm: number, cornerRadiusMm: number, st: 
     throw new Error(`bull-nose corner radius must be in (0, ${diaMm / 2}) mm for a ${diaMm} mm tool (got ${cornerRadiusMm})`);
   }
   const diaIn = diaMm / INCH_TO_MM;
-  let feed = st.feed_mm_s;
-  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
-  let plunge = st.plunge_mm_s;
-  if (plunge === null) plunge = feed / 3.0;
-  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const id = `BR${pyFormatFixed(diaMm, 2)}R${pyFormatFixed(cornerRadiusMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
   const inchSizes = new Set(st.standard_endmills_in.map((i) => pyRound(i * INCH_TO_MM, 4)));
   const diaName = inchSizes.has(pyRound(diaMm, 4))
     ? `${inchName(diaIn)}in`
     : `${pyFormatFixed(diaMm, 2)} mm`;
   return {
-    id: `BR${pyFormatFixed(diaMm, 2)}R${pyFormatFixed(cornerRadiusMm, 2)}`,
+    id,
     kind: "bull-nose",
     dia_mm: pyRound(diaMm, 4),
     corner_radius_mm: pyRound(cornerRadiusMm, 3),
     name: `Bull-Nose ${diaName} R${pyFormatFixed(cornerRadiusMm, 2)}`,
-    feed_mm_s: pyRound(feed, 2),
-    plunge_mm_s: pyRound(plunge, 2),
-    spindle_rpm: Math.trunc(st.spindle_rpm),
-    stepdown_mm: pyRound(stepdown, 3),
-    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
   };
 }
 
 export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
-  let plunge = st.plunge_mm_s;
-  if (plunge === null) plunge = Math.min(10.0, Math.max(4.0, 1.5 * diaMm));
-  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const id = `D${pyFormatFixed(diaMm, 2)}`;
+  const d = toolDefaultsFor(st, [id]);
+  const sources: DefaultsSourceMap = {};
+  // A drill's rate is its plunge; a crib/override feed_mm_s
+  // recorded for the drill is that same rate.
+  let plunge = d.plunge_mm_s ?? d.feed_mm_s ?? st.plunge_mm_s;
+  const plungeSource = d.sources.plunge_mm_s ?? d.sources.feed_mm_s
+    ?? (st.plunge_mm_s !== null ? "config" as ToolDefaultsSource : undefined);
+  if (plunge === null || plunge === undefined) plunge = Math.min(10.0, Math.max(4.0, 1.5 * diaMm));
+  else if (plungeSource) {
+    sources.feed_mm_s = plungeSource;
+    sources.plunge_mm_s = plungeSource;
+  }
+  const spindle = d.spindle_rpm ?? st.spindle_rpm;
+  if (d.sources.spindle_rpm) sources.spindle_rpm = d.sources.spindle_rpm;
+  const stepdown = Math.min(d.stepdown_mm ?? st.stepdown_mm, 0.5 * diaMm);
+  if (d.sources.stepdown_mm) sources.stepdown_mm = d.sources.stepdown_mm;
   return {
-    id: `D${pyFormatFixed(diaMm, 2)}`,
+    id,
     kind: "drill",
     dia_mm: pyRound(diaMm, 4),
     name: `Drill ${pyFormatFixed(diaMm, 2)} mm`,
     feed_mm_s: pyRound(plunge, 2),
     plunge_mm_s: pyRound(plunge, 2),
-    spindle_rpm: Math.trunc(st.spindle_rpm),
+    spindle_rpm: Math.trunc(spindle),
     stepdown_mm: pyRound(stepdown, 3),
     stepover_mm: 0.0,
     tool_number: 0,
     peck: true,
+    ...(Object.keys(sources).length > 0 ? { defaults_source: sources } : {}),
   };
 }
 
@@ -26898,8 +27003,9 @@ export function replanJob(
   cfg: ToolplanConfig,
   cutDirection?: CutDirection | null,
   planId = "",
+  crib?: ToolCrib | null,
 ): PlanJobLayersResult {
-  const settings = toolplanSettings(cfg, cutDirection);
+  const settings = toolplanSettings(cfg, cutDirection, null, crib);
   return planJobLayers(
     structuredClone(job.layers),
     job.parts ?? [],

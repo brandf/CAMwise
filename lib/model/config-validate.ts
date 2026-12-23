@@ -67,6 +67,11 @@ import type {
 } from "./config.ts";
 import type { ToolEntry, ToolsFile } from "./tools.ts";
 import { isFluteDirection } from "./tools.ts";
+import {
+  validateToolCribEntry,
+  validateToolFeeds,
+  type ToolCrib,
+} from "./tool_crib.ts";
 
 export const INCH_TO_MM = 25.4;
 
@@ -495,117 +500,14 @@ export function assertRealTTrack(machine: Machine): void {
 
 // ---------------------------------------------------------------- tools
 
-const TOOL_ID_RE = /^(EM|D)(\d+\.\d+)$/;
-const NATIVE_LABEL_RE = /^(\d+\/\d+)in$|^(\d+(?:\.\d+)?)\s*mm$/;
+const TOOLS_FILE_KEYS = new Set(["version", "notes", "tools"]);
 
-const TOOL_KEYS = new Set(["id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute"]);
-const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
-const TOOLS_FILE_KEYS = new Set(["version", "tools"]);
-
-/** The diameter encoded in a manifest tool id, e.g. EM6.35 ->
- * 6.35, plus its prefix (EM/D). */
-function idDiameter(toolId: unknown, where: string): [number, string] {
-  const match = TOOL_ID_RE.exec(typeof toolId === "string" ? toolId : "");
-  if (match === null) {
-    configFail(
-      `${where}: tool id ${JSON.stringify(toolId)} is not a manifest tool id — expected 'EM<dia>' for an endmill or 'D<dia>' for a drill, e.g. EM6.35, D2.25`,
-    );
-  }
-  return [Number.parseFloat(match[2]!), match[1]!];
-}
-
-/** The v1.0.1 rule: the label is the tool's native
- * designation. "1/4in" for an imperial endmill, "2.25 mm" /
- * "0.50 mm" for metric tools and drills — and it must agree
- * with dia_mm, so a mislabelled tool is caught instead of
- * silently displayed. */
-function checkNativeLabel(label: unknown, diaMm: number, where: string): void {
-  if (typeof label !== "string" || label.trim() === "") {
-    configFail(
-      `${where}: 'native_label' must be a non-empty string, e.g. '1/4in' or '2.25 mm'`,
-    );
-  }
-  const match = NATIVE_LABEL_RE.exec(label.trim());
-  if (match === null) {
-    configFail(
-      `${where}: 'native_label' ${JSON.stringify(label)} is not a native designation — expected e.g. '1/4in' or '2.25 mm'`,
-    );
-  }
-  let labelledMm: number;
-  if (match[1] !== undefined) {
-    const [num, den] = match[1].split("/").map(Number);
-    labelledMm = (num! / den!) * INCH_TO_MM;
-  } else {
-    labelledMm = Number.parseFloat(match[2]!);
-  }
-  if (Math.abs(labelledMm - diaMm) > DIA_TOLERANCE_MM) {
-    configFail(
-      `${where}: 'native_label' ${JSON.stringify(label)} is ${labelledMm.toFixed(2)} mm but 'dia_mm' is ${diaMm} mm`,
-    );
-  }
-}
-
+/** One tools.json entry = one crib entry (v428toolcrib):
+ * the validation lives in tool_crib.ts, shared with the crib
+ * loader; here the refusal maps to config_error (the legacy
+ * loader's name), there to tool_crib_invalid. */
 function validateTool(entry: Record<string, unknown>, where: string, keyId?: string): void {
-  checkKeys(entry, TOOL_KEYS, new Set(["id", "kind", "dia_mm", "native_label"]), where);
-  const toolId = entry["id"];
-  if (keyId !== undefined && toolId !== keyId) {
-    configFail(`${where}: entry id ${JSON.stringify(toolId)} does not match its key ${JSON.stringify(keyId)}`);
-  }
-  const [diaFromId, prefix] = idDiameter(toolId, where);
-  const dia = requireNum(entry, "dia_mm", where, 0, true);
-  if (Math.abs(dia - diaFromId) > DIA_TOLERANCE_MM) {
-    configFail(
-      `${where}: tool ${toolId}: 'dia_mm' ${dia} does not match the diameter in its id (${diaFromId} mm) — the id is the diameter`,
-    );
-  }
-  const kind = entry["kind"];
-  const expectedKind = prefix === "EM" ? "endmill" : "drill";
-  if (kind !== expectedKind) {
-    configFail(
-      `${where}: tool ${toolId}: 'kind' must be ${JSON.stringify(expectedKind)} for a ${prefix} id, got ${JSON.stringify(kind)}`,
-    );
-  }
-  // V4.21d: the flute direction is an endmill property — a drill
-  // has no flutes, and a value outside the three directions is a
-  // hard error, never a silent default: a wrong flute would
-  // mis-record which bit cuts the through-cuts.
-  if ("flute" in entry) {
-    const flute = entry["flute"];
-    if (flute !== null && !isFluteDirection(flute)) {
-      configFail(
-        `${where}: tool ${toolId}: 'flute' must be "up-cut", "down-cut" or "compression", got ${JSON.stringify(flute)}`,
-      );
-    }
-    if (flute !== null && flute !== undefined && kind !== "endmill") {
-      configFail(
-        `${where}: tool ${toolId}: 'flute' is an endmill property — a drill has no flutes`,
-      );
-    }
-  }
-  checkNativeLabel(entry["native_label"], dia, where);
-  if ("feeds" in entry) {
-    const feeds = entry["feeds"];
-    if (!isObj(feeds)) configFail(`${where}: feeds: expected an object`);
-    checkKeys(feeds, FEEDS_KEYS, new Set(), `${where}: feeds`);
-    for (const key of ["feed_mm_s", "plunge_mm_s", "stepdown_mm"]) {
-      if (key in feeds) requireNum(feeds, key, `${where}: feeds`, 0, true);
-    }
-    if ("spindle_rpm" in feeds) {
-      const rpm = feeds["spindle_rpm"];
-      if (!isInt(rpm) || (rpm as number) <= 0) {
-        configFail(`${where}: feeds: 'spindle_rpm' must be a positive integer, got ${JSON.stringify(rpm)}`);
-      }
-    }
-    if ("stepover_pct" in feeds) {
-      const pct = feeds["stepover_pct"];
-      if (!isNum(pct) || !(pct > 0 && pct <= 100)) {
-        configFail(`${where}: feeds: 'stepover_pct' must be > 0 and <= 100, got ${JSON.stringify(pct)}`);
-      }
-    }
-  }
-  if ("notes" in entry && typeof entry["notes"] !== "string") {
-    configFail(`${where}: 'notes' must be a string`);
-  }
+  validateToolCribEntry(entry, where, configFail, keyId);
 }
 
 /** Load and validate tools.json from the home dir. Returns a
@@ -855,7 +757,7 @@ const TOOLPLAN_KEYS = new Set([
   "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct", "tool_change_seconds",
   "max_overcut_mm_per_side",
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
-  "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute",
+  "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -927,6 +829,17 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       out[key] = v;
     } else if (key === "tool_change_seconds" || key === "finish_allowance_mm" || key === "max_endmill_ratio" || key === "max_endmill_floor_mm" || key === "max_overcut_mm_per_side") {
       requireNum(value, key, where, 0);
+      out[key] = v;
+    } else if (key === "tool_overrides") {
+      // Per-tool config overrides (v428toolcrib): id -> feeds
+      // block, same shape as a crib entry's feeds. Whether the
+      // id names a known tool is checked against the crib at
+      // plan time (tool_crib_unknown_tool) — the config file
+      // alone does not know the crib.
+      if (!isObj(v)) configFail(`${where}: 'tool_overrides' must be an object keyed by tool id`);
+      for (const toolId of Object.keys(v)) {
+        validateToolFeeds(v[toolId], `${where}: tool_overrides[${JSON.stringify(toolId)}]`, configFail);
+      }
       out[key] = v;
     } else if (key === "through_cut_flute") {
       // V4.21d: the flute direction the through-cut tools carry —
@@ -1280,6 +1193,10 @@ export interface ResolveConfigInput {
   configFile?: RunConfig | null;
   /** The home preferences.json (for the z_zero fallback only). */
   preferences?: Preferences | null;
+  /** The tool crib the run plans from (v428toolcrib),
+   * loaded by the caller from the home tools.json (or the
+   * snapshot on a rerun). Absent = default crib downstream. */
+  toolCrib?: ToolCrib | null;
   /** CLI flags — they win over the config file. */
   cli?: {
     material?: string | null;
@@ -1335,6 +1252,13 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     base.toolplan = { ...base.toolplan, ...tp };
     if (tp.tabs) base.toolplan.tabs = { ...prevTabs, ...tp.tabs };
   }
+  // Crib provenance (v428toolcrib): which toolplan keys the
+  // config file actually set — an explicit config
+  // spindle/stepdown/stepover wins over the crib, a merged
+  // code default does not. The crib itself rides along for
+  // toolplanSettings.
+  base.toolplan.explicit_keys = file?.toolplan ? Object.keys(file.toolplan) : [];
+  if (input.toolCrib) base.tool_crib = input.toolCrib;
 
   // Material: CLI wins, then the config file's material string,
   // then its stock_size_mm as "WxDxT".

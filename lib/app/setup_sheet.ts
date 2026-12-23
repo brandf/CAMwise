@@ -46,6 +46,7 @@ import {
   type Job,
   type Plan,
   type PlacedClamp,
+  type ToolDefaultsSource,
   type Workholding,
 } from "../model/index.ts";
 import { buildFlipRegistration } from "../pipeline/index.ts";
@@ -92,6 +93,12 @@ export interface SetupTool {
   stepdown_mm: number;
   stepover_mm: number;
   layers: string[];
+  /** Provenance (v428toolcrib): present only when a crib
+   * entry, global config, or per-tool config override
+   * supplied a value — absent = planner defaults. */
+  defaults_source?: Partial<
+    Record<"feed_mm_s" | "plunge_mm_s" | "spindle_rpm" | "stepdown_mm" | "stepover_mm", ToolDefaultsSource>
+  >;
 }
 
 export interface SetupLayer {
@@ -299,6 +306,7 @@ export function buildSetupSheet(
       stepdown_mm: src.stepdown_mm,
       stepover_mm: src.stepover_mm,
       layers: layersInOrder.filter((l) => l.tool_id === src.id).map((l) => l.layer),
+      ...(src.defaults_source ? { defaults_source: { ...src.defaults_source } } : {}),
     });
   };
   for (const l of layersInOrder) pushTool(l.tool_id);
@@ -500,6 +508,20 @@ export function validateSetupSheet(packet: unknown): string[] {
   ) {
     problems.push("activity_log malformed");
   }
+  if (Array.isArray(p.tools_in_order)) {
+    for (const t of p.tools_in_order) {
+      if (
+        t.defaults_source !== undefined &&
+        (t.defaults_source === null ||
+          typeof t.defaults_source !== "object" ||
+          !Object.values(t.defaults_source).every(
+            (v) => v === "crib" || v === "config" || v === "config-override",
+          ))
+      ) {
+        problems.push(`tools_in_order ${t.tool_id} defaults_source malformed`);
+      }
+    }
+  }
   if (!p.preflight || !Array.isArray(p.preflight.missing_stages)) {
     problems.push("preflight.missing_stages missing");
   }
@@ -596,10 +618,13 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
   lines.push("## Tools in order");
   if (packet.tools_in_order.length === 0) lines.push("- none planned");
   for (const t of packet.tools_in_order) {
+    const provenance = t.defaults_source
+      ? `; defaults from ${Object.entries(t.defaults_source).map(([k, v]) => `${k}=${v}`).join(", ")}`
+      : "";
     lines.push(
       `${t.sequence}. T${t.tool_number} ${t.tool_id} ${t.name} (${t.kind}, dia ${fmt(t.dia_mm)} mm) — ` +
         `feed ${fmt(t.feed_mm_s)} mm/s, plunge ${fmt(t.plunge_mm_s)} mm/s, ${fmt(t.spindle_rpm)} rpm, ` +
-        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}`,
+        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}${provenance}`,
     );
   }
   lines.push("");

@@ -36,6 +36,9 @@ import {
   loadPreferences,
   loadRunConfigFile,
   loadTools,
+  loadToolCrib,
+  cribFromSnapshotTools,
+  resolveToolDefaults,
   resolveConfig,
   resolveHome,
   type ConfigSnapshot,
@@ -149,15 +152,26 @@ export function planConfig(
     configFile = loadRunConfigFile(ctx.configPath).config;
   }
   const preferences = loadPreferences(ctx.home);
+  // Tool crib (v428toolcrib): the home tools.json crib the
+  // planner reads per-tool defaults from. Loaded here, before
+  // the run, so an invalid crib refuses tool_crib_invalid
+  // before any output is written; missing/empty = default
+  // crib. Config overrides win over it downstream.
+  const toolCrib = loadToolCrib(ctx.home);
   const config = resolveConfig({
     configFile,
     preferences,
+    toolCrib,
     cli: {
       material: asOptStr(args["material"]),
       minTool: asNum(args["min-tool"], 0),
       only: typeof args["only"] === "string" ? args["only"] : null,
     },
   });
+  // Fail fast on an override naming an unknown tool
+  // (tool_crib_unknown_tool) before the pipeline spends
+  // minutes or writes anything.
+  resolveToolDefaults(toolCrib, config.toolplan);
   return { config, configFile };
 }
 
@@ -704,9 +718,15 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
   // re-planning the as-is guess.
   const orientChoice =
     typeof cliFlags["orient_choice"] === "string" ? cliFlags["orient_choice"] : null;
+  // Rerun crib (v428toolcrib): the snapshotted tools.json is
+  // authoritative, never the live home — the rerun reproduces
+  // the recorded plan even after the live crib changes.
+  const snapshotLibraries = isObj(snapshot["libraries"]) ? snapshot["libraries"] : {};
+  const snapshotTools = isObj(snapshotLibraries["tools"]) ? snapshotLibraries["tools"] : {};
   const replayConfig = resolveConfig({
     configFile: replayConfigFile,
     preferences: loadPreferences(ctx.home),
+    toolCrib: cribFromSnapshotTools(snapshotTools["contents"]),
     cli: { material, minTool, only },
   });
   const oldToolpaths = manifest["toolpaths"] ?? null;

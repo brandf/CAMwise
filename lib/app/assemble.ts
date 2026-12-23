@@ -303,10 +303,11 @@ const INIT_HINT = "run 'camwise init' to create it from the shipped examples";
  * (mldxf.py _snapshot_libraries): each entry carries its
  * version where the file has one (machine/tools/clamps;
  * preferences has none), the sha256 of the file bytes, and
- * the validated contents. A missing/invalid home never fails
- * a plan — the pipeline does not read the libraries — but the
- * absence is recorded explicitly in the snapshot, never
- * silently defaulted. */
+ * the validated contents. The snapshot itself is best-effort
+ * (absence recorded explicitly, never silently defaulted);
+ * the one library the pipeline reads is tools.json as the
+ * tool crib (v428toolcrib, loaded in planConfig, where an
+ * invalid crib refuses tool_crib_invalid before outputs). */
 export function snapshotLibraries(home?: string | null): { libraries: Record<string, LibraryEntry>; home: string | null } {
   const h = home ?? resolveHome();
   const libraries: Record<string, LibraryEntry> = {};
@@ -395,7 +396,8 @@ export function buildConfigSnapshot(
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
-      "config file (--config)",
+      "tool crib (home tools.json per-tool defaults, v428toolcrib)",
+      "config file (--config; toolplan.tool_overrides win over the crib)",
       "CLI flags",
     ],
     z_zero: zZero,
@@ -420,7 +422,8 @@ export function buildConfigSnapshot(
     libraries,
     notes: [
       "preferences.json is recorded for provenance and supplies the Z-zero fallback (docs-v3/z_zero.md); " +
-        "nothing else in it affects the run — the run's effective config is code defaults + the --config file + CLI flags.",
+        "nothing else in it affects the run — the run's effective config is code defaults + the tool crib " +
+        "(home tools.json per-tool defaults) + the --config file + CLI flags.",
     ],
   };
   const machineEntry = libraries["machine"];
@@ -899,7 +902,7 @@ export function assembleSinglePart(
   // the flat layers above; the settings come from the
   // resolved config the run used.
   const toolPlan = job.tool_plan;
-  const settings = toolplanSettings(input.config.toolplan, input.config.cut_direction, input.config.grain_direction);
+  const settings = toolplanSettings(input.config.toolplan, input.config.cut_direction, input.config.grain_direction, input.config.tool_crib);
   const flatLayersForTxt = flatLayers as unknown as Parameters<typeof manifestTxt>[1];
   if (mode !== "dxf" && toolPlan.plans.length > 0) {
     // manifestTxt looks the plan's layers up by name, so the

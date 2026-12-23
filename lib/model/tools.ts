@@ -123,9 +123,13 @@ export interface PlanToolEntry {
 /** Feed/spindle override recorded on an inventory tool. Absent
  * means "use the planner defaults". */
 export interface ToolFeeds {
-  feed_mm_s: number;
-  plunge_mm_s: number;
-  spindle_rpm: number;
+  feed_mm_s?: number;
+  plunge_mm_s?: number;
+  spindle_rpm?: number;
+  /** Crib stepdown default (v428toolcrib); absent = planner. */
+  stepdown_mm?: number;
+  /** Crib stepover default, percent of diameter. */
+  stepover_pct?: number;
 }
 
 /** One entry in the home's tools.json library (mldxf_config.py

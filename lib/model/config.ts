@@ -14,6 +14,7 @@ export type { CutDirection };
 // except the z_zero fallback.
 
 import type { FluteDirection } from "./tools.ts";
+import type { ToolCrib, ToolOverride } from "./tool_crib.ts";
 
 /** How a clamp holds the sheet (V3.16 contact-balance model).
  * top_down = hold-down at a point + lateral resistance via
@@ -217,6 +218,19 @@ export interface ToolplanConfig {
    * endmills. Feeds/speeds do not model grain, so the flute changes which tool cuts,
    * never the estimate. */
   through_cut_flute?: FluteDirection | null;
+  /** Per-tool config overrides (v428toolcrib): tool id ->
+   * feeds/stepdown/stepover_pct, winning over the tool crib
+   * and the global values above. The id must name a crib or
+   * default-crib tool (tool_crib_unknown_tool otherwise). */
+  tool_overrides?: Record<string, ToolOverride>;
+  /** Internal provenance (v428toolcrib): the toolplan keys
+   * the config file actually set, recorded by resolveConfig
+   * so crib resolution can tell an explicit config
+   * spindle/stepdown/stepover (wins over crib) from a merged
+   * code default (crib wins). Absent on a hand-built cfg:
+   * every key present counts as explicit. Never written to
+   * a config file (validateToolplan rejects it there). */
+  explicit_keys?: string[];
 }
 
 /** The --config file (mldxf_config.py). Every field is optional:
@@ -298,6 +312,12 @@ export interface ResolvedConfig {
   pin_diameter_mm: number;
   tol_mm: number;
   toolplan: ToolplanConfig;
+  /** The tool crib the run plans from (v428toolcrib): the
+   * home tools.json crib loaded by planConfig (default crib
+   * when none recorded), or the snapshotted crib on a rerun.
+   * Absent on a hand-built config: the default crib applies
+   * in toolplanSettings. */
+  tool_crib?: ToolCrib;
   /** Minimum remaining web between profile cuts (layout.py
    * web_min_mm, default 5). The clamp margin must be bigger
    * than this — the margin band is the web on the outside. */

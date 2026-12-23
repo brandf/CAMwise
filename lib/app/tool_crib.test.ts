@@ -207,8 +207,8 @@ describe(`v428toolcrib bench container replan from crib (e2e leg, replan)${SKIP}
   test.skipIf(!HAVE_BENCH)("default crib replan is deep-equal to current config plan, pin exact", () => {
     const job = benchJob("container");
     const cfg = prefsCfg(job);
-    const current = replanJob(job as never, cfg);
-    const fromCrib = replanJob(job as never, cfg, null, "", DEFAULT_TOOL_CRIB);
+    const current = replanJob(job as never, cfg as never);
+    const fromCrib = replanJob(job as never, cfg as never, null, "", DEFAULT_TOOL_CRIB);
     expect(fromCrib.plans).toEqual(current.plans);
     expect(fromCrib.plans[0]!.cutting_seconds).toBeCloseTo(240.6, 1);
     expect(fromCrib.plans[0]!.change_seconds).toBe(120);
@@ -217,10 +217,10 @@ describe(`v428toolcrib bench container replan from crib (e2e leg, replan)${SKIP}
   test.skipIf(!HAVE_BENCH)("config override changes exactly the overridden tool, surfaced in setup packet", () => {
     const job = benchJob("container");
     const cfg = prefsCfg(job);
-    const current = replanJob(job as never, cfg, null, "", DEFAULT_TOOL_CRIB);
+    const current = replanJob(job as never, cfg as never, null, "", DEFAULT_TOOL_CRIB);
     const overridden = replanJob(
       job as never,
-      { ...cfg, tool_overrides: { "EM3.17": { feed_mm_s: 20 } } },
+      { ...cfg, tool_overrides: { "EM3.17": { feed_mm_s: 20 } } } as never,
       null, "", DEFAULT_TOOL_CRIB,
     );
     for (let i = 0; i < current.plans.length; i++) {
@@ -229,7 +229,11 @@ describe(`v428toolcrib bench container replan from crib (e2e leg, replan)${SKIP}
         if (tool.id === "EM3.17") {
           expect(tool.feed_mm_s).toBe(20);
           expect(tool.defaults_source?.feed_mm_s).toBe("config-override");
-          expect({ ...tool, feed_mm_s: before.feed_mm_s, defaults_source: undefined })
+          // Plunge derives as feed/3 from the overridden feed
+          // (the planner's standing derivation); every other
+          // field is the pre-override tool exactly.
+          expect(tool.plunge_mm_s).toBeCloseTo(20 / 3, 2);
+          expect({ ...tool, feed_mm_s: before.feed_mm_s, plunge_mm_s: before.plunge_mm_s, defaults_source: undefined })
             .toEqual({ ...before, defaults_source: undefined });
         } else {
           expect(tool).toEqual(before);

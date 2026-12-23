@@ -1,0 +1,493 @@
+// The tool crib — persistent per-tool defaults the planner
+// reads (v428toolcrib, TLa).
+//
+// Before this slice tool data was config-scattered: candidate
+// sizes in config (standard_endmills_in/mm), the feed formula
+// in code (toolplan makeEndmill), and the home tools.json
+// inventory advisory-only (owned flags; "the pipeline does not
+// read the libraries") — a recorded per-tool feeds block
+// changed nothing, and an invalid tools.json was snapshot-
+// recorded while the plan proceeded on formula tools.
+//
+// The crib is that same home tools.json, promoted: each entry
+// may carry feeds (feed/plunge/spindle/stepdown/stepover_pct)
+// the planner uses as that tool's defaults. The shipped
+// tool-crib.default.json (= DEFAULT_TOOL_CRIB below) is the
+// standard candidate sizes with feeds ABSENT — absent means
+// the planner-default formula, labelled as such, never an
+// invented proven feed/speed. Held/proven data stays absent
+// until Brandon records it in his home crib.
+//
+// Precedence (config overrides win):
+//   toolplan.tool_overrides[<id>]   (per-tool config override)
+//   > config global feed/plunge (non-null) and explicit
+//     config spindle_rpm/stepdown_mm/stepover_pct
+//   > crib entry feeds
+//   > planner defaults (formula / TOOLPLAN_DEFAULTS)
+// Candidate sizes stay the standard list: the inventory is
+// advisory, never constraining (standing rule) — a tool absent
+// from the crib still plans, flagged not-owned as before. The
+// crib supplies defaults for tools it lists; it does not gate
+// which tools may be planned.
+//
+// Provenance: a plan tool records defaults_source only for
+// fields a non-planner-default source supplied (crib / config
+// / config-override), so a default-crib plan is byte-identical
+// to the pre-crib plan and the setup packet can surface where
+// every non-default number came from.
+//
+// Refusals are named, before outputs: a malformed crib
+// (duplicate id, unknown kind, dia/id mismatch, bad feeds,
+// malformed JSON) is tool_crib_invalid; a config override
+// naming a tool in neither the crib nor the default crib is
+// tool_crib_unknown_tool — no silent invented tool. A missing
+// or empty tools.json is not an error: it is "no crib
+// recorded", and the default crib applies.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { CamwiseError } from "./errors.ts";
+import { isFluteDirection, type FluteDirection, type InventoryToolKind } from "./tools.ts";
+
+/** Per-tool feed/spindle defaults recorded on a crib entry.
+ * Every field optional: absent = planner default for that
+ * field. stepover_pct is percent of diameter. */
+export interface ToolCribFeeds {
+  feed_mm_s?: number;
+  plunge_mm_s?: number;
+  spindle_rpm?: number;
+  stepdown_mm?: number;
+  stepover_pct?: number;
+}
+
+/** One crib entry. The id carries the diameter (EM6.35,
+ * D2.25, BN6.35, BR6.35R2.00, VB90-6.35); native_label is the
+ * compact native designation and must agree with dia_mm. */
+export interface ToolCribEntry {
+  id: string;
+  kind: InventoryToolKind;
+  dia_mm: number;
+  native_label: string;
+  notes?: string;
+  feeds?: ToolCribFeeds;
+  /** Endmill-only flute direction (V4.21d). */
+  flute?: FluteDirection | null;
+  /** Bull-nose corner radius (required for kind bull-nose,
+   * must match the R<rc> in the id). */
+  corner_radius_mm?: number | null;
+  /** V-bit included angle (required for kind v-bit, must
+   * match the VB<angle> in the id). */
+  angle_deg?: number | null;
+}
+
+/** The crib file: {version, tools[]}. */
+export interface ToolCrib {
+  version: number;
+  notes?: string;
+  tools: ToolCribEntry[];
+}
+
+/** Where a plan tool field's value came from, when it is not
+ * the planner default. */
+export type ToolDefaultsSource = "crib" | "config" | "config-override";
+
+/** A per-tool config override (toolplan.tool_overrides[<id>]):
+ * same fields as crib feeds, wins over crib and global
+ * config. */
+export type ToolOverride = ToolCribFeeds;
+
+/** Resolved per-tool defaults for the planner: only fields a
+ * crib/config/override supplied, with their sources. Absent
+ * fields fall back to the planner defaults in make*. */
+export interface ResolvedToolDefaults {
+  feed_mm_s?: number;
+  plunge_mm_s?: number;
+  spindle_rpm?: number;
+  stepdown_mm?: number;
+  stepover_pct?: number;
+  sources: Partial<Record<keyof ToolCribFeeds, ToolDefaultsSource>>;
+}
+
+/** The shipped default crib (tool-crib.default.json, kept
+ * byte-equal by test): the standard candidate endmills —
+ * imperial 1/2..1/16 in plus metric fine 1.0/0.8/0.5 mm —
+ * with NO feeds recorded. Absent feeds are the planner-
+ * default formula, not proven feeds/speeds. */
+export const DEFAULT_TOOL_CRIB: ToolCrib = {
+  version: 1,
+  notes:
+    "Default tool crib: standard candidate endmills with no feeds recorded. " +
+    "Absent feeds mean the planner-default formula — not proven feeds/speeds. " +
+    "Record proven per-tool feeds in the home tools.json crib; config overrides win.",
+  tools: [
+    { id: "EM12.70", kind: "endmill", dia_mm: 12.7, native_label: "1/2in" },
+    { id: "EM9.53", kind: "endmill", dia_mm: 9.525, native_label: "3/8in" },
+    { id: "EM6.35", kind: "endmill", dia_mm: 6.35, native_label: "1/4in" },
+    { id: "EM4.76", kind: "endmill", dia_mm: 4.7625, native_label: "3/16in" },
+    { id: "EM3.17", kind: "endmill", dia_mm: 3.175, native_label: "1/8in" },
+    { id: "EM1.59", kind: "endmill", dia_mm: 1.5875, native_label: "1/16in" },
+    { id: "EM1.00", kind: "endmill", dia_mm: 1.0, native_label: "1.00 mm" },
+    { id: "EM0.80", kind: "endmill", dia_mm: 0.8, native_label: "0.80 mm" },
+    { id: "EM0.50", kind: "endmill", dia_mm: 0.5, native_label: "0.50 mm" },
+  ],
+};
+
+const INCH_TO_MM = 25.4;
+/** A tool id's diameter is written to two decimals; anything
+ * within this of the id is a match (config-validate's rule). */
+const DIA_TOLERANCE_MM = 0.01;
+
+const ENTRY_KEYS = new Set([
+  "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
+  "corner_radius_mm", "angle_deg",
+]);
+const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
+const CRIB_KEYS = new Set(["version", "notes", "tools"]);
+
+type Fail = (message: string) => never;
+
+function cribFail(message: string): never {
+  throw new CamwiseError("tool_crib_invalid", message, 1);
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function isNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function checkKeys(
+  obj: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  required: ReadonlySet<string>,
+  where: string,
+  fail: Fail,
+): void {
+  const unknown = Object.keys(obj).filter((k) => !allowed.has(k)).sort();
+  if (unknown.length > 0) {
+    fail(`${where}: unknown key(s): ${unknown.join(", ")} — check for a typo; unknown keys are rejected, never ignored`);
+  }
+  const missing = [...required].filter((k) => !(k in obj)).sort();
+  if (missing.length > 0) fail(`${where}: missing required key(s): ${missing.join(", ")}`);
+}
+
+/** The id forms a crib entry may carry, by kind. Returns the
+ * diameter encoded in the id plus the kind-specific parameter
+ * (bull-nose corner radius / V-bit angle) when present. */
+const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm" | "angle_deg" }[] = [
+  { re: /^EM(\d+\.\d+)$/, kind: "endmill" },
+  { re: /^D(\d+\.\d+)$/, kind: "drill" },
+  { re: /^BN(\d+\.\d+)$/, kind: "ball-nose" },
+  { re: /^BR(\d+\.\d+)R(\d+\.\d+)$/, kind: "bull-nose", param: "corner_radius_mm" },
+  { re: /^VB(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "v-bit", param: "angle_deg" },
+];
+
+function parseToolId(
+  toolId: unknown,
+  where: string,
+  fail: Fail,
+): { diaFromId: number; kind: InventoryToolKind; param?: number; paramKey?: string } {
+  if (typeof toolId === "string") {
+    for (const form of ID_FORMS) {
+      const m = form.re.exec(toolId);
+      if (m === null) continue;
+      if (form.kind === "v-bit") {
+        return { diaFromId: Number.parseFloat(m[2]!), kind: form.kind, param: Number.parseFloat(m[1]!), paramKey: form.param };
+      }
+      if (form.param) {
+        return { diaFromId: Number.parseFloat(m[1]!), kind: form.kind, param: Number.parseFloat(m[2]!), paramKey: form.param };
+      }
+      return { diaFromId: Number.parseFloat(m[1]!), kind: form.kind };
+    }
+  }
+  return fail(
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose) or VB<angle>-<dia> (v-bit), e.g. EM6.35`,
+  );
+}
+
+const NATIVE_LABEL_RE = /^(\d+\/\d+)in$|^(\d+(?:\.\d+)?)\s*mm$/;
+
+function checkNativeLabel(label: unknown, diaMm: number, where: string, fail: Fail): void {
+  if (typeof label !== "string" || label.trim() === "") {
+    fail(`${where}: 'native_label' must be a non-empty string, e.g. '1/4in' or '2.25 mm'`);
+  }
+  const match = NATIVE_LABEL_RE.exec((label as string).trim());
+  if (match === null) {
+    fail(`${where}: 'native_label' ${JSON.stringify(label)} is not a native designation — expected e.g. '1/4in' or '2.25 mm'`);
+  }
+  let labelledMm: number;
+  if (match![1] !== undefined) {
+    const [num, den] = match![1].split("/").map(Number);
+    labelledMm = (num! / den!) * INCH_TO_MM;
+  } else {
+    labelledMm = Number.parseFloat(match![2]!);
+  }
+  if (Math.abs(labelledMm - diaMm) > DIA_TOLERANCE_MM) {
+    fail(`${where}: 'native_label' ${JSON.stringify(label)} is ${labelledMm.toFixed(2)} mm but 'dia_mm' is ${diaMm} mm`);
+  }
+}
+
+/** Validate one feeds/override block (shared shape). */
+export function validateToolFeeds(value: unknown, where: string, fail: Fail): void {
+  if (!isObj(value)) fail(`${where}: expected an object`);
+  checkKeys(value, FEEDS_KEYS, new Set(), where, fail);
+  for (const key of ["feed_mm_s", "plunge_mm_s", "stepdown_mm"] as const) {
+    if (key in value && !(isNum(value[key]) && (value[key] as number) > 0)) {
+      fail(`${where}: '${key}' must be a positive number, got ${JSON.stringify(value[key])}`);
+    }
+  }
+  if ("spindle_rpm" in value) {
+    const rpm = value["spindle_rpm"];
+    if (!(typeof rpm === "number" && Number.isInteger(rpm) && rpm > 0)) {
+      fail(`${where}: 'spindle_rpm' must be a positive integer, got ${JSON.stringify(rpm)}`);
+    }
+  }
+  if ("stepover_pct" in value) {
+    const pct = value["stepover_pct"];
+    if (!(isNum(pct) && pct > 0 && pct <= 100)) {
+      fail(`${where}: 'stepover_pct' must be > 0 and <= 100, got ${JSON.stringify(pct)}`);
+    }
+  }
+}
+
+/** Validate one crib entry. `fail` maps the refusal onto the
+ * caller's error name (tool_crib_invalid here; config_error
+ * for the legacy tools.json loader in config-validate, which
+ * shares this one definition). */
+export function validateToolCribEntry(
+  entry: Record<string, unknown>,
+  where: string,
+  fail: Fail,
+  keyId?: string,
+): void {
+  checkKeys(entry, ENTRY_KEYS, new Set(["id", "kind", "dia_mm", "native_label"]), where, fail);
+  const toolId = entry["id"];
+  if (keyId !== undefined && toolId !== keyId) {
+    fail(`${where}: entry id ${JSON.stringify(toolId)} does not match its key ${JSON.stringify(keyId)}`);
+  }
+  const { diaFromId, kind: expectedKind, param, paramKey } = parseToolId(toolId, where, fail);
+  const dia = entry["dia_mm"];
+  if (!(isNum(dia) && dia > 0)) fail(`${where}: 'dia_mm' must be a positive number, got ${JSON.stringify(dia)}`);
+  if (Math.abs((dia as number) - diaFromId) > DIA_TOLERANCE_MM) {
+    fail(`${where}: tool ${toolId}: 'dia_mm' ${dia} does not match the diameter in its id (${diaFromId} mm) — the id is the diameter`);
+  }
+  const kind = entry["kind"];
+  if (kind !== expectedKind) {
+    fail(`${where}: tool ${toolId}: 'kind' must be ${JSON.stringify(expectedKind)} for its id, got ${JSON.stringify(kind)}`);
+  }
+  if (paramKey !== undefined) {
+    const recorded = entry[paramKey];
+    if (!isNum(recorded)) {
+      fail(`${where}: tool ${toolId}: '${paramKey}' is required for a ${expectedKind} crib entry (the id carries it)`);
+    }
+    if (Math.abs((recorded as number) - param!) > DIA_TOLERANCE_MM) {
+      fail(`${where}: tool ${toolId}: '${paramKey}' ${recorded} does not match its id (${param})`);
+    }
+  }
+  if ("flute" in entry) {
+    const flute = entry["flute"];
+    if (flute !== null && !isFluteDirection(flute)) {
+      fail(`${where}: tool ${toolId}: 'flute' must be "up-cut", "down-cut" or "compression", got ${JSON.stringify(flute)}`);
+    }
+    if (flute !== null && flute !== undefined && kind !== "endmill") {
+      fail(`${where}: tool ${toolId}: 'flute' is an endmill property — a ${String(kind)} has no flutes`);
+    }
+  }
+  checkNativeLabel(entry["native_label"], dia as number, where, fail);
+  if ("feeds" in entry) validateToolFeeds(entry["feeds"], `${where}: feeds`, fail);
+  if ("notes" in entry && typeof entry["notes"] !== "string") {
+    fail(`${where}: 'notes' must be a string`);
+  }
+}
+
+/** Validate a parsed crib file ({version, tools[]}) and return
+ * it normalized (entries in file order). Any defect refuses
+ * tool_crib_invalid naming the entry — never a silent
+ * invented tool. */
+export function validateToolCrib(data: unknown, where = "tool crib"): ToolCrib {
+  if (!isObj(data)) cribFail(`${where}: expected an object {version, tools[]}, got ${Array.isArray(data) ? "a list" : typeof data}`);
+  checkKeys(data, CRIB_KEYS, new Set(["tools"]), where, cribFail);
+  let version = 1;
+  if ("version" in data) {
+    const v = data["version"];
+    if (!(typeof v === "number" && Number.isInteger(v) && v >= 1)) {
+      cribFail(`${where}: 'version' must be an integer >= 1, got ${JSON.stringify(v)}`);
+    }
+    version = v as number;
+  }
+  if ("notes" in data && typeof data["notes"] !== "string") {
+    cribFail(`${where}: 'notes' must be a string`);
+  }
+  const tools = data["tools"];
+  if (!Array.isArray(tools)) cribFail(`${where}: 'tools' must be a list of crib entries`);
+  const seen = new Set<string>();
+  const out: ToolCribEntry[] = [];
+  (tools as unknown[]).forEach((entry, index) => {
+    const entryWhere = `${where}[${index}]`;
+    if (!isObj(entry)) cribFail(`${entryWhere}: expected an object`);
+    validateToolCribEntry(entry, entryWhere, cribFail);
+    const id = entry["id"] as string;
+    if (seen.has(id)) cribFail(`${where}: duplicate tool id ${JSON.stringify(id)}`);
+    seen.add(id);
+    out.push(entry as unknown as ToolCribEntry);
+  });
+  return {
+    version,
+    ...(typeof data["notes"] === "string" ? { notes: data["notes"] as string } : {}),
+    tools: out,
+  };
+}
+
+/** The crib recorded in a home dir's tools.json. Missing or
+ * empty file = no crib recorded = DEFAULT_TOOL_CRIB. Legacy
+ * shapes loadTools accepts (a bare list, {tools: {id: entry}})
+ * normalize to the crib shape. Malformed JSON or an invalid
+ * entry refuses tool_crib_invalid — the plan must not proceed
+ * on a crib it cannot read. */
+export function loadToolCrib(home: string): ToolCrib {
+  const path = join(home, "tools.json");
+  if (!existsSync(path)) return structuredClone(DEFAULT_TOOL_CRIB);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    return cribFail(`tools.json cannot be read: ${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (text.trim() === "") return structuredClone(DEFAULT_TOOL_CRIB);
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return cribFail(`tools.json: invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (data === null || data === undefined) return structuredClone(DEFAULT_TOOL_CRIB);
+  if (Array.isArray(data)) {
+    if (data.length === 0) return structuredClone(DEFAULT_TOOL_CRIB);
+    return validateToolCrib({ version: 1, tools: data }, "tools.json");
+  }
+  if (isObj(data)) {
+    if (Object.keys(data).length === 0) return structuredClone(DEFAULT_TOOL_CRIB);
+    const tools = data["tools"];
+    if (isObj(tools)) {
+      const entries = Object.keys(tools).sort().map((key) => {
+        const raw = tools[key];
+        return isObj(raw) && !("id" in raw) ? { ...raw, id: key } : raw;
+      });
+      return validateToolCrib({ ...data, tools: entries }, "tools.json");
+    }
+    const crib = validateToolCrib(data, "tools.json");
+    return crib.tools.length === 0 ? structuredClone(DEFAULT_TOOL_CRIB) : crib;
+  }
+  return cribFail(`tools.json: expected a list of tool entries or an object with a 'tools' key, got ${typeof data}`);
+}
+
+/** The crib from a snapshotted tools.json contents (rerun
+ * reproduction: the snapshot is authoritative, never the live
+ * home). Absent/invalid snapshot contents fall back to the
+ * default crib — a pre-crib job planned on planner defaults,
+ * and its rerun reproduces that; a NEW plan against an
+ * invalid live crib refuses in loadToolCrib instead. */
+export function cribFromSnapshotTools(contents: unknown): ToolCrib {
+  try {
+    if (isObj(contents) && Array.isArray(contents["tools"]) && (contents["tools"] as unknown[]).length > 0) {
+      return validateToolCrib(contents, "tools.json (snapshot)");
+    }
+  } catch {
+    // fall through to the default crib (see above)
+  }
+  return structuredClone(DEFAULT_TOOL_CRIB);
+}
+
+/** The config side of crib resolution: global toolplan values
+ * plus per-tool overrides. explicit_keys names the toolplan
+ * keys the config file actually set (resolveConfig records
+ * them); absent, every key present on the object counts as
+ * explicit (a hand-built/prefs cfg literal). feed/plunge are
+ * explicit-by-value: null means unset. */
+export interface CribConfigInput {
+  feed_mm_s?: number | null;
+  plunge_mm_s?: number | null;
+  spindle_rpm?: number;
+  stepdown_mm?: number;
+  stepover_pct?: number;
+  tool_overrides?: Record<string, ToolOverride>;
+  explicit_keys?: string[];
+}
+
+const FEED_FIELDS = ["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"] as const;
+
+/** Resolve per-tool defaults from crib + config. Returns a
+ * map id -> defaults for every tool any source touched;
+ * untouched tools are absent (planner defaults, byte-
+ * identical plans). An override naming a tool in neither the
+ * crib nor the default crib refuses tool_crib_unknown_tool. */
+export function resolveToolDefaults(
+  crib: ToolCrib,
+  cfg: CribConfigInput,
+): Record<string, ResolvedToolDefaults> {
+  const known = new Set<string>([
+    ...DEFAULT_TOOL_CRIB.tools.map((t) => t.id),
+    ...crib.tools.map((t) => t.id),
+  ]);
+  const overrides = cfg.tool_overrides ?? {};
+  for (const id of Object.keys(overrides)) {
+    if (!known.has(id)) {
+      throw new CamwiseError(
+        "tool_crib_unknown_tool",
+        `toolplan.tool_overrides names unknown tool ${JSON.stringify(id)} — it is in neither the tool crib (home tools.json) nor the default crib (${[...known].sort().join(", ")}); record the tool in the crib first, no tool is invented`,
+        1,
+      );
+    }
+    validateToolFeeds(overrides[id], `toolplan.tool_overrides[${JSON.stringify(id)}]`, (m) => {
+      throw new CamwiseError("config_error", m, 1);
+    });
+  }
+  const explicit = new Set(cfg.explicit_keys ?? Object.keys(cfg));
+  const globalConfig: ToolCribFeeds = {};
+  if (typeof cfg.feed_mm_s === "number") globalConfig.feed_mm_s = cfg.feed_mm_s;
+  if (typeof cfg.plunge_mm_s === "number") globalConfig.plunge_mm_s = cfg.plunge_mm_s;
+  if (explicit.has("spindle_rpm") && typeof cfg.spindle_rpm === "number") globalConfig.spindle_rpm = cfg.spindle_rpm;
+  if (explicit.has("stepdown_mm") && typeof cfg.stepdown_mm === "number") globalConfig.stepdown_mm = cfg.stepdown_mm;
+  if (explicit.has("stepover_pct") && typeof cfg.stepover_pct === "number") globalConfig.stepover_pct = cfg.stepover_pct;
+
+  const out: Record<string, ResolvedToolDefaults> = {};
+  const ids = new Set<string>([...known, ...Object.keys(overrides)]);
+  for (const id of ids) {
+    const entry = crib.tools.find((t) => t.id === id);
+    const resolved: ResolvedToolDefaults = { sources: {} };
+    for (const field of FEED_FIELDS) {
+      // Global config values apply to every tool, but only
+      // materialize on tools the plan actually builds — the
+      // map entry exists for all known ids; make* reads by id.
+      let value: number | undefined;
+      let source: ToolDefaultsSource | undefined;
+      if (entry?.feeds?.[field] !== undefined) {
+        value = entry.feeds[field];
+        source = "crib";
+      }
+      if (globalConfig[field] !== undefined) {
+        value = globalConfig[field];
+        // Provenance for a global config value is recorded
+        // only where it is news: feed/plunge (they displace
+        // the planner formula) or where it displaces a crib
+        // value. A global spindle/stepdown/stepover is a
+        // setting already in the config snapshot — tagging
+        // every tool with it would drown the crib/override
+        // provenance the packet surfaces.
+        source = field === "feed_mm_s" || field === "plunge_mm_s" || entry?.feeds?.[field] !== undefined
+          ? "config"
+          : undefined;
+      }
+      if (overrides[id]?.[field] !== undefined) {
+        value = overrides[id]![field];
+        source = "config-override";
+      }
+      if (value !== undefined) {
+        resolved[field] = value;
+        if (source !== undefined) resolved.sources[field] = source;
+      }
+    }
+    if (FEED_FIELDS.some((f) => resolved[f] !== undefined)) out[id] = resolved;
+  }
+  return out;
+}

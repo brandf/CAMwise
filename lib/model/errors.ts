@@ -73,6 +73,10 @@ export type CamwiseErrorName =
   // every loop-clear candidate overlaps a tool cylinder, so no
   // clamp can be placed without sitting in the toolpath
   | "guides_clamp_toolpath_collision"
+  // tool crib (v428toolcrib): malformed home crib, and a
+  // config override naming a tool in no crib
+  | "tool_crib_invalid"
+  | "tool_crib_unknown_tool"
   // toolpaths / rerun
   | "tool_invalid"
   | "toolpaths_unavailable"
