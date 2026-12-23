@@ -95,6 +95,7 @@ import {
 } from "../model/index.ts";
 import { cuttimeEnvelope, validateJobEnvelope } from "../execution/index.ts";
 import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
+import { THREADS_FILE } from "./anchor_threads.ts";
 
 // ---------------------------------------------------------------- canonical JSON
 
@@ -217,11 +218,14 @@ export function assertNoPath(tmpdir: string, needle: string): void {
  * _swap_into_place): move any existing outdir aside first,
  * rename tmpdir in, then delete the backup. A failure
  * mid-swap restores the old dir; a failed run never touches
- * the old dir at all. One file survives the swap by design:
+ * the old dir at all. Two files survive the swap by design:
  * the MCP activity log (V5.11a) is an append-only flight
- * recorder, so a plan/rerun rewrite of a job dir carries the
- * prior log over byte-for-byte instead of erasing the record
- * of how the job got there. */
+ * recorder, and threads.json (V5.4a) is the anchored
+ * discussion — a plan/rerun rewrite of a job dir carries
+ * both over byte-for-byte instead of erasing the record of
+ * how the job got there or the conversation about it.
+ * Threads then re-resolve against the new job.json or orphan
+ * by name; they are never silently re-pointed. */
 export function swapIntoPlace(tmpdir: string, outdir: string): void {
   if (existsSync(outdir)) {
     const parent = dirname(resolve(outdir));
@@ -234,9 +238,9 @@ export function swapIntoPlace(tmpdir: string, outdir: string): void {
       renameSync(backup, outdir);
       throw e;
     }
-    const priorLog = join(backup, ACTIVITY_LOG_FILE);
-    if (existsSync(priorLog)) {
-      copyFileSync(priorLog, join(outdir, ACTIVITY_LOG_FILE));
+    for (const kept of [ACTIVITY_LOG_FILE, THREADS_FILE]) {
+      const prior = join(backup, kept);
+      if (existsSync(prior)) copyFileSync(prior, join(outdir, kept));
     }
     rmSync(backup, { recursive: true, force: true });
   } else {
@@ -269,15 +273,16 @@ export function allFiles(root: string): string[] {
  * sha256, sorted by relative path. job.json and the top-level
  * manifest.json are excluded: manifest.json is a byte-identical
  * copy of job.json, so its hash equals job.json's hash, which
- * cannot list itself. The MCP activity log (V5.11a) is
- * excluded too: it is the agent's append-only flight
- * recorder, not a stage output — recording its hash would
- * stale on the very next tool call and make an MCP-driven
- * job differ from the same job driven by CLI. */
+ * cannot list itself. The MCP activity log (V5.11a) and
+ * threads.json (V5.4a) are excluded too: neither is a stage
+ * output — recording either hash would stale on the very
+ * next tool call / thread reply and make a discussed job
+ * differ from the same job planned by CLI. Plan outputs are
+ * byte-unchanged by discussion except threads.json itself. */
 export function collectOutputs(jobDir: string): { file: string; sha256: string }[] {
   return allFiles(jobDir)
     .map((p) => relative(jobDir, p).split(sep).join("/"))
-    .filter((rel) => rel !== "job.json" && rel !== "manifest.json" && rel !== ACTIVITY_LOG_FILE)
+    .filter((rel) => rel !== "job.json" && rel !== "manifest.json" && rel !== ACTIVITY_LOG_FILE && rel !== THREADS_FILE)
     .map((rel) => ({ file: rel, sha256: sha256File(join(jobDir, rel)) }));
 }
 

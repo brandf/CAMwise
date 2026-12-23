@@ -87,6 +87,14 @@ import {
 import {
   decideApproval, listPendingApprovals, listUndoable, performUndo,
 } from "../lib/app/confirm_undo.ts";
+// Anchor model + threads (V5.4a): discussion anchored to a
+// pocket/part/control, stored append-only in the job dir's
+// threads.json; anchors re-derive from job.json per read and
+// orphan by name when their feature vanished.
+import {
+  appendThreadMessage, createThread, readJobAnchors, readThreads,
+  setThreadResolved,
+} from "../lib/app/anchor_threads.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -957,6 +965,114 @@ async function handleAgentUndo(id: string): Promise<Response> {
     });
   } catch (e) {
     return agentErrorResponse(e);
+  }
+}
+
+
+// ---------------------------------------------------------------- anchors/threads
+
+const THREAD_ERROR_STATUS: Record<string, number> = {
+  anchor_unknown: 404,
+  thread_not_found: 404,
+  job_not_found: 404,
+  job_invalid: 400,
+  thread_body_required: 400,
+  thread_already_resolved: 409,
+  thread_not_resolved: 409,
+};
+
+function threadErrorResponse(e: unknown): Response {
+  if (e instanceof CamwiseError) {
+    return errorResponse(
+      e.errorName, e.message, THREAD_ERROR_STATUS[e.errorName] ?? 400,
+    );
+  }
+  throw e;
+}
+
+/** Anchors for a job (V5.4a): GET /api/jobs/:id/anchors.
+ * Read-only; ids are <data-role>/<feature identity>, derived
+ * from job.json + the panel control registry per request, so
+ * the list always names the job as it currently stands. */
+async function handleAnchors(id: string): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  try {
+    return jsonResponse({ ok: true, anchors: readJobAnchors(dir) });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Threads for a job (V5.4a): GET /api/jobs/:id/threads.
+ * Read-only; each thread carries anchor_status anchored|
+ * orphaned (anchor_orphaned by name, snapshot unmoved) and
+ * corrupt threads.json lines surface as threads_corrupt with
+ * line numbers (cap 20), never a crash. */
+async function handleThreads(id: string): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  try {
+    const { threads, corruptLines } = readThreads(dir);
+    return jsonResponse({
+      ok: true,
+      threads,
+      corrupt_lines: corruptLines.length,
+      ...(corruptLines.length > 0
+        ? {
+            error: "threads_corrupt",
+            corrupt_line_numbers: corruptLines.slice(0, 20),
+          }
+        : {}),
+    });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Create a thread (V5.4a): POST /api/jobs/:id/threads
+ * {anchor_id, author, body}. Unknown anchor refuses
+ * anchor_unknown naming the id; the only job file written is
+ * threads.json (append-only). */
+async function handleCreateThread(id: string, req: Request): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  const body = await req.json().catch(() => null) as
+    { anchor_id?: unknown; author?: unknown; body?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const thread = await createThread(dir, {
+      anchorId: body.anchor_id, author: body.author, body: body.body,
+    });
+    return jsonResponse({ ok: true, thread }, 201);
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Reply / resolve / reopen (V5.4a): POST
+ * /api/jobs/:id/threads/:threadId/messages|resolve|reopen.
+ * State contradictions refuse by name (409). */
+async function handleThreadAction(
+  id: string, threadId: string, action: string, req: Request,
+): Promise<Response> {
+  const dir = jobDirFor(id);
+  if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
+  const body = await req.json().catch(() => ({})) as
+    { author?: unknown; body?: unknown } | null;
+  try {
+    if (action === "messages") {
+      const thread = await appendThreadMessage(dir, threadId, {
+        author: body?.author, body: body?.body,
+      });
+      return jsonResponse({ ok: true, thread }, 201);
+    }
+    const thread = await setThreadResolved(
+      dir, threadId, action === "resolve", { author: body?.author },
+    );
+    return jsonResponse({ ok: true, thread });
+  } catch (e) {
+    return threadErrorResponse(e);
   }
 }
 
@@ -1863,6 +1979,17 @@ async function handleRequest(req: Request): Promise<Response> {
       if (!id) return errorResponse("job_not_found", "job id required", 404);
       if (parts.length === 3 && req.method === "GET")
         return await handleGetJob(id);
+      if (parts.length === 4 && parts[3] === "anchors" && req.method === "GET")
+        return await handleAnchors(id);
+      if (parts.length === 4 && parts[3] === "threads" && req.method === "GET")
+        return await handleThreads(id);
+      if (parts.length === 4 && parts[3] === "threads" && req.method === "POST")
+        return await handleCreateThread(id, req);
+      if (parts.length === 6 && parts[3] === "threads" && req.method === "POST" &&
+          (parts[5] === "messages" || parts[5] === "resolve" || parts[5] === "reopen"))
+        return await handleThreadAction(
+          id, decodeURIComponent(parts[4]!), parts[5], req,
+        );
       if (parts.length === 4 && parts[3] === "rerun" && req.method === "POST")
         return await handleRerun(id);
       if (parts.length === 4 && parts[3] === "guides" && req.method === "POST")

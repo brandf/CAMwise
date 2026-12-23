@@ -1176,6 +1176,9 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       if (round) {
         shape = svgEl('circle', {
           'data-role': 'part',
+          // V5.4a anchor id (lib/app/anchor_threads.ts): the
+          // discussion anchor for this part, in the DOM.
+          'data-anchor-id': 'part/' + (e.name || ''),
           'data-part': e.name || '',
           'data-shape': 'circle',
           'data-x': String(e.x_mm), 'data-y': String(e.y_mm),
@@ -1186,6 +1189,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       } else {
         shape = svgEl('rect', {
           'data-role': 'part',
+          'data-anchor-id': 'part/' + (e.name || ''),
           'data-part': e.name || '',
           'data-shape': 'rect',
           'data-x': String(e.x_mm), 'data-y': String(e.y_mm),
@@ -1288,6 +1292,12 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       var id = entry.clamp_id || entry.method || ('clamp ' + (i + 1));
       var g = svgEl('g', {
         'data-role': 'clamp',
+        // V5.4a anchor id: clamp/<clamp_id>@<x>,<y> — position
+        // disambiguates duplicate clamp ids, exactly as
+        // lib/app/anchor_threads.ts derives it (2dp coords).
+        'data-anchor-id': 'clamp/' + (entry.clamp_id || entry.method || 'clamp') +
+          '@' + String(Math.round(entry.x_mm * 100) / 100) +
+          ',' + String(Math.round(entry.y_mm * 100) / 100),
         'data-clamp': id,
         'data-x': String(entry.x_mm), 'data-y': String(entry.y_mm),
         'clip-path': 'url(#' + clipId + ')',

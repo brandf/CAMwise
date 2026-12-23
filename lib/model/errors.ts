@@ -61,6 +61,16 @@ export type CamwiseErrorName =
   // surfaced by name in the readJob/setup summary when the
   // log carries corrupt lines; tolerated, never thrown.
   | "activity_log_corrupt"
+  // Anchor model + threads (V5.4a, lib/app/anchor_threads.ts):
+  // unknown anchor / orphaned anchor / corrupt thread lines /
+  // thread state transitions refuse or surface by name.
+  | "anchor_unknown"
+  | "anchor_orphaned"
+  | "threads_corrupt"
+  | "thread_not_found"
+  | "thread_already_resolved"
+  | "thread_not_resolved"
+  | "thread_body_required"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

@@ -39,9 +39,12 @@
 // manifest.json with pre/post sha256 manifests).
 // activity.jsonl is excluded from snapshot, manifests, and
 // restore — it is the append-only flight recorder, and the
-// undo itself is logged there; byte-equal means every other
-// file. A plan into a fresh out dir snapshots "absent" and
-// its undo removes the created dir. Undo refuses by name
+// undo itself is logged there; threads.json (V5.4a anchored
+// discussion) is excluded the same way, since undoing an
+// agent action must not roll back the conversation about it.
+// Byte-equal means every other file. A plan into a fresh
+// out dir snapshots "absent" and its undo removes the
+// created dir. Undo refuses by name
 // (undo_intervening_edit, files named) when the current tree
 // no longer matches the post-action manifest — a manual edit
 // since the action is never clobbered. Repeat undo refuses
@@ -56,6 +59,11 @@ import { dirname, join } from "node:path";
 import { CamwiseError, resolveHome } from "../model/index.ts";
 import { CONFIRMATION_LADDER } from "./libtools.ts";
 import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
+import { THREADS_FILE } from "./anchor_threads.ts";
+
+/** Job-dir files undo never snapshots/restores: the flight
+ * recorder and the anchored discussion (see header). */
+const UNDO_EXEMPT = new Set([ACTIVITY_LOG_FILE, THREADS_FILE]);
 
 export const CONFIRM_TIMEOUT_DEFAULT_MS = 180_000;
 const POLL_MS = 100;
@@ -393,7 +401,7 @@ export function hashJobTree(root: string): Record<string, string> {
         continue;
       }
       if (st.isDirectory()) walk(p, r);
-      else if (r !== ACTIVITY_LOG_FILE) out[r] = sha256(readFileSync(p));
+      else if (!UNDO_EXEMPT.has(r)) out[r] = sha256(readFileSync(p));
     }
   };
   walk(root, "");
@@ -406,7 +414,7 @@ function copyTree(src: string, dst: string, rel = ""): void {
     const p = join(src, name);
     const r = rel ? `${rel}/${name}` : name;
     if (statSync(p).isDirectory()) copyTree(p, join(dst, name), r);
-    else if (r !== ACTIVITY_LOG_FILE) copyFileSync(p, join(dst, name));
+    else if (!UNDO_EXEMPT.has(r)) copyFileSync(p, join(dst, name));
   }
 }
 
@@ -533,10 +541,10 @@ export function performUndo(id: string): UndoManifest {
   if (!manifest.existed) {
     rmSync(manifest.job_dir, { recursive: true, force: true });
   } else {
-    // Clear current contents except the flight recorder, then
-    // restore the snapshot copy.
+    // Clear current contents except the flight recorder and
+    // the discussion threads, then restore the snapshot copy.
     for (const name of readdirSync(manifest.job_dir)) {
-      if (name === ACTIVITY_LOG_FILE) continue;
+      if (UNDO_EXEMPT.has(name)) continue;
       rmSync(join(manifest.job_dir, name), { recursive: true, force: true });
     }
     copyTree(join(undoRootDir(), id, "files"), manifest.job_dir);
