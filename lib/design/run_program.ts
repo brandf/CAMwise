@@ -1,0 +1,416 @@
+// design/run_program.ts — the design-program verify loop
+// (V5.2, v428brepverify).
+//
+// A design program is an agent-authored .brep.ts file: plain
+// TypeScript that builds one exact solid with brepjs
+// (pinned exact in package.json) and default-exports a build
+// function returning it (a named `build` export also works).
+// runProgram is the loop the agent iterates in: build ->
+// verify the solid is valid -> export STEP, callable
+// in-process like the other library stages. The exported
+// STEP then enters the existing pipeline as a job source
+// (classify -> orient -> layout -> plan); design/ never
+// reaches into pipeline/ itself.
+//
+// Kernel ownership — single occt-wasm instance: kernel/
+// owns init (createKernel, the quiet-print factory).
+// design/ registers brepjs's OcctWasmAdapter over that same
+// kernel's raw OcctKernel (OcctWasmAdapter.fromKernel, which
+// retains the owner so the raw kernel cannot be collected
+// under the adapter) and refuses a second, different kernel
+// with design_kernel_conflict. brepjs's own init paths
+// (brepjs/quick, init()) are never used — they would load a
+// second WASM kernel. The layer lint enforces the boundary:
+// only kernel/ imports occt-wasm, only design/ imports
+// brepjs (programs under design/programs/ included).
+//
+// Verify is defence in depth, because BRepCheck alone
+// passes shapes a job source must not be (measured on
+// brepjs 20.32.3: a compound of two disjoint solids and an
+// edge-touching pair both report isValidSolid true; a solid
+// cut by itself is "valid" at volume 0). Note brepjs
+// booleans normally return a compound wrapping exactly one
+// solid (the Bottom program included), so the count that
+// matters is solids carried, not the wrapper kind:
+//   1. the build must return a brepjs shape carrying
+//      exactly one solid (multi-solid compound, face, shell,
+//      and empty refused), BRepCheck-valid, volume > 0,
+//      finite positive-extent bounds;
+//   2. exportSTEP must succeed;
+//   3. the STEP is re-imported through the CAMwise kernel
+//      (the same instance) and must carry exactly one solid
+//      whose volume and bbox match the brepjs measurement.
+// Only then is stepPath written. Every refusal is a named
+// CamwiseError and writes no STEP.
+
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  OcctWasmAdapter,
+  exportSTEP,
+  getSolids,
+  isValidSolid,
+  registerKernel,
+  shape,
+  type Solid,
+} from "brepjs";
+import { createKernel, type Kernel } from "../kernel/index.ts";
+import { CamwiseError } from "../model/index.ts";
+
+/** Options for runProgram. */
+export interface RunProgramOptions {
+  /** The CAMwise kernel brepjs shares (single occt-wasm
+   * instance). When absent, design/ creates and owns one
+   * kernel for the process (disposeDesignKernel releases
+   * it); a later call naming a different kernel is a
+   * design_kernel_conflict, not a silent swap. */
+  kernel?: Kernel;
+  /** Where to write the exported STEP. When absent, the STEP
+   * text is returned only and nothing is written. On any
+   * refusal no STEP file is written (a pre-existing file at
+   * stepPath is left untouched — the caller owns it). */
+  stepPath?: string;
+}
+
+/** What a verified design program produced. */
+export interface RunProgramResult {
+  /** The .brep.ts program that ran (resolved absolute). */
+  programPath: string;
+  /** The STEP file written, or null when stepPath was absent. */
+  stepPath: string | null;
+  /** The exported STEP text (mm). */
+  step: string;
+  /** Verified solid volume, mm^3. */
+  volume_mm3: number;
+  /** Verified solid bounding box, mm, program frame. */
+  bbox_mm: {
+    xmin: number;
+    ymin: number;
+    zmin: number;
+    xmax: number;
+    ymax: number;
+    zmax: number;
+  };
+  /** Face count of the verified solid. */
+  face_count: number;
+  /** Always 1: a program producing zero or several solids is
+   * refused (design_solid_invalid), never exported. */
+  solid_count: 1;
+}
+
+/** The one registered kernel: brepjs's adapter and the
+ * CAMwise kernel share this occt-wasm instance. */
+interface RegisteredKernel {
+  kernel: Kernel;
+  /** True when design/ created the kernel (no caller kernel
+   * was offered) and may dispose it. */
+  owned: boolean;
+}
+
+let registered: RegisteredKernel | null = null;
+let importCounter = 0;
+
+/** Serialize runs: registration is process-global state, so
+ * concurrent runProgram calls queue instead of racing the
+ * single-kernel guard. */
+let queue: Promise<unknown> = Promise.resolve();
+
+function conflict(message: string): CamwiseError {
+  return new CamwiseError("design_kernel_conflict", message, 1);
+}
+
+/** Ensure brepjs is registered over the offered (or owned)
+ * kernel — exactly once, over exactly one occt-wasm
+ * instance. A second, different kernel is refused by name;
+ * so is reusing a registered kernel its owner disposed. */
+async function ensureKernel(offered: Kernel | undefined): Promise<Kernel> {
+  if (registered !== null) {
+    if (offered !== undefined && offered !== registered.kernel) {
+      throw conflict(
+        "brepjs is already registered over a different occt-wasm kernel; " +
+          "design programs share the one CAMwise kernel instance — " +
+          "pass that kernel, or disposeDesignKernel() first if design/ owns it",
+      );
+    }
+    if (!registered.kernel.isAlive()) {
+      throw conflict(
+        "the occt-wasm kernel brepjs is registered over has been disposed; " +
+          "refusing to silently re-register over a second kernel instance",
+      );
+    }
+    return registered.kernel;
+  }
+  const kernel = offered ?? (await createKernel());
+  const adapter = OcctWasmAdapter.fromKernel(kernel.raw);
+  if (adapter.retainedKernelOwner !== kernel.raw) {
+    throw conflict(
+      "brepjs adapter did not retain the CAMwise kernel as its owner; " +
+        "refusing a registration that could outlive the kernel",
+    );
+  }
+  registerKernel("occt-wasm", adapter);
+  registered = { kernel, owned: offered === undefined };
+  return kernel;
+}
+
+/** Release the kernel design/ created for itself, clearing
+ * the registration so a later runProgram may register
+ * afresh. Returns false (and changes nothing) when the
+ * registered kernel is caller-owned — its owner disposes
+ * it, and the next runProgram then refuses by name rather
+ * than swapping kernels silently. */
+export function disposeDesignKernel(): boolean {
+  if (registered === null || !registered.owned) return false;
+  const { kernel } = registered;
+  registered = null;
+  kernel[Symbol.dispose]();
+  return true;
+}
+
+function programInvalid(programPath: string, detail: string): CamwiseError {
+  return new CamwiseError(
+    "design_program_invalid",
+    `design program ${programPath}: ${detail}`,
+    1,
+  );
+}
+
+function solidInvalid(programPath: string, detail: string): CamwiseError {
+  return new CamwiseError(
+    "design_solid_invalid",
+    `design program ${programPath}: ${detail} — refusing to export STEP`,
+    1,
+  );
+}
+
+async function runProgramInner(
+  programPath: string,
+  options: RunProgramOptions,
+): Promise<RunProgramResult> {
+  const absProgram = resolve(programPath);
+  const kernel = await ensureKernel(options.kernel);
+  if (!existsSync(absProgram)) {
+    throw programInvalid(absProgram, "program file not found");
+  }
+
+  // Load the program fresh every run (cache-busted import):
+  // the verify loop is edit -> run -> edit, and a stale
+  // module would verify the previous version of the part.
+  let build: unknown;
+  try {
+    const url = pathToFileURL(absProgram);
+    url.search = `run=${++importCounter}`;
+    const mod = (await import(url.href)) as Record<string, unknown>;
+    build = mod.default ?? mod.build;
+  } catch (e) {
+    if (e instanceof CamwiseError) throw e;
+    throw programInvalid(
+      absProgram,
+      `failed to load: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  if (typeof build !== "function") {
+    throw programInvalid(
+      absProgram,
+      "no build function (default-export a function returning one brepjs solid)",
+    );
+  }
+
+  let returned: unknown;
+  try {
+    returned = await (build as () => unknown)();
+  } catch (e) {
+    if (e instanceof CamwiseError) throw e;
+    throw programInvalid(
+      absProgram,
+      `build threw: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+
+  try {
+    // Verify 1: exactly one BRepCheck-valid solid, positive
+    // volume, finite positive-extent bounds. brepjs booleans
+    // return a compound wrapping the one solid, so extract
+    // by solid count, not wrapper kind.
+    if (returned === null || typeof returned !== "object") {
+      throw solidInvalid(
+        absProgram,
+        `build returned ${returned === null ? "null" : typeof returned}, not a brepjs solid`,
+      );
+    }
+    let solids: Solid[];
+    try {
+      solids = getSolids(returned as Solid);
+    } catch (e) {
+      throw solidInvalid(
+        absProgram,
+        `build returned a non-shape value (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
+    if (solids.length !== 1) {
+      let kind = "shape";
+      try {
+        kind = shape(returned as Solid).describe().kind;
+      } catch {
+        /* empty shape: describe itself refuses */
+      }
+      throw solidInvalid(
+        absProgram,
+        `build returned a ${kind} carrying ${solids.length} solids, not exactly one ` +
+          "(multi-solid and non-solid results are not job sources)",
+      );
+    }
+    const solid = solids[0]!;
+    let described;
+    try {
+      described = shape(solid).describe();
+    } catch (e) {
+      throw solidInvalid(
+        absProgram,
+        `solid does not describe (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
+    if (!described.valid || !isValidSolid(solid)) {
+      throw solidInvalid(absProgram, "solid fails BRepCheck validity");
+    }
+    const volume = shape(solid).volume();
+    if (!Number.isFinite(volume) || volume <= 0) {
+      throw solidInvalid(absProgram, `solid volume is ${volume} mm^3, not positive`);
+    }
+    const b = described.bounds;
+    const extents = [b.xMax - b.xMin, b.yMax - b.yMin, b.zMax - b.zMin];
+    if (
+      ![b.xMin, b.yMin, b.zMin, b.xMax, b.yMax, b.zMax].every(Number.isFinite) ||
+      extents.some((e) => !(e > 0))
+    ) {
+      throw solidInvalid(absProgram, `solid bounds are degenerate: ${JSON.stringify(b)}`);
+    }
+
+    // Verify 2: STEP export succeeds.
+    const exported = exportSTEP(solid);
+    if (!exported.ok) {
+      throw solidInvalid(
+        absProgram,
+        `STEP export failed: ${exported.error instanceof Error ? exported.error.message : String(exported.error)}`,
+      );
+    }
+    const step = await exported.value.text();
+    if (!step.includes("ISO-10303-21")) {
+      throw solidInvalid(absProgram, "STEP export did not produce STEP text");
+    }
+
+    // Verify 3: the STEP re-imports through the CAMwise
+    // kernel (same instance) as exactly one solid matching
+    // the brepjs measurement — what classify will see is
+    // what was verified.
+    const mark = kernel.checkpoint();
+    let faceCount: number;
+    try {
+      const imported = kernel.importStep(step);
+      const solids = kernel.getSubShapes(imported, "solid");
+      if (solids.length !== 1) {
+        throw solidInvalid(
+          absProgram,
+          `exported STEP carries ${solids.length} solids, not exactly one`,
+        );
+      }
+      const kernelVolume = kernel.getVolume(solids[0]!);
+      if (Math.abs(kernelVolume - volume) > Math.max(1e-6, volume * 1e-9)) {
+        throw solidInvalid(
+          absProgram,
+          `STEP round-trip volume ${kernelVolume} mm^3 != verified volume ${volume} mm^3`,
+        );
+      }
+      const kb = kernel.getBoundingBox(solids[0]!);
+      const bboxDelta = Math.max(
+        Math.abs(kb.xmin - b.xMin),
+        Math.abs(kb.ymin - b.yMin),
+        Math.abs(kb.zmin - b.zMin),
+        Math.abs(kb.xmax - b.xMax),
+        Math.abs(kb.ymax - b.yMax),
+        Math.abs(kb.zmax - b.zMax),
+      );
+      if (!(bboxDelta <= 1e-6)) {
+        throw solidInvalid(
+          absProgram,
+          `STEP round-trip bbox differs from verified bounds by ${bboxDelta} mm`,
+        );
+      }
+      faceCount = kernel.getSubShapes(solids[0]!, "face").length;
+    } catch (e) {
+      if (e instanceof CamwiseError) throw e;
+      throw solidInvalid(
+        absProgram,
+        `exported STEP does not re-import: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      kernel.releaseSince(mark);
+    }
+
+    // Verified. Only now write the STEP file.
+    let stepPath: string | null = null;
+    if (options.stepPath !== undefined) {
+      stepPath = resolve(options.stepPath);
+      try {
+        mkdirSync(dirname(stepPath), { recursive: true });
+        writeFileSync(stepPath, step);
+      } catch (e) {
+        throw new CamwiseError(
+          "usage_error",
+          `design program ${absProgram}: cannot write STEP to ${stepPath}: ` +
+            `${e instanceof Error ? e.message : String(e)}`,
+          1,
+        );
+      }
+    }
+
+    return {
+      programPath: absProgram,
+      stepPath,
+      step,
+      volume_mm3: volume,
+      bbox_mm: {
+        xmin: b.xMin,
+        ymin: b.yMin,
+        zmin: b.zMin,
+        xmax: b.xMax,
+        ymax: b.yMax,
+        zmax: b.zMax,
+      },
+      face_count: faceCount,
+      solid_count: 1,
+    };
+  } finally {
+    // The build contract is a fresh solid per run; free its
+    // arena slot. Best-effort: a dispose failure must not
+    // mask the verify verdict.
+    try {
+      (returned as { delete?: () => void } | null)?.delete?.();
+    } catch {
+      /* arena slot left to the FinalizationRegistry */
+    }
+  }
+}
+
+/** Run a .brep.ts design program: build, verify one valid
+ * solid, export STEP. See the file header for the contract,
+ * the single-kernel ownership rule, and the verify steps.
+ *
+ * Refusals are named CamwiseErrors and export nothing:
+ * design_program_invalid (missing/unloadable program, build
+ * threw, no build function), design_solid_invalid (the build
+ * returned a non-solid, a compound/multi-solid, an empty or
+ * BRepCheck-invalid solid, or a STEP that does not round-trip
+ * as the verified solid), design_kernel_conflict (a second
+ * occt-wasm kernel was offered after registration). */
+export function runProgram(
+  programPath: string,
+  options: RunProgramOptions = {},
+): Promise<RunProgramResult> {
+  const run = queue.then(() => runProgramInner(programPath, options));
+  // Keep the queue alive across refusals without swallowing
+  // this run's own result for its caller.
+  queue = run.catch(() => undefined);
+  return run;
+}

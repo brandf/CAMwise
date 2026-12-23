@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "brepjs": "20.32.3",
     "occt-wasm": "5.18.6",
     "three": "^0.187.0",
     "webgpu": "0.6.2"

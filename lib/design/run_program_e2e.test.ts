@@ -19,8 +19,17 @@
 //     are compared relative to each part's centre.
 //   * job shape: the bench job carries Bottom+Top; this leg
 //     plans the Bottom alone, so layout position, suggested
-//     sheet, and plan seconds are NOT compared — part facts
-//     (footprint, height, holes, pocket, layer set) are.
+//     sheet, and plan seconds are NOT compared to the bench
+//     job — part facts (footprint, height, holes, pocket,
+//     layer set) are. Measured fresh: single-part layout
+//     (24.525, 24.525) with EM9.53 profile tool (bench:
+//     (27.7, 27.7), EM12.70 for the pair), suggested
+//     150x150x12, Plan A 149.3 s cutting + 300 s change.
+//     The .525 layout offset also puts hole centres on a
+//     classifier 2 dp rounding boundary (116.53 sheet-frame
+//     = 42.01 relative vs bench 42.00), so relative hole
+//     centres compare within the classifier's 0.01 mm
+//     rounding, dia/kind exact.
 //   * a FACING layer may appear in the fresh job (the bench
 //     job's stored layers predate it); non-facing layers are
 //     compared exactly.
@@ -192,6 +201,16 @@ describe("V5.2 brepjs e2e: container Bottom program -> STEP -> classify+plan", (
       // Disc wall + top annulus + base + pocket wall/floor +
       // 8 hole walls = 13 faces, as the bench P01 solid.
       expect(result.face_count).toBe(13);
+      // The loop iterates: a second run of the same program
+      // in the same process (same registered kernel, fresh
+      // module load) verifies identically, STEP returned
+      // without a file when stepPath is absent.
+      const rerun = await teardown.track(
+        runProgram(BOTTOM_PROGRAM, { kernel }),
+      );
+      expect(rerun.stepPath).toBeNull();
+      expect(rerun.volume_mm3).toBe(result.volume_mm3);
+      expect(rerun.face_count).toBe(13);
 
       // 2. The exported STEP as job source through the real
       // pipeline stages on a scratch job dir.
@@ -222,13 +241,21 @@ describe("V5.2 brepjs e2e: container Bottom program -> STEP -> classify+plan", (
       const benchCy = benchLayout.y_mm + benchBottom.footprint_mm[1] / 2;
       const rel = (holes: any[], cx: number, cy: number) =>
         holes
-          .map((h) => [Math.round((h.cx - cx) * 100) / 100, Math.round((h.cy - cy) * 100) / 100, h.dia, h.kind])
+          .map((h) => [h.cx - cx, h.cy - cy, h.dia, h.kind] as const)
           .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       const partCx = part.stock.x_min + part.footprint_mm[0] / 2;
       const partCy = part.stock.y_min + part.footprint_mm[1] / 2;
-      expect(rel(part.holes, partCx, partCy)).toEqual(
-        rel(benchBottom.holes, benchCx, benchCy),
-      );
+      const freshRel = rel(part.holes, partCx, partCy);
+      const benchRel = rel(benchBottom.holes, benchCx, benchCy);
+      expect(freshRel.length).toBe(benchRel.length);
+      freshRel.forEach((h, i) => {
+        const want = benchRel[i]!;
+        // Within classifier 2 dp rounding (header delta).
+        expect(Math.abs(h[0] - want[0])).toBeLessThanOrEqual(0.011);
+        expect(Math.abs(h[1] - want[1])).toBeLessThanOrEqual(0.011);
+        expect(h[2]).toBe(want[2]);
+        expect(h[3]).toBe(want[3]);
+      });
       // Non-facing layer set equals the bench Bottom's.
       const layerSuffix = (l: string) => l.replace(/^P\d\d_[^_]+__/, "");
       const freshLayers = job.layers
@@ -247,7 +274,10 @@ describe("V5.2 brepjs e2e: container Bottom program -> STEP -> classify+plan", (
         (p) => p.id === job.tool_plan.chosen,
       )!;
       expect(chosen).toBeDefined();
-      expect(chosen.cutting_seconds).toBeGreaterThan(0);
+      // Measured fresh Plan A (single Bottom, stages config):
+      // 149.3 s cutting + one 300 s tool change.
+      expect(chosen.cutting_seconds).toBeCloseTo(149.3, 6);
+      expect(chosen.change_seconds).toBe(300);
       const plannedOps = new Set(chosen.layers.map((l: any) => l.operation));
       expect(plannedOps.has("drill")).toBe(true);
       expect(plannedOps.has("pocket")).toBe(true);

@@ -4,8 +4,12 @@
 // build (bun run lint:layers), so the co-design holds as the
 // ports land:
 //
-//   kernel(0) < geometry(1) < model(2) < pipeline(3) <
-//   execution(4) < app(5); view/ is a side consumer.
+//   kernel(0) < geometry(1) < model(2) < design(3) <
+//   pipeline(4) < execution(5) < app(6); view/ is a side
+//   consumer. design/ (V5.2) sits above model/ (named
+//   errors) and below pipeline/: a design program produces
+//   a STEP job source, pipeline/ consumes STEPs — design/
+//   never imports pipeline/.
 //
 // Rules:
 //   R1 direction — a module may import only its own layer or
@@ -20,7 +24,10 @@
 //     The ts/ side of this rule died at the V4.14 cutover, when
 //     the ts/ shims were deleted and the view entry moved into
 //     lib/view/.
-//   R4 kernel-only occt — only kernel/ imports occt-wasm.
+//   R4 kernel-only occt — only kernel/ imports occt-wasm;
+//      only design/ imports brepjs (single occt-wasm
+//      instance: design/ registers brepjs over kernel/'s
+//      kernel, never a second WASM kernel).
 //
 // Test files (*.test.ts) are exempt from R1/R2 (they import
 // whatever they test). They are still subject to R3/R4.
@@ -45,7 +52,7 @@ export interface Violation {
 }
 
 /** Layer order, low to high. */
-export const LAYER_ORDER = ["kernel", "geometry", "model", "pipeline", "execution", "app"] as const;
+export const LAYER_ORDER = ["kernel", "geometry", "model", "design", "pipeline", "execution", "app"] as const;
 export type LayerName = (typeof LAYER_ORDER)[number];
 const LAYER_LEVEL: Record<string, number> = Object.fromEntries(LAYER_ORDER.map((name, i) => [name, i]));
 
@@ -102,10 +109,17 @@ export function checkImports(files: SourceFile[]): Violation[] {
       }
     }
     for (const { spec, line } of specs) {
-      // R4: only kernel/ imports occt-wasm.
+      // R4: only kernel/ imports occt-wasm; only design/
+      // imports brepjs.
       if (spec === "occt-wasm") {
         if (layer !== "kernel") {
           violations.push({ file: libPath, line, rule: "R4", message: `only kernel/ may import occt-wasm (found in ${layer})` });
+        }
+        continue;
+      }
+      if (spec === "brepjs" || spec.startsWith("brepjs/")) {
+        if (layer !== "design") {
+          violations.push({ file: libPath, line, rule: "R4", message: `only design/ may import brepjs (found in ${layer})` });
         }
         continue;
       }
@@ -147,7 +161,7 @@ export function checkImports(files: SourceFile[]): Violation[] {
       }
       // Cross-layer.
       if (!(targetLayer in LAYER_LEVEL) || LAYER_LEVEL[targetLayer]! > LAYER_LEVEL[layer]!) {
-        violations.push({ file: libPath, line, rule: "R1", message: `${layer}/ must not import ${targetLayer}/ (layers flow upward only: kernel < geometry < model < pipeline < execution < app)` });
+        violations.push({ file: libPath, line, rule: "R1", message: `${layer}/ must not import ${targetLayer}/ (layers flow upward only: kernel < geometry < model < design < pipeline < execution < app)` });
         continue;
       }
       if (!targetLib.endsWith("/index.ts")) {

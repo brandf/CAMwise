@@ -1,8 +1,9 @@
 // lib/ — the public entry point for the camwise library.
 //
-// One package, seven layers (V4_SCOPE.md §3), low to high:
-//   kernel(0) < geometry(1) < model(2) < pipeline(3) <
-//   execution(4) < app(5)
+// One package, eight layers (V4_SCOPE.md §3 + V5.2 design),
+// low to high:
+//   kernel(0) < geometry(1) < model(2) < design(3) <
+//   pipeline(4) < execution(5) < app(6)
 // plus view/, a side consumer of execution + model only.
 //
 // A consumer imports a layer's index, never a deep file:
@@ -14,6 +15,7 @@
 export * from "./kernel/index.ts";
 export * from "./geometry/index.ts";
 export * from "./model/index.ts";
+export * from "./design/index.ts";
 export * from "./pipeline/index.ts";
 export * from "./execution/index.ts";
 export * from "./app/index.ts";

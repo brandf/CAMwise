@@ -1,6 +1,6 @@
 # lib/ — the camwise library
 
-One package, seven layers (V4_SCOPE.md §3), co-designed before
+One package, eight layers (V4_SCOPE.md §3 + V5.2 design), co-designed before
 any porting (V4.3). The web uses the library directly (no
 shelling out to the CLI); the CLI is a headless alternative to
 the web. The library is layered logically and feels like one
@@ -14,9 +14,10 @@ TypeScript.
 | `kernel/` | 0 | The Open CASCADE surface (occt-wasm): STEP in, faces/edges/curves/tessellation out | nothing in lib/ |
 | `geometry/` | 1 | 2D loops (Pt/Seg/Loop) and the DXF writer | kernel/ |
 | `model/` | 2 | The job model, the config model, the named-error union, the tool model, the job dir | geometry/, kernel/ |
-| `pipeline/` | 3 | The five stages: classify → orient → layout → plan → guides | model/ and below |
-| `execution/` | 4 | The compute backend + the execution stages (toolpaths, sim, post, verify, clamp check) | pipeline/ and below |
-| `app/` | 5 | The CLI command table and the server route table | execution/ and below |
+| `design/` | 3 | Design programs (.brep.ts, brepjs) and the runProgram verify loop: build → verify one valid solid → STEP export | model/ and below |
+| `pipeline/` | 4 | The five stages: classify → orient → layout → plan → guides | model/ and below |
+| `execution/` | 5 | The compute backend + the execution stages (toolpaths, sim, post, verify, clamp check) | pipeline/ and below |
+| `app/` | 6 | The CLI command table and the server route table | execution/ and below |
 | `view/` | side | The read-only frontend contract (what the UI may read) | execution/ + model/ only |
 
 `lib/index.ts` (the root) re-exports every layer's index.
@@ -31,6 +32,10 @@ A consumer imports a layer's `index.ts`, never a deep file.
 - **It is a shape the job, the config, the errors, or the
   tools take** → `model/`. If two layers need the same type,
   it lives here — model/ is the one place a type is defined.
+- **It authors a part as code** (a .brep.ts design program,
+  brepjs solids, STEP export) → `design/`. Only design/
+  imports brepjs, and it registers brepjs over kernel/'s
+  occt-wasm instance — never a second WASM kernel.
 - **It turns a STEP into parts, orients, lays out, plans, or
   places clamps** → `pipeline/stages.ts` (one function per
   stage). Stages read and write the job dir at their
@@ -57,7 +62,7 @@ one — a lower layer never imports an upper one.
   not import its own layer's `index.ts` (barrel cycle).
 - **R3 no legacy** — nothing in lib/ imports `ts/` or
   `server/`. The migration direction is ts/ → lib/, never back.
-- **R4 kernel-only occt** — only kernel/ imports `occt-wasm`.
+- **R4 kernel-only occt** — only kernel/ imports `occt-wasm`; only design/ imports `brepjs`.
 
 Test files (`*.test.ts`) are exempt from R1/R2.
 

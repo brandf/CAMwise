@@ -70,6 +70,27 @@ describe("R4 kernel-only occt", () => {
     expect(v.length).toBe(1);
     expect(v[0]!.rule).toBe("R4");
   });
+  test("design may import brepjs, app may not (single-kernel boundary)", () => {
+    const ok = checkImports([
+      file("lib/design/run_program.ts", `import { box } from "brepjs";`),
+      file("lib/design/programs/part.brep.ts", `import { box } from "brepjs";`),
+    ]);
+    expect(ok).toEqual([]);
+    const bad = checkImports([file("lib/app/mcp.ts", `import { box } from "brepjs/quick";`)]);
+    expect(bad.length).toBe(1);
+    expect(bad[0]!.rule).toBe("R4");
+  });
+  test("design sits above model, below pipeline", () => {
+    const ok = checkImports([
+      file("lib/design/run_program.ts", `import { CamwiseError } from "../model/index.ts";`),
+    ]);
+    expect(ok).toEqual([]);
+    const bad = checkImports([
+      file("lib/design/run_program.ts", `import { classify } from "../pipeline/index.ts";`),
+    ]);
+    expect(bad.length).toBe(1);
+    expect(bad[0]!.rule).toBe("R1");
+  });
 });
 
 describe("tests are exempt from R1/R2", () => {

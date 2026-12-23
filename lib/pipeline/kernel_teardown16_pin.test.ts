@@ -116,6 +116,10 @@ const SIXTEEN: Record<string, number> = {
   // V5.2 brepjs e2e suite (v428brepverify): tracked teardown
   // from birth; track sites at runProgram + the stage chain.
   "lib/design/run_program_e2e.test.ts": 1,
+  // Bottom-census suite (v428bottomcensus, in base f5bf67f0
+  // unclassified — census red on base): already tracked
+  // teardown, 1 track site at the shared classify helper.
+  "lib/pipeline/bottom_census.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).
