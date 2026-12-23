@@ -15,6 +15,17 @@
 //                                         calls, then reconnect
 //                                         (fresh initialize) — the
 //                                         kill/restart leg
+//   bun scripts/mcp-client-probe.ts --transport stdio --script FILE
+//       [--timeout-ms N]                  scripted session (V5.7):
+//                                         FILE is a JSON array of
+//                                         {name, arguments} tool
+//                                         calls run in ONE session;
+//                                         first line lists tools,
+//                                         then one line per call
+//                                         ({tool, ok, isError,
+//                                         structured | rpcError}).
+//                                         Tool errors are data,
+//                                         exit stays 0.
 //       [--fallback direct]               no server reachable:
 //                                         report mcp_server_unavailable
 //                                         and return the same state
@@ -23,12 +34,14 @@
 // Exit codes: 0 ok (including fallback), 3 mcp_server_unavailable
 // with no fallback, 1 any other failure (JSON line names it).
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readJobSummary } from "../lib/app/mcp.ts";
 
 const REPO = join(import.meta.dir, "..");
 const SERVER_ENTRY = join(REPO, "camwise-mcp.ts");
+
+let REQUEST_TIMEOUT_MS = 10_000;
 
 class McpUnavailable extends Error {
   readonly errorName = "mcp_server_unavailable";
@@ -93,8 +106,8 @@ class StdioTransport implements McpTransport {
       response,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new McpUnavailable(`stdio server did not answer ${method} in 10s`)),
-          10_000,
+          () => reject(new McpUnavailable(`stdio server did not answer ${method} in ${REQUEST_TIMEOUT_MS}ms`)),
+          REQUEST_TIMEOUT_MS,
         );
       }),
     ]).finally(() => clearTimeout(timer));
@@ -127,7 +140,7 @@ class HttpTransport implements McpTransport {
           accept: "application/json, text/event-stream",
         },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (e) {
       throw new McpUnavailable(`no MCP server at ${this.url}: ${e instanceof Error ? e.message : String(e)}`);
@@ -208,6 +221,72 @@ async function callReadJob(
   }
 }
 
+/** Scripted session (V5.7 libtools e2e): initialize, list,
+ * then every scripted tools/call in the same session, one
+ * JSON line each. A tool-level error (isError) or a JSON-RPC
+ * error is reported on its line, never thrown — the caller
+ * asserts on names. */
+async function runScript(
+  makeTransport: () => McpTransport,
+  transportName: string,
+  scriptPath: string,
+): Promise<void> {
+  const calls = JSON.parse(readFileSync(scriptPath, "utf-8")) as {
+    name: string;
+    arguments?: Record<string, unknown>;
+  }[];
+  const transport = makeTransport();
+  try {
+    const init = await transport.request("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "camwise-mcp-client-probe", version: "0.1.0" },
+    });
+    await transport.notify("notifications/initialized");
+    const listed = await transport.request("tools/list", {});
+    console.log(
+      JSON.stringify({
+        event: "tools",
+        transport: transportName,
+        protocolVersion: init.protocolVersion,
+        tools: listed.tools ?? [],
+      }),
+    );
+    for (const call of calls) {
+      const start = performance.now();
+      try {
+        const called = await transport.request("tools/call", {
+          name: call.name,
+          arguments: call.arguments ?? {},
+        });
+        console.log(
+          JSON.stringify({
+            tool: call.name,
+            ok: called.isError !== true,
+            isError: called.isError === true,
+            callMs: Math.round((performance.now() - start) * 100) / 100,
+            structured: called.structuredContent ?? null,
+          }),
+        );
+      } catch (e) {
+        if (e instanceof McpUnavailable) throw e;
+        console.log(
+          JSON.stringify({
+            tool: call.name,
+            ok: false,
+            isError: true,
+            callMs: Math.round((performance.now() - start) * 100) / 100,
+            rpcError: e instanceof Error ? e.message : String(e),
+            structured: null,
+          }),
+        );
+      }
+    }
+  } finally {
+    await transport.close().catch(() => {});
+  }
+}
+
 async function waitForFile(path: string, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(path)) {
@@ -233,12 +312,33 @@ async function main(): Promise<number> {
   const calls = Math.max(1, Number(args.get("calls") ?? "1") || 1);
   const betweenFile = args.get("between-file");
   const fallback = args.get("fallback");
-  if ((transportName !== "stdio" && transportName !== "http") || !jobDir || (transportName === "http" && !url)) {
-    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "need --transport stdio|http, --job-dir DIR, and --url for http" }));
+  const script = args.get("script");
+  REQUEST_TIMEOUT_MS = Math.max(1_000, Number(args.get("timeout-ms") ?? "10000") || 10_000);
+  if (
+    (transportName !== "stdio" && transportName !== "http") ||
+    (!jobDir && !script) ||
+    (transportName === "http" && !url)
+  ) {
+    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "need --transport stdio|http, --job-dir DIR (or --script FILE), and --url for http" }));
     return 1;
   }
   const makeTransport = (): McpTransport =>
     transportName === "stdio" ? new StdioTransport() : new HttpTransport(url);
+  if (script) {
+    try {
+      await runScript(makeTransport, transportName, script);
+      return 0;
+    } catch (e) {
+      if (e instanceof McpUnavailable) {
+        console.log(JSON.stringify({ ok: false, error: "mcp_server_unavailable", message: e.message }));
+        return 3;
+      }
+      console.log(
+        JSON.stringify({ ok: false, error: "internal_error", message: e instanceof Error ? e.message : String(e) }),
+      );
+      return 1;
+    }
+  }
 
   for (let call = 0; call < calls; call++) {
     if (call > 0 && betweenFile) await waitForFile(betweenFile);
