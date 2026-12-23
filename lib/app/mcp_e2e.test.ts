@@ -18,11 +18,13 @@
 // The bench job is gitignored (docs-v4/bench/runs/), so the
 // job dir comes from CAMWISE_MCP_E2E_JOB_DIR when set, else
 // the in-tree bench container job; absent fixture = named
-// skip (item-G pattern), never a silent pass. readJob never
-// writes, so pointing at the v4 tree's bench job is read-only.
+// skip (item-G pattern), never a silent pass. Since V5.11a a
+// readJob call appends to the job dir's activity.jsonl, so
+// the fixture is scratch-copied (read-only) and the probe
+// points at the copy — never the stored bench job in place.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,6 +36,17 @@ const JOB_DIR =
   join(REPO, "docs-v4", "bench", "runs", "jobs", "container");
 const JOB_JSON = join(JOB_DIR, "job.json");
 const HAVE_JOB = existsSync(JOB_JSON);
+const SCRATCH = process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch");
+
+function scratchCopy(): string {
+  mkdirSync(SCRATCH, { recursive: true });
+  const dir = mkdtempSync(join(SCRATCH, "mcp-e2e-job-"));
+  cpSync(JOB_DIR, dir, {
+    recursive: true,
+    filter: (src) => !src.startsWith(join(JOB_DIR, "sim")),
+  });
+  return dir;
+}
 
 interface ProbeLine {
   ok: boolean;
@@ -165,9 +178,11 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
   test.skipIf(!HAVE_JOB)(
     `stdio: external MCP client calls readJob on ${JOB_DIR}`,
     async () => {
+      const scratch = scratchCopy();
+      try {
       const { code, lines, stderr } = await runProbe([
         "--transport", "stdio",
-        "--job-dir", JOB_DIR,
+        "--job-dir", scratch,
       ]);
       expect(stderr).not.toContain("error");
       expect(code).toBe(0);
@@ -177,6 +192,9 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
       expect(["2025-06-18", "2025-03-26", "2024-11-05"]).toContain(lines[0]!.protocolVersion as string);
       expect(typeof lines[0]!.callMs).toBe("number");
       expectStructured(lines[0]!);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
     },
     30_000,
   );
@@ -184,12 +202,13 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
   test.skipIf(!HAVE_JOB)(
     "streamable HTTP: external client calls readJob, server kill/restart, same client reconnects",
     async () => {
-      const betweenFile = join(tmpdir(), `camwise-mcp-e2e-between-${process.pid}.flag`);
+      const scratch = scratchCopy();
+      const betweenFile = join(SCRATCH, `camwise-mcp-e2e-between-${process.pid}.flag`);
       const first = await startHttpServer(0);
       const client = spawnBun(CLIENT_ENTRY, [
         "--transport", "http",
         "--url", first.url,
-        "--job-dir", JOB_DIR,
+        "--job-dir", scratch,
         "--calls", "2",
         "--between-file", betweenFile,
       ]);
@@ -218,6 +237,8 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
         }
       } finally {
         client.kill("SIGKILL");
+        rmSync(scratch, { recursive: true, force: true });
+        rmSync(betweenFile, { force: true });
       }
     },
     30_000,
@@ -226,6 +247,8 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
   test.skipIf(!HAVE_JOB)(
     "no-server fallback is named: mcp_server_unavailable, direct-library fallback returns same state",
     async () => {
+      const scratch = scratchCopy();
+      try {
       // A port with nothing listening: start a server, kill it,
       // reuse its (now dead) port.
       const dead = await startHttpServer(0);
@@ -236,7 +259,7 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
       const refused = await runProbe([
         "--transport", "http",
         "--url", deadUrl,
-        "--job-dir", JOB_DIR,
+        "--job-dir", scratch,
       ]);
       expect(refused.code).toBe(3);
       expect(refused.lines[0]?.ok).toBe(false);
@@ -245,13 +268,16 @@ describe("V5.1 MCP e2e: external client process, real bench job", () => {
       const fallback = await runProbe([
         "--transport", "http",
         "--url", deadUrl,
-        "--job-dir", JOB_DIR,
+        "--job-dir", scratch,
         "--fallback", "direct",
       ]);
       expect(fallback.code).toBe(0);
       expect(fallback.lines[0]?.transport).toBe("direct-library-fallback");
       expect(fallback.lines[0]?.mcp_error).toBe("mcp_server_unavailable");
       expectStructured(fallback.lines[0]!);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
     },
     30_000,
   );

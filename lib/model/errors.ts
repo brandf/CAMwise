@@ -42,6 +42,10 @@ export type CamwiseErrorName =
   | "mcp_session_unknown"
   | "mcp_session_already_initialized"
   | "mcp_bind_forbidden"
+  // MCP activity log (V5.11a, lib/app/activity_log.ts):
+  // surfaced by name in the readJob/setup summary when the
+  // log carries corrupt lines; tolerated, never thrown.
+  | "activity_log_corrupt"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

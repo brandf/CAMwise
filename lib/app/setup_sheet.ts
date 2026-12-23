@@ -49,6 +49,7 @@ import {
   type Workholding,
 } from "../model/index.ts";
 import { buildFlipRegistration } from "../pipeline/index.ts";
+import { activitySummary, type ActivitySummary } from "./activity_log.ts";
 
 export const SETUP_SHEET_SCHEMA = "camwise.setup-sheet";
 export const SETUP_SHEET_VERSION = 1;
@@ -159,6 +160,11 @@ export interface SetupSheetPacket {
   /** Flip registration (v428flipreg, F2b): present only on a
    * two-sided job (bottom-features census); absent one-sided. */
   flip_registration?: FlipRegistration;
+  /** MCP activity log summary/pointer (V5.11a): present only
+   * when the job dir carries an activity.jsonl; absent for a
+   * job no agent session has touched, so packets for
+   * untouched jobs stay byte-identical. */
+  activity_log?: ActivitySummary;
   missing_stages: { stage: string; detail: string }[];
   preflight: {
     gcode_verified: boolean | null;
@@ -209,8 +215,14 @@ function workholdingSummary(wh: Workholding | null | undefined) {
 /** Build the setup packet from job state alone. Pure: no I/O,
  * no recomputation of feeds/runtime/geometry. `sourceJobSha256`
  * fingerprints the job.json bytes this state was read from
- * (null when built from an in-memory job with no file). */
-export function buildSetupSheet(job: Job, sourceJobSha256: string | null = null): SetupSheetPacket {
+ * (null when built from an in-memory job with no file).
+ * `activityLog` is the job dir's MCP activity summary when
+ * the emitter read one (V5.11a); null/absent omits the key. */
+export function buildSetupSheet(
+  job: Job,
+  sourceJobSha256: string | null = null,
+  activityLog: ActivitySummary | null = null,
+): SetupSheetPacket {
   const plan = chosenPlan(job);
   const missing: { stage: string; detail: string }[] = [];
 
@@ -438,6 +450,7 @@ export function buildSetupSheet(job: Job, sourceJobSha256: string | null = null)
         : false,
     },
     ...(flipRegistration ? { flip_registration: flipRegistration } : {}),
+    ...(activityLog ? { activity_log: activityLog } : {}),
     missing_stages: missing,
     preflight: {
       gcode_verified:
@@ -477,6 +490,15 @@ export function validateSetupSheet(packet: unknown): string[] {
       !Array.isArray(p.flip_registration.sheets))
   ) {
     problems.push("flip_registration malformed");
+  }
+  if (
+    p.activity_log !== undefined &&
+    (p.activity_log === null ||
+      typeof p.activity_log.file !== "string" ||
+      typeof p.activity_log.entries !== "number" ||
+      typeof p.activity_log.corrupt_lines !== "number")
+  ) {
+    problems.push("activity_log malformed");
   }
   if (!p.preflight || !Array.isArray(p.preflight.missing_stages)) {
     problems.push("preflight.missing_stages missing");
@@ -623,6 +645,19 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
   lines.push("## Missing stages");
   if (packet.missing_stages.length === 0) lines.push("- none");
   for (const m of packet.missing_stages) lines.push(`- ${m.stage}: ${m.detail}`);
+  if (packet.activity_log) {
+    const a = packet.activity_log;
+    lines.push("");
+    lines.push("## Agent activity");
+    lines.push(
+      `- Activity log: ${a.file} in the job dir (${a.entries} entr${a.entries === 1 ? "y" : "ies"}` +
+        (a.last_tool ? `, last ${a.last_tool} ${a.last_outcome} seq ${a.last_seq}` : "") +
+        (a.corrupt_lines > 0
+          ? `, ${a.corrupt_lines} corrupt line(s) — activity_log_corrupt`
+          : "") +
+        ")",
+    );
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -640,7 +675,7 @@ export function emitSetupSheets(
   const jobBytes = readFileSync(join(jobDir, "job.json"));
   const job = JSON.parse(jobBytes.toString("utf-8")) as Job;
   const sha = createHash("sha256").update(jobBytes).digest("hex");
-  const packet = buildSetupSheet(job, sha);
+  const packet = buildSetupSheet(job, sha, activitySummary(jobDir));
   const json = `${JSON.stringify(packet, null, 2)}\n`;
   const md = renderSetupSheetMarkdown(packet);
   const emitted: { file: string; markdown_file: string }[] = [];

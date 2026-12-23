@@ -1,6 +1,7 @@
 // app/mcp.ts — the MCP head over the library (V5.1 transport
 // spike v428mcphello; V5.7 library tools v428libtools;
-// V5.10 sessions/auth/localhost v428mcpsessions).
+// V5.10 sessions/auth/localhost v428mcpsessions; V5.11a
+// activity log in the job dir v428activitylog).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
@@ -24,6 +25,19 @@
 //     responses, GET 405 (no server-initiated SSE stream),
 //     DELETE terminates a session, Origin + Host checked
 //     against DNS rebinding.
+//
+// Activity log (V5.11a): every tools/call under a valid
+// session — auto and confirm tiers, refusals included — is
+// appended in recorded order to the job dir's activity.jsonl
+// (lib/app/activity_log.ts: session identity, tool, tier,
+// outcome/named error, timestamp, arguments), so what the
+// agent did survives a server restart and can be audited or
+// replayed. Session refusals (no/forged session) run no tool
+// and write no log; a call naming no existing job dir logs
+// nowhere — the recorder never creates directories and never
+// writes job state. A recorder I/O failure is reported on
+// stderr by name (activity_log_unwritable) and does not
+// rewrite the call's outcome after a stage already ran.
 //
 // Session discipline (V5.10): initialize is a handshake, not a
 // greeting — it issues an unguessable session id and records
@@ -57,6 +71,13 @@
 // (scripts/mcp-client-probe.ts) demonstrates both.
 
 import { CamwiseError, jobDirFromPath, readJob, type Job } from "../model/index.ts";
+import {
+  activitySummary,
+  appendActivityEntry,
+  resolveActivityJobDir,
+  type ActivitySummary,
+  type ActivityTier,
+} from "./activity_log.ts";
 import { callStageTool, mcpToolDescriptors, stageTool } from "./libtools.ts";
 
 /** Protocol revisions this server speaks, newest first.
@@ -107,9 +128,18 @@ export interface ReadJobSummary {
   flags: string[];
   cut_order: string[];
   outputs: number;
+  /** MCP activity summary/pointer (V5.11a). Present only when
+   * the job dir carries an activity.jsonl; absent entirely
+   * for a job no agent session has touched, so byte-equal
+   * pins for untouched jobs do not move. */
+  activity?: ActivitySummary;
 }
 
-export function summarizeJob(job: Job, jobDir: string): ReadJobSummary {
+export function summarizeJob(
+  job: Job,
+  jobDir: string,
+  activity: ActivitySummary | null = null,
+): ReadJobSummary {
   const byOperation: Record<string, number> = {};
   for (const layer of job.layers ?? []) {
     byOperation[layer.operation] = (byOperation[layer.operation] ?? 0) + 1;
@@ -164,6 +194,7 @@ export function summarizeJob(job: Job, jobDir: string): ReadJobSummary {
     flags: job.flags ?? [],
     cut_order: job.cut_order ?? [],
     outputs: job.outputs?.length ?? 0,
+    ...(activity ? { activity } : {}),
   };
 }
 
@@ -172,7 +203,7 @@ export function summarizeJob(job: Job, jobDir: string): ReadJobSummary {
  * job_invalid); the transports render them, never swallow. */
 export function readJobSummary(jobDirPath: string): ReadJobSummary {
   const dir = jobDirFromPath(jobDirPath);
-  return summarizeJob(readJob(dir), dir.root);
+  return summarizeJob(readJob(dir), dir.root, activitySummary(dir.root));
 }
 
 export const MCP_TOOLS = mcpToolDescriptors();
@@ -206,17 +237,53 @@ function toolError(id: JsonRpcId, errorName: string, message: string): JsonRpcRe
   });
 }
 
-async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<JsonRpcResponse> {
+/** One tool call's outcome, for the activity recorder: the
+ * response plus what the log entry records (tool, tier,
+ * named error or null, arguments, and the job dir a plan
+ * result names). */
+interface ToolCallOutcome {
+  response: JsonRpcResponse;
+  tool: string;
+  tier: ActivityTier;
+  error: string | null;
+  args: Record<string, unknown>;
+  resultJobDir: string | null;
+}
+
+function toolResult(id: JsonRpcId, structured: unknown): JsonRpcResponse {
+  return result(id, {
+    content: [{ type: "text", text: JSON.stringify(structured) }],
+    structuredContent: structured,
+    isError: false,
+  });
+}
+
+async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<ToolCallOutcome> {
   const name = params.name;
+  const rawArgs = params.arguments ?? {};
+  const args =
+    typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)
+      ? (rawArgs as Record<string, unknown>)
+      : {};
   const tool = typeof name === "string" ? stageTool(name) : undefined;
   if (tool === undefined) {
-    return rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`);
+    return {
+      response: rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`),
+      tool: typeof name === "string" ? name.slice(0, 128) : "<invalid>",
+      tier: null,
+      error: "unknown_tool",
+      args,
+      resultJobDir: null,
+    };
   }
-  const rawArgs = params.arguments ?? {};
+  const base = { tool: tool.name, tier: tool.tier as ActivityTier, args, resultJobDir: null };
   if (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)) {
-    return toolError(id, "usage_error", `${tool.name} requires arguments to be an object`);
+    return {
+      ...base,
+      response: toolError(id, "usage_error", `${tool.name} requires arguments to be an object`),
+      error: "usage_error",
+    };
   }
-  const args = rawArgs as Record<string, unknown>;
   try {
     // readJob's body is the summary below (the direct-library
     // fallback); every other stage runs through the registry
@@ -225,23 +292,38 @@ async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise
     if (tool.name === "readJob") {
       const jobDir = args.jobDir;
       if (typeof jobDir !== "string" || jobDir.length === 0) {
-        return toolError(id, "usage_error", "readJob requires arguments.jobDir (string path to a job dir)");
+        return {
+          ...base,
+          response: toolError(id, "usage_error", "readJob requires arguments.jobDir (string path to a job dir)"),
+          error: "usage_error",
+        };
       }
       for (const key of Object.keys(args)) {
-        if (key !== "jobDir") return toolError(id, "usage_error", `readJob: unknown argument: ${key}`);
+        if (key !== "jobDir") {
+          return {
+            ...base,
+            response: toolError(id, "usage_error", `readJob: unknown argument: ${key}`),
+            error: "usage_error",
+          };
+        }
       }
       structured = readJobSummary(jobDir);
     } else {
       structured = await callStageTool(tool.name, args);
     }
-    return result(id, {
-      content: [{ type: "text", text: JSON.stringify(structured) }],
-      structuredContent: structured,
-      isError: false,
-    });
+    const job = (structured as { job?: { job_dir?: unknown } } | null)?.job;
+    return {
+      ...base,
+      response: toolResult(id, structured),
+      error: null,
+      resultJobDir: typeof job?.job_dir === "string" ? job.job_dir : null,
+    };
   } catch (e) {
-    if (e instanceof CamwiseError) return toolError(id, e.errorName, e.message);
-    return toolError(id, "internal_error", e instanceof Error ? e.message : String(e));
+    if (e instanceof CamwiseError) {
+      return { ...base, response: toolError(id, e.errorName, e.message), error: e.errorName };
+    }
+    const message = e instanceof Error ? e.message : String(e);
+    return { ...base, response: toolError(id, "internal_error", message), error: "internal_error" };
   }
 }
 
@@ -503,8 +585,43 @@ export class McpServerCore {
         return { response: result(id, {}) };
       case "tools/list":
         return { response: result(id, { tools: MCP_TOOLS }) };
-      case "tools/call":
-        return { response: await callTool(id, params) };
+      case "tools/call": {
+        const startedMs = performance.now();
+        const outcome = await callTool(id, params);
+        // Flight recorder (V5.11a): append the call to its
+        // job dir's activity log before answering, so the
+        // record is durable when the client sees the outcome.
+        const jobDir = resolveActivityJobDir(outcome.tool, outcome.args, outcome.resultJobDir);
+        if (jobDir !== null) {
+          try {
+            await appendActivityEntry(jobDir, {
+              sessionId: resolved.session.id,
+              client: resolved.session.client,
+              tool: outcome.tool,
+              tier: outcome.tier,
+              error: outcome.error,
+              durationMs: performance.now() - startedMs,
+              arguments: outcome.args,
+            });
+          } catch (e) {
+            // The stage already ran (or was refused); a
+            // recorder failure must not rewrite that outcome.
+            // Named on stderr — stdout is protocol-only.
+            console.error(
+              `activity_log_unwritable: could not append ${outcome.tool} to ${jobDir}/activity.jsonl: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            );
+          }
+          if (outcome.tool === "readJob" && outcome.error === null) {
+            // The summary includes this call's own entry, so
+            // the response stays byte-equal the direct-library
+            // summary read after the call.
+            return { response: toolResult(id, readJobSummary(jobDir)) };
+          }
+        }
+        return { response: outcome.response };
+      }
       default:
         return { response: rpcError(id, -32601, `method not found: ${method}`) };
     }

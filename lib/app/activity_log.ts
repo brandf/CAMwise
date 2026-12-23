@@ -1,0 +1,287 @@
+// app/activity_log.ts — the MCP activity log in the job dir
+// (V5.11a, v428activitylog).
+//
+// Agentic-first flight recorder: every MCP tool call under a
+// valid session — auto and confirm tiers, refusals included —
+// is appended in recorded order to <jobDir>/activity.jsonl,
+// one JSON entry per line, so Brandon or a later agent session
+// can audit what the agent did, in what order, under which
+// session identity, and replay it after a restart. It is a
+// machine-readable record, not a human-watching UI; readJob
+// and the setup packet surface only a summary/pointer.
+//
+// Append-only discipline:
+//   - entries are never rewritten; a plan/rerun swap into an
+//     existing job dir preserves the prior log byte-for-byte
+//     (assemble.ts swapIntoPlace), so a stage rewrite cannot
+//     erase the record of how the job got there;
+//   - appends are serialized in-process (concurrent sessions
+//     interleave whole lines, seq contiguous in file order)
+//     and each append is a single O_APPEND write, so a second
+//     server process on the same job cannot tear a line;
+//   - seq is the entry's line number, derived from the file
+//     at append time, so it continues across restarts with no
+//     server-side state to lose;
+//   - a corrupt/truncated line (crash mid-append, hand edit)
+//     is tolerated by name — readers skip it and report
+//     activity_log_corrupt with the count; the next append
+//     lands on its own line after it, never merging into it.
+//
+// Which job dir a call logs to is resolved from the call
+// itself (resolveActivityJobDir): jobDir tools log there;
+// classify logs to the job whose embedded inputs/input.step
+// it classified; plan logs to the job it wrote (result
+// job_dir, else its out arg). A call that names no existing
+// job dir (missing job, refused plan to a fresh out, session
+// refusals before any tool runs) writes no log anywhere —
+// the logger never creates directories or files outside an
+// existing job, and never writes job state (job.json).
+
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
+export const ACTIVITY_LOG_FILE = "activity.jsonl";
+export const ACTIVITY_LOG_VERSION = 1;
+
+export type ActivityOutcome = "ok" | "refused" | "error";
+export type ActivityTier = "auto" | "confirm" | "never" | null;
+
+export interface ActivityEntry {
+  v: typeof ACTIVITY_LOG_VERSION;
+  seq: number;
+  ts: string;
+  session_id: string;
+  client: { name: string; version: string };
+  tool: string;
+  tier: ActivityTier;
+  outcome: ActivityOutcome;
+  /** Named error (confirmation_required, clamp_collision, …)
+   * or null on success. */
+  error: string | null;
+  duration_ms: number;
+  /** The call arguments verbatim (confirm included, so the
+   * call is replayable), size-capped — see sanitize. */
+  arguments: Record<string, unknown>;
+}
+
+/** The summary readJob / the setup packet surface. Absent
+ * entirely (null here) for a job with no activity, so
+ * byte-equal pins for untouched jobs do not move. */
+export interface ActivitySummary {
+  file: typeof ACTIVITY_LOG_FILE;
+  entries: number;
+  last_seq: number | null;
+  last_tool: string | null;
+  last_outcome: ActivityOutcome | null;
+  last_error: string | null;
+  last_ts: string | null;
+  corrupt_lines: number;
+  /** Present only when corrupt_lines > 0, by name. */
+  error?: "activity_log_corrupt";
+}
+
+/** Errors that mean the call was refused before any handler
+ * ran (ladder, schema, unknown tool) vs a stage that ran and
+ * failed by name. */
+const REFUSAL_ERRORS = new Set([
+  "confirmation_required",
+  "tool_never_allowed",
+  "usage_error",
+  "unknown_tool",
+]);
+
+export function activityOutcome(errorName: string | null): ActivityOutcome {
+  if (errorName === null) return "ok";
+  return REFUSAL_ERRORS.has(errorName) ? "refused" : "error";
+}
+
+export function activityLogPath(jobDir: string): string {
+  return join(jobDir, ACTIVITY_LOG_FILE);
+}
+
+function isEntry(value: unknown): value is ActivityEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const e = value as Record<string, unknown>;
+  return (
+    e.v === ACTIVITY_LOG_VERSION &&
+    typeof e.seq === "number" &&
+    typeof e.ts === "string" &&
+    typeof e.tool === "string" &&
+    (e.outcome === "ok" || e.outcome === "refused" || e.outcome === "error")
+  );
+}
+
+/** Read the log tolerantly: valid entries in file order plus
+ * the 1-based line numbers that do not parse as entries.
+ * A missing log is empty, not an error. */
+export function readActivityLog(jobDir: string): {
+  entries: ActivityEntry[];
+  corruptLines: number[];
+} {
+  let text: string;
+  try {
+    text = readFileSync(activityLogPath(jobDir), "utf-8");
+  } catch {
+    return { entries: [], corruptLines: [] };
+  }
+  const entries: ActivityEntry[] = [];
+  const corruptLines: number[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.trim() === "") continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (isEntry(parsed)) entries.push(parsed);
+      else corruptLines.push(i + 1);
+    } catch {
+      corruptLines.push(i + 1);
+    }
+  }
+  return { entries, corruptLines };
+}
+
+/** Summary for readJob / setup packet, or null when the job
+ * has no activity at all (no file, or an empty file). A log
+ * whose every line is corrupt still surfaces, by name. */
+export function activitySummary(jobDir: string): ActivitySummary | null {
+  if (!existsSync(activityLogPath(jobDir))) return null;
+  const { entries, corruptLines } = readActivityLog(jobDir);
+  if (entries.length === 0 && corruptLines.length === 0) return null;
+  const last = entries[entries.length - 1];
+  return {
+    file: ACTIVITY_LOG_FILE,
+    entries: entries.length,
+    last_seq: last?.seq ?? null,
+    last_tool: last?.tool ?? null,
+    last_outcome: last?.outcome ?? null,
+    last_error: last?.error ?? null,
+    last_ts: last?.ts ?? null,
+    corrupt_lines: corruptLines.length,
+    ...(corruptLines.length > 0 ? { error: "activity_log_corrupt" as const } : {}),
+  };
+}
+
+const MAX_ARGUMENTS_JSON = 4096;
+
+/** Arguments verbatim for replay, capped so a hostile or
+ * malformed call cannot bloat the log: an oversized argument
+ * object records its keys and the truncation, by name. */
+export function sanitizeActivityArguments(
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  let json: string;
+  try {
+    json = JSON.stringify(args) ?? "{}";
+  } catch {
+    return { __unserializable__: true, keys: Object.keys(args) };
+  }
+  if (json.length <= MAX_ARGUMENTS_JSON) return JSON.parse(json) as Record<string, unknown>;
+  return { __truncated__: true, keys: Object.keys(args) };
+}
+
+// Appends serialize through this chain: concurrent sessions
+// (HTTP) interleave whole entries in recorded order, and seq
+// (derived from the file inside the critical section) stays
+// contiguous in file order.
+let appendChain: Promise<void> = Promise.resolve();
+
+export interface ActivityAppend {
+  sessionId: string;
+  client: { name: string; version: string };
+  tool: string;
+  tier: ActivityTier;
+  error: string | null;
+  durationMs: number;
+  arguments: Record<string, unknown>;
+  /** Injectable clock for tests; defaults to wall time. */
+  nowMs?: number;
+}
+
+/** Append one entry to the job's log. The caller has already
+ * resolved an existing job dir; this never creates one.
+ * Rejects on I/O failure — the dispatcher decides what a
+ * recorder failure means for the call (it must not rewrite
+ * the call's outcome after a stage already ran). */
+export function appendActivityEntry(
+  jobDir: string,
+  append: ActivityAppend,
+): Promise<ActivityEntry> {
+  const run = appendChain.then(() => {
+    const path = activityLogPath(jobDir);
+    let existing = "";
+    try {
+      existing = readFileSync(path, "utf-8");
+    } catch {
+      existing = "";
+    }
+    // seq is the line number the entry will occupy: every
+    // prior line counts, corrupt ones included, so seq is
+    // stable across restarts and gaps name the damage.
+    const priorLines = existing === "" ? 0 : existing.split("\n").length - (existing.endsWith("\n") ? 1 : 0);
+    const entry: ActivityEntry = {
+      v: ACTIVITY_LOG_VERSION,
+      seq: priorLines + 1,
+      ts: new Date(append.nowMs ?? Date.now()).toISOString(),
+      session_id: append.sessionId,
+      client: append.client,
+      tool: append.tool,
+      tier: append.tier,
+      outcome: activityOutcome(append.error),
+      error: append.error,
+      duration_ms: Math.round(append.durationMs),
+      arguments: sanitizeActivityArguments(append.arguments),
+    };
+    // A truncated last line keeps its own line: the new entry
+    // starts fresh after it instead of merging into the damage.
+    const separator = existing !== "" && !existing.endsWith("\n") ? "\n" : "";
+    appendFileSync(path, `${separator}${JSON.stringify(entry)}\n`, "utf-8");
+    return entry;
+  });
+  appendChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function isJobDir(path: string): boolean {
+  return existsSync(join(path, "job.json"));
+}
+
+function stringArg(args: Record<string, unknown>, key: string): string | null {
+  const value = args[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** The job dir a tool call logs to, or null when the call
+ * names no existing job (nothing is written anywhere then).
+ * `resultJobDir` is the plan result's job_dir when the stage
+ * produced one — the job actually written, which covers a
+ * defaulted out dir the arguments never named. */
+export function resolveActivityJobDir(
+  tool: string,
+  args: Record<string, unknown>,
+  resultJobDir?: string | null,
+): string | null {
+  const jobDir = stringArg(args, "jobDir");
+  if (jobDir !== null) return isJobDir(jobDir) ? jobDir : null;
+  if (tool === "plan") {
+    if (resultJobDir && isJobDir(resultJobDir)) return resultJobDir;
+    const out = stringArg(args, "out");
+    if (out !== null && isJobDir(out)) return out;
+    // A refused/failed plan that wrote no job falls through
+    // to the source job below, so the refusal is still on
+    // record where the agent was working.
+  }
+  const step = stringArg(args, "step");
+  if (step !== null) {
+    const stepDir = dirname(step);
+    // The embedded-input layout: <job>/inputs/input.step.
+    if (basename(stepDir) === "inputs" && isJobDir(dirname(stepDir))) {
+      return dirname(stepDir);
+    }
+    if (isJobDir(stepDir)) return stepDir;
+  }
+  return null;
+}

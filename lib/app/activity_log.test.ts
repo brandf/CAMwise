@@ -30,7 +30,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { swapIntoPlace } from "./assemble.ts";
+import { collectOutputs, swapIntoPlace } from "./assemble.ts";
 import { McpServerCore, readJobSummary } from "./mcp.ts";
 import { emitSetupSheets } from "./setup_sheet.ts";
 
@@ -293,6 +293,10 @@ describe("V5.11a activity log hostile/unit", () => {
       swapIntoPlace(tmp, dir);
       expect(readFileSync(join(dir, "activity.jsonl"), "utf-8")).toBe(logBytes);
       expect(JSON.parse(readFileSync(join(dir, "job.json"), "utf-8")).job_id).toBe("new");
+      // The log is not a stage output: outputs collection
+      // never hashes it into job.json (the hash would stale
+      // on the next tool call).
+      expect(collectOutputs(dir).map((o) => o.file)).not.toContain("activity.jsonl");
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(tmp, { recursive: true, force: true });

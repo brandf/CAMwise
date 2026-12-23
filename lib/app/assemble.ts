@@ -94,6 +94,7 @@ import {
   type ToolPlan,
 } from "../model/index.ts";
 import { cuttimeEnvelope, validateJobEnvelope } from "../execution/index.ts";
+import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
 
 // ---------------------------------------------------------------- canonical JSON
 
@@ -216,7 +217,11 @@ export function assertNoPath(tmpdir: string, needle: string): void {
  * _swap_into_place): move any existing outdir aside first,
  * rename tmpdir in, then delete the backup. A failure
  * mid-swap restores the old dir; a failed run never touches
- * the old dir at all. */
+ * the old dir at all. One file survives the swap by design:
+ * the MCP activity log (V5.11a) is an append-only flight
+ * recorder, so a plan/rerun rewrite of a job dir carries the
+ * prior log over byte-for-byte instead of erasing the record
+ * of how the job got there. */
 export function swapIntoPlace(tmpdir: string, outdir: string): void {
   if (existsSync(outdir)) {
     const parent = dirname(resolve(outdir));
@@ -228,6 +233,10 @@ export function swapIntoPlace(tmpdir: string, outdir: string): void {
     } catch (e) {
       renameSync(backup, outdir);
       throw e;
+    }
+    const priorLog = join(backup, ACTIVITY_LOG_FILE);
+    if (existsSync(priorLog)) {
+      copyFileSync(priorLog, join(outdir, ACTIVITY_LOG_FILE));
     }
     rmSync(backup, { recursive: true, force: true });
   } else {
@@ -260,11 +269,15 @@ export function allFiles(root: string): string[] {
  * sha256, sorted by relative path. job.json and the top-level
  * manifest.json are excluded: manifest.json is a byte-identical
  * copy of job.json, so its hash equals job.json's hash, which
- * cannot list itself. */
+ * cannot list itself. The MCP activity log (V5.11a) is
+ * excluded too: it is the agent's append-only flight
+ * recorder, not a stage output — recording its hash would
+ * stale on the very next tool call and make an MCP-driven
+ * job differ from the same job driven by CLI. */
 export function collectOutputs(jobDir: string): { file: string; sha256: string }[] {
   return allFiles(jobDir)
     .map((p) => relative(jobDir, p).split(sep).join("/"))
-    .filter((rel) => rel !== "job.json" && rel !== "manifest.json")
+    .filter((rel) => rel !== "job.json" && rel !== "manifest.json" && rel !== ACTIVITY_LOG_FILE)
     .map((rel) => ({ file: rel, sha256: sha256File(join(jobDir, rel)) }));
 }
 

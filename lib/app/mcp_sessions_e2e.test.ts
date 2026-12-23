@@ -124,6 +124,17 @@ function sha256File(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+/** Byte comparison modulo the activity summary (V5.11a):
+ * every tool call appends to the job's activity.jsonl, so a
+ * readJob response and a direct summary read after later
+ * calls legitimately differ in exactly that summary — the
+ * job state itself must stay byte-equal. */
+function withoutActivity(value: unknown): string {
+  const copy = { ...(value as Obj) };
+  delete copy.activity;
+  return JSON.stringify(copy);
+}
+
 function expectSession(toolsLine: Obj | undefined): void {
   expect(typeof toolsLine?.sessionId).toBe("string");
   expect((toolsLine!.sessionId as string).length).toBeGreaterThanOrEqual(32);
@@ -173,10 +184,12 @@ describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {
         for (const line of [readJob, classify, readAgain]) {
           expect(line!.ok).toBe(true);
         }
-        // readJob byte-equal the direct-library summary;
+        // readJob byte-equal the direct-library summary modulo
+        // the activity summary (later calls appended entries);
         // classify byte-equal the direct CLI --json envelope.
-        expect(JSON.stringify(readJob!.structured)).toBe(
-          JSON.stringify(readJobSummary(scratch)),
+        expect(readJob!.structured?.activity?.entries).toBe(1);
+        expect(withoutActivity(readJob!.structured)).toBe(
+          withoutActivity(readJobSummary(scratch)),
         );
         const cliClassify = await invokeCli(["--json", "check", step, "--auto"], {
           home: BENCH_HOME,
@@ -223,8 +236,9 @@ describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {
         expect(forged!.structured?.error).toBe("mcp_session_unknown");
         expect(unconfirmed!.structured?.error).toBe("confirmation_required");
         expect(readJob!.ok).toBe(true);
-        expect(JSON.stringify(readJob!.structured)).toBe(
-          JSON.stringify(readJobSummary(scratch)),
+        expect(readJob!.structured?.activity?.entries).toBe(1);
+        expect(withoutActivity(readJob!.structured)).toBe(
+          withoutActivity(readJobSummary(scratch)),
         );
       } finally {
         server.kill("SIGKILL");
