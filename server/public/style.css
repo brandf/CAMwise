@@ -1316,6 +1316,19 @@ aside.agent-panel.collapsed .agent-panel-body { display: none; }
   margin: 0.3em 0 0.2em; padding-left: 1.1em;
   font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere;
 }
+/* Panel sync cards (V5.3b): prose conversation vs tool-result
+ * facts, visually distinct; stale/gone named states. */
+.agent-panel-cards { display: flex; flex-direction: column; gap: 0.4em; margin-top: 0.4em; }
+.agent-panel-card {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 0.4em 0.6em; overflow-wrap: anywhere;
+}
+.agent-panel-card-tool { border-left: 3px solid var(--accent); }
+.agent-panel-card-prose { background: var(--surface-hover); border-left: 3px solid var(--muted); }
+.agent-panel-card-head { margin: 0; font-family: monospace; font-size: var(--text-sm); }
+.agent-panel-card-meta { margin: 0.15em 0 0; color: var(--muted); font-size: var(--text-sm); }
+.agent-panel-prose { margin: 0.25em 0 0; white-space: pre-wrap; }
+.agent-panel-stale { border: 1px solid var(--danger); border-radius: var(--radius-sm); padding: 0.4em 0.6em; }
 @media (max-width: 720px) {
   body, body.agent-panel-collapsed { padding-right: 1em; }
   aside.agent-panel, aside.agent-panel.collapsed {

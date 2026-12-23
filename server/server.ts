@@ -76,7 +76,10 @@ import { zZeroOf } from "../lib/model/index.ts";
 import { invokeCli } from "../lib/app/cli.ts";
 // Agent activity truth (V5.3a): the dock panel reads the MCP
 // activity log summaries from the job dirs, read-only.
-import { activitySummary, readActivityLog } from "../lib/app/activity_log.ts";
+import {
+  activitySummary, normalizeActivityEntry, readActivityLog,
+  RECENT_ACTIVITY_CAP,
+} from "../lib/app/activity_log.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
 import { ensureView3dBundle } from "../lib/app/view_build.ts";
@@ -791,14 +794,19 @@ function log(message: string): void {
   console.log(`[${new Date().toISOString()}] ${message}`);
 }
 
-/** Agent activity for the dock panel (V5.3a): GET
- * /api/agent/activity. Read-only over job-dir truth — for each
- * job dir under this home's jobs root (newest first, the
- * scanJobs order), the activity_log summary plus per-session
- * rollups from <jobDir>/activity.jsonl. Jobs with no activity
- * are omitted (the panel's empty state is the honest answer,
- * not a list of quiet jobs); corrupt log lines surface by name
- * in the summary (activity_log_corrupt), never a crash. This
+/** Agent activity for the dock panel (V5.3a shell, V5.3b
+ * sync): GET /api/agent/activity. Read-only over job-dir truth
+ * — for each job dir under this home's jobs root (newest first,
+ * the scanJobs order), the activity_log summary, per-session
+ * rollups, and the normalized recent entries (cap
+ * RECENT_ACTIVITY_CAP, chronological, recent_truncated named
+ * when capped; hostile fields sanitized in activity_log.ts,
+ * argument keys only, never raw arguments) from
+ * <jobDir>/activity.jsonl. Jobs with no activity are omitted
+ * (the panel's empty state is the honest answer, not a list of
+ * quiet jobs); corrupt log lines surface by name in the summary
+ * (activity_log_corrupt) with corrupt_line_numbers (cap 20),
+ * never a crash. A job deleted mid-scan simply omits. This
  * handler writes nothing: no job files, no state file. Capped
  * at the 20 most recent jobs with activity, with the total
  * named so truncation is never silent. */
@@ -813,8 +821,10 @@ async function handleAgentActivity(): Promise<Response> {
     if (!activity) continue;
     withActivity++;
     if (jobs.length >= 20) continue;
+    const { entries, corruptLines } = readActivityLog(dir);
     const sessions = new Map<string, any>();
-    for (const entry of readActivityLog(dir).entries) {
+    for (const raw of entries) {
+      const entry = normalizeActivityEntry(raw);
       const s = sessions.get(entry.session_id) ?? {
         session_id: entry.session_id,
         client: entry.client,
@@ -829,7 +839,14 @@ async function handleAgentActivity(): Promise<Response> {
       s.last_ts = entry.ts;
       sessions.set(entry.session_id, s);
     }
-    jobs.push({ id: name, activity, sessions: [...sessions.values()] });
+    jobs.push({
+      id: name,
+      activity,
+      sessions: [...sessions.values()],
+      recent: entries.slice(-RECENT_ACTIVITY_CAP).map(normalizeActivityEntry),
+      recent_truncated: entries.length > RECENT_ACTIVITY_CAP,
+      corrupt_line_numbers: corruptLines.slice(0, 20),
+    });
   }
   return jsonResponse({
     ok: true,

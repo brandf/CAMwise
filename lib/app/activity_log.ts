@@ -162,6 +162,103 @@ export function activitySummary(jobDir: string): ActivitySummary | null {
   };
 }
 
+/** Panel-sync normalization (V5.3b, v428panelsync): the wire
+ * shape GET /api/agent/activity ships per recent entry. The log
+ * is agent-writable truth, so every field is treated as hostile
+ * on read: strings control-stripped and length-capped, missing
+ * client/session named "unknown", invalid tier/duration
+ * normalized, and raw arguments NEVER shipped — argument keys
+ * only (capped), so a hostile payload cannot bloat or inject
+ * through the panel. An entry whose tool is "message"/"prose"
+ * (or empty with a message) is conversation prose; every other
+ * entry is a tool-result fact. A tool entry may also carry a
+ * message, kept distinct from its facts. */
+export const RECENT_ACTIVITY_CAP = 50;
+
+export interface NormalizedActivityEntry {
+  seq: number;
+  ts: string;
+  session_id: string;
+  client: { name: string; version: string };
+  kind: "tool_result" | "prose";
+  tool: string | null;
+  tier: ActivityTier;
+  outcome: ActivityOutcome;
+  error: string | null;
+  duration_ms: number;
+  message: string | null;
+  argument_keys: string[];
+}
+
+function cleanString(value: unknown, cap: number, keepNewlines = false): string | null {
+  if (typeof value !== "string") return null;
+  const stripped = value.replace(
+    keepNewlines ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+      : /[\u0000-\u001f\u007f]/g,
+    "",
+  );
+  return stripped.length <= cap ? stripped : stripped.slice(0, cap - 1) + "…";
+}
+
+export function normalizeActivityEntry(entry: ActivityEntry): NormalizedActivityEntry {
+  const raw = entry as unknown as Record<string, unknown>;
+  const message = cleanString(raw.message, 2000, true);
+  const toolRaw = cleanString(raw.tool, 128) ?? "";
+  const isProse =
+    toolRaw === "message" || toolRaw === "prose" ||
+    (toolRaw === "" && message !== null && message !== "");
+  const clientRaw =
+    typeof raw.client === "object" && raw.client !== null
+      ? (raw.client as Record<string, unknown>)
+      : {};
+  const argsRaw =
+    typeof raw.arguments === "object" && raw.arguments !== null &&
+    !Array.isArray(raw.arguments)
+      ? (raw.arguments as Record<string, unknown>)
+      : {};
+  const duration = raw.duration_ms;
+  return {
+    seq: Number.isFinite(raw.seq) ? Math.max(0, Math.floor(raw.seq as number)) : 0,
+    ts: cleanString(raw.ts, 64) ?? "",
+    session_id: cleanString(raw.session_id, 128) || "unknown",
+    client: {
+      name: cleanString(clientRaw.name, 128) || "unknown",
+      version: cleanString(clientRaw.version, 64) ?? "",
+    },
+    kind: isProse ? "prose" : "tool_result",
+    tool: isProse ? null : toolRaw || "unknown",
+    tier:
+      raw.tier === "auto" || raw.tier === "confirm" || raw.tier === "never"
+        ? raw.tier
+        : null,
+    outcome: entry.outcome,
+    error: cleanString(raw.error, 128),
+    duration_ms:
+      typeof duration === "number" && Number.isFinite(duration)
+        ? Math.min(86_400_000, Math.max(0, Math.round(duration)))
+        : 0,
+    message: message === "" ? null : message,
+    argument_keys: Object.keys(argsRaw)
+      .slice(0, 12)
+      .map((k) => cleanString(k, 64) ?? ""),
+  };
+}
+
+/** The latest `cap` entries normalized, chronological (file
+ * order), with truncation and corrupt lines named. Missing log
+ * is empty, not an error. Read-only. */
+export function recentActivity(
+  jobDir: string,
+  cap: number = RECENT_ACTIVITY_CAP,
+): { entries: NormalizedActivityEntry[]; truncated: boolean; corruptLines: number[] } {
+  const { entries, corruptLines } = readActivityLog(jobDir);
+  return {
+    entries: entries.slice(-cap).map(normalizeActivityEntry),
+    truncated: entries.length > cap,
+    corruptLines,
+  };
+}
+
 const MAX_ARGUMENTS_JSON = 4096;
 
 /** Arguments verbatim for replay, capped so a hostile or

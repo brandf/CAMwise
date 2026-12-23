@@ -1,12 +1,26 @@
-/* Agent panel dock shell (V5.3a, v428paneldock).
+/* Agent panel dock shell (V5.3a, v428paneldock) + live sync
+ * (V5.3b, v428panelsync).
  *
  * Agentic-first presence surface: a right-side docked panel on
  * every tab showing MCP session/activity truth from the job
  * dirs (GET /api/agent/activity, read-only), so agent work is
- * visible where the job lives. This slice is the shell only —
- * presence + summary + honest empty state; steering/approval
- * actions are later V5.3 slices, not a click-driven operation
- * tree bolted on here.
+ * visible where the job lives. Steering/approval actions are
+ * later V5.3 slices, not a click-driven operation tree bolted
+ * on here.
+ *
+ * Sync: the panel polls the endpoint every ~2s (in-flight
+ * guard; paused while the document is hidden, immediate
+ * re-sync on becoming visible) and renders each job's recent
+ * entries as conversation prose cards vs tool-result fact
+ * cards, distinct by class/data-kind, textContent-only so
+ * hostile log strings are literal text. Rendering is
+ * deterministic from the payload — reload re-syncs from
+ * job-dir truth to identical text, and an unchanged payload
+ * does not churn the DOM. A job seen then vanished renders
+ * named agent_job_gone; a failed poll after a successful sync
+ * keeps the last render under a stale banner named
+ * agent_activity_unavailable, never wipes to empty. The panel
+ * writes no job files, ever.
  *
  * Chrome state (collapsed, width) lives ONLY in localStorage
  * (mldxf:agentPanelChrome) — the panel never writes job files
@@ -25,7 +39,9 @@
  */
 "use strict";
 
-import type { AgentActivityJob, AgentPanel } from "./ui-types.ts";
+import type {
+  AgentActivityEntry, AgentActivityJob, AgentPanel,
+} from "./ui-types.ts";
 
 const AgentPanelDock = (() => {
   const CHROME_KEY = "mldxf:agentPanelChrome";
@@ -202,15 +218,72 @@ const AgentPanelDock = (() => {
       resize.addEventListener("pointerup", onUp);
     });
 
-    function renderJobs(jobs: AgentActivityJob[]): void {
+    const POLL_MS = 2000;
+    let inFlight = false;
+    let everSynced = false;
+    let lastJobs: AgentActivityJob[] = [];
+    let staleError: string | null = null;
+    let lastSignature = "";
+    const knownJobIds = new Set<string>();
+    const goneJobIds = new Set<string>();
+
+    function clientLabel(e: AgentActivityEntry): string {
+      return e.client.version
+        ? `${e.client.name} ${e.client.version}`
+        : e.client.name;
+    }
+
+    function renderCard(e: AgentActivityEntry): HTMLElement {
+      const card = el("article", {
+        class: `agent-panel-card agent-panel-card-${e.kind === "prose" ? "prose" : "tool"}`,
+        "data-kind": e.kind,
+        "data-seq": String(e.seq),
+      });
+      if (e.kind === "prose") {
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `#${e.seq} ${e.session_id} (${clientLabel(e)})` +
+          (e.ts ? ` · ${e.ts}` : "")));
+        card.appendChild(el("p", { class: "agent-panel-prose" },
+          e.message ?? "(no message)"));
+        return card;
+      }
+      card.appendChild(el("p", { class: "agent-panel-card-head" },
+        `#${e.seq} ${e.tool ?? "unknown"} · ${e.outcome}` +
+        (e.error ? ` — ${e.error}` : "")));
+      card.appendChild(el("p", { class: "agent-panel-card-meta" },
+        `${e.ts} · ${e.session_id} (${clientLabel(e)}) · ${e.duration_ms}ms` +
+        (e.tier ? ` · ${e.tier}` : "")));
+      if (e.argument_keys.length > 0) {
+        card.appendChild(el("p", { class: "agent-panel-card-meta" },
+          `args: ${e.argument_keys.join(", ")}`));
+      }
+      if (e.message) {
+        card.appendChild(el("p", { class: "agent-panel-prose" }, e.message));
+      }
+      return card;
+    }
+
+    function render(): void {
+      const gone = [...goneJobIds].sort();
+      const signature = JSON.stringify({ jobs: lastJobs, gone, staleError });
+      if (signature === lastSignature) return; // deterministic, no churn
+      lastSignature = signature;
       body.replaceChildren();
-      if (jobs.length === 0) {
-        body.appendChild(el("p", { class: "agent-panel-empty" },
-          "No agent activity yet — agent sessions will appear " +
-          "here when they work on a job."));
+      if (staleError) {
+        body.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-stale" },
+          `agent_activity_unavailable: ${staleError}` +
+          (everSynced ? " — showing last synced activity" : "")));
+      }
+      if (lastJobs.length === 0 && gone.length === 0) {
+        if (!staleError) {
+          body.appendChild(el("p", { class: "agent-panel-empty" },
+            "No agent activity yet — agent sessions will appear " +
+            "here when they work on a job."));
+        }
         return;
       }
-      for (const job of jobs) {
+      for (const job of lastJobs) {
         const section = el("section", { class: "agent-panel-job" });
         const title = el("p", { class: "agent-panel-job-id" });
         title.appendChild(el("code", {}, job.id));
@@ -226,7 +299,10 @@ const AgentPanelDock = (() => {
         if (a.error) {
           section.appendChild(el("p", { class: "agent-panel-error" },
             `${a.error}: ${a.corrupt_lines} corrupt ` +
-            `${a.corrupt_lines === 1 ? "line" : "lines"} in activity.jsonl`));
+            `${a.corrupt_lines === 1 ? "line" : "lines"} in activity.jsonl` +
+            (job.corrupt_line_numbers?.length
+              ? ` (line ${job.corrupt_line_numbers.join(", ")})`
+              : "")));
         }
         const list = el("ul", { class: "agent-panel-sessions" });
         for (const s of job.sessions) {
@@ -236,11 +312,30 @@ const AgentPanelDock = (() => {
             (s.last_tool ? ` · last ${s.last_tool} (${s.last_outcome ?? "?"})` : "")));
         }
         section.appendChild(list);
+        if (job.recent_truncated) {
+          section.appendChild(el("p", { class: "agent-panel-summary" },
+            `Showing latest ${job.recent.length} of ${a.entries} calls`));
+        }
+        const cards = el("div", { class: "agent-panel-cards" });
+        for (const entry of job.recent ?? []) cards.appendChild(renderCard(entry));
+        section.appendChild(cards);
+        body.appendChild(section);
+      }
+      for (const id of gone) {
+        const section = el("section",
+          { class: "agent-panel-job agent-panel-gone" });
+        const title = el("p", { class: "agent-panel-job-id" });
+        title.appendChild(el("code", {}, id));
+        section.appendChild(title);
+        section.appendChild(el("p", { class: "agent-panel-error" },
+          `agent_job_gone: ${id} no longer has agent activity on disk`));
         body.appendChild(section);
       }
     }
 
     async function load(): Promise<void> {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const resp = await fetch("/api/agent/activity");
         const data = await resp.json().catch(() => ({}));
@@ -250,12 +345,32 @@ const AgentPanelDock = (() => {
             `${data.message || resp.statusText || "request failed"}`,
           );
         }
-        renderJobs(Array.isArray(data.jobs) ? data.jobs : []);
+        const jobs: AgentActivityJob[] = Array.isArray(data.jobs) ? data.jobs : [];
+        const present = new Set(jobs.map((j) => j.id));
+        for (const id of knownJobIds) {
+          if (!present.has(id)) goneJobIds.add(id);
+        }
+        for (const id of present) {
+          knownJobIds.add(id);
+          goneJobIds.delete(id);
+        }
+        lastJobs = jobs;
+        staleError = null;
+        everSynced = true;
       } catch (e) {
-        body.replaceChildren(el("p", { class: "agent-panel-error" },
-          `agent_activity_unavailable: ${(e as Error).message}`));
+        staleError = (e as Error).message;
+      } finally {
+        inFlight = false;
       }
+      render();
     }
+
+    window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void load();
+    });
 
     refresh.addEventListener("click", () => void load());
     apply();

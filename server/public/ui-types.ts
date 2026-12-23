@@ -124,6 +124,23 @@ export interface AgentActivitySession {
   last_outcome: string | null;
   last_ts: string | null;
 }
+/** One normalized recent entry (V5.3b): prose conversation vs
+ * tool-result fact, hostile fields already sanitized server
+ * side, argument keys only — never raw arguments. */
+export interface AgentActivityEntry {
+  seq: number;
+  ts: string;
+  session_id: string;
+  client: { name: string; version: string };
+  kind: "tool_result" | "prose";
+  tool: string | null;
+  tier: string | null;
+  outcome: string;
+  error: string | null;
+  duration_ms: number;
+  message: string | null;
+  argument_keys: string[];
+}
 export interface AgentActivityJob {
   id: string;
   activity: {
@@ -138,6 +155,9 @@ export interface AgentActivityJob {
     error?: string;
   };
   sessions: AgentActivitySession[];
+  recent: AgentActivityEntry[];
+  recent_truncated: boolean;
+  corrupt_line_numbers: number[];
 }
 
 declare global {
