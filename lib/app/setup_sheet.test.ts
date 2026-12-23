@@ -36,6 +36,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { cmdGcode } from "./commands.ts";
+import {
+  buildSetupSheet,
+  renderSetupSheetMarkdown,
+  validateSetupSheet,
+} from "./setup_sheet.ts";
+import type { Job } from "../model/job.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const SCRATCH = join(REPO, "..", "tmp-scratch");
@@ -207,4 +213,245 @@ describe("v428setupsheet setup packet beside G-code (e2e, bench container)", () 
     },
     120_000,
   );
+});
+
+// ---------------------------------------------------------------- M2 unit legs
+
+function syntheticJob(overrides: Obj = {}): Job {
+  const part = (name: string, sheet: number) => ({
+    name,
+    label: name,
+    flip_x: false,
+    flip_y: false,
+    footprint_mm: [100, 80],
+    height_mm: 12,
+    holes: [],
+    layers: [`${name}__PROFILE_THRU`],
+    pack_rotate_z_deg: 0,
+    pocket_count: 0,
+    profile_tool_dia_mm: 6.35,
+    rotate_z_deg: 0,
+    stock: { thickness: 12, x_min: 0, y_min: 0, x_max: 100, y_max: 80, z_min: 0, z_max: 12 },
+    x_mm: 15,
+    y_mm: 15,
+    z_top: 12,
+    _sheet: sheet,
+  });
+  const job: Obj = {
+    job_version: 3,
+    job_id: "synthetic",
+    cli_version: "test",
+    created_at: "2026-12-23T00:00:00Z",
+    source_step: "synthetic.step",
+    source_step_sha256: "",
+    units: "mm",
+    clamp_margin_mm: 15,
+    config_snapshot: null,
+    z_zero: "bottom",
+    material: null,
+    suggested_material: { x: 300, y: 250, thickness: 12 },
+    parts: [part("P01_P01", 0), part("P02_P02", 1)],
+    layers: ["P01_P01", "P02_P02"].map((name) => ({
+      layer: `${name}__PROFILE_THRU`,
+      part: name,
+      operation: "profile",
+      start_depth: 0,
+      cut_depth: 12,
+      segment_count: 4,
+      est: {},
+    })),
+    layout: ["P01_P01", "P02_P02"].map((name, i) => ({
+      name,
+      x_mm: 15,
+      y_mm: 15,
+      w_mm: 100,
+      d_mm: 80,
+      rotate_z_deg: 0,
+      profile_tool_dia_mm: 6.35,
+      sheet: i,
+    })),
+    sheets: [
+      { index: 0, parts: ["P01_P01"], material: { x: 300, y: 250, thickness: 12 } },
+      { index: 1, parts: ["P02_P02"], material: { x: 280, y: 220, thickness: 18 } },
+    ],
+    spacing: null,
+    tool_plan: {
+      chosen: "A",
+      error: null,
+      plans: [
+        {
+          id: "A",
+          variant: "single",
+          change_seconds: 60,
+          cutting_seconds: 200,
+          dependency_warnings: ["dep warning"],
+          finish_pockets: 0,
+          tool_changes: 1,
+          tool_change_seconds: 60,
+          overcuts: [{ layer: "P01_P01__PROFILE_THRU", tool_id: "EM6.35", overcut_mm_per_side: 0.5, min_width_mm: 5 }],
+          skipped: [],
+          tools: [
+            { id: "EM6.35", kind: "endmill", dia_mm: 6.35, name: "End Mill 6.35", feed_mm_s: 10, plunge_mm_s: 3, spindle_rpm: 18000, stepdown_mm: 3, stepover_mm: 3, tool_number: 1 },
+            { id: "EM3.17", kind: "endmill", dia_mm: 3.175, name: "End Mill 1/8in", feed_mm_s: 15, plunge_mm_s: 5, spindle_rpm: 20000, stepdown_mm: 1.5, stepover_mm: 1.27, tool_number: 2 },
+          ],
+          layers: [
+            { layer: "P02_P02__PROFILE_THRU", operation: "profile", kind: "endmill", tool_id: "EM3.17", seconds: 90, allowance_mm: 0, overcut_mm_per_side: 0, tabs: null, note: "" },
+            { layer: "P01_P01__PROFILE_THRU", operation: "profile", kind: "endmill", tool_id: "EM6.35", seconds: 110, allowance_mm: 0, overcut_mm_per_side: 0.5, tabs: { count: 4, length_mm: 5, thickness_mm: 1 }, note: "tabs" },
+          ],
+        },
+      ],
+    },
+    toolpaths: {
+      version: 1,
+      plan: "A",
+      generator: "test",
+      clearance_z_mm: 15,
+      motion_time_s: 195,
+      motion_by_tool: {},
+      motion_by_operation: {},
+      operations: [],
+      skipped: [{ layer: "P01_P01__PROFILE_THRU", loop: 2, reason: "tool_too_large", detail: "no ring" }],
+      stats: { moves: 0, operations: 0, rapid: 0, feed: 0, arc: 0 },
+      cut_order: ["profile"],
+      z_model: "job",
+    },
+    workholding: {
+      sheets: [0, 1].map((index) => ({
+        index,
+        parts: [index === 0 ? "P01_P01" : "P02_P02"],
+        workholding: {
+          clamps: [
+            {
+              sheet: index,
+              clamp_id: `clamp-${index}`,
+              method: "t_track_clamp",
+              contact_type: "top_down",
+              footprint_mm: [20, 12],
+              x_mm: 50 + index,
+              y_mm: 6,
+              slot: "x-axis slot at y=6 mm",
+              slot_axis: "x",
+              slot_at_mm: 6,
+              slot_from_mm: 0,
+              slot_to_mm: 300,
+              roles: ["hold-down"],
+              force_check: { status: "proven", hold_force_n: 100, lateral_capacity_n: 20, required_hold_down_n: 5, required_lateral_n: 1, worst_force_n: 2, note: "" },
+              reason: "",
+            },
+          ],
+          balance: { verdict: index === 0 ? "proven" : "insufficient" },
+          sheet_origin_on_bed_mm: [0, 0],
+          notes: [],
+          recommendation: `sheet ${index} recommendation`,
+        },
+      })),
+      clamps: [],
+      balance: { verdict: "insufficient" },
+      sheet_origin_on_bed_mm: [0, 0],
+      notes: [],
+      recommendation: "worst sheet",
+    },
+    gcode: [
+      { sheet: 0, file: "gcode/synthetic-sheet1-masso-mm.nc", generated_at: "2026-12-23T00:00:00Z", post_id: "masso-mm", sha256: "aa", verified: true },
+      { sheet: 1, file: "gcode/synthetic-sheet2-masso-mm.nc", generated_at: "2026-12-23T00:00:00Z", post_id: "masso-mm", sha256: "bb", verified: false },
+    ],
+    sim: null,
+    validation: null,
+    flags: ["flag one"],
+    cut_order: ["profile"],
+    inputs_embedded: false,
+    registration_pins: null,
+    usable_area_mm: null,
+    machine_profile: null,
+    outputs: [],
+    ...overrides,
+  };
+  for (const p of job.parts) delete p._sheet;
+  return job as Job;
+}
+
+describe("v428setupsheet packet builder (unit)", () => {
+  test("multi-sheet: per-sheet stock/parts/clamps/tools/layers/gcode correct", () => {
+    const packet = buildSetupSheet(syntheticJob(), "deadbeef");
+    expect(validateSetupSheet(packet)).toEqual([]);
+    expect(validateSetupSheet(JSON.parse(JSON.stringify(packet)))).toEqual([]);
+    expect(packet.sheets).toHaveLength(2);
+    expect(packet.sheets[0].stock).toEqual({ x_mm: 300, y_mm: 250, thickness_mm: 12, source: "sheet_material" });
+    expect(packet.sheets[1].stock).toEqual({ x_mm: 280, y_mm: 220, thickness_mm: 18, source: "sheet_material" });
+    expect(packet.sheets[0].parts.map((p) => p.name)).toEqual(["P01_P01"]);
+    expect(packet.sheets[1].parts.map((p) => p.name)).toEqual(["P02_P02"]);
+    expect(packet.sheets[0].clamps.map((c) => c.clamp_id)).toEqual(["clamp-0"]);
+    expect(packet.sheets[1].clamps.map((c) => c.clamp_id)).toEqual(["clamp-1"]);
+    expect(packet.sheets[0].workholding?.balance_verdict).toBe("proven");
+    expect(packet.sheets[1].workholding?.balance_verdict).toBe("insufficient");
+    expect(packet.sheets[0].layers).toEqual(["P01_P01__PROFILE_THRU"]);
+    expect(packet.sheets[1].layers).toEqual(["P02_P02__PROFILE_THRU"]);
+    expect(packet.sheets[0].tools_in_order).toEqual(["EM6.35"]);
+    expect(packet.sheets[1].tools_in_order).toEqual(["EM3.17"]);
+    expect(packet.sheets[0].gcode.map((g) => g.sha256)).toEqual(["aa"]);
+    expect(packet.sheets[1].gcode.map((g) => g.sha256)).toEqual(["bb"]);
+    // Tools in first-use (plan layer) order, not plan.tools order.
+    expect(packet.tools_in_order.map((t) => t.tool_id)).toEqual(["EM3.17", "EM6.35"]);
+    expect(packet.runtime.plan).toEqual({
+      cutting_seconds: 200,
+      change_seconds: 60,
+      total_seconds: 260,
+      tool_changes: 1,
+    });
+    expect(packet.zeroing.z_zero).toBe("bottom");
+    expect(packet.warnings.flags).toEqual(["flag one"]);
+    expect(packet.warnings.dependency_warnings).toEqual(["dep warning"]);
+    expect(packet.warnings.overcuts).toHaveLength(1);
+    expect(packet.warnings.toolpath_skipped).toHaveLength(1);
+    expect(packet.preflight.gcode_verified).toBe(false);
+    expect(packet.preflight.balance_verdict).toBe("insufficient");
+    expect(packet.missing_stages.map((m) => m.stage)).toEqual(["validation"]);
+    const md = renderSetupSheetMarkdown(packet);
+    expect(md).toContain("Sheet 2");
+    expect(md).toContain("280 x 220 x 18");
+    expect(md).toContain("flag one");
+    expect(md).toContain("UNVERIFIED");
+  });
+
+  test("hostile: unplanned job names every missing stage, invents nothing", () => {
+    const packet = buildSetupSheet(
+      syntheticJob({
+        sheets: undefined,
+        layout: [],
+        suggested_material: null,
+        material: null,
+        tool_plan: { chosen: "", error: "no tool fits", plans: [] },
+        toolpaths: null,
+        workholding: null,
+        gcode: [],
+        flags: [],
+      }),
+    );
+    expect(validateSetupSheet(packet)).toEqual([]);
+    expect(packet.plan_id).toBeNull();
+    expect(packet.tools_in_order).toEqual([]);
+    expect(packet.layers_in_order).toEqual([]);
+    expect(packet.runtime).toEqual({ plan: null, toolpaths_motion_seconds: null });
+    expect(packet.sheets[0].stock).toBeNull();
+    expect(packet.sheets[0].clamps).toEqual([]);
+    expect(packet.missing_stages.map((m) => m.stage)).toEqual([
+      "plan",
+      "toolpaths",
+      "gcode",
+      "guides",
+      "validation",
+      "stock",
+    ]);
+    expect(packet.missing_stages[0].detail).toContain("no tool fits");
+    expect(packet.preflight.gcode_verified).toBeNull();
+    expect(packet.preflight.workholding_present).toBe(false);
+    const md = renderSetupSheetMarkdown(packet);
+    expect(md).toContain("UNPLANNED");
+    expect(md).toContain("guides not run");
+  });
+
+  test("validateSetupSheet names a malformed packet", () => {
+    expect(validateSetupSheet(null)).toEqual(["packet is not an object"]);
+    expect(validateSetupSheet({ schema: "nope" }).length).toBeGreaterThan(3);
+  });
 });

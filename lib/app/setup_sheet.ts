@@ -1,0 +1,606 @@
+// app/setup_sheet.ts — SSa operator setup-sheet packet
+// (v428setupsheet).
+//
+// Agentic-first form: the primary artifact is a machine-
+// readable packet (JSON, schema "camwise.setup-sheet" v1) the
+// agent itself consumes and checks at cut time; the Markdown
+// rendering is secondary and is rendered FROM the packet, so
+// both carry the same sourced facts. Pro CAM's setup-sheet
+// discipline (stock, sheet map, tools in order with feeds,
+// clamps, zeroing, runtime, warnings) without the printed
+// packet for a human operator as the primary artifact.
+//
+// No recomputation drift: every number is read from the
+// existing plan/job state — plan tools/layers verbatim,
+// material/suggested_material/sheets stock, layout placements,
+// workholding clamps, z_zero, plan cutting/change seconds
+// (total is planTotalSeconds, the model's own derivation),
+// toolpaths motion_time_s labelled apart from the plan
+// estimate. The packet never re-derives feeds, runtime, or
+// geometry its own way; the only aggregations are ordering
+// (tools by first use in the chosen plan's layer order) and
+// grouping (layers/parts/clamps by sheet).
+//
+// Hostile shape: warnings/flags are surfaced verbatim, never
+// dropped; a multi-sheet job's sheets[] are per-sheet correct
+// (own stock/parts/clamps/tools/layers/G-code); a missing or
+// unplanned stage (guides, toolpaths, G-code, plan, sim
+// validation, stock) is NAMED in missing_stages instead of
+// silently omitted or invented. source_job_sha256 fingerprints
+// the exact job.json bytes the packet was sourced from, so a
+// consumer can detect a stale packet after any later stage
+// rewrites the job (re-post G-code to refresh).
+//
+// Emission (commands.ts cmdGcode): beside each posted .nc as
+// <stem>.setup.json + <stem>.setup.md. Additive only — G-code,
+// guides, report, and job.json bytes are untouched by the
+// packet write.
+
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  planTotalSeconds,
+  zZeroOf,
+  type Job,
+  type Plan,
+  type PlacedClamp,
+  type Workholding,
+} from "../model/index.ts";
+
+export const SETUP_SHEET_SCHEMA = "camwise.setup-sheet";
+export const SETUP_SHEET_VERSION = 1;
+
+export interface SetupStock {
+  x_mm: number;
+  y_mm: number;
+  thickness_mm: number;
+  source: "material" | "suggested_material" | "sheet_material";
+}
+
+export interface SetupPart {
+  name: string;
+  label: string;
+  footprint_mm: [number, number];
+  height_mm: number;
+  placement: {
+    x_mm: number;
+    y_mm: number;
+    w_mm: number;
+    d_mm: number;
+    rotate_z_deg: number;
+  } | null;
+  /** Second-side census (bottom features) when present —
+   * work this setup cannot cut from the top. Null when the
+   * part is one-sided. */
+  bottom_features: unknown[] | null;
+}
+
+export interface SetupTool {
+  sequence: number;
+  tool_id: string;
+  tool_number: number;
+  name: string;
+  kind: string;
+  dia_mm: number;
+  feed_mm_s: number;
+  plunge_mm_s: number;
+  spindle_rpm: number;
+  stepdown_mm: number;
+  stepover_mm: number;
+  layers: string[];
+}
+
+export interface SetupLayer {
+  sequence: number;
+  layer: string;
+  part: string | null;
+  sheet: number | null;
+  operation: string;
+  kind: string;
+  tool_id: string;
+  seconds: number;
+  tabs: { count: number; length_mm: number; thickness_mm: number } | null;
+  note: string;
+}
+
+export interface SetupSheetSection {
+  index: number;
+  stock: SetupStock | null;
+  parts: SetupPart[];
+  clamps: PlacedClamp[];
+  workholding: {
+    balance_verdict: string;
+    recommendation: string;
+    sheet_origin_on_bed_mm: [number, number];
+    notes: string[];
+  } | null;
+  tools_in_order: string[];
+  layers: string[];
+  gcode: { file: string; post_id: string; sha256: string; verified: boolean }[];
+}
+
+export interface SetupSheetPacket {
+  schema: typeof SETUP_SHEET_SCHEMA;
+  version: typeof SETUP_SHEET_VERSION;
+  job_id: string;
+  source_job_sha256: string | null;
+  plan_id: string | null;
+  zeroing: {
+    z_zero: "top" | "bottom";
+    xy: string;
+    z: string;
+  };
+  sheets: SetupSheetSection[];
+  tools_in_order: SetupTool[];
+  layers_in_order: SetupLayer[];
+  runtime: {
+    plan: {
+      cutting_seconds: number;
+      change_seconds: number;
+      total_seconds: number;
+      tool_changes: number;
+    } | null;
+    toolpaths_motion_seconds: number | null;
+  };
+  gcode: { file: string; post_id: string; sha256: string; verified: boolean; sheet?: number }[];
+  warnings: {
+    flags: string[];
+    dependency_warnings: string[];
+    overcuts: unknown[];
+    planner_skipped_layers: unknown[];
+    toolpath_skipped: unknown[];
+    excluded_parts: unknown[];
+    thickness_choice_unmade: boolean;
+    orientation_choice_unanswered: boolean;
+  };
+  missing_stages: { stage: string; detail: string }[];
+  preflight: {
+    gcode_verified: boolean | null;
+    workholding_present: boolean;
+    balance_verdict: string | null;
+    validation_verdict: string | null;
+    flag_count: number;
+    missing_stages: string[];
+  };
+}
+
+function chosenPlan(job: Job): Plan | null {
+  const tp = job.tool_plan;
+  if (!tp || tp.error || !Array.isArray(tp.plans)) return null;
+  return tp.plans.find((p) => p.id === tp.chosen) ?? null;
+}
+
+/** Sheet index for a part name: layout placement's sheet on a
+ * multi-sheet job, else 0. Null when the part has no layout
+ * placement (scene layout) — named, never guessed. */
+function sheetOfPart(job: Job, part: string | null): number | null {
+  if (!part) return null;
+  const placement = (job.layout ?? []).find((l) => l.name === part);
+  if (!placement) return job.sheets && job.sheets.length > 1 ? null : 0;
+  return placement.sheet ?? 0;
+}
+
+function partOfLayer(job: Job, layer: string): string | null {
+  const recorded = (job.layers ?? []).find((l) => l.layer === layer);
+  if (recorded) return recorded.part;
+  // Synthesized plan layers (finish variants) may not be in
+  // job.layers; the <part>__<layer> naming is the fallback,
+  // matched against known part names only.
+  const prefix = layer.split("__")[0];
+  return (job.parts ?? []).some((p) => p.name === prefix) ? prefix : null;
+}
+
+function workholdingSummary(wh: Workholding | null | undefined) {
+  if (!wh) return null;
+  return {
+    balance_verdict: wh.balance?.verdict ?? "unproven",
+    recommendation: wh.recommendation ?? "",
+    sheet_origin_on_bed_mm: wh.sheet_origin_on_bed_mm ?? [0, 0],
+    notes: wh.notes ?? [],
+  };
+}
+
+/** Build the setup packet from job state alone. Pure: no I/O,
+ * no recomputation of feeds/runtime/geometry. `sourceJobSha256`
+ * fingerprints the job.json bytes this state was read from
+ * (null when built from an in-memory job with no file). */
+export function buildSetupSheet(job: Job, sourceJobSha256: string | null = null): SetupSheetPacket {
+  const plan = chosenPlan(job);
+  const missing: { stage: string; detail: string }[] = [];
+
+  if (!plan) {
+    missing.push({
+      stage: "plan",
+      detail: job.tool_plan?.error
+        ? `tool planning failed: ${job.tool_plan.error}`
+        : "no chosen tool plan on the job — tools/feeds/runtime are not planned",
+    });
+  }
+  if (!job.toolpaths) {
+    missing.push({
+      stage: "toolpaths",
+      detail: "toolpaths not generated — run `camwise toolpaths` before posting G-code",
+    });
+  }
+  if (!job.gcode || job.gcode.length === 0) {
+    missing.push({
+      stage: "gcode",
+      detail: "no G-code posted yet — run `camwise gcode`",
+    });
+  }
+  if (!job.workholding) {
+    missing.push({
+      stage: "guides",
+      detail: "workholding guides not run — no clamp positions; run `camwise guides`",
+    });
+  }
+  if (!job.validation) {
+    missing.push({
+      stage: "validation",
+      detail: "stock validation (sim --verify check B) not recorded on the job",
+    });
+  }
+
+  // Layers in chosen-plan order, mapped to part/sheet.
+  const layersInOrder: SetupLayer[] = (plan?.layers ?? []).map((l, i) => {
+    const part = partOfLayer(job, l.layer);
+    return {
+      sequence: i + 1,
+      layer: l.layer,
+      part,
+      sheet: sheetOfPart(job, part),
+      operation: l.operation,
+      kind: l.kind,
+      tool_id: l.tool_id,
+      seconds: l.seconds,
+      tabs: l.tabs ?? null,
+      note: l.note ?? "",
+    };
+  });
+
+  // Tools in first-use order in the plan's layer order; a plan
+  // tool no layer uses keeps its plan order at the end (named
+  // in the packet, never dropped).
+  const toolsInOrder: SetupTool[] = [];
+  const seenTools = new Set<string>();
+  const pushTool = (toolId: string) => {
+    if (seenTools.has(toolId)) return;
+    const src = (plan?.tools ?? []).find((t) => t.id === toolId);
+    if (!src) return;
+    seenTools.add(toolId);
+    toolsInOrder.push({
+      sequence: toolsInOrder.length + 1,
+      tool_id: src.id,
+      tool_number: src.tool_number,
+      name: src.name,
+      kind: src.kind,
+      dia_mm: src.dia_mm,
+      feed_mm_s: src.feed_mm_s,
+      plunge_mm_s: src.plunge_mm_s,
+      spindle_rpm: src.spindle_rpm,
+      stepdown_mm: src.stepdown_mm,
+      stepover_mm: src.stepover_mm,
+      layers: layersInOrder.filter((l) => l.tool_id === src.id).map((l) => l.layer),
+    });
+  };
+  for (const l of layersInOrder) pushTool(l.tool_id);
+  for (const t of plan?.tools ?? []) pushTool(t.id);
+
+  // Sheets: the multi-sheet assignment when present, else the
+  // single sheet from material/suggested_material.
+  const sheetDefs =
+    job.sheets && job.sheets.length > 0
+      ? job.sheets.map((s) => ({
+          index: s.index,
+          partNames: s.parts,
+          stock: {
+            x_mm: s.material.x,
+            y_mm: s.material.y,
+            thickness_mm: s.material.thickness,
+            source: "sheet_material" as const,
+          },
+        }))
+      : [
+          {
+            index: 0,
+            partNames: (job.layout ?? []).map((l) => l.name),
+            stock: job.material
+              ? {
+                  x_mm: job.material.x,
+                  y_mm: job.material.y,
+                  thickness_mm: job.material.thickness,
+                  source: "material" as const,
+                }
+              : job.suggested_material
+                ? {
+                    x_mm: job.suggested_material.x,
+                    y_mm: job.suggested_material.y,
+                    thickness_mm: job.suggested_material.thickness,
+                    source: "suggested_material" as const,
+                  }
+                : null,
+          },
+        ];
+  if (sheetDefs.some((s) => s.stock === null)) {
+    missing.push({
+      stage: "stock",
+      detail: "no material given and no suggested material recorded — stock size is unplanned",
+    });
+  }
+
+  const wh = job.workholding ?? null;
+  const sheets: SetupSheetSection[] = sheetDefs.map((def) => {
+    const sheetWh =
+      wh?.sheets && wh.sheets.length > 0
+        ? (wh.sheets.find((s) => s.index === def.index)?.workholding ?? null)
+        : wh;
+    const clamps = !wh
+      ? []
+      : wh.sheets && wh.sheets.length > 0
+        ? (sheetWh?.clamps ?? [])
+        : (wh.clamps ?? []).filter((c) => (c.sheet ?? 0) === def.index);
+    const sheetLayers = layersInOrder.filter((l) => l.sheet === def.index);
+    const sheetTools: string[] = [];
+    for (const l of sheetLayers) if (!sheetTools.includes(l.tool_id)) sheetTools.push(l.tool_id);
+    return {
+      index: def.index,
+      stock: def.stock,
+      parts: def.partNames.map((name) => {
+        const part = (job.parts ?? []).find((p) => p.name === name);
+        const placement = (job.layout ?? []).find((l) => l.name === name);
+        return {
+          name,
+          label: part?.label ?? name,
+          footprint_mm: part?.footprint_mm ?? [placement?.w_mm ?? 0, placement?.d_mm ?? 0],
+          height_mm: part?.height_mm ?? 0,
+          placement: placement
+            ? {
+                x_mm: placement.x_mm,
+                y_mm: placement.y_mm,
+                w_mm: placement.w_mm,
+                d_mm: placement.d_mm,
+                rotate_z_deg: placement.rotate_z_deg,
+              }
+            : null,
+          bottom_features: part?.bottom_features ? [...part.bottom_features] : null,
+        };
+      }),
+      clamps,
+      workholding: workholdingSummary(sheetWh),
+      tools_in_order: sheetTools,
+      layers: sheetLayers.map((l) => l.layer),
+      gcode: (job.gcode ?? [])
+        .filter((g) => (g.sheet ?? 0) === def.index)
+        .map((g) => ({ file: g.file, post_id: g.post_id, sha256: g.sha256, verified: g.verified })),
+    };
+  });
+
+  const zZero = zZeroOf(job as unknown as Record<string, unknown>);
+  const balanceVerdict = wh?.balance?.verdict ?? null;
+
+  return {
+    schema: SETUP_SHEET_SCHEMA,
+    version: SETUP_SHEET_VERSION,
+    job_id: job.job_id,
+    source_job_sha256: sourceJobSha256,
+    plan_id: plan?.id ?? null,
+    zeroing: {
+      z_zero: zZero,
+      xy: "zero X/Y on the sheet corner (lower-left, sheet origin at bed (0, 0) unless workholding records another sheet_origin_on_bed_mm)",
+      z:
+        zZero === "top"
+          ? "probe Z on top of the stock (Z=0 at the stock top face)"
+          : "Z=0 at the stock bottom (bed/spoilboard face)",
+    },
+    sheets,
+    tools_in_order: toolsInOrder,
+    layers_in_order: layersInOrder,
+    runtime: {
+      plan: plan
+        ? {
+            cutting_seconds: plan.cutting_seconds,
+            change_seconds: plan.change_seconds,
+            total_seconds: planTotalSeconds(plan),
+            tool_changes: plan.tool_changes,
+          }
+        : null,
+      toolpaths_motion_seconds: job.toolpaths?.motion_time_s ?? null,
+    },
+    gcode: (job.gcode ?? []).map((g) => ({
+      file: g.file,
+      post_id: g.post_id,
+      sha256: g.sha256,
+      verified: g.verified,
+      ...(g.sheet !== undefined ? { sheet: g.sheet } : {}),
+    })),
+    warnings: {
+      flags: [...(job.flags ?? [])],
+      dependency_warnings: [...(plan?.dependency_warnings ?? [])],
+      overcuts: [...(plan?.overcuts ?? [])],
+      planner_skipped_layers: [...(plan?.skipped ?? [])],
+      toolpath_skipped: [...(job.toolpaths?.skipped ?? [])],
+      excluded_parts: [...(job.excluded_parts ?? [])],
+      thickness_choice_unmade: job.thickness_options ? job.thickness_options.choice === null : false,
+      orientation_choice_unanswered: job.orientation_choice
+        ? job.orientation_choice.choice === null
+        : false,
+    },
+    missing_stages: missing,
+    preflight: {
+      gcode_verified:
+        job.gcode && job.gcode.length > 0 ? job.gcode.every((g) => g.verified) : null,
+      workholding_present: wh !== null,
+      balance_verdict: balanceVerdict,
+      validation_verdict: job.validation?.verdict ?? null,
+      flag_count: (job.flags ?? []).length,
+      missing_stages: missing.map((m) => m.stage),
+    },
+  };
+}
+
+/** Shape validation for a parsed packet (the e2e leg validates
+ * the emitted JSON against this). Returns named problems;
+ * empty = valid v1 packet. */
+export function validateSetupSheet(packet: unknown): string[] {
+  const problems: string[] = [];
+  const p = packet as Partial<SetupSheetPacket> | null;
+  if (!p || typeof p !== "object") return ["packet is not an object"];
+  if (p.schema !== SETUP_SHEET_SCHEMA) problems.push(`schema is ${JSON.stringify(p.schema)}`);
+  if (p.version !== SETUP_SHEET_VERSION) problems.push(`version is ${JSON.stringify(p.version)}`);
+  if (typeof p.job_id !== "string" || !p.job_id) problems.push("job_id missing");
+  if (!Array.isArray(p.sheets) || p.sheets.length === 0) problems.push("sheets missing/empty");
+  if (!Array.isArray(p.tools_in_order)) problems.push("tools_in_order missing");
+  if (!Array.isArray(p.layers_in_order)) problems.push("layers_in_order missing");
+  if (!Array.isArray(p.missing_stages)) problems.push("missing_stages missing");
+  if (!p.warnings || !Array.isArray(p.warnings.flags)) problems.push("warnings.flags missing");
+  if (!p.zeroing || (p.zeroing.z_zero !== "top" && p.zeroing.z_zero !== "bottom")) {
+    problems.push("zeroing.z_zero missing/invalid");
+  }
+  if (!p.runtime || !("plan" in p.runtime)) problems.push("runtime.plan missing");
+  if (!p.preflight || !Array.isArray(p.preflight.missing_stages)) {
+    problems.push("preflight.missing_stages missing");
+  }
+  return problems;
+}
+
+function fmt(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+}
+
+/** Human rendering, from the packet alone (same sourced facts
+ * as the JSON — never a second read of the job). Markdown
+ * because report.md is the job's existing human surface. */
+export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
+  const lines: string[] = [];
+  lines.push(`# Setup sheet — ${packet.job_id} (plan ${packet.plan_id ?? "none"})`);
+  lines.push("");
+  lines.push(
+    "Machine-readable packet: the sibling `.setup.json` (schema camwise.setup-sheet v1). " +
+      "Every number below is sourced from job.json/plan; if job.json changed since this " +
+      "packet was emitted (source_job_sha256 mismatch), re-post G-code to refresh it.",
+  );
+  lines.push("");
+  lines.push("## Zeroing");
+  lines.push(`- Z-zero: ${packet.zeroing.z_zero} — ${packet.zeroing.z}`);
+  lines.push(`- XY: ${packet.zeroing.xy}`);
+  lines.push("");
+  for (const sheet of packet.sheets) {
+    lines.push(`## Sheet ${sheet.index + 1}`);
+    lines.push(
+      sheet.stock
+        ? `- Stock: ${fmt(sheet.stock.x_mm)} x ${fmt(sheet.stock.y_mm)} x ${fmt(sheet.stock.thickness_mm)} mm (${sheet.stock.source})`
+        : "- Stock: UNPLANNED — no material/suggested material recorded",
+    );
+    for (const part of sheet.parts) {
+      const at = part.placement
+        ? ` at (${fmt(part.placement.x_mm)}, ${fmt(part.placement.y_mm)})`
+        : " (no layout placement)";
+      lines.push(
+        `- Part ${part.name}: ${fmt(part.footprint_mm[0])} x ${fmt(part.footprint_mm[1])} x ${fmt(part.height_mm)} mm${at}`,
+      );
+      if (part.bottom_features && part.bottom_features.length > 0) {
+        lines.push(
+          `  - SECOND-SIDE work: ${part.bottom_features.length} bottom feature(s) this setup cannot cut from the top`,
+        );
+      }
+    }
+    if (sheet.workholding) {
+      lines.push(
+        `- Workholding: balance ${sheet.workholding.balance_verdict} — ${sheet.workholding.recommendation}`,
+      );
+      for (const c of sheet.clamps) {
+        lines.push(`  - Clamp ${c.clamp_id} at (${fmt(c.x_mm)}, ${fmt(c.y_mm)}) mm on ${c.slot}`);
+      }
+    } else {
+      lines.push("- Workholding: guides not run — no clamp positions (see missing stages)");
+    }
+    for (const g of sheet.gcode) {
+      lines.push(`- G-code: ${g.file} (${g.post_id}, ${g.verified ? "verified" : "UNVERIFIED — do not run"})`);
+    }
+    lines.push("");
+  }
+  lines.push("## Tools in order");
+  if (packet.tools_in_order.length === 0) lines.push("- none planned");
+  for (const t of packet.tools_in_order) {
+    lines.push(
+      `${t.sequence}. T${t.tool_number} ${t.tool_id} ${t.name} (${t.kind}, dia ${fmt(t.dia_mm)} mm) — ` +
+        `feed ${fmt(t.feed_mm_s)} mm/s, plunge ${fmt(t.plunge_mm_s)} mm/s, ${fmt(t.spindle_rpm)} rpm, ` +
+        `stepdown ${fmt(t.stepdown_mm)} mm, stepover ${fmt(t.stepover_mm)} mm; layers: ${t.layers.join(", ") || "none"}`,
+    );
+  }
+  lines.push("");
+  lines.push("## Layers in order");
+  if (packet.layers_in_order.length === 0) lines.push("- none planned");
+  for (const l of packet.layers_in_order) {
+    const tabs = l.tabs ? `, tabs x${l.tabs.count}` : "";
+    lines.push(
+      `${l.sequence}. ${l.layer} (${l.operation}/${l.kind}, ${l.tool_id}, est ${fmt(l.seconds)} s${tabs})${l.note ? ` — ${l.note}` : ""}`,
+    );
+  }
+  lines.push("");
+  lines.push("## Runtime");
+  if (packet.runtime.plan) {
+    const r = packet.runtime.plan;
+    lines.push(
+      `- Plan estimate: ${fmt(r.total_seconds)} s total (cutting ${fmt(r.cutting_seconds)} s + ` +
+        `${r.tool_changes} tool change(s) ${fmt(r.change_seconds)} s)`,
+    );
+  } else {
+    lines.push("- Plan estimate: none (no chosen plan)");
+  }
+  lines.push(
+    packet.runtime.toolpaths_motion_seconds !== null
+      ? `- Toolpath motion time: ${fmt(packet.runtime.toolpaths_motion_seconds)} s (measured from moves, apart from the plan estimate)`
+      : "- Toolpath motion time: none (toolpaths not generated)",
+  );
+  lines.push("");
+  lines.push("## Warnings — read before cutting");
+  const w = packet.warnings;
+  if (w.flags.length === 0 && w.dependency_warnings.length === 0) lines.push("- none recorded");
+  for (const f of w.flags) lines.push(`- FLAG: ${f}`);
+  for (const d of w.dependency_warnings) lines.push(`- Dependency: ${d}`);
+  if (w.overcuts.length > 0) lines.push(`- Deliberate overcuts: ${w.overcuts.length} (see JSON)`);
+  if (w.planner_skipped_layers.length > 0) {
+    lines.push(`- Planner-skipped layers (left uncut by design): ${w.planner_skipped_layers.length} (see JSON)`);
+  }
+  if (w.toolpath_skipped.length > 0) lines.push(`- Toolpath-skipped loops: ${w.toolpath_skipped.length} (see JSON)`);
+  if (w.excluded_parts.length > 0) lines.push(`- Excluded parts (did not fit): ${w.excluded_parts.length} (see JSON)`);
+  if (w.thickness_choice_unmade) lines.push("- Thickness option NOT chosen yet — stock choice is still open");
+  if (w.orientation_choice_unanswered) lines.push("- Orientation question unanswered — as-is classification is a guess");
+  lines.push("");
+  lines.push("## Missing stages");
+  if (packet.missing_stages.length === 0) lines.push("- none");
+  for (const m of packet.missing_stages) lines.push(`- ${m.stage}: ${m.detail}`);
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** Emit the packet beside each posted G-code file:
+ * gcode/<stem>.setup.json + gcode/<stem>.setup.md. The packet
+ * is built once from the job as published on disk (fingerprinted
+ * by the job.json bytes); every sheet's file gets the same
+ * packet (sheets[] inside is per-sheet correct). Returns the
+ * emitted paths relative to the job dir. */
+export function emitSetupSheets(
+  jobDir: string,
+  gcodeFiles: string[],
+): { file: string; markdown_file: string }[] {
+  const jobBytes = readFileSync(join(jobDir, "job.json"));
+  const job = JSON.parse(jobBytes.toString("utf-8")) as Job;
+  const sha = createHash("sha256").update(jobBytes).digest("hex");
+  const packet = buildSetupSheet(job, sha);
+  const json = `${JSON.stringify(packet, null, 2)}\n`;
+  const md = renderSetupSheetMarkdown(packet);
+  const emitted: { file: string; markdown_file: string }[] = [];
+  for (const gcodeFile of gcodeFiles) {
+    const stem = gcodeFile.replace(/\.[^/.]+$/, "");
+    const file = `${stem}.setup.json`;
+    const markdownFile = `${stem}.setup.md`;
+    mkdirSync(join(jobDir, dirname(file)), { recursive: true });
+    writeFileSync(join(jobDir, file), json);
+    writeFileSync(join(jobDir, markdownFile), md);
+    emitted.push({ file, markdown_file: markdownFile });
+  }
+  return emitted;
+}

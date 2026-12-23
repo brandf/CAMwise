@@ -75,6 +75,7 @@ import {
   summarizePlanHuman,
 } from "./format.ts";
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
+import { emitSetupSheets } from "./setup_sheet.ts";
 import { progress, runWithProgressSink } from "../model/index.ts";
 export { progress, runWithProgressSink } from "../model/index.ts";
 import { assessServePreflight, probeServeHealth } from "./serve_probe.ts";
@@ -1335,11 +1336,24 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   // stale record must not block recording a fresh post.
   await refreshToolpathsMotion(jobDir, job);
   await publishJobValidated(jobDir, job, "gcode_invalid");
+  // SSa setup-sheet packet (v428setupsheet): emitted beside
+  // each posted .nc, built from the job as just published
+  // (fingerprinted by its job.json bytes). Additive only —
+  // the packet write touches no existing output. Emitted on
+  // the unverified path too: the packet's preflight then
+  // records gcode_verified=false, never a silent ready.
+  const setupSheets = emitSetupSheets(
+    jobDir,
+    sheetEntries.map((e) => e["file"] as string),
+  );
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
   const verified =
     sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true);
   const lines = gcodeHumanLines(jobDir, entry, roundtrip, posted, verified);
+  for (const s of setupSheets) {
+    lines.push(`  setup sheet: ${s.file} + ${s.markdown_file}`);
+  }
   if (sheetEntries.length > 1) {
     lines.splice(
       1,
@@ -1353,7 +1367,14 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   }
   if (verified) {
     return {
-      payload: { job: finalJob, gcode: entry, gcodes: sheetEntries, roundtrip, posted },
+      payload: {
+        job: finalJob,
+        gcode: entry,
+        gcodes: sheetEntries,
+        roundtrip,
+        posted,
+        setup_sheets: setupSheets,
+      },
       human: lines.join("\n"),
     };
   }
