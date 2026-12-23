@@ -21,6 +21,9 @@
 
 import { cut, cutAll, cylinder, unwrap } from "brepjs";
 
+/** Part identity the Design tab anchors to (part/Bottom). */
+export const partName = "Bottom";
+
 /** Disc radius (Ø100 footprint). */
 const DISC_RADIUS_MM = 50;
 /** Disc thickness. */

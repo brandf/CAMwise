@@ -66,7 +66,7 @@ import type { SeekData, SeekState } from "../execution/index.ts";
 import type { SimGrid } from "../execution/index.ts";
 import { zZeroOf } from "../model/index.ts";
 
-export const VIEW3D_VERSION = "8";
+export const VIEW3D_VERSION = "9";
 
 export function isWebGLAvailable(): boolean {
   try {
@@ -1781,9 +1781,119 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   return api;
 }
 
+/** Design tab mount (V5.8a): the same three.js bundle renders
+ * design part meshes; each mesh carries its stable anchor id
+ * and a click selects that part by anchor (the tab stores the
+ * selection fact). No WebGL -> named fallback text, parts
+ * stay selectable from the tab's list. */
+export interface DesignViewPart {
+  anchor_id: string;
+  label: string;
+  mesh: { positions: number[]; indices: number[] };
+}
+
+export function mountDesign(
+  container: HTMLElement,
+  opts: {
+    parts: DesignViewPart[];
+    selectedAnchorId: string | null;
+    onSelect: (anchorId: string) => void;
+  },
+): { destroy: () => void; setSelected: (anchorId: string | null) => void } {
+  container.replaceChildren();
+  const status = document.createElement("p");
+  status.className = "muted";
+  container.appendChild(status);
+  if (!isWebGLAvailable()) {
+    container.setAttribute("data-view3d-state", "fallback");
+    status.textContent =
+      `${opts.parts.length} part(s) — no WebGL in this browser, ` +
+      "so this is the list view; select a part from the list.";
+    return { destroy: () => {}, setSelected: () => {} };
+  }
+  const width = Math.max(container.clientWidth, 320);
+  const height = 360;
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(width, height);
+  container.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xf4f6f8);
+  const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 10000);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(1, -1, 2);
+  scene.add(sun);
+
+  const bounds = new THREE.Box3();
+  const meshes = new Map<string, THREE.Mesh>();
+  for (const part of opts.parts) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(part.mesh.positions, 3));
+    geometry.setIndex(part.mesh.indices);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    if (geometry.boundingBox) bounds.union(geometry.boundingBox);
+    const material = new THREE.MeshStandardMaterial({
+      color: 0x5b8fd6, flatShading: true,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.anchorId = part.anchor_id;
+    scene.add(mesh);
+    meshes.set(part.anchor_id, mesh);
+  }
+  const centre = bounds.getCenter(new THREE.Vector3());
+  const size = bounds.getSize(new THREE.Vector3()).length() || 100;
+  camera.position.set(
+    centre.x + size, centre.y - size, centre.z + size * 0.8);
+  controls.target.copy(centre);
+  controls.update();
+
+  function setSelected(anchorId: string | null): void {
+    for (const [id, mesh] of meshes) {
+      (mesh.material as THREE.MeshStandardMaterial).color.set(
+        id === anchorId ? 0xf5b301 : 0x5b8fd6);
+    }
+    status.textContent =
+      `${opts.parts.length} part(s) · drag to orbit, scroll to zoom, ` +
+      `click a part to select it by anchor` +
+      (anchorId ? ` · selected ${anchorId}` : "");
+    renderer.render(scene, camera);
+  }
+  setSelected(opts.selectedAnchorId);
+  container.setAttribute("data-view3d-state", "ready");
+
+  const raycaster = new THREE.Raycaster();
+  const onClick = (ev: MouseEvent) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const pointer = new THREE.Vector2(
+      ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+      -((ev.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects([...meshes.values()])[0];
+    const anchorId = hit?.object.userData.anchorId as string | undefined;
+    if (anchorId) opts.onSelect(anchorId);
+  };
+  renderer.domElement.addEventListener("click", onClick);
+  controls.addEventListener("change", () => renderer.render(scene, camera));
+  return {
+    setSelected,
+    destroy: () => {
+      renderer.domElement.removeEventListener("click", onClick);
+      controls.dispose();
+      renderer.dispose();
+      container.replaceChildren();
+    },
+  };
+}
+
 if (typeof window !== "undefined") {
   (window as unknown as { MldxfView3d: unknown }).MldxfView3d = {
     mount,
+    mountDesign,
     isWebGLAvailable,
     version: VIEW3D_VERSION,
   };

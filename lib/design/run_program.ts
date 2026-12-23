@@ -43,9 +43,9 @@
 // Only then is stepPath written. Every refusal is a named
 // CamwiseError and writes no STEP.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   OcctWasmAdapter,
   exportSTEP,
@@ -71,6 +71,9 @@ export interface RunProgramOptions {
    * refusal no STEP file is written (a pre-existing file at
    * stepPath is left untouched — the caller owns it). */
   stepPath?: string;
+  /** Also tessellate the verified solid (the re-imported STEP
+   * solid, same kernel) for the Design tab's 3D view. */
+  mesh?: boolean;
 }
 
 /** What a verified design program produced. */
@@ -97,6 +100,15 @@ export interface RunProgramResult {
   /** Always 1: a program producing zero or several solids is
    * refused (design_solid_invalid), never exported. */
   solid_count: 1;
+  /** The program's declared part identity (its `partName`
+   * export), or null when it declares none — the Design tab
+   * anchors selection to part/<partName>. A declared name
+   * that is not a clean anchor segment refuses
+   * design_program_invalid. */
+  part_name: string | null;
+  /** Tessellation of the verified solid, present only when
+   * the mesh option was set. Positions rounded to 3 dp. */
+  mesh?: { positions: number[]; indices: number[] };
 }
 
 /** The one registered kernel: brepjs's adapter and the
@@ -197,12 +209,37 @@ async function runProgramInner(
   // Load the program fresh every run (cache-busted import):
   // the verify loop is edit -> run -> edit, and a stale
   // module would verify the previous version of the part.
+  // The bust carries the content hash, not just a counter:
+  // the counter resets per process and Bun's on-disk
+  // transpiler cache keys path+query, so counter-only busts
+  // served the previous edit's module in a fresh process
+  // (measured v428designtab: renamed partName stuck).
   let build: unknown;
+  let partName: string | null = null;
   try {
-    const url = pathToFileURL(absProgram);
-    url.search = `run=${++importCounter}`;
-    const mod = (await import(url.href)) as Record<string, unknown>;
+    const hash = createHash("sha256")
+      .update(readFileSync(absProgram)).digest("hex").slice(0, 16);
+    // Plain-path import, not a file:// URL: Bun's module
+    // cache ignores the query on file:// URLs (measured
+    // v428designtab), so an edited program kept serving its
+    // previous module; the plain path + query busts it.
+    const mod = (await import(
+      `${absProgram}?run=${hash}-${++importCounter}`,
+    )) as Record<string, unknown>;
     build = mod.default ?? mod.build;
+    if (mod.partName !== undefined) {
+      const declared = mod.partName;
+      if (
+        typeof declared !== "string" || declared.length === 0 ||
+        declared.length > 80 || /[/\u0000-\u001f\u007f]/.test(declared)
+      ) {
+        throw programInvalid(
+          absProgram,
+          "partName export must be a clean part name (no slash/control chars, <= 80 chars)",
+        );
+      }
+      partName = declared;
+    }
   } catch (e) {
     if (e instanceof CamwiseError) throw e;
     throw programInvalid(
@@ -306,6 +343,7 @@ async function runProgramInner(
     // what was verified.
     const mark = kernel.checkpoint();
     let faceCount: number;
+    let mesh: { positions: number[]; indices: number[] } | undefined;
     try {
       const imported = kernel.importStep(step);
       const solids = kernel.getSubShapes(imported, "solid");
@@ -338,6 +376,16 @@ async function runProgramInner(
         );
       }
       faceCount = kernel.getSubShapes(solids[0]!, "face").length;
+      if (options.mesh) {
+        const tessellated = kernel.tessellate(solids[0]!, {
+          linearDeflection: 0.5, angularDeflection: 0.5,
+        });
+        mesh = {
+          positions: [...tessellated.positions].map(
+            (v) => Math.round(v * 1000) / 1000),
+          indices: [...tessellated.indices],
+        };
+      }
     } catch (e) {
       if (e instanceof CamwiseError) throw e;
       throw solidInvalid(
@@ -380,6 +428,8 @@ async function runProgramInner(
       },
       face_count: faceCount,
       solid_count: 1,
+      part_name: partName,
+      ...(mesh ? { mesh } : {}),
     };
   } finally {
     // The build contract is a fresh solid per run; free its

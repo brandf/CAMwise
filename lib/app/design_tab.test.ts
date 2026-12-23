@@ -182,7 +182,9 @@ describe("design selection fact (V5.8a)", () => {
       await selectDesignPart(renamed, "part/Renamed", "agent");
       // Same path, part identity back to Bottom: the stored
       // part/Renamed anchor no longer derives from the source.
-      writeFileSync(renamed, readFileSync(BOTTOM_PROGRAM, "utf-8"));
+      writeFileSync(
+        renamed,
+        readFileSync(BOTTOM_PROGRAM, "utf-8") + "\n// part identity restored\n");
       const design = await loadDesign(renamed);
       expect(design.parts.map((p) => p.anchor_id)).toEqual(["part/Bottom"]);
       expect(design.selection_status).toBe("orphaned");

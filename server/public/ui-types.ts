@@ -110,6 +110,52 @@ export interface View3dMountOptions {
 }
 export interface View3dBundle {
   mount: (host: HTMLElement, opts: View3dMountOptions) => void;
+  /** Design tab part meshes (V5.8a), same bundle. */
+  mountDesign?: (
+    host: HTMLElement,
+    opts: {
+      parts: DesignPart[];
+      selectedAnchorId: string | null;
+      onSelect: (anchorId: string) => void;
+    },
+  ) => { destroy: () => void; setSelected: (anchorId: string | null) => void };
+}
+
+/** One design part as POST /api/design/load returns it (V5.8a):
+ * stable anchor part/<name>, facts, mesh for the 3D view. */
+export interface DesignPart {
+  name: string;
+  label: string;
+  anchor_id: string;
+  data_role: "part";
+  volume_mm3: number;
+  bbox_mm: {
+    xmin: number; ymin: number; zmin: number;
+    xmax: number; ymax: number; zmax: number;
+  };
+  face_count: number;
+  mesh: { positions: number[]; indices: number[] };
+}
+export interface DesignSelection {
+  source: string;
+  anchor_id: string;
+  part: string;
+  author: string;
+  updated_at: string;
+}
+export interface DesignLoad {
+  source: string;
+  kind: "program" | "step";
+  parts: DesignPart[];
+  selection: DesignSelection | null;
+  selection_status: "anchored" | "orphaned" | null;
+  selection_error?: "anchor_orphaned" | "design_selection_corrupt";
+}
+
+/** The Design tab object (window.MldxfDesign, V5.8a). */
+export interface DesignTab extends Tab {
+  id: "design";
+  render: (el: HTMLElement) => void;
 }
 
 /** The agent panel dock shell (window.MldxfAgentPanel, V5.3a). */
@@ -266,6 +312,7 @@ declare global {
     App: AppShell;
     MldxfJobPrep: JobPrepTab;
     MldxfJobs: JobsTab;
+    MldxfDesign: DesignTab;
     MldxfView3d?: View3dBundle;
     MldxfAgentPanel: AgentPanel;
   }

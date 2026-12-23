@@ -112,6 +112,13 @@ import {
   answerPageCommand, listPendingPageCommands, readPageState,
   recordPageState,
 } from "../lib/app/page_tools.ts";
+// Design tab (V5.8a): load a .brep.ts program / STEP, list
+// parts under stable part/<name> anchors, selection fact
+// under the agent-state root — viewing/selecting writes no
+// job file (design_tab.ts).
+import {
+  loadDesign, readDesignSelection, selectDesignPart,
+} from "../lib/app/design_tab.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -1079,6 +1086,8 @@ const THREAD_ERROR_STATUS: Record<string, number> = {
   highlight_not_found: 404,
   highlight_intent_unknown: 400,
   highlight_not_active: 409,
+  design_source_unknown: 404,
+  step_file_not_found: 404,
 };
 
 function threadErrorResponse(e: unknown): Response {
@@ -1239,6 +1248,49 @@ async function handleDismissHighlight(
     const highlight = await dismissHighlight(
       dir, highlightId, { author: body?.author });
     return jsonResponse({ ok: true, highlight });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Load a design source (V5.8a): POST /api/design/load
+ * {source}. A .brep.ts program verifies through the V5.2
+ * loop, a STEP imports through the kernel; parts list under
+ * stable part/<name> anchors with mesh for the 3D view.
+ * Unknown/corrupt refuse by name; read-only, no job touched. */
+async function handleDesignLoad(req: Request): Promise<Response> {
+  const body = await req.json().catch(() => null) as
+    { source?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const design = await loadDesign(body.source);
+    return jsonResponse({ ok: true, design });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
+/** Design selection fact (V5.8a): GET /api/design/selection
+ * reads it, POST {source, anchor_id, author} validates the
+ * anchor against a fresh load and stores it under the
+ * agent-state root — never in a job dir. */
+async function handleDesignSelection(req: Request): Promise<Response> {
+  if (req.method === "GET") {
+    const read = readDesignSelection();
+    return jsonResponse({
+      ok: true,
+      selection: read.selection,
+      ...(read.selection_error
+        ? { selection_error: read.selection_error } : {}),
+    });
+  }
+  const body = await req.json().catch(() => null) as
+    { source?: unknown; anchor_id?: unknown; author?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const selection = await selectDesignPart(
+      body.source, body.anchor_id, body.author);
+    return jsonResponse({ ok: true, selection });
   } catch (e) {
     return threadErrorResponse(e);
   }
@@ -2148,6 +2200,11 @@ async function handleRequest(req: Request): Promise<Response> {
     if ((req.method === "GET" || req.method === "POST") &&
         url.pathname === "/api/agent/page/state")
       return await handlePageState(req);
+    if (req.method === "POST" && url.pathname === "/api/design/load")
+      return await handleDesignLoad(req);
+    if ((req.method === "GET" || req.method === "POST") &&
+        url.pathname === "/api/design/selection")
+      return await handleDesignSelection(req);
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);

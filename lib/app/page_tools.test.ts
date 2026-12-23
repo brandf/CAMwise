@@ -140,7 +140,7 @@ afterEach(() => {
 describe("page tool registry + ladder tiers", () => {
   test("tabs/fields/actions are the stable page anchors", () => {
     expect([...PAGE_TABS]).toEqual(
-      ["job-prep", "jobs", "tools", "clamps-machine", "preferences"]);
+      ["job-prep", "jobs", "design", "tools", "clamps-machine", "preferences"]);
     expect([...PAGE_FIELDS]).toEqual(
       ["step_path", "material", "plan", "mode", "min_tool", "only", "auto"]);
     expect(PAGE_ACTIONS["plan"]).toBe("confirm");

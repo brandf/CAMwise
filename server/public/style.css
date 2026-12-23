@@ -1422,3 +1422,9 @@ button.agent-highlight-suggest { background: var(--success-bg); }
   }
   .agent-panel-resize { display: none; }
 }
+
+/* Design tab (V5.8a): part selector buttons + 3D mount. */
+.design-load-form { display: flex; gap: 0.5em; align-items: end; flex-wrap: wrap; }
+.design-parts { display: flex; gap: 0.5em; flex-wrap: wrap; margin: 0.5em 0; }
+.design-part[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.design-view3d canvas { max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius); }

@@ -166,6 +166,8 @@ const TAB_ICONS: Record<string, string> = {
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 1.5h4l3 3v10h-7z"/><path d="M8.5 1.5v3h3"/><path d="M6.5 8h3M6.5 10.5h3"/></svg>',
   jobs:
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.8" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="2.8" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="2.8" cy="12" r="0.9" fill="currentColor" stroke="none"/></svg>',
+  design:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 14 5v6L8 14.2 2 11V5z"/><path d="M2 5l6 3.2L14 5M8 8.2v6"/></svg>',
   tools:
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.9 1.8a3.4 3.4 0 0 0-4.3 4.3L2.4 10.3a1.6 1.6 0 0 0 2.3 2.3l4.2-4.2a3.4 3.4 0 0 0 4.3-4.3l-2.4 2.4-2.1-.5-.5-2.1z"/></svg>',
   "clamps-machine":
@@ -1548,6 +1550,7 @@ function renderPreferencesTab(container: HTMLElement): void {
 
 App.registerTab(window.MldxfJobPrep);
 App.registerTab(window.MldxfJobs);
+App.registerTab(window.MldxfDesign);
 App.registerTab({ id: "tools", label: "Tools", render: renderToolsTab });
 App.registerTab({ id: "clamps-machine", label: "Clamps & machine", render: renderClampsMachineTab });
 App.registerTab({ id: "preferences", label: "Preferences", render: renderPreferencesTab });

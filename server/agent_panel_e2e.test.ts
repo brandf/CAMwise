@@ -224,7 +224,9 @@ describe("agent panel dock shell (V5.3a)", () => {
     const tabs: string[] = await evalJs(
       `[...document.querySelectorAll('#tab-nav [role="tab"]')].map(b => b.id)`,
     );
-    expect(tabs.length).toBe(5);
+    // 6 tabs since V5.8a added Design (v428designtab).
+    expect(tabs.length).toBe(6);
+    expect(tabs).toContain("tab-design");
     for (const id of tabs) {
       await evalJs(`document.getElementById(${JSON.stringify(id)}).click()`);
       await sleep(150);

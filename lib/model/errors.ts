@@ -98,6 +98,11 @@ export type CamwiseErrorName =
   | "design_program_invalid"
   | "design_solid_invalid"
   | "design_kernel_conflict"
+  // Design tab (V5.8a, lib/app/design_tab.ts): a source that
+  // is neither a .brep.ts program nor a STEP refuses by name;
+  // a corrupt stored selection surfaces named, never invented.
+  | "design_source_unknown"
+  | "design_selection_corrupt"
   // planning
   | "fit_error"
   | "plan_failed"

@@ -56,7 +56,7 @@ export type PageTier = "auto" | "confirm" | "never";
 /** Registered tabs (server/public/app.ts shell): the only
  * navigation targets. An unlisted tab is page_tab_unknown. */
 export const PAGE_TABS = [
-  "job-prep", "jobs", "tools", "clamps-machine", "preferences",
+  "job-prep", "jobs", "design", "tools", "clamps-machine", "preferences",
 ] as const;
 
 /** Run-form fields (server/public/job-prep.ts name= hooks),
