@@ -120,6 +120,9 @@ const SIXTEEN: Record<string, number> = {
   // unclassified — census red on base): already tracked
   // teardown, 1 track site at the shared classify helper.
   "lib/pipeline/bottom_census.test.ts": 1,
+  // Flip-registration e2e suite (v428flipreg): tracked teardown
+  // from birth; track sites at the cmdPlan legs.
+  "lib/app/flip_registration.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).
