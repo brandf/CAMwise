@@ -9022,6 +9022,14 @@ async function classifySolid(
     // sits past locateFeature's boundary test and filed as
     // decision_needed); unattributed faces keep the V4.17
     // locateFeature record as a legacy outer radius.
+    // v427bullnosepostredundant: whether this face was recorded
+    // as a pocket floor fillet (the bull-nose signal) — the
+    // post-processing entry below is annotated as covered by
+    // the bull-nose finish only then. A fillet the record does
+    // not carry (unattributed, suppressed pocket, radius past
+    // the pocket's cut span the planner reads as implausible)
+    // keeps its ball-nose post step un-annotated.
+    let floorFilletRecorded = false;
     if (kind === "fillet" && typeof info.radius === "number") {
       const attributed = attributeFloorFillet(info);
       if (attributed !== null) {
@@ -9029,12 +9037,14 @@ async function classifySolid(
         locKey = "pocket_floor";
         locText = `pocket floor (Z ${fmt(attributed.pocket.z)})`;
         pocket = attributed.pocket;
+        floorFilletRecorded = true;
       } else if (locKey === "pocket_floor" && pocket !== null) {
         const rec = floorFilletRecFor(pocket);
         const r = pyRound(info.radius, 3);
         rec.min = Math.min(rec.min, r);
         rec.max = Math.max(rec.max, r);
         rec.legacyOuterR = rec.legacyOuterR === null ? r : Math.min(rec.legacyOuterR, r);
+        floorFilletRecorded = true;
       }
     }
     let feature: string;
@@ -9198,6 +9208,47 @@ async function classifySolid(
       alt = `Default was ${method}: ${step}` + (alt ? ` Alternative: ${alt}` : "");
       method = overrides[overrideKey]!;
       step = `Do this step by ${method} (overridden from config).`;
+    }
+    // v427bullnosepostredundant: a recorded pocket floor fillet
+    // is cut on the CNC by the planner's bull-nose finish (the
+    // layer carries floor_fillet_radius_mm for exactly that),
+    // so the entry must not tell the operator to cut it again
+    // with a ball-nose post pass — annotate it as covered, the
+    // V4.15 generated-finish precedent. The entry is NOT
+    // suppressed: coverage is a plan decision (an overcut
+    // pocket, an island-gap clip, or no bull-nose diameter
+    // carrying the radius leaves the fillet NOT cut, named in
+    // the plan note) and the chosen plan can change on replan,
+    // so the ball-nose route stays in the step as the fallback
+    // for exactly that case. A config override for
+    // fillet/pocket_floor is the operator's explicit call and
+    // stands un-annotated; a suppressed pocket flies no
+    // bull-nose, and a radius past the pocket's cut span reads
+    // as implausible to the planner (no finish) — both keep
+    // the plain ball-nose step. Differing radii: the finish is
+    // the tightest radius and the FLOOR FILLET RADII DIFFER
+    // flag names the profile difference; no ball-nose post
+    // work remains either way.
+    if (
+      kind === "fillet" &&
+      feature === "fillet" &&
+      grooveFace === null &&
+      floorFilletRecorded &&
+      pocket !== null &&
+      !pocket.suppressed &&
+      typeof info.radius === "number" &&
+      info.radius <= pocket.cut + 1e-9 &&
+      !("fillet/pocket_floor" in overrides)
+    ) {
+      const r = info.radius;
+      tool = `bull-nose endmill, R${fmt(r)} mm corner radius (CAMwise-generated finish)`;
+      step =
+        `Pocket-floor fillet R${fmt(r)} mm is covered by the bull-nose finish pass in the ` +
+        `tool plan (the floor fillet is recorded on the pocket layer) — no separate ` +
+        `ball-nose post-processing step. Only if the chosen plan notes this fillet NOT ` +
+        `cut (overcut pocket, island-gap clip, or no bull-nose diameter carries it) cut ` +
+        `it with a ball-nose 3D finish pass instead, or leave the corner sharp.`;
+      alt = null;
     }
     // V4.15: a sculpted surface (freeform, not a tapered wall, not
     // an outer-edge roundover) whose post-processing call is CNC
