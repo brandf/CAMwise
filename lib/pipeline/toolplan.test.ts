@@ -898,13 +898,46 @@ describe("bull-nose finish for a floor fillet (V4.17)", () => {
   test("the plan-corner finish variant does not re-split a bull-nose pair", () => {
     // Sharp plan corners (0.0) would normally earn a smaller
     // flat finish — the filleted pocket keeps its bull-nose
-    // finish instead, and takes no third pass.
+    // finish instead, and takes no third pass. Since
+    // v427sharpplanthirdpass ranking prices the tool change,
+    // the chosen plan is the smaller EM4.76 + BR4.76R2.00
+    // pair that reaches the sharp corners directly, not the
+    // larger EM12.70 + BR12.70R2.00 pair (which now carries
+    // an explicit smaller bull-nose third pass instead).
     const { plans, error } = planTools([filletedPocket(2, 0.0)], SETTINGS, 240.0);
     expect(error).toBeNull();
     const plan = plans[0]!;
     const entries = plan.layers.filter((e) => e.layer === "P01__POCKET_D5.00");
     expect(entries.map((e) => e.kind)).toEqual(["rough", "finish"]);
-    expect(entries.map((e) => e.tool_id).sort()).toEqual(["BR12.70R2.00", "EM12.70"]);
+    expect(entries.map((e) => e.tool_id).sort()).toEqual(["BR4.76R2.00", "EM4.76"]);
+  });
+
+  test("hostile: sharp corners add no third pass to the chosen bull-nose pair", () => {
+    // The no-re-split pin above must discriminate: the chosen
+    // smaller pair takes exactly two entries and one tool
+    // change with a bull-nose (not flat) finish, while a
+    // larger-pair alternate still carries the explicit
+    // BR4.76R2.00 third pass — so the chosen plan avoids the
+    // re-split by tool choice, not because the third-pass
+    // mechanism stopped firing.
+    const { plans, error } = planTools([filletedPocket(2, 0.0)], SETTINGS, 240.0);
+    expect(error).toBeNull();
+    const plan = plans[0]!;
+    const entries = plan.layers.filter((e) => e.layer === "P01__POCKET_D5.00");
+    expect(entries.length).toBe(2);
+    expect(entries.map((e) => e.kind)).toEqual(["rough", "finish"]);
+    expect(plan.tool_changes).toBe(1);
+    const finishTool = plan.tools.find((t) => t.id === entries[1]!.tool_id)!;
+    expect(finishTool.kind).toBe("bull-nose");
+    const largerAlternate = plans.slice(1).find((p) =>
+      p.layers.some((e) => e.tool_id === "BR12.70R2.00"),
+    )!;
+    expect(largerAlternate).toBeDefined();
+    const altEntries = largerAlternate.layers.filter(
+      (e) => e.layer === "P01__POCKET_D5.00",
+    );
+    expect(altEntries.map((e) => e.kind)).toEqual(["rough", "finish", "finish"]);
+    expect(altEntries[2]!.tool_id).toBe("BR4.76R2.00");
   });
 
   test("makeBullNosePlanTool ids and guards", () => {
