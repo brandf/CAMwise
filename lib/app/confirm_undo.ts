@@ -58,7 +58,8 @@ import {
   renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { CamwiseError, resolveHome } from "../model/index.ts";
+import { CamwiseError } from "../model/index.ts";
+import { approvalsDir, undoRootDir } from "./agent_state.ts";
 import { CONFIRMATION_LADDER } from "./libtools.ts";
 import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
 import { THREADS_FILE } from "./anchor_threads.ts";
@@ -73,16 +74,10 @@ export const CONFIRM_TIMEOUT_DEFAULT_MS = 180_000;
 const POLL_MS = 100;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.\-]*$/;
 
-export function agentStateRoot(): string {
-  const override = process.env.CAMWISE_AGENT_STATE_DIR;
-  return override && override.trim() ? override : resolveHome();
-}
-export function approvalsDir(): string {
-  return join(agentStateRoot(), "agent-approvals");
-}
-export function undoRootDir(): string {
-  return join(agentStateRoot(), "agent-undo");
-}
+// The shared agent-state root lives in agent_state.ts (V5.6
+// page tools rendezvous there too); re-exported for callers
+// that learned the paths here.
+export { agentStateRoot, approvalsDir, undoRootDir } from "./agent_state.ts";
 
 export function confirmTimeoutMs(): number {
   const raw = Number(process.env.CAMWISE_CONFIRM_TIMEOUT_MS);
@@ -113,6 +108,12 @@ export interface ApprovalRequest {
   client: { name: string; version: string };
   job_dir: string | null;
   argument_keys: string[];
+  /** The exact proposal in plain words (V5.6 page tools:
+   * "set material = ..." / "trigger plan on the page (...)"),
+   * so the human approves an outcome they can read, not just
+   * argument keys. Null for stage tools. Capped + control-
+   * stripped on write and read; panel renders textContent. */
+  summary: string | null;
   binding: string;
   requested_at: string;
   expires_at: string;
@@ -183,6 +184,9 @@ function asRequest(value: unknown): ApprovalRequest | null {
     argument_keys: Array.isArray(r.argument_keys)
       ? r.argument_keys.filter((k): k is string => typeof k === "string").slice(0, 12)
       : [],
+    summary: typeof r.summary === "string"
+      ? r.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      : null,
     binding: r.binding,
     requested_at: r.requested_at,
     expires_at: r.expires_at,
@@ -293,6 +297,9 @@ export async function requestPanelApproval(input: {
   client: { name: string; version: string };
   jobDir: string | null;
   arguments: Record<string, unknown>;
+  /** Plain-words proposal for the panel card (V5.6 page
+   * tools); capped + control-stripped before it lands. */
+  summary?: string;
   timeoutMs?: number;
   /** Called with the request id once published, so refusals
    * can record it too. */
@@ -309,6 +316,9 @@ export async function requestPanelApproval(input: {
     client: input.client,
     job_dir: input.jobDir,
     argument_keys: Object.keys(input.arguments).slice(0, 12),
+    summary: input.summary
+      ? input.summary.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 512)
+      : null,
     binding: bindingFor({
       id,
       tool: input.tool,

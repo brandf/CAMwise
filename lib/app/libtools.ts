@@ -37,6 +37,7 @@
 // against the generated schema before any handler runs.
 
 import { CamwiseError } from "../model/index.ts";
+import { PAGE_TOOL_TIERS } from "./page_tools.ts";
 import {
   buildCommandContext,
   cmdCheck,
@@ -231,10 +232,16 @@ export const STAGE_TOOLS: readonly StageTool[] = [
 ];
 
 /** The confirmation-ladder policy table, derived from the
- * registry — server-enforced on every tools/call. */
-export const CONFIRMATION_LADDER: Readonly<Record<string, ConfirmationTier>> = Object.fromEntries(
-  STAGE_TOOLS.map((tool) => [tool.name, tool.tier]),
-);
+ * stage registry plus the page-tool registry (V5.6,
+ * lib/app/page_tools.ts) — server-enforced on every
+ * tools/call, and the table panel approval checks, so an
+ * Ask-tier page proposal is offered/decided exactly like an
+ * Ask-tier stage write and a forged never-tier request is
+ * refused the same way. */
+export const CONFIRMATION_LADDER: Readonly<Record<string, ConfirmationTier>> = {
+  ...Object.fromEntries(STAGE_TOOLS.map((tool) => [tool.name, tool.tier])),
+  ...PAGE_TOOL_TIERS,
+};
 
 export function stageTool(name: string): StageTool | undefined {
   return STAGE_TOOLS.find((tool) => tool.name === name);

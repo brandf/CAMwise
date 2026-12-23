@@ -78,6 +78,22 @@ export type CamwiseErrorName =
   | "highlight_not_found"
   | "highlight_not_active"
   | "highlights_corrupt"
+  // Page navigation/automation tools (V5.6,
+  // lib/app/page_tools.ts): unknown tab/control/action,
+  // hostile value, control not rendered, unavailable action/
+  // page, and the bound command rendezvous refusals.
+  | "page_tab_unknown"
+  | "page_control_unknown"
+  | "page_control_not_rendered"
+  | "page_action_unknown"
+  | "page_action_unavailable"
+  | "page_value_invalid"
+  | "page_unavailable"
+  | "page_state_invalid"
+  | "page_command_not_found"
+  | "page_binding_mismatch"
+  | "page_command_already_answered"
+  | "page_result_forged"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

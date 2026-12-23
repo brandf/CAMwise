@@ -158,6 +158,8 @@ export interface AgentPendingApproval {
   client: { name: string; version: string };
   job_dir: string | null;
   argument_keys: string[];
+  /** Plain-words proposal (V5.6 page tools), null otherwise. */
+  summary?: string | null;
   binding: string;
   requested_at: string;
   expires_at: string;
@@ -215,6 +217,30 @@ export interface AgentHighlight {
   superseded_by?: string;
   created_at: string;
   updated_at: string;
+}
+/** Page state as the page reports it (V5.6 page tools):
+ * current tab, registered tabs, run-form field values, open
+ * job id, run status — facts, sanitized server-side. */
+export interface AgentPageState {
+  tab: string;
+  tabs: string[];
+  fields: Record<string, string | boolean>;
+  job_id: string | null;
+  status: string | null;
+  run_enabled: boolean | null;
+}
+/** One bound page command from GET /api/agent/page/commands
+ * (V5.6). Arguments are data: assigned via .value /
+ * textContent only, never markup or script. */
+export interface AgentPageCommand {
+  id: string;
+  tool: string;
+  session_id: string;
+  client: { name: string; version: string };
+  arguments: Record<string, unknown>;
+  binding: string;
+  requested_at: string;
+  expires_at: string;
 }
 export interface AgentActivityJob {
   id: string;

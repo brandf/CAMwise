@@ -77,12 +77,31 @@
  * card; Brandon dismisses from the card, clearing card +
  * decoration. All highlight text is textContent-only;
  * highlighting never mutates job state.
+ *
+ * Page tools (V5.6, v428pagetools): the agent drives this
+ * page through named operations over stable anchors/data-role
+ * controls — navigate a tab, set a run-form field by control
+ * id, trigger plan/an action, read page state as facts. The
+ * panel poll fetches bound commands (GET
+ * /api/agent/page/commands; Ask-tier proposals were already
+ * approved on the approval card, which names the exact
+ * proposal), executes each once against the registered tab /
+ * field / button hooks, answers with the resulting page
+ * state, and heartbeats page state on the same poll so
+ * pageState serves fresh facts or refuses page_unavailable.
+ * Command arguments are data only: values are assigned via
+ * .value/.checked and input/change events, never innerHTML,
+ * never eval, never a selector built from agent input —
+ * unknown tab/control/action refuse by name here too, so a
+ * forged command file cannot drive the page anywhere the
+ * registry does not name.
  */
 "use strict";
 
 import type {
-  AgentActivityEntry, AgentActivityJob, AgentHighlight, AgentPanel,
-  AgentPendingApproval, AgentThread, AgentUndoable,
+  AgentActivityEntry, AgentActivityJob, AgentHighlight, AgentPageCommand,
+  AgentPageState, AgentPanel, AgentPendingApproval, AgentThread,
+  AgentUndoable,
 } from "./ui-types.ts";
 
 const AgentPanelDock = (() => {
@@ -982,6 +1001,10 @@ const AgentPanelDock = (() => {
         });
         card.appendChild(el("p", { class: "agent-panel-approval-head" },
           `Approve ${a.tool}? (${a.tier}-tier)`));
+        if (a.summary) {
+          card.appendChild(el("p",
+            { class: "agent-panel-approval-summary" }, a.summary));
+        }
         card.appendChild(el("p", { class: "agent-panel-card-meta" },
           `${a.session_id} (${a.client.name} ${a.client.version})` +
           (a.job_dir ? ` · ${a.job_dir}` : "") +
@@ -1110,6 +1133,189 @@ const AgentPanelDock = (() => {
       return postAction(`/api/agent/undo/${encodeURIComponent(u.id)}`);
     }
 
+    // ---- page tools executor (V5.6) ----
+    /** Run-form fields the agent may set, by control id:
+     * mirrors PAGE_FIELDS in lib/app/page_tools.ts. */
+    const PAGE_FIELDS = [
+      "step_path", "material", "plan", "mode", "min_tool",
+      "only", "auto",
+    ];
+    /** Page actions -> the page's own button hook. Never-tier
+     * actions have no hook and refuse by name below. */
+    const PAGE_ACTION_SELECTORS: Record<string, string> = {
+      plan: '[data-role="run-form"] .jp-run',
+      toolpaths: '[data-role="run-toolpaths"]',
+      guides: '[data-role="run-guides"]',
+      gcode: '[data-role="run-gcode"]',
+    };
+    const executedPageCommands = new Set<string>();
+    let pageInFlight = false;
+
+    function collectPageState(): AgentPageState {
+      const tabButtons = [
+        ...document.querySelectorAll('#tab-nav [role="tab"]'),
+      ];
+      const tabs = tabButtons.map((b) => b.id.replace(/^tab-/, ""));
+      const selected = tabButtons.find(
+        (b) => b.getAttribute("aria-selected") === "true");
+      const fields: Record<string, string | boolean> = {};
+      const form = document.querySelector('[data-role="run-form"]');
+      if (form) {
+        for (const field of PAGE_FIELDS) {
+          const node = form.querySelector(
+            `[name="${field}"]`) as HTMLInputElement | null;
+          if (!node) continue;
+          fields[field] = field === "auto" ? node.checked : node.value;
+        }
+      }
+      const hash = /#job=([^&]+)/.exec(window.location.hash);
+      const status = document.querySelector('[data-role="status-line"]');
+      const run = document.querySelector(
+        '[data-role="run-form"] .jp-run') as HTMLButtonElement | null;
+      return {
+        tab: selected ? selected.id.replace(/^tab-/, "") : tabs[0] ?? "",
+        tabs,
+        fields,
+        job_id: hash ? decodeURIComponent(hash[1]!)
+          : discoverThreadJobId(),
+        status: status ? (status.textContent ?? "").trim() || null : null,
+        run_enabled: run ? !run.disabled : null,
+      };
+    }
+
+    interface PageAnswer {
+      ok: boolean;
+      error?: string;
+      message?: string;
+      state: AgentPageState;
+    }
+
+    function pageRefusal(error: string, message: string): PageAnswer {
+      return { ok: false, error, message, state: collectPageState() };
+    }
+
+    /** Execute one bound command against the registry hooks.
+     * Every refusal is named; values assign via .value only. */
+    function executePageCommand(cmd: AgentPageCommand): PageAnswer {
+      const args = cmd.arguments ?? {};
+      if (cmd.tool === "pageNavigate") {
+        const tab = typeof args.tab === "string" ? args.tab : "";
+        const button = [...document.querySelectorAll('#tab-nav [role="tab"]')]
+          .find((b) => b.id === `tab-${tab}`) as HTMLElement | undefined;
+        if (!button) {
+          return pageRefusal("page_tab_unknown", `unknown tab: ${tab}`);
+        }
+        button.click();
+        return { ok: true, state: collectPageState() };
+      }
+      if (cmd.tool === "pageSetField") {
+        const control = typeof args.control === "string" ? args.control : "";
+        if (!PAGE_FIELDS.includes(control)) {
+          return pageRefusal(
+            "page_control_unknown", `unknown control: ${control}`);
+        }
+        const form = document.querySelector('[data-role="run-form"]');
+        const node = form
+          ? form.querySelector(`[name="${control}"]`) as
+            HTMLInputElement | HTMLSelectElement | null
+          : null;
+        if (!node) {
+          return pageRefusal(
+            "page_control_not_rendered",
+            `control ${control} is not rendered on the ` +
+            `${collectPageState().tab} tab — navigate to job-prep first`);
+        }
+        if (control === "auto") {
+          if (typeof args.value !== "boolean") {
+            return pageRefusal(
+              "page_value_invalid", "auto value must be a boolean");
+          }
+          (node as HTMLInputElement).checked = args.value;
+        } else {
+          if (typeof args.value !== "string" &&
+              typeof args.value !== "number") {
+            return pageRefusal(
+              "page_value_invalid", `${control} value must be a string`);
+          }
+          const value = String(args.value);
+          if (node.tagName === "SELECT" &&
+              ![...(node as HTMLSelectElement).options]
+                .some((o) => o.value === value)) {
+            return pageRefusal(
+              "page_value_invalid",
+              `${control} has no option ${JSON.stringify(value)}`);
+          }
+          node.value = value;
+        }
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+        return { ok: true, state: collectPageState() };
+      }
+      if (cmd.tool === "pageTrigger") {
+        const action = typeof args.action === "string" ? args.action : "";
+        if (["serve", "init", "build-view3d"].includes(action)) {
+          return pageRefusal(
+            "tool_never_allowed",
+            `${action} is never-tier — not an agent operation`);
+        }
+        const selector = PAGE_ACTION_SELECTORS[action];
+        if (!selector) {
+          return pageRefusal(
+            "page_action_unknown", `unknown page action: ${action}`);
+        }
+        const button = document.querySelector(selector) as
+          HTMLButtonElement | null;
+        if (!button || button.disabled) {
+          return pageRefusal(
+            "page_action_unavailable",
+            `${action} is not available on the ` +
+            `${collectPageState().tab} tab (button ` +
+            `${button ? "disabled" : "not rendered"})`);
+        }
+        button.click();
+        return { ok: true, state: collectPageState() };
+      }
+      return pageRefusal(
+        "page_action_unknown", `unknown page tool: ${cmd.tool}`);
+    }
+
+    /** Poll leg: execute pending bound commands once each,
+     * answer with the resulting state, heartbeat page state.
+     * Failures are silent here — the MCP side refuses by name
+     * on timeout; the page never invents an answer. */
+    async function loadPage(): Promise<void> {
+      if (pageInFlight) return;
+      pageInFlight = true;
+      try {
+        const resp = await fetch("/api/agent/page/commands");
+        const data = await resp.json().catch(() => ({}));
+        const commands: AgentPageCommand[] =
+          resp.ok && Array.isArray(data.commands) ? data.commands : [];
+        for (const cmd of commands) {
+          if (executedPageCommands.has(cmd.id)) continue;
+          executedPageCommands.add(cmd.id);
+          const answer = executePageCommand(cmd);
+          await fetch(
+            `/api/agent/page/commands/${encodeURIComponent(cmd.id)}/result`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ binding: cmd.binding, ...answer }),
+            },
+          ).catch(() => null);
+        }
+        await fetch("/api/agent/page/state", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ state: collectPageState() }),
+        }).catch(() => null);
+      } catch {
+        /* server unreachable: MCP side times out by name */
+      } finally {
+        pageInFlight = false;
+      }
+    }
+
     async function load(): Promise<void> {
       if (inFlight) return;
       inFlight = true;
@@ -1182,6 +1388,7 @@ const AgentPanelDock = (() => {
         void load();
         void loadThreads();
         void loadHighlights();
+        void loadPage();
       }
     }, POLL_MS);
     document.addEventListener("visibilitychange", () => {
@@ -1189,6 +1396,7 @@ const AgentPanelDock = (() => {
         void load();
         void loadThreads();
         void loadHighlights();
+        void loadPage();
       }
     });
 
@@ -1196,6 +1404,7 @@ const AgentPanelDock = (() => {
       void load();
       void loadThreads();
       void loadHighlights();
+      void loadPage();
     });
     apply();
     body.appendChild(el("p", { class: "agent-panel-empty" },
@@ -1205,6 +1414,7 @@ const AgentPanelDock = (() => {
     void load();
     void loadThreads();
     void loadHighlights();
+    void loadPage();
   }
 
   return { mount };

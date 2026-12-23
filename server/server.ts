@@ -102,6 +102,16 @@ import {
 import {
   createHighlight, dismissHighlight, readHighlights,
 } from "../lib/app/highlight_intents.ts";
+// Page navigation/automation tools (V5.6): the page polls for
+// bound agent commands, answers through here, and heartbeats
+// its state; rendezvous files live under the shared
+// agent-state root (page_tools.ts). This server validates
+// bindings and sanitizes state — it never executes page
+// commands itself.
+import {
+  answerPageCommand, listPendingPageCommands, readPageState,
+  recordPageState,
+} from "../lib/app/page_tools.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -891,6 +901,7 @@ async function handleAgentActivity(): Promise<Response> {
       },
       job_dir: a.job_dir?.slice(0, 512) ?? null,
       argument_keys: a.argument_keys,
+      summary: a.summary?.slice(0, 512) ?? null,
       binding: a.binding,
       requested_at: a.requested_at,
       expires_at: a.expires_at,
@@ -914,6 +925,10 @@ const AGENT_ERROR_STATUS: Record<string, number> = {
   undo_not_found: 404,
   undo_already_undone: 409,
   undo_intervening_edit: 409,
+  page_command_not_found: 404,
+  page_binding_mismatch: 403,
+  page_command_already_answered: 409,
+  page_state_invalid: 400,
   usage_error: 400,
 };
 
@@ -975,6 +990,81 @@ async function handleAgentUndo(id: string): Promise<Response> {
   }
 }
 
+
+// ---------------------------------------------------------------- page tools
+
+/** Pending bound page commands for the page poll (V5.6):
+ * GET /api/agent/page/commands. Expired/malformed/answered
+ * commands are never offered (page_tools.ts). The page
+ * executes each command against stable anchors/data-role
+ * controls and answers below; argument values ride as data,
+ * rendered/assigned textContent/.value only. */
+function handlePageCommands(): Response {
+  return jsonResponse({
+    ok: true,
+    commands: listPendingPageCommands().map((c) => ({
+      id: c.id,
+      tool: c.tool,
+      session_id: c.session_id.slice(0, 128),
+      client: {
+        name: c.client.name.slice(0, 128),
+        version: c.client.version.slice(0, 64),
+      },
+      arguments: c.arguments,
+      binding: c.binding,
+      requested_at: c.requested_at,
+      expires_at: c.expires_at,
+    })),
+  });
+}
+
+/** Page answer to a bound command (V5.6): POST
+ * /api/agent/page/commands/:id/result {binding, ok, error,
+ * message, state}. Binding must match exactly — an answer
+ * for a different command/session refuses by name. */
+async function handlePageCommandResult(
+  id: string, req: Request,
+): Promise<Response> {
+  const body = await req.json().catch(() => null) as
+    { binding?: unknown; ok?: unknown; error?: unknown;
+      message?: unknown; state?: unknown } | null;
+  try {
+    const record = answerPageCommand(id, {
+      binding: body?.binding, ok: body?.ok, error: body?.error,
+      message: body?.message, state: body?.state,
+    });
+    return jsonResponse({ ok: true, command: record });
+  } catch (e) {
+    return agentErrorResponse(e);
+  }
+}
+
+/** Page state heartbeat (V5.6): POST /api/agent/page/state
+ * {state}. Sanitized server-side (known tabs/fields only)
+ * before it lands as the facts pageState serves; an unknown
+ * tab refuses page_state_invalid. GET returns the fresh
+ * state or page_unavailable by name. */
+async function handlePageState(req: Request): Promise<Response> {
+  if (req.method === "GET") {
+    const fresh = readPageState();
+    if (!fresh) {
+      return errorResponse(
+        "page_unavailable",
+        "no fresh page heartbeat — the CAMwise page is not open (or is hidden)",
+        404,
+      );
+    }
+    return jsonResponse({ ok: true, ...fresh });
+  }
+  const body = await req.json().catch(() => null) as
+    { state?: unknown } | null;
+  try {
+    const state = recordPageState(body?.state);
+    return jsonResponse({ ok: true, state });
+  } catch (e) {
+    return agentErrorResponse(e);
+  }
+}
 
 // ---------------------------------------------------------------- anchors/threads
 
@@ -2048,6 +2138,16 @@ async function handleRequest(req: Request): Promise<Response> {
     if (req.method === "POST" && parts[0] === "api" &&
         parts[1] === "agent" && parts[2] === "undo" && parts[3])
       return await handleAgentUndo(decodeURIComponent(parts[3]));
+    if (req.method === "GET" && url.pathname === "/api/agent/page/commands")
+      return handlePageCommands();
+    if (req.method === "POST" && parts[0] === "api" &&
+        parts[1] === "agent" && parts[2] === "page" &&
+        parts[3] === "commands" && parts[4] && parts[5] === "result")
+      return await handlePageCommandResult(
+        decodeURIComponent(parts[4]), req);
+    if ((req.method === "GET" || req.method === "POST") &&
+        url.pathname === "/api/agent/page/state")
+      return await handlePageState(req);
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);

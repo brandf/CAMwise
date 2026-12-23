@@ -14,6 +14,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mcpToolDescriptors } from "./libtools.ts";
+import { pageToolDescriptors } from "./page_tools.ts";
 import {
   createMcpHttpHandler,
   isLoopbackHost,
@@ -191,10 +192,12 @@ describe("MCP protocol handler (in session)", () => {
       jsonrpc: "2.0", id: 2, method: "tools/list", params: withSession(init.sessionId),
     });
     const tools = (listed.response?.result as { tools: Obj[] }).tools;
-    expect(JSON.stringify(tools)).toBe(JSON.stringify(mcpToolDescriptors()));
+    expect(JSON.stringify(tools)).toBe(JSON.stringify(
+      [...mcpToolDescriptors(), ...pageToolDescriptors()]));
     expect(tools.map((t) => t.name)).toEqual([
       "readJob", "classify", "plan", "toolpaths", "verify",
       "inspectJob", "geometry", "guides", "gcode", "rerun",
+      "pageState", "pageNavigate", "pageSetField", "pageTrigger",
     ]);
     expect(tools[0]!.inputSchema.required).toEqual(["jobDir"]);
     expect(tools.find((t) => t.name === "plan")!.confirmationTier).toBe("confirm");

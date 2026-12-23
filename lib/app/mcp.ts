@@ -2,7 +2,8 @@
 // spike v428mcphello; V5.7 library tools v428libtools;
 // V5.10 sessions/auth/localhost v428mcpsessions; V5.11a
 // activity log in the job dir v428activitylog; V5.11b
-// confirmation ladder UI+enforcement, undo v428confirmundo).
+// confirmation ladder UI+enforcement, undo v428confirmundo;
+// V5.6 page navigation/automation tools v428pagetools).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
@@ -90,6 +91,10 @@ import {
 import {
   finalizeUndo, requestPanelApproval, snapshotForUndo,
 } from "./confirm_undo.ts";
+import {
+  callPageTool, pageApprovalSummary, pageTool,
+  pageToolDescriptors, validatePageArgs,
+} from "./page_tools.ts";
 
 /** Protocol revisions this server speaks, newest first.
  * Negotiation: echo the client's version when supported,
@@ -217,7 +222,10 @@ export function readJobSummary(jobDirPath: string): ReadJobSummary {
   return summarizeJob(readJob(dir), dir.root, activitySummary(dir.root));
 }
 
-export const MCP_TOOLS = mcpToolDescriptors();
+/** tools/list: library stage tools (V5.7) then page tools
+ * (V5.6, lib/app/page_tools.ts), each generated from its
+ * registry; never-tier is never listed. */
+export const MCP_TOOLS = [...mcpToolDescriptors(), ...pageToolDescriptors()];
 
 type JsonRpcId = string | number | null;
 
@@ -287,7 +295,9 @@ async function callTool(
     typeof rawArgs === "object" && rawArgs !== null && !Array.isArray(rawArgs)
       ? (rawArgs as Record<string, unknown>)
       : {};
-  const tool = typeof name === "string" ? stageTool(name) : undefined;
+  const stage = typeof name === "string" ? stageTool(name) : undefined;
+  const page = typeof name === "string" ? pageTool(name) : undefined;
+  const tool = stage ?? page;
   if (tool === undefined) {
     return {
       response: rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`),
@@ -314,7 +324,11 @@ async function callTool(
   let undoId: string | undefined;
   try {
     if (tool.tier === "confirm" && args["confirm"] === true) {
-      validateStageArgs(tool, args);
+      // Validation before any human is prompted: unknown
+      // tab/control/action and hostile page values refuse by
+      // name here, never reaching the approval card or page.
+      const normalizedPageArgs = page ? validatePageArgs(page, args) : null;
+      if (stage) validateStageArgs(stage, args);
       const targetJobDir =
         typeof args.jobDir === "string" ? args.jobDir
         : tool.name === "plan" && typeof args.out === "string" ? args.out
@@ -328,6 +342,12 @@ async function callTool(
           client: session.client,
           jobDir: targetJobDir,
           arguments: args,
+          // Page proposals name the exact outcome on the card
+          // (V5.6): the field+value, or the action plus the
+          // field values currently on the page.
+          ...(normalizedPageArgs
+            ? { summary: pageApprovalSummary(tool.name, normalizedPageArgs) }
+            : {}),
         });
         approval = {
           request_id: outcome.requestId,
@@ -383,6 +403,16 @@ async function callTool(
         }
       }
       structured = readJobSummary(jobDir);
+    } else if (page) {
+      // Page tools (V5.6): bound command rendezvous with the
+      // page; confirm-tier already approved above. No job-dir
+      // undo snapshot — a page proposal writes no job dir
+      // itself (a triggered plan creates its job through the
+      // web server, like a manual Run).
+      structured = await callPageTool(tool.name, args, {
+        sessionId: session.id,
+        client: session.client,
+      });
     } else {
       structured = await callStageTool(tool.name, args);
     }
