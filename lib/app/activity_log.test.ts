@@ -30,6 +30,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { RECENT_ACTIVITY_CAP, recentActivity } from "./activity_log.ts";
 import { collectOutputs, swapIntoPlace } from "./assemble.ts";
 import { McpServerCore, readJobSummary } from "./mcp.ts";
 import { emitSetupSheets } from "./setup_sheet.ts";
@@ -353,4 +354,88 @@ describe("V5.11a activity log hostile/unit", () => {
     },
     120_000,
   );
+});
+
+// V5.3b panel sync (v428panelsync): normalized recent entries
+// for GET /api/agent/activity. Hostile log lines must sanitize
+// by name/cap, never ship raw arguments, and prose must stay
+// distinct from tool-result facts.
+describe("recentActivity normalization (V5.3b)", () => {
+  function seed(lines: string[]): string {
+    mkdirSync(SCRATCH, { recursive: true });
+    const dir = mkdtempSync(join(SCRATCH, "activity-recent-job-"));
+    writeFileSync(join(dir, "job.json"), "{}\n");
+    writeFileSync(join(dir, "activity.jsonl"), lines.join("\n") + "\n");
+    return dir;
+  }
+  const entry = (over: Obj) => JSON.stringify({
+    v: 1, seq: 1, ts: "2026-12-23T00:00:00.000Z",
+    session_id: "s1", client: { name: "c", version: "1" },
+    tool: "readJob", tier: "auto", outcome: "ok", error: null,
+    duration_ms: 3, arguments: { jobDir: "/x" }, ...over,
+  });
+
+  test("tool-result fact: keys only, no raw arguments", () => {
+    const dir = seed([entry({})]);
+    try {
+      const r = recentActivity(dir);
+      expect(r.truncated).toBe(false);
+      expect(r.corruptLines).toEqual([]);
+      expect(r.entries).toHaveLength(1);
+      expect(r.entries[0]).toMatchObject({
+        seq: 1, kind: "tool_result", tool: "readJob",
+        outcome: "ok", argument_keys: ["jobDir"], message: null,
+      });
+      expect("arguments" in r.entries[0]!).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("prose distinct; hostile fields sanitized and capped", () => {
+    const dir = seed([
+      "{corrupt",
+      entry({ seq: 2, tool: "message", message: "hi\u0007 there" + "y".repeat(5000) }),
+      entry({
+        seq: 3.9, session_id: 42, client: null,
+        tool: "evil\u0000" + "x".repeat(500), tier: "bogus",
+        outcome: "error", error: "e".repeat(500), duration_ms: "fast",
+        arguments: Object.fromEntries(
+          Array.from({ length: 30 }, (_, i) => [`k${i}` + "z".repeat(100), i])),
+      }),
+    ]);
+    try {
+      const r = recentActivity(dir);
+      expect(r.corruptLines).toEqual([1]);
+      expect(r.entries).toHaveLength(2);
+      const prose = r.entries[0]!;
+      expect(prose.kind).toBe("prose");
+      expect(prose.tool).toBeNull();
+      expect(prose.message).not.toContain("\u0007");
+      expect(prose.message!.length).toBeLessThanOrEqual(2000);
+      const evil = r.entries[1]!;
+      expect(evil.seq).toBe(3);
+      expect(evil.session_id).toBe("unknown");
+      expect(evil.client).toEqual({ name: "unknown", version: "" });
+      expect(evil.tier).toBeNull();
+      expect(evil.duration_ms).toBe(0);
+      expect(evil.tool!.length).toBeLessThanOrEqual(128);
+      expect(evil.tool).not.toContain("\u0000");
+      expect(evil.error!.length).toBeLessThanOrEqual(128);
+      expect(evil.argument_keys).toHaveLength(12);
+      expect(evil.argument_keys[0]!.length).toBeLessThanOrEqual(64);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("cap keeps latest, truncated named; missing log is empty", () => {
+    const dir = seed(Array.from({ length: RECENT_ACTIVITY_CAP + 5 },
+      (_, i) => entry({ seq: i + 1 })));
+    try {
+      const r = recentActivity(dir);
+      expect(r.entries).toHaveLength(RECENT_ACTIVITY_CAP);
+      expect(r.entries[0]!.seq).toBe(6);
+      expect(r.truncated).toBe(true);
+      expect(recentActivity(join(dir, "nope"))).toEqual({
+        entries: [], truncated: false, corruptLines: [],
+      });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });
