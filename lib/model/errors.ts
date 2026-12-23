@@ -69,6 +69,10 @@ export type CamwiseErrorName =
   | "guides_multi_sheet_unassigned"
   | "guides_no_dxf"
   | "guides_inputs_missing"
+  // guides placement vs flown toolpaths (v428clampplacement):
+  // every loop-clear candidate overlaps a tool cylinder, so no
+  // clamp can be placed without sitting in the toolpath
+  | "guides_clamp_toolpath_collision"
   // toolpaths / rerun
   | "tool_invalid"
   | "toolpaths_unavailable"

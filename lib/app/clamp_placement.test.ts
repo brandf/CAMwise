@@ -39,7 +39,7 @@ import type { CmdCtx } from "./commands.ts";
 import { CamwiseError } from "../model/errors.ts";
 import type { Job } from "../model/job.ts";
 import type { ClampsFile, Machine } from "../model/config.ts";
-import { computeGuides } from "../pipeline/guides.ts";
+import { computeGuides, flownSegments, FlownIndex } from "../pipeline/guides.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
 import { checkClampCollisions } from "../execution/clamp_check.ts";
 import { flattenToolpaths, clampBoxes } from "../execution/moves.ts";
@@ -116,11 +116,20 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
   // the regenerated placement that must replace them. New
   // clearances are pinned from measurement in M2; M1 asserts
   // the contract (pass, positive clearance, positions moved).
-  const cases: { name: string; storedMin: number; storedCollisions: number }[] = [
-    { name: "container", storedMin: -6.355, storedCollisions: 17 },
-    { name: "eight_parts", storedMin: -3.024, storedCollisions: 2 },
+  const cases: {
+    name: string; storedMin: number; storedCollisions: number;
+    positions: [number, number][]; minClearance: number;
+  }[] = [
+    {
+      name: "container", storedMin: -6.355, storedCollisions: 17,
+      positions: [[235, 6], [30, 6]], minClearance: 5.136,
+    },
+    {
+      name: "eight_parts", storedMin: -3.024, storedCollisions: 2,
+      positions: [[395, 6], [10, 84], [144, 100], [280, 84]], minClearance: 5.705,
+    },
   ];
-  for (const { name, storedMin, storedCollisions } of cases) {
+  for (const { name, storedMin, storedCollisions, positions: expected, minClearance } of cases) {
     test(`${name}: guides relocate the colliding clamp; sim verify clamp section passes`, async () => {
       if (!benchPresent(name)) {
         console.log(`bench ${name} job/home not present — skipping the clamp-placement e2e`);
@@ -141,10 +150,16 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
       // The colliding placement is gone — guides moved at
       // least one clamp rather than re-blessing the stored one.
       expect(positions).not.toEqual(storedPositions);
+      // Measured regenerated placement + clearance (M2).
+      expect(positions).toEqual(expected);
+      expect(
+        (job.workholding.notes as string[]).some((n) =>
+          n.startsWith("Clamp placement avoids the flown toolpaths:")),
+      ).toBe(true);
       const check = cylinderCheck(job);
       expect(check.verdict).toBe("pass");
       expect(check.collisionCount).toBe(0);
-      expect(check.minClearanceMm!).toBeGreaterThan(0);
+      expect(check.minClearanceMm!).toBeCloseTo(minClearance, 2);
 
       // Sim verify end-to-end: the clamp section passes with
       // the same positive clearance.
@@ -152,7 +167,7 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
       const cc = body.clamp_collision as Obj;
       expect(cc.verdict).toBe("pass");
       expect(cc.collision_count).toBe(0);
-      expect(cc.min_clearance_mm).toBeGreaterThan(0);
+      expect(cc.min_clearance_mm).toBeCloseTo(minClearance, 2);
       expect(body.error).not.toBe("clamp_collision");
 
       // Setup packet carries the new clamp positions.
@@ -280,5 +295,58 @@ describe("guides placement hostile + controls (synthetic, guides fixture)", () =
       job, dxf(), load<Machine>("machine.json"), load<ClampsFile>("clamps.json"),
     );
     expect(wh).toEqual(oracle);
+  });
+});
+
+describe("flown-cylinder geometry (unit, mirrors clamp_check)", () => {
+  const seg = (ay: number, by: number) => ({
+    ax: 0, ay, bx: 160, by, radiusMm: 6.35 / 2, moveIndex: 0,
+    type: "feed" as const, operation: "profile", layer: "L",
+    toolId: "EM6.35", toolDiaMm: 6.35,
+  });
+  const rect: [number, number, number, number] = [115, 78, 135, 90];
+
+  test("an exact graze is rejected for placement; just-clear passes", () => {
+    // Feed axis exactly one tool radius from the rect edge:
+    // clearance 0 — verify passes a graze, guides must not
+    // place one.
+    const graze = new FlownIndex([seg(90 + 6.35 / 2, 90 + 6.35 / 2)]).clearance(rect);
+    expect(graze.minClearanceMm).toBeCloseTo(0, 9);
+    expect(graze.clear).toBe(false);
+    const clear = new FlownIndex([seg(90 + 6.35 / 2 + 0.5, 90 + 6.35 / 2 + 0.5)]).clearance(rect);
+    expect(clear.minClearanceMm).toBeCloseTo(0.5, 9);
+    expect(clear.clear).toBe(true);
+    const inside = new FlownIndex([seg(84, 84)]).clearance(rect);
+    expect(inside.minClearanceMm).toBeCloseTo(-6.35 / 2, 9);
+    expect(inside.clear).toBe(false);
+  });
+
+  test("a rapid above the clamp-box top flies no segment; malformed toolpaths refuse by name", () => {
+    const load = <T,>(n: string): T =>
+      JSON.parse(readFileSync(join(FIXTURE, n), "utf-8")) as T;
+    const job = load<Job>("job.json");
+    (job as Obj).toolpaths = {
+      version: 1, plan: "A", clearance_z_mm: 14.5,
+      operations: [{
+        operation: "profile", layer: "P01_P01__PROFILE_THRU", tool_id: "EM6.35",
+        feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+        moves: [
+          { t: "rapid", x: 0, y: 84, z: 14.5 },
+          { t: "rapid", x: 160, y: 84, z: 14.5 },
+        ],
+      }],
+      skipped: [], stats: { operations: 1, moves: 2, rapid: 2, feed: 0, arc: 0 },
+    };
+    expect(flownSegments(job)).toEqual([]);
+    (job as Obj).toolpaths = { version: 1, clearance_z_mm: 14.5, operations: "nope" };
+    let thrown: unknown = null;
+    try {
+      computeGuides(job, readFileSync(join(FIXTURE, "real_container.dxf"), "utf-8"),
+        load<Machine>("machine.json"), load<ClampsFile>("clamps.json"));
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(CamwiseError);
+    expect(String((thrown as CamwiseError).errorName)).toBe("job_invalid");
   });
 });

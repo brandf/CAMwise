@@ -1210,6 +1210,347 @@ export function momentBalance(
   };
 }
 
+// ---------------------------------------------------------------- flown toolpaths
+// (v428clampplacement, COa follow-up)
+//
+// The loop keep-outs above clear a clamp rect against cut
+// LOOPS. They do not clear it against the FLOWN toolpath: a
+// clamp over a pocket interior is far from the pocket loop
+// chords and sits exactly where the pocket raster flies, and a
+// profile lead-in plunge lands outside the profile loop where
+// a loop-clear clamp can sit. Measured on the stored bench
+// guides (v428clampcollision): container's clamp over the P01
+// pocket interior (cylinder clearance -6.355 mm), eight_parts'
+// clamp over the P03 lead-in plunge (-3.024 mm) — sim verify
+// now fails those placements by name (clamp_collision), so
+// guides must not re-bless them when toolpaths exist to check
+// against.
+//
+// The model is the verify check's tool CYLINDER, mirrored here
+// because pipeline does not import execution (layer order):
+// per-move tool diameter (chosen plan's tool, else the tool
+// id's embedded diameter, else tip-to-rect with the diameter
+// stated unknown), tip at or below the clamp-box top (the
+// stock top, clampBoxes' rule), XY segment-to-rect distance
+// minus tool radius over the below-top portion (segments
+// crossing the top plane clipped at the crossing), arcs
+// sampled on the true circle with sagitta <= 0.005 mm and the
+// sagitta bound subtracted. Placement is stricter than verify
+// by the graze: verify passes an exact graze (clearance 0,
+// contact without overlap); guides reject clearance <= 0, so a
+// placed clamp always clears with positive clearance.
+//
+// A job with no toolpaths yet (the pipeline runs guides before
+// toolpaths generation) places exactly as before — there is no
+// flown path to avoid, and sim verify remains the gate once
+// toolpaths exist; re-running guides then relocates a clamp
+// the flown path would hit. A job whose toolpaths cannot be
+// read refuses by name instead of placing unchecked.
+
+/** Arc chord sagitta bound for the flown check, mm — the
+ * verify check's bound (clamp_check COLLISION_SAGITTA_MM). */
+export const FLOWN_SAGITTA_MM = 0.005;
+/** Arc sampling step cap, degrees — the verify check's cap. */
+const FLOWN_ARC_SAMPLE_DEG = 5;
+/** Uniform grid cell for the flown-segment index, mm. */
+const FLOWN_GRID_CELL_MM = 25.0;
+
+/** One flown segment at or below the clamp-box top, clipped to
+ * that portion: the tip-axis XY segment, the tool radius plus
+ * arc sagitta bound to subtract, and the move it came from
+ * (named in refusals/notes). */
+export interface FlownSegment {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  /** Tool radius + sagitta bound, mm (0 + sagitta when the
+   * tool diameter is unknown — tip-to-rect, stated). */
+  radiusMm: number;
+  moveIndex: number;
+  type: "rapid" | "feed" | "arc";
+  operation: string;
+  layer: string;
+  toolId: string;
+  toolDiaMm: number | null;
+}
+
+/** The clamp-box top: the stock top in job coords, mirroring
+ * execution/stock_top.ts + moves.clampBoxes (pipeline does not
+ * import execution): max(explicit material thickness, tallest
+ * CUT part's z_top — a part with a layer in the chosen plan),
+ * falling back to the tallest part, then job z_top, then 10.
+ * The suggested material never sets the board. */
+export function clampBoxTopMm(job: Job): number {
+  const plan = chosenPlan(job);
+  let cutTop: number | null = null;
+  if (plan !== null && (plan.layers ?? []).length > 0) {
+    const layerPart = new Map<string, string>();
+    for (const l of job.layers ?? []) {
+      if (typeof l.layer === "string" && typeof l.part === "string") {
+        layerPart.set(l.layer, l.part);
+      }
+    }
+    const partHeights = new Map<string, number>();
+    for (const part of job.parts ?? []) {
+      if (typeof part?.name === "string" && Number.isFinite(part.z_top)) {
+        partHeights.set(part.name, part.z_top);
+      }
+    }
+    const jobZTop = (job as { z_top?: unknown }).z_top;
+    const singleZ = typeof jobZTop === "number" && Number.isFinite(jobZTop) ? jobZTop : null;
+    for (const pl of plan.layers ?? []) {
+      const partName = layerPart.get(pl.layer);
+      const h = partName !== undefined ? (partHeights.get(partName) ?? null) : singleZ;
+      if (h !== null && h !== undefined) {
+        cutTop = cutTop === null ? h : Math.max(cutTop, h);
+      }
+    }
+  }
+  let tallest: number | null = null;
+  for (const part of job.parts ?? []) {
+    if (Number.isFinite(part?.z_top)) {
+      tallest = tallest === null ? part.z_top : Math.max(tallest, part.z_top);
+    }
+  }
+  const jobZTop2 = (job as { z_top?: unknown }).z_top;
+  if (tallest === null && typeof jobZTop2 === "number" && Number.isFinite(jobZTop2)) tallest = jobZTop2;
+  const maxZ = cutTop ?? tallest;
+  const mat = job.material?.thickness;
+  const explicit = typeof mat === "number" && Number.isFinite(mat) ? mat : null;
+  const top = maxZ === null ? explicit : explicit === null ? maxZ : Math.max(explicit, maxZ);
+  return top ?? 10;
+}
+
+/** Tool diameter for a flown operation: the chosen plan's tool
+ * (a T-slot's head diameter — the widest part, the verify
+ * profile's diameterMm), else the diameter embedded in the
+ * tool id (EM6.35), else null — measured tip-to-rect, stated,
+ * never guessed. */
+function flownToolDiaMm(
+  toolId: string,
+  planTools: ReadonlyMap<string, { dia_mm?: number; kind?: string; head_dia_mm?: unknown }>,
+): number | null {
+  const tool = planTools.get(toolId);
+  if (tool) {
+    const dia = tool.kind === "t-slot" ? tool.head_dia_mm : tool.dia_mm;
+    if (typeof dia === "number" && Number.isFinite(dia) && dia > 0) return dia;
+  }
+  const m = /(\d+(?:\.\d+)?)\s*$/.exec(String(toolId ?? ""));
+  if (!m) return null;
+  const d = parseFloat(m[1]!);
+  return Number.isFinite(d) && d > 0 ? d : null;
+}
+
+/** The job's flown segments at or below the clamp-box top, or
+ * null when the job carries no toolpaths (nothing flown to
+ * avoid — placement is the loop-only placement, unchanged).
+ * Move chaining and arc sampling mirror execution/moves.ts
+ * flattenToolpaths/sampleMove + clamp_check: a move starts at
+ * the previous move's end (the first at clearance above its
+ * end XY), arcs sample the true circle (helical Z interpolated)
+ * at the sagitta-bounded step. Malformed toolpaths refuse by
+ * name (job_invalid) — placing unchecked is how a clamp ends
+ * up in the toolpath. */
+export function flownSegments(job: Job): FlownSegment[] | null {
+  const tp = job.toolpaths;
+  if (tp === null || tp === undefined) return null;
+  if (!Array.isArray(tp.operations) || !Number.isFinite(tp.clearance_z_mm)) {
+    throw new CamwiseError(
+      "job_invalid",
+      "the job's toolpaths section cannot be read (no operations list / clearance_z_mm) — " +
+        "guides will not place clamps unchecked against the flown toolpath; regenerate the toolpaths, then re-run guides",
+    );
+  }
+  const zTop = clampBoxTopMm(job);
+  const plan = chosenPlan(job);
+  const planTools = new Map<string, { dia_mm?: number; kind?: string; head_dia_mm?: unknown }>();
+  for (const t of plan?.tools ?? []) planTools.set(t.id, t as { dia_mm?: number; kind?: string; head_dia_mm?: unknown });
+  const segs: FlownSegment[] = [];
+  let prev: { x: number; y: number; z: number } | null = null;
+  let moveIndex = -1;
+  for (const op of tp.operations) {
+    if (!Array.isArray(op.moves)) {
+      throw new CamwiseError(
+        "job_invalid",
+        `the job's toolpaths operation ${op.operation} ${op.layer} has no moves list — ` +
+          "guides will not place clamps unchecked against the flown toolpath; regenerate the toolpaths, then re-run guides",
+      );
+    }
+    const dia = flownToolDiaMm(op.tool_id, planTools);
+    const radius = dia !== null ? dia / 2 : 0;
+    for (const m of op.moves) {
+      moveIndex++;
+      if (![m.x, m.y, m.z].every(Number.isFinite)) {
+        throw new CamwiseError(
+          "job_invalid",
+          `the job's toolpaths move ${moveIndex} (${op.operation} ${op.layer}) has a non-finite coordinate — ` +
+            "guides will not place clamps unchecked against the flown toolpath; regenerate the toolpaths, then re-run guides",
+        );
+      }
+      const end = { x: m.x, y: m.y, z: m.z };
+      const start = prev ?? { x: end.x, y: end.y, z: tp.clearance_z_mm };
+      // Sample the move into XY/Z points: a straight move is
+      // its endpoints; an arc samples the true circle.
+      let pts: { x: number; y: number; z: number }[];
+      let sagitta = 0;
+      if (m.t === "arc") {
+        const cx = start.x + m.i;
+        const cy = start.y + m.j;
+        const r = Math.hypot(m.i, m.j);
+        if (!(r > 0)) {
+          throw new CamwiseError(
+            "job_invalid",
+            `the job's toolpaths move ${moveIndex} (${op.operation} ${op.layer}) is a zero-radius arc — ` +
+              "guides will not place clamps unchecked against the flown toolpath; regenerate the toolpaths, then re-run guides",
+          );
+        }
+        let stepDeg = FLOWN_ARC_SAMPLE_DEG;
+        if (r > FLOWN_SAGITTA_MM) {
+          const half = Math.acos(1 - FLOWN_SAGITTA_MM / r);
+          stepDeg = Math.min(FLOWN_ARC_SAMPLE_DEG, (half * 2 * 180) / Math.PI);
+          sagitta = FLOWN_SAGITTA_MM;
+        }
+        const a0 = Math.atan2(start.y - cy, start.x - cx);
+        const a1 = Math.atan2(end.y - cy, end.x - cx);
+        const samePoint = Math.hypot(end.x - start.x, end.y - start.y) < 1e-9;
+        const sweep = samePoint
+          ? (m.cw ? -TAU : TAU)
+          : m.cw ? -norm(a0 - a1) : norm(a1 - a0);
+        const n = Math.max(2, Math.ceil(Math.abs(sweep) / ((stepDeg * Math.PI) / 180)));
+        pts = [];
+        for (let i = 0; i <= n; i++) {
+          const a = a0 + (sweep * i) / n;
+          pts.push({
+            x: cx + r * Math.cos(a),
+            y: cy + r * Math.sin(a),
+            z: start.z + (end.z - start.z) * (i / n),
+          });
+        }
+      } else if (m.t === "rapid" || m.t === "feed") {
+        pts = [start, end];
+      } else {
+        throw new CamwiseError(
+          "job_invalid",
+          `the job's toolpaths move ${moveIndex} (${op.operation} ${op.layer}) has an unknown move type — ` +
+            "guides will not place clamps unchecked against the flown toolpath; regenerate the toolpaths, then re-run guides",
+        );
+      }
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        // Clip to the portion with tip z <= clamp-box top.
+        const aBelow = a.z <= zTop;
+        const bBelow = b.z <= zTop;
+        if (!aBelow && !bBelow) continue;
+        let ca = a;
+        let cb = b;
+        if (aBelow !== bBelow) {
+          const t = (zTop - a.z) / (b.z - a.z);
+          const cross = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: zTop };
+          if (aBelow) cb = cross;
+          else ca = cross;
+        }
+        segs.push({
+          ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y,
+          radiusMm: radius + sagitta,
+          moveIndex, type: m.t, operation: op.operation,
+          layer: op.layer, toolId: op.tool_id, toolDiaMm: dia,
+        });
+      }
+      prev = end;
+    }
+  }
+  return segs;
+}
+
+/** A candidate rect's flown-cylinder verdict: clear only with
+ * positive clearance against every flown segment; the worst
+ * nearby clearance and its segment when not (or when a segment
+ * passes near enough to measure). */
+export interface FlownClearance {
+  clear: boolean;
+  /** Smallest clearance among segments near the rect, mm;
+   * null when no flown segment passes within its tool radius
+   * of the rect (clearance is positive but unmeasured). */
+  minClearanceMm: number | null;
+  collider: FlownSegment | null;
+}
+
+/** Spatial index over flown segments so each candidate rect
+ * checks only the segments that could reach it (a surface
+ * job flies tens of thousands of moves; candidates are few).
+ * Segments are inserted into every grid cell their
+ * radius-expanded bbox overlaps; a rect query visits its own
+ * cells and dedupes by stamp. Exact segment-rect distance
+ * decides — the grid only prunes. */
+export class FlownIndex {
+  private readonly segs: FlownSegment[];
+  private readonly cells = new Map<string, number[]>();
+  private readonly seen: Int32Array;
+  private stamp = 0;
+
+  constructor(segs: FlownSegment[]) {
+    this.segs = segs;
+    this.seen = new Int32Array(segs.length);
+    segs.forEach((s, i) => {
+      const x0 = Math.min(s.ax, s.bx) - s.radiusMm;
+      const x1 = Math.max(s.ax, s.bx) + s.radiusMm;
+      const y0 = Math.min(s.ay, s.by) - s.radiusMm;
+      const y1 = Math.max(s.ay, s.by) + s.radiusMm;
+      const cx0 = Math.floor(x0 / FLOWN_GRID_CELL_MM);
+      const cx1 = Math.floor(x1 / FLOWN_GRID_CELL_MM);
+      const cy0 = Math.floor(y0 / FLOWN_GRID_CELL_MM);
+      const cy1 = Math.floor(y1 / FLOWN_GRID_CELL_MM);
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cy = cy0; cy <= cy1; cy++) {
+          const key = `${cx},${cy}`;
+          let list = this.cells.get(key);
+          if (!list) {
+            list = [];
+            this.cells.set(key, list);
+          }
+          list.push(i);
+        }
+      }
+    });
+  }
+
+  get segmentCount(): number {
+    return this.segs.length;
+  }
+
+  /** Cylinder clearance of a clamp footprint rect
+   * [x0, y0, x1, y1] against the flown segments. */
+  clearance(rect: readonly [number, number, number, number]): FlownClearance {
+    this.stamp++;
+    let min: number | null = null;
+    let collider: FlownSegment | null = null;
+    const cx0 = Math.floor(rect[0] / FLOWN_GRID_CELL_MM);
+    const cx1 = Math.floor(rect[2] / FLOWN_GRID_CELL_MM);
+    const cy0 = Math.floor(rect[1] / FLOWN_GRID_CELL_MM);
+    const cy1 = Math.floor(rect[3] / FLOWN_GRID_CELL_MM);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const list = this.cells.get(`${cx},${cy}`);
+        if (!list) continue;
+        for (const i of list) {
+          if (this.seen[i] === this.stamp) continue;
+          this.seen[i] = this.stamp;
+          const s = this.segs[i]!;
+          const clearance =
+            segRectDist([{ x: s.ax, y: s.ay }, { x: s.bx, y: s.by }], rect) - s.radiusMm;
+          if (min === null || clearance < min) {
+            min = clearance;
+            collider = s;
+          }
+        }
+      }
+    }
+    return { clear: min === null || min > 0, minClearanceMm: min, collider };
+  }
+}
+
 // ---------------------------------------------------------------- main compute
 
 /** Compute the workholding recommendation for a finished job.
@@ -1281,6 +1622,17 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
           layers: (plan.layers ?? []).filter((l) => layerNames.has(l.layer)),
         })),
       },
+      // Flown toolpaths for THIS sheet only (v428clampplacement):
+      // coordinates are per-sheet, so another sheet's moves must
+      // never reject this sheet's clamp candidates.
+      toolpaths: job.toolpaths
+        ? {
+            ...job.toolpaths,
+            operations: (job.toolpaths.operations ?? []).filter((op) =>
+              layerNames.has(op.layer),
+            ),
+          }
+        : job.toolpaths,
       workholding: null,
     };
     const workholding = computeGuidesSingleSheet(subJob, dxfText, machine, clamps);
@@ -1591,6 +1943,40 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     return momentBalance(cutSamples, placedContacts(placedList), zTop);
   }
 
+  // Flown-toolpath avoidance (v428clampplacement): when the
+  // job carries toolpaths, a candidate whose footprint overlaps
+  // a tool cylinder at/below the clamp-box top is rejected
+  // exactly like a loop keep-out failure — the loop rules alone
+  // bless clamps over pocket interiors and lead-in plunges.
+  // No toolpaths: flown is null and placement is byte-identical
+  // to the loop-only placement.
+  const flownSegs = flownSegments(job);
+  const flown = flownSegs !== null && flownSegs.length > 0 ? new FlownIndex(flownSegs) : null;
+  const flownCache = new Map<Candidate, FlownClearance>();
+  const flownRejected = new Set<Candidate>();
+  const flownState: {
+    firstCollider: { cand: Candidate; clearance: FlownClearance } | null;
+    relocated: boolean;
+  } = { firstCollider: null, relocated: false };
+  function flownClearanceOf(cand: Candidate): FlownClearance | null {
+    if (flown === null) return null;
+    let result = flownCache.get(cand);
+    if (result === undefined) {
+      result = flown.clearance([
+        cand.x - cand.w / 2, cand.y - cand.d / 2,
+        cand.x + cand.w / 2, cand.y + cand.d / 2,
+      ]);
+      flownCache.set(cand, result);
+      if (!result.clear) {
+        flownRejected.add(cand);
+        if (flownState.firstCollider === null) {
+          flownState.firstCollider = { cand, clearance: result };
+        }
+      }
+    }
+    return result;
+  }
+
   const placed: Candidate[] = [];
   const placedSlots = new Set<string>();
   const uncovered = new Set<string>(partNames.filter((n): n is string => n !== null));
@@ -1614,10 +2000,11 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     if (uncovered.size === 0 && placed.length >= minClamps) {
       if (balanceOf(placed).verdict !== "insufficient") break;
     }
-    const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number }[] = [];
+    const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number; flownClear: boolean }[] = [];
     for (const cand of remaining) {
       const rect: [number, number, number, number] = [cand.x - cand.w / 2, cand.y - cand.d / 2, cand.x + cand.w / 2, cand.y + cand.d / 2];
       if (!clears(rect) || !clearsOrigin(cand.x, cand.y)) continue;
+      const flownResult = flownClearanceOf(cand);
       if (placed.some((p) => Math.hypot(cand.x - p.x, cand.y - p.y) < MIN_CLAMP_SEPARATION_MM)) continue;
       const { dist: distOrNull, layer } = nearestProfile(cand, rankSegs);
       const dist = distOrNull === null ? Infinity : distOrNull;
@@ -1635,11 +2022,13 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         pyRound(cand.x, 3),
         pyRound(cand.y, 3),
       ];
-      scored.push({ key, cand, layer, dist });
+      scored.push({ key, cand, layer, dist, flownClear: flownResult === null || flownResult.clear });
     }
     if (scored.length === 0) break;
     scored.sort((a, b) => compareKey(a.key, b.key));
-    const best = scored[0]!;
+    const best = scored.find((entry) => entry.flownClear);
+    if (best === undefined) break;
+    if (best !== scored[0]) flownState.relocated = true;
     placed.push(best.cand);
     remaining.splice(remaining.indexOf(best.cand), 1);
     placedSlots.add(`${best.cand.slot.axis}:${slotAt(best.cand.slot)}`);
@@ -1647,6 +2036,25 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     if (nearestPart !== undefined && uncovered.has(nearestPart)) {
       uncovered.delete(nearestPart);
     }
+  }
+  // No clear placement at all because of the flown path:
+  // candidates cleared the cut loops, every one overlaps a
+  // tool cylinder, and none could be placed. Refuse by name —
+  // the loop-only fallback ("place by hand") would present a
+  // colliding clamp as the plan. (Zero placed for loop reasons
+  // alone keeps the existing place-by-hand recommendation.)
+  if (placed.length === 0 && flownRejected.size > 0 && flownState.firstCollider !== null) {
+    const { cand, clearance } = flownState.firstCollider;
+    const hit = clearance.collider!;
+    throw new CamwiseError(
+      "guides_clamp_toolpath_collision",
+      `no clamp position on any real T-track slot clears the flown toolpaths: every one of the ` +
+        `${flownRejected.size} candidate position(s) for ${clamp.id} that clears the cut loops overlaps a tool cylinder ` +
+        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
+        `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, clearance ` +
+        `${pyFormatFixed(clearance.minClearanceMm ?? 0, 3)} mm)) — guides will not place a clamp in the toolpath; ` +
+        "enlarge the stock, move the parts or slots, or re-plan so a slot position clears the flown path, then re-run guides",
+    );
   }
   // Contact balance for the placed set (see the module
   // docstring, points 2 and 7). The verdict is proven only
@@ -1954,6 +2362,17 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   }
 
   const notes: string[] = [];
+  if (flown !== null && flownState.relocated && flownState.firstCollider !== null) {
+    const { cand, clearance } = flownState.firstCollider;
+    const hit = clearance.collider!;
+    notes.push(
+      `Clamp placement avoids the flown toolpaths: ${flownRejected.size} candidate position(s) that clear the cut loops ` +
+        `overlap a tool cylinder at or below the clamp-box top (${pyFormatG(clampBoxTopMm(job), 6)} mm) and were rejected ` +
+        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
+        `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, clearance ` +
+        `${pyFormatFixed(clearance.minClearanceMm ?? 0, 3)} mm)); placed clamps clear every flown move with positive clearance.`,
+    );
+  }
   if (cut.ignored) {
     notes.push(
       `${cut.ignored} entit(ies) on cut layers had a DXF type this reader does not model and were not ` +
