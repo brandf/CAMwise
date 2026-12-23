@@ -5,13 +5,16 @@ import { describe, test, expect } from "bun:test";
 import {
   segmentBoxDistance, segmentSegmentDistance, pointBoxDistance,
   checkClamps, formatClampCheck, CLAMP_CHECK_THRESHOLD_MM,
+  checkClampCollisions,
 } from "./clamp_check.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { flattenToolpaths, clampBoxes } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
 // One clamp box: centre (50, 50), 20 x 12 footprint, bed to
 // stock top 9.5 — the shape `clampBoxes` builds for a guided job.
-const BOX = { id: "c1", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5 };
+const BOX = { id: "c1", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5, sheet: null };
 
 describe("segmentBoxDistance", () => {
   test("a segment far from the box reads its true distance", () => {
@@ -263,9 +266,191 @@ describe("checkClamps", () => {
       },
     };
     const boxes = clampBoxes(job);
-    expect(boxes).toEqual([{ id: "test-tt-clamp", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5 }]);
+    expect(boxes).toEqual([{ id: "test-tt-clamp", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5, sheet: null }]);
     const s = checkClamps(flattenToolpaths(MOVES), boxes);
     expect(s.clampsChecked).toBe(1);
     expect(s.closest!.clampId).toBe("test-tt-clamp");
+  });
+});
+
+// v428clampcollision: the verify-time cylinder check. BOX is
+// centre (50,50), footprint x 40..60 / y 44..56, top z 9.5.
+describe("checkClampCollisions (tool cylinder vs clamp box)", () => {
+  const job = (moves: ToolpathsIn["operations"][number]["moves"], tool = "EM6.35"): ToolpathsIn => ({
+    version: 1, plan: "A", clearance_z_mm: 14.5,
+    operations: [{
+      operation: "profile", layer: "L_PROFILE", tool_id: tool,
+      feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 20000,
+      pass: { kind: "rough", stepdown_index: null }, moves,
+    }],
+    skipped: [], stats: { operations: 1, moves: moves.length, rapid: 0, feed: 0, arc: 0 },
+  });
+
+  test("a feed through the footprint at cutting height collides by name", () => {
+    const s = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 20, y: 50, z: 14.5 },
+      { t: "feed", x: 20, y: 50, z: 5 },
+      { t: "feed", x: 80, y: 50, z: 5 },
+    ])), [BOX]);
+    expect(s.verdict).toBe("fail");
+    expect(s.collisionCount).toBe(1);
+    const c = s.collisions[0]!;
+    expect(c.clampId).toBe("c1");
+    expect(c.clampIndex).toBe(0);
+    expect(c.moveIndex).toBe(2);
+    expect(c.layer).toBe("L_PROFILE");
+    expect(c.toolDiaMm).toBe(6.35);
+    // Tip axis inside the rect: clearance is the full radius.
+    expect(c.clearanceMm).toBeCloseTo(-6.35 / 2, 9);
+    expect(s.minClearanceMm).toBeCloseTo(-6.35 / 2, 9);
+  });
+
+  test("a plunge beside the box collides when the cylinder side overlaps", () => {
+    // Tip axis 2 mm from the rect edge (y 58 vs edge 56), radius
+    // 3.175: the tip never enters the box, the cylinder does.
+    const s = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 50, y: 58, z: 14.5 },
+      { t: "feed", x: 50, y: 58, z: 5 },
+    ])), [BOX]);
+    expect(s.verdict).toBe("fail");
+    expect(s.collisions[0]!.moveIndex).toBe(1);
+    expect(s.collisions[0]!.clearanceMm).toBeCloseTo(2 - 6.35 / 2, 9);
+  });
+
+  test("a clamp just clear passes; an exact graze passes and reports 0", () => {
+    // Axis 3.675 mm from the edge: 0.5 mm of cylinder clearance.
+    const clear = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 50, y: 59.675, z: 14.5 },
+      { t: "feed", x: 50, y: 59.675, z: 5 },
+    ])), [BOX]);
+    expect(clear.verdict).toBe("pass");
+    expect(clear.collisionCount).toBe(0);
+    expect(clear.minClearanceMm).toBeCloseTo(0.5, 9);
+    // Axis exactly radius from the edge: graze, not overlap.
+    const graze = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 50, y: 56 + 6.35 / 2, z: 14.5 },
+      { t: "feed", x: 50, y: 56 + 6.35 / 2, z: 5 },
+    ])), [BOX]);
+    expect(graze.verdict).toBe("pass");
+    expect(graze.minClearanceMm).toBeCloseTo(0, 9);
+  });
+
+  test("a rapid over the box within a tool radius does NOT collide (cylinder, not capsule)", () => {
+    // Tip 2 mm above the box top (z 11.5 vs top 9.5), EM6.35:
+    // the capsule report reads clearance 2 - 3.175 < 0, but the
+    // tool bottom never reaches the clamp top.
+    const flat = flattenToolpaths(job([
+      { t: "rapid", x: 20, y: 50, z: 11.5 },
+      { t: "rapid", x: 80, y: 50, z: 11.5 },
+    ]));
+    expect(checkClamps(flat, [BOX]).minClearanceMm).toBeLessThan(0);
+    const s = checkClampCollisions(flat, [BOX]);
+    expect(s.verdict).toBe("pass");
+    expect(s.collisionCount).toBe(0);
+    // No move ever at/below the clamp top: no clearance claimed.
+    expect(s.minClearanceMm).toBeNull();
+  });
+
+  test("a descending move is clipped at the clamp top plane", () => {
+    // Diagonal from (20,50,14.5) to (80,50,4.5): crosses z=9.5 at
+    // x=50, inside the footprint — the below-top portion collides.
+    const s = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 20, y: 50, z: 14.5 },
+      { t: "feed", x: 80, y: 50, z: 4.5 },
+    ])), [BOX]);
+    expect(s.verdict).toBe("fail");
+    expect(s.collisions[0]!.moveIndex).toBe(1);
+    // The same diagonal stopping at the top plane over the box
+    // edge x=60..80 at z>=9.5: tip at top only past the rect.
+    const t = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 60, y: 50, z: 14.5 },
+      { t: "feed", x: 80, y: 50, z: 9.5 },
+    ])), [BOX]);
+    expect(t.verdict).toBe("pass");
+  });
+
+  test("an arc through the footprint collides; the sagitta bound is stated in the clearance", () => {
+    const s = checkClampCollisions(flattenToolpaths(ARC_MOVES), [BOX]);
+    expect(s.verdict).toBe("fail");
+    const arc = s.collisions.find((c) => c.type === "arc")!;
+    expect(arc.moveIndex).toBe(3);
+    expect(arc.layer).toBe("L_POCKET");
+    // Tip axis inside the rect: -radius, minus the 0.005 sagitta bound.
+    expect(arc.clearanceMm).toBeCloseTo(-3.17 / 2 - 0.005, 6);
+  });
+
+  test("an unknown tool diameter still collides tip-inside, and says so", () => {
+    const s = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 20, y: 50, z: 14.5 },
+      { t: "feed", x: 20, y: 50, z: 5 },
+      { t: "feed", x: 80, y: 50, z: 5 },
+    ], "CUSTOM")), [BOX]);
+    expect(s.verdict).toBe("fail");
+    expect(s.collisions[0]!.toolDiaMm).toBeNull();
+    expect(s.collisions[0]!.clearanceMm).toBe(0); // tip-to-rect, inside
+    // A resolver supplying the diameter overrides the id.
+    const r = checkClampCollisions(flattenToolpaths(job([
+      { t: "rapid", x: 50, y: 58, z: 14.5 },
+      { t: "feed", x: 50, y: 58, z: 5 },
+    ], "CUSTOM")), [BOX], () => 6.35);
+    expect(r.verdict).toBe("fail");
+    expect(r.collisions[0]!.toolDiaMm).toBe(6.35);
+  });
+
+  test("no clamps is a pass with nothing checked — never guessed", () => {
+    const s = checkClampCollisions(flattenToolpaths(MOVES), []);
+    expect(s).toEqual({
+      verdict: "pass", clampsChecked: 0, movesChecked: 7,
+      collisionCount: 0, collisions: [], minClearanceMm: null,
+    });
+  });
+
+  test("multi-sheet: a clamp only collides with its own sheet's moves", () => {
+    const flat = flattenToolpaths(job([
+      { t: "rapid", x: 20, y: 50, z: 14.5 },
+      { t: "feed", x: 20, y: 50, z: 5 },
+      { t: "feed", x: 80, y: 50, z: 5 },
+    ]));
+    const sheet1Box = { ...BOX, sheet: 1 };
+    // Same coordinates, different sheet: no collision, and no
+    // clearance claimed from the other sheet's moves.
+    const cross = checkClampCollisions(flat, [sheet1Box], undefined, () => 0);
+    expect(cross.verdict).toBe("pass");
+    expect(cross.minClearanceMm).toBeNull();
+    const same = checkClampCollisions(flat, [sheet1Box], undefined, () => 1);
+    expect(same.verdict).toBe("fail");
+    expect(same.collisions[0]!.clampSheet).toBe(1);
+    // Untagged clamp (single-sheet) pairs with any sheet.
+    const untagged = checkClampCollisions(flat, [BOX], undefined, () => 0);
+    expect(untagged.verdict).toBe("fail");
+  });
+
+  test("stored bench guides: container/eight_parts are true positives, the rest clear", () => {
+    // Measured on base 164291b0 (see clamp_collision.test.ts
+    // header): guides clear clamp rects against cut loops, not
+    // the flown toolpath. The check must name those placements,
+    // not be tuned to pass them.
+    const repo = join(import.meta.dir, "..", "..");
+    const cases: [string, string, number, number][] = [
+      // name, verdict, first move, min clearance (approx)
+      ["container", "fail", 170, -6.355],
+      ["eight_parts", "fail", 636, -3.024],
+      ["machined", "pass", -1, 8.65],
+      ["kookabus", "pass", -1, 5.0],
+      ["real_container_auto", "pass", -1, 2.5],
+    ];
+    for (const [name, verdict, firstMove, minClear] of cases) {
+      const path = join(repo, "docs-v4", "bench", "runs", "jobs", name, "job.json");
+      if (!existsSync(path)) {
+        console.log(`bench ${name} job not present — skipping its clamp-collision pin`);
+        continue;
+      }
+      const bench = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+      const s = checkClampCollisions(
+        flattenToolpaths(bench.toolpaths as ToolpathsIn), clampBoxes(bench));
+      expect(s.verdict).toBe(verdict as "pass" | "fail");
+      if (firstMove >= 0) expect(s.collisions[0]!.moveIndex).toBe(firstMove);
+      expect(s.minClearanceMm!).toBeCloseTo(minClear, 1);
+    }
   });
 });

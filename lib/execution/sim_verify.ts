@@ -71,8 +71,9 @@ import { toolpathsSha256 } from "./toolpaths_hash.ts";
 import { validateStockJob, gcHint } from "./sim_validate.ts";
 import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { sampleMove } from "./moves.ts";
+import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
+import { checkClampCollisions } from "./clamp_check.ts";
 import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
@@ -670,11 +671,16 @@ type LayerResult = {
 
 /** Verify a job's sim against the intended geometry,
  * in-process. Returns the CLI envelope: the verdict object
- * ({ok:true/false, error: null/"sim_mismatch", message, sim,
- * timing, seek, layers, global, counts}) — ok is the sim
- * verdict, not just success. On a named failure or an
- * internal error it returns the {ok:false, error, message}
- * envelope instead. On PASS it writes the delta log
+ * ({ok:true/false, error: null/"sim_mismatch"/"clamp_collision",
+ * message, sim, timing, seek, layers, global, counts}) — ok is
+ * the stock-match verdict (check A), not just success. When the
+ * job carries placed clamps the envelope also carries
+ * `clamp_collision` (the tool-cylinder check, COa) and
+ * `verified` (check A AND check B AND no clamp collision);
+ * a clamp collision with matching stock is ok:true,
+ * verified:false, error:"clamp_collision". On a named failure
+ * or an internal error it returns the {ok:false, error,
+ * message} envelope instead. On PASS it writes the delta log
  * (sim/delta.bin) into the job dir, as the subprocess did.
  * main() prints it; the CLI calls it directly. */
 export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): Record<string, unknown> {
@@ -1610,16 +1616,87 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     F = null as unknown as typeof F;
     gcHint();
     const validation = ok ? validateStockJob(jobDir, prep, simGrid, loaded) : null;
+    // Clamp collision (v428clampcollision, COa): the tool
+    // cylinder against the placed clamp boxes from workholding.
+    // Stock verification alone passes a clamp sitting in the
+    // toolpath — guides clear clamp rects against cut loops,
+    // not the flown path — so a collision is a named verify
+    // failure beside check A/B: `ok` still means the stock
+    // matches, `verified` is the whole verdict (check A AND
+    // check B AND no clamp collision), and cmdSim strips the
+    // fingerprint + throws `clamp_collision` on a fail, exactly
+    // as a check B fail. No placed clamps: no section and no
+    // `verified` key — the envelope is byte-identical to before.
+    const boxes = clampBoxes(job as Record<string, unknown>);
+    // Multi-sheet layer -> sheet (layout part assignment), so
+    // per-sheet coordinates never pair a clamp with another
+    // sheet's moves.
+    const sheetByPart = new Map<string, number>();
+    for (const entry of (job.layout ?? []) as { name?: unknown; sheet?: unknown }[]) {
+      if (typeof entry.name === "string" && typeof entry.sheet === "number") {
+        sheetByPart.set(entry.name, entry.sheet);
+      }
+    }
+    const sheetByLayer = new Map<string, number>();
+    for (const l of loaded.layers) {
+      const sheet = l.part !== null ? sheetByPart.get(l.part) : undefined;
+      if (sheet !== undefined) sheetByLayer.set(l.layer, sheet);
+    }
+    const clampSummary = boxes.length > 0
+      ? checkClampCollisions(
+          flat, boxes,
+          (toolId) => tools.get(toolId)?.diameterMm ?? null,
+          (layer) => sheetByLayer.get(layer) ?? null,
+        )
+      : null;
+    const clampSection = clampSummary === null ? null : {
+      verdict: clampSummary.verdict,
+      clamps_checked: clampSummary.clampsChecked,
+      moves_checked: clampSummary.movesChecked,
+      collision_count: clampSummary.collisionCount,
+      min_clearance_mm: clampSummary.minClearanceMm === null
+        ? null : r3(clampSummary.minClearanceMm),
+      collisions: clampSummary.collisions.map((c) => ({
+        clamp_id: c.clampId,
+        clamp_index: c.clampIndex,
+        clamp_x_mm: c.clampXMm,
+        clamp_y_mm: c.clampYMm,
+        clamp_sheet: c.clampSheet,
+        move_index: c.moveIndex,
+        type: c.type,
+        operation: c.operation,
+        layer: c.layer,
+        tool_id: c.toolId,
+        tool_dia_mm: c.toolDiaMm,
+        clearance_mm: r3(c.clearanceMm),
+      })),
+    };
+    const clampFail = clampSummary !== null && clampSummary.verdict === "fail";
+    const firstCollision = clampSummary?.collisions[0];
+    const clampMessage = clampFail && firstCollision
+      ? `clamp_collision: tool cylinder overlaps clamp ${firstCollision.clampId} ` +
+        `(clamp ${firstCollision.clampIndex + 1} at ${firstCollision.clampXMm}, ${firstCollision.clampYMm}) ` +
+        `at move ${firstCollision.moveIndex} (${firstCollision.type}, ${firstCollision.operation} ` +
+        `${firstCollision.layer}, ${firstCollision.toolId}, clearance ${r3(firstCollision.clearanceMm)} mm); ` +
+        `${clampSummary.collisionCount} colliding move/clamp overlap(s) — move the clamp or re-run guides`
+      : null;
     cleanupTmpSnapshots();
     return {
       ok,
-      error: ok ? null : "sim_mismatch",
-      message: ok
-        ? `simmed stock matches the intended geometry (${totalProbes} probes, 0 failed; ${gougeColumns} gouge columns; ${boundaryColumns} boundary columns within ${r3(boundaryTol)} mm of a wall, excused)`
-        : [
-            ...failedLayers.map((r) => `${r.layer}: ${r.failed}/${r.probes} probes above floor (worst ${r3(r.worst_mm)} mm)`),
-            ...(gougeColumns ? [`global: ${gougeColumns} columns below intended floor (worst ${r3(worstGouge)} mm)`] : []),
-          ].join("; "),
+      ...(clampSection === null ? {} : {
+        verified: ok && validation?.verdict !== "fail" && !clampFail,
+        clamp_collision: clampSection,
+      }),
+      error: !ok ? "sim_mismatch" : clampFail ? "clamp_collision" : null,
+      message: [
+        ok
+          ? `simmed stock matches the intended geometry (${totalProbes} probes, 0 failed; ${gougeColumns} gouge columns; ${boundaryColumns} boundary columns within ${r3(boundaryTol)} mm of a wall, excused)`
+          : [
+              ...failedLayers.map((r) => `${r.layer}: ${r.failed}/${r.probes} probes above floor (worst ${r3(r.worst_mm)} mm)`),
+              ...(gougeColumns ? [`global: ${gougeColumns} columns below intended floor (worst ${r3(worstGouge)} mm)`] : []),
+            ].join("; "),
+        ...(clampMessage ? [clampMessage] : []),
+      ].join("; "),
       job_id: loaded.job_id,
       sim: simSection,
       // F10 (check B): the stock-validation section, beside
@@ -1685,7 +1762,7 @@ export function main(): void {
   }
   const body = simVerifyEnvelope(jobDirArg);
   console.log(JSON.stringify(body));
-  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
+  process.exit(body.ok === true && body.error == null ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) main();

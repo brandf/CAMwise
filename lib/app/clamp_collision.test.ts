@@ -12,7 +12,7 @@
 // straight through the clamp box as drawn. Worse, measured on
 // the stored bench guides: container's clamp at (70, 84) sits
 // over the P01 pocket interior (first cylinder collision move
-// 172, pocket arc, clearance -6.35 mm) and eight_parts' clamp
+// 170, helical pocket arc, min clearance -6.355 mm) and eight_parts' clamp
 // at (130, 6) overlaps the P03 profile lead-in plunge (move
 // 636, clearance -3.024 mm) — guides clear clamp rects against
 // cut LOOPS, not against the flown toolpath, so those are true

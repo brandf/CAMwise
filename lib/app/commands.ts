@@ -916,6 +916,12 @@ function dropStaleSimStamps(
     job["validation"] = null;
     dropped = true;
   }
+  // The clamp-collision verdict describes the old toolpaths
+  // against the placed clamps — it goes with the sim stamps.
+  if (job["clamp_collision"] != null) {
+    delete job["clamp_collision"];
+    dropped = true;
+  }
   const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
   for (const e of entries) {
     if (isObj(e) && e["verified"] === true) {
@@ -1472,13 +1478,27 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   // "pass" and "expected_extra" are passing verdicts.
   const validationFailed =
     isObj(body["validation"]) && (body["validation"] as Obj)["verdict"] === "fail";
+  // Clamp collision (v428clampcollision, COa): same gate rule
+  // as check B — a tool cylinder overlapping a placed clamp
+  // means the job would crash on the machine, so the sim is
+  // not fully passing and stamps no fingerprint, whatever the
+  // stock checks say.
+  const clampSection = isObj(body["clamp_collision"])
+    ? (body["clamp_collision"] as Obj) : null;
+  const clampFailed = clampSection !== null && clampSection["verdict"] === "fail";
   const simSection = isObj(body["sim"]) ? { ...(body["sim"] as Obj) } : {};
-  if (validationFailed) delete simSection["toolpaths_sha256"];
+  if (validationFailed || clampFailed) delete simSection["toolpaths_sha256"];
   job["sim"] = simSection;
   // Check B (F10): the validation section lands beside `sim`
   // once check A passes — a failed check A is never diagnosed
   // by B, so the section is null then.
   if (body["validation"] != null) job["validation"] = body["validation"];
+  // The clamp-collision section lands beside them when the job
+  // carries placed clamps; a job whose clamps are gone drops
+  // any stale verdict rather than keeping a pass/fail for
+  // clamps that no longer exist.
+  if (clampSection !== null) job["clamp_collision"] = clampSection;
+  else delete job["clamp_collision"];
   // Refresh the derived motion record first (the cmdGcode pattern):
   // a motion-only-stale stored job sims and stamps fresh, instead
   // of refusing at publish with the old stamps left on disk.
@@ -1518,6 +1538,34 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
     for (const p of parts) {
       if (typeof p["note"] === "string" && p["note"] !== "") lines.push(`    ${p["part"]}: ${p["note"]}`);
     }
+  }
+  // Clamp collision (COa): report the verdict, and fail the
+  // command by name after publishing (the section lands in
+  // job.json, the fingerprint does not) so the job never
+  // proceeds to G-code posting with a clamp in the toolpath.
+  // Named before a check B failure when both fire: the crash
+  // is the more urgent diagnosis, and the message says check B
+  // failed too.
+  if (clampSection !== null) {
+    lines.push(
+      `  clamp collision: ${clampSection["verdict"] ?? "?"} ` +
+        `(${clampSection["clamps_checked"] ?? "?"} clamps, ` +
+        `${clampSection["collision_count"] ?? "?"} collisions, ` +
+        `min clearance ${clampSection["min_clearance_mm"] ?? "?"} mm)`,
+    );
+  }
+  if (clampFailed) {
+    if (!ctx.json) console.log(lines.join("\n"));
+    throw new CamwiseError(
+      "clamp_collision",
+      `clamp collision for ${jobDir}: ${typeof body["message"] === "string" ? body["message"] : "tool cylinder overlaps a placed clamp"}` +
+        (validationFailed ? "; stock validation also failed — see job.json \"validation\"" : "") +
+        `; see job.json "clamp_collision"`,
+      1,
+    );
+  }
+  if (validation !== null) {
+    const parts = Array.isArray(validation["parts"]) ? (validation["parts"] as Obj[]) : [];
     if (validation["verdict"] === "fail") {
       const firstFail = parts.find((p) => p["verdict"] === "fail");
       const code = typeof firstFail?.["error"] === "string" ? (firstFail["error"] as string) : "stock_invalid";

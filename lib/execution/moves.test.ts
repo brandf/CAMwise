@@ -302,10 +302,10 @@ describe("clampBoxes / chosenPlanTotal / stockTopMm", () => {
     const boxes = clampBoxes(GUIDED_JOB);
     expect(boxes.length).toBe(2);
     // Bottom-slot clamp: centre (15, 6), 20 wide (x) by 12 deep (y).
-    expect(boxes[0]).toEqual({ id: "test-tt-clamp", xMm: 15, yMm: 6, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5 });
+    expect(boxes[0]).toEqual({ id: "test-tt-clamp", xMm: 15, yMm: 6, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 9.5, sheet: null });
     // Side-slot clamp: the footprint stays as recorded ([12, 20]),
     // never swapped again — the 2D preview's rule.
-    expect(boxes[1]).toEqual({ id: "test-tt-clamp", xMm: 144, yMm: 75, wMm: 12, dMm: 20, z0Mm: 0, z1Mm: 9.5 });
+    expect(boxes[1]).toEqual({ id: "test-tt-clamp", xMm: 144, yMm: 75, wMm: 12, dMm: 20, z0Mm: 0, z1Mm: 9.5, sheet: null });
   });
 
   test("height is bed to stock top (the tallest part) — the documented default", () => {
@@ -320,7 +320,7 @@ describe("clampBoxes / chosenPlanTotal / stockTopMm", () => {
       parts: [{ z_top: 10 }],
       workholding: { clamps: [{ clamp_id: "c1", x_mm: 50, y_mm: 50 }] },
     });
-    expect(boxes).toEqual([{ id: "c1", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 10 }]);
+    expect(boxes).toEqual([{ id: "c1", xMm: 50, yMm: 50, wMm: 20, dMm: 12, z0Mm: 0, z1Mm: 10, sheet: null }]);
   });
 
   test("no workholding (guides never ran) means no boxes — never guessed", () => {

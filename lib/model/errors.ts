@@ -53,6 +53,9 @@ export type CamwiseErrorName =
   | "t_track_placeholder"
   | "clamp_no_slot"
   | "guides_failed"
+  // sim verify: tool cylinder overlaps a placed clamp box
+  // (v428clampcollision, COa)
+  | "clamp_collision"
   // guides (mldxf_guides.py — verified against its GuidesError
   // names; V4.8 ports the module whole)
   | "guides_margin_too_small"

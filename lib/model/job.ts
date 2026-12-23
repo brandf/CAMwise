@@ -3021,6 +3021,41 @@ export interface SimSection {
   checkpoints: SimCheckpoints;
 }
 
+/** One tool-cylinder/clamp-box overlap (v428clampcollision,
+ * COa): the named failure an agent acts on — which clamp
+ * (id repeats across a job, so index + centre identify it),
+ * which move, which layer. Clearance is XY distance minus
+ * tool radius over the tip-at/below-clamp-top portion;
+ * negative is the overlap depth. */
+export interface ClampCollisionEntry {
+  clamp_id: string;
+  clamp_index: number;
+  clamp_x_mm: number;
+  clamp_y_mm: number;
+  clamp_sheet: number | null;
+  move_index: number;
+  type: "rapid" | "feed" | "arc";
+  operation: string;
+  layer: string;
+  tool_id: string;
+  tool_dia_mm: number | null;
+  clearance_mm: number;
+}
+
+/** The clamp-collision section, written beside `sim` /
+ * `validation` by `camwise sim --verify` when the job carries
+ * placed clamps. A "fail" verdict never posts: cmdSim strips
+ * the sim fingerprint and throws `clamp_collision`, exactly as
+ * a check B fail. Absent on jobs with no placed clamps. */
+export interface ClampCollisionSection {
+  verdict: "pass" | "fail";
+  clamps_checked: number;
+  moves_checked: number;
+  collision_count: number;
+  min_clearance_mm: number | null;
+  collisions: ClampCollisionEntry[];
+}
+
 /** One library as snapshotted into the job at plan time: its
  * load status, hash, and contents when loaded. Best-effort:
  * a missing file is "unavailable", a file that fails
@@ -3180,6 +3215,10 @@ export interface Job {
   /** Null until `camwise sim --verify` runs check B (F10)
    * after check A passes. */
   validation: ValidationSection | null;
+  /** The clamp-collision verdict (v428clampcollision, COa):
+   * present only after `camwise sim --verify` on a job with
+   * placed clamps; absent otherwise (byte-identical). */
+  clamp_collision?: ClampCollisionSection;
   flags: string[];
   /** The recorded answer to an AUTO-ORIENT AMBIGUOUS question
    * (B15, V4.25): which side the user chose up, or null when

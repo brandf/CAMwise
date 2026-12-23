@@ -504,6 +504,11 @@ export type ClampBox = {
   /** The box spans z0..z1 (bed to stock top). */
   z0Mm: number;
   z1Mm: number;
+  /** Sheet the clamp sits on (multi-sheet jobs, F1 slice b);
+   * null on single-sheet jobs / untagged clamps. Coordinates
+   * are per-sheet, so a collision check must never pair a
+   * clamp with another sheet's moves. */
+  sheet?: number | null;
 };
 
 /** Clamp boxes for the 3D view, from the job's guides step
@@ -543,6 +548,8 @@ export function clampBoxes(job: Record<string, unknown>): ClampBox[] {
         : typeof e.method === "string" && e.method ? e.method
         : `clamp ${i + 1}`,
       xMm: x, yMm: y, wMm: w, dMm: d, z0Mm: 0, z1Mm: z1,
+      sheet: typeof e.sheet === "number" && Number.isInteger(e.sheet) && e.sheet >= 0
+        ? e.sheet : null,
     });
   });
   return out;

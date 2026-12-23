@@ -6,9 +6,12 @@
 // toolpaths it finds the nearest approach of the TOOL BODY to any
 // clamp box (the boxes `clampBoxes()` draws in the 3D view), and
 // counts how many moves pass within a stated threshold of a
-// clamp. Nothing here refuses a job or changes a toolpath — the
-// visual boxes stay as they are, and this is the number that says
-// whether a path runs into one.
+// clamp. Nothing in the report refuses a job or changes a
+// toolpath — the visual boxes stay as they are, and this is the
+// number that says whether a path runs into one. (The collision
+// check at the bottom of this file, v428clampcollision, is the
+// verify-time counterpart: a tool-cylinder overlap there fails
+// sim verify by name.)
 //
 // What is measured — the tool BODY, not the tool tip. A move is a
 // tool-tip path, but the cutter has a radius: the clearance of a
@@ -328,6 +331,256 @@ export function checkClamps(
     thresholdMm, totalMoves, clampsChecked: boxes.length,
     movesWithin, minClearanceMm: closest ? closest.clearanceMm : null,
     closest, perMove,
+  };
+}
+
+// ---------------------------------------------------------------- collision
+//
+// The verify-time collision check (v428clampcollision, COa):
+// unlike the report above, a collision here FAILS sim verify by
+// name (`clamp_collision`). The model is the tool CYLINDER, not
+// the capsule the report measures: the cutter occupies radius
+// toolDia/2 around the tip axis from the tip UPWARD, so it
+// overlaps the clamp box (bed to stock top, the minimum column
+// — see clampBoxes) exactly when the tip is at or below the box
+// top AND the tip axis's XY distance to the footprint rect is
+// under the tool radius. A rapid whose tip passes over the box
+// — even by less than a tool radius — does NOT collide (the
+// capsule report flags it as close; the cylinder is what would
+// actually hit), and a plunge beside the box whose tip never
+// enters it DOES collide when the cylinder side overlaps. The
+// guides clear clamp rects against cut loops, not the flown
+// toolpath (pocket interiors and profile lead-ins are not loop
+// distance), which is the gap this check closes.
+//
+// Clearance is XY segment-to-rect distance minus tool radius,
+// over the portion of each move with tip z <= box top (segments
+// crossing the top plane are clipped at the crossing). Arcs are
+// sampled on the true circle with sagitta <= 0.005 mm and the
+// sagitta bound is subtracted, so a reported clearance never
+// overstates the true arc's by more than floating-point noise;
+// the price is a graze within 0.005 mm reading as a collision —
+// conservative in the safe direction, and stated. Collision is
+// clearance < -1e-9 (the epsilon is floating-point noise on an
+// exact graze): a graze (0) is contact without overlap and
+// passes, with minClearanceMm reporting the 0. A
+// tool with no known diameter is measured tip-to-rect (radius
+// 0, toolDiaMm null saying so) — a tip inside the footprint at
+// cutting height still collides. V-bits use their full diameter
+// (the cone's widest) — conservative near the tip, stated.
+
+/** Arc chord sagitta bound for the collision check, mm. */
+const COLLISION_SAGITTA_MM = 0.005;
+/** Collisions listed in the summary; the count is total. */
+export const CLAMP_COLLISION_LIST_CAP = 20;
+
+export type ClampCollision = {
+  clampId: string;
+  /** Index into the job's clamp list (ids repeat across a job —
+   * every bench clamp is "test-tt-clamp" — so the index and
+   * centre are what identify the physical clamp). */
+  clampIndex: number;
+  clampXMm: number;
+  clampYMm: number;
+  /** Sheet the clamp sits on (multi-sheet jobs), else null. */
+  clampSheet: number | null;
+  /** 0-based move index (the UI shows moveIndex + 1). */
+  moveIndex: number;
+  type: "rapid" | "feed" | "arc";
+  operation: string;
+  layer: string;
+  toolId: string;
+  toolDiaMm: number | null;
+  /** Cylinder clearance, mm — negative is the overlap depth. */
+  clearanceMm: number;
+};
+
+export type ClampCollisionSummary = {
+  verdict: "pass" | "fail";
+  clampsChecked: number;
+  movesChecked: number;
+  /** Move/clamp overlaps (a move through two clamps counts twice). */
+  collisionCount: number;
+  /** First collisions in move order, capped at
+   * CLAMP_COLLISION_LIST_CAP; collisionCount is the total. */
+  collisions: ClampCollision[];
+  /** Smallest cylinder clearance over all moves at or below a
+   * clamp top (null with no clamps, no moves, or no move ever
+   * at/below a clamp top). */
+  minClearanceMm: number | null;
+};
+
+/** Exact XY distance from a segment to an axis-aligned rect
+ * (0 when the segment touches or crosses it). */
+function segmentRectDistance2D(
+  a: Pt3, b: Pt3, x0: number, y0: number, x1: number, y1: number,
+): number {
+  if (segHitsRect2D(a.x, a.y, b.x, b.y, x0, y0, x1, y1)) return 0;
+  const corners: Pt3[] = [
+    { x: x0, y: y0, z: 0 }, { x: x1, y: y0, z: 0 },
+    { x: x1, y: y1, z: 0 }, { x: x0, y: y1, z: 0 },
+  ];
+  let best = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const d = segmentSegmentDistance(
+      { x: a.x, y: a.y, z: 0 }, { x: b.x, y: b.y, z: 0 },
+      corners[i]!, corners[(i + 1) % 4]!,
+    );
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Does the segment pass through the rect INTERIOR (open rect)?
+ * The tip-inside collision case for a tool with no known
+ * diameter: clearance reads 0 there, same as an exact graze,
+ * but the tip itself is inside the clamp footprint. A segment
+ * along the edge is a graze, not interior. */
+function segmentHitsOpenRect2D(
+  a: Pt3, b: Pt3, x0: number, y0: number, x1: number, y1: number,
+): boolean {
+  let tLo = 0;
+  let tHi = 1;
+  const axes: [number, number, number, number][] = [
+    [a.x, b.x - a.x, x0, x1],
+    [a.y, b.y - a.y, y0, y1],
+  ];
+  for (const [o, d, lo, hi] of axes) {
+    if (Math.abs(d) < EPS) {
+      if (o <= lo || o >= hi) return false;
+    } else {
+      let t1 = (lo - o) / d;
+      let t2 = (hi - o) / d;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      // Open interval (t1, t2) on this axis.
+      if (t1 >= tHi || t2 <= tLo) return false;
+      tLo = Math.max(tLo, t1);
+      tHi = Math.min(tHi, t2);
+    }
+  }
+  return tLo < tHi;
+}
+
+/** Clip a segment to the portion with z <= zTop; null when the
+ * whole segment is above it. */
+function clipBelowTop(a: Pt3, b: Pt3, zTop: number): [Pt3, Pt3] | null {
+  const aBelow = a.z <= zTop;
+  const bBelow = b.z <= zTop;
+  if (!aBelow && !bBelow) return null;
+  if (aBelow && bBelow) return [a, b];
+  const t = (zTop - a.z) / (b.z - a.z);
+  const cross: Pt3 = {
+    x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: zTop,
+  };
+  return aBelow ? [a, cross] : [cross, b];
+}
+
+/** Tool-cylinder vs clamp-box collision check over a job's
+ * flattened toolpaths. `toolDiaMm` resolves a tool id to its
+ * diameter when the operation's id carries none (sim verify
+ * passes the resolved tool profiles); absent, the id's embedded
+ * diameter is used, else tip-to-rect. `opSheet` resolves a
+ * layer to its sheet on multi-sheet jobs (coordinates are
+ * per-sheet; cross-sheet pairs never collide). Pure, same
+ * frame rule as checkClamps. */
+export function checkClampCollisions(
+  flat: FlatToolpaths,
+  boxes: ClampBox[],
+  toolDiaMm?: (toolId: string) => number | null,
+  opSheet?: (layer: string) => number | null,
+): ClampCollisionSummary {
+  const collisions: ClampCollision[] = [];
+  let collisionCount = 0;
+  let minClearance: number | null = null;
+  if (boxes.length === 0 || flat.moves.length === 0) {
+    return {
+      verdict: "pass", clampsChecked: boxes.length,
+      movesChecked: flat.moves.length, collisionCount: 0,
+      collisions, minClearanceMm: null,
+    };
+  }
+  const rects = boxes.map((box) => ({
+    box,
+    x0: box.xMm - box.wMm / 2, x1: box.xMm + box.wMm / 2,
+    y0: box.yMm - box.dMm / 2, y1: box.yMm + box.dMm / 2,
+  }));
+  for (const move of flat.moves) {
+    const op = flat.operations[move.opIndex];
+    const dia = (op && toolDiaMm ? toolDiaMm(op.toolId) : null) ?? op?.toolDiaMm ?? null;
+    const radius = dia != null ? dia / 2 : 0;
+    // Arc sampling: sagitta-bounded step (never coarser than the
+    // report's 5 deg), sagitta bound subtracted from clearance.
+    let stepDeg = ARC_SAMPLE_DEG;
+    let sagitta = 0;
+    if (move.t === "arc" && move.radius != null && move.radius > COLLISION_SAGITTA_MM) {
+      const half = Math.acos(1 - COLLISION_SAGITTA_MM / move.radius);
+      stepDeg = Math.min(ARC_SAMPLE_DEG, (half * 2 * 180) / Math.PI);
+      sagitta = COLLISION_SAGITTA_MM;
+    }
+    const moveSheet = op && opSheet ? opSheet(op.layer) : null;
+    const pts = sampleMove(move, stepDeg);
+    // Worst (smallest) clearance per clamp for this move, plus
+    // whether the tip axis entered the footprint interior (the
+    // unknown-diameter collision, clearance 0 like a graze).
+    const worst = new Map<number, { clearance: number; inside: boolean }>();
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      for (let ci = 0; ci < rects.length; ci++) {
+        const r = rects[ci]!;
+        // Multi-sheet: coordinates are per-sheet, so a clamp
+        // only collides with its own sheet's moves. Unknown on
+        // either side pairs (single-sheet jobs are untagged).
+        if (r.box.sheet != null && moveSheet != null && r.box.sheet !== moveSheet) {
+          continue;
+        }
+        const clipped = clipBelowTop(a, b, r.box.z1Mm);
+        if (!clipped) continue;
+        const [ca, cb] = clipped;
+        const clearance =
+          segmentRectDistance2D(ca, cb, r.x0, r.y0, r.x1, r.y1) - radius - sagitta;
+        if (minClearance === null || clearance < minClearance) {
+          minClearance = clearance;
+        }
+        const inside = segmentHitsOpenRect2D(ca, cb, r.x0, r.y0, r.x1, r.y1);
+        const prev = worst.get(ci);
+        if (prev === undefined) {
+          worst.set(ci, { clearance, inside });
+        } else {
+          if (clearance < prev.clearance) prev.clearance = clearance;
+          if (inside) prev.inside = true;
+        }
+      }
+    }
+    for (const [ci, { clearance, inside }] of worst) {
+      if (clearance >= -1e-9 && !inside) continue;
+      collisionCount++;
+      if (collisions.length < CLAMP_COLLISION_LIST_CAP) {
+        const box = boxes[ci]!;
+        collisions.push({
+          clampId: box.id,
+          clampIndex: ci,
+          clampXMm: box.xMm,
+          clampYMm: box.yMm,
+          clampSheet: box.sheet ?? null,
+          moveIndex: move.index,
+          type: move.t,
+          operation: op ? op.operation : "?",
+          layer: op ? op.layer : "?",
+          toolId: op ? op.toolId : "?",
+          toolDiaMm: dia,
+          clearanceMm: clearance,
+        });
+      }
+    }
+  }
+  return {
+    verdict: collisionCount > 0 ? "fail" : "pass",
+    clampsChecked: boxes.length,
+    movesChecked: flat.moves.length,
+    collisionCount,
+    collisions,
+    minClearanceMm: minClearance,
   };
 }
 
