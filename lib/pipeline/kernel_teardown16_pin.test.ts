@@ -55,6 +55,13 @@
 // 1df2a315; tracked teardown, 1 track site at the shared
 // classify helper covering its 4 tests).
 //
+// v427kernelcensus re-pin (Dec 23 full-pass RED fix D):
+// census gains lib/pipeline/bullnose_post_redundant.test.ts
+// (v427bullnosepostredundant eb68f0fc; already tracked
+// teardown, 1 track site at the shared classifyBullnose
+// helper covering its 3 tests — classified here, not
+// SIBLING_THREE, so the dispose/track assertions cover it).
+//
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -103,6 +110,9 @@ const SIXTEEN: Record<string, number> = {
   // Bullnose island-base suite (1df2a315): 1 track site at
   // the shared classify helper covers all 4 tests.
   "lib/pipeline/bullnose_island_base.test.ts": 1,
+  // Bullnose post-redundant suite (eb68f0fc): 1 track site
+  // at the shared classifyBullnose helper covers all 3 tests.
+  "lib/pipeline/bullnose_post_redundant.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).
