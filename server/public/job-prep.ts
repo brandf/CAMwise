@@ -2308,7 +2308,10 @@ interface LoadOptions {
     if (window.MldxfJobs && typeof window.MldxfJobs.buildLayoutPreview === 'function') {
       // The Jobs tab takes the lib Job; the wire job this tab
       // reads is that same job.json, in this tab's looser read shape.
-      var box = window.MldxfJobs.buildLayoutPreview(job as Job);
+      // state.jobId is the directory/API id the thread UI
+      // (V5.4b) anchors against — not job.job_id.
+      var box = window.MldxfJobs.buildLayoutPreview(
+        job as Job, state.jobId || undefined);
       var callout = box.querySelector('.jobs-note');
       if (callout) callout.remove();
       return box;

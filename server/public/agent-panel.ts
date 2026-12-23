@@ -40,12 +40,31 @@
  * the same node persists across tab switches. At narrow
  * widths it stacks full-width below the tab content instead
  * of overlaying it (style.css).
+ *
+ * Thread UI (V5.4b, v428threadui): discussion anchored to
+ * geometry, in this panel — not a modal detached from the
+ * feature. Right-click (or focus + Enter, or click on a
+ * feature chip) on an anchored element ([data-anchor-id]:
+ * part/clamp SVG hooks, feature-layer chips, registry panel
+ * controls) opens a composer here bound to that anchor id
+ * and the job whose preview hosts it (data-job-id on the
+ * preview host; the directory/API id, never job.json's
+ * job_id). The thread list for the open job renders from
+ * GET /api/jobs/:id/threads on the same ~2s poll, so an
+ * agent reply posted via the API appears in-thread without
+ * reload; reply/resolve/reopen POST as Brandon (the agent
+ * never self-closes — resolve is Brandon's action).
+ * Orphaned threads render named (anchor_orphaned) on their
+ * original anchor snapshot, never re-pointed. All thread
+ * text is textContent-only. Composer/reply drafts and focus
+ * survive poll re-renders; an unchanged payload does not
+ * churn the DOM.
  */
 "use strict";
 
 import type {
   AgentActivityEntry, AgentActivityJob, AgentPanel,
-  AgentPendingApproval, AgentUndoable,
+  AgentPendingApproval, AgentThread, AgentUndoable,
 } from "./ui-types.ts";
 
 const AgentPanelDock = (() => {
@@ -54,6 +73,16 @@ const AgentPanelDock = (() => {
   const MIN_WIDTH = 240;
   const MAX_WIDTH = 560;
   const KEY_STEP = 16;
+  /** Panel controls a thread can anchor to (V5.4b): mirrors
+   * CONTROL_ANCHOR_ROLES in lib/app/anchor_threads.ts, the
+   * server-side registry — an unlisted role is anchor_unknown
+   * there, so the panel only offers these. Keep in sync. */
+  const CONTROL_ANCHOR_ROLES = new Set([
+    "run-form", "drop-zone", "file-input", "run-toolpaths",
+    "jp-gcode", "gcode-post", "run-gcode", "guides-open-clamps",
+    "view3d", "layout-preview", "sheet", "machine-post",
+    "save-prefs",
+  ]);
 
   interface Chrome {
     collapsed: boolean;
@@ -170,7 +199,15 @@ const AgentPanelDock = (() => {
       class: "agent-panel-body",
       role: "status",
     });
-    aside.append(resize, header, body);
+    // Thread section (V5.4b): its own container between header
+    // and activity body, rendered separately so activity
+    // re-renders never clobber composer/reply drafts.
+    const threadsSection = el("section", {
+      id: "agent-panel-threads",
+      class: "agent-panel-threads",
+      "aria-label": "Discussion threads",
+    });
+    aside.append(resize, header, threadsSection, body);
     main.parentElement.insertBefore(aside, main.nextSibling);
     mounted = aside;
 
@@ -234,6 +271,391 @@ const AgentPanelDock = (() => {
     let lastSignature = "";
     const knownJobIds = new Set<string>();
     const goneJobIds = new Set<string>();
+
+    // ---- thread UI state (V5.4b) ----
+    let threadJobId: string | null = null;
+    let threads: AgentThread[] = [];
+    let threadCorrupt: { lines: number; numbers: number[] } | null = null;
+    let threadFetchError: string | null = null;
+    let threadActionError: string | null = null;
+    let composer: { jobId: string; anchorId: string; draft: string } | null =
+      null;
+    const replyDrafts = new Map<string, string>();
+    const composerDrafts = new Map<string, string>();
+    let threadSignature = "";
+    let threadInFlight = false;
+
+    /** The job whose preview is on screen, by its directory/API
+     * id stamped on the preview host (jobs.ts). The Jobs list's
+     * open buttons also carry data-job-id, hence the host
+     * marker — a list row is not an open job. */
+    function discoverThreadJobId(): string | null {
+      const host = document.querySelector(
+        '#tab-main [data-anchor-host="job"][data-job-id]',
+      );
+      return host ? host.getAttribute("data-job-id") : null;
+    }
+
+    function renderThreads(): void {
+      const signature = JSON.stringify({
+        job: threadJobId, threads, corrupt: threadCorrupt,
+        fetchError: threadFetchError, actionError: threadActionError,
+        composer: composer
+          ? { jobId: composer.jobId, anchorId: composer.anchorId }
+          : null,
+      });
+      if (signature === threadSignature) return; // no churn, drafts safe
+      threadSignature = signature;
+      // Preserve focus + selection in a draft textarea across
+      // the re-render (an agent reply landing mid-typing must
+      // not eat the caret).
+      const active = document.activeElement as HTMLTextAreaElement | null;
+      const activeKey = active && threadsSection.contains(active)
+        ? active.getAttribute("data-draft-key")
+        : null;
+      const selStart = activeKey ? active!.selectionStart : null;
+      const selEnd = activeKey ? active!.selectionEnd : null;
+
+      threadsSection.replaceChildren();
+      const head = el("div", { class: "agent-panel-threads-head" });
+      head.appendChild(el("h3", { class: "agent-panel-threads-title" },
+        "Threads"));
+      if (threadJobId) {
+        head.appendChild(el("code", { class: "agent-panel-threads-job" },
+          threadJobId));
+      }
+      threadsSection.appendChild(head);
+      if (threadFetchError) {
+        threadsSection.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-stale" },
+          threadFetchError +
+          (threads.length ? " — showing last synced threads" : "")));
+      }
+      if (threadActionError) {
+        threadsSection.appendChild(el("p",
+          { class: "agent-panel-error agent-panel-action-error" },
+          threadActionError));
+      }
+      if (threadCorrupt) {
+        threadsSection.appendChild(el("p",
+          { class: "agent-panel-error" },
+          `threads_corrupt: ${threadCorrupt.lines} corrupt ` +
+          `${threadCorrupt.lines === 1 ? "line" : "lines"} in threads.json` +
+          (threadCorrupt.numbers.length
+            ? ` (line ${threadCorrupt.numbers.join(", ")})` : "")));
+      }
+
+      if (composer) {
+        const c = composer;
+        const card = el("section", {
+          class: "agent-panel-thread-composer",
+          "data-role": "thread-composer",
+          "data-anchor-id": c.anchorId,
+          "data-job-id": c.jobId,
+        });
+        card.appendChild(el("p", { class: "agent-panel-thread-head" },
+          `New thread on ${c.anchorId}`));
+        const ta = el("textarea", {
+          class: "agent-panel-thread-input",
+          "data-role": "thread-composer-body",
+          "data-draft-key": "composer",
+          rows: "3",
+          placeholder: "Ask the agent about this feature…",
+          "aria-label": `Thread message for ${c.anchorId}`,
+        });
+        ta.value = c.draft;
+        ta.addEventListener("input", () => { c.draft = ta.value; });
+        card.appendChild(ta);
+        const actions = el("div", { class: "agent-panel-actions" });
+        const create = el("button",
+          { type: "button", "data-action": "create-thread" },
+          "Create thread");
+        create.addEventListener("click", () => void createThread());
+        const cancel = el("button",
+          { type: "button", "data-action": "cancel-thread" }, "Cancel");
+        cancel.addEventListener("click", () => {
+          composerDrafts.delete(`${c.jobId}|${c.anchorId}`);
+          composer = null;
+          threadSignature = "";
+          renderThreads();
+        });
+        actions.append(create, cancel);
+        card.appendChild(actions);
+        threadsSection.appendChild(card);
+      }
+
+      if (!threadJobId && !composer) {
+        threadsSection.appendChild(el("p",
+          { class: "agent-panel-empty" },
+          "Open a job, then right-click a part, feature, or " +
+          "clamp to start a thread on it."));
+      } else if (threads.length === 0 && !composer) {
+        threadsSection.appendChild(el("p",
+          { class: "agent-panel-empty" },
+          "No threads on this job yet — right-click a part, " +
+          "feature, or clamp to start one."));
+      }
+
+      for (const t of threads) {
+        const card = el("section", {
+          class: "agent-panel-thread",
+          "data-thread-id": t.id,
+          "data-anchor-id": t.anchor.id,
+          "data-status": t.status,
+        });
+        card.appendChild(el("p", { class: "agent-panel-thread-head" },
+          `${t.anchor.id} · ${t.status}`));
+        if (t.anchor_status === "orphaned") {
+          card.appendChild(el("p", { class: "agent-panel-error" },
+            `anchor_orphaned: ${t.anchor.id} is no longer in ` +
+            "this job — the thread stays on its original anchor, " +
+            "never re-pointed."));
+        }
+        for (const m of t.messages) {
+          card.appendChild(el("p", { class: "agent-panel-card-meta" },
+            `${m.author} · ${m.ts}`));
+          card.appendChild(el("p", { class: "agent-panel-prose" }, m.body));
+        }
+        const ta = el("textarea", {
+          class: "agent-panel-thread-input",
+          "data-role": "thread-reply-body",
+          "data-draft-key": `reply:${t.id}`,
+          rows: "2",
+          placeholder: "Reply…",
+          "aria-label": `Reply on ${t.anchor.id}`,
+        });
+        ta.value = replyDrafts.get(t.id) ?? "";
+        ta.addEventListener("input", () => {
+          replyDrafts.set(t.id, ta.value);
+        });
+        card.appendChild(ta);
+        const actions = el("div", { class: "agent-panel-actions" });
+        const reply = el("button",
+          { type: "button", "data-action": "reply-thread" }, "Reply");
+        reply.addEventListener("click", () => void replyThread(t.id));
+        actions.appendChild(reply);
+        if (t.status === "open") {
+          const resolve = el("button",
+            { type: "button", "data-action": "resolve-thread" },
+            "Resolve");
+          resolve.addEventListener("click",
+            () => void setThreadResolved(t.id, true));
+          actions.appendChild(resolve);
+        } else {
+          const reopen = el("button",
+            { type: "button", "data-action": "reopen-thread" },
+            "Reopen");
+          reopen.addEventListener("click",
+            () => void setThreadResolved(t.id, false));
+          actions.appendChild(reopen);
+        }
+        card.appendChild(actions);
+        threadsSection.appendChild(card);
+      }
+
+      if (activeKey) {
+        for (const node of threadsSection.querySelectorAll("textarea")) {
+          if (node.getAttribute("data-draft-key") === activeKey) {
+            node.focus();
+            if (selStart !== null && selEnd !== null) {
+              try { node.setSelectionRange(selStart, selEnd); } catch { /* noop */ }
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    async function postThreadAction(
+      path: string, payload: Record<string, unknown>,
+    ): Promise<boolean> {
+      try {
+        const resp = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          throw new Error(
+            `${data.error || `http_${resp.status}`}: ` +
+            `${data.message || resp.statusText || "request failed"}`,
+          );
+        }
+        threadActionError = null;
+        return true;
+      } catch (e) {
+        threadActionError = (e as Error).message;
+        return false;
+      }
+    }
+
+    async function createThread(): Promise<void> {
+      if (!composer) return;
+      const c = composer;
+      const ok = await postThreadAction(
+        `/api/jobs/${encodeURIComponent(c.jobId)}/threads`,
+        { anchor_id: c.anchorId, author: "Brandon", body: c.draft },
+      );
+      if (ok) {
+        composer = null;
+        composerDrafts.delete(`${c.jobId}|${c.anchorId}`);
+        threadJobId = c.jobId;
+      }
+      threadSignature = "";
+      renderThreads();
+      void loadThreads();
+    }
+
+    async function replyThread(threadId: string): Promise<void> {
+      if (!threadJobId) return;
+      const ok = await postThreadAction(
+        `/api/jobs/${encodeURIComponent(threadJobId)}/threads/` +
+        `${encodeURIComponent(threadId)}/messages`,
+        { author: "Brandon", body: replyDrafts.get(threadId) ?? "" },
+      );
+      if (ok) replyDrafts.delete(threadId);
+      threadSignature = "";
+      renderThreads();
+      void loadThreads();
+    }
+
+    async function setThreadResolved(
+      threadId: string, resolved: boolean,
+    ): Promise<void> {
+      if (!threadJobId) return;
+      await postThreadAction(
+        `/api/jobs/${encodeURIComponent(threadJobId)}/threads/` +
+        `${encodeURIComponent(threadId)}/${resolved ? "resolve" : "reopen"}`,
+        { author: "Brandon" },
+      );
+      threadSignature = "";
+      renderThreads();
+      void loadThreads();
+    }
+
+    function openComposer(jobId: string, anchorId: string): void {
+      if (state.collapsed) {
+        state.collapsed = false;
+        apply();
+        saveChrome(state);
+      }
+      threadJobId = jobId;
+      if (!composer || composer.jobId !== jobId ||
+          composer.anchorId !== anchorId) {
+        // Switching anchors keeps the half-written draft for
+        // the anchor it was written on.
+        if (composer && composer.draft) {
+          composerDrafts.set(
+            `${composer.jobId}|${composer.anchorId}`, composer.draft);
+        }
+        composer = {
+          jobId, anchorId,
+          draft: composerDrafts.get(`${jobId}|${anchorId}`) ?? "",
+        };
+      }
+      threadSignature = "";
+      renderThreads();
+      const ta = threadsSection.querySelector<HTMLTextAreaElement>(
+        '[data-role="thread-composer-body"]',
+      );
+      if (ta) ta.focus();
+      void loadThreads();
+    }
+
+    /** Resolve an event to an anchored element + its job.
+     * Anchored elements carry data-anchor-id; registry panel
+     * controls anchor as control/<data-role>. Events inside
+     * the panel itself, or in text-entry controls (native
+     * context menu / keys win there), never open a composer. */
+    function anchorFromEvent(ev: Event): {
+      jobId: string; anchorId: string; anchored: Element | null;
+    } | null {
+      const target = ev.target as Element | null;
+      if (!target || typeof target.closest !== "function") return null;
+      if (aside.contains(target)) return null;
+      if (target.closest("input, textarea, select, [contenteditable]")) {
+        return null;
+      }
+      let anchored = target.closest("[data-anchor-id]");
+      if (!anchored) {
+        // The part label sits beside its shape in the part
+        // group — right-clicking the label anchors the part.
+        const group = target.closest('[data-role="part-group"]');
+        anchored = group ? group.querySelector("[data-anchor-id]") : null;
+      }
+      if (anchored) {
+        const anchorId = anchored.getAttribute("data-anchor-id");
+        if (!anchorId) return null;
+        // The host stamp is the only job binding: falling back
+        // to a remembered job could thread against the wrong
+        // job (standalone preview, stale panel state).
+        const host = anchored.closest("[data-job-id]");
+        const jobId = host && host.getAttribute("data-job-id");
+        return jobId ? { jobId, anchorId, anchored } : null;
+      }
+      let node: Element | null = target;
+      while (node && node !== document.body) {
+        const role = node.getAttribute
+          ? node.getAttribute("data-role") : null;
+        if (role && CONTROL_ANCHOR_ROLES.has(role)) {
+          // Controls anchor only while a job is open on screen.
+          const jobId = discoverThreadJobId();
+          return jobId
+            ? { jobId, anchorId: `control/${role}`, anchored: null }
+            : null;
+        }
+        node = node.parentElement;
+      }
+      return null;
+    }
+
+    async function loadThreads(): Promise<void> {
+      const discovered = discoverThreadJobId();
+      if (discovered && discovered !== threadJobId) {
+        threadJobId = discovered;
+        threads = [];
+        threadCorrupt = null;
+      }
+      if (!threadJobId) {
+        renderThreads();
+        return;
+      }
+      if (threadInFlight) return;
+      threadInFlight = true;
+      const jobId = threadJobId;
+      try {
+        const resp = await fetch(
+          `/api/jobs/${encodeURIComponent(jobId)}/threads`,
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok === false) {
+          throw new Error(
+            `${data.error || `http_${resp.status}`}: ` +
+            `${data.message || resp.statusText || "request failed"}`,
+          );
+        }
+        if (threadJobId === jobId) {
+          threads = Array.isArray(data.threads) ? data.threads : [];
+          threadCorrupt = data.error === "threads_corrupt"
+            ? {
+                lines: data.corrupt_lines || 0,
+                numbers: Array.isArray(data.corrupt_line_numbers)
+                  ? data.corrupt_line_numbers : [],
+              }
+            : null;
+          threadFetchError = null;
+        }
+      } catch (e) {
+        if (threadJobId === jobId) {
+          threadFetchError =
+            `agent_threads_unavailable: ${(e as Error).message}`;
+        }
+      } finally {
+        threadInFlight = false;
+      }
+      renderThreads();
+    }
 
     function clientLabel(e: AgentActivityEntry): string {
       return e.client.version
@@ -466,18 +888,61 @@ const AgentPanelDock = (() => {
       render();
     }
 
-    window.setInterval(() => {
-      if (!document.hidden) void load();
-    }, POLL_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) void load();
+    // Thread composer triggers (V5.4b): right-click on an
+    // anchored element, keyboard equivalent (focus + Enter/
+    // Space on SVG anchors; feature chips are buttons, so
+    // their native click — mouse or keyboard — opens it),
+    // and the ContextMenu key / Shift+F10 anywhere anchored.
+    document.addEventListener("contextmenu", (ev) => {
+      const found = anchorFromEvent(ev);
+      if (!found) return;
+      ev.preventDefault();
+      openComposer(found.jobId, found.anchorId);
+    });
+    document.addEventListener("keydown", (ev) => {
+      const isContextKey = ev.key === "ContextMenu" ||
+        (ev.key === "F10" && ev.shiftKey);
+      const isActivate = ev.key === "Enter" || ev.key === " ";
+      if (!isContextKey && !isActivate) return;
+      const found = anchorFromEvent(ev);
+      // Controls keep their native keys; only anchored
+      // elements take Enter/Space.
+      if (!found || !found.anchored) return;
+      if (isActivate && found.anchored.tagName === "BUTTON") return;
+      ev.preventDefault();
+      openComposer(found.jobId, found.anchorId);
+    });
+    document.addEventListener("click", (ev) => {
+      const found = anchorFromEvent(ev);
+      if (found && found.anchored &&
+          found.anchored.tagName === "BUTTON") {
+        openComposer(found.jobId, found.anchorId);
+      }
     });
 
-    refresh.addEventListener("click", () => void load());
+    window.setInterval(() => {
+      if (!document.hidden) {
+        void load();
+        void loadThreads();
+      }
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        void load();
+        void loadThreads();
+      }
+    });
+
+    refresh.addEventListener("click", () => {
+      void load();
+      void loadThreads();
+    });
     apply();
     body.appendChild(el("p", { class: "agent-panel-empty" },
       "Loading agent activity…"));
+    renderThreads();
     void load();
+    void loadThreads();
   }
 
   return { mount };

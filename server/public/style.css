@@ -1306,6 +1306,7 @@ aside.agent-panel.collapsed .agent-panel-resize { display: none; }
 }
 aside.agent-panel.collapsed .agent-panel-title,
 aside.agent-panel.collapsed .agent-panel-refresh,
+aside.agent-panel.collapsed .agent-panel-threads,
 aside.agent-panel.collapsed .agent-panel-body { display: none; }
 .agent-panel-empty { color: var(--muted); }
 .agent-panel-job { border-bottom: 1px solid var(--border); padding: 0.5em 0; }
@@ -1348,6 +1349,47 @@ aside.agent-panel.collapsed .agent-panel-body { display: none; }
   padding: 0.4em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
 }
 .agent-panel-stale { border: 1px solid var(--danger); border-radius: var(--radius-sm); padding: 0.4em 0.6em; }
+/* Thread UI (V5.4b): anchored discussion in the panel —
+ * composer bound to the right-clicked anchor, thread cards
+ * with reply/resolve/reopen. Feature chips under the layout
+ * preview are the pocket/drill/profile anchored elements. */
+.agent-panel-threads { border-bottom: 1px solid var(--border); padding: 0.5em 0; }
+.agent-panel-threads-head {
+  display: flex; align-items: baseline; gap: 0.5em; flex-wrap: wrap;
+}
+.agent-panel-threads-title { margin: 0; font-size: var(--text-sm); }
+.agent-panel-threads-job { color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.agent-panel-thread, .agent-panel-thread-composer {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-thread-composer { border-color: var(--accent); }
+.agent-panel-thread[data-status="resolved"] { opacity: 0.75; }
+.agent-panel-thread-head {
+  margin: 0; font-weight: 600; font-size: var(--text-sm);
+  font-family: monospace; overflow-wrap: anywhere;
+}
+.agent-panel-thread-input {
+  width: 100%; box-sizing: border-box; margin-top: 0.4em;
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  padding: 0.35em 0.5em; resize: vertical;
+}
+.agent-panel-thread-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.jobs-feature-anchors {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 0.35em; margin-top: 0.5em;
+}
+.jobs-feature-anchors-label { color: var(--muted); font-size: var(--text-sm); }
+.jobs-feature-anchor {
+  font: inherit; font-size: var(--text-sm); font-family: monospace;
+  cursor: pointer; background: var(--surface-hover); color: var(--text);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.15em 0.6em;
+}
+.jobs-feature-anchor:hover { border-color: var(--accent); }
+.jobs-feature-anchor:focus-visible,
+[data-anchor-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 720px) {
   body, body.agent-panel-collapsed { padding-right: 1em; }
   aside.agent-panel, aside.agent-panel.collapsed {

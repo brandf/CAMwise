@@ -992,8 +992,54 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
   // Round 14 (M1) — per-preview clipPath ids (the detail view and
   // Job prep can both render a preview on the same page).
   var previewSeq = 0;
-  function buildLayoutPreview(job: UiJob): HTMLElement {
+  function buildLayoutPreview(job: UiJob, jobId?: string): HTMLElement {
     var box = el('div', 'jobs-preview', '');
+    // V5.4b thread UI: the preview host carries the job's
+    // directory/API id so anchored elements inside (part/clamp
+    // SVG hooks, feature chips below) resolve to this job in
+    // the agent panel. job.job_id is NOT that id (the bench
+    // container's job_id is "container"), so callers pass the
+    // id they opened the job by; standalone renders omit it
+    // and their anchors simply have no job to thread against.
+    if (jobId) {
+      box.setAttribute('data-job-id', jobId);
+      box.setAttribute('data-anchor-host', 'job');
+    }
+    // Feature anchors (V5.4b): every layer is a discussion
+    // anchor (<operation>/<layer>, lib/app/anchor_threads.ts)
+    // but layers have no drawn geometry in this schematic
+    // preview, so each renders as a focusable chip carrying
+    // its data-anchor-id. Right-click / Enter / click opens
+    // the panel thread composer bound to that anchor (the
+    // delegated handlers live in agent-panel.ts). Deduped by
+    // anchor id, first layer wins, mirroring the model.
+    function appendFeatureAnchors(): void {
+      var layers = job.layers || [];
+      var seen: Record<string, boolean> = {};
+      var chips: HTMLButtonElement[] = [];
+      layers.forEach(function (entry) {
+        var layer = entry && entry.layer;
+        var operation = entry && entry.operation;
+        if (!layer || !operation) return;
+        var anchorId = operation + '/' + layer;
+        if (seen[anchorId]) return;
+        seen[anchorId] = true;
+        var chip = el('button', 'jobs-feature-anchor', '');
+        chip.type = 'button';
+        chip.setAttribute('data-role', operation);
+        chip.setAttribute('data-anchor-id', anchorId);
+        chip.title = 'Discuss ' + anchorId +
+          ' — right-click, or focus and press Enter';
+        chip.textContent = operation + ' · ' + layer;
+        chips.push(chip);
+      });
+      if (!chips.length) return;
+      var wrap = el('div', 'jobs-feature-anchors', '');
+      wrap.appendChild(textEl('span', 'jobs-feature-anchors-label',
+        'Features — right-click to discuss:'));
+      chips.forEach(function (chip) { wrap.appendChild(chip); });
+      box.appendChild(wrap);
+    }
     // The heading names what is actually drawn now: the layout
     // stays schematic (round parts as circles, the rest as
     // bounding rectangles), but the dashed kerf around each part
@@ -1004,10 +1050,12 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     var size = sheetSize(job);
     if (!layout.length) {
       box.appendChild(textEl('p', '', 'This job has no layout to preview.'));
+      appendFeatureAnchors();
       return box;
     }
     if (!size) {
       box.appendChild(textEl('p', '', 'No sheet size and no usable layout extent — nothing to draw.'));
+      appendFeatureAnchors();
       return box;
     }
     var W = size.w, H = size.h;
@@ -1179,6 +1227,10 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
           // V5.4a anchor id (lib/app/anchor_threads.ts): the
           // discussion anchor for this part, in the DOM.
           'data-anchor-id': 'part/' + (e.name || ''),
+          // V5.4b: focusable so Enter opens the thread composer
+          // (keyboard equivalent of right-click).
+          tabindex: '0', role: 'button',
+          'aria-label': 'Discuss part ' + (e.name || ''),
           'data-part': e.name || '',
           'data-shape': 'circle',
           'data-x': String(e.x_mm), 'data-y': String(e.y_mm),
@@ -1190,6 +1242,8 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         shape = svgEl('rect', {
           'data-role': 'part',
           'data-anchor-id': 'part/' + (e.name || ''),
+          tabindex: '0', role: 'button',
+          'aria-label': 'Discuss part ' + (e.name || ''),
           'data-part': e.name || '',
           'data-shape': 'rect',
           'data-x': String(e.x_mm), 'data-y': String(e.y_mm),
@@ -1298,6 +1352,8 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         'data-anchor-id': 'clamp/' + (entry.clamp_id || entry.method || 'clamp') +
           '@' + String(Math.round(entry.x_mm * 100) / 100) +
           ',' + String(Math.round(entry.y_mm * 100) / 100),
+        tabindex: '0', role: 'button',
+        'aria-label': 'Discuss clamp ' + id,
         'data-clamp': id,
         'data-x': String(entry.x_mm), 'data-y': String(entry.y_mm),
         'clip-path': 'url(#' + clipId + ')',
@@ -1662,6 +1718,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         }
       }
     }
+    appendFeatureAnchors();
     return box;
   }
 
@@ -1902,7 +1959,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     root.appendChild(actions);
     if (state.rerunState) root.appendChild(rerunBox());
 
-    root.appendChild(buildLayoutPreview(job));
+    root.appendChild(buildLayoutPreview(job, id));
     if (job.command === 'check') {
       root.appendChild(buildCheckSummary(job));
     } else {

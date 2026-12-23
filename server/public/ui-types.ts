@@ -94,7 +94,11 @@ export interface JobsTab extends Tab {
   id: "jobs";
   render: (el: HTMLElement) => void;
   openJob: (jobId: string) => void;
-  buildLayoutPreview: (job: Job) => HTMLElement;
+  /** jobId is the job's directory/API id (V5.4b thread UI):
+   * stamped on the preview host so anchored elements resolve
+   * to the right job — job.json's own job_id is not the API
+   * id. Optional for standalone harness renders. */
+  buildLayoutPreview: (job: Job, jobId?: string) => HTMLElement;
 }
 
 /** The 3D viewer bundle (window.MldxfView3d). Slice E owns its
@@ -165,6 +169,33 @@ export interface AgentUndoable {
   job_dir: string;
   session_id: string;
   created_at: string;
+}
+/** One discussion thread as GET /api/jobs/:id/threads returns
+ * it (V5.4a model, V5.4b panel UI). anchor is the current
+ * anchor when anchored, the creation snapshot unchanged when
+ * orphaned (anchor_error "anchor_orphaned", never re-pointed). */
+export interface AgentThreadAnchor {
+  id: string;
+  data_role: string;
+  kind: "part" | "feature" | "clamp" | "control";
+  part: string | null;
+  feature: string;
+  label: string;
+}
+export interface AgentThreadMessage {
+  author: string;
+  body: string;
+  ts: string;
+}
+export interface AgentThread {
+  id: string;
+  anchor: AgentThreadAnchor;
+  anchor_status: "anchored" | "orphaned";
+  anchor_error?: "anchor_orphaned";
+  status: "open" | "resolved";
+  messages: AgentThreadMessage[];
+  created_at: string;
+  updated_at: string;
 }
 export interface AgentActivityJob {
   id: string;
