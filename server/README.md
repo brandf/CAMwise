@@ -21,6 +21,7 @@ Localhost only (`127.0.0.1`), single user, no auth.
 | Endpoint | CLI equivalent |
 |---|---|
 | `GET /api/health` | — (server status: service, CLI version, home, jobs root) |
+| `GET /api/agent/activity` | — (agent panel dock, V5.3a: read-only session/activity summaries from each job dir's `activity.jsonl`; jobs with no activity omitted, corrupt lines named `activity_log_corrupt`; writes nothing) |
 | `POST /api/jobs` (multipart STEP in the `step` field, or JSON `{step_path, ...}`) | `camwise plan` — returns `202 {job_id, job_dir, status: "running"}` immediately; the run proceeds in the background |
 | `GET /api/jobs` | list of job dirs (id, created, status, plan summary) |
 | `GET /api/jobs/:id` | `camwise job --json` + server status |

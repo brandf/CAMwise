@@ -108,12 +108,45 @@ export interface View3dBundle {
   mount: (host: HTMLElement, opts: View3dMountOptions) => void;
 }
 
+/** The agent panel dock shell (window.MldxfAgentPanel, V5.3a). */
+export interface AgentPanel {
+  mount: () => void;
+}
+
+/** One job's agent activity as GET /api/agent/activity returns
+ * it: the activity_log summary plus per-session rollups read
+ * from <jobDir>/activity.jsonl. Read-only wire shape. */
+export interface AgentActivitySession {
+  session_id: string;
+  client: { name: string; version: string };
+  entries: number;
+  last_tool: string | null;
+  last_outcome: string | null;
+  last_ts: string | null;
+}
+export interface AgentActivityJob {
+  id: string;
+  activity: {
+    file: string;
+    entries: number;
+    last_seq: number | null;
+    last_tool: string | null;
+    last_outcome: string | null;
+    last_error: string | null;
+    last_ts: string | null;
+    corrupt_lines: number;
+    error?: string;
+  };
+  sessions: AgentActivitySession[];
+}
+
 declare global {
   interface Window {
     App: AppShell;
     MldxfJobPrep: JobPrepTab;
     MldxfJobs: JobsTab;
     MldxfView3d?: View3dBundle;
+    MldxfAgentPanel: AgentPanel;
   }
 }
 

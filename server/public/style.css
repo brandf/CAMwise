@@ -1262,3 +1262,66 @@ dialog.about-dialog dd { margin: 0 0 0.4em; color: var(--muted); }
 .view3d-sim-details summary { cursor: pointer; font-weight: 600; }
 .view3d-sim-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .view3d-sim-facts { overflow-wrap: anywhere; }
+
+/* ---- Agent panel dock (V5.3a) ----
+ * Right-side fixed dock on every tab; body reserves its width
+ * (--agent-panel-width, set from localStorage chrome by
+ * agent-panel.ts) so tab content shifts instead of hiding
+ * under it. Collapsed = a 44px rail with just the toggle.
+ * Narrow widths stack it full-width below the tab content —
+ * never an overlay breaking the tab layout. */
+body { padding-right: calc(var(--agent-panel-width, 320px) + 1em); }
+body.agent-panel-collapsed { padding-right: calc(44px + 1em); }
+aside.agent-panel {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: var(--agent-panel-width, 320px);
+  background: var(--surface); border-left: 1px solid var(--border);
+  box-shadow: var(--shadow); overflow-y: auto; z-index: 20;
+  padding: 0.8em 1em 1.5em;
+}
+aside.agent-panel.collapsed { width: 44px; padding: 0.8em 0.3em; overflow: hidden; }
+.agent-panel-resize {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 6px;
+  cursor: ew-resize; touch-action: none;
+}
+.agent-panel-resize:hover, .agent-panel-resize:focus-visible {
+  background: var(--accent-soft); outline: none;
+}
+aside.agent-panel.collapsed .agent-panel-resize { display: none; }
+.agent-panel-header {
+  display: flex; align-items: center; gap: 0.5em;
+  border-bottom: 1px solid var(--border); padding-bottom: 0.4em;
+}
+.agent-panel-title { margin: 0; border-bottom: none; padding-bottom: 0; flex: 1; }
+.agent-panel-toggle, .agent-panel-refresh {
+  font: inherit; cursor: pointer; background: transparent;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--muted); padding: 0.2em 0.55em;
+}
+.agent-panel-toggle:hover, .agent-panel-refresh:hover {
+  background: var(--surface-hover); color: var(--text);
+}
+.agent-panel-toggle:focus-visible, .agent-panel-refresh:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+aside.agent-panel.collapsed .agent-panel-title,
+aside.agent-panel.collapsed .agent-panel-refresh,
+aside.agent-panel.collapsed .agent-panel-body { display: none; }
+.agent-panel-empty { color: var(--muted); }
+.agent-panel-job { border-bottom: 1px solid var(--border); padding: 0.5em 0; }
+.agent-panel-job-id { margin: 0.2em 0; overflow-wrap: anywhere; }
+.agent-panel-summary { margin: 0.2em 0; color: var(--muted); font-size: var(--text-sm); }
+.agent-panel-error { color: var(--danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.agent-panel-sessions {
+  margin: 0.3em 0 0.2em; padding-left: 1.1em;
+  font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  body, body.agent-panel-collapsed { padding-right: 1em; }
+  aside.agent-panel, aside.agent-panel.collapsed {
+    position: static; width: auto; margin-top: 1em;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    overflow: visible;
+  }
+  .agent-panel-resize { display: none; }
+}

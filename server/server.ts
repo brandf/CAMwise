@@ -74,6 +74,9 @@ import { zZeroOf } from "../lib/model/index.ts";
 // below is one invokeCli call with the endpoint's argv, never
 // a spawned process.
 import { invokeCli } from "../lib/app/cli.ts";
+// Agent activity truth (V5.3a): the dock panel reads the MCP
+// activity log summaries from the job dirs, read-only.
+import { activitySummary, readActivityLog } from "../lib/app/activity_log.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
 import { ensureView3dBundle } from "../lib/app/view_build.ts";
@@ -786,6 +789,54 @@ async function dirMtime(dir: string): Promise<string> {
 
 function log(message: string): void {
   console.log(`[${new Date().toISOString()}] ${message}`);
+}
+
+/** Agent activity for the dock panel (V5.3a): GET
+ * /api/agent/activity. Read-only over job-dir truth — for each
+ * job dir under this home's jobs root (newest first, the
+ * scanJobs order), the activity_log summary plus per-session
+ * rollups from <jobDir>/activity.jsonl. Jobs with no activity
+ * are omitted (the panel's empty state is the honest answer,
+ * not a list of quiet jobs); corrupt log lines surface by name
+ * in the summary (activity_log_corrupt), never a crash. This
+ * handler writes nothing: no job files, no state file. Capped
+ * at the 20 most recent jobs with activity, with the total
+ * named so truncation is never silent. */
+async function handleAgentActivity(): Promise<Response> {
+  const names = (await readdirSafe(JOBS_ROOT)).sort().reverse();
+  const jobs: any[] = [];
+  let withActivity = 0;
+  for (const name of names) {
+    const dir = join(JOBS_ROOT, name);
+    if (!(await isDirectory(dir))) continue;
+    const activity = activitySummary(dir);
+    if (!activity) continue;
+    withActivity++;
+    if (jobs.length >= 20) continue;
+    const sessions = new Map<string, any>();
+    for (const entry of readActivityLog(dir).entries) {
+      const s = sessions.get(entry.session_id) ?? {
+        session_id: entry.session_id,
+        client: entry.client,
+        entries: 0,
+        last_tool: null,
+        last_outcome: null,
+        last_ts: null,
+      };
+      s.entries++;
+      s.last_tool = entry.tool;
+      s.last_outcome = entry.outcome;
+      s.last_ts = entry.ts;
+      sessions.set(entry.session_id, s);
+    }
+    jobs.push({ id: name, activity, sessions: [...sessions.values()] });
+  }
+  return jsonResponse({
+    ok: true,
+    jobs,
+    jobs_with_activity: withActivity,
+    truncated: withActivity > jobs.length,
+  });
 }
 
 // ---------------------------------------------------------------- HTTP helpers
@@ -1674,6 +1725,8 @@ async function handleRequest(req: Request): Promise<Response> {
         home: HOME,
         jobs_root: JOBS_ROOT,
       });
+    if (req.method === "GET" && url.pathname === "/api/agent/activity")
+      return await handleAgentActivity();
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);
