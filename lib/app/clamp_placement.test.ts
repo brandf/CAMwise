@@ -1,0 +1,284 @@
+// v428clampplacement (guides clamp placement clears flown
+// toolpaths, COa follow-up) — M1 repro + failing e2e.
+//
+// Verify-first on base 3a8951f9 (probe, tmp-scratch): guides
+// regenerated on the stored bench jobs reproduce the stored
+// placements exactly — container (235,6)+(70,84), eight_parts
+// (130,6)+(475,84)+(144,100)+(310,84) — and the v428clampcollision
+// cylinder check fails both (container min clearance -6.355 mm,
+// 17 colliding move/clamp overlaps, clamp over the P01 pocket
+// interior; eight_parts -3.024 mm, 2 overlaps, clamp over the
+// P03 profile lead-in plunge). Guides clear clamp rects against
+// cut LOOPS, not the flown toolpath, so sim verify on those
+// stored jobs now correctly fails clamp_collision — a real
+// crash the setup sheet would bless. machined / kookabus /
+// real_container_auto regenerated placements clear (8.650 /
+// 4.995 / 2.503 mm) and must stay unchanged.
+//
+// E2E LEG (mandatory, Brandon Dec 23): scratch-copy bench
+// container + eight_parts (fixtures read-only, sim/ excluded),
+// run guides end-to-end (cmdGuides with the bench home), then
+// sim verify passes the clamp section with a positive min
+// clearance, and the setup packet carries the new clamp
+// positions. Hostile: a synthetic job whose flown toolpath
+// blankets every slot candidate refuses by name
+// (guides_clamp_toolpath_collision), no silent colliding clamp.
+// No-toolpaths control: placement byte-identical to the stored
+// oracle (guides before toolpaths generation are unchanged;
+// the flown check applies when toolpaths exist to check).
+//
+// Run: bun test lib/app/clamp_placement.test.ts
+import { describe, test, expect, afterAll } from "bun:test";
+import {
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import { cmdGuides } from "./commands.ts";
+import type { CmdCtx } from "./commands.ts";
+import { CamwiseError } from "../model/errors.ts";
+import type { Job } from "../model/job.ts";
+import type { ClampsFile, Machine } from "../model/config.ts";
+import { computeGuides } from "../pipeline/guides.ts";
+import { simVerifyEnvelope } from "../execution/sim_verify.ts";
+import { checkClampCollisions } from "../execution/clamp_check.ts";
+import { flattenToolpaths, clampBoxes } from "../execution/moves.ts";
+import type { ToolpathsIn } from "../execution/moves.ts";
+import { emitSetupSheets } from "./setup_sheet.ts";
+
+const REPO = join(import.meta.dir, "..", "..");
+const SCRATCH = join(REPO, "..", "tmp-scratch");
+const BENCH = join(REPO, "docs-v4", "bench", "runs", "jobs");
+const BENCH_HOME = join(REPO, "docs-v4", "bench", "home");
+const FIXTURE = join(REPO, "lib", "pipeline", "testdata", "guides-fixture");
+
+type Obj = Record<string, any>;
+
+let root = "";
+
+function scratchRoot(): string {
+  if (!root) {
+    mkdirSync(SCRATCH, { recursive: true });
+    root = mkdtempSync(join(SCRATCH, "clampplacement-"));
+  }
+  return root;
+}
+
+function freshCopy(name: string): string {
+  const dir = mkdtempSync(join(scratchRoot(), `${name}-`));
+  cpSync(join(BENCH, name), dir, {
+    recursive: true,
+    filter: (src) => !src.endsWith(join(name, "sim")) &&
+      !src.includes(`${join(name, "sim")}/`),
+  });
+  return dir;
+}
+
+function benchHome(): string {
+  const home = join(scratchRoot(), "home");
+  if (!existsSync(join(home, "machine.json"))) {
+    mkdirSync(home, { recursive: true });
+    for (const f of ["machine.json", "clamps.json", "tools.json", "preferences.json"]) {
+      if (existsSync(join(BENCH_HOME, f))) cpSync(join(BENCH_HOME, f), join(home, f));
+    }
+  }
+  return home;
+}
+
+function loadJob(dir: string): Obj {
+  return JSON.parse(readFileSync(join(dir, "job.json"), "utf-8")) as Obj;
+}
+
+function clampPositions(job: Obj): [number, number][] {
+  return (job.workholding.clamps as Obj[]).map(
+    (c) => [c.x_mm as number, c.y_mm as number] as [number, number],
+  );
+}
+
+function cylinderCheck(job: Obj) {
+  return checkClampCollisions(
+    flattenToolpaths(job.toolpaths as ToolpathsIn),
+    clampBoxes(job),
+  );
+}
+
+afterAll(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+const benchPresent = (name: string) =>
+  existsSync(join(BENCH, name, "job.json")) &&
+  existsSync(join(BENCH_HOME, "machine.json")) &&
+  existsSync(join(BENCH_HOME, "clamps.json"));
+
+describe("guides placement clears flown toolpaths (bench container + eight_parts)", () => {
+  // Stored-guide true positives (v428clampcollision pins) and
+  // the regenerated placement that must replace them. New
+  // clearances are pinned from measurement in M2; M1 asserts
+  // the contract (pass, positive clearance, positions moved).
+  const cases: { name: string; storedMin: number; storedCollisions: number }[] = [
+    { name: "container", storedMin: -6.355, storedCollisions: 17 },
+    { name: "eight_parts", storedMin: -3.024, storedCollisions: 2 },
+  ];
+  for (const { name, storedMin, storedCollisions } of cases) {
+    test(`${name}: guides relocate the colliding clamp; sim verify clamp section passes`, async () => {
+      if (!benchPresent(name)) {
+        console.log(`bench ${name} job/home not present — skipping the clamp-placement e2e`);
+        return;
+      }
+      const dir = freshCopy(name);
+      const stored = loadJob(dir);
+      const storedCheck = cylinderCheck(stored);
+      expect(storedCheck.verdict).toBe("fail");
+      expect(storedCheck.collisionCount).toBe(storedCollisions);
+      expect(storedCheck.minClearanceMm!).toBeCloseTo(storedMin, 2);
+      const storedPositions = clampPositions(stored);
+
+      const ctx: CmdCtx = { json: true, configPath: null, home: benchHome(), signal: null };
+      await cmdGuides(ctx, { job_dir: dir });
+      const job = loadJob(dir);
+      const positions = clampPositions(job);
+      // The colliding placement is gone — guides moved at
+      // least one clamp rather than re-blessing the stored one.
+      expect(positions).not.toEqual(storedPositions);
+      const check = cylinderCheck(job);
+      expect(check.verdict).toBe("pass");
+      expect(check.collisionCount).toBe(0);
+      expect(check.minClearanceMm!).toBeGreaterThan(0);
+
+      // Sim verify end-to-end: the clamp section passes with
+      // the same positive clearance.
+      const body = simVerifyEnvelope(dir) as Obj;
+      const cc = body.clamp_collision as Obj;
+      expect(cc.verdict).toBe("pass");
+      expect(cc.collision_count).toBe(0);
+      expect(cc.min_clearance_mm).toBeGreaterThan(0);
+      expect(body.error).not.toBe("clamp_collision");
+
+      // Setup packet carries the new clamp positions.
+      const emitted = emitSetupSheets(dir, ["gcode/setup-check.nc"]);
+      const packet = JSON.parse(
+        readFileSync(join(dir, emitted[0]!.file), "utf-8"),
+      ) as Obj;
+      const packetPositions = (packet.sheets as Obj[]).flatMap(
+        (s) => (s.clamps as Obj[]).map((c) => [c.x_mm, c.y_mm]),
+      );
+      expect(packetPositions).toEqual(positions);
+      const md = readFileSync(join(dir, emitted[0]!.markdown_file), "utf-8");
+      for (const [x, y] of positions) {
+        expect(md).toContain(`(${x}, ${y})`);
+      }
+    }, 900_000);
+  }
+
+  test("machined/kookabus/real_container_auto regenerated placements unchanged and clear", () => {
+    const machine = JSON.parse(
+      readFileSync(join(BENCH_HOME, "machine.json"), "utf-8"),
+    ) as Machine;
+    const clamps = JSON.parse(
+      readFileSync(join(BENCH_HOME, "clamps.json"), "utf-8"),
+    ) as ClampsFile;
+    const cases: [string, number][] = [
+      ["machined", 8.65],
+      ["kookabus", 4.995],
+      ["real_container_auto", 2.503],
+    ];
+    for (const [name, minClear] of cases) {
+      if (!benchPresent(name)) {
+        console.log(`bench ${name} job/home not present — skipping its unchanged-placement pin`);
+        continue;
+      }
+      const dir = join(BENCH, name);
+      const job = loadJob(dir);
+      const dxfName = readdirSync(dir).find((f) => f.endsWith(".dxf"))!;
+      const wh = computeGuides(
+        job as Job,
+        readFileSync(join(dir, dxfName), "utf-8"),
+        machine,
+        clamps,
+      );
+      expect(wh.clamps.map((c) => [c.x_mm, c.y_mm])).toEqual(clampPositions(job));
+      const check = cylinderCheck({ ...job, workholding: wh });
+      expect(check.verdict).toBe("pass");
+      expect(check.minClearanceMm!).toBeCloseTo(minClear, 2);
+    }
+  }, 300_000);
+});
+
+describe("guides placement hostile + controls (synthetic, guides fixture)", () => {
+  const load = <T,>(n: string): T =>
+    JSON.parse(readFileSync(join(FIXTURE, n), "utf-8")) as T;
+  const dxf = () => readFileSync(join(FIXTURE, "real_container.dxf"), "utf-8");
+
+  test("every candidate collides with the flown toolpath: named refusal, no silent clamp", () => {
+    const job = load<Job>("job.json");
+    // Flown feeds at cutting height blanket all three slot
+    // bands (y=6, y=84, x=144) across the whole sheet, so
+    // every slot candidate's footprint overlaps a tool
+    // cylinder. The stored placement (125,84)+(70,6) clears
+    // the cut loops — only the flown path forbids it.
+    const blanket = (moves: Obj[]): Obj => ({
+      operation: "pocket",
+      layer: "P01_P01__POCKET_D6.50_START1.50",
+      tool_id: "EM6.35",
+      feed_mm_s: 30,
+      plunge_mm_s: 10,
+      spindle_rpm: 20000,
+      moves,
+    });
+    (job as Obj).toolpaths = {
+      version: 1,
+      plan: "A",
+      clearance_z_mm: 14.5,
+      operations: [
+        blanket([
+          { t: "rapid", x: 0, y: 6, z: 14.5 },
+          { t: "feed", x: 0, y: 6, z: 5 },
+          { t: "feed", x: 160, y: 6, z: 5 },
+          { t: "rapid", x: 160, y: 6, z: 14.5 },
+          { t: "rapid", x: 0, y: 84, z: 14.5 },
+          { t: "feed", x: 0, y: 84, z: 5 },
+          { t: "feed", x: 160, y: 84, z: 5 },
+          { t: "rapid", x: 160, y: 84, z: 14.5 },
+          { t: "rapid", x: 144, y: 0, z: 14.5 },
+          { t: "feed", x: 144, y: 0, z: 5 },
+          { t: "feed", x: 144, y: 90, z: 5 },
+        ]),
+      ],
+      skipped: [],
+      stats: { operations: 1, moves: 11, rapid: 5, feed: 6, arc: 0 },
+    };
+    let thrown: unknown = null;
+    try {
+      computeGuides(job, dxf(), load<Machine>("machine.json"), load<ClampsFile>("clamps.json"));
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(CamwiseError);
+    const err = thrown as CamwiseError;
+    expect(String(err.errorName)).toBe("guides_clamp_toolpath_collision");
+    expect(err.message).toContain("test-tt-clamp");
+    expect(err.message).toMatch(/move \d+/);
+  });
+
+  test("no toolpaths: placement byte-identical to the stored oracle", () => {
+    const job = load<Job>("job.json");
+    (job as Obj).toolpaths = null;
+    const oracle = structuredClone(job.workholding!);
+    oracle.force_model.formula = oracle.force_model.formula.replace(
+      "MRR = feed x stepdown x radial engagement (tool diameter for a profile slot, stepover for a pocket)",
+      "MRR = feed x effective stepdown x radial engagement (tool diameter for a profile slot, " +
+        "stepover for a pocket; effective stepdown is max(stepdown, corner radius) for a bull-nose " +
+        "pocket/profile, otherwise the recorded stepdown)",
+    );
+    oracle.force_model.note = oracle.force_model.note.replace(
+      "feed / stepdown / stepover per operation",
+      "feed / effective stepdown / stepover per operation (effective stepdown is " +
+        "max(stepdown, corner radius) for a bull-nose pocket/profile, otherwise the recorded stepdown)",
+    );
+    const wh = computeGuides(
+      job, dxf(), load<Machine>("machine.json"), load<ClampsFile>("clamps.json"),
+    );
+    expect(wh).toEqual(oracle);
+  });
+});
