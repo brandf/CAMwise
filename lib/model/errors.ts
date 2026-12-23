@@ -34,6 +34,10 @@ export type CamwiseErrorName =
   | "step_file_not_found"
   | "step_unreadable"
   | "no_solids"
+  // design programs (V5.2 brepjs verify loop, lib/design/)
+  | "design_program_invalid"
+  | "design_solid_invalid"
+  | "design_kernel_conflict"
   // planning
   | "fit_error"
   | "plan_failed"

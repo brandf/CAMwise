@@ -113,6 +113,9 @@ const SIXTEEN: Record<string, number> = {
   // Bullnose post-redundant suite (eb68f0fc): 1 track site
   // at the shared classifyBullnose helper covers all 3 tests.
   "lib/pipeline/bullnose_post_redundant.test.ts": 1,
+  // V5.2 brepjs e2e suite (v428brepverify): tracked teardown
+  // from birth; track sites at runProgram + the stage chain.
+  "lib/design/run_program_e2e.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).
