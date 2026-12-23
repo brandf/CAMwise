@@ -11,9 +11,11 @@
 //     carries its confirmation tier (auto | confirm);
 //   - structured JSON results byte-equal the direct CLI --json
 //     envelope on the same job (classify/verify exactly; the
-//     writing stages plan/toolpaths modulo the scratch path
-//     and the created/generated timestamps each run stamps —
-//     named here, never silently fuzzy);
+//     writing stages plan/toolpaths modulo the scratch path,
+//     the created/generated timestamps each run stamps, and
+//     the outputs sha256s of files embedding those timestamps
+//     (part manifests/STEP headers) — named here, never
+//     silently fuzzy);
 //   - confirmation ladder server-enforced: confirm-tier
 //     without arguments.confirm === true is refused by name
 //     (confirmation_required) and writes nothing; never-tier
@@ -109,11 +111,13 @@ async function runScript(
 }
 
 /** Byte comparison modulo exactly the named volatiles: the
- * scratch roots (A vs B) and run-stamped timestamps. */
+ * scratch roots (A vs B), run-stamped timestamps, and the
+ * outputs hashes of files embedding those timestamps. */
 function normalized(value: unknown, roots: string[]): string {
   let text = JSON.stringify(value);
   for (const root of roots) text = text.split(root).join("<SCRATCH>");
   text = text.replace(/"(created_at|generated_at)":"[^"]*"/g, '"$1":"<TS>"');
+  text = text.replace(/"sha256":"[0-9a-f]{64}"/g, '"sha256":"<SHA>"');
   return text;
 }
 

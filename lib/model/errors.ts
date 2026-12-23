@@ -34,6 +34,9 @@ export type CamwiseErrorName =
   | "step_file_not_found"
   | "step_unreadable"
   | "no_solids"
+  // MCP confirmation ladder (V5.7 library tools, lib/app/libtools.ts)
+  | "confirmation_required"
+  | "tool_never_allowed"
   // design programs (V5.2 brepjs verify loop, lib/design/)
   | "design_program_invalid"
   | "design_solid_invalid"

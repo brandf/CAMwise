@@ -45,29 +45,38 @@ function syntheticJobDir(): string {
 }
 
 describe("MCP protocol handler", () => {
-  test("initialize echoes a supported version, answers newest otherwise", () => {
-    const echo = handleMcpMessage({
+  test("initialize echoes a supported version, answers newest otherwise", async () => {
+    const echo = await handleMcpMessage({
       jsonrpc: "2.0", id: 1, method: "initialize",
       params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "0" } },
     });
     expect((echo?.result as { protocolVersion: string }).protocolVersion).toBe("2024-11-05");
-    const newest = handleMcpMessage({
+    const newest = await handleMcpMessage({
       jsonrpc: "2.0", id: 2, method: "initialize",
       params: { protocolVersion: "1999-01-01", capabilities: {}, clientInfo: { name: "t", version: "0" } },
     });
     expect((newest?.result as { protocolVersion: string }).protocolVersion).toBe("2025-06-18");
   });
 
-  test("tools/list carries exactly readJob with a jobDir schema", () => {
-    const listed = handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-    const tools = (listed?.result as { tools: { name: string; inputSchema: { required: string[] } }[] }).tools;
-    expect(tools.map((t) => t.name)).toEqual(["readJob"]);
+  test("tools/list carries the generated stage registry with tiers, never-tier unlisted", async () => {
+    const listed = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const tools = (
+      listed?.result as {
+        tools: { name: string; confirmationTier: string; inputSchema: { required: string[] } }[];
+      }
+    ).tools;
+    expect(tools.map((t) => t.name)).toEqual([
+      "readJob", "classify", "plan", "toolpaths", "verify",
+      "inspectJob", "geometry", "guides", "gcode", "rerun",
+    ]);
     expect(tools[0]!.inputSchema.required).toEqual(["jobDir"]);
+    expect(tools.find((t) => t.name === "plan")!.confirmationTier).toBe("confirm");
+    expect(tools.find((t) => t.name === "classify")!.confirmationTier).toBe("auto");
   });
 
-  test("readJob returns structured state; missing job is a named tool error, server stays up", () => {
+  test("readJob returns structured state; missing job is a named tool error, server stays up", async () => {
     const dir = syntheticJobDir();
-    const ok = handleMcpMessage({
+    const ok = await handleMcpMessage({
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name: "readJob", arguments: { jobDir: dir } },
     });
@@ -76,7 +85,7 @@ describe("MCP protocol handler", () => {
     expect(okResult.structuredContent.job_id).toBe("synthetic");
     expect(readJobSummary(dir).job_id).toBe("synthetic");
 
-    const missing = handleMcpMessage({
+    const missing = await handleMcpMessage({
       jsonrpc: "2.0", id: 2, method: "tools/call",
       params: { name: "readJob", arguments: { jobDir: join(dir, "nope") } },
     });
@@ -87,23 +96,23 @@ describe("MCP protocol handler", () => {
     expect(missingResult.isError).toBe(true);
     expect(missingResult.structuredContent.error).toBe("job_not_found");
 
-    const badArgs = handleMcpMessage({
+    const badArgs = await handleMcpMessage({
       jsonrpc: "2.0", id: 3, method: "tools/call",
       params: { name: "readJob", arguments: {} },
     });
     expect((badArgs?.result as { structuredContent: { error: string } }).structuredContent.error).toBe("usage_error");
 
     // Still alive after both failures.
-    expect(handleMcpMessage({ jsonrpc: "2.0", id: 4, method: "ping" })?.result).toEqual({});
+    expect((await handleMcpMessage({ jsonrpc: "2.0", id: 4, method: "ping" }))?.result).toEqual({});
   });
 
-  test("unknown tool/method and malformed frames are JSON-RPC errors; notifications are silent", () => {
+  test("unknown tool/method and malformed frames are JSON-RPC errors; notifications are silent", async () => {
     expect(
-      handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "nope" } })?.error?.code,
+      (await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "nope" } }))?.error?.code,
     ).toBe(-32602);
-    expect(handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "nope/nope" })?.error?.code).toBe(-32601);
-    expect(handleMcpText("{not json")?.error?.code).toBe(-32700);
-    expect(handleMcpMessage({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+    expect((await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "nope/nope" }))?.error?.code).toBe(-32601);
+    expect((await handleMcpText("{not json"))?.error?.code).toBe(-32700);
+    expect(await handleMcpMessage({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
   });
 });
 

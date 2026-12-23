@@ -9,7 +9,9 @@
 // listening ({"event":"listening","port":N,"url":...}) so a
 // spawner learns the ephemeral port; everything else logs to
 // stderr. Stdio mode prints nothing but protocol on stdout.
-// One tool in the spike: readJob (lib/app/mcp.ts).
+// Tools: the generated stage registry (lib/app/libtools.ts)
+// over lib/app/mcp.ts — readJob + classify/plan/toolpaths/
+// verify/... with the confirmation ladder server-enforced.
 
 import { serveMcpStdio, startMcpHttpServer } from "./lib/app/mcp.ts";
 

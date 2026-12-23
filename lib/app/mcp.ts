@@ -1,13 +1,16 @@
 // app/mcp.ts — the MCP head over the library (V5.1 transport
-// spike, v428mcphello).
+// spike v428mcphello; V5.7 library tools v428libtools).
 //
 // Agentic-first core: Brandon's agent connects to CAMwise as an
 // MCP client and drives the library directly — no manual
 // operation-tree baggage, no panel UI (V5.3 later). V5 builds
-// the server/tools, not the brain. This spike proves the
-// transport with exactly one hello-world tool, readJob, over
-// the model layer's readJob(): structured job state out, named
-// CamwiseErrors back, nothing written.
+// the server/tools, not the brain. The spike proved the
+// transport with one hello-world tool, readJob; V5.7 serves
+// the generated stage registry (lib/app/libtools.ts:
+// classify/plan/toolpaths/verify + inspect/geometry/guides/
+// gcode/rerun) over the same transports, confirmation ladder
+// server-enforced, results byte-equal the CLI --json
+// envelope. readJob keeps its summary body below.
 //
 // Transport decision (measured, docs-v4/spike-mcp/SPIKE.md):
 // hand-rolled MCP JSON-RPC, zero new dependencies. The surface
@@ -33,6 +36,7 @@
 // (scripts/mcp-client-probe.ts) demonstrates both.
 
 import { CamwiseError, jobDirFromPath, readJob, type Job } from "../model/index.ts";
+import { callStageTool, mcpToolDescriptors, stageTool } from "./libtools.ts";
 
 /** Protocol revisions this server speaks, newest first.
  * Negotiation: echo the client's version when supported,
@@ -150,24 +154,7 @@ export function readJobSummary(jobDirPath: string): ReadJobSummary {
   return summarizeJob(readJob(dir), dir.root);
 }
 
-export const MCP_TOOLS = [
-  {
-    name: "readJob",
-    description:
-      "Read a CAMwise job dir and return structured job state (parts, layers, " +
-      "layout, tool plan, stage presence, gcode stamps, flags). Read-only; " +
-      "writes nothing. Named errors: job_not_found, job_invalid.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        jobDir: { type: "string", description: "Path to the job directory (contains job.json)." },
-      },
-      required: ["jobDir"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, idempotentHint: true },
-  },
-] as const;
+export const MCP_TOOLS = mcpToolDescriptors();
 
 type JsonRpcId = string | number | null;
 
@@ -198,21 +185,37 @@ function toolError(id: JsonRpcId, errorName: string, message: string): JsonRpcRe
   });
 }
 
-function callTool(id: JsonRpcId, params: Record<string, unknown>): JsonRpcResponse {
+async function callTool(id: JsonRpcId, params: Record<string, unknown>): Promise<JsonRpcResponse> {
   const name = params.name;
-  if (name !== "readJob") {
+  const tool = typeof name === "string" ? stageTool(name) : undefined;
+  if (tool === undefined) {
     return rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`);
   }
-  const args = (params.arguments ?? {}) as Record<string, unknown>;
-  const jobDir = args.jobDir;
-  if (typeof jobDir !== "string" || jobDir.length === 0) {
-    return toolError(id, "usage_error", "readJob requires arguments.jobDir (string path to a job dir)");
+  const rawArgs = params.arguments ?? {};
+  if (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)) {
+    return toolError(id, "usage_error", `${tool.name} requires arguments to be an object`);
   }
+  const args = rawArgs as Record<string, unknown>;
   try {
-    const summary = readJobSummary(jobDir);
+    // readJob's body is the summary below (the direct-library
+    // fallback); every other stage runs through the registry
+    // (ladder + schema validation + CLI-envelope result).
+    let structured: unknown;
+    if (tool.name === "readJob") {
+      const jobDir = args.jobDir;
+      if (typeof jobDir !== "string" || jobDir.length === 0) {
+        return toolError(id, "usage_error", "readJob requires arguments.jobDir (string path to a job dir)");
+      }
+      for (const key of Object.keys(args)) {
+        if (key !== "jobDir") return toolError(id, "usage_error", `readJob: unknown argument: ${key}`);
+      }
+      structured = readJobSummary(jobDir);
+    } else {
+      structured = await callStageTool(tool.name, args);
+    }
     return result(id, {
-      content: [{ type: "text", text: JSON.stringify(summary) }],
-      structuredContent: summary,
+      content: [{ type: "text", text: JSON.stringify(structured) }],
+      structuredContent: structured,
       isError: false,
     });
   } catch (e) {
@@ -225,7 +228,7 @@ function callTool(id: JsonRpcId, params: Record<string, unknown>): JsonRpcRespon
  * notifications (no response owed). Stateless: initialize is
  * answered the same on either transport, tools work without
  * ceremony — the spike measures transport, not session state. */
-export function handleMcpMessage(message: unknown): JsonRpcResponse | null {
+export async function handleMcpMessage(message: unknown): Promise<JsonRpcResponse | null> {
   if (typeof message !== "object" || message === null) {
     return rpcError(null, -32600, "invalid request: not an object");
   }
@@ -255,7 +258,7 @@ export function handleMcpMessage(message: unknown): JsonRpcResponse | null {
     case "tools/list":
       return result(id, { tools: MCP_TOOLS });
     case "tools/call":
-      return callTool(id, params);
+      return await callTool(id, params);
     default:
       if (isNotification) return null; // notifications/initialized, cancelled, ...
       return rpcError(id, -32601, `method not found: ${method}`);
@@ -264,14 +267,14 @@ export function handleMcpMessage(message: unknown): JsonRpcResponse | null {
 
 /** Parse + handle one text frame; a malformed frame is a
  * -32700 parse error and the server stays alive for the next. */
-export function handleMcpText(text: string): JsonRpcResponse | null {
+export async function handleMcpText(text: string): Promise<JsonRpcResponse | null> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return rpcError(null, -32700, "parse error: frame is not valid JSON");
   }
-  return handleMcpMessage(parsed);
+  return await handleMcpMessage(parsed);
 }
 
 /** stdio transport: newline-delimited JSON-RPC on stdin/stdout.
@@ -283,11 +286,17 @@ export async function serveMcpStdio(
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
+  // Serialized: a stage call (plan) must finish before the
+  // next frame is handled, so responses stay in call order
+  // even if a client pipelines.
+  let queue: Promise<void> = Promise.resolve();
   const dispatch = (line: string): void => {
     const trimmed = line.trim();
     if (!trimmed) return;
-    const response = handleMcpText(trimmed);
-    if (response) write(`${JSON.stringify(response)}\n`);
+    queue = queue.then(async () => {
+      const response = await handleMcpText(trimmed);
+      if (response) write(`${JSON.stringify(response)}\n`);
+    });
   };
   for await (const chunk of input) {
     buffer += decoder.decode(chunk, { stream: true });
@@ -298,6 +307,7 @@ export async function serveMcpStdio(
     }
   }
   if (buffer.trim()) dispatch(buffer);
+  await queue;
 }
 
 function isLocalOrigin(origin: string): boolean {
@@ -334,7 +344,7 @@ export async function mcpHttpHandler(req: Request): Promise<Response> {
       { status: 405, headers: { allow: "POST" } },
     );
   }
-  const response = handleMcpText(await req.text());
+  const response = await handleMcpText(await req.text());
   if (response === null) return new Response(null, { status: 202 });
   return Response.json(response);
 }
