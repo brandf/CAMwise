@@ -59,8 +59,26 @@
 // Scratch under TMPDIR or ~/workspace/tmp-scratch — /tmp never.
 // Chrome missing fails by name.
 //
+// Timeout budgets (v428confirmundoflake): named and coherent
+// — WAIT_APPROVAL_MS < CONFIRM_WAIT_MS < PROBE_TIMEOUT_MS <
+// TEST_TIMEOUT_MS. The flake this fixes: waitApproval matched
+// the first guides card in the DOM, which after the timeout
+// leg is that leg's expired card lingering until the next
+// panel poll; the approve click hit the stale card, the real
+// request was never decided, and with confirm wait (180s
+// product default) > probe timeout > per-test timeout bun
+// killed the test and its dangling server, cascading
+// ECONNREFUSED into the next leg. Cards are now matched by
+// this leg's job dir, budgets nest, and a beforeEach
+// health-check restarts a dead server/panel by name
+// (agent_confirm_undo_e2e_server_restarted) so one leg's
+// death cannot cascade. Pins:
+// server/agent_confirm_undo_e2e_budget.test.ts.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test server/agent_confirm_undo_e2e.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll, beforeAll, beforeEach, describe, expect, test,
+} from "bun:test";
 import { createHash } from "node:crypto";
 import {
   cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
@@ -92,6 +110,21 @@ const HAVE_BENCH =
 const SKIP = HAVE_BENCH
   ? ""
   : " (bench container fixture absent — copy it in read-only)";
+
+// Coherent timeout budgets (v428confirmundoflake), nested so
+// a failure surfaces by name at the innermost layer instead
+// of bun killing the test and its dangling server:
+//   panel card wait 60s (poll is ~2s; load margin)
+//   < confirm decision wait 90s (probe env override of the
+//     180s product default; card found+clicked before expiry)
+//   < MCP probe request 180s (decision wait + guides handler,
+//     ~0.5s unloaded on the bench container)
+//   < bun per-test 240s (probe + fixture copy + assertions).
+const WAIT_APPROVAL_MS = 60_000;
+const CONFIRM_WAIT_MS = 90_000;
+const PROBE_TIMEOUT_MS = 180_000;
+const TEST_TIMEOUT_MS = 240_000;
+const SETUP_TIMEOUT_MS = 180_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -129,7 +162,7 @@ async function evalJs(expression: string): Promise<any> {
   return r.result?.value;
 }
 
-async function waitFor(expression: string, what: string, timeoutMs = 15000): Promise<any> {
+async function waitFor(expression: string, what: string, timeoutMs = WAIT_APPROVAL_MS): Promise<any> {
   const deadline = Date.now() + timeoutMs;
   let last: any;
   while (Date.now() < deadline) {
@@ -195,10 +228,15 @@ function spawnProbe(
   writeFileSync(scriptPath, JSON.stringify(script));
   const proc = Bun.spawn(
     [process.execPath, join(REPO, "scripts", "mcp-client-probe.ts"),
-      "--transport", "stdio", "--script", scriptPath, "--timeout-ms", "120000"],
+      "--transport", "stdio", "--script", scriptPath,
+      "--timeout-ms", String(PROBE_TIMEOUT_MS)],
     {
       cwd: REPO, stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, TMPDIR: TMP, MLDXF_HOME: HOME, ...env },
+      env: {
+        ...process.env, TMPDIR: TMP, MLDXF_HOME: HOME,
+        CAMWISE_CONFIRM_TIMEOUT_MS: String(CONFIRM_WAIT_MS),
+        ...env,
+      },
     },
   );
   let isExited = false;
@@ -217,12 +255,21 @@ const approvalCard = () =>
   evalJs(`(() => { const c = document.querySelector('.agent-panel-approval');
     return c ? { id: c.dataset.approvalId, text: c.textContent } : null; })()`);
 
-async function waitApproval(tool: string): Promise<any> {
+async function waitApproval(tool: string, jobDir: string): Promise<any> {
+  // Match THIS leg's card by job dir (the card meta names
+  // job_dir): a previous leg's expired/decided card can linger
+  // in the DOM until the next panel poll, and clicking it
+  // approves nothing (v428confirmundoflake).
   return waitFor(
-    `(() => { const c = document.querySelector('.agent-panel-approval');
-      return c && c.textContent.includes(${JSON.stringify(tool)})
-        ? { id: c.dataset.approvalId, text: c.textContent } : null; })()`,
-    `panel approval card for ${tool}`,
+    `(() => { const tool = ${JSON.stringify(tool)};
+      const jobDir = ${JSON.stringify(jobDir)};
+      for (const c of document.querySelectorAll('.agent-panel-approval')) {
+        if (c.textContent.includes(tool) && c.textContent.includes(jobDir)) {
+          return { id: c.dataset.approvalId, text: c.textContent };
+        }
+      }
+      return null; })()`,
+    `panel approval card for ${tool} on ${jobDir}`,
   );
 }
 
@@ -233,52 +280,35 @@ function activityEntries(jobDir: string): any[] {
     .map((l) => JSON.parse(l));
 }
 
-beforeAll(async () => {
-  if (!HAVE_BENCH) return;
-  if (!existsSync(CHROME)) {
-    throw new Error(`agent_confirm_undo_e2e_chrome_missing: no Chromium at ${CHROME} (set CHROME)`);
-  }
-  rmSync(SCRATCH, { recursive: true, force: true });
-  mkdirSync(HOME, { recursive: true });
-  mkdirSync(TMP, { recursive: true });
-  const env = { ...process.env, MLDXF_HOME: HOME, TMPDIR: TMP };
-  const init = Bun.spawnSync(["bun", "camwise.ts", "init"], {
-    cwd: REPO, env, stdout: "pipe", stderr: "pipe",
-  });
-  if (init.exitCode !== 0) {
-    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
-  }
-  mkdirSync(JOBS, { recursive: true });
-  // Bench-home libraries (real t-track/clamps fixture): a fresh
-  // init home refuses guides by name (t_track_placeholder),
-  // which is not the leg under test.
-  const benchHome = join(REPO, "docs-v4", "bench", "home");
-  for (const f of ["machine.json", "clamps.json", "tools.json", "preferences.json"]) {
-    if (existsSync(join(benchHome, f))) {
-      cpSync(join(benchHome, f), join(HOME, f));
-    }
-  }
+const serverEnv = () => ({ ...process.env, MLDXF_HOME: HOME, TMPDIR: TMP });
 
-  serverProc = Bun.spawn(["bun", "run", "server/server.ts", "--port", String(PORT)], {
-    cwd: REPO, env, stdout: "pipe", stderr: "pipe",
-  });
-  const deadline = Date.now() + 30000;
+let startCount = 0;
+async function startServerAndPanel(): Promise<void> {
+  startCount += 1;
+  serverProc = Bun.spawn(
+    ["bun", "run", "server/server.ts", "--port", String(PORT)],
+    { cwd: REPO, env: serverEnv(), stdout: "pipe", stderr: "pipe" },
+  );
+  const deadline = Date.now() + CONFIRM_WAIT_MS;
   for (;;) {
     try {
       const r = await fetch(`${BASE}/api/health`);
       if (r.ok) break;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("server did not become healthy");
+    if (Date.now() > deadline) {
+      throw new Error("agent_confirm_undo_e2e_server_unhealthy: /api/health never ok");
+    }
     await sleep(250);
   }
 
   chromeProc = Bun.spawn([
     CHROME, "--headless=new", `--remote-debugging-port=${DEBUG_PORT}`,
-    "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(SCRATCH, "profile")}`,
+    "--no-sandbox", "--disable-gpu",
+    `--user-data-dir=${join(SCRATCH, `profile-${startCount}`)}`,
     "--window-size=1280,900", "about:blank",
   ], { stdout: "pipe", stderr: "pipe" });
   let wsUrl = "";
-  for (let i = 0; i < 30 && !wsUrl; i++) {
+  for (let i = 0; i < 120 && !wsUrl; i++) {
     await sleep(500);
     try {
       const list = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json();
@@ -309,7 +339,72 @@ beforeAll(async () => {
   await send("Page.enable");
   await send("Page.navigate", { url: `${BASE}/` });
   await waitFor(`!!document.getElementById('agent-panel')`, "agent panel");
-}, 90000);
+}
+
+async function ensureServerAlive(): Promise<void> {
+  if (!HAVE_BENCH) return;
+  let serverOk = false;
+  try {
+    const r = await fetch(`${BASE}/api/health`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    serverOk = r.ok;
+  } catch { /* dead */ }
+  let panelOk = false;
+  if (serverOk) {
+    try {
+      panelOk = await evalJs(`!!document.getElementById('agent-panel')`);
+    } catch { /* dead */ }
+  }
+  if (serverOk && panelOk) return;
+  console.log(
+    `agent_confirm_undo_e2e_server_restarted: serverOk=${serverOk} ` +
+    `panelOk=${panelOk} — restarting server+panel before leg`,
+  );
+  try { ws?.close(); } catch { /* already closed */ }
+  chromeProc?.kill();
+  serverProc?.kill();
+  await Promise.allSettled([chromeProc?.exited, serverProc?.exited]);
+  pending.clear();
+  await startServerAndPanel();
+}
+
+beforeAll(async () => {
+  if (!HAVE_BENCH) return;
+  if (!existsSync(CHROME)) {
+    throw new Error(`agent_confirm_undo_e2e_chrome_missing: no Chromium at ${CHROME} (set CHROME)`);
+  }
+  rmSync(SCRATCH, { recursive: true, force: true });
+  mkdirSync(HOME, { recursive: true });
+  mkdirSync(TMP, { recursive: true });
+  const env = { ...process.env, MLDXF_HOME: HOME, TMPDIR: TMP };
+  const init = Bun.spawnSync(["bun", "camwise.ts", "init"], {
+    cwd: REPO, env, stdout: "pipe", stderr: "pipe",
+  });
+  if (init.exitCode !== 0) {
+    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
+  }
+  mkdirSync(JOBS, { recursive: true });
+  // Bench-home libraries (real t-track/clamps fixture): a fresh
+  // init home refuses guides by name (t_track_placeholder),
+  // which is not the leg under test.
+  const benchHome = join(REPO, "docs-v4", "bench", "home");
+  for (const f of ["machine.json", "clamps.json", "tools.json", "preferences.json"]) {
+    if (existsSync(join(benchHome, f))) {
+      cpSync(join(benchHome, f), join(HOME, f));
+    }
+  }
+
+  await startServerAndPanel();
+}, SETUP_TIMEOUT_MS);
+
+// Cascade guard (v428confirmundoflake): one leg's death must
+// not fail the next leg with ECONNREFUSED. Before each leg,
+// health-check the server and panel; if either is dead,
+// restart both by name and reopen the panel.
+beforeEach(async () => {
+  await ensureServerAlive();
+}, SETUP_TIMEOUT_MS);
 
 afterAll(async () => {
   try { ws?.close(); } catch { /* already closed */ }
@@ -328,7 +423,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       const run = spawnProbe("approve", [
         { name: "guides", arguments: { jobDir, confirm: true } },
       ]);
-      const card = await waitApproval("guides");
+      const card = await waitApproval("guides", jobDir);
       expect(card.id).toBeTruthy();
       expect(card.text).toContain("confirm");
       // Blocked: client still running, job untouched.
@@ -344,7 +439,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(pendingApproval?.session_id).toBeTruthy();
 
       await evalJs(
-        `document.querySelector('.agent-panel-approval [data-action="approve"]').click()`,
+        `document.querySelector('.agent-panel-approval[data-approval-id="${card.id}"] [data-action="approve"]').click()`,
       );
       const { exit, lines } = await run.done;
       expect(exit).toBe(0);
@@ -368,7 +463,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       await evalJs(
         `document.querySelector('.agent-panel-undo[data-undo-id="${entry.undo_id}"] [data-action="undo"]').click()`,
       );
-      const undoDeadline = Date.now() + 15000;
+      const undoDeadline = Date.now() + WAIT_APPROVAL_MS;
       for (;;) {
         try {
           expectHashesEqual(hashJob(jobDir), before);
@@ -388,7 +483,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(repeat.status).toBe(409);
       expect(repeat.body.error).toBe("undo_already_undone");
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 
   test.skipIf(!HAVE_BENCH)(
@@ -399,7 +494,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       const run = spawnProbe("deny", [
         { name: "guides", arguments: { jobDir, confirm: true } },
       ]);
-      const card = await waitApproval("guides");
+      const card = await waitApproval("guides", jobDir);
       await evalJs(
         `document.querySelector('.agent-panel-approval[data-approval-id="${card.id}"] [data-action="deny"]').click()`,
       );
@@ -415,7 +510,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(entry?.error).toBe("confirmation_denied");
       expect(entry?.approval?.decision).toBe("denied");
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 
   test.skipIf(!HAVE_BENCH)(
@@ -426,7 +521,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       const run = spawnProbe("forged", [
         { name: "guides", arguments: { jobDir, confirm: true } },
       ]);
-      const card = await waitApproval("guides");
+      const card = await waitApproval("guides", jobDir);
       const unknown = await api("/api/agent/approvals/no-such-id", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -465,7 +560,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(call?.structured?.error).toBe("confirmation_forged");
       expectHashesEqual(hashJob(jobDir), before);
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 
   test.skipIf(!HAVE_BENCH)(
@@ -485,7 +580,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
         .find((e: any) => e.tool === "guides");
       expect(entry?.error).toBe("confirmation_timeout");
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 
   test.skipIf(!HAVE_BENCH)(
@@ -495,7 +590,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       const run = spawnProbe("intervening", [
         { name: "guides", arguments: { jobDir, confirm: true } },
       ]);
-      const card = await waitApproval("guides");
+      const card = await waitApproval("guides", jobDir);
       await evalJs(
         `document.querySelector('.agent-panel-approval[data-approval-id="${card.id}"] [data-action="approve"]').click()`,
       );
@@ -522,7 +617,7 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(unknown.status).toBe(404);
       expect(unknown.body.error).toBe("undo_not_found");
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 
   test.skipIf(!HAVE_BENCH)(
@@ -576,6 +671,6 @@ describe("confirmation ladder UI+enforcement, undo (V5.11b)", () => {
       expect(await approvalCard()).toBeNull();
       expect(pageExceptions).toEqual([]);
     },
-    90000,
+    TEST_TIMEOUT_MS,
   );
 });
