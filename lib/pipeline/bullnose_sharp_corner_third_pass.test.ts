@@ -75,29 +75,41 @@ describe("sharp plan corners after bull-nose (v427sharpplanthirdpass)", () => {
   test("sharp corners: third pass is a smaller bull-nose, corners named to R2.38", () => {
     const tp = planTools([pocket(0)], TOOLPLAN_DEFAULTS, 80);
     expect(tp.error).toBeNull();
-    const chosen = choosePlan(tp.plans)!;
-    const entries = chosen.layers.filter((l) => l.layer === "POCKET_D5.00");
+    // The EM12.70 candidate carries the explicit third pass.
+    const big = tp.plans.find((p) =>
+      p.layers.some((l) => l.kind === "rough" && l.tool_id === "EM12.70"),
+    )!;
+    expect(big).toBeDefined();
+    const entries = big.layers.filter((l) => l.layer === "POCKET_D5.00");
     expect(entries.map((l) => `${l.kind}:${l.tool_id}`)).toEqual([
       "rough:EM12.70",
       "finish:BR12.70R2.00",
       "finish:BR4.76R2.00",
     ]);
-    const third = chosen.tools.find((t) => t.id === "BR4.76R2.00")!;
+    const third = big.tools.find((t) => t.id === "BR4.76R2.00")!;
     expect(third.kind).toBe("bull-nose");
     expect(third.corner_radius_mm).toBe(2);
     expect(entries[2]!.note).toContain("third pass");
     expect(entries[2]!.note).toContain("corners to R2.38");
-    // Every candidate that carries the bull-nose pair and
-    // leaves corners above the third-pass radius carries the
-    // third pass too (base assignment, like the fillet
-    // finish itself — a plan without it does not make the
-    // part). The EM4.76 candidate is already at R2.38.
+    // Every candidate reaches R2.38 corners (base assignment,
+    // like the fillet finish itself — a plan without it does
+    // not make the part): either the third pass, or a rough
+    // already at the smallest bull-nose diameter. Ranking
+    // prices the extra tool change, so the chosen plan may be
+    // the EM4.76 candidate — same corner radius either way,
+    // and its note names the R2.38 left.
     for (const p of tp.plans) {
       const es = p.layers.filter((l) => l.layer === "POCKET_D5.00");
-      const rough = es.find((l) => l.kind === "rough")!;
-      if (rough.tool_id === "EM4.76") continue;
-      expect(es.some((l) => l.tool_id === "BR4.76R2.00")).toBe(true);
+      const minFinishR = Math.min(
+        ...es
+          .filter((l) => l.kind === "finish")
+          .map((l) => p.tools.find((t) => t.id === l.tool_id)!.dia_mm / 2),
+      );
+      expect(minFinishR).toBeCloseTo(4.7625 / 2, 9);
     }
+    const chosen = choosePlan(tp.plans)!;
+    const chosenEntries = chosen.layers.filter((l) => l.layer === "POCKET_D5.00");
+    expect(chosenEntries.map((l) => l.note).join("\n")).toContain("R2.38");
   });
 
   test("hostile: rounded R8 corners the bull-nose reaches gain no third pass", () => {
@@ -115,8 +127,11 @@ describe("sharp plan corners after bull-nose (v427sharpplanthirdpass)", () => {
   test("rounded R3 corners (below rough R, above third-pass R) get the third pass", () => {
     const tp = planTools([pocket(3)], TOOLPLAN_DEFAULTS, 80);
     expect(tp.error).toBeNull();
-    const chosen = choosePlan(tp.plans)!;
-    const entries = chosen.layers.filter((l) => l.layer === "POCKET_D5.00");
+    const big = tp.plans.find((p) =>
+      p.layers.some((l) => l.kind === "rough" && l.tool_id === "EM12.70"),
+    )!;
+    expect(big).toBeDefined();
+    const entries = big.layers.filter((l) => l.layer === "POCKET_D5.00");
     expect(entries.map((l) => l.tool_id)).toEqual(["EM12.70", "BR12.70R2.00", "BR4.76R2.00"]);
   });
 
@@ -160,7 +175,13 @@ describe("sharp plan corners after bull-nose (v427sharpplanthirdpass)", () => {
 
   test("generator: third contour reaches the corner offset, never outside the pocket", () => {
     const tp = planTools([pocket(0)], TOOLPLAN_DEFAULTS, 80);
-    const chosen = choosePlan(tp.plans)!;
+    // Fly the EM12.70 candidate explicitly: it is the one
+    // carrying the third-pass contour (the chosen plan may
+    // reach R2.38 via the small rough instead).
+    const chosen = tp.plans.find((p) =>
+      p.layers.some((l) => l.kind === "rough" && l.tool_id === "EM12.70"),
+    )!;
+    expect(chosen).toBeDefined();
     const dir = join(TMP, "job");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });

@@ -26218,6 +26218,52 @@ export function planTools(
               // cannot put material back.
               floor_stock_mm: filletRc,
             });
+            // Sharp plan corners (v427sharpplanthirdpass): the
+            // bull-nose finish rides at the rough diameter, so a
+            // plan corner tighter than the rough radius keeps
+            // its corner wedge uncut full-depth (60x40 sharp
+            // pocket, R2 fillet: sim stock_extra 148.1 mm3 at
+            // the corners) — finishVariant never sees this
+            // pocket, it already carries a rough+finish pair.
+            // The third pass is a SMALLER bull-nose finish with
+            // the same corner radius (smallest standard
+            // diameter below the rough that still carries the
+            // fillet, dia > 2*rc): its torus shapes the fillet
+            // exactly like the first finish, clearing the wedge
+            // down to its own radius with no gouge. A flat
+            // small-endmill contour to the floor would cut the
+            // fillet band along every wall (measured oopsie
+            // 132.2 mm3), so it is never the corner tool here.
+            // Like the fillet finish, the third pass is in the
+            // BASE assignment: a plan without it leaves intended
+            // material in the corners, and the tool change is
+            // priced in the ranking. Rounded corners the rough
+            // already reaches (corner >= roughR) and unknown
+            // corner records (null/NaN/negative) gain no pass.
+            // Island-clip cases (partial or rescued) keep their
+            // existing notes and gain no third pass: the clip
+            // pricing is per-loop for the first finish only.
+            // Where no third pass flies but corners are left
+            // (finish_corners off, or no smaller standard
+            // bull-nose carries the fillet), the finish note
+            // names the corner radius left — never silent.
+            const cornerR = L.est.corner_radius_mm ?? null;
+            const cornersLeft =
+              clip === null &&
+              typeof cornerR === "number" &&
+              Number.isFinite(cornerR) &&
+              cornerR >= 0 &&
+              cornerR < tool.dia_mm / 2.0;
+            const thirdDia = cornersLeft && wantFinish
+              ? emSizes
+                  .filter((d) => d < tool.dia_mm && filletRc < d / 2.0)
+                  .sort((a, b) => a - b)[0]
+              : undefined;
+            const cornerNote = !cornersLeft || thirdDia !== undefined
+              ? ""
+              : !wantFinish
+                ? `; corners left R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm (finish_corners off)`
+                : `; corners left R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm (no smaller bull-nose carries the R${pyFormatFixed(filletRc, 2)} mm fillet — needs dia > ${pyFormatFixed(2 * filletRc, 2)} mm)`;
             assigned.push({
               ...entry(
                 bnTool,
@@ -26226,7 +26272,8 @@ export function planTools(
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
                     : "") +
-                  (clip !== null ? rescuedNote(clip) : ""),
+                  (clip !== null ? rescuedNote(clip) : "") +
+                  cornerNote,
                 estMemo(`finish|${li}|${bnTool.id}`, () => estFinish(L, bnTool, st, layers)),
               ),
               ...(clip?.partial
@@ -26235,6 +26282,19 @@ export function planTools(
               depends_on_entry: assigned.length - 1, // after its rough pass
               depends_on: undefined,
             });
+            if (thirdDia !== undefined) {
+              const bnSmall = makeBullNosePlanTool(thirdDia, filletRc, st);
+              assigned.push({
+                ...entry(
+                  bnSmall,
+                  "finish",
+                  `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)`,
+                  estMemo(`finish|${li}|${bnSmall.id}`, () => estFinish(L, bnSmall, st, layers)),
+                ),
+                depends_on_entry: assigned.length - 1, // after the bull-nose finish
+                depends_on: undefined,
+              });
+            }
           } else {
             let singleNote = note;
             if (filletRc !== null && filletRc > 0) {
