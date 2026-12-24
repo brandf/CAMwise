@@ -62,6 +62,48 @@
 // helper covering its 3 tests — classified here, not
 // SIBLING_THREE, so the dispose/track assertions cover it).
 //
+// v428kernelcensus2 adjudication measurement (base de096a58,
+// Dec 24, 2026): census RED, +13 unclassified, not +12 —
+// the residual was named at v428basepinadjudicate (2bce2aee)
+// and v428plugnest (de096a58, this base) added the 13th
+// (inlay_plugnest) after it. 48 kernel-creating suites
+// found, 35 classified (32 tracked + sibling 3), 0 missing.
+// The 13 split into two classes, neither a bare afterAll
+// dispose of a shared kernel:
+// (a) Already tracked teardown, merely unclassified (6):
+// flip_probe (2 track sites, direct cmdPlan legs),
+// side_b_nonrect / side_b_sim_verify / side_b_toolpaths
+// (1 each at the shared plan helper's cmdPlan; suite kernel
+// itself only builds STEP fixtures in beforeAll, the
+// flip_registration form already classified),
+// vcarve_detect / vcarve_inlay (1 each at the shared
+// classify helper's classifyStep(kernel, ...), the heavy
+// leg that actually uses the suite kernel). All 6:
+// teardown.dispose(kernel) in afterAll, no bare/guarded
+// dispose. Adjudication: classify into the tracked bucket
+// at their measured track-site minima.
+// (b) Local-finally kernel (7): inlay_multipart,
+// inlay_plugnest, finish_boundary_raster,
+// finish_constant_scallop, nesting_default,
+// nesting_motion, true_shape_nesting. Each creates a
+// local `const kernel` inside beforeAll (120_000/180_000
+// hook), uses it only synchronously (import/translate/
+// compound/export STEP fixture building — no await between
+// createKernel and dispose, verified per file below), and
+// disposes it in the same try/finally. No leg ever holds
+// this kernel and afterAll never disposes it, so the
+// leg-timeout masking class cannot occur: a timeout cannot
+// abandon a synchronous block mid-flight, and the finally
+// runs before the hook yields. Forcing these through
+// tracked teardown would misclassify them (track would
+// guard nothing); adjudication: a third LOCAL_FINALLY
+// bucket whose leg pins the safe form (local const, single
+// dispose in finally, no await in between, no module-scope
+// kernel) so a future await/shared-kernel edit goes RED
+// and must reclassify. M1 encodes that evidence leg with
+// the census still RED (+13); M2 wires both classes into
+// the census expected set.
+//
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
@@ -125,6 +167,21 @@ const SIXTEEN: Record<string, number> = {
   "lib/app/flip_registration.test.ts": 1,
 };
 
+// Local-finally kernels (v428kernelcensus2 class (b) in the
+// header): local const kernel in beforeAll, synchronous use
+// only, disposed in the same try/finally; no leg holds it,
+// afterAll never disposes it. Not tracked teardown — the
+// leg below pins the safe form instead.
+const LOCAL_FINALLY = [
+  "lib/app/inlay_multipart.test.ts",
+  "lib/app/inlay_plugnest.test.ts",
+  "lib/pipeline/finish_boundary_raster.test.ts",
+  "lib/pipeline/finish_constant_scallop.test.ts",
+  "lib/pipeline/nesting_default.test.ts",
+  "lib/pipeline/nesting_motion.test.ts",
+  "lib/pipeline/true_shape_nesting.test.ts",
+];
+
 // Wired by v426disposelegtimeout (its own pin covers them).
 const SIBLING_THREE = [
   "lib/pipeline/finding6_startmm.test.ts",
@@ -162,6 +219,34 @@ describe("dispose-after-leg-timeout: other 16 suites use tracked teardown", () =
       const src = readFileSync(join(REPO, rel), "utf8");
       const sites = src.split("teardown.track(").length - 1;
       expect(sites >= min).toBe(true);
+    }
+  });
+
+  test("local-finally suites keep the sync try/finally form (no leg can hold the kernel)", () => {
+    for (const rel of LOCAL_FINALLY) {
+      const src = readFileSync(join(REPO, rel), "utf8");
+      const create = "const kernel = await createKernel();";
+      // Exactly one kernel, local to the hook — never a
+      // module-scope shared kernel an afterAll could delete
+      // under an abandoned leg.
+      expect(src.split(create).length - 1).toBe(1);
+      expect(src.includes("let kernel")).toBe(false);
+      expect(src.includes("teardown.dispose(kernel)")).toBe(false);
+      // Single dispose, in the finally of the try that
+      // immediately follows creation.
+      expect(src.split("kernel[Symbol.dispose]()").length - 1).toBe(1);
+      const seg = src.slice(
+        src.indexOf(create) + create.length,
+        src.indexOf("kernel[Symbol.dispose]()"),
+      );
+      expect(seg.includes("try {")).toBe(true);
+      expect(seg.includes("} finally {")).toBe(true);
+      // Synchronous use only between create and dispose: a
+      // leg/hook timeout cannot abandon a sync block, so the
+      // finally always runs before any yield. An await here
+      // reopens the masking class and must reclassify into
+      // tracked teardown.
+      expect(seg.includes("await")).toBe(false);
     }
   });
 });
