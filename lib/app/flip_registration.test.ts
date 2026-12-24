@@ -125,9 +125,18 @@ describe("v428flipreg flip registration (F2b)", () => {
         area_mm2: 900,
       },
     ]);
+    // Layout pin re-pinned decomposed (v428basepinadjudicate):
+    // shelf layout was [21.35, 119.05] (gap pairGap 17.70);
+    // nesting default NEc + motion adjudication NEd choose
+    // true_shape here (area -6.23%, Plan A -1.72%, combined
+    // 0.922), P02 rotates 90 deg (40x50) and polygon
+    // separation carries the NEb sampled-arc guard
+    // NEST_GUARD_MM 0.01: gap 17.71, x = 21.35+80+17.71.
+    expect(job.nesting?.chosen).toBe("true_shape");
+    expect(job.layout[1].rotate_z_deg).toBe(90);
     expect(job.layout.map((l: Obj) => [l.x_mm, l.y_mm])).toEqual([
       [21.35, 21.35],
-      [119.05, 21.35],
+      [119.06, 21.35],
     ]);
 
     // The registration plan rides the job.

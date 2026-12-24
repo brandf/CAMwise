@@ -60,7 +60,7 @@
 // same single sim run (buildSeekData, ts/sim_seek.ts).
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  prepareSim, heightAt, arcStepDeg,
+  prepareSim, heightAt, arcStepDeg, simulateRangeIntervals,
 } from "./sim.ts";
 import type { DexelGrid, PreparedSim } from "./sim.ts";
 import { buildSeekDataToSink, replayDeltaLog, checkpointIndex, serializeGridSnapshotTo, snapshotFileName, snapshotBytes, tierDigestFor, DELTA_FILE, CHECKPOINT_CUT_SECONDS } from "./sim_seek.ts";
@@ -73,7 +73,7 @@ import { jobNeedsSideBVerify, verifySideBSim } from "./side_b_sim.ts";
 import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
-import type { FlatMove } from "./moves.ts";
+import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
 import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
@@ -888,11 +888,77 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       );
     }
 
-    // Intended-floor map F (init = stock top: uncovered = uncut).
-    let F = new Float32Array(grid.heights.length);
-    F.fill(grid.topMm);
-
     const tp = simJob.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[]; step_overcut?: unknown };
+
+    // Per-setup check A (v428basepinadjudicate): a two-sided
+    // job's side-A and side-B programs live in different
+    // frames (side B mirrored through the flip datum), so
+    // simulating/verdicting both setups in one grid + one F
+    // superimposes mirror-image points: a side-A cut gouges
+    // a side-B expectation wherever the frames overlap in
+    // sheet coordinates (measured: rect side-B e2e, P01
+    // side-A through-drill disc vs P02 mirrored side-B tab
+    // strip, 318 false gouge columns worst 3 mm, side_b_sim
+    // residual clean). When side-B layers/ops are present,
+    // heights and F are built per setup (interval sim of
+    // that setup's moves only, same grid/pitch mapping as
+    // the merged replay above) and every layer probe +
+    // the global no-gouge check verdicts in its own frame.
+    // The merged grid/seek log above is unchanged (playback
+    // record); one-sided jobs take the identical path.
+    type Setup = "A" | "B";
+    const setupOfLayer = (l: { side?: string }): Setup =>
+      l.side === "B" ? "B" : "A";
+    const opSetup = (i: number): Setup =>
+      (tp.operations[i] as { side?: unknown } | undefined)?.side === "B"
+        ? "B" : "A";
+    const perSetup = loaded.layers.some((l) => l.side === "B")
+      && (tp.operations ?? []).some(
+        (o) => (o as { side?: unknown }).side === "B");
+    let heightsBySetup: Record<Setup, Float32Array> | null = null;
+    let fBySetup: Record<Setup, Float32Array> | null = null;
+    let mergedHeights: Float32Array | null = null;
+    if (perSetup) {
+      mergedHeights = Float32Array.from(grid.heights);
+      const heightsFor = (setup: Setup): Float32Array => {
+        const opRemap = new Map<number, number>();
+        const operations = flat.operations.filter((op) => {
+          if (opSetup(op.index) !== setup) return false;
+          opRemap.set(op.index, opRemap.size);
+          return true;
+        });
+        const moves = flat.moves
+          .filter((m) => opRemap.has(m.opIndex))
+          .map((m, i) => ({ ...m, index: i, opIndex: opRemap.get(m.opIndex)! }));
+        const subFlat: FlatToolpaths = {
+          moves, operations,
+          totalSeconds: flat.totalSeconds,
+          clearanceZ: flat.clearanceZ,
+          timeAtMoveStart: flat.timeAtMoveStart,
+        };
+        const setupGrid = createSimGrid(
+          prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
+        simulateRangeIntervals(
+          setupGrid, subFlat, tools, 0, moves.length, null, signal);
+        const fine = gridToHeights(setupGrid);
+        return setupGrid.nx === grid.nx && setupGrid.ny === grid.ny
+          ? fine
+          : downsampleHeights(fine, setupGrid.nx, setupGrid.ny, grid.nx, grid.ny);
+      };
+      heightsBySetup = { A: heightsFor("A"), B: heightsFor("B") };
+      const freshF = (): Float32Array => {
+        const f = new Float32Array(grid.heights.length);
+        f.fill(grid.topMm);
+        return f;
+      };
+      fBySetup = { A: freshF(), B: freshF() };
+    }
+
+    // Intended-floor map F (init = stock top: uncovered = uncut).
+    // Per-setup jobs rebind F (and grid.heights) per layer below.
+    let F = fBySetup ? fBySetup.A : new Float32Array(grid.heights.length);
+    if (!fBySetup) F.fill(grid.topMm);
+    let currentSetup: Setup = "A";
     const entriesByLayer = new Map<string, OpEntry[]>();
     for (const op of tp.operations ?? []) {
       if (!entriesByLayer.has(op.layer)) entriesByLayer.set(op.layer, []);
@@ -945,12 +1011,27 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // 10 columns within 0.01 mm of the offset wall, cut 1.5 mm
     // below an F that says uncut). Collected during the F build,
     // consumed by the global check's boundary set below.
-    const overcutWalls: Pt[][] = [];
+    const overcutWalls: { pts: Pt[]; setup: Setup }[] = [];
+    // Step-overcut excuse regions are frame-bound too: a
+    // declared into region from the other setup must not
+    // lower this setup's F (same cross-frame rule as above).
+    const setupByLayerName = new Map(
+      loaded.layers.map((l) => [l.layer, setupOfLayer(l)]));
+    const stepOvercutLayersFor = (setup: Setup): StepOvercutLayerInfo[] =>
+      perSetup
+        ? stepOvercutLayers.filter(
+            (l) => setupByLayerName.get(l.layer) === setup)
+        : stepOvercutLayers;
 
     for (const jl of loaded.layers) {
       // Cancellation lands per layer (V4.10 slice C) — the
       // sweep itself checks every 1024 moves via simulateRange.
       throwIfCancelled(signal);
+      currentSetup = setupOfLayer(jl);
+      if (fBySetup && heightsBySetup) {
+        F = fBySetup[currentSetup];
+        grid.heights.set(heightsBySetup[currentSetup]);
+      }
       const entries = entriesByLayer.get(jl.layer) ?? [];
       const skipped = skippedByLayer.get(jl.layer) ?? new Set<number>();
       const res: LayerResult = {
@@ -1012,7 +1093,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             // the effective wall is a boundary column, exactly as
             // for a design wall.
             const shiftedPts = shifted ? loopPointsFine({ segs: shifted }, pitch) : loopPtsFineList[li]!;
-            if (shifted) overcutWalls.push(shiftedPts);
+            if (shifted) overcutWalls.push({ pts: shiftedPts, setup: currentSetup });
             polys.push(shiftedPts);
           } else {
             polys.push(loopPtsFineList[li]!);
@@ -1027,7 +1108,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             layer: jl.layer, operation: jl.operation, part: jl.part,
             floorMm: floor,
             loops: jl.loops.filter((loop, li) => loop.closed && !skipped.has(li)),
-          }, stepOvercutLayers);
+          }, stepOvercutLayersFor(currentSetup));
         }
         if (!polys.length) {
           res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
@@ -1524,119 +1605,124 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // separately and reported, never silently dropped.
     const sagitta = pitch / 4;
     const boundaryTol = sagitta + pitch / 2;
-    const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number; index?: SimLoopIndex | null }[] = [];
-    for (const jl of loaded.layers) {
-      for (const loop of jl.loops) {
-        const pts = loopPointsFine(loop, pitch);
-        if (!pts.length) continue;
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-        for (const p of pts) {
-          if (p.x < x0) x0 = p.x;
-          if (p.x > x1) x1 = p.x;
-          if (p.y < y0) y0 = p.y;
-          if (p.y > y1) y1 = p.y;
-        }
-        loopPtsAll.push({ pts, x0, x1, y0, y1 });
-      }
-    }
-    // B24: the overcut walls join the boundary set — a column
-    // within the band of the effective (offset) wall is a boundary
-    // column, exactly as for a design wall. Without this the
-    // chord-vs-chord disagreement at the offset wall (the sim's
-    // toolpath chord reaches a sagitta past it, the fill's chord
-    // polygon stops a sagitta short) flags knife-edge columns as
-    // gouge.
-    for (const pts of overcutWalls) {
-      if (!pts.length) continue;
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-      for (const p of pts) {
-        if (p.x < x0) x0 = p.x;
-        if (p.x > x1) x1 = p.x;
-        if (p.y < y0) y0 = p.y;
-        if (p.y > y1) y1 = p.y;
-      }
-      loopPtsAll.push({ pts, x0, x1, y0, y1 });
-    }
-    const isBoundary = (x: number, y: number): boolean => {
-      const p = { x, y };
-      for (const l of loopPtsAll) {
-        if (x < l.x0 - boundaryTol || x > l.x1 + boundaryTol || y < l.y0 - boundaryTol || y > l.y1 + boundaryTol) continue;
-        if (l.index === undefined) l.index = simPolyIndex(l.pts, boundaryTol);
-        const near = l.index?.within(p, boundaryTol, false)
-          ?? distToLoop(p, l.pts) < boundaryTol;
-        if (near) return true;
-      }
-      return false;
-    };
+    // Per-setup verdicts (see perSetup above): each setup's
+    // heights are checked against that setup's F with that
+    // setup's boundary walls only. One-sided jobs run the
+    // single "A" pass on the merged grid/F, unchanged.
     let gougeColumns = 0;
     let boundaryColumns = 0;
     let worstGouge = 0;
     const gougeSample: string[] = [];
     let gougeSeen = 0;
-    for (let i = 0; i < grid.heights.length; i++) {
-      const d = grid.heights[i] - F[i];
-      if (d < -tol) {
-        const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-        const cx = grid.x0 + (gx + 0.5) * grid.pitchMm;
-        const cy = grid.y0 + (gy + 0.5) * grid.pitchMm;
-        if (isBoundary(cx, cy)) { boundaryColumns++; continue; }
-        gougeColumns++;
-        if (-d > worstGouge) worstGouge = -d;
-        if (process.env.SIM_VERIFY_DEBUG) {
-          gougeSeen++;
-          // Spread the samples across the grid (every ~75th gouge
-          // column) instead of the first 20 in index order, so the
-          // samples show every region, not just the lowest rows.
-          if (gougeSample.length < 20 && gougeSeen % 75 === 1) {
-            gougeSample.push(`(${cx.toFixed(2)},${cy.toFixed(2)}) h=${grid.heights[i].toFixed(2)} F=${F[i].toFixed(2)}`);
+    const setupsToCheck: Setup[] = perSetup ? ["A", "B"] : ["A"];
+    for (const setup of setupsToCheck) {
+      const heights = heightsBySetup ? heightsBySetup[setup] : grid.heights;
+      const setupF = fBySetup ? fBySetup[setup] : F;
+      const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number; index?: SimLoopIndex | null }[] = [];
+      const pushWall = (pts: Pt[]) => {
+        if (!pts.length) return;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (const pt of pts) {
+          if (pt.x < x0) x0 = pt.x;
+          if (pt.x > x1) x1 = pt.x;
+          if (pt.y < y0) y0 = pt.y;
+          if (pt.y > y1) y1 = pt.y;
+        }
+        loopPtsAll.push({ pts, x0, x1, y0, y1 });
+      };
+      for (const jl of loaded.layers) {
+        if (perSetup && setupOfLayer(jl) !== setup) continue;
+        for (const loop of jl.loops) pushWall(loopPointsFine(loop, pitch));
+      }
+      // B24: the overcut walls join the boundary set — a column
+      // within the band of the effective (offset) wall is a boundary
+      // column, exactly as for a design wall. Without this the
+      // chord-vs-chord disagreement at the offset wall (the sim's
+      // toolpath chord reaches a sagitta past it, the fill's chord
+      // polygon stops a sagitta short) flags knife-edge columns as
+      // gouge.
+      for (const wall of overcutWalls) {
+        if (perSetup && wall.setup !== setup) continue;
+        pushWall(wall.pts);
+      }
+      const isBoundary = (x: number, y: number): boolean => {
+        const pt = { x, y };
+        for (const l of loopPtsAll) {
+          if (x < l.x0 - boundaryTol || x > l.x1 + boundaryTol || y < l.y0 - boundaryTol || y > l.y1 + boundaryTol) continue;
+          if (l.index === undefined) l.index = simPolyIndex(l.pts, boundaryTol);
+          const near = l.index?.within(pt, boundaryTol, false)
+            ?? distToLoop(pt, l.pts) < boundaryTol;
+          if (near) return true;
+        }
+        return false;
+      };
+      const setupTag = perSetup ? `${setup}:` : "";
+      let setupGouge = 0;
+      for (let i = 0; i < heights.length; i++) {
+        const d = heights[i] - setupF[i];
+        if (d < -tol) {
+          const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+          const cx = grid.x0 + (gx + 0.5) * grid.pitchMm;
+          const cy = grid.y0 + (gy + 0.5) * grid.pitchMm;
+          if (isBoundary(cx, cy)) { boundaryColumns++; continue; }
+          gougeColumns++;
+          setupGouge++;
+          if (-d > worstGouge) worstGouge = -d;
+          if (process.env.SIM_VERIFY_DEBUG) {
+            gougeSeen++;
+            // Spread the samples across the grid (every ~75th gouge
+            // column) instead of the first 20 in index order, so the
+            // samples show every region, not just the lowest rows.
+            if (gougeSample.length < 20 && gougeSeen % 75 === 1) {
+              gougeSample.push(`${setupTag}(${cx.toFixed(2)},${cy.toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
+            }
           }
         }
       }
-    }
-    if (process.env.SIM_VERIFY_DEBUG) {
-      console.error(`[debug] gouge samples: ${gougeSample.join(" ")}`);
-      console.error(`[debug] boundary columns (within ${boundaryTol.toFixed(4)} mm of a loop wall, excused): ${boundaryColumns}`);
-      const isRealGouge = (i: number): boolean => {
-        if (grid.heights[i] - F[i] >= -tol) return false;
-        const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-        return !isBoundary(grid.x0 + (gx + 0.5) * grid.pitchMm, grid.y0 + (gy + 0.5) * grid.pitchMm);
-      };
-      const byF = new Map<string, number>();
-      const byH = new Map<string, number>();
-      for (let i = 0; i < grid.heights.length; i++) {
-        if (isRealGouge(i)) {
-          byF.set(F[i].toFixed(2), (byF.get(F[i].toFixed(2)) ?? 0) + 1);
-          byH.set(grid.heights[i].toFixed(2), (byH.get(grid.heights[i].toFixed(2)) ?? 0) + 1);
-        }
-      }
-      console.error(`[debug] gouge by F: ${[...byF.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
-      const topH = [...byH.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
-      console.error(`[debug] gouge by h (top 8): ${topH.map(([k, v]) => `${k}:${v}`).join(" ")}`);
-      const byCell = new Map<string, number>();
-      for (let i = 0; i < grid.heights.length; i++) {
-        if (isRealGouge(i)) {
+      if (process.env.SIM_VERIFY_DEBUG) {
+        const isRealGouge = (i: number): boolean => {
+          if (heights[i] - setupF[i] >= -tol) return false;
+          const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+          return !isBoundary(grid.x0 + (gx + 0.5) * grid.pitchMm, grid.y0 + (gy + 0.5) * grid.pitchMm);
+        };
+        const byF = new Map<string, number>();
+        const byH = new Map<string, number>();
+        const byCell = new Map<string, number>();
+        for (let i = 0; i < heights.length; i++) {
+          if (!isRealGouge(i)) continue;
+          byF.set(setupF[i].toFixed(2), (byF.get(setupF[i].toFixed(2)) ?? 0) + 1);
+          byH.set(heights[i].toFixed(2), (byH.get(heights[i].toFixed(2)) ?? 0) + 1);
           const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
           const cx = Math.floor((grid.x0 + (gx + 0.5) * grid.pitchMm) / 10) * 10;
           const cy = Math.floor((grid.y0 + (gy + 0.5) * grid.pitchMm) / 10) * 10;
           const key = `${cx},${cy}`;
           byCell.set(key, (byCell.get(key) ?? 0) + 1);
         }
-      }
-      console.error(`[debug] gouge by 10mm cell: ${[...byCell.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
-      // When the count is small, list every column: a residual
-      // handful is usually a boundary artefact, and the list is
-      // what diagnoses it.
-      if (gougeColumns <= 50) {
-        const all: string[] = [];
-        for (let i = 0; i < grid.heights.length; i++) {
-          if (isRealGouge(i)) {
+        console.error(`[debug] gouge by F (${setup}): ${[...byF.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
+        const topH = [...byH.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+        console.error(`[debug] gouge by h (top 8, ${setup}): ${topH.map(([k, v]) => `${k}:${v}`).join(" ")}`);
+        console.error(`[debug] gouge by 10mm cell (${setup}): ${[...byCell.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
+        // When the count is small, list every column: a residual
+        // handful is usually a boundary artefact, and the list is
+        // what diagnoses it.
+        if (setupGouge > 0 && setupGouge <= 50) {
+          const all: string[] = [];
+          for (let i = 0; i < heights.length; i++) {
+            if (!isRealGouge(i)) continue;
             const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-            all.push(`(${(grid.x0 + (gx + 0.5) * grid.pitchMm).toFixed(2)},${(grid.y0 + (gy + 0.5) * grid.pitchMm).toFixed(2)}) h=${grid.heights[i].toFixed(2)} F=${F[i].toFixed(2)}`);
+            all.push(`${setupTag}(${(grid.x0 + (gx + 0.5) * grid.pitchMm).toFixed(2)},${(grid.y0 + (gy + 0.5) * grid.pitchMm).toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
           }
+          console.error(`[debug] gouge all (${setupGouge}, ${setup}): ${all.join(" ")}`);
         }
-        console.error(`[debug] gouge all (${gougeColumns}): ${all.join(" ")}`);
       }
     }
+    if (process.env.SIM_VERIFY_DEBUG) {
+      console.error(`[debug] gouge samples: ${gougeSample.join(" ")}`);
+      console.error(`[debug] boundary columns (within ${boundaryTol.toFixed(4)} mm of a loop wall, excused): ${boundaryColumns}`);
+    }
+    // Restore the merged heights the layer loop rebound per
+    // setup; downstream sections read the merged grid.
+    if (mergedHeights) grid.heights.set(mergedHeights);
 
     const plan = job.tool_plan as { chosen?: unknown; plans?: { id?: unknown; total_seconds?: number }[] } | undefined;
     const planTotal = (plan?.plans ?? []).find((p) => p.id === plan?.chosen)?.total_seconds;

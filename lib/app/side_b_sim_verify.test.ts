@@ -47,7 +47,7 @@
 // physical points (mirror images) — check A must verdict
 // each setup in its own frame, never superimpose A cuts on
 // B expectations. The hostile leg below guards the fix
-// against blanket excuse: a same-setup (side-B) profile
+// against blanket excuse: a same-setup (side-B) pocket
 // shift still gouges by name.
 //
 // Run: bun test lib/app/side_b_sim_verify.test.ts
@@ -308,16 +308,18 @@ describe("v428sidebsimverify side-B sim+verify (F2d)", () => {
     expect(body.sim.side_b_sim.failures[0].code).toBe("side_b_outline_degenerate");
   }, 300_000);
 
-  test("hostile: same-setup side-B profile shift still gouges by name (no blanket cross-frame excuse)", async () => {
+  test("hostile: same-setup side-B pocket shift still gouges by name (no blanket cross-frame excuse)", async () => {
     const dir = await planGuidesToolpaths(twoSidedStep, "bshift");
     const job = readJob(dir);
-    // Shift P02's whole side-B profile program 2 mm in +x
-    // (side-B frame): the kerf now cuts inside the mirrored
-    // outline — a real same-setup gouge the per-setup
-    // verdict must keep naming sim_mismatch.
+    // Shift P01's side-B pocket program 2 mm in +x (side-B
+    // frame): the pocket now cuts outside its mirrored
+    // footprint where F expects uncut stock — a real
+    // same-setup gouge the per-setup verdict must keep
+    // naming. (A profile shift is not used: profile F
+    // kerf follows the moves by design, check B names it.)
     let shifted = 0;
     for (const op of job.toolpaths.operations) {
-      if (op.side !== "B" || op.layer !== "P02_P02__PROFILE_THRU") continue;
+      if (op.side !== "B" || op.layer !== "P01_P01__SIDE_B_POCKET_D4.00") continue;
       for (const m of op.moves) { m.x += 2; shifted++; }
     }
     expect(shifted).toBeGreaterThan(0);
@@ -326,10 +328,11 @@ describe("v428sidebsimverify side-B sim+verify (F2d)", () => {
     expect(body.ok).toBe(false);
     expect(body.verified).not.toBe(true);
     // Check-A gouge columns are the assertion; the named
-    // error may be the side-B code (stock_oopsie) which
-    // takes precedence in the envelope when both fail.
+    // error may be the side-B code (side_b_leftover /
+    // stock_oopsie) which takes precedence in the envelope
+    // when both fail.
     expect(body.global.gouge_columns).toBeGreaterThan(0);
-    expect(body.error).toMatch(/sim_mismatch|stock_oopsie/);
+    expect(body.error).toMatch(/sim_mismatch|stock_oopsie|side_b_/);
   }, 300_000);
 
   test("one-sided control: no side-B surface, verify unchanged", async () => {

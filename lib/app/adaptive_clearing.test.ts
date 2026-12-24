@@ -435,17 +435,27 @@ describe(`adaptive e2e pipeline (bench container)${SKIP}`, () => {
       expect(ea.maxDeg).toBeLessThan(eo.maxDeg);
       expect(ea.meanDeg).toBeLessThan(eo.meanDeg);
       // Default leg: morph flown, sim clean, motion and
-      // engagement at the ADb measured pins (off 269.1 s /
-      // max 145 deg; default 274.7 s / max 85 deg mean 60.1;
-      // engagement 2.54 leg slower still).
+      // engagement at the measured pins (off max 145 deg;
+      // default max 85 deg mean 60.1; engagement 2.54 leg
+      // slower still). Motion pins re-pinned decomposed
+      // (v428basepinadjudicate): ADb pins off 269.1 /
+      // default 274.7 predate F2e (v428sidebnonrect) flying
+      // the container P02 non-rect bottom pocket on side B
+      // (at ADb named NOT FLOWN under the F2c rect gate).
+      // Off 269.1 -> 329.3 (+60.2 = registration bore 18.26
+      // + side-B pocket 37.04 + 4.89 profile-deferred-to-B /
+      // order travel in pre-existing layers, 273.99 vs
+      // 269.1); default 274.7 -> 335.4 (+60.7 = same side-B
+      // program + side-B pocket morph premium 0.41 + A
+      // morph/travel 0.16 net of ADc chip-thinning feed-up).
       const dfltOps = pocketOps(dflt.job);
       expect(dfltOps[0].notes.join(" ")).toContain("adaptive clearing");
       expect(dfltOps[0].notes.join(" ")).not.toContain("fallback");
       const dbody = simVerifyEnvelope(dflt.out) as Obj;
       expect(dbody.counts.failed_probes).toBe(0);
       expect(dbody.global.gouge_columns).toBe(0);
-      expect(off.job.toolpaths.motion_time_s).toBe(269.1);
-      expect(dflt.job.toolpaths.motion_time_s).toBe(274.7);
+      expect(off.job.toolpaths.motion_time_s).toBe(329.3);
+      expect(dflt.job.toolpaths.motion_time_s).toBe(335.4);
       expect(on.job.toolpaths.motion_time_s).toBeGreaterThan(
         dflt.job.toolpaths.motion_time_s,
       );
