@@ -3745,7 +3745,38 @@ export interface InlayPairJobRecord {
     male_layer: string;
     pocket_depth_mm: number;
     proud_mm: number;
+    /** Multi-part split only (VCd, v428inlaymultipart):
+     * the part this pair belongs to, glue/start measured
+     * per part, and the female opening / original male /
+     * nested plug bboxes (plug fit = male inset from
+     * female by the glue gap; plug bbox is its nested
+     * placement on the plug sheet). Absent single-part. */
+    part?: string;
+    glue_gap_mm?: number;
+    start_depth_mm?: number;
+    female_bbox_mm?: [number, number, number, number] | null;
+    male_bbox_mm?: [number, number, number, number] | null;
+    plug_bbox_mm?: [number, number, number, number] | null;
   }[];
+  /** Multi-part split only (VCd): the female job is the
+   * multi-part sheet (female_parts in layout order) and
+   * the plug job is a flat nested sheet at these
+   * placements. Absent on the single-part VCc split. */
+  multipart?: boolean;
+  female_parts?: string[];
+  plug_layout?: {
+    sheet_mm: [number, number];
+    margin_mm: number;
+    gap_mm: number;
+    placements: {
+      male_layer: string;
+      part: string;
+      x_mm: number;
+      y_mm: number;
+      w_mm: number;
+      d_mm: number;
+    }[];
+  };
 }
 
 /** The V5.9 handoff provenance record (see Job.design_handoff). */

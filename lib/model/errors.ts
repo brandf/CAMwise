@@ -137,6 +137,9 @@ export type CamwiseErrorName =
   | "inlay_plug_job_unsupported_shape"
   | "inlay_plug_job_unwritable"
   | "inlay_plug_job_rerun_unsupported"
+  // Multi-part inlay split (v428inlaymultipart, VCd): the
+  // nested plug pack cannot fit the given material.
+  | "inlay_plug_job_plug_oversize"
   // planning
   | "fit_error"
   | "plan_failed"

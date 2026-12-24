@@ -39,13 +39,26 @@
 // plug-role job simulates its male ops, a legacy unsplit
 // pair job keeps the VCb separate-stock exclusion).
 //
-// Scope: single-part (flat) jobs. A multi-part pair, a pair
-// with toolpaths already generated, or a shape the split
-// cannot prove (sheets/flip) refuses by name before any
-// swap rather than emitting an uncuttable pair — plan the
-// sign part alone, or turn vcarve.inlay off. No male/female
-// pair layers: null, byte-identical path (inlay off/absent
-// and the inlay_pair_unavailable plain classification).
+// Scope: single-part (flat) jobs keep the VCc same-
+// footprint plug blank. Multi-part jobs (VCd,
+// v428inlaymultipart): the female job stays the multi-part
+// sheet (parts/layout/suggested unchanged, males removed
+// from layers/parts/tool plans/manifests/per-part dirs/
+// flags) and the plug sibling is a flat nested sheet —
+// only the male layers, DXF entities translated to
+// shelf-packed placements (clamp margin + spacing gap,
+// sheet area minimized over candidate row widths) on
+// plug_stock_mm stock, provenance extended per pair (part,
+// glue/start measured per part, female/original-male/
+// nested-plug bboxes, plug layout). A plug pack that
+// cannot fit the given material refuses
+// inlay_plug_job_plug_oversize. A pair with toolpaths
+// already generated, or a shape the split cannot prove
+// (sheets/flip, degenerate/missing male geometry) refuses
+// by name before any swap rather than emitting an
+// uncuttable pair. No male/female pair layers: null,
+// byte-identical path (inlay off/absent and the
+// inlay_pair_unavailable plain classification).
 
 import { createHash } from "node:crypto";
 import {
@@ -54,6 +67,9 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CamwiseError, type InlayPairJobRecord } from "../model/index.ts";
+import {
+  extractEntities, writeDxf, type DxfEntity,
+} from "../geometry/index.ts";
 import { formatToolPlanReport } from "../pipeline/index.ts";
 import {
   canonicalJsonBytes, collectOutputs, makeTempSibling,
@@ -244,13 +260,26 @@ function splitReport(
   const stock = job.stock ?? {};
   const w = (stock.x_max ?? 0) - (stock.x_min ?? 0);
   const d = (stock.y_max ?? 0) - (stock.y_min ?? 0);
-  const lines: string[] = [
-    `# ${title}`,
-    "",
-    `Stock: ${fmt(w)} x ${fmt(d)} x ${fmt(stock.thickness ?? 0)} mm, ` +
-      `Z ${fmt(stock.z_min ?? 0)}..${fmt(stock.z_max ?? 0)}`,
-    "",
-  ];
+  const lines: string[] = [`# ${title}`, ""];
+  if (typeof stock.thickness === "number") {
+    lines.push(
+      `Stock: ${fmt(w)} x ${fmt(d)} x ${fmt(stock.thickness)} mm, ` +
+        `Z ${fmt(stock.z_min ?? 0)}..${fmt(stock.z_max ?? 0)}`,
+      "",
+    );
+  }
+  if (Array.isArray(job.parts) && job.parts.length > 0) {
+    lines.push(`Parts (${job.parts.length}):`, "");
+    for (const part of job.parts as Obj[]) {
+      lines.push(
+        `- ${part.name}: layers ${(part.layers ?? []).join(", ")}` +
+          (typeof part.x_mm === "number"
+            ? ` at (${fmt(part.x_mm)}, ${fmt(part.y_mm ?? 0)})`
+            : ""),
+      );
+    }
+    lines.push("");
+  }
   if (job.material) {
     lines.push(
       `Material: ${job.material.x} x ${job.material.y} x ${job.material.thickness} mm.`,
@@ -260,7 +289,9 @@ function splitReport(
     const s = job.suggested_material;
     lines.push(
       `Material: none given — suggested ${s.x} x ${s.y} x ${s.thickness} mm ` +
-        `(footprint rounded up to 10 mm).`,
+        (Array.isArray(job.parts) && job.parts.length > 0
+          ? `(multi-part sheet footprint rounded up to 10 mm).`
+          : `(footprint rounded up to 10 mm).`),
       "",
     );
   }
@@ -343,6 +374,219 @@ function publishSide(
   writeFileSync(join(dir, "manifest.json"), blob);
 }
 
+interface PlugPlacement {
+  male: PairLayer;
+  bbox: [number, number, number, number];
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+}
+
+interface PlugPack {
+  placements: PlugPlacement[];
+  sheetW: number;
+  sheetH: number;
+  margin: number;
+  gap: number;
+}
+
+/** Shelf-pack the male plug bboxes on plug stock (VCd):
+ * clamp margin + spacing gap, rows in height order, sheet
+ * area minimized over candidate row widths. A given
+ * material bounds the sheet in either blank orientation —
+ * a pack that cannot fit refuses inlay_plug_job_plug_
+ * oversize by name, never a plug sheet the operator's
+ * blank cannot hold. */
+function packPlugs(job: Obj, males: PairLayer[]): PlugPack {
+  const margin =
+    typeof job.clamp_margin_mm === "number" &&
+    Number.isFinite(job.clamp_margin_mm) && job.clamp_margin_mm >= 0
+      ? job.clamp_margin_mm
+      : 15;
+  const gapRaw = job.spacing?.gap_mm;
+  const gap = Math.max(
+    10,
+    typeof gapRaw === "number" && Number.isFinite(gapRaw) ? gapRaw : 10,
+  );
+  const items = males.map((male) => {
+    const bbox = male.layer.est?.bbox_mm;
+    if (
+      !Array.isArray(bbox) || bbox.length !== 4 ||
+      bbox.some((v: unknown) => typeof v !== "number" || !Number.isFinite(v)) ||
+      !(bbox[2] > bbox[0]) || !(bbox[3] > bbox[1])
+    ) {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: male plug layer ${male.name} carries ` +
+          `a degenerate bbox ${JSON.stringify(bbox ?? null)} — the plug cannot be ` +
+          `nested on plug stock; refusing to emit a plug job`,
+      );
+    }
+    return {
+      male,
+      bbox: bbox as [number, number, number, number],
+      w: bbox[2] - bbox[0],
+      d: bbox[3] - bbox[1],
+    };
+  });
+  const sorted = [...items].sort(
+    (a, b) =>
+      round3(b.d) - round3(a.d) || round3(b.w) - round3(a.w) ||
+      a.male.name.localeCompare(b.male.name),
+  );
+  const pack = (widthLimit: number): PlugPack | null => {
+    if (sorted.some((it) => it.w > widthLimit + 1e-9)) return null;
+    const placements: PlugPlacement[] = [];
+    let x = margin;
+    let y = margin;
+    let rowH = 0;
+    let sheetW = 0;
+    for (const it of sorted) {
+      if (x > margin && x + it.w > margin + widthLimit + 1e-9) {
+        y += rowH + gap;
+        x = margin;
+        rowH = 0;
+      }
+      placements.push({ male: it.male, bbox: it.bbox, x, y, w: it.w, d: it.d });
+      x += it.w + gap;
+      rowH = Math.max(rowH, it.d);
+      sheetW = Math.max(sheetW, x - gap + margin);
+    }
+    return { placements, sheetW, sheetH: y + rowH + margin, margin, gap };
+  };
+  const better = (a: PlugPack, b: PlugPack | null): boolean =>
+    b === null ||
+    a.sheetW * a.sheetH < b.sheetW * b.sheetH - 1e-9 ||
+    (Math.abs(a.sheetW * a.sheetH - b.sheetW * b.sheetH) <= 1e-9 &&
+      (a.sheetW + a.sheetH < b.sheetW + b.sheetH - 1e-9 ||
+        (Math.abs(a.sheetW + a.sheetH - (b.sheetW + b.sheetH)) <= 1e-9 &&
+          a.sheetW < b.sheetW)));
+  const material = job.material;
+  if (
+    material && typeof material.x === "number" && typeof material.y === "number" &&
+    Number.isFinite(material.x) && Number.isFinite(material.y)
+  ) {
+    let best: PlugPack | null = null;
+    for (const [blankW, blankH] of [[material.x, material.y], [material.y, material.x]]) {
+      const packed = pack(blankW - 2 * margin);
+      if (
+        packed && packed.sheetW <= blankW + 1e-9 && packed.sheetH <= blankH + 1e-9 &&
+        better(packed, best)
+      ) {
+        best = packed;
+      }
+    }
+    if (!best) {
+      const widest = Math.max(...items.map((it) => it.w));
+      fail(
+        "inlay_plug_job_plug_oversize",
+        `inlay_plug_job_plug_oversize: ${items.length} male plug(s) ` +
+          `(${items.map((it) => `${it.male.name} ${fmt(it.w)}x${fmt(it.d)}`).join(", ")}) ` +
+          `nested at ${fmt(margin)} mm margin / ${fmt(gap)} mm gap do not fit the ` +
+          `given material ${fmt(material.x)}x${fmt(material.y)} mm in either ` +
+          `orientation (widest plug ${fmt(widest)} mm) — give larger plug stock ` +
+          `material or plan fewer inlay parts per sheet; no partial plug job`,
+      );
+    }
+    return best!;
+  }
+  const limits = new Set<number>();
+  let prefix = 0;
+  sorted.forEach((it, i) => {
+    prefix += it.w + (i > 0 ? gap : 0);
+    limits.add(prefix);
+  });
+  const suggestedX = job.suggested_material?.x;
+  if (typeof suggestedX === "number" && suggestedX > 2 * margin) {
+    limits.add(suggestedX - 2 * margin);
+  }
+  limits.add(Math.ceil(Math.sqrt(items.reduce((a, it) => a + it.w * it.d, 0))));
+  let best: PlugPack | null = null;
+  for (const limit of limits) {
+    const packed = pack(limit);
+    if (packed && better(packed, best)) best = packed;
+  }
+  return best!;
+}
+
+/** Translate the male layers' DXF entities to their nested
+ * plug placements (VCd). The female DXF stays verbatim;
+ * the plug DXF carries only male entities at plug-sheet
+ * coordinates. Missing/untranslatable male geometry
+ * refuses by name before anything is written. */
+function translatedPlugDxf(
+  tmpDir: string,
+  manifestText: string | undefined,
+  pack: PlugPack,
+): { file: string; text: string } {
+  const named = manifestText?.match(/^# dxf: (.+)$/m)?.[1]?.trim();
+  const dxfs = readdirSync(tmpDir).filter((f) => f.toLowerCase().endsWith(".dxf"));
+  const file = named && dxfs.includes(named)
+    ? named
+    : dxfs.length === 1
+      ? dxfs[0]!
+      : undefined;
+  if (!file) {
+    fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: the multi-part inlay job carries ` +
+        `${dxfs.length} root DXF file(s) and the manifest names ` +
+        `${named ?? "none"} — the male plug geometry cannot be nested; ` +
+        `refusing to emit a plug job`,
+    );
+  }
+  let ents: DxfEntity[];
+  try {
+    ents = extractEntities(readFileSync(join(tmpDir, file!), "utf-8"));
+  } catch (e) {
+    fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: could not read male plug geometry ` +
+        `from ${file} (${e instanceof Error ? e.message : String(e)}) — ` +
+        `refusing to emit a plug job`,
+    );
+  }
+  const byMale = new Map(pack.placements.map((pl) => [pl.male.name, pl]));
+  const seen = new Set<string>();
+  const out: DxfEntity[] = [];
+  for (const ent of ents!) {
+    const pl = byMale.get(ent.layer);
+    if (!pl) continue;
+    seen.add(ent.layer);
+    const dx = pl.x - pl.bbox[0];
+    const dy = pl.y - pl.bbox[1];
+    if (ent.type === "LINE") {
+      out.push({ ...ent, x1: ent.x1 + dx, y1: ent.y1 + dy, x2: ent.x2 + dx, y2: ent.y2 + dy });
+    } else if (ent.type === "CIRCLE" || ent.type === "ARC") {
+      out.push({ ...ent, cx: ent.cx + dx, cy: ent.cy + dy });
+    } else if (ent.type === "LWPOLYLINE") {
+      out.push({ ...ent, pts: ent.pts.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) });
+    } else {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: male plug layer ${ent.layer} carries ` +
+          `${ent.ent} DXF geometry the plug nesting cannot translate — ` +
+          `refusing to emit a plug job`,
+      );
+    }
+  }
+  for (const pl of pack.placements) {
+    if (!seen.has(pl.male.name)) {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: male plug layer ${pl.male.name} has ` +
+          `no entities in ${file} — the plug cannot be nested; refusing to ` +
+          `emit a plug job`,
+      );
+    }
+  }
+  return {
+    file: file!,
+    text: writeDxf(out, pack.placements.map((pl) => pl.male.name)),
+  };
+}
+
 /**
  * Split an assembled inlay pair job in its temp dir into the
  * female job (rewritten in place in tmpDir) + a plug job in
@@ -395,14 +639,19 @@ export function splitInlayPlugJob(args: {
       );
     }
   }
-  if (Array.isArray(job.parts) && job.parts.length > 0) {
-    fail(
-      "inlay_plug_job_multipart_unsupported",
-      `inlay_plug_job_multipart_unsupported: the inlay pair sits in a multi-part job ` +
-        `(${job.parts.length} parts) — the plug split is single-part only, and emitting the ` +
-        `pair unsplit would cut the male plug into the female sheet. Plan the sign part ` +
-        `alone with vcarve.inlay, or turn vcarve.inlay off for the multi-part job`,
-    );
+  const multipart = Array.isArray(job.parts) && job.parts.length > 0;
+  for (const side of [females, males]) {
+    const seenBases = new Set<string>();
+    for (const p of side) {
+      if (seenBases.has(p.base)) {
+        fail(
+          "inlay_plug_job_unsupported_shape",
+          `inlay_plug_job_unsupported_shape: duplicate inlay ${p.role} layer base ` +
+            `${p.base} — the pair matching is ambiguous; refusing to split`,
+        );
+      }
+      seenBases.add(p.base);
+    }
   }
   if (job.toolpaths || job.sheets || job.flip_registration) {
     fail(
@@ -441,6 +690,20 @@ export function splitInlayPlugJob(args: {
       );
     }
   }
+
+  // VCd: nest the plugs before anything is written — an
+  // oversize/degenerate pack refuses with no partial plug.
+  const plugPack = multipart ? packPlugs(job, males) : null;
+  const placementByMale = new Map(
+    (plugPack?.placements ?? []).map((pl) => [pl.male.name, pl]),
+  );
+  const ceil10 = (v: number): number => Math.ceil(v / 10) * 10;
+  const plugSheet = plugPack
+    ? {
+        x: ceil10(plugPack.sheetW),
+        y: ceil10(plugPack.sheetH),
+      }
+    : null;
 
   const plugOutdir = `${outdir}-inlay-plug`;
   const femaleJobId = basename(outdir);
@@ -492,6 +755,21 @@ export function splitInlayPlugJob(args: {
         layer: m.name, bbox_mm: m.layer.est?.bbox_mm ?? null,
         pocket_depth_mm: m.pair.pocket_depth_mm, proud_mm: m.pair.proud_mm,
       })),
+      ...(plugPack
+        ? {
+            plug_layout: {
+              sheet_mm: [plugSheet!.x, plugSheet!.y],
+              margin_mm: plugPack.margin,
+              gap_mm: plugPack.gap,
+              placements: plugPack.placements.map((pl) => ({
+                male_layer: pl.male.name,
+                part: pl.male.layer.part ?? null,
+                x_mm: round3(pl.x), y_mm: round3(pl.y),
+                w_mm: round3(pl.w), d_mm: round3(pl.d),
+              })),
+            },
+          }
+        : {}),
     }))
     .digest("hex");
   const record = (role: "female" | "plug"): InlayPairJobRecord => ({
@@ -505,30 +783,79 @@ export function splitInlayPlugJob(args: {
     female_layers: femaleNames,
     male_layers: maleNames,
     parameters,
-    pairs: males.map((m) => ({
-      female_layer: `${m.base}_FEMALE`,
-      male_layer: m.name,
-      pocket_depth_mm: m.pair.pocket_depth_mm,
-      proud_mm: m.pair.proud_mm,
-    })),
+    pairs: males.map((m) => {
+      const female = females.find((f) => f.base === m.base)!;
+      const pl = placementByMale.get(m.name);
+      return {
+        female_layer: `${m.base}_FEMALE`,
+        male_layer: m.name,
+        pocket_depth_mm: m.pair.pocket_depth_mm,
+        proud_mm: m.pair.proud_mm,
+        ...(multipart
+          ? {
+              part: String(m.layer.part ?? female.layer.part ?? ""),
+              glue_gap_mm: m.pair.glue_gap_mm,
+              start_depth_mm: m.pair.start_depth_mm,
+              female_bbox_mm: female.layer.est?.bbox_mm ?? null,
+              male_bbox_mm: m.layer.est?.bbox_mm ?? null,
+              plug_bbox_mm: pl
+                ? [round3(pl.x), round3(pl.y), round3(pl.x + pl.w), round3(pl.y + pl.d)]
+                : null,
+            }
+          : {}),
+      };
+    }),
+    ...(plugPack
+      ? {
+          multipart: true,
+          female_parts: (job.parts as Obj[]).map((part) => String(part.name)),
+          plug_layout: {
+            sheet_mm: [plugSheet!.x, plugSheet!.y] as [number, number],
+            margin_mm: plugPack.margin,
+            gap_mm: plugPack.gap,
+            placements: plugPack.placements.map((pl) => ({
+              male_layer: pl.male.name,
+              part: String(pl.male.layer.part ?? ""),
+              x_mm: round3(pl.x), y_mm: round3(pl.y),
+              w_mm: round3(pl.w), d_mm: round3(pl.d),
+            })),
+          },
+        }
+      : {}),
   });
   const proud = males[0]!.pair.proud_mm;
   const backing = plugStock - males[0]!.pair.pocket_depth_mm;
-  const femaleFlag =
-    `inlay_plug_job: female pocket job — the male plug (${maleNames.join(", ")}) ` +
-    `is a separate job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug stock ` +
-    `(glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, backing ${fmt(backing)} mm); ` +
-    `cut both setups aligned to the same XY origin, glue the plug in proud ` +
-    `${fmt(Math.max(0, proud))} mm, sand flush after glue-up`;
-  const plugFlag =
-    `inlay_plug_job: male plug job for female job ${femaleJobId} — cut ` +
-    `${maleNames.join(", ")} on ${fmt(plugStock)} mm plug stock (same XY footprint/origin ` +
-    `as the female blank, glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, ` +
-    `backing ${fmt(backing)} mm remains); glue into the female pocket proud ` +
-    `${fmt(Math.max(0, proud))} mm, sand flush after glue-up; rerun the female job ` +
-    `to regenerate the pair (this plug job does not rerun alone)`;
+  const backings = males.map((m) => plugStock - m.pair.pocket_depth_mm);
+  const backingText = Math.min(...backings) === Math.max(...backings)
+    ? `${fmt(backing)} mm`
+    : `${fmt(Math.min(...backings))}-${fmt(Math.max(...backings))} mm`;
+  const femaleFlag = multipart
+    ? `inlay_plug_job: female pocket job — the male plugs (${maleNames.join(", ")}) ` +
+      `are a separate nested job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug ` +
+      `stock (sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm, glue gap ${fmt(glue)} mm, ` +
+      `start depth ${fmt(start)} mm, backing ${backingText}); cut both setups, glue each ` +
+      `plug into its part's pocket proud ${fmt(Math.max(0, proud))} mm, sand flush after glue-up`
+    : `inlay_plug_job: female pocket job — the male plug (${maleNames.join(", ")}) ` +
+      `is a separate job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug stock ` +
+      `(glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, backing ${fmt(backing)} mm); ` +
+      `cut both setups aligned to the same XY origin, glue the plug in proud ` +
+      `${fmt(Math.max(0, proud))} mm, sand flush after glue-up`;
+  const plugFlag = multipart
+    ? `inlay_plug_job: male plug job for female job ${femaleJobId} — cut ` +
+      `${maleNames.join(", ")} nested on ${fmt(plugStock)} mm plug stock ` +
+      `(sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm at ${fmt(plugPack!.margin)} mm ` +
+      `margin / ${fmt(plugPack!.gap)} mm gap, glue gap ${fmt(glue)} mm, start depth ` +
+      `${fmt(start)} mm, backing ${backingText} remains); glue each plug into its ` +
+      `part's female pocket proud ${fmt(Math.max(0, proud))} mm, sand flush after ` +
+      `glue-up; rerun the female job to regenerate the pair (this plug job does not rerun alone)`
+    : `inlay_plug_job: male plug job for female job ${femaleJobId} — cut ` +
+      `${maleNames.join(", ")} on ${fmt(plugStock)} mm plug stock (same XY footprint/origin ` +
+      `as the female blank, glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, ` +
+      `backing ${fmt(backing)} mm remains); glue into the female pocket proud ` +
+      `${fmt(Math.max(0, proud))} mm, sand flush after glue-up; rerun the female job ` +
+      `to regenerate the pair (this plug job does not rerun alone)`;
   const keepFlags = ((job.flags ?? []) as string[]).filter(
-    (f) => !f.startsWith("inlay_pair:"),
+    (f) => !/^(\[[^\]]+\] )?inlay_pair:/.test(f),
   );
 
   // Original manifests per plan id (manifest.txt = the
@@ -551,37 +878,76 @@ export function splitInlayPlugJob(args: {
     if (idx !== -1) inventorySection = text.slice(idx);
   }
   const stem = basename(String(job.source_step ?? "sign")).replace(/\.step$/i, "");
+  // VCd: prove the male DXF geometry translates to the
+  // nested placements before anything is written.
+  const plugDxf = plugPack
+    ? translatedPlugDxf(tmpDir, manifestByPlan.get(chosenId), plugPack)
+    : null;
 
-  // Plug job: male layers only, on plug stock.
+  // Plug job: male layers only, on plug stock. Multi-part
+  // (VCd): a flat nested sheet — layers translated to their
+  // placements, part/layout/spacing records dropped (the
+  // provenance record carries the part mapping).
   const plugJob: Obj = clone(job);
   plugJob.job_id = plugJobId;
   plugJob.layers = males.map((m) => {
     const layer = clone(m.layer);
     const depthTotal = layer.depth_total ?? layer.start_depth + layer.cut_depth;
     layer.floor_z = round3(plugStock - depthTotal);
+    const pl = placementByMale.get(m.name);
+    if (pl) {
+      delete layer.part;
+      layer.est = {
+        ...layer.est,
+        bbox_mm: [round3(pl.x), round3(pl.y), round3(pl.x + pl.w), round3(pl.y + pl.d)],
+      };
+    }
     return layer;
   });
-  plugJob.stock = {
-    ...clone(job.stock ?? {}),
-    thickness: plugStock,
-    z_min: 0,
-    z_max: plugStock,
-  };
-  plugJob.z_top = plugStock;
-  if (plugJob.suggested_material) {
-    plugJob.suggested_material = {
-      ...plugJob.suggested_material, thickness: plugStock,
+  if (plugPack && plugSheet) {
+    plugJob.stock = {
+      x_min: 0, x_max: plugSheet.x, y_min: 0, y_max: plugSheet.y,
+      z_min: 0, z_max: plugStock, thickness: plugStock,
     };
+    plugJob.suggested_material = {
+      x: plugSheet.x, y: plugSheet.y, thickness: plugStock,
+    };
+    if (plugJob.material) {
+      plugJob.material = { ...plugJob.material, thickness: plugStock };
+    }
+    for (const key of [
+      "parts", "layout", "spacing", "nesting", "registration_pins",
+      "usable_area_mm", "workholding", "excluded_parts", "sheets",
+      "flip_registration",
+    ]) {
+      delete plugJob[key];
+    }
+    plugJob.clamp_margin_mm = plugPack.margin;
+  } else {
+    plugJob.stock = {
+      ...clone(job.stock ?? {}),
+      thickness: plugStock,
+      z_min: 0,
+      z_max: plugStock,
+    };
+    if (plugJob.suggested_material) {
+      plugJob.suggested_material = {
+        ...plugJob.suggested_material, thickness: plugStock,
+      };
+    }
+    if (plugJob.material) {
+      plugJob.material = { ...plugJob.material, thickness: plugStock };
+    }
   }
-  if (plugJob.material) {
-    plugJob.material = { ...plugJob.material, thickness: plugStock };
-  }
+  plugJob.z_top = plugStock;
   plugJob.holes = [];
   plugJob.pocket_count = males.length;
   plugJob.post_process = [];
   delete plugJob.bottom_features;
   plugJob.flags = [
-    ...keepFlags.filter((f) => !f.startsWith("vcarve_detected:")),
+    ...keepFlags.filter(
+      (f) => !/^(\[[^\]]+\] )?vcarve_detected:/.test(f),
+    ),
     plugFlag,
   ];
   plugJob.tool_plan = filterToolPlan(job, new Set(maleNames));
@@ -593,6 +959,26 @@ export function splitInlayPlugJob(args: {
   femaleJob.layers = ((job.layers ?? []) as Obj[])
     .filter((l) => !maleSet.has(l.layer))
     .map((l) => clone(l));
+  if (multipart) {
+    // Parts/layout/suggested stay exactly as laid out; only
+    // the male entries leave each part's layer list.
+    femaleJob.parts = (femaleJob.parts as Obj[]).map((part) => {
+      const partMales = males.filter((m) => m.layer.part === part.name);
+      const short = new Set(partMales.map((m) => {
+        const prefix = `${part.name}__`;
+        return m.name.startsWith(prefix) ? m.name.slice(prefix.length) : m.name;
+      }));
+      return {
+        ...part,
+        layers: ((part.layers ?? []) as string[]).filter((n) => !short.has(n)),
+        pocket_count: Math.max(
+          0,
+          (typeof part.pocket_count === "number" ? part.pocket_count : 0) -
+            partMales.length,
+        ),
+      };
+    });
+  }
   femaleJob.flags = [...keepFlags, femaleFlag];
   femaleJob.tool_plan = filterToolPlan(
     job,
@@ -611,6 +997,12 @@ export function splitInlayPlugJob(args: {
     for (const stale of ["gcode", "sim"]) {
       rmSync(join(plugTmpDir, stale), { recursive: true, force: true });
     }
+    if (plugDxf) {
+      // Flat nested plug sheet: no per-part subdirs, and the
+      // DXF carries only the translated male entities.
+      rmSync(join(plugTmpDir, "parts"), { recursive: true, force: true });
+      writeFileSync(join(plugTmpDir, plugDxf.file), plugDxf.text);
+    }
     publishSide(
       plugTmpDir, plugJob, manifestByPlan,
       `${stem} — VCarve inlay plug report`, inventorySection,
@@ -620,9 +1012,64 @@ export function splitInlayPlugJob(args: {
         `- role: plug (male) — female job \`${femaleJobId}\` in the sibling dir`,
         `- pair: ${pairSha256.slice(0, 16)} (sha256 ${pairSha256})`,
         `- plug stock: ${fmt(plugStock)} mm, glue gap ${fmt(glue)} mm, ` +
-          `start depth ${fmt(start)} mm, backing ${fmt(backing)} mm`,
+          `start depth ${fmt(start)} mm, backing ${backingText}`,
       ],
     );
+    if (multipart) {
+      // Per-part subdirs are provenance for the female sheet:
+      // male entries leave their manifest/report too, so no
+      // female artifact still lists a plug layer as cut here.
+      const partsDir = join(tmpDir, "parts");
+      if (existsSync(partsDir)) {
+        for (const entry of readdirSync(partsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const partDir = join(partsDir, entry.name);
+          const short = new Set(males
+            .filter((m) => m.layer.part === entry.name)
+            .map((m) => {
+              const prefix = `${entry.name}__`;
+              return m.name.startsWith(prefix) ? m.name.slice(prefix.length) : m.name;
+            }));
+          if (short.size === 0) continue;
+          const manTxt = join(partDir, "manifest.txt");
+          if (existsSync(manTxt)) {
+            writeFileSync(manTxt, readFileSync(manTxt, "utf-8")
+              .split("\n")
+              .filter((line) => !short.has(line.split("|")[0]!))
+              .join("\n"));
+          }
+          const manJson = join(partDir, "manifest.json");
+          if (existsSync(manJson)) {
+            try {
+              const partJob = JSON.parse(readFileSync(manJson, "utf-8")) as Obj;
+              partJob.layers = ((partJob.layers ?? []) as Obj[])
+                .filter((l) => !short.has(l.layer));
+              partJob.flags = ((partJob.flags ?? []) as string[])
+                .filter((f) => !f.startsWith("inlay_pair:"));
+              if (typeof partJob.pocket_count === "number") {
+                partJob.pocket_count = Math.max(
+                  0, partJob.pocket_count - short.size,
+                );
+              }
+              writeFileSync(manJson, canonicalJsonBytes(partJob));
+            } catch {
+              // A per-part manifest that does not parse is
+              // provenance only; the top-level job is the
+              // cutting definition and already filtered.
+            }
+          }
+          const partReport = join(partDir, "report.md");
+          if (existsSync(partReport)) {
+            writeFileSync(partReport, readFileSync(partReport, "utf-8")
+              .split("\n")
+              .filter((line) =>
+                ![...short].some((n) => line.includes(n)) &&
+                !line.includes("inlay_pair:"))
+              .join("\n"));
+          }
+        }
+      }
+    }
     publishSide(
       tmpDir, femaleJob, manifestByPlan,
       `${stem} — VCarve report`, inventorySection,
@@ -632,7 +1079,7 @@ export function splitInlayPlugJob(args: {
         `- role: female (pocket) — plug job \`${plugJobId}\` in the sibling dir`,
         `- pair: ${pairSha256.slice(0, 16)} (sha256 ${pairSha256})`,
         `- plug stock: ${fmt(plugStock)} mm, glue gap ${fmt(glue)} mm, ` +
-          `start depth ${fmt(start)} mm, backing ${fmt(backing)} mm`,
+          `start depth ${fmt(start)} mm, backing ${backingText}`,
       ],
     );
   } catch (e) {

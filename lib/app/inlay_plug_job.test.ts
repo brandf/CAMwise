@@ -40,7 +40,10 @@
 // inlay_pair_plug_stock_too_thin, a male without its female
 // (or female without male) refuses
 // inlay_plug_job_missing_female/_male, a multi-part pair
-// refuses inlay_plug_job_multipart_unsupported, an
+// without male DXF geometry refuses
+// inlay_plug_job_unsupported_shape (VCd v428inlaymultipart
+// splits real multi-part pairs — see
+// inlay_multipart.test.ts), an
 // unwritable/unrelated plug sibling refuses
 // inlay_plug_job_unwritable — all before any swap, no
 // partial plug job, female untouched. Rerun of a plug job
@@ -388,13 +391,13 @@ describe("inlay plug split hostile refusals", () => {
     expect(existsSync(`${outdir}-inlay-plug`)).toBe(false);
   });
 
-  test("multi-part pair refuses by name", () => {
+  test("multi-part pair without male DXF geometry refuses by name", () => {
     const { tmpDir, outdir, job } = fakePair((j) => {
       j.parts = [{ name: "P01_P01", z_top: 12, layers: [] }];
       j.layout = [];
     });
     expect(() => splitInlayPlugJob({ tmpDir, outdir, job })).toThrow(
-      /inlay_plug_job_multipart_unsupported/,
+      /inlay_plug_job_unsupported_shape/,
     );
     expect(existsSync(`${outdir}-inlay-plug`)).toBe(false);
   });
