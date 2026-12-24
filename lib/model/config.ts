@@ -43,6 +43,21 @@ export type ZZero = "top" | "bottom";
  * grain, and knots and figure are invisible. */
 export type GrainDirection = "x" | "y";
 
+/** V-carve inlay pair parameters (v428inlaypair, VCb): the
+ * opt-in male/female pairing for a detected v-carve feature.
+ * glue_gap_mm insets the mirrored plug outline from the
+ * pocket opening; start_depth_mm is the male layer's start
+ * depth (the plug seats proud by start_depth_mm -
+ * glue_gap_mm/tan(wall angle), sanded flush after glue-up);
+ * plug_stock_mm is the separate plug stock's thickness and
+ * must exceed the pocket depth so backing remains. All
+ * three are named by the human/agent — never defaulted. */
+export interface InlayPairConfig {
+  glue_gap_mm: number;
+  start_depth_mm: number;
+  plug_stock_mm: number;
+}
+
 /** A T-track slot: one straight slot along one bed axis. The
  * `at_*_mm` coordinate is the slot's fixed position; the
  * `from_*_mm` / `to_*_mm` pair is its run. A slot whose
@@ -164,6 +179,12 @@ export interface Preferences {
      * (named vcarve_detected flag); false restores the prior
      * classification byte-identical. */
     detect?: boolean;
+    /** V-carve inlay pair (v428inlaypair): absent/false =
+     * no pairing (plain VCARVE layer, byte-identical); an
+     * object opts in with named glue gap / start depth /
+     * plug stock — the classifier emits female + male
+     * layers with an inlay_pair flag. */
+    inlay?: InlayPairConfig | false;
   };
 }
 
@@ -333,6 +354,9 @@ export interface RunConfig {
     /** V-carve detection opt-out (v428vcarvedetect), same
      * shape as Preferences.vcarve.detect. */
     detect?: boolean;
+    /** V-carve inlay pair opt-in (v428inlaypair), same
+     * shape as Preferences.vcarve.inlay. */
+    inlay?: InlayPairConfig | false;
   };
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
@@ -407,6 +431,11 @@ export interface ResolvedConfig {
    * when the config file / preferences name vcarve.detect,
    * so a run that never mentions it carries no new key. */
   vcarve_detect?: boolean;
+  /** V-carve inlay pair (v428inlaypair): present only when
+   * the config file / preferences opt in with a parameter
+   * object — absent/false carries no key and the plain
+   * classification is byte-identical. */
+  vcarve_inlay?: InlayPairConfig;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

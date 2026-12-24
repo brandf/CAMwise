@@ -111,6 +111,12 @@ export type JobLayerGeometry = {
    * two-sided job — loops are in that setup's frame
    * (side-B loops mirrored through the flip datum). */
   side?: "A" | "B";
+  /** Inlay pair role (v428inlaypair): from the layer est's
+   * inlay_pair record. The male plug is declared separate
+   * plug stock — sim-verify excludes its ops from the
+   * female stock sim and the stock overlay voids no male
+   * geometry in the female solid. Absent unpaired. */
+  inlay_role?: "female" | "male";
 };
 
 export type LoadedJobGeometry = {
@@ -390,7 +396,14 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // as fillet material) and <= 1000 (the estimator depth
     // cap, bounding a hostile floor_z that widens the span).
     // Anything else is no fillet (the absent-field sharp floor).
-    const est = (jl.est ?? null) as { floor_fillet_radius_mm?: unknown } | null;
+    const est = (jl.est ?? null) as {
+      floor_fillet_radius_mm?: unknown;
+      inlay_pair?: { role?: unknown };
+    } | null;
+    const inlayRole =
+      est?.inlay_pair?.role === "female" || est?.inlay_pair?.role === "male"
+        ? est.inlay_pair.role
+        : undefined;
     const rcRaw = est?.floor_fillet_radius_mm;
     const rc = typeof rcRaw === "number" && Number.isFinite(rcRaw) && rcRaw > 0
       && rcRaw <= zTop - floorZ && rcRaw <= 1000
@@ -426,6 +439,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       loops: cutLoops,
       floor_fillet_radius_mm: rc,
       ...(side ? { side } : {}),
+      ...(inlayRole ? { inlay_role: inlayRole } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

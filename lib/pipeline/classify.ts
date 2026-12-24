@@ -140,7 +140,7 @@ import type {
 } from "../model/index.ts";
 import { writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ResolvedConfig, ToolplanConfig } from "../model/index.ts";
+import type { InlayPairConfig, ResolvedConfig, ToolplanConfig } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -234,6 +234,11 @@ export interface ClassifyOptions {
    * planner's standard sizes). Null/absent = the planner
    * defaults via the resolved config in classifySolids. */
   toolplan?: ToolplanConfig | null;
+  /** V-carve inlay pair (v428inlaypair): the named pair
+   * parameters when opted in (config vcarve.inlay object),
+   * null/absent = no pairing, plain classification
+   * byte-identical. Resolved from config in classifySolids. */
+  vcarveInlay?: InlayPairConfig | null;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -8303,6 +8308,33 @@ async function classifySolid(
   const vcarveDetections: VCarveDetection[] = [];
   const vcarveDetectedPockets = new Set<PocketRec>();
   const vcarveWallFaces = new Set<FaceRec>();
+  // V-carve inlay pair (v428inlaypair): hostile parameters
+  // refuse by name even when config validation was bypassed
+  // (direct classifyStep callers) — never a guessed plug.
+  const inlay = opts.vcarveInlay;
+  if (inlay) {
+    if (!Number.isFinite(inlay.glue_gap_mm) || inlay.glue_gap_mm < 0) {
+      throw new CamwiseError(
+        "inlay_pair_glue_gap_negative",
+        `inlay_pair_glue_gap_negative: vcarve.inlay.glue_gap_mm must be a number >= 0, got ${inlay.glue_gap_mm}`,
+        1,
+      );
+    }
+    if (!Number.isFinite(inlay.start_depth_mm) || inlay.start_depth_mm < 0) {
+      throw new CamwiseError(
+        "inlay_pair_start_depth_negative",
+        `inlay_pair_start_depth_negative: vcarve.inlay.start_depth_mm must be a number >= 0, got ${inlay.start_depth_mm}`,
+        1,
+      );
+    }
+    if (!Number.isFinite(inlay.plug_stock_mm) || inlay.plug_stock_mm <= 0) {
+      throw new CamwiseError(
+        "inlay_pair_plug_stock_invalid",
+        `inlay_pair_plug_stock_invalid: vcarve.inlay.plug_stock_mm must be a number > 0, got ${inlay.plug_stock_mm}`,
+        1,
+      );
+    }
+  }
   if (opts.vcarveDetect) {
     const SANE_BIT_ANGLES = [30, 45, 60, 90, 120];
     // Caches (kookabus-scale parts: pockets x top inners x
@@ -8469,7 +8501,9 @@ async function classifySolid(
         );
         continue;
       }
-      const layerName = `VCARVE_D${fmt(p.depth)}`;
+      const layerName = inlay
+        ? `VCARVE_D${fmt(p.depth)}_FEMALE`
+        : `VCARVE_D${fmt(p.depth)}`;
       vcarveDetections.push({
         pocket: p,
         openingSegs: opening.segs,
@@ -8494,6 +8528,18 @@ async function classifySolid(
         `vcarve_detected: tapered-wall pocket floor Z ${fmt(p.z)}, depth ${fmt(p.depth)} mm, wall angle ${pyFormatFixed(wallAngle, 1)} deg from vertical — ${layerName} layer proposed with ${bitAngle} deg V-bit dia ${fmt(bitDia)} mm (opt out with config vcarve.detect=false)`,
       );
     }
+  }
+  if (inlay && !vcarveDetections.length) {
+    // Pair requested but nothing to pair: named, not guessed
+    // (the plain classification stands).
+    const why = !opts.vcarveDetect
+      ? "v-carve detection is opted out (config vcarve.detect=false)"
+      : flags.some((f) => f.includes("vcarve_ambiguous"))
+        ? "the tapered-wall feature is vcarve_ambiguous (see flag above)"
+        : "no detected v-carve feature on this part";
+    flags.push(
+      `inlay_pair_unavailable: config vcarve.inlay requested a male/female pair (glue gap ${fmt(inlay.glue_gap_mm)} mm, start depth ${fmt(inlay.start_depth_mm)} mm, plug stock ${fmt(inlay.plug_stock_mm)} mm) but ${why} — no male plug layer proposed`,
+    );
   }
   const pocketFloorLayer = new Map<number, string>();
   const pocketByLayer = new Map<string, PocketRec>();
@@ -10943,20 +10989,29 @@ async function classifySolid(
   // V-bit strip band), so the planner prices the flown
   // clearing. A stats failure leaves the est unmeasured
   // (the estimator's area fallback) — the layer still flies.
-  for (const det of vcarveDetections) {
-    const p = det.pocket;
-    const ob = segsBbox(det.openingSegs);
+  // With the inlay pair opted in (v428inlaypair) the same
+  // builder measures the male plug layer (mirrored opening
+  // inset by the glue gap, start depth applied).
+  const vcarveEst = (
+    segs: ClassSeg[],
+    poly: Pt[],
+    bitAngleDeg: number,
+    bitDiaMm: number,
+    depthMm: number,
+    layerName: string,
+  ): LayerEstimate => {
+    const ob = segsBbox(segs);
     const est: LayerEstimate = {
-      area_mm2: Math.abs(polyArea(det.openingPoly)),
+      area_mm2: Math.abs(polyArea(poly)),
       min_width_mm: Math.min(ob[2] - ob[0], ob[3] - ob[1]),
-      depth_mm: pyRound(p.depth, 3),
-      perimeter_mm: segsPerimeter(det.openingSegs),
+      depth_mm: pyRound(depthMm, 3),
+      perimeter_mm: segsPerimeter(segs),
       bbox_mm: ob,
       loop_count: 1,
-      vbit_angle_deg: det.bitAngleDeg,
-      vbit_dia_mm: pyRound(det.bitDiaMm, 3),
+      vbit_angle_deg: bitAngleDeg,
+      vbit_dia_mm: pyRound(bitDiaMm, 3),
     };
-    const gap = pocketNarrowestGap(det.openingSegs, det.openingPoly);
+    const gap = pocketNarrowestGap(segs, poly);
     if (gap !== null) {
       est.min_width_mm = Math.min(est.min_width_mm ?? 0, gap);
     }
@@ -10964,15 +11019,15 @@ async function classifySolid(
       const settings = toolplanSettings(
         opts.toolplan ?? ({} as ToolplanConfig),
       );
-      const flatDia = vcarveFlatEndmillDiaMm(det.bitDiaMm, settings);
+      const flatDia = vcarveFlatEndmillDiaMm(bitDiaMm, settings);
       const geomSegs =
-        classSegsToGeomSegs(det.openingSegs, det.openingPoly) ??
-        (det.openingSegs.length === 1 && det.openingSegs[0]!.kind === "circle"
+        classSegsToGeomSegs(segs, poly) ??
+        (segs.length === 1 && segs[0]!.kind === "circle"
           ? [
               {
                 kind: "arc" as const,
-                c: det.openingSegs[0]!.c,
-                r: det.openingSegs[0]!.r,
+                c: segs[0]!.c,
+                r: segs[0]!.r,
                 a0: 0,
                 a1: 2 * Math.PI,
                 ccw: true,
@@ -10980,10 +11035,10 @@ async function classifySolid(
             ]
           : null);
       if (geomSegs !== null) {
-        const loop = { layer: det.layerName, segs: geomSegs, closed: true };
-        const toolR = det.bitDiaMm / 2;
+        const loop = { layer: layerName, segs: geomSegs, closed: true };
+        const toolR = bitDiaMm / 2;
         const ridgeStep =
-          2 * 0.05 * Math.tan(((det.bitAngleDeg / 2) * Math.PI) / 180);
+          2 * 0.05 * Math.tan(((bitAngleDeg / 2) * Math.PI) / 180);
         const r3 = (v: number) => Math.round(v * 1000) / 1000;
         if (flatDia !== null) {
           const flatTool = makeEndmill(flatDia, settings);
@@ -11020,23 +11075,184 @@ async function classifySolid(
     } catch {
       // Unmeasured est: the estimator's fallback prices it.
     }
+    return est;
+  };
+  for (const det of vcarveDetections) {
+    const p = det.pocket;
+    const est = vcarveEst(
+      det.openingSegs, det.openingPoly,
+      det.bitAngleDeg, det.bitDiaMm, p.depth, det.layerName,
+    );
     // Same depth, different bit: never merge two bits into
     // one layer — the second detection takes an angle suffix.
     let name = det.layerName;
+    let maleName: string | null = null;
     const existing = layers.find((l) => l.layer === name);
     if (
       existing &&
       (existing.est.vbit_angle_deg !== det.bitAngleDeg ||
         Math.abs((existing.est.vbit_dia_mm ?? 0) - det.bitDiaMm) > 0.001)
     ) {
-      name = `${det.layerName}_A${det.bitAngleDeg}`;
+      name = inlay
+        ? `${det.layerName.replace(/_FEMALE$/, "")}_A${det.bitAngleDeg}_FEMALE`
+        : `${det.layerName}_A${det.bitAngleDeg}`;
       det.layerName = name;
     }
-    addLayer(name, "vcarve", 0, p.depth, det.openingSegs, {
-      floor_z: pyRound(p.z, 3),
-      depth_total: pyRound(p.depth, 3),
-      est,
-    });
+    if (inlay) {
+      // Hostile pair parameters against THIS pocket refuse
+      // by name — never a guessed plug.
+      if (inlay.start_depth_mm >= p.depth) {
+        throw new CamwiseError(
+          "inlay_pair_start_depth_too_deep",
+          `inlay_pair_start_depth_too_deep: vcarve.inlay.start_depth_mm ${fmt(inlay.start_depth_mm)} mm >= pocket depth ${fmt(p.depth)} mm — the plug taper would never start`,
+          1,
+        );
+      }
+      if (inlay.plug_stock_mm <= p.depth) {
+        throw new CamwiseError(
+          "inlay_pair_plug_stock_too_thin",
+          `inlay_pair_plug_stock_too_thin: vcarve.inlay.plug_stock_mm ${fmt(inlay.plug_stock_mm)} mm <= pocket depth ${fmt(p.depth)} mm — no backing would remain on the plug`,
+          1,
+        );
+      }
+      const tanWall = Math.tan((det.wallAngleDeg * Math.PI) / 180);
+      const proud = inlay.start_depth_mm - inlay.glue_gap_mm / tanWall;
+      if (proud < -1e-9) {
+        throw new CamwiseError(
+          "inlay_pair_start_depth_too_shallow",
+          `inlay_pair_start_depth_too_shallow: vcarve.inlay.start_depth_mm ${fmt(inlay.start_depth_mm)} mm with glue gap ${fmt(inlay.glue_gap_mm)} mm at wall angle ${pyFormatFixed(det.wallAngleDeg, 1)} deg seats the plug ${fmt(-proud)} mm below flush, never proud — raise start_depth_mm to at least ${fmt(inlay.glue_gap_mm / tanWall)} mm or shrink glue_gap_mm`,
+          1,
+        );
+      }
+      const pairRecord = (role: "female" | "male") => ({
+        role,
+        glue_gap_mm: pyRound(inlay.glue_gap_mm, 3),
+        start_depth_mm: pyRound(inlay.start_depth_mm, 3),
+        plug_stock_mm: pyRound(inlay.plug_stock_mm, 3),
+        pocket_depth_mm: pyRound(p.depth, 3),
+        proud_mm: pyRound(Math.max(0, proud), 3),
+      });
+      est.inlay_pair = pairRecord("female");
+      // Male plug outline: the opening mirrored about its
+      // bbox centre (x), inset by the glue gap.
+      const ob = segsBbox(det.openingSegs);
+      const cx = (ob[0] + ob[2]) / 2;
+      const mx = (x: number) => 2 * cx - x;
+      const mirroredSegs: ClassSeg[] = det.openingSegs.map((s) => {
+        if (s.kind === "line") {
+          return {
+            kind: "line" as const,
+            p1: { x: mx(s.p1.x), y: s.p1.y },
+            p2: { x: mx(s.p2.x), y: s.p2.y },
+          };
+        }
+        if (s.kind === "arc") {
+          return {
+            kind: "arc" as const,
+            c: { x: mx(s.c.x), y: s.c.y },
+            r: s.r,
+            a0: 180 - s.a1,
+            a1: 180 - s.a0,
+          };
+        }
+        if (s.kind === "circle") {
+          return {
+            kind: "circle" as const,
+            c: { x: mx(s.c.x), y: s.c.y },
+            r: s.r,
+          };
+        }
+        return {
+          kind: "poly" as const,
+          pts: s.pts.map((q) => ({ x: mx(q.x), y: q.y })),
+        };
+      });
+      const mirroredPoly = det.openingPoly.map((q) => ({ x: mx(q.x), y: q.y }));
+      let maleSegs: ClassSeg[];
+      let malePoly: Pt[];
+      if (inlay.glue_gap_mm === 0) {
+        maleSegs = mirroredSegs;
+        malePoly = mirroredPoly;
+      } else if (
+        mirroredSegs.length === 1 && mirroredSegs[0]!.kind === "circle"
+      ) {
+        const c = mirroredSegs[0]!;
+        const r = c.r - inlay.glue_gap_mm;
+        if (!(r > 0)) {
+          throw new CamwiseError(
+            "inlay_pair_glue_gap_too_large",
+            `inlay_pair_glue_gap_too_large: glue gap ${fmt(inlay.glue_gap_mm)} mm collapses the plug outline (opening radius ${fmt(c.r)} mm)`,
+            1,
+          );
+        }
+        maleSegs = [{ kind: "circle", c: c.c, r }];
+        malePoly = mirroredPoly.map((q) => ({
+          x: c.c.x + (q.x - c.c.x) * (r / c.r),
+          y: c.c.y + (q.y - c.c.y) * (r / c.r),
+        }));
+      } else {
+        const geomSegs = classSegsToGeomSegs(mirroredSegs, mirroredPoly);
+        if (geomSegs === null) {
+          throw new CamwiseError(
+            "inlay_pair_outline_unsupported",
+            `inlay_pair_outline_unsupported: the v-carve opening outline carries spline/poly segments the plug offset cannot inset by the glue gap — no male plug guessed`,
+            1,
+          );
+        }
+        const lobes = offsetLoopAll(
+          { layer: "", segs: geomSegs, closed: true },
+          -inlay.glue_gap_mm,
+        );
+        if (lobes.length !== 1 || !lobes[0]!.length) {
+          throw new CamwiseError(
+            "inlay_pair_glue_gap_too_large",
+            `inlay_pair_glue_gap_too_large: glue gap ${fmt(inlay.glue_gap_mm)} mm ${lobes.length === 0 ? "collapses" : `splits into ${lobes.length} lobes`} the plug outline — shrink glue_gap_mm`,
+            1,
+          );
+        }
+        const lobe = lobes[0]!;
+        maleSegs = lobe.map((s): ClassSeg =>
+          s.kind === "line"
+            ? { kind: "line", p1: s.p1, p2: s.p2 }
+            : {
+                kind: "arc",
+                c: s.c,
+                r: s.r,
+                a0: ((s.ccw ? s.a0 : s.a1) * 180) / Math.PI,
+                a1: ((s.ccw ? s.a1 : s.a0) * 180) / Math.PI,
+              },
+        );
+        malePoly = loopPoints({ segs: lobe });
+      }
+      maleName = name.replace(/_FEMALE$/, "_MALE");
+      const maleDepth = p.depth - inlay.start_depth_mm;
+      const maleBitDia =
+        2 * maleDepth * Math.tan(((det.bitAngleDeg / 2) * Math.PI) / 180);
+      const maleEst = vcarveEst(
+        maleSegs, malePoly,
+        det.bitAngleDeg, maleBitDia, maleDepth, maleName,
+      );
+      maleEst.inlay_pair = pairRecord("male");
+      addLayer(name, "vcarve", 0, p.depth, det.openingSegs, {
+        floor_z: pyRound(p.z, 3),
+        depth_total: pyRound(p.depth, 3),
+        est,
+      });
+      addLayer(maleName, "vcarve", inlay.start_depth_mm, maleDepth, maleSegs, {
+        floor_z: pyRound(p.z, 3),
+        depth_total: pyRound(p.depth, 3),
+        est: maleEst,
+      });
+      flags.push(
+        `inlay_pair: ${name} (female pocket, depth ${fmt(p.depth)} mm) + ${maleName} (male plug, mirrored opening inset by glue gap ${fmt(inlay.glue_gap_mm)} mm, start depth ${fmt(inlay.start_depth_mm)} mm, plug stock ${fmt(inlay.plug_stock_mm)} mm, backing ${fmt(inlay.plug_stock_mm - p.depth)} mm) — cut the male on separate plug stock, never in the female stock; the plug seats proud ${fmt(Math.max(0, proud))} mm with the same glue space under its flat, sand flush after glue-up`,
+      );
+    } else {
+      addLayer(name, "vcarve", 0, p.depth, det.openingSegs, {
+        floor_z: pyRound(p.z, 3),
+        depth_total: pyRound(p.depth, 3),
+        est,
+      });
+    }
   }
 
   // Through cuts (slots etc.).
@@ -12255,6 +12471,7 @@ export async function classifySolids(
     signal: opts.signal ?? null,
     vcarveDetect: opts.vcarveDetect ?? config.vcarve_detect ?? true,
     toolplan: opts.toolplan ?? config.toolplan,
+    vcarveInlay: opts.vcarveInlay ?? config.vcarve_inlay ?? null,
   };
   let material: MaterialSpec | null;
   try {

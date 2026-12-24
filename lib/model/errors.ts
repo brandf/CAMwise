@@ -115,6 +115,17 @@ export type CamwiseErrorName =
   // mid-verify — both refuse by name with no partial job.
   | "design_handoff_unwritable"
   | "design_revision_changed"
+  // v-carve inlay pair (v428inlaypair, VCb): hostile pair
+  // parameters refuse by name at config/classify time —
+  // never a guessed plug.
+  | "inlay_pair_glue_gap_negative"
+  | "inlay_pair_start_depth_negative"
+  | "inlay_pair_plug_stock_invalid"
+  | "inlay_pair_start_depth_too_deep"
+  | "inlay_pair_start_depth_too_shallow"
+  | "inlay_pair_plug_stock_too_thin"
+  | "inlay_pair_glue_gap_too_large"
+  | "inlay_pair_outline_unsupported"
   // planning
   | "fit_error"
   | "plan_failed"

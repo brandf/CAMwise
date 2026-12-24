@@ -1492,6 +1492,10 @@ export function buildStockOverlay(
       // plus island outlines), which is exactly what edgeAt
       // must mark.
       markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+    } else if (l.operation === "vcarve" && l.inlay_role === "male") {
+      // Inlay male plug (v428inlaypair): declared separate
+      // plug stock — it voids nothing in the female solid.
+      continue;
     } else if (l.operation === "vcarve") {
       const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
       // ONE void per layer, even-odd over ALL its closed loops —

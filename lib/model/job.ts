@@ -2281,6 +2281,24 @@ export interface LayerEstimate {
    * drill tool), never a default. */
   vbit_angle_deg?: number;
   vbit_dia_mm?: number;
+  /** V-carve inlay pair (v428inlaypair): present only on the
+   * paired female/male layers an opt-in config
+   * vcarve.inlay produced. role names the side; the male is
+   * declared separate plug stock (sim-verify excludes its
+   * ops from the female stock sim by this record, counted
+   * by name). proud_mm = start_depth_mm -
+   * glue_gap_mm/tan(wall angle): how proud the plug seats
+   * before sanding flush (the same amount of glue space
+   * under the plug flat). Absent on every unpaired layer —
+   * byte-identical. */
+  inlay_pair?: {
+    role: "female" | "male";
+    glue_gap_mm: number;
+    start_depth_mm: number;
+    plug_stock_mm: number;
+    pocket_depth_mm: number;
+    proud_mm: number;
+  };
   /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm
    * of the flat endmill that clears the flat region — the largest
    * standard endmill no wider than the V-bit, so the strip it

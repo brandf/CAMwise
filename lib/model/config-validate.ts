@@ -774,7 +774,8 @@ const PREF_KEYS = new Set([
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
 ]);
-const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect"]);
+const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
+const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
 
@@ -1047,6 +1048,36 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         configFail(
           `${where}: 'vcarve.detect' must be true/false, got ${JSON.stringify(value["detect"])}`,
         );
+      }
+      if ("inlay" in value && value["inlay"] !== false) {
+        // V-carve inlay pair (v428inlaypair): opt-in object
+        // with all three named parameters — a missing or
+        // hostile parameter refuses by name, never a default.
+        const inlay = value["inlay"];
+        if (!isObj(inlay)) {
+          configFail(
+            `${where}: 'vcarve.inlay' must be false or an object {glue_gap_mm, start_depth_mm, plug_stock_mm}, got ${JSON.stringify(inlay)}`,
+          );
+        }
+        checkKeys(inlay, INLAY_KEYS, INLAY_KEYS, `${where}: vcarve.inlay`);
+        const glue = inlay["glue_gap_mm"];
+        if (!isNum(glue) || glue < 0) {
+          configFail(
+            `${where}: inlay_pair_glue_gap_negative: 'vcarve.inlay.glue_gap_mm' must be a number >= 0, got ${JSON.stringify(glue)}`,
+          );
+        }
+        const start = inlay["start_depth_mm"];
+        if (!isNum(start) || start < 0) {
+          configFail(
+            `${where}: inlay_pair_start_depth_negative: 'vcarve.inlay.start_depth_mm' must be a number >= 0, got ${JSON.stringify(start)}`,
+          );
+        }
+        const plug = inlay["plug_stock_mm"];
+        if (!isNum(plug) || plug <= 0) {
+          configFail(
+            `${where}: inlay_pair_plug_stock_invalid: 'vcarve.inlay.plug_stock_mm' must be a number > 0, got ${JSON.stringify(plug)}`,
+          );
+        }
       }
       if ("z_zero" in value && (typeof value["z_zero"] !== "string" || !Z_ZERO_VALUES.has(value["z_zero"]))) {
         configFail(
@@ -1356,6 +1387,20 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     base.vcarve_detect = fileDetect;
   } else if (typeof prefs?.vcarve?.detect === "boolean") {
     base.vcarve_detect = prefs.vcarve.detect;
+  }
+  // V-carve inlay pair (v428inlaypair): opt-in only — the
+  // config file wins over home preferences (an explicit
+  // false in the file turns a preferences pair off); absent
+  // in both, or false, carries no key.
+  const fileInlay = file?.vcarve?.inlay;
+  if (fileInlay !== undefined && fileInlay !== false) {
+    base.vcarve_inlay = { ...fileInlay };
+  } else if (
+    fileInlay === undefined &&
+    prefs?.vcarve?.inlay !== undefined &&
+    prefs.vcarve.inlay !== false
+  ) {
+    base.vcarve_inlay = { ...prefs.vcarve.inlay };
   }
   return base;
 }

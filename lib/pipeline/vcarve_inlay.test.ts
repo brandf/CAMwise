@@ -266,15 +266,16 @@ describe("v-carve inlay pair (v428inlaypair)", () => {
     expect(female!.est.bbox_mm).toEqual([31, 31, 89, 64]);
     expect(male!.est.bbox_mm).toEqual([31.5, 31.5, 88.5, 63.5]);
     // The notch vertex: female (64,54); mirrored about the
-    // opening centre x=60 then inset 0.5 -> (55.5,53.5), and
-    // NOT the unmirrored inset notch (63.5,53.5).
+    // opening centre x=60 -> (56,54), then the concave inset
+    // moves it +0.5 in x -> (56.5,53.5), and NOT the
+    // unmirrored inset notch (63.5,53.5).
     const pts: [number, number][] = [];
     for (const s of dxfs.get("VCARVE_D4.00_MALE") as Obj[]) {
       if (s.kind === "line") pts.push([s.p1.x, s.p1.y], [s.p2.x, s.p2.y]);
     }
     const near = (x: number, y: number) =>
       pts.some(([px, py]) => Math.abs(px - x) < 0.01 && Math.abs(py - y) < 0.01);
-    expect(near(55.5, 53.5)).toBe(true);
+    expect(near(56.5, 53.5)).toBe(true);
     expect(near(63.5, 53.5)).toBe(false);
   }, 60_000);
 

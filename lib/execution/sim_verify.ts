@@ -705,7 +705,33 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
   try {
     const loaded = loadJobGeometry(jobDir);
     const job = loaded.job;
-    const prep: PreparedSim = prepareSim(job, loaded.bounds);
+    // Inlay male plug (v428inlaypair): declared separate
+    // plug stock — its ops are excluded from the female
+    // stock sim (they would read as gouge in the female
+    // solid) and counted by name in the envelope. No male
+    // layer: simJob is the job itself, byte-identical path.
+    const inlayMaleLayers = loaded.layers
+      .filter((l) => l.inlay_role === "male")
+      .map((l) => l.layer);
+    const inlayMaleSet = new Set(inlayMaleLayers);
+    const rawTp = job.toolpaths as { operations?: { layer?: unknown }[] } | undefined;
+    const inlayExcludedOps = inlayMaleLayers.length
+      ? (rawTp?.operations ?? []).filter(
+          (o) => typeof o.layer === "string" && inlayMaleSet.has(o.layer),
+        ).length
+      : 0;
+    const simJob: Record<string, unknown> = inlayMaleLayers.length
+      ? {
+          ...job,
+          toolpaths: {
+            ...(job.toolpaths as Record<string, unknown>),
+            operations: (rawTp?.operations ?? []).filter(
+              (o) => !(typeof o.layer === "string" && inlayMaleSet.has(o.layer)),
+            ),
+          },
+        }
+      : job;
+    const prep: PreparedSim = prepareSim(simJob, loaded.bounds);
     const { grid, flat, tools } = prep;
     const pitch = prep.pitch.pitch_mm;
     const tol = pitch + 0.05;
@@ -825,7 +851,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     let F = new Float32Array(grid.heights.length);
     F.fill(grid.topMm);
 
-    const tp = job.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[]; step_overcut?: unknown };
+    const tp = simJob.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[]; step_overcut?: unknown };
     const entriesByLayer = new Map<string, OpEntry[]>();
     for (const op of tp.operations ?? []) {
       if (!entriesByLayer.has(op.layer)) entriesByLayer.set(op.layer, []);
@@ -893,7 +919,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       };
       results.push(res);
       if (!entries.length) {
-        res.note = "no toolpaths entries — must stay uncut (the global check enforces it)";
+        res.note = inlayMaleSet.has(jl.layer)
+          ? "inlay male plug — declared separate plug stock, ops excluded from the female stock sim (see inlay_pair_sim)"
+          : "no toolpaths entries — must stay uncut (the global check enforces it)";
         continue;
       }
       const floor = Math.min(...entries.map((e) => e.z_bottom_mm));
@@ -1610,7 +1638,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const sideB = jobNeedsSideBVerify(job as Record<string, any>)
       ? verifySideBSim({
           jobDir,
-          job: job as Record<string, any>,
+          job: simJob as Record<string, any>,
           loaded,
           prep,
           gridDims: { nx: simGrid.nx, ny: simGrid.ny, pitchMm: simGrid.pitchMm },
@@ -1932,6 +1960,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         worst_gouge_mm: r3(worstGouge),
       },
       counts: { probes: totalProbes, failed_probes: totalFailed },
+      ...(inlayMaleLayers.length
+        ? {
+            inlay_pair_sim: {
+              declared_male_layers: inlayMaleLayers,
+              excluded_operations: inlayExcludedOps,
+              note: "male plug ops are declared separate plug stock — excluded from the female stock sim, never counted as gouge",
+            },
+          }
+        : {}),
     };
   } catch (e) {
     cleanupTmpSnapshots();
