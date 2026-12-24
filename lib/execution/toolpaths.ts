@@ -2795,7 +2795,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // (the same offsetLoop the contour traversal below
         // flies) — gates the forward chord above.
         const contourVanished = rs.outer.islands.some(
-          (isl) => !offsetLoop(cleanLoop(isl.loop), toolR + allowance));
+          (isl) => !offsetLoop(cleanLoop(isl.loop), rs.wallOff));
         // A lobed ring (v426genringstopspike) may be one of
         // several disjoint lobes at its k, and the next ring may
         // sit in a different lobe than the one just traversed —
@@ -2954,8 +2954,18 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // 22.6 mm3, max depth 0.68, on the R2 island fixture).
         // The bull-nose finish contour shapes the island base.
         for (const isl of innerOnly ? [] : rs.outer.islands) {
-          const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
-          if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
+          // Island contour offset = the wall ring's wallOff
+          // (v428v25test16sim): with no overcut that is
+          // toolR + allowance exactly as before; in a B24
+          // overcut pocket it is toolR + allowance - overcut
+          // - 0.01, so the disc overcuts the island by the
+          // declared amount instead of sitting tangent to it
+          // and pushing a second overcut past the opposite
+          // wall (container annulus: disc r24.32 vs declared
+          // r23.66, 37,572 false-or-real gouge columns once
+          // the profile deferred to side B).
+          const ic = offsetLoop(cleanLoop(isl.loop), rs.wallOff);
+          if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${rs.wallOff.toFixed(3)} mm vanished` }); continue; }
           const rev = islandContour(ic, oi);
           const ns = segStart(rev[0]);
           if (cur && dist(cur, ns) > 0.001) {
@@ -3076,8 +3086,10 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // stops at the floor stock; the bull-nose finish shapes
       // the island-base fillet.
       for (const isl of innerOnly ? [] : rs.outer.islands) {
-        const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
-        if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
+        // Island contour offset = wallOff, as in the unfilled
+        // branch (v428v25test16sim B24 overcut rule).
+        const ic = offsetLoop(cleanLoop(isl.loop), rs.wallOff);
+        if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${rs.wallOff.toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
         if (cur && dist(cur, ns) > 0.001) {

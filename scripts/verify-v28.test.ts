@@ -801,29 +801,29 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "13. cut-time feedback (V3.14): motion 258.1 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
+    "13. cut-time feedback (V3.14): motion 257.8 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const tp = (body.job ?? {}).toolpaths ?? {};
       // Re-pinned 2026-12-02 for the B24 port (300.9 s before B24).
-      expect(Math.abs((tp.motion_time_s ?? -1) - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
+      expect(Math.abs((tp.motion_time_s ?? -1) - 257.8)).toBeLessThan(0.15); // v428v25test16sim: 258.1 -> 257.8 island contour at wallOff (centre r21.145 -> r20.475, -8.4 mm over ramp+flat; was 258.5 -> 258.1 chipthinning feed-up)
       const mbt = tp.motion_by_tool ?? {};
       const mbo = tp.motion_by_operation ?? {};
-      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 258.1)).toBeLessThan(0.3);
-      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 258.1)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 257.8)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 257.8)).toBeLessThan(0.3);
       const r = runBun(["camwise.ts", "job", CLI_DIR]);
-      expect(r.out).toContain("motion time (measured from the toolpaths): 258.1 s");
+      expect(r.out).toContain("motion time (measured from the toolpaths): 257.8 s");
       expect(r.out).toContain("plan estimate (Plan A):");
       expect(r.out).toContain("motion time is the toolpath clock, not a machine measurement");
       const report = readFileSync(join(CLI_DIR, "report.md"), "utf-8");
       expect(report).toContain("## Toolpaths (V3.14)");
-      expect(report).toContain("motion time (measured from the toolpaths): 258.1 s");
+      expect(report).toContain("motion time (measured from the toolpaths): 257.8 s");
       expect(report.split("## Toolpaths (V3.14)").length - 1).toBe(1);
       const cut = runBun(["lib/execution/cuttime.ts", CLI_DIR, "--json"]);
       expect(cut.code).toBe(0);
       const cutBody = JSON.parse(cut.out);
       expect(cutBody.ok).toBe(true);
-      expect(Math.abs(cutBody.motion_time_s - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
+      expect(Math.abs(cutBody.motion_time_s - 257.8)).toBeLessThan(0.15); // v428v25test16sim: 258.1 -> 257.8 island contour at wallOff (centre r21.145 -> r20.475, -8.4 mm over ramp+flat; was 258.5 -> 258.1 chipthinning feed-up)
       // A pre-V3.14 v3 job (toolpaths without motion) gains motion on rerun.
       const preDir = join(HOME, "jobs", "v314-pre");
       rmSync(preDir, { recursive: true, force: true });
@@ -839,7 +839,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const rerun = runBun(["camwise.ts", "rerun", preDir, "--json"]);
       expect(rerun.code).toBe(0);
       const preJob2 = JSON.parse(readFileSync(join(preDir, "job.json"), "utf-8"));
-      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
+      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 257.8)).toBeLessThan(0.15); // v428v25test16sim: 258.1 -> 257.8 island contour at wallOff (centre r21.145 -> r20.475, -8.4 mm over ramp+flat; was 258.5 -> 258.1 chipthinning feed-up)
       const preReport = readFileSync(join(preDir, "report.md"), "utf-8");
       expect(preReport.split("## Toolpaths (V3.14)").length - 1).toBe(1);
     },
@@ -880,10 +880,10 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(1991); // v428adaptivedefault
       expect(cps.slices).toBe(9);
-      expect(cps.bytes).toBe(73152004); // v428fullpassadjudicate: 73181156 -> 73152004 nested layout + chip feed-up
+      expect(cps.bytes).toBe(72534628); // v428v25test16sim: 73152004 -> 72534628 island contour at wallOff no longer lowers the ring past the declared overcut
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 1991, slice: 8, time_s: 258.1041467589366 }, // v428adaptivedefault
+        { move: 1991, slice: 8, time_s: 257.7975070505309 }, // v428v25test16sim island contour at wallOff
       ]);
       expect(existsSync(join(CLI_DIR, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(CLI_DIR, "sim", "delta.bin")).size).toBe(cps.bytes);

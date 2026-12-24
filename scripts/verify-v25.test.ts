@@ -50,9 +50,10 @@
 // independent checker; the §12 Python-vs-TS tolerances are gone
 // (both sides are the library — the compare is exact); the sim
 // numbers are the V4 numbers for this job (24 ops / 2465 moves
-// since v428fullpasspinsweep; sim leg 16 is the named
-// two-sided global-gouge remainder, see that test),
-// 5 slices, 42,003,556 bytes, 149.2349542851873 s — the V4.20
+// since v428fullpasspinsweep; sim leg 16 green since
+// v428v25test16sim — the island-contour overcut fix, see that
+// test), 12 slices, 46,599,340 bytes, 363.11004235487354 s —
+// the V4.20
 // delta log is format 2, not the V3.5 format 1 the Python
 // harness pinned). The v1-job checks are kept: the V4 server
 // still reads a v1 manifest.json-only dir (T4 deletes that with
@@ -1005,40 +1006,45 @@ describe("verify_v25 — server API + CLI parity", () => {
   test(
     "16. camwise sim --verify passes and writes the sim section (V4 numbers)",
     () => {
-      // v428fullpasspinsweep: RED remainder — sim --verify
-      // returns sim_mismatch on the two-sided default job
-      // (global: 37572 columns below intended floor, worst
-      // 1.5 mm; side-B flip check itself clean, gouge 0).
-      // Pins below are the pre-side-B V4 numbers and stay
-      // until the global check is adjudicated; do not
-      // re-pin this leg to expect failure.
+      // v428v25test16sim: adjudicated — the 37,572-column
+      // global gouge (worst 1.5 mm, frame A h=8 vs F=9.5,
+      // side-B flip check clean) was a real flown defect, not
+      // frame superposition: P01's 5.03 mm annulus pocket
+      // (declared B24 overcut 0.66 mm/side) flew its island
+      // contour at island + full toolR, pushing the disc a
+      // second 0.66 mm past the outer wall beyond the
+      // declared overcut (r24.32 vs F r23.66); the same-frame
+      // profile kerf masked it before the profile deferred
+      // to side B. Island contours in an overcut pocket now
+      // offset by the wall ring's wallOff. Pins below are the
+      // two-sided default numbers measured fresh (CLI parity
+      // job identical): moves 202 -> 2465 (side-B program +
+      // adaptive morph segmentation, as test 14), slices
+      // 5 -> 12, bytes 42,003,556 -> 46,599,340, total
+      // 149.2349542851873 -> 363.11004235487354 s; the island
+      // contour fix itself changes no move count (centre
+      // r21.145 -> r20.475, path -4.2 mm). History: 202 moves
+      // / 5 slices / 42,003,556 bytes / 149.2349542851873 s
+      // (V4.20 format 2, B24 port 2f02bc2; the sim passes
+      // only because the F10 validator excuses the deliberate
+      // B24 overcut, sim_validate.ts buildStockOverlay).
       const r = runBun(["camwise.ts", "sim", "--verify", apiDir, "--json"]);
       expect(r.code).toBe(0);
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The API-defaults job: 202 moves, 5 slices, 42,003,556
-      // bytes, 149.2349542851873 s (V4.20 format 2 — the facing
-      // layers are P01 depth 0 / 0 moves + P02 depth 1.5 / 72 moves;
-      // pre-facing 148 moves / 6 slices / 41,439,832 bytes /
-      // 168.08622722369077 s). Re-pinned 2026-12-02 for the B24
-      // port (2f02bc2): the narrow pocket is overcut with EM6.35
-      // instead of EM3.17 (292 moves / 8 slices / 51,329,616
-      // bytes / 242.0017240901618 s before B24). The sim passes
-      // only because the F10 validator excuses the deliberate
-      // B24 overcut (sim_validate.ts buildStockOverlay) — before
-      // that fix it failed stock_oopsie on the rib shave.
       expect(simBody.ok).toBe(true);
       expect(sim.pitch_mm).toBe(0.05);
       expect(sim.pitch_coarse).toBe(false);
       expect(cps.file).toBe("sim/delta.bin");
       expect(cps.format).toBe(2);
-      expect(cps.moves).toBe(202);
-      expect(cps.slices).toBe(5);
-      expect(cps.bytes).toBe(42003556);
+      expect(cps.moves).toBe(2465);
+      expect(cps.slices).toBe(12);
+      expect(cps.bytes).toBe(46599340);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 202, slice: 4, time_s: 149.2349542851873 },
+        { move: 2402, slice: 9, time_s: 303.3305811255294 },
+        { move: 2465, slice: 11, time_s: 363.11004235487354 },
       ]);
       expect(existsSync(join(apiDir, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(apiDir, "sim", "delta.bin")).size).toBe(cps.bytes);
