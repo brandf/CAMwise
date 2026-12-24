@@ -2540,13 +2540,13 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       // Fill in the file size from the download response headers
       // (best effort — a canned or stale job answers 404 and the
       // link simply shows no size; the href never changes).
-      fetch(a.href).then(function (resp) {
+      // HEAD only: a GET here built the whole-job zip on the
+      // server just to label its size and OOM-killed it on
+      // verified jobs (sim/ artifacts, v428scenariooom).
+      fetch(a.href, { method: 'HEAD' }).then(function (resp) {
         var len = resp.headers && resp.headers.get
           ? resp.headers.get('content-length') : null;
         if (resp.ok && len) sizeSpan.textContent = formatBytes(Number(len));
-        if (resp.body && resp.body.cancel) {
-          try { resp.body.cancel(); } catch (e) { /* already consumed */ }
-        }
       }).catch(function () { /* no size */ });
       return li;
     }

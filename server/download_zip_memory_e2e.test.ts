@@ -139,8 +139,9 @@ describe("whole-job zip download memory bound (v428scenariooom)", () => {
     try {
       const resp = await fetch(`${BASE}/api/jobs/${JOB_ID}/download/zip`);
       expect(resp.status).toBe(200);
-      expect(Number(resp.headers.get("content-length")))
-        .toBe(expectedZipBytes(entries));
+      // Bun serves streams chunked and drops content-length on
+      // GET; HEAD (above) carries the exact length the UI
+      // labels, and the byte count below pins the archive.
       bytes = new Uint8Array(await resp.arrayBuffer());
     } finally {
       clearInterval(sampler);

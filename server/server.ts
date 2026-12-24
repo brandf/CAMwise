@@ -224,100 +224,167 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(data: Uint8Array): number {
-  let c = 0xffffffff;
+/** Incremental CRC-32: feed chunks, read the final value.
+ * Streaming matters — a verified job dir carries sim/
+ * artifacts of hundreds of MB, and the old writer pushed
+ * every archive byte into a JS number[] (~14-18x payload
+ * RSS), OOM-killing the server when the Jobs view fetched
+ * the zip just to label its size (v428scenariooom). */
+function crc32Update(c: number, data: Uint8Array): number {
   for (let i = 0; i < data.length; i++)
     c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+  return c;
 }
 
-function zipStored(
-  entries: { name: string; data: Uint8Array }[],
-): Uint8Array {
-  const out: number[] = [];
-  const central: { name: string; crc: number; size: number; offset: number }[] = [];
-  const pushU16 = (v: number) => {
-    out.push(v & 0xff, (v >> 8) & 0xff);
-  };
-  const pushU32 = (v: number) => {
-    out.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff);
-  };
-  const pushBytes = (b: Uint8Array) => {
-    for (const x of b) out.push(x);
-  };
-  const enc = new TextEncoder();
-  for (const { name, data } of entries) {
-    const nameBytes = enc.encode(name);
-    const crc = crc32(data);
-    const offset = out.length;
-    pushU32(0x04034b50); // local file header
-    pushU16(20); // version needed
-    pushU16(0x0800); // flags: UTF-8 filenames
-    pushU16(0); // method: stored
-    pushU16(0); // mod time
-    pushU16(0x21); // mod date: 1980-01-01 (deterministic)
-    pushU32(crc);
-    pushU32(data.length);
-    pushU32(data.length);
-    pushU16(nameBytes.length);
-    pushU16(0);
-    pushBytes(nameBytes);
-    pushBytes(data);
-    central.push({ name, crc, size: data.length, offset });
-  }
-  const centralStart = out.length;
-  for (const { name, crc, size, offset } of central) {
-    const nameBytes = enc.encode(name);
-    pushU32(0x02014b50); // central file header
-    pushU16(20); // version made by
-    pushU16(20); // version needed
-    pushU16(0x0800);
-    pushU16(0);
-    pushU16(0);
-    pushU16(0x21);
-    pushU32(crc);
-    pushU32(size);
-    pushU32(size);
-    pushU16(nameBytes.length);
-    pushU16(0);
-    pushU16(0);
-    pushU16(0);
-    pushU16(0);
-    pushU32(0);
-    pushU32(offset);
-    pushBytes(nameBytes);
-  }
-  const centralSize = out.length - centralStart;
-  pushU32(0x06054b50); // end of central directory
-  pushU16(0);
-  pushU16(0);
-  pushU16(central.length);
-  pushU16(central.length);
-  pushU32(centralSize);
-  pushU32(centralStart);
-  pushU16(0);
-  return new Uint8Array(out);
+interface ZipEntry {
+  name: string;
+  path: string;
+  size: number;
 }
 
-async function zipJobDir(dir: string): Promise<Uint8Array> {
-  const entries: { name: string; data: Uint8Array }[] = [];
+/** Job-dir zip entries (names + sizes only — no file bytes
+ * are loaded to list them, so HEAD can answer the exact
+ * content-length without building the archive). */
+async function zipJobEntries(dir: string): Promise<ZipEntry[]> {
+  const entries: ZipEntry[] = [];
   async function walk(d: string, prefix: string): Promise<void> {
     const names = [...(await readdirSafe(d))].sort();
     for (const name of names) {
       const path = join(d, name);
-      const isDir = await isDirectory(path);
-      if (isDir) {
+      if (await isDirectory(path)) {
         await walk(path, prefix + name + "/");
       } else {
         entries.push({
-          name: prefix + name,
-          data: new Uint8Array(await Bun.file(path).arrayBuffer()),
+          name: prefix + name, path, size: Bun.file(path).size,
         });
       }
     }
   }
   await walk(dir, "");
-  return zipStored(entries);
+  return entries;
+}
+
+/** Exact stored-zip byte length for these entries. */
+function zipContentLength(entries: ZipEntry[]): number {
+  const enc = new TextEncoder();
+  let total = 22; // end of central directory
+  for (const e of entries) {
+    const nameLen = enc.encode(e.name).length;
+    total += 30 + nameLen + e.size + 46 + nameLen;
+  }
+  return total;
+}
+
+function zipHeader(
+  kind: "local" | "central",
+  nameBytes: Uint8Array, crc: number, size: number, offset: number,
+): Uint8Array {
+  const out = new Uint8Array((kind === "local" ? 30 : 46) + nameBytes.length);
+  const view = new DataView(out.buffer);
+  let o = 0;
+  const u16 = (v: number) => { view.setUint16(o, v, true); o += 2; };
+  const u32 = (v: number) => { view.setUint32(o, v >>> 0, true); o += 4; };
+  if (kind === "local") {
+    u32(0x04034b50); // local file header
+    u16(20); // version needed
+    u16(0x0800); // flags: UTF-8 filenames
+    u16(0); // method: stored
+    u16(0); // mod time
+    u16(0x21); // mod date: 1980-01-01 (deterministic)
+    u32(crc);
+    u32(size);
+    u32(size);
+    u16(nameBytes.length);
+    u16(0);
+  } else {
+    u32(0x02014b50); // central file header
+    u16(20); // version made by
+    u16(20); // version needed
+    u16(0x0800);
+    u16(0);
+    u16(0);
+    u16(0x21);
+    u32(crc);
+    u32(size);
+    u32(size);
+    u16(nameBytes.length);
+    u16(0);
+    u16(0);
+    u16(0);
+    u16(0);
+    u32(0);
+    u32(offset);
+  }
+  out.set(nameBytes, o);
+  return out;
+}
+
+/** Stream the stored zip: per entry, a CRC pass over the
+ * file in chunks, then header + file chunks. Peak memory
+ * is O(chunk), independent of job size; bytes are identical
+ * to the old in-memory writer. A file that changes size
+ * mid-stream aborts the response rather than emitting a
+ * corrupt archive under a wrong content-length. */
+function zipJobStream(entries: ZipEntry[]): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    const central: {
+      nameBytes: Uint8Array; crc: number; size: number; offset: number;
+    }[] = [];
+    let offset = 0;
+    for (const entry of entries) {
+      let c = 0xffffffff;
+      let seen = 0;
+      for await (const chunk of Bun.file(entry.path).stream()) {
+        c = crc32Update(c, chunk);
+        seen += chunk.length;
+      }
+      if (seen !== entry.size) {
+        throw new Error(
+          `zip entry ${entry.name} changed size (${entry.size} -> ${seen})`);
+      }
+      const crc = (c ^ 0xffffffff) >>> 0;
+      const nameBytes = enc.encode(entry.name);
+      const header = zipHeader("local", nameBytes, crc, entry.size, offset);
+      central.push({ nameBytes, crc, size: entry.size, offset });
+      offset += header.length + entry.size;
+      yield header;
+      seen = 0;
+      for await (const chunk of Bun.file(entry.path).stream()) {
+        seen += chunk.length;
+        yield chunk;
+      }
+      if (seen !== entry.size) {
+        throw new Error(
+          `zip entry ${entry.name} changed size (${entry.size} -> ${seen})`);
+      }
+    }
+    const centralStart = offset;
+    for (const e of central) {
+      const header = zipHeader("central", e.nameBytes, e.crc, e.size, e.offset);
+      offset += header.length;
+      yield header;
+    }
+    const eocd = new Uint8Array(22);
+    const view = new DataView(eocd.buffer);
+    view.setUint32(0, 0x06054b50, true);
+    view.setUint16(8, central.length, true);
+    view.setUint16(10, central.length, true);
+    view.setUint32(12, offset - centralStart, true);
+    view.setUint32(16, centralStart, true);
+    yield eocd;
+  }
+  const iterator = chunks();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await iterator.next();
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+    async cancel() {
+      await iterator.return(undefined);
+    },
+  });
 }
 
 async function readdirSafe(dir: string): Promise<string[]> {
@@ -2121,7 +2188,9 @@ const DOWNLOAD_TYPES: Record<string, string> = {
   ".step": "application/octet-stream",
 };
 
-async function handleDownload(id: string, file: string): Promise<Response> {
+async function handleDownload(
+  id: string, file: string, method: string,
+): Promise<Response> {
   const dir = jobDirFor(id);
   if (!dir || !existsSync(dir))
     return errorResponse("job_not_found", `no such job: ${id}`, 404);
@@ -2131,13 +2200,18 @@ async function handleDownload(id: string, file: string): Promise<Response> {
   if (!file.split("/").every((seg) => SAFE_FILE.test(seg)) || file.includes(".."))
     return errorResponse("invalid_download", `not a downloadable file: ${file}`);
   if (file === "zip") {
-    const data = await zipJobDir(dir);
-    return new Response(data as unknown as BodyInit, {
-      headers: {
-        "content-type": "application/zip",
-        "content-disposition": `attachment; filename="${id}.zip"`,
-      },
-    });
+    // HEAD answers the exact length from entry sizes alone —
+    // the UI labels the download size on open and must never
+    // trigger an archive build (v428scenariooom OOM). GET
+    // streams the archive in chunks, O(chunk) memory.
+    const entries = await zipJobEntries(dir);
+    const headers = {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${id}.zip"`,
+      "content-length": String(zipContentLength(entries)),
+    };
+    if (method === "HEAD") return new Response(null, { headers });
+    return new Response(zipJobStream(entries), { headers });
   }
   // Serve exactly the job's outputs: the names in job.json's
   // `outputs`. A job without an outputs list is not downloadable
@@ -2159,13 +2233,14 @@ async function handleDownload(id: string, file: string): Promise<Response> {
   if (!allowed.has(file))
     return errorResponse("invalid_download", `${file} is not in job ${id}'s outputs`, 403);
   const ext = file.slice(file.lastIndexOf("."));
-  const data = await Bun.file(path).arrayBuffer();
-  return new Response(data, {
-    headers: {
-      "content-type": DOWNLOAD_TYPES[ext] ?? "application/octet-stream",
-      "content-disposition": `attachment; filename="${file}"`,
-    },
-  });
+  const blob = Bun.file(path);
+  const headers = {
+    "content-type": DOWNLOAD_TYPES[ext] ?? "application/octet-stream",
+    "content-disposition": `attachment; filename="${file}"`,
+    "content-length": String(blob.size),
+  };
+  if (method === "HEAD") return new Response(null, { headers });
+  return new Response(blob, { headers });
 }
 
 // ---------------------------------------------------------------- static UI
@@ -2321,8 +2396,9 @@ async function handleRequest(req: Request): Promise<Response> {
         return await handleStatus(id);
       if (parts.length === 4 && parts[3] === "events" && req.method === "GET")
         return handleEvents(id);
-      if (parts.length >= 5 && parts[3] === "download" && req.method === "GET")
-        return await handleDownload(id, parts.slice(4).join("/"));
+      if (parts.length >= 5 && parts[3] === "download" &&
+          (req.method === "GET" || req.method === "HEAD"))
+        return await handleDownload(id, parts.slice(4).join("/"), req.method);
       return errorResponse("not_found", `no such endpoint: ${req.method} ${url.pathname}`, 404);
     }
     if (parts[0] === "api" && parts.length === 2 &&
