@@ -102,7 +102,7 @@ import {
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
 } from "../geometry/index.ts";
-import { finishRasterToolpaths, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
+import { finishRasterToolpaths, finishBoundarySummary, validateFinishBoundary, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
 
 // F13 step-boundary overcut: the geometry core lives in
@@ -6046,19 +6046,37 @@ function refuseFinishEdgeKiss(
   R: number, ctx: FinishNeighbourCtx,
 ): void {
   const tol = 0.1;
-  // Footprint polygon from the surface's UV boundary.
-  const [uMin, uMax, vMin, vMax] = surface.uv;
+  // Footprint polygon: the classified trim boundary when the
+  // raster is boundary-controlled (v428boundaryraster — the
+  // ball rides THAT boundary, and the kiss semantics are
+  // unchanged there), else the surface's UV rectangle.
+  const boundary = validateFinishBoundary(surface);
   const edgePts: Pt[] = [];
-  const edgeSteps = 64;
-  // Perimeter order: v=vMin edge, u=uMax, v=vMax reversed, u=uMin reversed.
-  const edgeUv: [number, number][] = [];
-  for (let i = 0; i <= edgeSteps; i++) edgeUv.push([uMin + ((uMax - uMin) * i) / edgeSteps, vMin]);
-  for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax, vMin + ((vMax - vMin) * i) / edgeSteps]);
-  for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax - ((uMax - uMin) * i) / edgeSteps, vMax]);
-  for (let i = 1; i < edgeSteps; i++) edgeUv.push([uMin, vMax - ((vMax - vMin) * i) / edgeSteps]);
-  for (const [u, v] of edgeUv) {
-    const sp = nurbsSurfacePointOriented(surface.nurbs, u, v, surface.normal);
-    edgePts.push({ x: sp.point.x, y: sp.point.y });
+  const innerPts: Pt[][] = [];
+  if (boundary !== null) {
+    for (const [u, v] of boundary.outer) {
+      const sp = nurbsSurfacePointOriented(surface.nurbs, u, v, surface.normal);
+      edgePts.push({ x: sp.point.x, y: sp.point.y });
+    }
+    for (const inner of boundary.inners) {
+      innerPts.push(inner.map(([u, v]) => {
+        const sp = nurbsSurfacePointOriented(surface.nurbs, u, v, surface.normal);
+        return { x: sp.point.x, y: sp.point.y };
+      }));
+    }
+  } else {
+    const [uMin, uMax, vMin, vMax] = surface.uv;
+    const edgeSteps = 64;
+    // Perimeter order: v=vMin edge, u=uMax, v=vMax reversed, u=uMin reversed.
+    const edgeUv: [number, number][] = [];
+    for (let i = 0; i <= edgeSteps; i++) edgeUv.push([uMin + ((uMax - uMin) * i) / edgeSteps, vMin]);
+    for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax, vMin + ((vMax - vMin) * i) / edgeSteps]);
+    for (let i = 1; i <= edgeSteps; i++) edgeUv.push([uMax - ((uMax - uMin) * i) / edgeSteps, vMax]);
+    for (let i = 1; i < edgeSteps; i++) edgeUv.push([uMin, vMax - ((vMax - vMin) * i) / edgeSteps]);
+    for (const [u, v] of edgeUv) {
+      const sp = nurbsSurfacePointOriented(surface.nurbs, u, v, surface.normal);
+      edgePts.push({ x: sp.point.x, y: sp.point.y });
+    }
   }
   // Bucket every raster centre by R-sized cells for envelope queries.
   const buckets = new Map<string, { x: number; y: number; z: number }[]>();
@@ -6083,18 +6101,29 @@ function refuseFinishEdgeKiss(
     }
     return env;
   };
-  // Boundary centres: first/last pass points + every pass endpoint.
-  const boundary: { x: number; y: number; z: number }[] = [];
+  // Boundary centres: first/last pass points + every pass
+  // endpoint. Boundary-controlled: segment endpoints land on
+  // the boundary, and any centre within R of the footprint
+  // (outer or inner) can kiss — include those too.
+  const boundaryCentres: { x: number; y: number; z: number }[] = [];
   raster.passes.forEach((pass, pi) => {
-    if (pi === 0 || pi === raster.passes.length - 1) boundary.push(...pass);
-    else if (pass.length) boundary.push(pass[0]!, pass[pass.length - 1]!);
+    if (pi === 0 || pi === raster.passes.length - 1) boundaryCentres.push(...pass);
+    else if (pass.length) boundaryCentres.push(pass[0]!, pass[pass.length - 1]!);
+    if (boundary !== null) {
+      for (const c of pass) {
+        if (distToLoop({ x: c.x, y: c.y }, edgePts) < R
+          || innerPts.some((pts) => distToLoop({ x: c.x, y: c.y }, pts) < R)) {
+          boundaryCentres.push(c);
+        }
+      }
+    }
   });
-  const stride = Math.max(1, Math.ceil(boundary.length / 800));
+  const stride = Math.max(1, Math.ceil(boundaryCentres.length / 800));
   const radii = [0.15, 0.4, 0.65, 0.85, 0.97].map((f) => f * R);
   const seen = new Set<string>();
   let worst: { x: number; y: number; env: number; floor: number; layer: string | null; depth: number } | null = null;
-  for (let bi = 0; bi < boundary.length; bi += stride) {
-    const c = boundary[bi]!;
+  for (let bi = 0; bi < boundaryCentres.length; bi += stride) {
+    const c = boundaryCentres[bi]!;
     for (const r of radii) {
       for (let a = 0; a < 12; a++) {
         const x = c.x + r * Math.cos((a * Math.PI) / 6);
@@ -6105,10 +6134,12 @@ function refuseFinishEdgeKiss(
         const env = envelopeAt(x, y);
         // No material removed at/above the stock top: cannot gouge.
         if (!(env < ctx.stockTop - tol)) continue;
-        if (pointInLoop({ x, y }, edgePts)) continue;
+        if (pointInLoop({ x, y }, edgePts)
+          && !innerPts.some((pts) => pointInLoop({ x, y }, pts))) continue;
         // On-boundary samples are inside/outside-ambiguous; the
         // kiss shows at the next sample out regardless.
         if (distToLoop({ x, y }, edgePts) < 0.02) continue;
+        if (innerPts.some((pts) => distToLoop({ x, y }, pts) < 0.02)) continue;
         const floor = intendedFloorAt(ctx, layer.layer, x, y);
         const depth = floor.z - env;
         if (depth > tol && (worst === null || depth > worst.depth)) {
@@ -6150,7 +6181,23 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     fail("bad_stepover", `finish layer ${layer.layer}: stepover must be > 0, got ${tool.stepover_mm}`);
   }
   const R = tool.dia_mm / 2;
-  const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
+  // Hostile stored boundary refuses by name pre-posting
+  // (v428boundaryraster), never a guessed clip.
+  try {
+    validateFinishBoundary(surface);
+  } catch (e) {
+    fail("finish_boundary_invalid",
+      `finish layer ${layer.layer}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  let raster;
+  try {
+    raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("finish_boundary_invalid")) {
+      fail("finish_boundary_invalid", `finish layer ${layer.layer}: ${e.message}`);
+    }
+    throw e;
+  }
   if (!raster.passes.length || !raster.passes[0]!.length) fail("finish_no_passes", `finish layer ${layer.layer}: the raster is empty`);
   refuseFinishEdgeKiss(layer, surface, raster, R, neighbours);
   // The cut's Z band is the surface's exact Z range, from the
@@ -6170,6 +6217,9 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     tabs: null, moves: [], skipped: [],
     notes: [
       `ball-nose finish over the sculpted surface: ${raster.passes.length} passes along ${raster.direction}, stepover ${r3(tool.stepover_mm)} mm, tool R ${r3(R)} mm`,
+      ...(finishBoundarySummary(raster) !== null
+        ? [`boundary-controlled finish raster (classified_trim): ${finishBoundarySummary(raster)}`]
+        : []),
     ],
   };
   const first = raster.passes[0]![0]!;
@@ -6188,7 +6238,17 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   entry.moves.push(mvFeed(first.x, first.y, tipZ(first)));
   let prevEnd: { x: number; y: number; z: number } | null = null;
   raster.passes.forEach((pass, pi) => {
-    if (prevEnd !== null) {
+    if (prevEnd !== null && raster.links[pi] === "retract") {
+      // Boundary link (v428boundaryraster): the chord to the
+      // next segment crosses excluded region — rapid up to
+      // clearance, across, feed down, exactly as the
+      // estimator prices it. Never cut across excluded
+      // region at depth.
+      const s = pass[0]!;
+      entry.moves.push(mvRapid(prevEnd.x, prevEnd.y, clearanceZ));
+      entry.moves.push(mvRapid(s.x, s.y, clearanceZ));
+      entry.moves.push(mvFeed(s.x, s.y, tipZ(s)));
+    } else if (prevEnd !== null) {
       // Straight feed connection along the surface edge to the
       // next pass's start — the tool stays at cutting depth, no
       // retract (serpentine).

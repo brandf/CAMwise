@@ -60,7 +60,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, distToLoopExact } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -1904,7 +1904,7 @@ export function buildStockOverlay(
     : new Float32Array(0);
   for (const l of loaded.layers) {
     if (l.operation !== "finish" || l.surface === undefined) continue;
-    const cols = sampleSurfaceColumns(l.surface.nurbs, l.surface.uv, pitchMm, pitchMm, l.surface.bbox);
+    const cols = sampleSurfaceColumns(l.surface.nurbs, l.surface.uv, pitchMm, pitchMm, l.surface.bbox, validateFinishBoundary(l.surface));
     if (cols === null) continue;
     for (let j = 0; j < cols.ny; j++) {
       for (let i = 0; i < cols.nx; i++) {

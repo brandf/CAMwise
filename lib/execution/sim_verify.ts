@@ -76,7 +76,7 @@ import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
 import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
-import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
+import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
@@ -1387,7 +1387,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (surface === undefined) {
           fail("finish_no_surface", `finish layer ${jl.layer} has no surface payload in the loaded geometry`);
         }
-        const cols = sampleSurfaceColumns(surface.nurbs, surface.uv, pitch, pitch, surface.bbox);
+        // Boundary-controlled finish (v428boundaryraster):
+        // F is the surface only inside the classified trim
+        // boundary; outside it the neighbour floor stands.
+        const finishBoundary = validateFinishBoundary(surface);
+        const cols = sampleSurfaceColumns(surface.nurbs, surface.uv, pitch, pitch, surface.bbox, finishBoundary);
         if (cols === null) {
           fail("finish_not_heightfield", `finish layer ${jl.layer}: the surface sampler degenerated (the classifier's heightfield guard passed it, so this is a verifier bug)`);
         }
@@ -1428,8 +1432,12 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           for (let x = bx0 + inset; x <= bx1 - inset + 1e-9; x += 2) {
             if (x < grid.x0 || x >= grid.x0 + grid.nx * pitch
               || y < grid.y0 || y >= grid.y0 + grid.ny * pitch) continue;
-            const expected = nurbsSurfaceHeightAt(surface.nurbs, surface.uv, x, y);
-            if (expected === null) continue;
+            const hit = nurbsSurfaceUvAt(surface.nurbs, surface.uv, x, y);
+            if (hit === null) continue;
+            // Probes only inside the classified boundary —
+            // outside it no finish is required (or flown).
+            if (finishBoundary !== null && !pointInFinishBoundary(finishBoundary, hit[0], hit[1])) continue;
+            const expected = hit[2];
             const h = heightAt(grid, x, y);
             res.probes++;
             probeTotal++;

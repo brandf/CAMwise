@@ -346,6 +346,7 @@ export function sampleSurfaceColumns(
   samplePitchMm: number,
   colPitch: number,
   bbox: [number, number, number, number],
+  boundary?: FinishBoundary | null,
 ): SurfaceColumnHeights | null {
   const [uMin, uMax, vMin, vMax] = uv;
   // The sample pitch must not exceed the column pitch: a sample
@@ -366,13 +367,36 @@ export function sampleSurfaceColumns(
   const ny = Math.max(1, Math.ceil((bbox[3] - bbox[1]) / colPitch));
   const heights: (number | null)[] = new Array<number | null>(nx * ny).fill(null);
   const grid = nurbsSurfaceGrid(data, us, vs);
-  for (const row of grid) {
-    for (const sp of row) {
+  for (let j = 0; j < grid.length; j++) {
+    const row = grid[j]!;
+    for (let i = 0; i < row.length; i++) {
+      // Boundary-controlled finish (v428boundaryraster): the
+      // intended floor is the surface only INSIDE the
+      // classified trim boundary — outside it the neighbour
+      // floor / stock top stands, so no surface column there.
+      if (boundary && !pointInFinishBoundary(boundary, us[i]!, vs[j]!)) {
+        // Edge columns straddling the boundary may hold no
+        // inside sample (the lattice point in the column can
+        // sit just outside), leaving F at stock top where
+        // the ball legitimately cuts to the surface — a
+        // false gouge (measured 197 columns on the trimmed
+        // dome). Accept samples within 1.5 column pitches
+        // of the boundary: the column's intended floor is
+        // the surface over the part of it inside the
+        // boundary, and the tangent ball's envelope stays
+        // at/above the surface extension there. A real
+        // neighbour-wall kiss is still refused pre-posting
+        // (finish_edge_kiss), not excused here.
+        const tolU = (1.5 * colPitch * (uMax - uMin)) / Math.max(1e-9, bbox[2] - bbox[0]);
+        const tolV = (1.5 * colPitch * (vMax - vMin)) / Math.max(1e-9, bbox[3] - bbox[1]);
+        if (!pointNearFinishBoundary(boundary, us[i]!, vs[j]!, tolU, tolV)) continue;
+      }
+      const sp = row[i]!;
       const { x, y, z } = sp.point;
-      const i = Math.floor((x - bbox[0]) / colPitch);
-      const j = Math.floor((y - bbox[1]) / colPitch);
-      if (i >= 0 && i < nx && j >= 0 && j < ny) {
-        const idx = j * nx + i;
+      const ci = Math.floor((x - bbox[0]) / colPitch);
+      const cj = Math.floor((y - bbox[1]) / colPitch);
+      if (ci >= 0 && ci < nx && cj >= 0 && cj < ny) {
+        const idx = cj * nx + ci;
         const prev = heights[idx];
         if (prev === null || z < prev) heights[idx] = z;
       }
@@ -439,6 +463,20 @@ export function nurbsSurfaceHeightAt(
   x: number,
   y: number,
 ): number | null {
+  const hit = nurbsSurfaceUvAt(data, uv, x, y);
+  return hit === null ? null : hit[2];
+}
+
+/** The inverse map with the UV kept: [u, v, z] of the surface
+ * point above (x, y), or null outside the patch / no
+ * convergence. The boundary-controlled sim probes read the UV
+ * to test the classified trim boundary. */
+export function nurbsSurfaceUvAt(
+  data: NurbsSurfaceData,
+  uv: [number, number, number, number],
+  x: number,
+  y: number,
+): [number, number, number] | null {
   const [uMin, uMax, vMin, vMax] = uv;
   // Seed: the coarse-grid sample nearest (x, y).
   let bestU = (uMin + uMax) / 2;
@@ -465,7 +503,7 @@ export function nurbsSurfaceHeightAt(
     const sp = nurbsSurfacePoint(data, u, v);
     const ex = sp.point.x - x;
     const ey = sp.point.y - y;
-    if (Math.abs(ex) < 1e-7 && Math.abs(ey) < 1e-7) return sp.point.z;
+    if (Math.abs(ex) < 1e-7 && Math.abs(ey) < 1e-7) return [u, v, sp.point.z];
     const a = sp.du.x;
     const b = sp.dv.x;
     const c = sp.du.y;
@@ -480,7 +518,7 @@ export function nurbsSurfaceHeightAt(
   }
   const sp = nurbsSurfacePoint(data, u, v);
   if (Math.abs(sp.point.x - x) > 1e-4 || Math.abs(sp.point.y - y) > 1e-4) return null;
-  return sp.point.z;
+  return [u, v, sp.point.z];
 }
 
 export { sub };
@@ -519,6 +557,193 @@ export interface FinishSurface {
   normal: Vec3;
   /** The UV of the face centre (where `normal` was read). */
   centerUv: [number, number];
+  /** Boundary-controlled finish (v428boundaryraster, opt-in
+   * config finish_boundary_raster): the classified finish
+   * region as UV trim polygons. Absent = whole-UV-patch
+   * raster, byte-identical to before. Present only when the
+   * classifier derived it from the face's trim wires (or a
+   * stored job carries it explicitly); layout translation
+   * does not move it (UV is frame-invariant). */
+  boundary?: FinishBoundary;
+}
+
+/** The classified finish boundary (v428boundaryraster): the
+ * sculpted face's trim wires sampled into UV polygons — the
+ * smallest honest boundary representation the classifier data
+ * supports. The raster clips/segments passes to it; required
+ * coverage is the region inside it, never silently clipped
+ * further (an edge inset remains Brandon's sub-choice). */
+export interface FinishBoundary {
+  /** Where the boundary came from. Only the classifier's
+   * trim derivation exists; anything else is refused by name
+   * rather than guessed at. */
+  source: "classified_trim";
+  /** Outer trim polygon in UV, [u, v] vertices in wire order. */
+  outer: [number, number][];
+  /** Inner trim polygons (islands/holes in the finish face). */
+  inners: [number, number][][];
+}
+
+function boundaryFail(why: string): never {
+  throw new Error(`finish_boundary_invalid: ${why}`);
+}
+
+function polygonAreaUv(poly: [number, number][]): number {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    a += x1 * y2 - x2 * y1;
+  }
+  return a / 2;
+}
+
+function segmentsCrossUv(
+  a: [number, number], b: [number, number], c: [number, number], d: [number, number],
+): boolean {
+  const orient = (p: [number, number], q: [number, number], r: [number, number]) =>
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+  return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+}
+
+function checkSimplePolygon(poly: [number, number][], what: string): void {
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % n]!;
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue; // adjacent edges share a vertex
+      const c = poly[j]!, d = poly[(j + 1) % n]!;
+      if (segmentsCrossUv(a, b, c, d)) boundaryFail(`${what} polygon is self-intersecting`);
+    }
+  }
+}
+
+function readBoundaryPolygon(v: unknown, what: string): [number, number][] {
+  if (!Array.isArray(v) || v.length < 3 || v.length > 4096) {
+    boundaryFail(`${what} must be an array of 3..4096 [u, v] vertices`);
+  }
+  const poly: [number, number][] = [];
+  for (const pt of v as unknown[]) {
+    if (!Array.isArray(pt) || pt.length !== 2
+      || typeof pt[0] !== "number" || typeof pt[1] !== "number"
+      || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+      boundaryFail(`${what} vertex ${JSON.stringify(pt)} is not a finite [u, v] pair`);
+    }
+    poly.push([pt[0], pt[1]]);
+  }
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-12) {
+      boundaryFail(`${what} has a degenerate (zero-length) edge at vertex ${i}`);
+    }
+  }
+  return poly;
+}
+
+/** Validate a stored finish boundary against its surface, or
+ * return null when the surface carries none (whole-patch).
+ * Hostile/degenerate/self-intersecting/outside-patch
+ * boundaries refuse by name (finish_boundary_invalid) —
+ * never guessed, never silently widened to the whole patch
+ * or clipped to something else. */
+export function validateFinishBoundary(surface: FinishSurface): FinishBoundary | null {
+  const b = surface.boundary as FinishBoundary | undefined | null;
+  if (b === undefined || b === null) return null;
+  if (typeof b !== "object" || Array.isArray(b)) boundaryFail("boundary is not an object");
+  if (b.source !== "classified_trim") {
+    boundaryFail(`boundary source ${JSON.stringify(b.source)} is not "classified_trim"`);
+  }
+  const outer = readBoundaryPolygon(b.outer, "boundary.outer");
+  if (!Array.isArray(b.inners) || b.inners.length > 64) {
+    boundaryFail("boundary.inners must be an array of at most 64 polygons");
+  }
+  const inners = (b.inners as unknown[]).map((p, i) => readBoundaryPolygon(p, `boundary.inners[${i}]`));
+  const [uMin, uMax, vMin, vMax] = surface.uv;
+  const epsU = 1e-6 * Math.max(1, Math.abs(uMax - uMin));
+  const epsV = 1e-6 * Math.max(1, Math.abs(vMax - vMin));
+  for (const [what, poly] of [["boundary.outer", outer], ...inners.map((p, i) => [`boundary.inners[${i}]`, p] as const)] as const) {
+    for (const [u, v] of poly) {
+      if (u < uMin - epsU || u > uMax + epsU || v < vMin - epsV || v > vMax + epsV) {
+        boundaryFail(`${what} vertex (${u}, ${v}) lies outside the patch UV rect [${uMin}, ${uMax}] x [${vMin}, ${vMax}]`);
+      }
+    }
+    checkSimplePolygon(poly, what);
+  }
+  const outerArea = Math.abs(polygonAreaUv(outer));
+  const rectArea = Math.abs((uMax - uMin) * (vMax - vMin));
+  if (!(outerArea > 1e-12 * rectArea)) boundaryFail("boundary.outer encloses no area");
+  let innerArea = 0;
+  for (let i = 0; i < inners.length; i++) {
+    const inner = inners[i]!;
+    innerArea += Math.abs(polygonAreaUv(inner));
+    for (const [u, v] of inner) {
+      if (!pointInPolygonUv(outer, u, v)) {
+        boundaryFail(`boundary.inners[${i}] vertex (${u}, ${v}) lies outside boundary.outer`);
+      }
+    }
+    for (let e = 0; e < inner.length; e++) {
+      const a = inner[e]!, c = inner[(e + 1) % inner.length]!;
+      for (let f = 0; f < outer.length; f++) {
+        if (segmentsCrossUv(a, c, outer[f]!, outer[(f + 1) % outer.length]!)) {
+          boundaryFail(`boundary.inners[${i}] crosses boundary.outer`);
+        }
+      }
+      for (let j = i + 1; j < inners.length; j++) {
+        const other = inners[j]!;
+        for (let f = 0; f < other.length; f++) {
+          if (segmentsCrossUv(a, c, other[f]!, other[(f + 1) % other.length]!)) {
+            boundaryFail(`boundary.inners[${i}] crosses boundary.inners[${j}]`);
+          }
+        }
+      }
+    }
+  }
+  if (!(innerArea < outerArea)) boundaryFail("boundary inners enclose the whole outer polygon");
+  return { source: "classified_trim", outer, inners };
+}
+
+function pointInPolygonUv(poly: [number, number][], u: number, v: number): boolean {
+  // On-edge counts as inside (segment endpoints land ON the
+  // boundary and are required coverage, not exclusions).
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((u - x1) * dx + (v - y1) * dy) / len2));
+    if (Math.hypot(u - (x1 + t * dx), v - (y1 + t * dy)) < 1e-9) return true;
+  }
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!;
+    const [xj, yj] = poly[j]!;
+    if ((yi > v) !== (yj > v) && u < ((xj - xi) * (v - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Is (u, v) inside the classified finish boundary (outer
+ * minus inners; on-edge counts inside)? */
+export function pointInFinishBoundary(boundary: FinishBoundary, u: number, v: number): boolean {
+  if (!pointInPolygonUv(boundary.outer, u, v)) return false;
+  for (const inner of boundary.inners) {
+    if (pointInPolygonUv(inner, u, v)) {
+      // On the inner edge itself is boundary, i.e. required
+      // coverage; strictly inside the island is excluded.
+      let onEdge = false;
+      for (let i = 0; i < inner.length; i++) {
+        const [x1, y1] = inner[i]!;
+        const [x2, y2] = inner[(i + 1) % inner.length]!;
+        const dx = x2 - x1, dy = y2 - y1;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((u - x1) * dx + (v - y1) * dy) / len2));
+        if (Math.hypot(u - (x1 + t * dx), v - (y1 + t * dy)) < 1e-9) { onEdge = true; break; }
+      }
+      if (!onEdge) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -556,6 +781,27 @@ export function surfaceTopHeightfieldMinZ(
   return min;
 }
 
+/** Is (u, v) within (tolU, tolV) scaled-UV distance of the
+ * boundary polygons (outer or inners)? The sim F sampler's
+ * edge-column band (see sampleSurfaceColumns). */
+export function pointNearFinishBoundary(
+  boundary: FinishBoundary, u: number, v: number, tolU: number, tolV: number,
+): boolean {
+  for (const poly of [boundary.outer, ...boundary.inners]) {
+    for (let i = 0; i < poly.length; i++) {
+      const [x1, y1] = poly[i]!;
+      const [x2, y2] = poly[(i + 1) % poly.length]!;
+      const ax = x1 / tolU, ay = y1 / tolV, bx = x2 / tolU, by = y2 / tolV;
+      const px = u / tolU, py = v / tolV;
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+      if (Math.hypot(px - (ax + t * dx), py - (ay + t * dy)) < 1) return true;
+    }
+  }
+  return false;
+}
+
 /** A constant-stepover raster over a finish surface: the
  * tool-centre polylines, one per pass, in cut order. */
 export interface FinishRaster {
@@ -566,10 +812,66 @@ export interface FinishRaster {
   /** Tool-centre polylines, serpentine-ordered (alternate passes
    * run in opposite directions, so the generator connects each
    * pass to the next with a short feed along the surface edge
-   * instead of a rapid retract). */
+   * instead of a rapid retract). Boundary-controlled
+   * (v428boundaryraster): one polyline per boundary segment —
+   * a pass row clipped by the classified trim boundary, split
+   * at islands — endpoints ON the boundary. */
   passes: Vec3[][];
+  /** How each polyline connects from the previous one:
+   * "start" (first, entry from clearance), "feed" (straight
+   * feed at cutting depth — the serpentine connection, kept
+   * only where the chord stays inside the boundary), or
+   * "retract" (rapid up, across, feed down — the chord would
+   * cross excluded region at depth). Estimator and generator
+   * both price/emit exactly these links. Whole-patch rasters
+   * are start + all-feed, as before. */
+  links: ("start" | "feed" | "retract")[];
   /** The stepover used (mm, surface arc length). */
   stepoverMm: number;
+  /** Boundary accounting (v428boundaryraster), present only
+   * when the surface carries a boundary: motion/coverage
+   * before-vs-after and any uncovered required region, by
+   * name — required coverage is never silently clipped. */
+  boundary?: {
+    source: "classified_trim";
+    /** Segments flown (= passes.length), points, feed mm
+     * (segment lengths + feed links). */
+    segments: number;
+    points: number;
+    feed_mm: number;
+    /** The whole-UV-patch raster this replaced. */
+    whole: { passes: number; points: number; feed_mm: number };
+    /** Share of the UV patch outside the boundary, %. */
+    excluded_uv_pct: number;
+    /** Retract links (chord would cross excluded region). */
+    retracts: number;
+    /** Boundary-interior samples (stepover/2 grid) farther
+     * than 0.75 x max(stepover, along pitch) from every
+     * centre — required region the raster does not cover
+     * (e.g. a sliver narrower than the stepover between pass
+     * rows). Reported, never silently dropped. */
+    uncovered_samples: number;
+    /** Tangent/point intervals dropped (no length to fly). */
+    dropped_point_segments: number;
+  };
+}
+
+/** One-line boundary accounting for plan/toolpath notes, or
+ * null on a whole-patch raster. The estimator note and the
+ * generator note carry the same words/numbers. */
+export function finishBoundarySummary(raster: FinishRaster): string | null {
+  const b = raster.boundary;
+  if (!b) return null;
+  return (
+    `${b.segments} segments, ${b.points} points, feed ${b.feed_mm.toFixed(1)} mm ` +
+    `(whole-patch ${b.whole.passes} passes, ${b.whole.points} points, feed ${b.whole.feed_mm.toFixed(1)} mm), ` +
+    `excluded ${b.excluded_uv_pct.toFixed(1)}% of UV patch, ${b.retracts} retracts, ` +
+    `uncovered required samples ${b.uncovered_samples}` +
+    (b.uncovered_samples > 0
+      ? " (boundary region narrower than the stepover between pass rows — reported, not silently clipped)"
+      : "") +
+    (b.dropped_point_segments > 0 ? `, ${b.dropped_point_segments} tangent point segment(s) dropped` : "")
+  );
 }
 
 /**
@@ -596,6 +898,18 @@ export interface FinishRaster {
  * (finish_edge_kiss, v427ballnoseedgekiss) rather than leaving
  * it to a downstream sim-verify gouge; the dome fixture's edge
  * is the plate side, which sits BELOW the rim, so no kiss there.
+ *
+ * Boundary-controlled (v428boundaryraster, opt-in): when the
+ * surface carries a classified trim boundary, the same pass
+ * rows (same stepover/scallop target, same along samples, same
+ * exact centre offset) are segmented to the boundary —
+ * interval endpoints land ON the boundary, so edge coverage
+ * inside the classified region is preserved exactly, and no
+ * centre flies outside it. Serpentine order is preserved
+ * where the connecting chord stays inside the boundary; a
+ * chord crossing excluded region retracts instead of cutting
+ * across it at depth. Absent boundary = whole patch,
+ * byte-identical passes.
  */
 export function finishRasterToolpaths(
   surface: FinishSurface,
@@ -605,6 +919,7 @@ export function finishRasterToolpaths(
 ): FinishRaster {
   const { nurbs, uv, normal } = surface;
   const [uMin, uMax, vMin, vMax] = uv;
+  const boundary = validateFinishBoundary(surface);
   // Metric maxima over a coarse grid (the step sizing rule).
   const gridSteps = 16;
   const us = Array.from({ length: gridSteps + 1 }, (_, i) => uMin + ((uMax - uMin) * i) / gridSteps);
@@ -631,27 +946,184 @@ export function finishRasterToolpaths(
   // the target (ceil(L/s) passes alone would space them at
   // L / (ceil(L/s) - 1) > s when L/s is not an integer).
   const nPasses = Math.max(2, Math.ceil(acrossLen / stepoverMm) + 1);
-  const passes: Vec3[][] = [];
+  const alongMin = direction === "u" ? uMin : vMin;
+  const alongMaxParam = direction === "u" ? uMax : vMax;
+  const nSamples = Math.max(2, Math.ceil((alongMax * (alongMaxParam - alongMin)) / alongPitchMm) + 1);
+  const alongParams = Array.from(
+    { length: nSamples },
+    (_, s) => alongMin + ((alongMaxParam - alongMin) * s) / (nSamples - 1),
+  );
+  const centreAt = (along: number, across: number): Vec3 => {
+    const a = direction === "u" ? along : across;
+    const b = direction === "u" ? across : along;
+    const sp = nurbsSurfacePointOriented(nurbs, a, b, normal);
+    return {
+      x: sp.point.x + sp.normal.x * toolRadiusMm,
+      y: sp.point.y + sp.normal.y * toolRadiusMm,
+      z: sp.point.z + sp.normal.z * toolRadiusMm,
+    };
+  };
+  const uvOf = (along: number, across: number): [number, number] =>
+    direction === "u" ? [along, across] : [across, along];
+  const rows: { across: number; pts: Vec3[] }[] = [];
   for (let k = 0; k < nPasses; k++) {
     const t = nPasses === 1 ? 0.5 : k / (nPasses - 1);
     const across = direction === "u" ? vMin + (vMax - vMin) * t : uMin + (uMax - uMin) * t;
-    // Sample the pass at ~alongPitchMm arc length.
-    const alongSpan = direction === "u" ? uMax - uMin : vMax - vMin;
-    const nSamples = Math.max(2, Math.ceil((alongMax * alongSpan) / alongPitchMm) + 1);
-    const pts: Vec3[] = [];
-    for (let s = 0; s < nSamples; s++) {
-      const a = direction === "u" ? uMin + ((uMax - uMin) * s) / (nSamples - 1) : across;
-      const b = direction === "u" ? across : vMin + ((vMax - vMin) * s) / (nSamples - 1);
-      const sp = nurbsSurfacePointOriented(nurbs, a, b, normal);
-      pts.push({
-        x: sp.point.x + sp.normal.x * toolRadiusMm,
-        y: sp.point.y + sp.normal.y * toolRadiusMm,
-        z: sp.point.z + sp.normal.z * toolRadiusMm,
+    rows.push({ across, pts: alongParams.map((along) => centreAt(along, across)) });
+  }
+  const polyLen = (pts: Vec3[]): number => {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) {
+      len += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y, pts[i]!.z - pts[i - 1]!.z);
+    }
+    return len;
+  };
+  if (boundary === null) {
+    const passes = rows.map((row, k) => (k % 2 === 1 ? [...row.pts].reverse() : row.pts));
+    return {
+      direction, passes, stepoverMm,
+      links: passes.map((_, i) => (i === 0 ? "start" as const : "feed" as const)),
+    };
+  }
+  // Whole-patch accounting (the before numbers).
+  const wholePasses = rows.map((row, k) => (k % 2 === 1 ? [...row.pts].reverse() : row.pts));
+  let wholeFeed = 0;
+  let wholePoints = 0;
+  let prevEnd: Vec3 | null = null;
+  for (const pass of wholePasses) {
+    wholePoints += pass.length;
+    wholeFeed += polyLen(pass);
+    if (prevEnd !== null) {
+      const s = pass[0]!;
+      wholeFeed += Math.hypot(s.x - prevEnd.x, s.y - prevEnd.y, s.z - prevEnd.z);
+    }
+    prevEnd = pass[pass.length - 1]!;
+  }
+  // Segment each row to the boundary: scanline intervals of
+  // the along parameter inside outer-minus-inners at the
+  // row's across value (half-open edge rule, so a row through
+  // a vertex counts one crossing, a tangent row none).
+  const polys = [boundary.outer, ...boundary.inners];
+  interface Seg { pts: Vec3[]; startUv: [number, number]; endUv: [number, number] }
+  const segments: Seg[] = [];
+  let dropped = 0;
+  rows.forEach((row, k) => {
+    const crossings: number[] = [];
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i]!, q = poly[(i + 1) % poly.length]!;
+        const ca = direction === "u" ? p[1] : p[0];
+        const cb = direction === "u" ? q[1] : q[0];
+        const la = direction === "u" ? p[0] : p[1];
+        const lb = direction === "u" ? q[0] : q[1];
+        if ((ca <= row.across && row.across < cb) || (cb <= row.across && row.across < ca)) {
+          crossings.push(la + ((lb - la) * (row.across - ca)) / (cb - ca));
+        }
+      }
+    }
+    crossings.sort((a, b) => a - b);
+    const rowSegs: Seg[] = [];
+    for (let i = 0; i + 1 < crossings.length; i += 2) {
+      const a0 = Math.max(alongMin, crossings[i]!);
+      const a1 = Math.min(alongMaxParam, crossings[i + 1]!);
+      if (!(a1 - a0 > 1e-12)) { dropped++; continue; }
+      const params = [a0, ...alongParams.filter((p) => p > a0 + 1e-12 && p < a1 - 1e-12), a1];
+      const pts = params.map((along) => centreAt(along, row.across));
+      rowSegs.push({
+        pts,
+        startUv: uvOf(a0, row.across),
+        endUv: uvOf(a1, row.across),
       });
     }
-    // Serpentine: alternate passes run in opposite directions.
-    if (k % 2 === 1) pts.reverse();
-    passes.push(pts);
+    // Serpentine: odd rows run the other way (segments in
+    // reverse order, each reversed).
+    if (k % 2 === 1) {
+      rowSegs.reverse();
+      for (const seg of rowSegs) {
+        seg.pts.reverse();
+        [seg.startUv, seg.endUv] = [seg.endUv, seg.startUv];
+      }
+    }
+    segments.push(...rowSegs);
+  });
+  if (!segments.length) {
+    boundaryFail(
+      "no raster segment lies inside the boundary at this stepover — " +
+      "the classified finish region is narrower than the pass spacing; refusing rather than flying nothing silently",
+    );
   }
-  return { direction, passes, stepoverMm };
+  // Links: feed only where the straight chord stays inside
+  // the boundary (sampled in UV); otherwise retract.
+  const links: ("start" | "feed" | "retract")[] = segments.map((seg, i) => {
+    if (i === 0) return "start";
+    const prev = segments[i - 1]!;
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 8;
+      const u = prev.endUv[0] + (seg.startUv[0] - prev.endUv[0]) * t;
+      const v = prev.endUv[1] + (seg.startUv[1] - prev.endUv[1]) * t;
+      if (!pointInFinishBoundary(boundary, u, v)) return "retract";
+    }
+    return "feed";
+  });
+  const passes = segments.map((s) => s.pts);
+  let points = 0;
+  let feed = 0;
+  segments.forEach((seg, i) => {
+    points += seg.pts.length;
+    feed += polyLen(seg.pts);
+    if (links[i] === "feed") {
+      const prev = segments[i - 1]!.pts;
+      const a = prev[prev.length - 1]!, b = seg.pts[0]!;
+      feed += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    }
+  });
+  // Uncovered required samples: boundary-interior grid at
+  // stepover/2, nearest centre (bucketed) beyond threshold.
+  const thresh = 0.75 * Math.max(stepoverMm, alongPitchMm);
+  const buckets = new Map<string, Vec3[]>();
+  for (const seg of segments) {
+    for (const c of seg.pts) {
+      const key = `${Math.floor(c.x / thresh)},${Math.floor(c.y / thresh)}`;
+      const arr = buckets.get(key);
+      if (arr) arr.push(c); else buckets.set(key, [c]);
+    }
+  }
+  const nu = Math.max(1, Math.min(240, Math.ceil(lenU / (stepoverMm / 2))));
+  const nv = Math.max(1, Math.min(240, Math.ceil(lenV / (stepoverMm / 2))));
+  let uncovered = 0;
+  for (let i = 0; i <= nu; i++) {
+    for (let j = 0; j <= nv; j++) {
+      const u = uMin + ((uMax - uMin) * i) / nu;
+      const v = vMin + ((vMax - vMin) * j) / nv;
+      if (!pointInFinishBoundary(boundary, u, v)) continue;
+      const sp = nurbsSurfacePointOriented(nurbs, u, v, normal);
+      const cx = Math.floor(sp.point.x / thresh), cy = Math.floor(sp.point.y / thresh);
+      let best = Infinity;
+      for (let a = cx - 1; a <= cx + 1; a++) {
+        for (let b = cy - 1; b <= cy + 1; b++) {
+          for (const c of buckets.get(`${a},${b}`) ?? []) {
+            best = Math.min(best, Math.hypot(c.x - sp.point.x, c.y - sp.point.y));
+          }
+        }
+      }
+      if (best > thresh) uncovered++;
+    }
+  }
+  const rectArea = Math.abs((uMax - uMin) * (vMax - vMin));
+  const boundaryArea = Math.abs(polygonAreaUv(boundary.outer))
+    - boundary.inners.reduce((acc, p) => acc + Math.abs(polygonAreaUv(p)), 0);
+  return {
+    direction, passes, links, stepoverMm,
+    boundary: {
+      source: boundary.source,
+      segments: segments.length,
+      points,
+      feed_mm: feed,
+      whole: { passes: wholePasses.length, points: wholePoints, feed_mm: wholeFeed },
+      excluded_uv_pct: rectArea > 0 ? 100 * (1 - boundaryArea / rectArea) : 0,
+      retracts: links.filter((l) => l === "retract").length,
+      uncovered_samples: uncovered,
+      dropped_point_segments: dropped,
+    },
+  };
 }

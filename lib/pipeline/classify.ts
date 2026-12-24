@@ -80,6 +80,9 @@ import {
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
+  validateFinishBoundary,
+  nurbsSurfacePoint,
+  type FinishBoundary,
   offsetLoop,
   offsetLoopAll,
   loopCollapseMm,
@@ -239,6 +242,13 @@ export interface ClassifyOptions {
    * null/absent = no pairing, plain classification
    * byte-identical. Resolved from config in classifySolids. */
   vcarveInlay?: InlayPairConfig | null;
+  /** Boundary-controlled finish raster (v428boundaryraster):
+   * true = derive the classified trim boundary for each
+   * sculpted finish face and carry it on the surface record
+   * (the raster segments to it); false/absent = whole-patch
+   * raster, no record, byte-identical. Resolved from config
+   * finish_boundary_raster in classifySolids. */
+  finishBoundaryRaster?: boolean;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -691,6 +701,76 @@ function wireSegments(kernel: Kernel, wire: ShapeHandle): ClassSeg[] {
  * samples are the curve's parameter samples (i/12 of the way,
  * NOT including the endpoint); the first edge is oriented by
  * the closing check. */
+
+/** Boundary-controlled finish (v428boundaryraster): derive
+ * the classified finish boundary from a sculpted face's trim
+ * wires — outer + inner wires sampled (~1 mm spacing) and
+ * projected to UV, the smallest honest boundary record the
+ * classifier data supports. Trust checks: every projected
+ * vertex re-evaluates onto its wire point (< 0.1 mm, so a
+ * projection snap to another sheet refuses), and the polygon
+ * passes validateFinishBoundary (simple, inside the patch
+ * UV rect, inners inside outer). Any failure returns the
+ * reason by name and the caller falls back to the
+ * whole-patch raster with a flag — never a guessed boundary,
+ * never silently clipped required coverage. */
+function deriveFinishBoundary(
+  kernel: Kernel, face: FaceRec, surface: FinishSurface,
+): { boundary: FinishBoundary; excludedUvPct: number } | { boundary: null; reason: string } {
+  const sampleWire = (wire: ShapeHandle): [number, number][] => {
+    const pts: [number, number][] = [];
+    for (const e of wireEdgesOrdered(kernel, wire)) {
+      const { first, last } = kernel.curveParameters(e);
+      const reversed = kernel.shapeOrientation(e) === "reversed";
+      const len = kernel.curveLength(e);
+      const n = Math.max(4, Math.min(256, Math.ceil(len / 1.0)));
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        const param = reversed ? last + (first - last) * t : first + (last - first) * t;
+        const p = kernel.curvePointAtParam(e, param);
+        const { u, v } = kernel.uvFromPoint(face.handle, p);
+        if (!Number.isFinite(u) || !Number.isFinite(v)) {
+          throw new Error("trim wire point does not project to UV");
+        }
+        const back = nurbsSurfacePoint(surface.nurbs, u, v).point;
+        if (Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z) > 0.1) {
+          throw new Error("trim wire UV projection does not re-evaluate onto the wire");
+        }
+        const prev = pts[pts.length - 1];
+        if (!prev || Math.hypot(u - prev[0], v - prev[1]) > 1e-12) pts.push([u, v]);
+      }
+    }
+    // Drop a closing duplicate of the first vertex.
+    if (pts.length > 1) {
+      const first = pts[0]!, lastPt = pts[pts.length - 1]!;
+      if (Math.hypot(first[0] - lastPt[0], first[1] - lastPt[1]) < 1e-12) pts.pop();
+    }
+    return pts;
+  };
+  try {
+    const boundary: FinishBoundary = {
+      source: "classified_trim",
+      outer: sampleWire(face.outer),
+      inners: face.inners.map((w) => sampleWire(w)),
+    };
+    validateFinishBoundary({ ...surface, boundary });
+    const area = (poly: [number, number][]) => {
+      let a = 0;
+      for (let i = 0; i < poly.length; i++) {
+        const [x1, y1] = poly[i]!;
+        const [x2, y2] = poly[(i + 1) % poly.length]!;
+        a += x1 * y2 - x2 * y1;
+      }
+      return Math.abs(a / 2);
+    };
+    const rect = Math.abs((surface.uv[1] - surface.uv[0]) * (surface.uv[3] - surface.uv[2]));
+    const inside = area(boundary.outer) - boundary.inners.reduce((acc, p) => acc + area(p), 0);
+    return { boundary, excludedUvPct: rect > 0 ? 100 * (1 - inside / rect) : 0 };
+  } catch (e) {
+    return { boundary: null, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 function wireSamplePoints(kernel: Kernel, wire: ShapeHandle, perEdge = 12): Pt[] {
   const raw: Pt[][] = [];
   for (const e of wireEdgesOrdered(kernel, wire)) {
@@ -9153,7 +9233,7 @@ async function classifySolid(
   // per face in this loop), emitted as FINISH layers in the
   // layer-building section below. zSpan/area feed the layer's
   // est (the surface payload itself carries only geometry).
-  const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number }[] = [];
+  const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number; boundaryNote?: string }[] = [];
   const overrides = opts.postMethodOverrides;
   // V4.17: floor-fillet radii per pocket (the bull-nose signal);
   // v427bullnoseislandbase: attributed per boundary segment, so
@@ -9600,18 +9680,43 @@ async function classifySolid(
         const ub = kernel.uvBounds(f.handle);
         const uv: [number, number, number, number] = [ub.uMin, ub.uMax, ub.vMin, ub.vMax];
         if (surfaceTopHeightfieldMinZ(nurbs, uv, f.normal) !== null) {
+          const finishSurface: FinishSurface = {
+            kind: sd.kind === "bezier" ? "bezier" : "bspline",
+            nurbs,
+            uv,
+            bbox: [f.bbox.xmin, f.bbox.ymin, f.bbox.xmax, f.bbox.ymax],
+            normal: f.normal,
+            centerUv: f.centerUv,
+          };
+          // Boundary-controlled finish (v428boundaryraster,
+          // opt-in): derive the classified trim boundary and
+          // carry it on the surface; failure falls back to
+          // the whole-patch raster by name (flag at layer
+          // emission), never a guessed clip. Absent/false:
+          // no derivation, no record, byte-identical.
+          let boundaryNote: string | undefined;
+          if (opts.finishBoundaryRaster) {
+            const derived = deriveFinishBoundary(kernel, f, finishSurface);
+            if (derived.boundary !== null) {
+              finishSurface.boundary = derived.boundary;
+              boundaryNote =
+                `boundary from classified trim (outer ${derived.boundary.outer.length} pts, ` +
+                `${derived.boundary.inners.length} inner(s)), excluded ` +
+                `${derived.excludedUvPct.toFixed(1)}% of UV patch; raster segments clip to the ` +
+                `boundary with endpoints on it, motion/coverage before-vs-after in the plan and ` +
+                `toolpath notes (opt-in finish_boundary_raster)`;
+            } else {
+              boundaryNote =
+                `boundary unavailable (${derived.reason}) — whole-patch raster stands, ` +
+                `no coverage clipped (opt-in finish_boundary_raster)`;
+            }
+          }
           finishFaces.push({
-            surface: {
-              kind: sd.kind === "bezier" ? "bezier" : "bspline",
-              nurbs,
-              uv,
-              bbox: [f.bbox.xmin, f.bbox.ymin, f.bbox.xmax, f.bbox.ymax],
-              normal: f.normal,
-              centerUv: f.centerUv,
-            },
+            surface: finishSurface,
             zSpan: f.bbox.zmax - f.bbox.zmin,
             surfaceZMax: f.bbox.zmax,
             area: f.area,
+            ...(boundaryNote !== undefined ? { boundaryNote } : {}),
           });
           // The entry now describes a generated finish, not an
           // STL job: the finish pass is CAMwise's; only 3D
@@ -12112,6 +12217,11 @@ async function classifySolid(
       },
       surface: rec.surface,
     });
+    if (rec.boundaryNote !== undefined) {
+      flags.push(
+        `FINISH BOUNDARY RASTER: FINISH_SCULPTED_${fi + 1} ${rec.boundaryNote}`,
+      );
+    }
   }
 
   // Small-feature flags.
@@ -12472,6 +12582,7 @@ export async function classifySolids(
     vcarveDetect: opts.vcarveDetect ?? config.vcarve_detect ?? true,
     toolplan: opts.toolplan ?? config.toolplan,
     vcarveInlay: opts.vcarveInlay ?? config.vcarve_inlay ?? null,
+    finishBoundaryRaster: opts.finishBoundaryRaster ?? config.finish_boundary_raster ?? false,
   };
   let material: MaterialSpec | null;
   try {

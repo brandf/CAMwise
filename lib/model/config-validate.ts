@@ -776,6 +776,7 @@ const PREF_KEYS = new Set([
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe",
+  "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -1164,6 +1165,17 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       // validateStockProbeConfig) — hostile/missing dims
       // refuse by name, never defaulted hardware.
       out[key] = validateStockProbeConfig(value, where);
+    } else if (key === "finish_boundary_raster") {
+      // Boundary-controlled finish raster opt-in
+      // (v428boundaryraster): a non-boolean is refused by
+      // name, never truthiness-coerced into clipping a
+      // finish raster the user did not ask to clip.
+      if (typeof value !== "boolean") {
+        configFail(
+          `${where}: finish_boundary_raster_invalid: 'finish_boundary_raster' must be true/false, got ${JSON.stringify(value)}`,
+        );
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1356,6 +1368,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["stock_probe"] !== undefined) {
     config.stock_probe = validated["stock_probe"] as StockProbeConfig | false;
+  }
+  if (typeof validated["finish_boundary_raster"] === "boolean") {
+    config.finish_boundary_raster = validated["finish_boundary_raster"];
   }
   if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
@@ -1572,6 +1587,17 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.stock_probe !== false
   ) {
     base.stock_probe = structuredClone(prefs.stock_probe);
+  }
+  // Boundary-controlled finish raster (v428boundaryraster):
+  // opt-in only — the config file wins over home preferences
+  // (an explicit false in the file turns a preferences
+  // opt-in off); absent in both, or false, carries no key
+  // (whole-patch raster byte-identical). Default stays OFF.
+  const fileBoundary = file?.finish_boundary_raster;
+  if (fileBoundary === true) {
+    base.finish_boundary_raster = true;
+  } else if (fileBoundary === undefined && prefs?.finish_boundary_raster === true) {
+    base.finish_boundary_raster = true;
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

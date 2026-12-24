@@ -35,6 +35,7 @@ import {
   arcClusterCorrection,
   dxfEntitiesToLoops,
   finishRasterToolpaths,
+  finishBoundarySummary,
   groupLoopsByNesting,
   loopPoints,
   offsetLoop,
@@ -21566,11 +21567,16 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const gap = clearanceGapMm(layer, st);
+  const zTop = st._part_z_top?.[layer.part ?? ""] ?? Math.max(...raster.passes.flat().map((p) => p.z - R));
+  const clearanceZ = zTop + gap;
   // Feed length: every pass polyline, plus the straight feed
   // connection from each pass's end to the next pass's start.
   let feedLen = 0;
+  let retractLen = 0;
+  let plungeLen = 0;
   let prevEnd: { x: number; y: number; z: number } | null = null;
-  for (const pass of raster.passes) {
+  raster.passes.forEach((pass, pi) => {
     for (let i = 1; i < pass.length; i++) {
       const a = pass[i - 1]!;
       const b = pass[i]!;
@@ -21578,11 +21584,22 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     }
     if (prevEnd !== null) {
       const s = pass[0]!;
-      feedLen += Math.sqrt((s.x - prevEnd.x) ** 2 + (s.y - prevEnd.y) ** 2 + (s.z - prevEnd.z) ** 2);
+      if (raster.links[pi] === "retract") {
+        // Boundary link (v428boundaryraster): the generator
+        // rapids up to clearance, across, and feeds down —
+        // priced exactly as emitted (clearance model below).
+        // Whole-patch rasters have no retract links, so the
+        // estimate is byte-identical there.
+        retractLen += Math.hypot(s.x - prevEnd.x, s.y - prevEnd.y)
+          + Math.max(0, clearanceZ - prevEnd.z);
+        plungeLen += Math.max(0, clearanceZ - s.z);
+      } else {
+        feedLen += Math.sqrt((s.x - prevEnd.x) ** 2 + (s.y - prevEnd.y) ** 2 + (s.z - prevEnd.z) ** 2);
+      }
     }
     prevEnd = pass[pass.length - 1]!;
-  }
-  let total = feedLen / feed;
+  });
+  let total = feedLen / feed + retractLen / RAPID_MM_S + plungeLen / plunge;
   // Entry: rapid from the previous position to clearance above
   // the first point (APPROACH_MM nominal, as estProfile), then
   // feed down from clearance to the first tool-centre point.
@@ -21592,9 +21609,6 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // the stock is thicker than the part (2.0 mm on the dome =
   // 0.2 s on the plunge term — the feed term dominates, and the
   // same approximation is inside every other estimator).
-  const gap = clearanceGapMm(layer, st);
-  const zTop = st._part_z_top?.[layer.part ?? ""] ?? Math.max(...raster.passes.flat().map((p) => p.z - R));
-  const clearanceZ = zTop + gap;
   const first = raster.passes[0]![0]!;
   total += APPROACH_MM / RAPID_MM_S;
   total += Math.max(0, clearanceZ - first.z) / plunge;
@@ -27056,7 +27070,21 @@ export function planTools(
             entry(
               tool,
               "endmill",
-              `ball-nose finish over the sculpted surface (stepover ${pyFormatFixed(tool.stepover_mm, 2)} mm)`,
+              `ball-nose finish over the sculpted surface (stepover ${pyFormatFixed(tool.stepover_mm, 2)} mm)` +
+                (() => {
+                  // Boundary accounting (v428boundaryraster):
+                  // same words/numbers as the generator note,
+                  // from the same raster. Absent boundary =
+                  // note byte-identical. A hostile boundary
+                  // throws finish_boundary_invalid here, by
+                  // name, before any plan is priced.
+                  const summary = finishBoundarySummary(
+                    finishRasterToolpaths(L.surface!, tool.dia_mm / 2, tool.stepover_mm),
+                  );
+                  return summary === null
+                    ? ""
+                    : `; boundary-controlled raster (classified_trim): ${summary}`;
+                })(),
               estMemo(`finishSurface|${li}|${tool.id}`, () => estFinishSurface(L, tool, st)),
             ),
           );

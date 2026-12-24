@@ -236,6 +236,13 @@ export interface Preferences {
    * preferences may carry the shop's probe; the --config
    * file wins, explicit false turns it off. */
   stock_probe?: StockProbeConfig | false;
+  /** Boundary-controlled finish raster opt-in
+   * (v428boundaryraster): absent/false = whole-UV-patch
+   * ball-nose raster byte-identical; true = classifier
+   * derives the classified trim boundary and the raster
+   * segments to it (never silently clipping required
+   * coverage). */
+  finish_boundary_raster?: boolean;
   /** The per-layer cut direction (F11): "climb" (the
    * generator's convention) or "conventional" (every loop
    * the other way round). Validated and carried for the
@@ -417,6 +424,10 @@ export interface RunConfig {
   /** Stock-zero probe opt-in (v428stockprobe), same shape
    * as Preferences.stock_probe. */
   stock_probe?: StockProbeConfig | false;
+  /** Boundary-controlled finish raster opt-in
+   * (v428boundaryraster), same shape as
+   * Preferences.finish_boundary_raster. */
+  finish_boundary_raster?: boolean;
   /** The per-layer cut direction (F11) — "climb" |
    * "conventional", or null/absent when unconfigured (climb
    * by default, with no key emitted). User-supplied per job
@@ -543,6 +554,11 @@ export interface ResolvedConfig {
    * object — absent/false carries no key and no probe
    * program is posted (byte-identical outputs). */
   stock_probe?: StockProbeConfig;
+  /** Boundary-controlled finish raster (v428boundaryraster):
+   * present (true) only when the config file / preferences
+   * opt in — absent is the whole-patch raster
+   * byte-identical, no boundary record. Default stays OFF. */
+  finish_boundary_raster?: true;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

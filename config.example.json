@@ -57,6 +57,7 @@
  "two_sided": false,
  "true_shape_nesting": false,
  "stock_probe": false,
+ "finish_boundary_raster": false,
  "units": "mm",
  "vcarve": {
   "gadget_mode": "full",

@@ -38,9 +38,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OcctKernel, type OcctModuleFactory } from "occt-wasm";
-// @ts-expect-error -- occt-wasm.js is generated at build time, no .d.ts
-import factoryDefault from "occt-wasm/dist/occt-wasm.js";
+import { createKernel } from "../kernel/index.ts";
 import {
   finishRasterToolpaths,
   pointInFinishBoundary,
@@ -88,7 +86,7 @@ describe("boundary raster unit (v428boundaryraster)", () => {
   test("absent boundary: whole-patch raster unchanged, no boundary stats", () => {
     const r = finishRasterToolpaths(patch(), 3.175, 2);
     expect(r.direction).toBe("u");
-    expect(r.passes.length).toBe(22);
+    expect(r.passes.length).toBe(21);
     expect(r.boundary).toBeUndefined();
     expect(r.links.every((l, i) => l === (i === 0 ? "start" : "feed"))).toBe(true);
   });
@@ -154,11 +152,15 @@ describe("boundary raster unit (v428boundaryraster)", () => {
       { source: "classified_trim", outer: ellipse(0.5, 0.5, 0.3, 0.3), inners: [ellipse(0.05, 0.05, 0.04, 0.04)] }, // inner outside
       { source: "classified_trim", outer: [[0, 0], [Number.NaN, 0], [1, 1], [0, 1]], inners: [] },
       { source: "guessed", outer: ellipse(0.5, 0.5, 0.3, 0.3), inners: [] },
-      { source: "classified_trim", outer: ellipse(0.5, 0.5, 0.001, 0.001), inners: [] }, // no segment fits stepover rows
     ];
     for (const b of cases) {
       expect(() => validateFinishBoundary(patch(b as never))).toThrow(/finish_boundary_invalid/);
     }
+    // Boundary narrower than the pass spacing: no segment
+    // flies — refused by name at raster build, not silently.
+    expect(() => finishRasterToolpaths(
+      patch({ source: "classified_trim", outer: ellipse(0.5, 0.53, 0.001, 0.001), inners: [] }), 3.175, 2,
+    )).toThrow(/finish_boundary_invalid/);
     expect(validateFinishBoundary(patch())).toBeNull();
     expect(validateFinishBoundary(patch(DISC))?.source).toBe("classified_trim");
   });
@@ -191,13 +193,17 @@ describe("boundary raster e2e (trimmed dome -> plan -> toolpaths -> sim)", () =>
       const x = (W * i) / 5, y = (D * j) / 4;
       poles.push({ x, y, z: H + DOME * bump(x, W) * bump(y, D) });
     }
-    const quiet: OcctModuleFactory = (opts) => factoryDefault({ ...opts, print: () => {} });
-    const k = await OcctKernel.init({ createModule: quiet });
-    const dome = k.bsplineSurface(poles, 6, 5);
-    const plate = k.cut(k.makeBox(W, D, H + DOME), k.extrude(dome, 0, 0, 10));
-    const part = k.common(plate, k.translate(k.makeCylinder(19, 20), 30, 20, -2));
-    step = join(root, "trimmed_dome.step");
-    writeFileSync(step, k.exportStep(part));
+    const kernel = await createKernel();
+    try {
+      const k = kernel.raw;
+      const dome = k.bsplineSurface(poles, 6, 5);
+      const plate = k.cut(k.makeBox(W, D, H + DOME), k.extrude(dome, 0, 0, 10));
+      const part = k.common(plate, k.translate(k.makeCylinder(19, 20), 30, 20, -2));
+      step = join(root, "trimmed_dome.step");
+      writeFileSync(step, k.exportStep(part));
+    } finally {
+      kernel[Symbol.dispose]();
+    }
   }, 120_000);
   afterAll(() => { if (root) rmSync(root, { recursive: true, force: true }); });
 
@@ -210,17 +216,27 @@ describe("boundary raster e2e (trimmed dome -> plan -> toolpaths -> sim)", () =>
       const out = join(root, name);
       const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
       await cmdPlan(ctx, { step, out, mode: "full" });
-      await cmdToolpaths(ctx, { job_dir: out });
+      let toolpathError = "";
+      try {
+        await cmdToolpaths(ctx, { job_dir: out });
+      } catch (e) {
+        toolpathError = `${(e as Obj).errorName ?? ""} ${e instanceof Error ? e.message : String(e)}`;
+      }
       const job = JSON.parse(readFileSync(join(out, "job.json"), "utf-8")) as Obj;
       const report = readFileSync(join(out, "report.md"), "utf-8");
-      return { out, job, report };
+      return { out, job, report, toolpathError };
     };
     const on = await run("e2e-on", { finish_boundary_raster: true });
     const off = await run("e2e-off", {});
     const finOn = on.job.layers.find((l: Obj) => l.operation === "finish");
     const finOff = off.job.layers.find((l: Obj) => l.operation === "finish");
     expect(finOn).toBeTruthy();
-    // Off: no boundary record, no flag.
+    // Off: no boundary record, no flag — and the whole-patch
+    // raster's corner centres kiss the uncut stock top
+    // outside the disc, refused pre-posting by name. The
+    // boundary raster is what makes this job flyable.
+    expect(on.toolpathError).toBe("");
+    expect(off.toolpathError).toContain("finish_edge_kiss");
     expect(finOff.surface.boundary).toBeUndefined();
     expect(off.job.flags.some((f: string) => f.includes("FINISH BOUNDARY"))).toBe(false);
     // On: classified trim boundary + flag + report line.

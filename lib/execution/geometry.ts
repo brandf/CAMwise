@@ -50,6 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface } from "../geometry/index.ts";
+import { validateFinishBoundary } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { mirrorFootprint, mirrorPoint } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
@@ -157,6 +158,15 @@ function asFinishSurface(v: unknown): FinishSurface | undefined {
   const nm = o.normal as Record<string, unknown> | undefined;
   if (typeof nm !== "object" || nm === null || typeof nm.x !== "number" || typeof nm.y !== "number" || typeof nm.z !== "number") {
     bad("normal is not {x,y,z} numbers");
+  }
+  // Boundary-controlled finish (v428boundaryraster): a
+  // stored boundary validates here so every geometry
+  // consumer (sim-verify, sim-validate) refuses a hostile
+  // one by name instead of clipping to a guess.
+  try {
+    validateFinishBoundary(v as FinishSurface);
+  } catch (e) {
+    fail("finish_boundary_invalid", e instanceof Error ? e.message : String(e));
   }
   return v as FinishSurface;
 }
