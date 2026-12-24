@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
-import { validateStockProbeConfig } from "../model/index.ts";
+import { validateFlipProbeConfig, validateStockProbeConfig } from "../model/index.ts";
 
 const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
@@ -1010,6 +1010,42 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
       checks.push({
         name: "job.stock_probe_programs", ok: false,
         detail: "stock_probe_programs entries must carry file/post_id/sha256/verified/generated_at",
+      });
+    }
+    // Flip re-register probe (v428flipprobe): same pattern.
+    const fp = (job as { flip_probe?: unknown }).flip_probe;
+    if (fp === undefined || fp === null) {
+      checks.push({ name: "job.flip_probe", ok: true });
+    } else {
+      try {
+        const validated = validateFlipProbeConfig(fp, "job");
+        checks.push(
+          validated === false
+            ? { name: "job.flip_probe", ok: false, detail: "flip_probe is false on the job — the record is present only when opted in" }
+            : { name: "job.flip_probe", ok: true },
+        );
+      } catch (e) {
+        checks.push({
+          name: "job.flip_probe", ok: false,
+          detail: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+    const flipPrograms = (job as { flip_probe_programs?: unknown }).flip_probe_programs;
+    if (flipPrograms === undefined) {
+      checks.push({ name: "job.flip_probe_programs", ok: true });
+    } else if (
+      Array.isArray(flipPrograms) && flipPrograms.every((pr) =>
+        isObj(pr) && typeof pr.file === "string" && typeof pr.post_id === "string" &&
+        pr.side === "B" &&
+        typeof pr.sha256 === "string" && typeof pr.verified === "boolean" &&
+        typeof pr.generated_at === "string")
+    ) {
+      checks.push({ name: "job.flip_probe_programs", ok: true });
+    } else {
+      checks.push({
+        name: "job.flip_probe_programs", ok: false,
+        detail: "flip_probe_programs entries must carry file/post_id/side B/sha256/verified/generated_at",
       });
     }
   }

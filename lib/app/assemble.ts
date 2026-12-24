@@ -79,6 +79,7 @@ import {
   effectiveCutDirection,
   effectiveGrainDirection,
   effectivePartGrain,
+  effectiveFlipProbe,
   effectiveStockProbe,
   effectiveZZero,
   loadClamps,
@@ -416,6 +417,12 @@ export function buildConfigSnapshot(
     configFile?.contents as RunConfig | null,
     prefsContents,
   );
+  // Flip re-register probe (v428flipprobe): same resolution;
+  // hostile tolerance refuses at plan time by name.
+  const flipProbe = effectiveFlipProbe(
+    configFile?.contents as RunConfig | null,
+    prefsContents,
+  );
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
@@ -429,6 +436,7 @@ export function buildConfigSnapshot(
     ...(cutDirection !== null ? { cut_direction: cutDirection } : {}),
     ...(partGrain !== null ? { part_grain: partGrain } : {}),
     ...(stockProbe !== null ? { stock_probe: stockProbe } : {}),
+    ...(flipProbe !== null ? { flip_probe: flipProbe } : {}),
     cli_flags: {
       mode: flags.mode,
       only: flags.only || "",
@@ -548,6 +556,17 @@ export function stockProbeFlag(cfg: {
       ? " (UNPROVEN on this machine — dry-run the probe program before trusting G54)"
       : " (operator sets DRO at each M0 gate)") +
     `; probe program posts beside the cutting .nc at gcode time`
+  );
+}
+
+/** The FLIP PROBE flag/report line (v428flipprobe). */
+export function flipProbeFlag(cfg: { tolerance_mm: number }): string {
+  return (
+    `FLIP PROBE: side-B re-register probe, tolerance ${cfg.tolerance_mm} mm; ` +
+    `after the flip, run the re-register program before side B cuts and confirm ` +
+    `every touch reads expected +/- ${cfg.tolerance_mm} mm at its M0 gate ` +
+    `(out-of-tolerance/missed = re-seat on dowels/fence and re-run, never cut); ` +
+    `program posts beside the side-B .nc at gcode time`
   );
 }
 
@@ -763,6 +782,14 @@ export function assembleJob(
     }
     published["flags"] = flags;
   }
+  if (input.configSnapshot.flip_probe !== undefined) {
+    published["flip_probe"] = input.configSnapshot.flip_probe;
+    const flags = Array.isArray(published["flags"]) ? published["flags"] as string[] : [];
+    if (!flags.some((f) => f.startsWith("FLIP PROBE"))) {
+      flags.push(flipProbeFlag(input.configSnapshot.flip_probe));
+    }
+    published["flags"] = flags;
+  }
   published["workholding"] = null;
 
   const inputsDir = join(tmpdir, "inputs");
@@ -788,6 +815,13 @@ export function assembleJob(
         "", "## Stock probe (zeroing)", "",
         `- ${stockProbeFlag(input.configSnapshot.stock_probe)}`,
         "- Run the probe program before the cutting program; confirm every touch at its M0 gate. Record the old G54 first — recovery is restore-or-re-run (setup packet carries the touch points).",
+      );
+    }
+    if (input.configSnapshot.flip_probe !== undefined) {
+      section.push(
+        "", "## Flip probe (side-B re-register)", "",
+        `- ${flipProbeFlag(input.configSnapshot.flip_probe)}`,
+        "- Run the re-register program after flipping onto the dowels/fence and before the side-B cutting program; confirm every touch in tolerance at its M0 gate (setup packet carries expected readings).",
       );
     }
     writeFileSync(reportPath, `${text}${section.join("\n")}\n`);
@@ -887,12 +921,22 @@ export function assembleSinglePart(
     ...(input.configSnapshot.stock_probe !== undefined
       ? { stock_probe: input.configSnapshot.stock_probe }
       : {}),
+    ...(input.configSnapshot.flip_probe !== undefined
+      ? { flip_probe: input.configSnapshot.flip_probe }
+      : {}),
     material: job.material,
     layers: flatLayers,
-    flags: input.configSnapshot.stock_probe !== undefined &&
-        !job.flags.some((f) => f.startsWith("STOCK PROBE"))
-      ? [...job.flags, stockProbeFlag(input.configSnapshot.stock_probe)]
-      : job.flags,
+    flags: [
+      ...job.flags,
+      ...(input.configSnapshot.stock_probe !== undefined &&
+          !job.flags.some((f) => f.startsWith("STOCK PROBE"))
+        ? [stockProbeFlag(input.configSnapshot.stock_probe)]
+        : []),
+      ...(input.configSnapshot.flip_probe !== undefined &&
+          !job.flags.some((f) => f.startsWith("FLIP PROBE"))
+        ? [flipProbeFlag(input.configSnapshot.flip_probe)]
+        : []),
+    ],
     // B15: the recorded orientation answer rides the flat job
     // like the multi job (emitted only when auto-orient was
     // ambiguous — a job without one is byte-identical to before).

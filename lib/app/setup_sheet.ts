@@ -54,7 +54,8 @@ import {
 import { buildFlipRegistration } from "../pipeline/index.ts";
 import {
   buildStockProbeProgram, sharedStockTopMm, StockProbeError,
-  type StockProbeTouch,
+  buildFlipProbeProgram, FlipProbeError,
+  type StockProbeTouch, type FlipProbeTouch,
 } from "../execution/index.ts";
 import { activitySummary, type ActivitySummary } from "./activity_log.ts";
 
@@ -218,6 +219,29 @@ export interface SetupSheetPacket {
    * when the job dir carries an activity.jsonl; absent for a
    * job no agent session has touched, so packets for
    * untouched jobs stay byte-identical. */
+  /** Flip re-register probe (v428flipprobe): present only
+   * when the job configures flip_probe — expected readings
+   * +/- tolerance, fence/frame, holes, recovery, posted
+   * program per sheet, matching the program bytes. Absent
+   * probe-off. */
+  flip_probe?: {
+    status: "posted" | "not_posted" | "unverified" | "refused";
+    tolerance_mm: number;
+    fence: { edge: string; line: string } | null;
+    frame: { axis: string; formula: string | null } | null;
+    registration_holes: { x_mm: number; y_mm: number; diameter_mm: number }[];
+    program: { file: string; post_id: string; sha256: string; verified: boolean } | null;
+    touches: FlipProbeTouch[];
+    sheets: {
+      sheet: number;
+      program: { file: string; post_id: string; sha256: string; verified: boolean } | null;
+      touches: FlipProbeTouch[];
+      warnings: string[];
+    }[];
+    warnings: string[];
+    recovery: string;
+    refusal?: string;
+  };
   activity_log?: ActivitySummary;
   missing_stages: { stage: string; detail: string }[];
   preflight: {
@@ -518,7 +542,7 @@ export function buildSetupSheet(
           stockTopMm: stockTop,
           zZero,
           clamps: wh ? sheet.clamps : null,
-          twoSided,
+          twoSided: twoSided && !job.flip_probe,
         });
         sheetSections.push({
           sheet: sheet.index,
@@ -564,6 +588,115 @@ export function buildSetupSheet(
       z_zero: cfg.z_zero,
       offset_update: cfg.offset_update,
       feed_mm_min: cfg.feed_mm_min,
+      program: first?.program ?? null,
+      touches: first?.touches ?? [],
+      sheets: sheetSections,
+      warnings: [...new Set(sheetSections.flatMap((s) => s.warnings))],
+      recovery,
+      ...(refusal ? { refusal } : {}),
+    };
+  })();
+
+  // Flip re-register probe section (v428flipprobe): rebuilt
+  // from the same plan the post used; refusal named.
+  const flipProbeSection = ((): SetupSheetPacket["flip_probe"] => {
+    const cfg = job.flip_probe;
+    if (!cfg) return undefined;
+    const twoSided =
+      (job.toolpaths?.operations ?? []).some(
+        (o) => (o as { side?: string }).side === "B",
+      ) || (job.gcode ?? []).some((g) => g.side === "B");
+    const recovery =
+      "Record the old G54 offsets before running. flip_probe_out_of_tolerance " +
+      "or flip_probe_missed_touch at any gate: press Feed Hold/ESC, do NOT " +
+      "cycle start, do not cut side B — re-seat the sheet on the dowel pins " +
+      "against the fence, re-clamp, and re-run the whole re-register cycle. " +
+      "If an earlier axis already updated, restore the recorded G54 first.";
+    const sheetSections: NonNullable<SetupSheetPacket["flip_probe"]>["sheets"] = [];
+    let refusal: string | undefined;
+    let firstPlan: ReturnType<typeof buildFlipProbeProgram> | null = null;
+    for (const sheet of sheets) {
+      const program = (job.flip_probe_programs ?? []).find(
+        (pr) => (pr.sheet ?? 0) === sheet.index,
+      ) ?? null;
+      const flipSheet = flipRegistration?.sheets.find(
+        (s) => s.sheet === sheet.index,
+      ) ?? null;
+      const stockTop = sheetDefs.length > 1
+        ? (sheet.stock?.thickness_mm ?? null)
+        : sharedStockTopMm(job as unknown as Record<string, unknown>) ??
+          sheet.stock?.thickness_mm ?? null;
+      try {
+        if (stockTop === null) {
+          throw new FlipProbeError(
+            "flip_probe_stock_top_mismatch",
+            "job records no stock top — touch height cannot be placed",
+          );
+        }
+        let clamps = wh ? sheet.clamps.map((c) => ({
+          clamp_id: c.clamp_id, x_mm: c.x_mm, y_mm: c.y_mm,
+          footprint_mm: c.footprint_mm,
+        })) : null;
+        if (clamps !== null && flipSheet?.sheet_mm) {
+          const [sw, sh] = flipSheet.sheet_mm;
+          clamps = clamps.map((c) => flipSheet.frame.axis === "horizontal"
+            ? { ...c, y_mm: sh - c.y_mm }
+            : { ...c, x_mm: sw - c.x_mm });
+        }
+        const plan = buildFlipProbeProgram({
+          jobId: job.job_id,
+          sheetIndex: sheetDefs.length > 1 ? sheet.index : null,
+          postId: program?.post_id ?? "masso-mm",
+          config: cfg,
+          probe: job.stock_probe ?? null,
+          flip: flipSheet,
+          stockTopMm: stockTop,
+          zZero,
+          clamps,
+          twoSided,
+        });
+        if (!firstPlan) firstPlan = plan;
+        sheetSections.push({
+          sheet: sheet.index,
+          program: program
+            ? {
+                file: program.file, post_id: program.post_id,
+                sha256: program.sha256, verified: program.verified,
+              }
+            : null,
+          touches: plan.touches,
+          warnings: plan.warnings,
+        });
+      } catch (e) {
+        refusal = e instanceof FlipProbeError
+          ? e.message
+          : e instanceof Error ? e.message : String(e);
+        sheetSections.push({
+          sheet: sheet.index,
+          program: program
+            ? {
+                file: program.file, post_id: program.post_id,
+                sha256: program.sha256, verified: program.verified,
+              }
+            : null,
+          touches: [], warnings: [],
+        });
+      }
+    }
+    const first = sheetSections[0];
+    const status = refusal
+      ? "refused" as const
+      : sheetSections.every((s) => s.program?.verified)
+        ? "posted" as const
+        : sheetSections.some((s) => s.program)
+          ? "unverified" as const
+          : "not_posted" as const;
+    return {
+      status,
+      tolerance_mm: cfg.tolerance_mm,
+      fence: firstPlan?.fence ?? null,
+      frame: firstPlan?.frame ?? null,
+      registration_holes: firstPlan?.registration_holes ?? [],
       program: first?.program ?? null,
       touches: first?.touches ?? [],
       sheets: sheetSections,
@@ -623,6 +756,7 @@ export function buildSetupSheet(
     },
     ...(flipRegistration ? { flip_registration: flipRegistration } : {}),
     ...(stockProbeSection ? { stock_probe: stockProbeSection } : {}),
+    ...(flipProbeSection ? { flip_probe: flipProbeSection } : {}),
     ...(activityLog ? { activity_log: activityLog } : {}),
     missing_stages: missing,
     preflight: {
@@ -673,6 +807,17 @@ export function validateSetupSheet(packet: unknown): string[] {
       typeof p.stock_probe.recovery !== "string")
   ) {
     problems.push("stock_probe malformed");
+  }
+  if (
+    p.flip_probe !== undefined &&
+    (p.flip_probe === null ||
+      !["posted", "not_posted", "unverified", "refused"].includes(p.flip_probe.status) ||
+      typeof p.flip_probe.tolerance_mm !== "number" ||
+      !Array.isArray(p.flip_probe.touches) ||
+      !Array.isArray(p.flip_probe.sheets) ||
+      typeof p.flip_probe.recovery !== "string")
+  ) {
+    problems.push("flip_probe malformed");
   }
   if (
     p.activity_log !== undefined &&
@@ -838,6 +983,39 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
         lines.push(
           `  - ${t.axis.toUpperCase()} touch: surface ${fmt(t.surface_mm)} mm, approach centre (${fmt(t.approach_centre_mm[0])}, ${fmt(t.approach_centre_mm[1])}), ` +
             `trip centre (${fmt(t.trip_centre_mm[0])}, ${fmt(t.trip_centre_mm[1])}), compensation ${fmt(t.compensation_mm)} mm, DRO at trip ${fmt(t.dro_value_mm)} mm`,
+        );
+      }
+      for (const w of sheet.warnings) lines.push(`  - WARNING: ${w}`);
+    }
+    lines.push(`- Recovery: ${probe.recovery}`);
+    lines.push("");
+  }
+  if (packet.flip_probe) {
+    const probe = packet.flip_probe;
+    lines.push("## Flip probe (side-B re-register)");
+    lines.push(
+      `- Tolerance ${fmt(probe.tolerance_mm)} mm` +
+        (probe.fence ? `, fence ${probe.fence.edge} edge (${probe.fence.line})` : "") +
+        (probe.frame?.formula ? `, side-B frame ${probe.frame.formula}` : ""),
+    );
+    lines.push(`- Status: ${probe.status}${probe.refusal ? ` — ${probe.refusal}` : ""}`);
+    for (const hole of probe.registration_holes) {
+      lines.push(
+        `- Registration hole D${fmt(hole.diameter_mm)} at (${fmt(hole.x_mm)}, ${fmt(hole.y_mm)}) mm (dowel pin)`,
+      );
+    }
+    for (const sheet of probe.sheets) {
+      if (probe.sheets.length > 1) lines.push(`- Sheet ${sheet.sheet + 1}:`);
+      lines.push(
+        sheet.program
+          ? `  - Re-register program: ${sheet.program.file} (${sheet.program.post_id}, ${sheet.program.verified ? "verified parse + expected-reading math" : "UNVERIFIED — do not run"})`
+          : "  - Re-register program: NOT POSTED — run `camwise gcode` first",
+      );
+      for (const t of sheet.touches) {
+        lines.push(
+          `  - ${t.datum} touch: ${t.axis.toUpperCase()} edge ${fmt(t.surface_mm)} mm, expected DRO ${t.axis.toUpperCase()} ${fmt(t.expected_dro_mm)} mm +/- ${fmt(t.tolerance_mm)} mm ` +
+            `(acceptable ${fmt(t.acceptable_dro_mm[0])} to ${fmt(t.acceptable_dro_mm[1])} mm), trip centre (${fmt(t.trip_centre_mm[0])}, ${fmt(t.trip_centre_mm[1])}), ` +
+            `${t.offset_update ? "offset updates after in-tolerance gate" : "verify-only, no offset update"}`,
         );
       }
       for (const w of sheet.warnings) lines.push(`  - WARNING: ${w}`);

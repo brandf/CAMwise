@@ -25,7 +25,7 @@
 // and the posts render in the job's Z-zero frame
 // (docs-v3/z_zero.md).
 
-import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, StockProbeConfig, ZZero } from "./config.ts";
+import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, FlipProbeConfig, StockProbeConfig, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
@@ -3089,6 +3089,21 @@ export interface StockProbeProgramRecord {
   verified: boolean;
 }
 
+/** One posted flip re-register probe program (v428flipprobe):
+ * the side-B G38.2 cycle verifying the flipped sheet against
+ * the flip-registration datum. verified = parsed + expected-
+ * reading/gating math cross-checked at post time, NOT a
+ * live-machine claim. */
+export interface FlipProbeProgramRecord {
+  sheet?: number;
+  side: "B";
+  file: string;
+  generated_at: string;
+  post_id: string;
+  sha256: string;
+  verified: boolean;
+}
+
 export interface GcodeStamp {
   /** F1 slice (b): the sheet this file cuts (0-based, into
    * Job.sheets). Present only on a multi-sheet job — one
@@ -3388,6 +3403,9 @@ export interface ConfigSnapshot {
    * when no probe was configured, so other snapshots are
    * byte-identical. */
   stock_probe?: StockProbeConfig;
+  /** Flip re-register probe config (v428flipprobe), resolved
+   * like stock_probe. ABSENT when not opted in. */
+  flip_probe?: FlipProbeConfig;
   cli_flags: Record<string, unknown>;
   config_file: { path: string; sha256: string; contents: unknown } | null;
   home: string | null;
@@ -3527,6 +3545,12 @@ export interface Job {
    * recorded by `camwise gcode` beside the cutting entries.
    * ABSENT until a probe-configured job posts. */
   stock_probe_programs?: StockProbeProgramRecord[];
+  /** Flip re-register probe config (v428flipprobe): present
+   * only when opted in — absent is byte-identical. */
+  flip_probe?: FlipProbeConfig;
+  /** Posted re-register programs, one per two-sided sheet.
+   * ABSENT until a flip-probe job posts. */
+  flip_probe_programs?: FlipProbeProgramRecord[];
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */

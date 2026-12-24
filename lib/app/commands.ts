@@ -1411,7 +1411,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   refuseStoredInvalidToolpaths(jobDir);
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
-  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified", "stock_probe_unverified"]);
+  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified", "stock_probe_unverified", "flip_probe_unverified"]);
   // F1 slice (b): one entry per sheet on a multi-sheet job;
   // single-sheet is the one-element list, unchanged. A fresh
   // post replaces every entry for the post (including a stale
@@ -1470,6 +1470,29 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
     (o) => !(isObj(o) && (probeFiles.has(o["file"]) || replacedProbeFiles.has(o["file"] as string))),
   );
   for (const e of probeEntries) outputs.push({ file: e["file"], sha256: e["sha256"] });
+  // Flip re-register programs (v428flipprobe): same merge.
+  const flipEntries: Obj[] = (
+    Array.isArray(body["flip_probe_programs"])
+      ? (body["flip_probe_programs"] as Obj[]).filter(isObj)
+      : []
+  ).map((e) => ({ ...e, generated_at: nowIso() }));
+  const replacedFlipFiles = new Set(
+    (Array.isArray(job["flip_probe_programs"]) ? (job["flip_probe_programs"] as Obj[]) : [])
+      .filter((e) => isObj(e) && e["post_id"] === entry["post_id"])
+      .map((e) => e["file"])
+      .filter((f): f is string => typeof f === "string"),
+  );
+  let flipPrograms = (
+    Array.isArray(job["flip_probe_programs"]) ? (job["flip_probe_programs"] as Obj[]) : []
+  ).filter((e) => !(isObj(e) && e["post_id"] === entry["post_id"]));
+  flipPrograms.push(...flipEntries);
+  if (flipPrograms.length > 0) job["flip_probe_programs"] = flipPrograms;
+  else delete job["flip_probe_programs"];
+  const flipFiles = new Set(flipEntries.map((e) => e["file"]));
+  outputs = outputs.filter(
+    (o) => !(isObj(o) && (flipFiles.has(o["file"]) || replacedFlipFiles.has(o["file"] as string))),
+  );
+  for (const e of flipEntries) outputs.push({ file: e["file"], sha256: e["sha256"] });
   job["outputs"] = outputs;
   const profile = job["machine_profile"];
   if (isObj(profile)) profile["post_processor"] = entry["post_id"];
@@ -1492,11 +1515,17 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   finalJob["job_dir"] = resolve(jobDir);
   const verified =
     sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true) &&
-    probeEntries.every((e) => e["verified"] === true);
+    probeEntries.every((e) => e["verified"] === true) &&
+    flipEntries.every((e) => e["verified"] === true);
   const lines = gcodeHumanLines(jobDir, entry, roundtrip, posted, verified);
   for (const e of probeEntries) {
     lines.push(
       `  stock probe: ${e["file"]} — ${e["verified"] === true ? "verified (parse + offset math; UNPROVEN on machine — dry-run first)" : "UNVERIFIED — do not run"}`,
+    );
+  }
+  for (const e of flipEntries) {
+    lines.push(
+      `  flip probe: ${e["file"]} — ${e["verified"] === true ? "verified (parse + expected-reading math; UNPROVEN on machine — dry-run first)" : "UNVERIFIED — do not run"}`,
     );
   }
   for (const s of setupSheets) {
@@ -1523,6 +1552,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
         posted,
         setup_sheets: setupSheets,
         ...(probeEntries.length > 0 ? { stock_probe_programs: probeEntries } : {}),
+        ...(flipEntries.length > 0 ? { flip_probe_programs: flipEntries } : {}),
       },
       human: lines.join("\n"),
     };

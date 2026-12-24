@@ -63,6 +63,7 @@ import type {
   Preferences,
   ResolvedConfig,
   RunConfig,
+  FlipProbeConfig,
   StockProbeConfig,
   ToolplanConfig,
   ZZero,
@@ -775,7 +776,7 @@ const PREF_KEYS = new Set([
   "web_min_mm", "material", "grain_direction", "part_grain", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
-  "stock_probe",
+  "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
@@ -1014,6 +1015,36 @@ export function validateStockProbeConfig(
   return value as unknown as StockProbeConfig;
 }
 
+const FLIP_PROBE_KEYS = new Set(["tolerance_mm"]);
+
+/** Flip re-register probe config (v428flipprobe): false =
+ * off; an object names only the registration tolerance. The
+ * probe hardware is stock_probe's, checked at post time. A
+ * missing/hostile tolerance refuses by name, never a silent
+ * default for how much mis-seating is acceptable. The 10 mm
+ * cap is a sanity bound; the binding checks (tolerance below
+ * approach/search travel) run against the configured probe
+ * in lib/execution/flip_probe.ts. */
+export function validateFlipProbeConfig(
+  value: unknown,
+  where: string,
+): FlipProbeConfig | false {
+  if (value === false) return false;
+  if (!isObj(value)) {
+    configFail(
+      `${where}: flip_probe_invalid: 'flip_probe' must be false or an object naming tolerance_mm, got ${JSON.stringify(value)}`,
+    );
+  }
+  checkKeys(value, FLIP_PROBE_KEYS, new Set(), `${where}: flip_probe`);
+  const tol = value["tolerance_mm"];
+  if (!isNum(tol) || !(tol > 0) || tol > 10) {
+    configFail(
+      `${where}: flip_probe_tolerance_invalid: 'flip_probe.tolerance_mm' must be a number > 0 and <= 10, got ${JSON.stringify(tol)}`,
+    );
+  }
+  return value as unknown as FlipProbeConfig;
+}
+
 /** Validate a preferences-shaped dict (preferences.json, or a
  * --config file — same shape, same rules) and return the
  * normalized values. The `where` names the file for the error
@@ -1165,6 +1196,8 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       // validateStockProbeConfig) — hostile/missing dims
       // refuse by name, never defaulted hardware.
       out[key] = validateStockProbeConfig(value, where);
+    } else if (key === "flip_probe") {
+      out[key] = validateFlipProbeConfig(value, where);
     } else if (key === "finish_boundary_raster") {
       // Boundary-controlled finish raster opt-in
       // (v428boundaryraster): a non-boolean is refused by
@@ -1368,6 +1401,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["stock_probe"] !== undefined) {
     config.stock_probe = validated["stock_probe"] as StockProbeConfig | false;
+  }
+  if (validated["flip_probe"] !== undefined) {
+    config.flip_probe = validated["flip_probe"] as FlipProbeConfig | false;
   }
   if (typeof validated["finish_boundary_raster"] === "boolean") {
     config.finish_boundary_raster = validated["finish_boundary_raster"];
@@ -1588,6 +1624,19 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   ) {
     base.stock_probe = structuredClone(prefs.stock_probe);
   }
+  // Flip re-register probe (v428flipprobe): opt-in only,
+  // config file wins home preferences (explicit false off);
+  // absent in both carries no key (byte-identical outputs).
+  const fileFlip = file?.flip_probe;
+  if (fileFlip !== undefined && fileFlip !== false) {
+    base.flip_probe = structuredClone(fileFlip);
+  } else if (
+    fileFlip === undefined &&
+    prefs?.flip_probe !== undefined &&
+    prefs.flip_probe !== false
+  ) {
+    base.flip_probe = structuredClone(prefs.flip_probe);
+  }
   // Boundary-controlled finish raster (v428boundaryraster):
   // opt-in only — the config file wins over home preferences
   // (an explicit false in the file turns a preferences
@@ -1687,6 +1736,26 @@ export function effectiveStockProbe(
   const prefProbe = (preferences as { stock_probe?: unknown } | null)?.stock_probe;
   if (prefProbe !== undefined) {
     const validated = validateStockProbeConfig(prefProbe, "home preferences");
+    return validated === false ? null : structuredClone(validated);
+  }
+  return null;
+}
+
+/** The effective flip-probe config (v428flipprobe, same rule
+ * as effectiveStockProbe): file wins, explicit false off,
+ * else preferences; null when neither opts in. */
+export function effectiveFlipProbe(
+  configFile?: RunConfig | null,
+  preferences?: Preferences | null,
+): FlipProbeConfig | null {
+  const fileFlip = (configFile as { flip_probe?: unknown } | null)?.flip_probe;
+  if (fileFlip !== undefined) {
+    const validated = validateFlipProbeConfig(fileFlip, "config file");
+    return validated === false ? null : structuredClone(validated);
+  }
+  const prefFlip = (preferences as { flip_probe?: unknown } | null)?.flip_probe;
+  if (prefFlip !== undefined) {
+    const validated = validateFlipProbeConfig(prefFlip, "home preferences");
     return validated === false ? null : structuredClone(validated);
   }
   return null;

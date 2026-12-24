@@ -14,6 +14,7 @@ import type { GrainConstraintRecord, NestingRecord, ThicknessOptions } from "../
 import {
   displayTools,
   inventoryState,
+  flipProbeFlag,
   stockProbeFlag,
   toolpathsMotionLines,
 } from "./assemble.ts";
@@ -338,6 +339,17 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
       const prog = asObj(p);
       lines.push(
         `stock probe program: ${prog["file"]} (${prog["post_id"]}, ${prog["verified"] === true ? "verified" : "UNVERIFIED — do not run"})`,
+      );
+    }
+  }
+  if (manifest["flip_probe"]) {
+    lines.push(
+      flipProbeFlag(manifest["flip_probe"] as Parameters<typeof flipProbeFlag>[0]),
+    );
+    for (const p of asArr(manifest["flip_probe_programs"])) {
+      const prog = asObj(p);
+      lines.push(
+        `flip probe program: ${prog["file"]} (${prog["post_id"]}, ${prog["verified"] === true ? "verified" : "UNVERIFIED — do not run"})`,
       );
     }
   }

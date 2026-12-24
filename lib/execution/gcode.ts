@@ -55,6 +55,10 @@ import {
   buildStockProbeProgram, verifyStockProbeProgram, StockProbeError,
   type StockProbePlan,
 } from "./stock_probe.ts";
+import {
+  buildFlipProbeProgram, verifyFlipProbeProgram, FlipProbeError,
+  type FlipProbePlan,
+} from "./flip_probe.ts";
 
 class NamedError extends Error {
   code: string;
@@ -255,24 +259,7 @@ function stockProbePlanFor(
     if (material) stock = { ...material, source: "material" };
     else if (suggested) stock = { ...suggested, source: "suggested_material" };
   }
-  const wh = isObj(job.workholding) ? job.workholding : null;
-  let clamps: { clamp_id: string; x_mm: number; y_mm: number; footprint_mm: [number, number] }[] | null = null;
-  if (wh) {
-    const raw = Array.isArray(wh.sheets) && wh.sheets.length > 0
-      ? ((wh.sheets as Record<string, unknown>[])
-          .find((s) => s.index === ctx.index)?.workholding as Record<string, unknown> | undefined)?.clamps
-      : (wh.clamps as unknown[] | undefined)?.filter(
-          (c) => !isObj(c) || c.sheet === undefined || c.sheet === ctx.index,
-        );
-    clamps = (Array.isArray(raw) ? raw : [])
-      .filter(isObj)
-      .map((c) => ({
-        clamp_id: String(c.clamp_id ?? "?"),
-        x_mm: c.x_mm as number,
-        y_mm: c.y_mm as number,
-        footprint_mm: c.footprint_mm as [number, number],
-      }));
-  }
+  const clamps = clampsFor(job, ctx);
   return buildStockProbeProgram({
     jobId: typeof job.job_id === "string" ? job.job_id : "job",
     sheetIndex: ctx.index,
@@ -290,6 +277,81 @@ function stockProbeFile(jobId: string, ctx: SheetContext, postId: string): strin
   return ctx.index === null
     ? `gcode/${jobId}-probe-${postId}.nc`
     : `gcode/${jobId}-sheet${ctx.index + 1}-probe-${postId}.nc`;
+}
+
+function flipProbeFile(jobId: string, ctx: SheetContext, postId: string): string {
+  return ctx.index === null
+    ? `gcode/${jobId}-side-b-flip-probe-${postId}.nc`
+    : `gcode/${jobId}-sheet${ctx.index + 1}-side-b-flip-probe-${postId}.nc`;
+}
+
+/** Placed clamps for one sheet context, or null when guides
+ * have not run (geometry unknown — named warning). */
+function clampsFor(job: Record<string, unknown>, ctx: SheetContext) {
+  const wh = isObj(job.workholding) ? job.workholding : null;
+  if (!wh) return null;
+  const raw = Array.isArray(wh.sheets) && wh.sheets.length > 0
+    ? ((wh.sheets as Record<string, unknown>[])
+        .find((s) => s.index === ctx.index)?.workholding as Record<string, unknown> | undefined)?.clamps
+    : (wh.clamps as unknown[] | undefined)?.filter(
+        (c) => !isObj(c) || c.sheet === undefined || c.sheet === ctx.index,
+      );
+  return (Array.isArray(raw) ? raw : [])
+    .filter(isObj)
+    .map((c) => ({
+      clamp_id: String(c.clamp_id ?? "?"),
+      x_mm: c.x_mm as number,
+      y_mm: c.y_mm as number,
+      footprint_mm: c.footprint_mm as [number, number],
+    }));
+}
+
+/** Flip re-register probe plan for a side-B context
+ * (v428flipprobe), or null when flip_probe is not configured
+ * / this is not side B. The flip sheet plan is the recorded
+ * F2 record for this sheet (missing = named refusal in the
+ * builder, never derived here); clamps mirror into the
+ * side-B frame (re-clamp positions). Refusals are
+ * FlipProbeError named codes, raised while planning every
+ * context BEFORE any file is written. */
+function flipProbePlanFor(
+  job: Record<string, unknown>,
+  ctx: SheetContext,
+  postId: string,
+  zZero: ZZero,
+  twoSided: boolean,
+): FlipProbePlan | null {
+  const config = job.flip_probe;
+  if (config === undefined || config === null || config === false) return null;
+  if (ctx.side !== "B" && twoSided) return null;
+  const flipReg = isObj(job.flip_registration) ? job.flip_registration : null;
+  const sheets = flipReg && Array.isArray(flipReg.sheets)
+    ? (flipReg.sheets as Record<string, unknown>[])
+    : [];
+  const sheet = sheets.find((s) => s.sheet === (ctx.index ?? 0)) ?? null;
+  let clamps = clampsFor(job, ctx);
+  const sheetMm = sheet && Array.isArray(sheet.sheet_mm) ? sheet.sheet_mm as number[] : null;
+  const frame = sheet && isObj(sheet.frame) ? sheet.frame : null;
+  if (clamps !== null && sheetMm && frame) {
+    clamps = clamps.map((c) => frame.axis === "horizontal"
+      ? { ...c, y_mm: sheetMm[1]! - c.y_mm }
+      : { ...c, x_mm: sheetMm[0]! - c.x_mm });
+  }
+  const probe = job.stock_probe;
+  return buildFlipProbeProgram({
+    jobId: typeof job.job_id === "string" ? job.job_id : "job",
+    sheetIndex: ctx.index,
+    postId,
+    config: config as never,
+    probe: (probe === undefined || probe === null || probe === false)
+      ? null
+      : probe as never,
+    flip: sheet as never,
+    stockTopMm: ctx.stockTop,
+    zZero,
+    clamps,
+    twoSided,
+  });
 }
 
 /** Post (or re-verify) a job's G-code, in-process. Returns
@@ -369,8 +431,19 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     // writes no cutting file either. Probe-off jobs plan
     // null and post byte-identical to before.
     const twoSided = contexts.some((c) => c.side === "B");
+    const flipConfigured =
+      job!.flip_probe !== undefined && job!.flip_probe !== null &&
+      job!.flip_probe !== false;
+    // Stock-zero cycle posts for side A / one-sided only; on
+    // a two-sided job without flip_probe PRa's refusal stands,
+    // with flip_probe side B gets the re-register cycle.
     const probePlans = contexts.map((ctx) =>
-      stockProbePlanFor(job!, ctx, post.id, zZero, twoSided),
+      ctx.side === "B"
+        ? null
+        : stockProbePlanFor(job!, ctx, post.id, zZero, twoSided && !flipConfigured),
+    );
+    const flipPlans = contexts.map((ctx) =>
+      flipProbePlanFor(job!, ctx, post.id, zZero, twoSided),
     );
 
     // --- V3.8 --verify: re-verify the recorded file(s), write nothing.
@@ -508,6 +581,67 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           });
         }
       });
+      // Flip re-register probe re-verify (v428flipprobe):
+      // recorded program must exist, match sha, and still
+      // verify against the plan rebuilt from current job
+      // state — tamper/stale refuses by name.
+      const flipResults: Record<string, unknown>[] = [];
+      contexts.forEach((ctx, i) => {
+        const plan = flipPlans[i];
+        if (!plan) return;
+        const recordedPrograms = Array.isArray(job!.flip_probe_programs)
+          ? (job!.flip_probe_programs as Record<string, unknown>[])
+          : [];
+        const recorded = recordedPrograms.find(
+          (e) => isObj(e) && e.post_id === post.id && e.side === "B" &&
+            (ctx.index === null ? e.sheet === undefined : e.sheet === ctx.index),
+        );
+        if (!recorded || typeof recorded.file !== "string") {
+          failures.push({
+            error: "flip_probe_not_posted",
+            message: `flip_probe_not_posted: flip_probe is configured but no re-register program is recorded for post ${post.id} side B — post it first (\`camwise gcode --post ${post.id}\`)`,
+          });
+          return;
+        }
+        const absFile = resolve(jobDir, recorded.file);
+        const absDir = resolve(jobDir);
+        if (absFile !== absDir && !absFile.startsWith(absDir + sep)) {
+          fail("job_invalid", `recorded flip probe file ${JSON.stringify(recorded.file)} escapes the job dir — not a verifiable entry`);
+        }
+        if (!existsSync(absFile)) {
+          failures.push({
+            error: "flip_probe_file_missing",
+            message: `flip_probe_file_missing: recorded flip re-register program ${recorded.file} is missing from the job dir — the verified stamp cannot stand for a file that is not there`,
+          });
+          flipResults.push({ ...recorded, verified: false });
+          return;
+        }
+        const text = readFileSync(absFile, "utf-8");
+        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
+          failures.push({
+            error: "flip_probe_sha_mismatch",
+            message: `flip_probe_sha_mismatch: recorded flip re-register program ${recorded.file} no longer matches its entry (on disk sha256 ${actualSha.slice(0, 12)}…, recorded ${String(recorded.sha256).slice(0, 12)}…) — the file was changed after posting; it is not the verified re-register cycle`,
+          });
+          flipResults.push({ ...recorded, verified: false });
+          return;
+        }
+        const verdict = verifyFlipProbeProgram(text, plan);
+        flipResults.push({
+          post_id: post.id,
+          ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          side: "B",
+          file: recorded.file,
+          sha256: actualSha,
+          verified: verdict.ok,
+        });
+        if (!verdict.ok) {
+          failures.push({
+            error: "flip_probe_unverified",
+            message: `flip_probe_unverified: recorded flip re-register program ${recorded.file} does NOT verify against the current flip datum: ${verdict.problems.join("; ")} — re-post G-code to regenerate it; never run it as-is`,
+          });
+        }
+      });
       const gcodes = results.map(({ _roundtrip, _sha256, ...entry }) => entry);
       const roundtrips = results
         .map((r) => r._roundtrip as Record<string, unknown> | undefined)
@@ -522,6 +656,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           gcode: first,
           gcodes,
           ...(probeResults.length > 0 ? { stock_probe_programs: probeResults } : {}),
+          ...(flipResults.length > 0 ? { flip_probe_programs: flipResults } : {}),
           ...(roundtrips.length > 0 ? { roundtrip } : {}),
           ...(typeof results[0]?._sha256 === "string"
             ? { sha256: results[0]._sha256 }
@@ -540,6 +675,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         gcode: first,
         gcodes,
         ...(probeResults.length > 0 ? { stock_probe_programs: probeResults } : {}),
+        ...(flipResults.length > 0 ? { flip_probe_programs: flipResults } : {}),
         roundtrip,
       };
     }
@@ -562,6 +698,8 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     const unverifiedSheets: string[] = [];
     const probePrograms: Record<string, unknown>[] = [];
     const probeUnverified: string[] = [];
+    const flipPrograms: Record<string, unknown>[] = [];
+    const flipUnverified: string[] = [];
     for (const [ctxIndex, ctx] of contexts.entries()) {
       const jobIn: JobIn = {
         job_id: typeof job!.job_id === "string" ? job!.job_id : undefined,
@@ -635,6 +773,28 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           probeUnverified.push(`${probeFile}: ${verdict.problems.join("; ")}`);
         }
       }
+      // Flip re-register program beside the side-B cutting
+      // file (v428flipprobe): separate program run after the
+      // flip, before side B cuts; cutting files byte-identical
+      // probe-on vs probe-off.
+      const flipPlan = flipPlans[ctxIndex];
+      if (flipPlan) {
+        const flipFile = flipProbeFile(jobId, ctx, post.id);
+        writeFileSync(join(jobDir, flipFile), flipPlan.text, "utf-8");
+        const flipSha = createHash("sha256").update(flipPlan.text, "utf-8").digest("hex");
+        const verdict = verifyFlipProbeProgram(flipPlan.text, flipPlan);
+        flipPrograms.push({
+          post_id: post.id,
+          ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          side: "B",
+          file: flipFile,
+          sha256: flipSha,
+          verified: verdict.ok,
+        });
+        if (!verdict.ok) {
+          flipUnverified.push(`${flipFile}: ${verdict.problems.join("; ")}`);
+        }
+      }
     }
     const roundtrip = aggregateRoundtrips(roundtrips);
     const first = gcodes[0]!;
@@ -651,6 +811,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         gcode: first,
         gcodes,
         ...(probePrograms.length > 0 ? { stock_probe_programs: probePrograms } : {}),
+        ...(flipPrograms.length > 0 ? { flip_probe_programs: flipPrograms } : {}),
         roundtrip,
         posted,
       };
@@ -665,6 +826,22 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         gcode: first,
         gcodes,
         stock_probe_programs: probePrograms,
+        ...(flipPrograms.length > 0 ? { flip_probe_programs: flipPrograms } : {}),
+        roundtrip,
+        posted,
+      };
+    }
+    if (flipUnverified.length > 0) {
+      return {
+        ok: false,
+        error: "flip_probe_unverified",
+        message:
+          `flip_probe_unverified: posted flip re-register program does NOT verify: ${flipUnverified.join("; ")} — ` +
+          `the file is on disk for inspection and the entry is recorded unverified; it is never ready to run`,
+        gcode: first,
+        gcodes,
+        ...(probePrograms.length > 0 ? { stock_probe_programs: probePrograms } : {}),
+        flip_probe_programs: flipPrograms,
         roundtrip,
         posted,
       };
@@ -678,6 +855,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       gcode: first,
       gcodes,
       ...(probePrograms.length > 0 ? { stock_probe_programs: probePrograms } : {}),
+      ...(flipPrograms.length > 0 ? { flip_probe_programs: flipPrograms } : {}),
       roundtrip,
       posted,
     };
@@ -685,7 +863,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     if (e instanceof CamwiseError) {
       return { ok: false, error: e.errorName, message: e.message };
     }
-    if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError || e instanceof StockProbeError) {
+    if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError || e instanceof StockProbeError || e instanceof FlipProbeError) {
       const code = e.code;
       return {
         ok: false, error: code, message: e.message,

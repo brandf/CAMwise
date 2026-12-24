@@ -125,6 +125,24 @@ export interface StockProbeConfig {
   z_touch_mm?: [number, number];
 }
 
+/** Flip re-register probe opt-in (v428flipprobe, PRb): after
+ * flipping a two-sided sheet onto its dowels/fence, probe the
+ * stock edges in the mirrored side-B frame and verify the
+ * readings against the flip-registration datum before cutting
+ * side B. The probe hardware is stock_probe's (kind/feed/
+ * approach/search/retract/safe_z/stylus dims — never invented,
+ * never duplicated here); this config names only the
+ * registration tolerance the operator confirms at each M0
+ * gate. Absent/false = no re-register program, byte-identical
+ * outputs (and PRa's two-sided stock_probe refusal stands). */
+export interface FlipProbeConfig {
+  /** Acceptable |reading - expected| at each touch, mm. Must
+   * be > 0 and below the probe's approach/search travel
+   * (checked at post time) so an out-of-tolerance sheet is
+   * still approachable and trips inside the search bound. */
+  tolerance_mm: number;
+}
+
 /** A T-track slot: one straight slot along one bed axis. The
  * `at_*_mm` coordinate is the slot's fixed position; the
  * `from_*_mm` / `to_*_mm` pair is its run. A slot whose
@@ -236,6 +254,12 @@ export interface Preferences {
    * preferences may carry the shop's probe; the --config
    * file wins, explicit false turns it off. */
   stock_probe?: StockProbeConfig | false;
+  /** Flip re-register probe opt-in (v428flipprobe): absent/
+   * false = no side-B re-register program (byte-identical);
+   * an object names the registration tolerance. Home
+   * preferences may carry it; the --config file wins,
+   * explicit false turns it off. */
+  flip_probe?: FlipProbeConfig | false;
   /** Boundary-controlled finish raster opt-in
    * (v428boundaryraster): absent/false = whole-UV-patch
    * ball-nose raster byte-identical; true = classifier
@@ -424,6 +448,9 @@ export interface RunConfig {
   /** Stock-zero probe opt-in (v428stockprobe), same shape
    * as Preferences.stock_probe. */
   stock_probe?: StockProbeConfig | false;
+  /** Flip re-register probe opt-in (v428flipprobe), same
+   * shape as Preferences.flip_probe. */
+  flip_probe?: FlipProbeConfig | false;
   /** Boundary-controlled finish raster opt-in
    * (v428boundaryraster), same shape as
    * Preferences.finish_boundary_raster. */
@@ -554,6 +581,9 @@ export interface ResolvedConfig {
    * object — absent/false carries no key and no probe
    * program is posted (byte-identical outputs). */
   stock_probe?: StockProbeConfig;
+  /** Flip re-register probe (v428flipprobe): present only
+   * when opted in — absent/false carries no key, no program. */
+  flip_probe?: FlipProbeConfig;
   /** Boundary-controlled finish raster (v428boundaryraster):
    * present (true) only when the config file / preferences
    * opt in — absent is the whole-patch raster

@@ -226,3 +226,28 @@ offset. `offset_update: "operator_dro"` avoids G10 entirely
 (the operator sets the DRO at each gate). Recovery from a
 partial update is restore-the-recorded-G54 or re-run the
 whole cycle — never cut on a half-probed zero.
+
+## Flip re-register probe program (v428flipprobe) — UNPROVEN, not run
+
+When a two-sided job configures `flip_probe: {tolerance_mm}`
+(opt-in; absent/false posts nothing extra and the stock-zero
+probe keeps refusing two-sided jobs), `camwise gcode` writes
+the stock-zero program for side A and a separate side-B
+re-register program beside the side-B cutting file
+(`gcode/<job>-side-b-flip-probe-masso-mm.nc`). After flipping
+the sheet onto the dowel pins against the fence and
+re-clamping mirrored, run it before side B cuts: three G38.2
+stylus edge touches in the mirrored frame (fence edge twice —
+seating + rotation — and the perpendicular edge once), each
+with its expected DRO reading +/- the configured tolerance
+named in the program and setup packet, spindle off, an M0
+confirm gate after every touch, and the offset update only
+after an in-tolerance gate (first fence touch is verify-only).
+
+**Nothing about this cycle is proven on Brandon's machine**
+(same G38.2/G10 L20.1 caveats as the stock-zero probe above).
+Out-of-tolerance (`flip_probe_out_of_tolerance`) or a missed
+touch (`flip_probe_missed_touch`) at any gate means Feed
+Hold/ESC, never cycle-start, never cut side B: re-seat the
+sheet on the dowels/fence, re-clamp, restore the recorded G54
+if an axis already updated, and re-run the whole cycle.

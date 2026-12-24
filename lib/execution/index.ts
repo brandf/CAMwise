@@ -35,6 +35,7 @@ export * from "./sim_cwsim.ts";
 export * from "./gcode_parse.ts";
 export * from "./gcode_verify.ts";
 export * from "./stock_probe.ts";
+export * from "./flip_probe.ts";
 export { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 export * from "./clamp_check.ts";
 export { getPost, listPosts, DEFAULT_POST_ID, POSTS } from "./posts/registry.ts";
