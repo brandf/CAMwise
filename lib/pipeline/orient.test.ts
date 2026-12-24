@@ -256,15 +256,27 @@ describe("searchOrientations on container (Python reference)", () => {
   // RE-PIN (v426tabbedbottom, measured fresh): tabbed-bottom
   // verticals (tabs thickness 1 here) P01 +Z 4.65 -> 4.68,
   // -Z 3.74 -> 3.78; P02 -Z 1.49 -> 1.51, +Z 0.81 -> 0.82.
+  // RE-PIN (v428orientpindrift, decomposed in
+  // orient_pin_drift.test.ts): v428adaptivedefault set
+  // P01 +Z 4.76 / P02 -Z 1.57 (adaptive default ON from
+  // 4.68/1.51); v428chipthinning then divided the
+  // adaptive morph pocket price by the chip-thinning
+  // feed factor x1.0206 (40% stepover engagement) —
+  // P01 pocket 54.6 -> 53.5 s, total 285.9 -> 284.8 s
+  // (4.76 -> 4.75); P02 pocket 40.5 -> 39.7 s, total
+  // 94.3 -> 93.4 s (1.57 -> 1.56); every other ranked
+  // entry unchanged. adaptive_feed_up_max: 1 restores
+  // 4.76/1.57 exact, so the move is the intended ADc
+  // estimator pricing, not a rounding/regression drift.
   const expected: Record<
     string,
     { best: string; bestScore: number; ranked: OrientationScore[] }
   > = {
     P01: {
       best: "+Z",
-      bestScore: 4.76, // v428adaptivedefault: adaptive default ON
+      bestScore: 4.75, // v428chipthinning feed-up (see re-pin note)
       ranked: [
-        { orientation: "+Z", score: 4.76, layers: 3, flags: 0, cut_minutes: 4.76, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "+Z", score: 4.75, layers: 3, flags: 0, cut_minutes: 4.75, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
         { orientation: "-Z", score: 33.78, layers: 2, flags: 1, cut_minutes: 3.78, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "-X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
@@ -274,9 +286,9 @@ describe("searchOrientations on container (Python reference)", () => {
     },
     P02: {
       best: "-Z",
-      bestScore: 1.57, // v428adaptivedefault
+      bestScore: 1.56, // v428chipthinning feed-up (see re-pin note)
       ranked: [
-        { orientation: "-Z", score: 1.57, layers: 2, flags: 0, cut_minutes: 1.57, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "-Z", score: 1.56, layers: 2, flags: 0, cut_minutes: 1.56, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
         { orientation: "+Z", score: 30.82, layers: 1, flags: 1, cut_minutes: 0.82, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "-X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
