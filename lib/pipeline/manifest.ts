@@ -147,7 +147,7 @@ function pinNoteFromFlags(flags: string[]): string | null {
  * means the Job and its artifacts describe different parts,
  * and the conversion fails internal_error rather than
  * publishing it. */
-function crossCheckPart(
+export function crossCheckPart(
   jobPartName: string,
   man: {
     stock: { x_min: number; y_min: number; z_min: number; x_max: number; y_max: number; z_max: number; thickness: number };
@@ -186,18 +186,40 @@ function crossCheckPart(
   if (man.holes.length !== jobPart.holes.length) {
     problems.push(`holes: final classify ${man.holes.length}, job ${jobPart.holes.length}`);
   } else {
+    // Holes are a set, not a sequence (v428pack90fix): the
+    // final classify groups cylinders in face order, which
+    // a pack rotation may permute against the local
+    // classify's order. Match each final hole to the
+    // nearest unmatched job hole of the same diameter; an
+    // unmatched hole is still a named mismatch.
+    const unmatched = [...jobPart.holes];
     for (let i = 0; i < man.holes.length; i++) {
       const mh = man.holes[i]!;
-      const jh = jobPart.holes[i]!;
+      let best = -1;
+      let bestDist = Infinity;
+      for (let j = 0; j < unmatched.length; j++) {
+        const jh = unmatched[j]!;
+        if (Math.abs(mh.dia - jh.dia) > 0.001) continue;
+        const d = Math.hypot(mh.cx - jh.cx, mh.cy - jh.cy);
+        if (d < bestDist) {
+          bestDist = d;
+          best = j;
+        }
+      }
+      const jh = best >= 0 ? unmatched[best]! : null;
       if (
+        jh === null ||
         Math.abs(mh.cx - jh.cx) > 0.015 ||
-        Math.abs(mh.cy - jh.cy) > 0.015 ||
-        Math.abs(mh.dia - jh.dia) > 0.001
+        Math.abs(mh.cy - jh.cy) > 0.015
       ) {
         problems.push(
           `hole ${i}: final classify (${pyFormatFixed(mh.cx, 2)}, ${pyFormatFixed(mh.cy, 2)}) D${pyFormatFixed(mh.dia, 2)}, ` +
-            `job (${pyFormatFixed(jh.cx, 2)}, ${pyFormatFixed(jh.cy, 2)}) D${pyFormatFixed(jh.dia, 2)}`,
+            (jh === null
+              ? "job has no unmatched hole of that diameter"
+              : `job (${pyFormatFixed(jh.cx, 2)}, ${pyFormatFixed(jh.cy, 2)}) D${pyFormatFixed(jh.dia, 2)}`),
         );
+      } else {
+        unmatched.splice(best, 1);
       }
     }
   }

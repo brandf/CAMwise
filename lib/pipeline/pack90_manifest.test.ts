@@ -197,7 +197,7 @@ describe("pack-90 layout geometry (v428pack90fix)", () => {
     const p1 = job.parts.find((p: Obj) => p.name === "P01_Rail");
     expect(p1.footprint_mm).toEqual([100, 40]);
     expect(p1.stock).toMatchObject({
-      x_min: 15, y_min: 15, x_max: 115, y_max: 55,
+      x_min: 15, y_min: py, x_max: 115, y_max: Math.round((py + 40) * 1000) / 1000,
     });
   });
 

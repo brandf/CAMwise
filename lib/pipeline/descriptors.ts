@@ -196,3 +196,19 @@ export function translateBboxMm(
   ];
   return plausibleBbox(moved) ? moved : undefined;
 }
+
+/** Pack-rotation form of translateBboxMm (v428pack90fix):
+ * the bbox corners rotate into sheet frame through the
+ * placement transform, re-rounded like the translation
+ * (3 dp, or exact on facing/profile/pocket/finish). A
+ * hostile bbox drops (undefined), never rotates raw. */
+export function transformBboxMm(
+  bbox: BboxMm,
+  T: { bbox(b: BboxMm): BboxMm },
+  exact = false,
+): BboxMm | undefined {
+  if (!plausibleBbox(bbox)) return undefined;
+  const R = (v: number) => (exact ? v : pyRound(v, 3));
+  const moved = T.bbox(bbox).map(R) as BboxMm;
+  return plausibleBbox(moved) ? moved : undefined;
+}

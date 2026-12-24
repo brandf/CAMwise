@@ -504,3 +504,309 @@ export function translateLoopRings(
     return out;
   });
 }
+
+// ---- pack-rotation transforms (v428pack90fix) ----
+//
+// layout() places a part at a quadrant pack rotation
+// (shelf 90, nesting 0/90/180/270). The manifest
+// conversion rotates the solid by that angle before the
+// final classify, so every absolute-XY record layout
+// translates must rotate by the same angle about the
+// part frame, or the job and its artifacts describe
+// different parts (the cross-check refusal on
+// eight_parts 330x280). A PlacementTransform is that
+// rigid motion: point/bbox/direction/angle in one
+// object, built by stages layout() from the raw local
+// bbox + placement origin. Rotation 0 never reaches
+// these helpers — layout keeps the translation path
+// byte-identical.
+
+export interface PlacementTransform {
+  /** Quadrant rotation, degrees CCW (90 | 180 | 270). */
+  rot: number;
+  point(x: number, y: number): [number, number];
+  direction(x: number, y: number): [number, number];
+  bbox(b: BboxMm): BboxMm;
+  /** Arc angle in degrees, rotated (unwrapped). */
+  angleDeg(a: number): number;
+}
+
+function transformNestedBbox(
+  b: unknown,
+  T: PlacementTransform,
+): BboxMm | null {
+  if (!plausibleNestedBbox(b)) return null;
+  const out = T.bbox(b);
+  return plausibleNestedBbox(out) ? out : null;
+}
+
+function transformFace(f: unknown, T: PlacementTransform): BboxMm | null {
+  if (!plausibleFace(f)) return null;
+  const [x1, y1] = T.point(f[0], f[1]);
+  const [x2, y2] = T.point(f[2], f[3]);
+  const out: BboxMm = [x1, y1, x2, y2];
+  return plausibleFace(out) ? out : null;
+}
+
+function transformWallGapArc(
+  a: unknown, T: PlacementTransform,
+): [number, number, number, number, number] | null {
+  if (!Array.isArray(a) || a.length !== 5) return null;
+  const [cx, cy, r, a0, sweep] = a as unknown[];
+  if (!plausibleCoord(cx) || !plausibleCoord(cy)) return null;
+  if (typeof r !== "number" || !Number.isFinite(r) || !(r > 0)) return null;
+  if (typeof a0 !== "number" || !Number.isFinite(a0)) return null;
+  if (typeof sweep !== "number" || !Number.isFinite(sweep) ||
+      !(sweep > 0) || sweep > 360) return null;
+  const [nx, ny] = T.point(cx, cy);
+  // a0 is recorded in [0, 360) (wall_gap_arc_mm contract).
+  const na0 = ((T.angleDeg(a0) % 360) + 360) % 360;
+  const out: [number, number, number, number, number] =
+    [nx, ny, r, na0, sweep];
+  return plausibleCoord(out[0]) && plausibleCoord(out[1]) ? out : null;
+}
+
+function transformReachWitness(
+  w: unknown, T: PlacementTransform,
+): [number, number, number, number, number, number] | null {
+  if (!plausibleCoords(w, 6)) return null;
+  const out = [
+    ...T.point(w[0]!, w[1]!),
+    ...T.point(w[2]!, w[3]!),
+    ...T.point(w[4]!, w[5]!),
+  ] as [number, number, number, number, number, number];
+  return out.every(plausibleCoord) ? out : null;
+}
+
+function transformCurvedWitness(
+  w: unknown, T: PlacementTransform,
+): number[] | null {
+  if (Array.isArray(w) && w.length === 5) {
+    const [px, py, cx, cy, r] = w as unknown[];
+    if (!plausibleCoord(px) || !plausibleCoord(py) ||
+        !plausibleCoord(cx) || !plausibleCoord(cy)) return null;
+    if (typeof r !== "number" || !Number.isFinite(r) || !(r > 0)) {
+      return null;
+    }
+    const out = [...T.point(px, py), ...T.point(cx, cy), r];
+    return out.slice(0, 4).every(plausibleCoord) ? out : null;
+  }
+  if (!plausibleCoords(w, 6)) return null;
+  const out = [
+    ...T.point(w[0]!, w[1]!),
+    ...T.point(w[2]!, w[3]!),
+    ...T.point(w[4]!, w[5]!),
+  ];
+  return out.every(plausibleCoord) ? out : null;
+}
+
+function transformSharedStep(
+  pairs: unknown, T: PlacementTransform,
+): [number, number, number, number, number, number][] | null {
+  if (!Array.isArray(pairs)) return null;
+  const out: [number, number, number, number, number, number][] = [];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 6) continue;
+    const [x1, y1, x2, y2, extent, otherGap] = pair as unknown[];
+    if (!plausibleCoord(x1) || !plausibleCoord(y1) ||
+        !plausibleCoord(x2) || !plausibleCoord(y2)) continue;
+    if (typeof extent !== "number" || !Number.isFinite(extent) ||
+        !(extent > 0)) continue;
+    if (typeof otherGap !== "number" || !Number.isFinite(otherGap) ||
+        otherGap < 0) continue;
+    const moved: [number, number, number, number, number, number] =
+      [...T.point(x1, y1), ...T.point(x2, y2), extent, otherGap] as
+        [number, number, number, number, number, number];
+    if (moved.slice(0, 4).every(plausibleCoord)) out.push(moved);
+  }
+  return out.length ? out : null;
+}
+
+/** Rotate outline records by a placement transform:
+ * coordinates move, arc angles gain the rotation,
+ * radii stand. Null on a malformed record (the
+ * translateClipOutline contract). */
+export function transformOutlineRecords(
+  recs: unknown,
+  T: PlacementTransform,
+  opts: { maxSegs?: number; minPolyPts?: number } = {},
+): OutlineSegRecord[] | null {
+  if (!Array.isArray(recs) || recs.length === 0) return null;
+  if (opts.maxSegs !== undefined && recs.length > opts.maxSegs) return null;
+  const coord = (v: unknown): v is number =>
+    typeof v === "number" &&
+    Number.isFinite(v) &&
+    Math.abs(v) <= DESCRIPTOR_COORD_CAP_MM;
+  const pt = (x: number, y: number): [number, number] | null => {
+    const [nx, ny] = T.point(x, y);
+    return Math.abs(nx) <= DESCRIPTOR_COORD_CAP_MM &&
+      Math.abs(ny) <= DESCRIPTOR_COORD_CAP_MM
+      ? [nx, ny]
+      : null;
+  };
+  const out: OutlineSegRecord[] = [];
+  for (const r of recs) {
+    if (!Array.isArray(r)) return null;
+    if (r[0] === "L") {
+      if (r.length !== 5 || !coord(r[1]) || !coord(r[2]) || !coord(r[3]) || !coord(r[4])) return null;
+      const a = pt(r[1], r[2]), b = pt(r[3], r[4]);
+      if (a === null || b === null) return null;
+      out.push(["L", a[0], a[1], b[0], b[1]]);
+    } else if (r[0] === "A") {
+      if (
+        r.length !== 6 || !coord(r[1]) || !coord(r[2]) ||
+        typeof r[3] !== "number" || !Number.isFinite(r[3]) || r[3] <= 0 ||
+        typeof r[4] !== "number" || !Number.isFinite(r[4]) ||
+        typeof r[5] !== "number" || !Number.isFinite(r[5])
+      ) return null;
+      const c = pt(r[1], r[2]);
+      if (c === null) return null;
+      out.push(["A", c[0], c[1], r[3], T.angleDeg(r[4]), T.angleDeg(r[5])]);
+    } else if (r[0] === "C") {
+      if (
+        r.length !== 4 || !coord(r[1]) || !coord(r[2]) ||
+        typeof r[3] !== "number" || !Number.isFinite(r[3]) || r[3] <= 0
+      ) return null;
+      const c = pt(r[1], r[2]);
+      if (c === null) return null;
+      out.push(["C", c[0], c[1], r[3]]);
+    } else if (r[0] === "P") {
+      const vs = r.slice(1) as unknown[];
+      const minPts = opts.minPolyPts ?? 6;
+      if (vs.length < minPts || vs.length > 1024 || vs.length % 2 !== 0) return null;
+      const pts: number[] = [];
+      for (let i = 0; i < vs.length; i += 2) {
+        const x = vs[i], y = vs[i + 1];
+        if (!coord(x) || !coord(y)) return null;
+        const p = pt(x, y);
+        if (p === null) return null;
+        pts.push(p[0], p[1]);
+      }
+      out.push(["P", ...pts]);
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+export function transformNotches(
+  notches: PocketNotch[],
+  T: PlacementTransform,
+): PocketNotch[] {
+  const out: PocketNotch[] = [];
+  for (const n of notches ?? []) {
+    const bbox = n ? transformNestedBbox(n.bbox_mm, T) : null;
+    if (bbox !== null) out.push({ ...n, bbox_mm: bbox });
+  }
+  return out;
+}
+
+export function transformIslands(
+  islands: IslandRecord[],
+  T: PlacementTransform,
+): IslandRecord[] {
+  const out: IslandRecord[] = [];
+  for (const r of islands ?? []) {
+    const bbox = r ? transformNestedBbox(r.bbox_mm, T) : null;
+    if (bbox === null) continue;
+    const rec: IslandRecord = {
+      ...r,
+      bbox_mm: bbox,
+      start_mm: T.point(r.start_mm[0], r.start_mm[1]),
+      outward_mm: T.direction(r.outward_mm[0], r.outward_mm[1]),
+    };
+    for (const key of [
+      "wall_gap_face_mm", "wall_gap2_face_mm", "wall_gap3_face_mm",
+    ] as const) {
+      if (r[key] !== undefined) {
+        const face = transformFace(r[key], T);
+        if (face !== null) rec[key] = face;
+        else delete rec[key];
+      }
+    }
+    if (r.clip_outline !== undefined) {
+      const clip = transformOutlineRecords(r.clip_outline, T, { maxSegs: 64 });
+      if (clip !== null) rec.clip_outline = clip;
+      else delete rec.clip_outline;
+    }
+    if (r.wall_gap_arc_mm !== undefined) {
+      const arc = transformWallGapArc(r.wall_gap_arc_mm, T);
+      if (arc !== null) rec.wall_gap_arc_mm = arc;
+      else delete rec.wall_gap_arc_mm;
+    }
+    if (r.reach_witness_mm !== undefined) {
+      const w = transformReachWitness(r.reach_witness_mm, T);
+      if (w !== null) rec.reach_witness_mm = w;
+      else delete rec.reach_witness_mm;
+    }
+    if (r.curved_reach_witness_mm !== undefined) {
+      const w = transformCurvedWitness(r.curved_reach_witness_mm, T);
+      if (w !== null) rec.curved_reach_witness_mm = w;
+      else delete rec.curved_reach_witness_mm;
+    }
+    if (r.shared_step_mm !== undefined) {
+      const pairs = transformSharedStep(r.shared_step_mm, T);
+      if (pairs !== null) rec.shared_step_mm = pairs;
+      else delete rec.shared_step_mm;
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
+export function transformChildOuters(
+  childOuters: ChildOuterRecord[],
+  T: PlacementTransform,
+): ChildOuterRecord[] {
+  const out: ChildOuterRecord[] = [];
+  for (const c of childOuters ?? []) {
+    const bbox = c ? transformNestedBbox(c.bbox_mm, T) : null;
+    if (bbox === null) continue;
+    out.push({
+      ...c,
+      bbox_mm: bbox,
+      ...(c.notches !== undefined
+        ? { notches: transformNotches(c.notches, T) }
+        : {}),
+      ...(c.outline_segs !== undefined
+        ? (() => {
+            const o = transformOutlineRecords(c.outline_segs, T, { minPolyPts: 4 });
+            return o === null ? { outline_segs: undefined } : { outline_segs: o };
+          })()
+        : {}),
+      start_mm: T.point(c.start_mm[0], c.start_mm[1]),
+    });
+  }
+  return out;
+}
+
+export function transformLoopRings(
+  rings: LoopRingFit[],
+  T: PlacementTransform,
+): LoopRingFit[] {
+  return (rings ?? []).map((r) => {
+    const out: LoopRingFit = {
+      ...r,
+      notches: transformNotches(r.notches ?? [], T),
+    };
+    if (r.start_mm !== undefined) {
+      out.start_mm = T.point(r.start_mm[0], r.start_mm[1]);
+    }
+    if (r.outward_mm !== undefined) {
+      out.outward_mm = T.direction(r.outward_mm[0], r.outward_mm[1]);
+    }
+    if (r.offset_mm !== undefined) {
+      out.offset_mm = T.direction(r.offset_mm[0], r.offset_mm[1]);
+    }
+    if (r.bbox_mm !== undefined) {
+      const bbox = transformNestedBbox(r.bbox_mm, T);
+      if (bbox !== null) out.bbox_mm = bbox;
+      else delete out.bbox_mm;
+    }
+    if (r.min_width_mm !== undefined && !plausibleRingWidth(r.min_width_mm)) {
+      delete out.min_width_mm;
+    }
+    return out;
+  });
+}

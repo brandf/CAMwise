@@ -57,10 +57,16 @@ import {
 } from "../model/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import {
+  transformChildOuters,
+  transformIslands,
+  transformLoopRings,
+  transformNotches,
+  transformOutlineRecords,
   translateChildOuters,
   translateIslands,
   translateLoopRings,
   translateNotches,
+  type PlacementTransform,
 } from "./nested_bbox.ts";
 import {
   classifySolidPart,
@@ -127,7 +133,7 @@ import {
 import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
 import { applyFlipRegistration, buildFlipRegistration } from "./flip_registration.ts";
 import { synthesizeSideB } from "./side_b.ts";
-import { translateBboxMm } from "./descriptors.ts";
+import { transformBboxMm, translateBboxMm } from "./descriptors.ts";
 import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 /** What every stage receives: the kernel (classify and orient
@@ -741,8 +747,8 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
  * profilepocketislandanchor3dp: the exact anchor record
  * shifted, like the facing anchor; a 3 dp record shifts
  * by the same exact dx); the outward units do not move
- * (directions — the pack rotation was applied before
- * classification). */
+ * under translation (a pack rotation rotates them —
+ * transformProfileAnchors, v428pack90fix). */
 export function translateProfileAnchors(
   anchors: [number, number, number, number][],
   dx: number,
@@ -756,8 +762,9 @@ export function translateProfileAnchors(
  * unrounded (v426outline3dpexact: the exact record shifted,
  * like the facing outlines and profile anchors; a stored
  * 3 dp record shifts by the same exact dx/dy); radii and
- * arc angles do not move (layout is an XY translation; the
- * pack rotation was applied before classification). */
+ * arc angles do not move under translation (a pack
+ * rotation rotates both — transformOutlineSegs,
+ * v428pack90fix). */
 export function translateOutlineSegs(
   loops: OutlineSegRecord[][],
   dx: number,
@@ -780,6 +787,31 @@ export function translateOutlineSegs(
       }
     }),
   );
+}
+
+/** Pack-rotation form of translateProfileAnchors
+ * (v428pack90fix): anchor points rotate into sheet frame
+ * and the outward units rotate with them. */
+export function transformProfileAnchors(
+  anchors: [number, number, number, number][],
+  T: PlacementTransform,
+): [number, number, number, number][] {
+  return anchors.map(([x, y, ux, uy]) => [
+    ...T.point(x, y),
+    ...T.direction(ux, uy),
+  ] as [number, number, number, number]);
+}
+
+/** Pack-rotation form of translateOutlineSegs
+ * (v428pack90fix): coordinates rotate into sheet frame,
+ * arc angles gain the rotation, radii stand. A malformed
+ * stored record stands verbatim (the translate path's
+ * contract — consumers guard it), never a guessed outline. */
+export function transformOutlineSegs(
+  loops: OutlineSegRecord[][],
+  T: PlacementTransform,
+): OutlineSegRecord[][] {
+  return loops.map((loop) => transformOutlineRecords(loop, T) ?? loop);
 }
 
 /** layout: place the parts on the sheet inside the clamp
@@ -1470,7 +1502,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     // 3 dp — translating a rounded value without re-rounding
     // leaves a 3rd decimal the reference never has (kookabus
     // holes 50.025, not 50.02).
-    const partDxDy = new Map<string, [number, number]>();
+    const partDxDy = new Map<
+      string,
+      { dx: number; dy: number; T: PlacementTransform | null }
+    >();
     for (let i = 0; i < job.parts.length; i++) {
       const p = job.parts[i]!;
       const pl = placements[i]!;
@@ -1479,12 +1514,73 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       const raw = p.raw_bbox_mm;
       const dx = margin + pl.x - (raw !== undefined ? raw.x_min : p.stock.x_min);
       const dy = margin + pl.y - (raw !== undefined ? raw.y_min : p.stock.y_min);
-      partDxDy.set(p.name, [dx, dy]);
+      // Pack rotation (v428pack90fix): a quadrant-rotated
+      // placement rotates every absolute-XY record about
+      // the part frame — the same rigid motion the
+      // manifest conversion applies to the solid
+      // (rotateAboutCentre CCW, then the rotated bbox min
+      // to the placement origin). Frame = raw local bbox
+      // (stock when raw is absent, the dx/dy convention).
+      // Rotation 0 keeps the translation path below
+      // byte-identical (T null, pt/dir degenerate to it).
+      const rot = ((pl.rotate_z % 360) + 360) % 360;
+      if (rot !== 0 && rot !== 90 && rot !== 180 && rot !== 270) {
+        throw new CamwiseError(
+          "fit_error",
+          `pack rotation ${pl.rotate_z} deg for ${p.name} is not a quadrant ` +
+            `(0/90/180/270) — layout geometry cannot rotate by it`,
+          1,
+        );
+      }
+      const fx0 = raw !== undefined ? raw.x_min : p.stock.x_min;
+      const fy0 = raw !== undefined ? raw.y_min : p.stock.y_min;
+      const fw = (raw !== undefined ? raw.x_max : p.stock.x_max) - fx0;
+      const fd = (raw !== undefined ? raw.y_max : p.stock.y_max) - fy0;
+      const px = margin + pl.x;
+      const py = margin + pl.y;
+      const T: PlacementTransform | null = rot === 0 ? null : {
+        rot,
+        point: (x, y) => {
+          const u = x - fx0;
+          const v = y - fy0;
+          switch (rot) {
+            case 90: return [px + (fd - v), py + u];
+            case 180: return [px + (fw - u), py + (fd - v)];
+            default: return [px + v, py + (fw - u)];
+          }
+        },
+        direction: (x, y) => {
+          const z = (v: number) => (v === 0 ? 0 : v);
+          switch (rot) {
+            case 90: return [z(-y), z(x)];
+            case 180: return [z(-x), z(-y)];
+            default: return [z(y), z(-x)];
+          }
+        },
+        bbox: (b) => {
+          const c1 = T!.point(b[0], b[1]);
+          const c2 = T!.point(b[2], b[3]);
+          return [
+            Math.min(c1[0], c2[0]), Math.min(c1[1], c2[1]),
+            Math.max(c1[0], c2[0]), Math.max(c1[1], c2[1]),
+          ];
+        },
+        angleDeg: (a) => a + rot,
+      };
+      const pt = (x: number, y: number): [number, number] =>
+        T !== null ? T.point(x, y) : [x + dx, y + dy];
+      partDxDy.set(p.name, { dx, dy, T });
+      if (T !== null && (rot === 90 || rot === 270)) {
+        p.footprint_mm = [p.footprint_mm[1], p.footprint_mm[0]];
+      }
+      const stockBox = T !== null
+        ? T.bbox([p.stock.x_min, p.stock.y_min, p.stock.x_max, p.stock.y_max])
+        : null;
       p.stock = {
-        x_min: pyRound(p.stock.x_min + dx, 3),
-        y_min: pyRound(p.stock.y_min + dy, 3),
-        x_max: pyRound(p.stock.x_max + dx, 3),
-        y_max: pyRound(p.stock.y_max + dy, 3),
+        x_min: pyRound(stockBox !== null ? stockBox[0] : p.stock.x_min + dx, 3),
+        y_min: pyRound(stockBox !== null ? stockBox[1] : p.stock.y_min + dy, 3),
+        x_max: pyRound(stockBox !== null ? stockBox[2] : p.stock.x_max + dx, 3),
+        y_max: pyRound(stockBox !== null ? stockBox[3] : p.stock.y_max + dy, 3),
         z_min: p.stock.z_min,
         z_max: p.stock.z_max,
         thickness: p.stock.thickness,
@@ -1497,8 +1593,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       // local-frame — they describe the part STEPs, which
       // orient() wrote unplaced; only the Job is sheet-frame.
       for (const h of p.holes) {
-        h.cx = pyRound(h.cx + dx, 2);
-        h.cy = pyRound(h.cy + dy, 2);
+        const [hx, hy] = pt(h.cx, h.cy);
+        h.cx = pyRound(hx, 2);
+        h.cy = pyRound(hy, 2);
       }
       // The bottom census is absolute XY too (v428flipreg):
       // F2a left footprint/centre in the part-local frame
@@ -1508,40 +1605,125 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       // 3 dp record precision, like the stock bbox.
       if (p.bottom_features !== undefined) {
         for (const f of p.bottom_features) {
+          const fb = T !== null
+            ? T.bbox(f.footprint_mm)
+            : [
+                f.footprint_mm[0] + dx, f.footprint_mm[1] + dy,
+                f.footprint_mm[2] + dx, f.footprint_mm[3] + dy,
+              ];
           f.footprint_mm = [
-            pyRound(f.footprint_mm[0] + dx, 3),
-            pyRound(f.footprint_mm[1] + dy, 3),
-            pyRound(f.footprint_mm[2] + dx, 3),
-            pyRound(f.footprint_mm[3] + dy, 3),
+            pyRound(fb[0]!, 3), pyRound(fb[1]!, 3),
+            pyRound(fb[2]!, 3), pyRound(fb[3]!, 3),
           ];
           if (f.centre_mm !== undefined) {
-            f.centre_mm = [pyRound(f.centre_mm[0] + dx, 3), pyRound(f.centre_mm[1] + dy, 3)];
+            const [cx, cy] = pt(f.centre_mm[0], f.centre_mm[1]);
+            f.centre_mm = [pyRound(cx, 3), pyRound(cy, 3)];
           }
         }
       }
       for (const L of job.layers) {
         if (L.part !== p.name) continue;
+        const localBbox = L.est.bbox_mm;
         if (L.centres !== undefined) {
-          L.centres = L.centres.map(([x, y]) => [pyRound(x + dx, 2), pyRound(y + dy, 2)]);
+          L.centres = L.centres.map(([x, y]) => {
+            const [cx, cy] = pt(x, y);
+            return [pyRound(cx, 2), pyRound(cy, 2)] as [number, number];
+          });
         }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
           // sheet frame; a legit shift is byte-identical.
-          const moved = translateBboxMm(
+          const exactBox =
+            L.operation === "facing" || L.operation === "profile" ||
+              L.operation === "pocket" || L.operation === "finish";
+          const moved = T !== null
+            ? transformBboxMm(L.est.bbox_mm, T, exactBox)
+            : translateBboxMm(
             L.est.bbox_mm, dx, dy,
             // Exact shift for pocket too (V4.26
             // descriptorbbox3dp): its bbox record is exact.
             // Finish too (V4.26 finishsculptedexact): the
             // est bbox is the surface record's exact box.
-            L.operation === "facing" || L.operation === "profile" ||
-              L.operation === "pocket" || L.operation === "finish",
+            exactBox,
           );
           if (moved !== undefined) {
             L.est = { ...L.est, bbox_mm: moved };
           } else {
             const { bbox_mm: _dropped, ...rest } = L.est;
             L.est = rest;
+          }
+        }
+        if (T !== null) {
+          // Axis-bound records rotate by recomputation, not
+          // translation (v428pack90fix): loop_long_axis
+          // swaps on 90/270; bay_outer_mm's side rotates
+          // and its centre offset is re-measured from the
+          // rotated bbox min (dropped when the local bbox
+          // cannot prove it — the estimator's MRR fallback
+          // stands, never a guessed bay); entry/exit points
+          // and direction records rotate as points/vectors.
+          if (
+            (rot === 90 || rot === 270) &&
+            L.est.loop_long_axis !== undefined
+          ) {
+            L.est = {
+              ...L.est,
+              loop_long_axis: L.est.loop_long_axis === "x" ? "y" : "x",
+            };
+          }
+          if (L.est.bay_outer_mm !== undefined) {
+            const bay = L.est.bay_outer_mm;
+            const lb = localBbox;
+            const bayOk =
+              Array.isArray(bay) && bay.length === 3 &&
+              Number.isInteger(bay[0]) && bay[0]! >= 0 && bay[0]! <= 3 &&
+              Number.isFinite(bay[1]) && Number.isFinite(bay[2]) &&
+              Array.isArray(lb) && lb.length === 4 &&
+              lb.every((v) => Number.isFinite(v)) &&
+              lb[2]! >= lb[0]! && lb[3]! >= lb[1]!;
+            if (bayOk) {
+              const [side, offset, radius] = bay as [number, number, number];
+              const centre: [number, number] =
+                side === 0 ? [lb![0]! + offset, lb![3]!]
+                : side === 1 ? [lb![2]!, lb![1]! + offset]
+                : side === 2 ? [lb![0]! + offset, lb![1]!]
+                : [lb![0]!, lb![1]! + offset];
+              const [ncx, ncy] = T.point(centre[0], centre[1]);
+              const nb = T.bbox(lb as [number, number, number, number]);
+              const newSide = (side - rot / 90 + 4) % 4;
+              const newOffset = newSide === 0 || newSide === 2
+                ? ncx - nb[0]
+                : ncy - nb[1];
+              L.est = {
+                ...L.est,
+                bay_outer_mm: [newSide, newOffset, radius],
+              };
+            } else {
+              const { bay_outer_mm: _bayDropped, ...rest } = L.est;
+              L.est = rest;
+            }
+          }
+          for (const key of ["entry_mm", "exit_mm"] as const) {
+            const v = L.est[key];
+            if (
+              Array.isArray(v) && v.length === 2 &&
+              Number.isFinite(v[0]) && Number.isFinite(v[1])
+            ) {
+              L.est = { ...L.est, [key]: T.point(v[0], v[1]) };
+            }
+          }
+          for (const key of [
+            "outward_mm", "offset_mm",
+            "facing_offset_mm", "facing_outward_mm",
+          ] as const) {
+            const v = L.est[key];
+            if (
+              Array.isArray(v) && v.length === 2 &&
+              Number.isFinite(v[0]) && Number.isFinite(v[1])
+            ) {
+              L.est = { ...L.est, [key]: T.direction(v[0], v[1]) };
+            }
           }
         }
         // The facing edgeYs are absolute Y too (V4.16
@@ -1551,17 +1733,54 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // (kookabus P02: dy +6.35 mm — its insets would land
         // 6.35 mm off and the count would be wrong).
         if (L.est.edge_ys_mm !== undefined) {
-          L.est = {
-            ...L.est,
-            // Unrounded on facing/profile (V4.26
-            // facinganchor3dp): the 6 dp emission record
-            // shifted, not re-rounded to 3 dp.
-            edge_ys_mm: L.est.edge_ys_mm.map((y) =>
-              L.operation === "facing" || L.operation === "profile"
-                ? y + dy
-                : pyRound(y + dy, 3),
-            ),
-          };
+          if (T !== null) {
+            // Rotated edgeYs (v428pack90fix): the sheet's
+            // horizontal edges are the local vertical edges
+            // (90/270) or the local horizontals flipped
+            // (180) — recompute from the local outline
+            // records still in hand; with no outline source
+            // the record drops (absent = grid+boundary
+            // price) rather than naming wrong inset lines.
+            const lines: [number, number, number, number][] = [];
+            for (const outline of L.est.facing_outlines_mm ?? []) {
+              for (const seg of outline) {
+                if (seg[0] === 0) lines.push([seg[1], seg[2], seg[3], seg[4]]);
+              }
+            }
+            for (const loop of L.est.outline_segs ?? []) {
+              for (const seg of loop) {
+                if (seg[0] === "L") lines.push([seg[1], seg[2], seg[3], seg[4]]);
+              }
+            }
+            const ys: number[] = [];
+            for (const [x1, y1, x2, y2] of lines) {
+              const horizontalAfter = rot === 180
+                ? Math.abs(y1 - y2) < 1e-9
+                : Math.abs(x1 - x2) < 1e-9;
+              if (!horizontalAfter) continue;
+              const ey = T.point(x1, y1)[1];
+              if (!ys.some((v) => Math.abs(v - ey) < 1e-9)) ys.push(ey);
+            }
+            ys.sort((a, b) => a - b);
+            if (ys.length > 0) {
+              L.est = { ...L.est, edge_ys_mm: ys };
+            } else {
+              const { edge_ys_mm: _edgeDropped, ...rest } = L.est;
+              L.est = rest;
+            }
+          } else {
+            L.est = {
+              ...L.est,
+              // Unrounded on facing/profile (V4.26
+              // facinganchor3dp): the 6 dp emission record
+              // shifted, not re-rounded to 3 dp.
+              edge_ys_mm: L.est.edge_ys_mm.map((y) =>
+                L.operation === "facing" || L.operation === "profile"
+                  ? y + dy
+                  : pyRound(y + dy, 3),
+              ),
+            };
+          }
         }
         // The pocket notch bboxes are absolute XY too — and
         // the pocket estimator (estPocketFilled) reads their
@@ -1573,7 +1792,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // bbox drops its record (or, for optional keys, the
         // key) instead of shifting raw into sheet frame.
         if (L.est.notches !== undefined) {
-          L.est = { ...L.est, notches: translateNotches(L.est.notches, dx, dy) };
+          L.est = {
+            ...L.est,
+            notches: T !== null
+              ? transformNotches(L.est.notches, T)
+              : translateNotches(L.est.notches, dx, dy),
+          };
         }
         // The island-branch inputs are absolute XY too
         // (V4.24 slice 8): the island records' bboxes and
@@ -1582,11 +1806,11 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // or the estimator prices the rings from local-frame
         // starts against a sheet-frame bbox (the real-
         // container annulus priced 25.8, not 30.2, until
-        // this landed). The outward normals do NOT move
-        // (directions, and the pack rotation was applied
-        // before classification, so they are already in the
-        // final rotated frame) — same reasoning as the NURBS
-        // poles below. Anchors shift unrounded (V4.26
+        // this landed). The outward normals do not move under
+        // translation; a pack rotation rotates them with
+        // the island (transformIslands, v428pack90fix) —
+        // same reasoning as the NURBS poles below. Anchors
+        // shift unrounded (V4.26
         // profilepocketislandanchor3dp). winding_ccw is a
         // boolean and does not move.
         // wall_gap_face_mm is absolute XY too and shifts with
@@ -1596,7 +1820,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // Array-only: a null tombstone (v426windingtombstone)
         // stands untranslated, never resurrects as [].
         if (Array.isArray(L.est.islands)) {
-          L.est = { ...L.est, islands: translateIslands(L.est.islands, dx, dy) };
+          L.est = {
+            ...L.est,
+            islands: T !== null
+              ? transformIslands(L.est.islands, T)
+              : translateIslands(L.est.islands, dx, dy),
+          };
         }
         // Finite-pair only: a null tombstone
         // (v426startmmresurrect) or hostile stored start
@@ -1616,16 +1845,14 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           // shifted, never re-rounded to 3 dp.
           L.est = {
             ...L.est,
-            start_mm: [
-              L.est.start_mm[0] + dx,
-              L.est.start_mm[1] + dy,
-            ] as [number, number],
+            start_mm: pt(L.est.start_mm[0], L.est.start_mm[1]),
           };
         }
         // The profile est's facing anchor start is absolute XY
         // too (V4.26 exitanchor): fixFacingLayers copies it
         // onto an appended facing, and E3 reads it in sheet
-        // frame. The offset/outward directions do not move.
+        // frame. The offset/outward directions rotate
+        // with a pack rotation (above), never translate.
         // Finite-pair only, like start_mm above: a hostile
         // stored facing anchor stands verbatim (the fix-up
         // copy finitePair-guards it to absent) instead of
@@ -1639,17 +1866,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = {
             ...L.est,
             // Exact/unrounded (V4.26 facinganchor3dp).
-            facing_start_mm: [
-              L.est.facing_start_mm[0] + dx,
-              L.est.facing_start_mm[1] + dy,
-            ] as [number, number],
+            facing_start_mm: pt(
+              L.est.facing_start_mm[0], L.est.facing_start_mm[1],
+            ),
           };
         }
         // The facing outline tuples are absolute XY too
         // (V4.26 facingexitchord): E3 replicates facingRaster
         // over them in sheet frame — line endpoints and arc
-        // centres move with the part; angles/radius/ccw do
-        // not. Added unrounded (V4.26 facingexactcoord:
+        // centres move with the part; arc angles gain the
+        // pack rotation (radians), radius/ccw stand. Added
+        // unrounded (V4.26 facingexactcoord:
         // any re-round here would reintroduce the coord
         // perturbation the exact emission removed, on
         // every placed plan).
@@ -1657,25 +1884,18 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = {
             ...L.est,
             facing_outlines_mm: L.est.facing_outlines_mm.map((outline) =>
-              outline.map((s) =>
-                s[0] === 0
-                  ? ([
-                      0,
-                      s[1] + dx,
-                      s[2] + dy,
-                      s[3] + dx,
-                      s[4] + dy,
-                    ] as typeof s)
-                  : ([
-                      1,
-                      s[1] + dx,
-                      s[2] + dy,
-                      s[3],
-                      s[4],
-                      s[5],
-                      s[6],
-                    ] as typeof s),
-              ),
+              outline.map((s) => {
+                if (s[0] === 0) {
+                  const a = pt(s[1], s[2]);
+                  const b = pt(s[3], s[4]);
+                  return [0, a[0], a[1], b[0], b[1]] as typeof s;
+                }
+                const c = pt(s[1], s[2]);
+                const dRot = (rot * Math.PI) / 180;
+                return [
+                  1, c[0], c[1], s[3], s[4] + dRot, s[5] + dRot, s[6],
+                ] as typeof s;
+              }),
             ),
           };
         }
@@ -1687,7 +1907,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         if (L.est.outline_segs !== undefined) {
           L.est = {
             ...L.est,
-            outline_segs: translateOutlineSegs(L.est.outline_segs, dx, dy),
+            outline_segs: T !== null
+              ? transformOutlineSegs(L.est.outline_segs, T)
+              : translateOutlineSegs(L.est.outline_segs, dx, dy),
           };
         }
         // Pinched through-cut wire outlines are absolute XY
@@ -1699,7 +1921,11 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.est = {
             ...L.est,
             loop_outlines: L.est.loop_outlines.map((o) =>
-              o === null ? null : translateOutlineSegs([o], dx, dy)[0]!,
+              o === null
+                ? null
+                : T !== null
+                  ? transformOutlineSegs([o], T)[0]!
+                  : translateOutlineSegs([o], dx, dy)[0]!,
             ),
           };
         }
@@ -1707,15 +1933,18 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // (v426outlinemultiloopcap): the planner caps each
         // contour's lead-in from its anchor in sheet frame —
         // untranslated anchors would cap against local-frame
-        // phantom positions. Outward units do not move.
+        // phantom positions. Outward units rotate with a
+        // pack rotation, never translate.
         if (L.est.profile_anchors !== undefined) {
           L.est = {
             ...L.est,
-            profile_anchors: translateProfileAnchors(
-              L.est.profile_anchors,
-              dx,
-              dy,
-            ),
+            profile_anchors: T !== null
+              ? transformProfileAnchors(L.est.profile_anchors, T)
+              : translateProfileAnchors(
+                  L.est.profile_anchors,
+                  dx,
+                  dy,
+                ),
           };
         }
         // The through-cut wires' starts are absolute XY too
@@ -1734,29 +1963,39 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ...r,
               // Unrounded shift (V4.26
               // profilepocketislandanchor3dp), like the
-              // other anchor surfaces.
-              start_mm: [
-                r.start_mm[0] + dx,
-                r.start_mm[1] + dy,
-              ] as [number, number],
+              // other anchor surfaces; the offset direction
+              // rotates with a pack rotation.
+              start_mm: pt(r.start_mm[0], r.start_mm[1]),
+              ...(T !== null && r.offset_mm !== undefined
+                ? { offset_mm: T.direction(r.offset_mm[0], r.offset_mm[1]) }
+                : {}),
             })),
           };
         }
         // The pocket rings' starts are absolute XY too (V4.24
         // E3 entry/exit redesign): E3 reads rings[0]/rings[last]
-        // for the pocket's entry/exit. The outward normals do
-        // NOT move (directions — same reasoning as the island
-        // outward_mm above).
+        // for the pocket's entry/exit. The outward normals
+        // rotate with a pack rotation (transformLoopRings).
         // The island loop's own bbox (v426loopislandattr) and
         // each ring's notch bboxes are absolute XY too — the
         // ring notches never shifted before
         // nestedbboxsanitize (local frame beside the shifted
         // est-level notches).
         if (L.est.loop_rings !== undefined) {
-          L.est = { ...L.est, loop_rings: translateLoopRings(L.est.loop_rings, dx, dy) };
+          L.est = {
+            ...L.est,
+            loop_rings: T !== null
+              ? transformLoopRings(L.est.loop_rings, T)
+              : translateLoopRings(L.est.loop_rings, dx, dy),
+          };
         }
         if (Array.isArray(L.est.child_outers)) {
-          L.est = { ...L.est, child_outers: translateChildOuters(L.est.child_outers, dx, dy) };
+          L.est = {
+            ...L.est,
+            child_outers: T !== null
+              ? transformChildOuters(L.est.child_outers, T)
+              : translateChildOuters(L.est.child_outers, dx, dy),
+          };
         }
         // The finish layer's NURBS poles are absolute XY too
         // (V4.15): translate them by the same (dx, dy)
@@ -1767,11 +2006,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         // enough to drop a pass at a stepover ceil and
         // flip the raster direction near-square, while
         // the edge passes sat off the exact bbox). The
-        // poles' z and the UV bounds do not move (layout
-        // is an XY translation; the pack rotation was
-        // applied to the solid before classification, so
-        // the poles are already in the final rotated
-        // frame). Old 3 dp records price as recorded.
+        // poles' z and the UV bounds do not move; a pack
+        // rotation rotates the poles and the surface
+        // normal with the part (v428pack90fix). Old 3 dp
+        // records price as recorded.
         if (L.surface !== undefined) {
           const s = L.surface;
           // v426surfacebboxnan: the surface bbox translates
@@ -1783,16 +2021,29 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           // (the footprint is unproven), so the finish layer
           // refuses at the gate / stored read; a legit shift
           // is byte-identical to the raw translation.
-          const moved = translateBboxMm(s.bbox, dx, dy, true);
+          const moved = T !== null
+            ? transformBboxMm(s.bbox, T, true)
+            : translateBboxMm(s.bbox, dx, dy, true);
           if (moved === undefined) {
             delete L.surface;
           } else {
             L.surface = {
               ...s,
+              ...(T !== null
+                ? {
+                    normal: (() => {
+                      const [nx, ny] = T.direction(s.normal.x, s.normal.y);
+                      return { x: nx, y: ny, z: s.normal.z };
+                    })(),
+                  }
+                : {}),
               nurbs: {
                 ...s.nurbs,
                 poles: s.nurbs.poles.map((row) =>
-                  row.map((p) => ({ x: p.x + dx, y: p.y + dy, z: p.z })),
+                  row.map((pole) => {
+                    const [x, y] = pt(pole.x, pole.y);
+                    return { x, y, z: pole.z };
+                  }),
                 ),
               },
               bbox: moved,
@@ -1806,8 +2057,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       p.pack_rotate_z_deg = pl.rotate_z;
       p.rotate_z_deg = p.rotate_z_deg + pl.rotate_z;
     }
-    // Translate the coordinate pairs inside the flags by the
-    // same (dx, dy): runMultiPart's combined flags carry
+    // Move the coordinate pairs inside the flags by the
+    // same placement (translation, or pack rotation —
+    // v428pack90fix): runMultiPart's combined flags carry
     // sheet-frame coordinates (the final classify's), while
     // the classifier wrote local-frame ones. Only the
     // parenthesised (x.xx, y.yy) pairs move — other
@@ -1829,9 +2081,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       if (m === null) return f;
       const d = partDxDy.get(m[1]!);
       if (d === undefined) return f;
-      return f.replace(coordRe, (_whole, xs: string, xd: string, ys: string, yd: string) =>
-        `(${pyFormatFixed(Number(xs) + d[0], xd.length)},${pyFormatFixed(Number(ys) + d[1], yd.length)})`,
-      );
+      return f.replace(coordRe, (_whole, xs: string, xd: string, ys: string, yd: string) => {
+        const [fx, fy] = d.T !== null
+          ? d.T.point(Number(xs), Number(ys))
+          : [Number(xs) + d.dx, Number(ys) + d.dy];
+        return `(${pyFormatFixed(fx, xd.length)},${pyFormatFixed(fy, yd.length)})`;
+      });
     });
   } else {
     job.layout = [];
