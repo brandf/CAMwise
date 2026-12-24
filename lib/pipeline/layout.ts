@@ -1529,9 +1529,13 @@ function packNestedOrder(
                   (Math.abs(score[1] - best.score[1]) <= 1e-9 &&
                     score[2] >= best.score[2] - 1e-9))))
           ) continue;
-          const placedPoly = rp.map(
-            ([x, y]) => [pyRound(x + ox, 3), pyRound(y + oy, 3)] as [number, number],
-          );
+          // Deferred rounding (v428nestpricecost): the
+          // rounded placed polygon is built only for a
+          // feasible candidate below — building it for every
+          // score-passing origin cost ~35 s of pyRound
+          // (toPrecision(21) per coordinate) on eight_parts,
+          // though only the winner's polygon is kept. The
+          // values are identical; feasibility never read it.
           const feasPoly = feas.poly.map(
             ([x, y]) => [x + ox, y + oy] as [number, number],
           );
@@ -1551,6 +1555,9 @@ function packNestedOrder(
             }
           }
           if (!feasible) continue;
+          const placedPoly = rp.map(
+            ([x, y]) => [pyRound(x + ox, 3), pyRound(y + oy, 3)] as [number, number],
+          );
           best = {
             score,
             pl: {

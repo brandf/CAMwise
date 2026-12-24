@@ -186,6 +186,83 @@ export interface PipelineOptions {
    * chosen without re-packing or re-adjudicating, so the
    * candidate priced is exactly the candidate computed. */
   nestingForcedSheets?: NestPlacement[][] | null;
+  /** Internal (v428nestpricecost): the outer layout's
+   * pre-plan profile dias, shared into a counterfactual
+   * layout run. The CF clone carries the identical layers/
+   * settings/plan id the outer pre-plan priced (facing
+   * fix-up already applied), so its own pre-plan would
+   * recompute the identical dias — sharing skips a full
+   * planTools call per candidate with identical values.
+   * Only layout()'s nesting block sets this. */
+  nestingSharedProfileDias?: {
+    dias: Record<string, number | null>;
+    source: string | null;
+  };
+}
+
+/** Nesting adjudication cost counters (v428nestpricecost):
+ * how many counterfactual layouts shared the outer
+ * pre-plan instead of re-running planTools, and how many
+ * plan() calls reused the chosen candidate's priced plan
+ * under fingerprint equality. Observable so the sharing
+ * legs are deterministic assertions, not timing guesses. */
+export const nestingPriceStats = {
+  counterfactualPrePlanShared: 0,
+  chosenPlanReused: 0,
+};
+
+/** The chosen candidate's priced plan, stashed by layout()
+ * for the immediately following plan() on the same job
+ * object (v428nestpricecost). Reuse is fingerprint-gated:
+ * the fingerprint covers every planJobLayers input
+ * (layers, part footprints/z-tops, layout entries,
+ * material thickness, toolplan settings, plan id), so a
+ * config/material/tool/layer change between layout() and
+ * plan() misses and re-plans — stale reuse cannot happen
+ * silently. Consumed (deleted) on first plan() either way;
+ * a job reloaded from disk has no stash and re-plans. */
+const pricedPlanStash = new WeakMap<
+  Job,
+  { fingerprint: string; toolPlan: ReturnType<typeof planJobLayers> }
+>();
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`)
+    .join(",")}}`;
+}
+
+function planInputFingerprint(
+  job: Job,
+  settings: ReturnType<typeof toolplanSettings>,
+  planId: string,
+): string {
+  return createHash("sha256")
+    .update(
+      stableStringify({
+        layers: job.layers,
+        parts: job.parts.map((p) => ({
+          name: p.name,
+          footprint_mm: p.footprint_mm,
+          z_top: p.z_top,
+        })),
+        layout: job.layout,
+        materialThicknessMm:
+          job.material !== null ? job.material.thickness : null,
+        settings,
+        planId,
+      }),
+    )
+    .digest("hex");
 }
 
 /** classify: read the STEP, find the solids, and emit parts +
@@ -837,6 +914,11 @@ export function transformOutlineSegs(
  * re-check against the CHOSEN plan is plan()'s job; layout()
  * records check: null. */
 export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
+  // A re-layout invalidates any priced-plan stash from a
+  // previous layout of this job object (v428nestpricecost);
+  // the nesting block below re-stashes only on a fresh
+  // priced adjudication.
+  pricedPlanStash.delete(job);
   // v426descriptorproducerstats: hostile vcarve stats on a
   // stored/hand record drop to the absent fallback before
   // the facing fix-up and pre-plan price them; the est
@@ -908,7 +990,15 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // plan exists.
   const profileDias: Record<string, number | null> = {};
   let profileToolSource: string | null = null;
-  if (layoutMode === "side_by_side") {
+  if (layoutMode === "side_by_side" && opts.nestingSharedProfileDias !== undefined) {
+    // Counterfactual run sharing the outer pre-plan
+    // (v428nestpricecost): identical layers/settings/plan
+    // id, so the dias are the values this run's own
+    // pre-plan would recompute — copy, never alias.
+    Object.assign(profileDias, opts.nestingSharedProfileDias.dias);
+    profileToolSource = opts.nestingSharedProfileDias.source;
+    nestingPriceStats.counterfactualPrePlanShared += 1;
+  } else if (layoutMode === "side_by_side") {
     const prePlan =
       job.layers.length > 0
         ? // Pre-layout pre-plan: layers are unplaced, so the
@@ -1194,6 +1284,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // loop); a part with no usable outline nests by its bbox
   // rect and is named in the record.
   const nestingDefaulted = config.true_shape_nesting === undefined;
+  // The chosen candidate's priced plan, pending the final
+  // layout fingerprint check at the end of layout()
+  // (v428nestpricecost — see pricedPlanStash).
+  let pendingPricedPlan: {
+    fingerprint: string;
+    toolPlan: ReturnType<typeof planJobLayers>;
+  } | null = null;
+  let pricedCandidates: {
+    shelf: { fingerprint: string; toolPlan: ReturnType<typeof planJobLayers> };
+    nested: { fingerprint: string; toolPlan: ReturnType<typeof planJobLayers> };
+  } | null = null;
   if (
     config.true_shape_nesting !== false &&
     layoutMode === "side_by_side" &&
@@ -1315,7 +1416,11 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       } else {
         const priceCandidate = (
           forced: NestPlacement[][] | null,
-        ): number | null => {
+        ): {
+          seconds: number;
+          toolPlan: ReturnType<typeof planJobLayers>;
+          fingerprint: string;
+        } | null => {
           const clone = structuredClone(job);
           const laid = layout(
             {
@@ -1330,6 +1435,14 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ...opts,
               nestingCounterfactual: true,
               nestingForcedSheets: forced,
+              // Share this layout's pre-plan: the clone's
+              // layers/settings/plan id are identical, so
+              // the CF pre-plan would recompute these dias
+              // (v428nestpricecost).
+              nestingSharedProfileDias: {
+                dias: profileDias,
+                source: profileToolSource,
+              },
             },
           );
           const toolPlan = planJobLayers(
@@ -1344,12 +1457,27 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           const chosenPlan = choosePlan(toolPlan.plans, planId);
           return chosenPlan === null
             ? null
-            : chosenPlan.cutting_seconds + chosenPlan.change_seconds;
+            : {
+                seconds:
+                  chosenPlan.cutting_seconds + chosenPlan.change_seconds,
+                toolPlan,
+                fingerprint: planInputFingerprint(laid, settings, planId),
+              };
         };
         try {
-          const shelfSeconds = priceCandidate(null);
-          const nestedSeconds =
-            shelfSeconds === null ? null : priceCandidate(nestedSheets);
+          const shelfPriced = priceCandidate(null);
+          const nestedPriced =
+            shelfPriced === null ? null : priceCandidate(nestedSheets);
+          const shelfSeconds = shelfPriced?.seconds ?? null;
+          const nestedSeconds = nestedPriced?.seconds ?? null;
+          if (shelfPriced !== null && nestedPriced !== null) {
+            // Both candidates priced: whichever the verdict
+            // chooses, its plan is already computed — stash
+            // it for plan() under fingerprint equality
+            // (v428nestpricecost), resolved against
+            // chooseNested below.
+            pricedCandidates = { shelf: shelfPriced, nested: nestedPriced };
+          }
           if (shelfSeconds === null || nestedSeconds === null) {
             motionUnavailable = "no Plan A for a candidate layout";
           } else {
@@ -1382,6 +1510,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             `counterfactual pricing failed (${e instanceof Error ? e.message : String(e)})`;
           motion = null;
           verdict = null;
+          pricedCandidates = null;
         }
       }
       if (verdict === null) {
@@ -1399,6 +1528,11 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       forcedSheets !== null
         ? nestedSheets !== null
         : verdict !== null && verdict.chooseNested;
+    if (pricedCandidates !== null && opts.nestingCounterfactual !== true) {
+      pendingPricedPlan = chooseNested
+        ? pricedCandidates.nested
+        : pricedCandidates.shelf;
+    }
     const pct = (v: number) =>
       `${v >= 0 ? "+" : ""}${pyFormatFixed(v, 2)}%`;
     const reason = chooseNested
@@ -2328,6 +2462,19 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       sheetMaterial: material ?? suggestedMaterial,
     }),
   );
+  // Chosen-plan reuse stash (v428nestpricecost): only when
+  // the final laid-out job's plan inputs fingerprint-equal
+  // the priced candidate's — any divergence (placement,
+  // layer transform, material, settings) drops the stash
+  // and plan() recomputes exactly as before.
+  if (
+    pendingPricedPlan !== null &&
+    opts.nestingCounterfactual !== true &&
+    planInputFingerprint(job, settings, planId) ===
+      pendingPricedPlan.fingerprint
+  ) {
+    pricedPlanStash.set(job, pendingPricedPlan);
+  }
   // Counterfactual motion-pricing runs (v428nestmotion)
   // lay out a clone only to price it — never write it over
   // the real job file.
@@ -2357,14 +2504,29 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   // for stored/fresh job re-plans, so the harness recipe cannot
   // drift from the pipeline again (v424storedplan). It mutates
   // job.layers (facing fix-up), as this stage always has.
-  const toolPlan = planJobLayers(
-    job.layers,
-    job.parts,
-    job.layout,
-    job.material !== null ? job.material.thickness : null,
-    settings,
-    planId,
-  );
+  // Chosen-plan reuse (v428nestpricecost): layout()'s
+  // nesting adjudication already priced the chosen layout
+  // with this same core. Reuse that result only when every
+  // plan input still fingerprint-matches the priced
+  // candidate (layers after the sanitize above, parts,
+  // layout, material thickness, settings, plan id) — a
+  // config/material/tool/layer change since layout()
+  // misses and re-plans below, never stale. The stash is
+  // consumed either way, so a second plan() re-plans.
+  const stash = pricedPlanStash.get(job);
+  pricedPlanStash.delete(job);
+  const toolPlan =
+    stash !== undefined &&
+    planInputFingerprint(job, settings, planId) === stash.fingerprint
+      ? (nestingPriceStats.chosenPlanReused += 1, stash.toolPlan)
+      : planJobLayers(
+          job.layers,
+          job.parts,
+          job.layout,
+          job.material !== null ? job.material.thickness : null,
+          settings,
+          planId,
+        );
   // Side-B program (v428sidebtoolpaths, F2c): append the
   // second setup to every candidate plan before choosing —
   // registration on side A, bottom features on side B,

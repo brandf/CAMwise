@@ -78,7 +78,8 @@ const CONFIG: ResolvedConfig = {
   toolplan: {
     feed_mm_s: null, finish_allowance_mm: 0, finish_corners: false,
     max_corner_radius_mm: null, max_plans: 3, plunge_mm_s: null,
-    spindle_rpm: 18000, standard_endmills_in: [], standard_endmills_mm: [],
+    spindle_rpm: 18000, standard_endmills_in: [],
+    standard_endmills_mm: [3.175, 6.35, 12.7],
   },
   web_min_mm: 5,
   z_zero: "top",
