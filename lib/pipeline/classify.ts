@@ -102,11 +102,14 @@ import {
   type PocketNotch,
   type FinishSurface,
   solidBoundingBox,
+  vcarveFlatStats,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { islandStepPairsMm, profileFilletedStepRegions } from "./shared_step_regions.ts";
-import { orderEntries } from "./toolplan.ts";
+import {
+  orderEntries, toolplanSettings, vcarveFlatEndmillDiaMm, makeEndmill,
+} from "./toolplan.ts";
 import {
   plausibleRecordPoint,
   sanitizeDescriptorsInPlace,
@@ -137,7 +140,7 @@ import type {
 } from "../model/index.ts";
 import { writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ResolvedConfig } from "../model/index.ts";
+import type { ResolvedConfig, ToolplanConfig } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -220,6 +223,17 @@ export interface ClassifyOptions {
   /** Cancellation for the server's in-process runs (V4.10
    * slice C): checked per solid below. Absent on the CLI. */
   signal?: AbortSignal | null;
+  /** V-carve detection (v428vcarvedetect): true/absent =
+   * propose a VCARVE layer for a tapered-wall pocket whose
+   * walls match a sane V-bit (vcarve_detected flag); false =
+   * opt out, prior classification byte-identical. Resolved
+   * from config vcarve.detect in classifySolids. */
+  vcarveDetect?: boolean;
+  /** The run's toolplan config, for the detected v-carve
+   * layer's flat-clearing endmill choice + stats (the
+   * planner's standard sizes). Null/absent = the planner
+   * defaults via the resolved config in classifySolids. */
+  toolplan?: ToolplanConfig | null;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -8262,6 +8276,225 @@ async function classifySolid(
       );
     }
   }
+  // ---- v-carve detection (v428vcarvedetect, VCa): a
+  // flat-floor tapered-wall pocket opening on the top face
+  // whose walls all measure one wall angle from vertical,
+  // whose included angle matches a sane V-bit, and whose top
+  // opening is the floor outline expanded by
+  // depth*tan(wall angle) is a v-carve candidate: the
+  // VCARVE layer is proposed on the OPENING outline (emitted
+  // in the layer-building section) with a named
+  // vcarve_detected flag carrying the measured evidence, and
+  // the pocket suppression + wall post-process entries are
+  // consumed. Mixed walls / an included angle matching no
+  // sane bit / an opening that is not the floor expanded by
+  // the wall inset are named vcarve_ambiguous, never guessed.
+  // Opt-out (config vcarve.detect=false) skips this whole
+  // block: the prior classification stands byte-identical.
+  interface VCarveDetection {
+    pocket: PocketRec;
+    openingSegs: ClassSeg[];
+    openingPoly: Pt[];
+    wallAngleDeg: number;
+    bitAngleDeg: number;
+    bitDiaMm: number;
+    layerName: string;
+  }
+  const vcarveDetections: VCarveDetection[] = [];
+  const vcarveDetectedPockets = new Set<PocketRec>();
+  const vcarveWallFaces = new Set<FaceRec>();
+  if (opts.vcarveDetect) {
+    const SANE_BIT_ANGLES = [30, 45, 60, 90, 120];
+    // Caches (kookabus-scale parts: pockets x top inners x
+    // nonprism faces must not re-sample wires or re-measure
+    // wall normals per pocket).
+    let topInners: { wire: ShapeHandle; poly: Pt[]; area: number; bbox: [number, number, number, number] }[] | null = null;
+    const wallMeasure = new Map<FaceRec, { angleDeg: number; sculpted: boolean } | null>();
+    for (const p of pockets) {
+      if (p.parent !== null || Math.abs(p.start) >= 0.005) continue;
+      if (!(p.depth > 0.1) || !p.poly.length || p.inner.length) continue;
+      // Cheap prefilter: a candidate needs a non-prismatic
+      // wall spanning floor -> top; vertical pockets (the
+      // common case) never pay the opening search.
+      const zWalls = nonprismInfo.filter(
+        (info) =>
+          info.kind !== "fillet" &&
+          Math.abs(info.face.bbox.zmin - p.z) <= 0.06 &&
+          Math.abs(info.face.bbox.zmax - zmax) <= 0.06,
+      );
+      if (!zWalls.length) continue;
+      if (topInners === null) {
+        topInners = [];
+        for (const f of topFaces) {
+          for (const w of f.inners) {
+            const poly = wireSamplePoints(kernel, w);
+            if (poly.length < 3) continue;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const q of poly) {
+              if (q.x < x0) x0 = q.x;
+              if (q.y < y0) y0 = q.y;
+              if (q.x > x1) x1 = q.x;
+              if (q.y > y1) y1 = q.y;
+            }
+            topInners.push({ wire: w, poly, area: Math.abs(polyArea(poly)), bbox: [x0, y0, x1, y1] });
+          }
+        }
+      }
+      // The top opening: the smallest top-face inner wire
+      // containing the floor centre, larger than the floor.
+      const floorArea = Math.abs(polyArea(p.poly));
+      let opening: { segs: ClassSeg[]; poly: Pt[]; area: number; bbox: [number, number, number, number] } | null = null;
+      for (const inn of topInners) {
+        if (!(inn.area > floorArea * 1.01)) continue;
+        if (opening !== null && inn.area >= opening.area) continue;
+        const cx = p.face.center.x, cy = p.face.center.y;
+        if (cx < inn.bbox[0] || cx > inn.bbox[2] || cy < inn.bbox[1] || cy > inn.bbox[3]) continue;
+        if (!pointInPolygon(cx, cy, inn.poly)) continue;
+        opening = { segs: wireSegments(kernel, inn.wire), poly: inn.poly, area: inn.area, bbox: inn.bbox };
+      }
+      if (opening === null || !opening.segs.length) continue;
+      // Wall faces: non-prismatic faces spanning floor -> top
+      // with their centre inside the opening. A vertical-wall
+      // pocket has none (its walls are planar vertical, never
+      // in nonprismInfo) and stays a pocket, unflagged.
+      const walls: { info: NonPrismInfo; angleDeg: number; sculpted: boolean }[] = [];
+      for (const info of zWalls) {
+        const f = info.face;
+        if (
+          f.center.x < opening.bbox[0] - 0.1 || f.center.x > opening.bbox[2] + 0.1 ||
+          f.center.y < opening.bbox[1] - 0.1 || f.center.y > opening.bbox[3] + 0.1
+        ) {
+          continue;
+        }
+        if (
+          !pointInPolygon(f.center.x, f.center.y, opening.poly) &&
+          distToPolyBoundary(f.center.x, f.center.y, opening.poly) >= 0.1
+        ) {
+          continue;
+        }
+        const cached = wallMeasure.get(f);
+        if (cached !== undefined) {
+          if (cached !== null) walls.push({ info, angleDeg: cached.angleDeg, sculpted: cached.sculpted });
+          continue;
+        }
+        let angleDeg: number;
+        let sculpted = false;
+        if (info.kind === "taper") {
+          const ax = info.axis;
+          if (!ax || Math.abs(Math.abs(ax[2]!) - 1.0) > 1e-3) {
+            wallMeasure.set(f, null);
+            continue;
+          }
+          angleDeg = Math.abs(info.semiAngleDeg ?? NaN);
+        } else {
+          // Slanted plane / ruled freeform wall: the wall
+          // angle from vertical is asin(|nz|) of the oriented
+          // normal (vertical wall nz=0, flat face nz=1).
+          angleDeg =
+            (Math.asin(Math.min(1, Math.abs(f.normal.z))) * 180) / Math.PI;
+          if (info.kind === "freeform") {
+            // A ruled wall's normal is constant; a sculpted
+            // wall's nz varies across the face — named
+            // ambiguous below, never read as one angle.
+            try {
+              const uv = kernel.uvBounds(f.handle);
+              for (const fu of [0.25, 0.75]) {
+                for (const fv of [0.25, 0.75]) {
+                  const n = kernel.surfaceNormal(
+                    f.handle,
+                    uv.uMin + (uv.uMax - uv.uMin) * fu,
+                    uv.vMin + (uv.vMax - uv.vMin) * fv,
+                  );
+                  if (Math.abs(Math.abs(n.z) - Math.abs(f.normal.z)) > 0.05) {
+                    sculpted = true;
+                  }
+                }
+              }
+            } catch {
+              sculpted = true;
+            }
+          }
+        }
+        if (!Number.isFinite(angleDeg)) {
+          wallMeasure.set(f, null);
+          continue;
+        }
+        wallMeasure.set(f, { angleDeg, sculpted });
+        walls.push({ info, angleDeg, sculpted });
+      }
+      if (!walls.length) continue;
+      const ambiguous = (why: string): void => {
+        flags.push(
+          `vcarve_ambiguous: tapered-wall pocket floor Z ${fmt(p.z)}, depth ${fmt(p.depth)} mm — ${why}; no v-carve layer proposed (named, not guessed; opt out of detection with config vcarve.detect=false)`,
+        );
+      };
+      if (walls.some((w) => w.sculpted)) {
+        ambiguous("wall surface is sculpted (normal varies across the face), not a ruled V-bit wall");
+        continue;
+      }
+      const angles = walls.map((w) => w.angleDeg);
+      const wallAngle = angles.reduce((a, b) => a + b, 0) / angles.length;
+      if (Math.max(...angles) - Math.min(...angles) > 1.5) {
+        const named = [...new Set(angles.map((a) => pyFormatFixed(a, 1)))].join("/");
+        ambiguous(`mixed wall angles ${named} deg from vertical`);
+        continue;
+      }
+      const included = 2 * wallAngle;
+      const bitAngle = SANE_BIT_ANGLES.reduce((best, a) =>
+        Math.abs(a - included) < Math.abs(best - included) ? a : best,
+      );
+      if (Math.abs(bitAngle - included) > 2.0) {
+        ambiguous(
+          `wall angle ${pyFormatFixed(wallAngle, 1)} deg from vertical, included angle ${pyFormatFixed(included, 1)} deg matches no sane V-bit (30/45/60/90/120)`,
+        );
+        continue;
+      }
+      // The opening must be the floor expanded by the wall
+      // inset on every side — a vertical wall segment or a
+      // merged opening breaks a side and is named, not cut.
+      const inset = p.depth * Math.tan((wallAngle * Math.PI) / 180);
+      const fb = segsBbox(p.segs);
+      const ob = segsBbox(opening.segs);
+      const sides = [fb[0] - ob[0], ob[2] - fb[2], fb[1] - ob[1], ob[3] - fb[3]];
+      if (sides.some((sd) => Math.abs(sd - inset) > Math.max(0.15, 0.05 * inset))) {
+        ambiguous(
+          `top opening is not the floor outline expanded by the wall inset ${fmt(inset)} mm (side expansions ${sides.map((sd) => fmt(sd)).join("/")} mm)`,
+        );
+        continue;
+      }
+      const bitDia = 2 * p.depth * Math.tan(((bitAngle / 2) * Math.PI) / 180);
+      if (!(bitDia >= 1 && bitDia <= 32)) {
+        ambiguous(
+          `suggested ${bitAngle} deg V-bit diameter ${fmt(bitDia)} mm is outside the sane 1-32 mm range for depth ${fmt(p.depth)} mm`,
+        );
+        continue;
+      }
+      const layerName = `VCARVE_D${fmt(p.depth)}`;
+      vcarveDetections.push({
+        pocket: p,
+        openingSegs: opening.segs,
+        openingPoly: opening.poly,
+        wallAngleDeg: wallAngle,
+        bitAngleDeg: bitAngle,
+        bitDiaMm: bitDia,
+        layerName,
+      });
+      vcarveDetectedPockets.add(p);
+      for (const w of walls) vcarveWallFaces.add(w.info.face);
+      // Consume the suppression: the pocket layer stays
+      // unemitted (suppressed), but the flag is replaced by
+      // the detection evidence below.
+      p.suppressed = true;
+      const supPrefix =
+        `POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z ${fmt(p.z)}, depth ${fmt(p.depth)}`;
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i]!.startsWith(supPrefix)) flags.splice(i, 1);
+      }
+      flags.push(
+        `vcarve_detected: tapered-wall pocket floor Z ${fmt(p.z)}, depth ${fmt(p.depth)} mm, wall angle ${pyFormatFixed(wallAngle, 1)} deg from vertical — ${layerName} layer proposed with ${bitAngle} deg V-bit dia ${fmt(bitDia)} mm (opt out with config vcarve.detect=false)`,
+      );
+    }
+  }
   const pocketFloorLayer = new Map<number, string>();
   const pocketByLayer = new Map<string, PocketRec>();
   const pocketsByFloorZ = new Map<number, PocketRec[]>();
@@ -8361,7 +8594,17 @@ async function classifySolid(
       profileSegs = wireSegments(kernel, sil.wire);
       profilePoly = wireSamplePoints(kernel, sil.wire);
       profileSource = "silhouette (union of all planar Z faces)";
-      if (sil.restAreas.length) {
+      // v428vcarvedetect: a rest region whose area is exactly
+      // a detected v-carve floor's area is that floor's
+      // projection inside the profile, not a disjoint part
+      // region — it does not raise the disjoint flag.
+      const restAreas = sil.restAreas.filter(
+        (a) =>
+          !vcarveDetections.some(
+            (d) => Math.abs(a - d.pocket.face.area) < 0.01,
+          ),
+      );
+      if (restAreas.length) {
         // The leftover areas are the known residual's exact
         // value (B2 residual: ColletWrench's 1.344 mm2 slab) —
         // print them exactly (3 decimals, trailing zeros
@@ -8371,7 +8614,7 @@ async function classifySolid(
         const exactArea = (a: number): string =>
           pyFormatFixed(a, 3).replace(/0+$/, "").replace(/\.$/, "");
         flags.push(
-          `SILHOUETTE UNION HAS ${sil.restAreas.length + 1} DISJOINT REGIONS (other areas ${sil.restAreas.map(exactArea).join(", ")} mm2) — profile takes the largest; check the rest before cutting`,
+          `SILHOUETTE UNION HAS ${restAreas.length + 1} DISJOINT REGIONS (other areas ${restAreas.map(exactArea).join(", ")} mm2) — profile takes the largest; check the rest before cutting`,
         );
       }
     } else {
@@ -8552,7 +8795,13 @@ async function classifySolid(
     if (!poly.length) continue;
     const { explained, pocket, farFrac } = explainedByPocket(poly);
     if (explained) {
-      if (pocket !== null && farFrac > 0.05 && farFrac < 0.95 && maxFarDist(poly, pocket.poly) > 3.0) {
+      if (
+        pocket !== null &&
+        !vcarveDetectedPockets.has(pocket) &&
+        farFrac > 0.05 &&
+        farFrac < 0.95 &&
+        maxFarDist(poly, pocket.poly) > 3.0
+      ) {
         mergedCandidates.push({ poly, pocket, farFrac, recovered: false });
       }
     } else {
@@ -9000,6 +9249,9 @@ async function classifySolid(
     return best === null ? null : { pocket: best.pocket, loop: best.loop, seg: best.seg };
   };
   for (const info0 of nonprismInfo) {
+    // v428vcarvedetect: a detected v-carve wall is cut by
+    // the VCARVE layer — no post-process / finish entry.
+    if (vcarveWallFaces.has(info0.face)) continue;
     let info = info0;
     const f = info.face;
     let kind: NonPrismInfo["kind"] = info.kind;
@@ -9387,7 +9639,7 @@ async function classifySolid(
       if (extra && extra.est) {
         const e0 = d.est;
         mergeLayerEstimate(e0, extra.est);
-        if (operation === "profile") {
+        if (operation === "profile" || operation === "vcarve") {
           e0.loop_count = (e0.loop_count ?? 0) + 1;
         }
         if (operation === "pocket") {
@@ -10681,6 +10933,112 @@ async function classifySolid(
     }
   }
 
+  // V-carve layers (v428vcarvedetect): one per detected
+  // tapered-wall pocket, on the top OPENING outline. The est
+  // carries the suggested bit (angle + dia, dia sized so the
+  // generator's flat depth hMax is the modelled floor) and
+  // the flat-clearing stats measured from the opening loop
+  // the same way the fixture builder measures them
+  // (vcarveFlatStats on the flat endmill's stepover + the
+  // V-bit strip band), so the planner prices the flown
+  // clearing. A stats failure leaves the est unmeasured
+  // (the estimator's area fallback) — the layer still flies.
+  for (const det of vcarveDetections) {
+    const p = det.pocket;
+    const ob = segsBbox(det.openingSegs);
+    const est: LayerEstimate = {
+      area_mm2: Math.abs(polyArea(det.openingPoly)),
+      min_width_mm: Math.min(ob[2] - ob[0], ob[3] - ob[1]),
+      depth_mm: pyRound(p.depth, 3),
+      perimeter_mm: segsPerimeter(det.openingSegs),
+      bbox_mm: ob,
+      loop_count: 1,
+      vbit_angle_deg: det.bitAngleDeg,
+      vbit_dia_mm: pyRound(det.bitDiaMm, 3),
+    };
+    const gap = pocketNarrowestGap(det.openingSegs, det.openingPoly);
+    if (gap !== null) {
+      est.min_width_mm = Math.min(est.min_width_mm ?? 0, gap);
+    }
+    try {
+      const settings = toolplanSettings(
+        opts.toolplan ?? ({} as ToolplanConfig),
+      );
+      const flatDia = vcarveFlatEndmillDiaMm(det.bitDiaMm, settings);
+      const geomSegs =
+        classSegsToGeomSegs(det.openingSegs, det.openingPoly) ??
+        (det.openingSegs.length === 1 && det.openingSegs[0]!.kind === "circle"
+          ? [
+              {
+                kind: "arc" as const,
+                c: det.openingSegs[0]!.c,
+                r: det.openingSegs[0]!.r,
+                a0: 0,
+                a1: 2 * Math.PI,
+                ccw: true,
+              },
+            ]
+          : null);
+      if (geomSegs !== null) {
+        const loop = { layer: det.layerName, segs: geomSegs, closed: true };
+        const toolR = det.bitDiaMm / 2;
+        const ridgeStep =
+          2 * 0.05 * Math.tan(((det.bitAngleDeg / 2) * Math.PI) / 180);
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        if (flatDia !== null) {
+          const flatTool = makeEndmill(flatDia, settings);
+          const inset = toolR + flatDia / 2;
+          const flat = vcarveFlatStats(loop, toolR, flatTool.stepover_mm, {
+            rasterInsetMm: inset,
+            boundaryLobes: true,
+          });
+          const strip = vcarveFlatStats(loop, toolR, ridgeStep, {
+            rasterInsetMm: toolR,
+            maxInsetMm: inset,
+            boundaryLobes: true,
+          });
+          est.flat_endmill_dia_mm = flatDia;
+          est.flat_feed_mm = r3(flat.feedMm);
+          est.flat_plunges = flat.plunges;
+          est.flat_across_mm = r3(flat.acrossMm);
+          est.flat_boundary_feed_mm = r3(flat.boundaryFeedMm);
+          est.flat_boundary_plunges = flat.boundaryPlunges;
+          est.flat_strip_feed_mm = r3(strip.feedMm);
+          est.flat_strip_plunges = strip.plunges;
+          est.flat_strip_across_mm = r3(strip.acrossMm);
+        } else {
+          const flat = vcarveFlatStats(loop, toolR, ridgeStep, {
+            boundaryLobes: true,
+          });
+          est.flat_feed_mm = r3(flat.feedMm);
+          est.flat_plunges = flat.plunges;
+          est.flat_across_mm = r3(flat.acrossMm);
+          est.flat_boundary_feed_mm = r3(flat.boundaryFeedMm);
+          est.flat_boundary_plunges = flat.boundaryPlunges;
+        }
+      }
+    } catch {
+      // Unmeasured est: the estimator's fallback prices it.
+    }
+    // Same depth, different bit: never merge two bits into
+    // one layer — the second detection takes an angle suffix.
+    let name = det.layerName;
+    const existing = layers.find((l) => l.layer === name);
+    if (
+      existing &&
+      (existing.est.vbit_angle_deg !== det.bitAngleDeg ||
+        Math.abs((existing.est.vbit_dia_mm ?? 0) - det.bitDiaMm) > 0.001)
+    ) {
+      name = `${det.layerName}_A${det.bitAngleDeg}`;
+      det.layerName = name;
+    }
+    addLayer(name, "vcarve", 0, p.depth, det.openingSegs, {
+      floor_z: pyRound(p.z, 3),
+      depth_total: pyRound(p.depth, 3),
+      est,
+    });
+  }
+
   // Through cuts (slots etc.).
   for (const tc of throughCuts) {
     const name = "THROUGH_CUT";
@@ -11717,7 +12075,12 @@ async function classifySolid(
   }
   report.push(`\nPockets (${pockets.length}):`);
   for (const p of pockets) {
-    const sup = p.suppressed ? " — SUPPRESSED, no toolpath (non-vertical walls)" : "";
+    const det = vcarveDetections.find((d) => d.pocket === p);
+    const sup = det
+      ? ` — v-carve detected (${det.layerName} layer, ${det.bitAngleDeg} deg V-bit)`
+      : p.suppressed
+        ? " — SUPPRESSED, no toolpath (non-vertical walls)"
+        : "";
     report.push(`- floor Z ${fmt(p.z)}, total depth ${fmt(p.depth)}, start ${fmt(p.start)}, cut ${fmt(p.cut)}${sup}`);
   }
   // Second-side census section (v428bottomcensus): only when
@@ -11890,6 +12253,8 @@ export async function classifySolids(
     normalizeZ: opts.normalizeZ ?? false,
     bed: opts.bed ?? null,
     signal: opts.signal ?? null,
+    vcarveDetect: opts.vcarveDetect ?? config.vcarve_detect ?? true,
+    toolplan: opts.toolplan ?? config.toolplan,
   };
   let material: MaterialSpec | null;
   try {

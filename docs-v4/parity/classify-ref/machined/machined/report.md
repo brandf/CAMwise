@@ -46,6 +46,7 @@ Flags — read before cutting:
 - PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (52.00,32.00) r=8.00 span=90deg Z 0.00..14.00
 - COUNTERBORE THRU HOLE: dia 6.00 at (35.00,-20.00) under D12.00 counterbore — treated as thru
 - POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 — freeform wall, Z span 6.00 mm
+- vcarve_ambiguous: tapered-wall pocket floor Z 8.00, depth 6.00 mm — wall angle 10.0 deg from vertical, included angle 20.0 deg matches no sane V-bit (30/45/60/90/120); no v-carve layer proposed (named, not guessed; opt out of detection with config vcarve.detect=false)
 - THROUGH FEATURE MERGED WITH POCKET on top face — recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)
 - POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
 - HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00, depth 4.00 from the bottom face — second-side drill, no toolpath emitted in this setup; cut as second-side work after a flip

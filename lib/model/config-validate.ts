@@ -774,7 +774,7 @@ const PREF_KEYS = new Set([
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
 ]);
-const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero"]);
+const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
 
@@ -1041,6 +1041,11 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       if ("post_processor" in value && typeof value["post_processor"] !== "string") {
         configFail(
           `${where}: 'vcarve.post_processor' must be a string, got ${JSON.stringify(value["post_processor"])}`,
+        );
+      }
+      if ("detect" in value && typeof value["detect"] !== "boolean") {
+        configFail(
+          `${where}: 'vcarve.detect' must be true/false, got ${JSON.stringify(value["detect"])}`,
         );
       }
       if ("z_zero" in value && (typeof value["z_zero"] !== "string" || !Z_ZERO_VALUES.has(value["z_zero"]))) {
@@ -1342,6 +1347,15 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
       base.z_zero = "top";
       base.z_zero_source = "default";
     }
+  }
+  // V-carve detection opt-out (v428vcarvedetect): the config
+  // file wins over home preferences (the z_zero precedence);
+  // absent in both carries no key — detection is on.
+  const fileDetect = file?.vcarve?.detect;
+  if (typeof fileDetect === "boolean") {
+    base.vcarve_detect = fileDetect;
+  } else if (typeof prefs?.vcarve?.detect === "boolean") {
+    base.vcarve_detect = prefs.vcarve.detect;
   }
   return base;
 }

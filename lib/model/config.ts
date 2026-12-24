@@ -150,13 +150,20 @@ export interface Preferences {
   /** The vcarve section (mldxf_config.py _VCARVE_KEYS): the
    * gadget mode, whether the material thickness comes from
    * the STEP, the VCarve post-processor name, and the Z-zero.
-   * Only z_zero is read by the pipeline (the z_zero fallback);
+   * z_zero supplies the Z-zero fallback and detect the
+   * v-carve detection opt-out (v428vcarvedetect);
    * the rest are validated and carried for the snapshot. */
   vcarve?: {
     gadget_mode?: "full" | "check" | "dxf" | "manifest";
     material_thickness_from_step?: boolean;
     post_processor?: string;
     z_zero?: ZZero;
+    /** V-carve detection opt-out (v428vcarvedetect): absent/
+     * true = the classifier proposes a VCARVE layer for a
+     * tapered-wall pocket whose walls match a sane V-bit
+     * (named vcarve_detected flag); false restores the prior
+     * classification byte-identical. */
+    detect?: boolean;
   };
 }
 
@@ -315,14 +322,17 @@ export interface RunConfig {
    * config file's value, below parts.json's. */
   two_sided?: boolean;
   /** The vcarve section (same shape as Preferences.vcarve):
-   * only z_zero is read by the pipeline (the z_zero
-   * precedence); the rest are validated and carried for the
-   * snapshot. */
+   * z_zero is read for the z_zero precedence and detect for
+   * the v-carve detection opt-out (v428vcarvedetect); the
+   * rest are validated and carried for the snapshot. */
   vcarve?: {
     gadget_mode?: "full" | "check" | "dxf" | "manifest";
     material_thickness_from_step?: boolean;
     post_processor?: string;
     z_zero?: ZZero;
+    /** V-carve detection opt-out (v428vcarvedetect), same
+     * shape as Preferences.vcarve.detect. */
+    detect?: boolean;
   };
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
@@ -390,6 +400,13 @@ export interface ResolvedConfig {
    * (default {}). Resolved by V4.7; the classifier-port doc
    * flagged its absence. */
   post_method_overrides: Record<string, string>;
+  /** V-carve detection (v428vcarvedetect): absent/true =
+   * detect (the classifier proposes VCARVE layers with a
+   * vcarve_detected flag); false = opt out, prior
+   * classification byte-identical. Set by resolveConfig only
+   * when the config file / preferences name vcarve.detect,
+   * so a run that never mentions it carries no new key. */
+  vcarve_detect?: boolean;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

@@ -2272,11 +2272,13 @@ export interface LayerEstimate {
    * V3's small-non-rectangular gate), folded by min on merge. */
   inradius_mm?: number;
   /** V-carve layer only (V4.16): the V-bit's included angle and
-   * diameter, in degrees and mm. The classifier does not emit
-   * vcarve layers (no detection rule yet); a hand-built job
-   * carries them, as the fixture slice does. The bit is part of
-   * the design — the planner takes it from here (the drill
-   * precedent: hole_dia_mm -> drill tool), never a default. */
+   * diameter, in degrees and mm. The classifier emits them on
+   * a detected tapered-wall pocket (v428vcarvedetect: angle
+   * from the measured wall, dia sized so hMax is the modelled
+   * floor); a hand-built job carries them too, as the fixture
+   * slice does. The bit is part of the design — the planner
+   * takes it from here (the drill precedent: hole_dia_mm ->
+   * drill tool), never a default. */
   vbit_angle_deg?: number;
   vbit_dia_mm?: number;
   /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm

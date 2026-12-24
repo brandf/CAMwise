@@ -3,6 +3,12 @@
 // on the parity-suite fixtures — manifest-for-manifest and
 // DXF-for-DXF (by canonical signature, mldxf_dxf.py).
 //
+// Re-baselined 2026-12-23 (v428vcarvedetect): one
+// vcarve_ambiguous flag inserted at machined flags[6] — the
+// 10 deg draft pocket (floor Z 8, depth 6, included 20 deg)
+// matches no sane V-bit and is now named, not guessed; the
+// container refs are byte-unchanged, measured fresh — the
+// only diff.
 // The reference manifests are the fresh Python outputs in
 // docs-v4/parity/classify-ref/ (generated 2026-11-27, zero drift
 // vs the V4.1 bench; refreshed 2026-12-02 with the B16 facing
