@@ -259,6 +259,20 @@ export interface ToolplanConfig {
    * adaptive_engagement_invalid otherwise). Smaller bounds
    * engagement further at proportional path/time cost. */
   adaptive_engagement_mm?: number | null;
+  /** Rest-machining corners (v428restcorners, REa): when
+   * true, the planner derives each pocket's corner
+   * residual (the analytic stock_extra wedge) and emits a
+   * smaller-tool rest finish pass in the base assignment
+   * only where the residual exceeds rest_threshold_mm3,
+   * with leftover before/after on the plan layer;
+   * unfittable regions are named NOT FLOWN. Absent/false
+   * (the REa default) = plans byte-identical to before. */
+  rest_machining?: boolean;
+  /** Named rest threshold (mm3 of corner residual): a rest
+   * pass flies only where the derived residual exceeds
+   * this. Absent = 25. Must be > 0. Only read when
+   * rest_machining is true. */
+  rest_threshold_mm3?: number | null;
   chipload_mm?: ChiploadOverrides;
   /** Machine limits the derivation clamps to (named clamps);
    * absent fields keep the Foreman defaults. */

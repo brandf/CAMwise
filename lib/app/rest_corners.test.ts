@@ -43,7 +43,11 @@
 // island-clipped finish) are named NOT FLOWN on the plan
 // (rest_not_flown) — never gouged, never silent.
 //
-// E2E LEG (Brandon Dec 23): brep sharp-pocket part ->
+// E2E LEG (Brandon Dec 23): brep sharp-pocket part
+// (180x140x14, 140x100x6 pocket — large enough that the
+// EM12.70+rest plan beats a small tool everywhere; at
+// 60x40 the planner rightly chooses EM4.76 single and the
+// leftover still falls 150.55 -> 16.7 mm3, measured) ->
 // plan -> toolpaths -> sim verify, rest on vs off: corner
 // leftover (sim extra) reduced by a measured amount, 0
 // gouge/oopsie, rest layer named in the chosen plan;
@@ -194,7 +198,13 @@ describe("rest-machining corners (v428restcorners)", () => {
     // R3 corners: residual before 48.2; EM9.53 (R4.76)
     // already brings it to 13.3 <= 25 — largest fitting
     // rest tool, not the smallest on the shelf.
-    const tp = planTools([pocket(3)], REST, 80) as Obj;
+    // max_plans raised: the EM12.70+rest candidate ranks
+    // below the small-single plans at the default cap.
+    const tp = planTools(
+      [pocket(3)],
+      { ...REST, max_plans: 10 } as ToolplanSettings,
+      80,
+    ) as Obj;
     const entries = bigCandidate(tp).layers.filter(
       (l: Obj) => l.layer === "POCKET_D5.00",
     );
@@ -204,7 +214,7 @@ describe("rest-machining corners (v428restcorners)", () => {
     // Custom threshold 100: EM9.53 leaves 97.3 <= 100.
     const loose = planTools(
       [pocket(0)],
-      { ...REST, rest_threshold_mm3: 100 } as ToolplanSettings,
+      { ...REST, max_plans: 10, rest_threshold_mm3: 100 } as ToolplanSettings,
       80,
     ) as Obj;
     const looseEntries = bigCandidate(loose).layers.filter(
@@ -214,7 +224,7 @@ describe("rest-machining corners (v428restcorners)", () => {
     // Custom threshold 5: EM3.17 leaves 10.8, EM1.59 leaves 2.7.
     const tight = planTools(
       [pocket(0)],
-      { ...REST, rest_threshold_mm3: 5 } as ToolplanSettings,
+      { ...REST, max_plans: 10, rest_threshold_mm3: 5 } as ToolplanSettings,
       80,
     ) as Obj;
     const tightEntries = bigCandidate(tight).layers.filter(
@@ -347,15 +357,15 @@ describe("rest corners e2e (brep sharp pocket -> plan -> toolpaths -> sim)", () 
         `import { box, cut, unwrap } from "brepjs";
 export const partName = "PocketPart";
 export default function build() {
-  const blank = box(100, 80, 14);
-  const pocket = box(60, 40, 5, { at: [50, 40, 11.5] });
+  const blank = box(180, 140, 14);
+  const pocket = box(140, 100, 6, { at: [90, 70, 11] });
   return unwrap(cut(blank, pocket));
 }
 `,
       );
       const step = join(dir, "pocket.step");
       const solid = await runProgram(prog, { stepPath: step });
-      expect(solid.volume_mm3).toBeCloseTo(100 * 80 * 14 - 60 * 40 * 5, 0);
+      expect(solid.volume_mm3).toBeCloseTo(180 * 140 * 14 - 140 * 100 * 6, 0);
 
       const run = async (name: string, toolplan: Obj) => {
         const cfgPath = join(dir, `${name}-config.json`);
@@ -394,7 +404,7 @@ export default function build() {
       expect(restLayer).toBeDefined();
       expect(restLayer.kind).toBe("finish");
       expect(restLayer.note).toContain("rest pass");
-      expect(restLayer.rest.residual_before_mm3).toBeCloseTo(173.1, 0);
+      expect(restLayer.rest.residual_before_mm3).toBeCloseTo(207.7, 0);
       expect(restLayer.rest.residual_after_mm3).toBeLessThanOrEqual(25);
       // Rest tool actually flies.
       const restOps = on.job.toolpaths.operations.filter(

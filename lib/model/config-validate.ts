@@ -766,6 +766,7 @@ const TOOLPLAN_KEYS = new Set([
   "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
   "material_class", "chipload_mm", "machine_limits", "holder",
   "adaptive_clearing", "adaptive_engagement_mm",
+  "rest_machining", "rest_threshold_mm3",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -876,6 +877,17 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       // Radial engagement bound (mm); null = tool stepover.
       // The per-tool upper bound (<= dia) is the generator's
       // adaptive_engagement_invalid refusal.
+      if (v !== null) requireNum(value, key, where, 0, true);
+      out[key] = v;
+    } else if (key === "rest_machining") {
+      // Rest-machining corners flag (v428restcorners): a
+      // bool, default off (plans byte-identical).
+      if (typeof v !== "boolean") configFail(`${where}: 'rest_machining' must be true/false`);
+      out[key] = v;
+    } else if (key === "rest_threshold_mm3") {
+      // Named rest threshold (mm3); null = the 25 mm3
+      // default. A non-positive threshold would emit a rest
+      // pass everywhere or nowhere — refuse by name.
       if (v !== null) requireNum(value, key, where, 0, true);
       out[key] = v;
     } else if (key === "through_cut_flute") {

@@ -69,7 +69,9 @@ import {
   type OutlineSegRecord,
   type Plan,
   type PlanLayer,
+  type PlanLayerRest,
   type PlanLayerTabs,
+  type PlanRestNotFlown,
   type PlanTool,
   type PlannerSkip,
 } from "../model/index.ts";
@@ -105,6 +107,13 @@ import {
 import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 const INCH_TO_MM = 25.4;
+
+/** Named default rest threshold (v428restcorners): a rest
+ * pass flies only where the derived corner residual
+ * exceeds 25 mm3 — at 5 mm depth that is a corner wedge
+ * between the EM6.35 (43.3 mm3) and EM4.76 (24.3 mm3)
+ * radii on a sharp pocket. */
+export const REST_THRESHOLD_DEFAULT_MM3 = 25;
 
 /** The simulator's rapid rate (ts/view3d/model.ts). */
 export const RAPID_MM_S = 50.0;
@@ -200,6 +209,13 @@ export interface ToolplanSettings {
    * rough/endmill layers and estPocket prices the morph. */
   adaptive_clearing?: boolean;
   adaptive_engagement_mm?: number | null;
+  /** Rest-machining corners (v428restcorners, REa),
+   * resolved from toolplan.rest_machining /
+   * rest_threshold_mm3. Materialized only when the config
+   * explicitly enables it — absent/false carries no rest
+   * keys and plans are byte-identical. */
+  rest_machining?: boolean;
+  rest_threshold_mm3?: number;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -316,6 +332,20 @@ export function toolplanSettings(
   if (cfg.adaptive_clearing !== false) st.adaptive_clearing = true;
   if (cfg.adaptive_clearing !== false && cfg.adaptive_engagement_mm !== undefined)
     st.adaptive_engagement_mm = cfg.adaptive_engagement_mm;
+  // Rest-machining corners (v428restcorners, REa): opt-in
+  // only. Absent/false materializes nothing, so settings
+  // and plans stay byte-identical; a hostile threshold in
+  // a direct cfg falls back to the named default (the
+  // config-file validator refuses it by name).
+  if (cfg.rest_machining === true) {
+    st.rest_machining = true;
+    st.rest_threshold_mm3 =
+      typeof cfg.rest_threshold_mm3 === "number" &&
+      Number.isFinite(cfg.rest_threshold_mm3) &&
+      cfg.rest_threshold_mm3 > 0
+        ? cfg.rest_threshold_mm3
+        : REST_THRESHOLD_DEFAULT_MM3;
+  }
   return st;
 }
 
@@ -21631,6 +21661,13 @@ export interface AssignedEntry {
    * never serialised onto the PlanLayer (the finish note
    * names the partial clip). */
   finish_partial_corner_mm?: number;
+  /** Rest record (v428restcorners) on a rest finish entry;
+   * carried onto the PlanLayer. Absent = no rest pass. */
+  rest?: PlanLayerRest;
+  /** Rest region derived but NOT FLOWN, riding the entry
+   * whose pocket it belongs to; collected onto the Plan.
+   * Absent = nothing withheld. */
+  rest_not_flown?: PlanRestNotFlown;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -24826,6 +24863,74 @@ function rescuedNote(clip: IslandFinishClip): string {
     : "";
 }
 
+
+/** Corner residual (v428restcorners): the stock a round
+ * tool of radius toolR leaves in a pocket whose tightest
+ * plan corner is cornerR, over depthMm — the analytic form
+ * of the sim stock_extra corner wedge (measured: 60x40x5
+ * sharp pocket, EM12.70: analytic 173.1 mm3, sim extra
+ * 150.55 mm3 at grid/tolerance). Four-corner model: per
+ * corner (toolR-cornerR)^2(1-pi/4) (square minus quarter
+ * disc, homothetic in the radius difference), zero when
+ * the tool reaches the design corner. */
+export function cornerResidualMm3(
+  toolR: number,
+  cornerR: number,
+  depthMm: number,
+): number {
+  const d = toolR - cornerR;
+  if (!(d > 0) || !(depthMm > 0)) return 0;
+  return 4 * d * d * (1 - Math.PI / 4) * depthMm;
+}
+
+/** The rest threshold in force: the configured value when
+ * plausible, else the named default. A hostile direct
+ * settings value never emits everywhere/nowhere silently —
+ * it reads as the default (config files refuse it). */
+function restThresholdMm3(st: ToolplanSettings): number {
+  const v = st.rest_threshold_mm3;
+  return typeof v === "number" && Number.isFinite(v) && v > 0
+    ? v
+    : REST_THRESHOLD_DEFAULT_MM3;
+}
+
+/** Rest tool preference order (v428restcorners): candidate
+ * diameters largest-first among those bringing the residual
+ * to/under threshold (cheapest clearing that meets the
+ * named bound), then smallest-first among the rest (max
+ * clearing when no candidate reaches the threshold). */
+function restDiaPreference(
+  candidates: number[],
+  cornerR: number,
+  depthMm: number,
+  threshold: number,
+): number[] {
+  const meeting = candidates
+    .filter((d) => cornerResidualMm3(d / 2, cornerR, depthMm) <= threshold)
+    .sort((a, b) => b - a);
+  const rest = candidates
+    .filter((d) => cornerResidualMm3(d / 2, cornerR, depthMm) > threshold)
+    .sort((a, b) => a - b);
+  return [...meeting, ...rest];
+}
+
+/** The structured rest record for a flown rest pass. */
+function restRecord(
+  roughR: number,
+  restDia: number,
+  cornerR: number,
+  depthMm: number,
+  threshold: number,
+): PlanLayerRest {
+  return {
+    residual_before_mm3: pyRound(cornerResidualMm3(roughR, cornerR, depthMm), 1),
+    residual_after_mm3: pyRound(cornerResidualMm3(restDia / 2, cornerR, depthMm), 1),
+    threshold_mm3: threshold,
+    corner_radius_before_mm: pyRound(roughR, 2),
+    corner_radius_after_mm: pyRound(restDia / 2, 2),
+  };
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
@@ -24848,8 +24953,28 @@ function finishVariant(
   const allow = st.finish_allowance_mm ?? 0.5;
   const out: AssignedEntry[] = [];
   let anyFinish = false;
-  for (const e of entries) {
+  // v428restcorners: a pocket already carrying a rest pass
+  // in the base assignment never re-splits (the rest finish
+  // already clears its corners); rest entries' depends_on_
+  // entry indices remap through any earlier split. Flag-off
+  // entries carry no rest, so this is inert there.
+  const restLayers = new Set(
+    entries.filter((e) => e.rest).map((e) => e.layer),
+  );
+  const indexMap = new Map<number, number>();
+  for (let ei = 0; ei < entries.length; ei++) {
+    const e = entries[ei]!;
+    indexMap.set(ei, out.length);
+    if (e.rest && e.depends_on_entry !== null &&
+        indexMap.has(e.depends_on_entry)) {
+      out.push({ ...e, depends_on_entry: indexMap.get(e.depends_on_entry)! });
+      continue;
+    }
     if (e.operation !== "pocket") {
+      out.push(e);
+      continue;
+    }
+    if (e.kind === "endmill" && restLayers.has(e.layer)) {
       out.push(e);
       continue;
     }
@@ -26209,6 +26334,7 @@ export function planTools(
         (e) =>
           `${layerIndex.get(e._L)}:${e.operation}:${e.kind}:${e.tool_id}:${e.note}:${e.seconds}:` +
           `${e.allowance_mm}:${e.overcut_mm_per_side}:${e.floor_stock_mm ?? ""}:` +
+          `${e.rest ? e.rest.residual_after_mm3 : ""}:${e.rest_not_flown?.reason ?? ""}:` +
           `${e.depends_on ?? ""}:${e.depends_on_entry ?? ""}`,
       )
       .join(";");
@@ -26535,7 +26661,77 @@ export function planTools(
                   .filter((d) => d < tool.dia_mm && filletRc < d / 2.0)
                   .sort((a, b) => a - b)[0]
               : undefined;
-            const cornerNote = !cornersLeft || thirdDia !== undefined
+            // Rest-machining corners (v428restcorners, REa):
+            // with rest_machining on, the derived corner
+            // residual governs. The existing third pass
+            // carries the measured rest record; where it does
+            // not fly (finish_corners off) a smaller bull-nose
+            // rest pass flies instead when the residual
+            // exceeds the named threshold — never a flat
+            // contour, which would gouge the fillet band.
+            // Unfittable regions are named NOT FLOWN.
+            const restOn = st.rest_machining === true;
+            const restThr = restThresholdMm3(st);
+            const cornerValid =
+              typeof cornerR === "number" &&
+              Number.isFinite(cornerR) &&
+              cornerR >= 0;
+            const restDepth = depthMm(L);
+            const residualBefore = cornerValid
+              ? cornerResidualMm3(tool.dia_mm / 2.0, cornerR, restDepth)
+              : null;
+            let restDia: number | undefined;
+            let restNotFlown: PlanRestNotFlown | undefined;
+            if (restOn && !cornerValid) {
+              restNotFlown = {
+                layer: L.layer,
+                reason: "corner_radius_unknown",
+                residual_mm3: null,
+                detail: "rest NOT FLOWN (corner radius unknown — residual cannot be derived)",
+              };
+            } else if (
+              restOn &&
+              residualBefore !== null &&
+              residualBefore > restThr &&
+              thirdDia === undefined
+            ) {
+              if (clip !== null) {
+                restNotFlown = {
+                  layer: L.layer,
+                  reason: "island_clip",
+                  residual_mm3: pyRound(residualBefore, 1),
+                  detail: `rest NOT FLOWN (island clip — residual ${pyFormatFixed(residualBefore, 1)} mm3 over threshold ${pyFormatG(restThr, 6)} mm3 left)`,
+                };
+              } else {
+                const candidates = emSizes.filter(
+                  (d) => d < tool.dia_mm && filletRc < d / 2.0,
+                );
+                const pref = restDiaPreference(
+                  candidates, cornerR as number, restDepth, restThr,
+                );
+                for (const d of pref) {
+                  const bn = makeBullNosePlanTool(d, filletRc, st);
+                  if (islandFinishClip(L, d, layers, bn.stepover_mm) === null) {
+                    restDia = d;
+                    break;
+                  }
+                }
+                if (restDia === undefined) {
+                  restNotFlown = {
+                    layer: L.layer,
+                    reason: candidates.length === 0
+                      ? "floor_fillet_no_bullnose"
+                      : "island_clip",
+                    residual_mm3: pyRound(residualBefore, 1),
+                    detail: candidates.length === 0
+                      ? `rest NOT FLOWN (no smaller bull-nose carries the R${pyFormatFixed(filletRc, 2)} mm fillet — residual ${pyFormatFixed(residualBefore, 1)} mm3 over threshold ${pyFormatG(restThr, 6)} mm3 left)`
+                      : `rest NOT FLOWN (island clip — residual ${pyFormatFixed(residualBefore, 1)} mm3 over threshold ${pyFormatG(restThr, 6)} mm3 left)`,
+                  };
+                }
+              }
+            }
+            const cornerNote = !cornersLeft || thirdDia !== undefined ||
+                restDia !== undefined
               ? ""
               : !wantFinish
                 ? `; corners left R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm (finish_corners off)`
@@ -26549,12 +26745,14 @@ export function planTools(
                     ? partialClipNote(clip, "the allowance + fillet")
                     : "") +
                   (clip !== null ? rescuedNote(clip) : "") +
-                  cornerNote,
+                  cornerNote +
+                  (restNotFlown ? `; ${restNotFlown.detail}` : ""),
                 estMemo(`finish|${li}|${bnTool.id}`, () => estFinish(L, bnTool, st, layers)),
               ),
               ...(clip?.partial
                 ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
                 : {}),
+              ...(restNotFlown ? { rest_not_flown: restNotFlown } : {}),
               depends_on_entry: assigned.length - 1, // after its rough pass
               depends_on: undefined,
             });
@@ -26567,6 +26765,33 @@ export function planTools(
                   `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)`,
                   estMemo(`finish|${li}|${bnSmall.id}`, () => estFinish(L, bnSmall, st, layers)),
                 ),
+                ...(restOn && residualBefore !== null &&
+                    residualBefore > restThr
+                  ? {
+                      rest: restRecord(
+                        tool.dia_mm / 2.0, thirdDia,
+                        cornerR as number, restDepth, restThr,
+                      ),
+                    }
+                  : {}),
+                depends_on_entry: assigned.length - 1, // after the bull-nose finish
+                depends_on: undefined,
+              });
+            }
+            if (restDia !== undefined && residualBefore !== null) {
+              const bnRest = makeBullNosePlanTool(restDia, filletRc, st);
+              const rec = restRecord(
+                tool.dia_mm / 2.0, restDia,
+                cornerR as number, restDepth, restThr,
+              );
+              assigned.push({
+                ...entry(
+                  bnRest,
+                  "finish",
+                  `rest pass — plan corners to R${pyFormatFixed(restDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet), residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
+                  estMemo(`finish|${li}|${bnRest.id}`, () => estFinish(L, bnRest, st, layers)),
+                ),
+                rest: rec,
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
@@ -26587,7 +26812,124 @@ export function planTools(
                     ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (${clipGapLabel} clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
                     : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
-            assigned.push(entry(tool, "endmill", singleNote, estMemo(`pocket|${li}|${tool.id}|null|0|${overcut}`, () => estPocket(L, tool, st, null, 0.0, overcut, layers)), overcut));
+            // Rest-machining corners (v428restcorners, REa):
+            // a flat pocket whose derived corner residual
+            // exceeds the named threshold gets a smaller-tool
+            // rest finish pass in the BASE assignment (like
+            // the bull-nose third pass — a plan leaving the
+            // wedge uncut does not make the part, and the
+            // tool change is priced in the ranking). The rest
+            // tool is the largest smaller standard/crib tool
+            // bringing the residual to/under threshold
+            // (smallest fitting when none reaches it), island-
+            // clip clean. Unfittable regions (unknown corner,
+            // overcut walls, uncut floor fillet a flat contour
+            // would gouge, no smaller tool, island clip) are
+            // named NOT FLOWN — never gouged, never silent.
+            // Flag off: nothing here runs, byte-identical.
+            let restEntry: AssignedEntry | null = null;
+            let restNotFlown: PlanRestNotFlown | undefined;
+            if (st.rest_machining === true) {
+              const restThr = restThresholdMm3(st);
+              const cornerR = L.est.corner_radius_mm ?? null;
+              const cornerValid =
+                typeof cornerR === "number" &&
+                Number.isFinite(cornerR) &&
+                cornerR >= 0;
+              const restDepth = depthMm(L);
+              if (!cornerValid) {
+                restNotFlown = {
+                  layer: L.layer,
+                  reason: "corner_radius_unknown",
+                  residual_mm3: null,
+                  detail: "rest NOT FLOWN (corner radius unknown — residual cannot be derived)",
+                };
+              } else if (cornerR < tool.dia_mm / 2.0 && restDepth <= 0) {
+                restNotFlown = {
+                  layer: L.layer,
+                  reason: "depth_unknown",
+                  residual_mm3: null,
+                  detail: "rest NOT FLOWN (pocket depth unknown — residual cannot be derived)",
+                };
+              } else {
+                const residualBefore = cornerResidualMm3(
+                  tool.dia_mm / 2.0, cornerR, restDepth,
+                );
+                if (residualBefore > restThr) {
+                  const left =
+                    `residual ${pyFormatFixed(residualBefore, 1)} mm3 over threshold ${pyFormatG(restThr, 6)} mm3 left`;
+                  if (overcut > 0) {
+                    restNotFlown = {
+                      layer: L.layer,
+                      reason: "overcut_pocket",
+                      residual_mm3: pyRound(residualBefore, 1),
+                      detail: `rest NOT FLOWN (overcut pocket — ${left})`,
+                    };
+                  } else if (filletRc !== null && filletRc > 0) {
+                    restNotFlown = {
+                      layer: L.layer,
+                      reason: "floor_fillet_no_bullnose",
+                      residual_mm3: pyRound(residualBefore, 1),
+                      detail: `rest NOT FLOWN (floor fillet R${pyFormatFixed(filletRc, 2)} mm has no bull-nose route — a flat rest contour would gouge it; ${left})`,
+                    };
+                  } else {
+                    const candidates = emSizes.filter(
+                      (d) => d < tool.dia_mm && fits(d, mw),
+                    );
+                    const pref = restDiaPreference(
+                      candidates, cornerR, restDepth, restThr,
+                    );
+                    let chosenDia: number | undefined;
+                    for (const d of pref) {
+                      const rt = emTools.get(d) ?? makeEndmill(d, st);
+                      if (islandFinishClip(L, d, layers, rt.stepover_mm) === null) {
+                        chosenDia = d;
+                        break;
+                      }
+                    }
+                    if (chosenDia === undefined) {
+                      restNotFlown = {
+                        layer: L.layer,
+                        reason: candidates.length === 0
+                          ? "no_smaller_tool"
+                          : "island_clip",
+                        residual_mm3: pyRound(residualBefore, 1),
+                        detail: candidates.length === 0
+                          ? `rest NOT FLOWN (no smaller standard tool fits — ${left})`
+                          : `rest NOT FLOWN (island clip — ${left})`,
+                      };
+                    } else {
+                      const restTool =
+                        emTools.get(chosenDia) ?? makeEndmill(chosenDia, st);
+                      const rec = restRecord(
+                        tool.dia_mm / 2.0, chosenDia,
+                        cornerR, restDepth, restThr,
+                      );
+                      restEntry = {
+                        ...entry(
+                          restTool,
+                          "finish",
+                          `rest pass — corners to R${pyFormatFixed(chosenDia / 2.0, 2)} mm, residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
+                          estMemo(`finish|${li}|${restTool.id}`, () => estFinish(L, restTool, st, layers)),
+                        ),
+                        rest: rec,
+                        depends_on_entry: null, // set after the single pass lands
+                        depends_on: undefined,
+                      };
+                    }
+                  }
+                }
+              }
+              if (restNotFlown) singleNote += `; ${restNotFlown.detail}`;
+            }
+            assigned.push({
+              ...entry(tool, "endmill", singleNote, estMemo(`pocket|${li}|${tool.id}|null|0|${overcut}`, () => estPocket(L, tool, st, null, 0.0, overcut, layers)), overcut),
+              ...(restNotFlown ? { rest_not_flown: restNotFlown } : {}),
+            });
+            if (restEntry !== null) {
+              restEntry.depends_on_entry = assigned.length - 1;
+              assigned.push(restEntry);
+            }
           }
         } else if (op === "facing") {
           // Facing keeps the HARD fit rule (B24): its width is
@@ -26829,6 +27171,9 @@ export function planTools(
             // Adaptive clearing (v428adaptiveclear): only pocket
             // rough/endmill layers, only when configured — absent
             // keeps flag-off plans byte-identical.
+            // Rest record (v428restcorners): only on a rest
+            // finish pass — absent keeps plans byte-identical.
+            ...(e.rest ? { rest: e.rest } : {}),
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
               ? {
                   clearing: "adaptive" as const,
@@ -26857,6 +27202,16 @@ export function planTools(
           // B3: the same skip list on every plan (a property of
           // the layers, not the candidate).
           skipped: [...skippedPockets],
+          // Rest regions NOT FLOWN (v428restcorners): only
+          // when rest_machining withheld one — absent keeps
+          // flag-off plans byte-identical.
+          ...(ordered.some((e) => e.rest_not_flown)
+            ? {
+                rest_not_flown: ordered
+                  .filter((e) => e.rest_not_flown)
+                  .map((e) => e.rest_not_flown!),
+              }
+            : {}),
           overcuts: ordered
             .filter((e) => e.overcut_mm_per_side > 0)
             .map((e) => ({

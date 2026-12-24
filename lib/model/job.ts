@@ -2511,6 +2511,41 @@ export interface PlanLayerTabs {
  * layer default that the per-loop grain rule overrides. */
 export type CutDirection = "climb" | "conventional";
 
+/** Rest-machining record on a rest finish layer
+ * (v428restcorners, REa): the corner residual the planner
+ * derived from the layer record (corner radius, depth,
+ * rough radius — the analytic form of the sim stock_extra
+ * corner wedge, 4 corners x (R-c)^2(1-pi/4) x depth),
+ * before and after the rest pass, against the named
+ * threshold that emitted it. Present only on a rest pass
+ * (toolplan.rest_machining on); absent keeps plans
+ * byte-identical. */
+export interface PlanLayerRest {
+  residual_before_mm3: number;
+  residual_after_mm3: number;
+  threshold_mm3: number;
+  corner_radius_before_mm: number;
+  corner_radius_after_mm: number;
+}
+
+/** A rest region the planner derived but did not fly
+ * (v428restcorners): named on the plan, never silent,
+ * never gouged. Present only with rest_machining on and a
+ * non-empty list. residual_mm3 is null when the residual
+ * itself could not be derived (unknown corner radius). */
+export interface PlanRestNotFlown {
+  layer: string;
+  reason:
+    | "no_smaller_tool"
+    | "corner_radius_unknown"
+    | "overcut_pocket"
+    | "floor_fillet_no_bullnose"
+    | "island_clip"
+    | "depth_unknown";
+  residual_mm3: number | null;
+  detail: string;
+}
+
 /** One layer's assignment inside a plan. kind is the tool
  * the layer runs with: "endmill" for profile / pocket cuts,
  * "drill" for drilled holes, "bore" for holes bored with an
@@ -2565,6 +2600,11 @@ export interface PlanLayer {
   /** Radial engagement bound (mm) for adaptive clearing;
    * absent = tool stepover. */
   adaptive_engagement_mm?: number;
+  /** Rest-machining record (v428restcorners): present only
+   * on a rest finish pass emitted under
+   * toolplan.rest_machining; absent = no rest pass,
+   * byte-identical to before. */
+  rest?: PlanLayerRest;
   tabs: PlanLayerTabs | null;
   note: string;
   /** Setup this layer flies in (v428sidebtoolpaths, F2c):
@@ -2693,6 +2733,10 @@ export interface Plan {
    * Absent on plans built before the E3 port. cutting_seconds
    * INCLUDES travel_priced_seconds (V3 _build_candidate adds it
    * to cutting), so the total needs no extra term. */
+  /** Rest regions derived but NOT FLOWN (v428restcorners),
+   * named with reason + residual. Present only with
+   * toolplan.rest_machining on and a non-empty list. */
+  rest_not_flown?: PlanRestNotFlown[];
   travel_mm?: number;
   travel_priced_seconds?: number;
   first_entry_approach_seconds?: number;
