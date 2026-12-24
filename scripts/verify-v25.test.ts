@@ -49,7 +49,9 @@
 // the home is `camwise init`; the DXF signature comes from the TS
 // independent checker; the §12 Python-vs-TS tolerances are gone
 // (both sides are the library — the compare is exact); the sim
-// numbers are the V4 numbers for this job (11 ops / 202 moves,
+// numbers are the V4 numbers for this job (24 ops / 2465 moves
+// since v428fullpasspinsweep; sim leg 16 is the named
+// two-sided global-gouge remainder, see that test),
 // 5 slices, 42,003,556 bytes, 149.2349542851873 s — the V4.20
 // delta log is format 2, not the V3.5 format 1 the Python
 // harness pinned). The v1-job checks are kept: the V4 server
@@ -936,21 +938,19 @@ describe("verify_v25 — server API + CLI parity", () => {
       const job2 = apiJob2.job ?? {};
       const tp2 = job2.toolpaths ?? {};
       const stats2 = tp2.stats ?? {};
-      // The API-defaults job (no --auto, no --material): 11 ops /
-      // 202 moves — NOT the --auto reference job's 14 ops / 212
-      // moves (that is v28's CLI job). The facing layers add
-      // 2 ops (P01 + P02) and 72 moves (P01 depth 0 / 0 moves +
-      // P02 depth 1.5 / 72 moves). Re-pinned 2026-12-02:
-      // the B24 port (2f02bc2) overcuts the narrow pocket with
-      // EM6.35 instead of cutting it with EM3.17, so the job
-      // lost 1 op / 18 moves (12 ops / 292 moves before B24).
-      // Re-pinned 2026-12-08 for the corpus-b7 M3 fix (B7 facing-stock fix):
-      // the plan prices facing from the B7 stockTop, so P01 facing is
-      // depth 0 / 0 moves (was 0.5 / 72 moves); P02 facing is 1.5 /
-      // 72 moves (was 2.0 / 72 moves); 11 ops / 202 moves.
+      // The API-defaults job (no --auto, no --material): 24 ops /
+      // 2465 moves. History: 11 ops / 202 moves after the B24
+      // port + corpus-b7 facing-stock fix (2026-12-02/08).
+      // v428fullpasspinsweep re-pin (measured fresh, CLI parity
+      // job identical): the two-sided side-B program now flies
+      // by default (+13 ops: flip registration, 2+2 side-B
+      // pocket ops, 8 side-B drills; 1668 moves) and adaptive
+      // clearing morph spirals segment the pocket moves
+      // (side-A ops 202 -> 797 moves) — intended slices
+      // (side-B F2, v428adaptivedefault), not a regression.
       expect(job2.job_version).toBe(3);
-      expect(stats2.operations).toBe(11);
-      expect(stats2.moves).toBe(202);
+      expect(stats2.operations).toBe(24);
+      expect(stats2.moves).toBe(2465);
       expect(stats2.operations).toBe((tp2.operations ?? []).length);
       expect(stats2.moves).toBe(
         (tp2.operations ?? []).reduce((n: number, o: any) => n + (o.moves ?? []).length, 0),
@@ -1005,6 +1005,13 @@ describe("verify_v25 — server API + CLI parity", () => {
   test(
     "16. camwise sim --verify passes and writes the sim section (V4 numbers)",
     () => {
+      // v428fullpasspinsweep: RED remainder — sim --verify
+      // returns sim_mismatch on the two-sided default job
+      // (global: 37572 columns below intended floor, worst
+      // 1.5 mm; side-B flip check itself clean, gouge 0).
+      // Pins below are the pre-side-B V4 numbers and stay
+      // until the global check is adjudicated; do not
+      // re-pin this leg to expect failure.
       const r = runBun(["camwise.ts", "sim", "--verify", apiDir, "--json"]);
       expect(r.code).toBe(0);
       const simBody = JSON.parse(r.out);

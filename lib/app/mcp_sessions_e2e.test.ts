@@ -23,9 +23,9 @@
 //   - within a valid session the ladder still holds:
 //     confirm-tier without confirm:true is
 //     confirmation_required and writes nothing;
-//   - the tool registry stays generated from the libtools
-//     declaration — tools/list is byte-equal
-//     mcpToolDescriptors(), no hand-listed drift;
+//   - the tool registry stays generated from the stage +
+//     page + highlight declarations — tools/list is
+//     byte-equal their composition, no hand-listed drift;
 //   - localhost-only binding is enforced at startup: a
 //     non-localhost --host is refused by name
 //     (mcp_bind_forbidden), exits nonzero, never listens.
@@ -58,6 +58,8 @@ import {
 import { join } from "node:path";
 import { invokeCli } from "./cli.ts";
 import { mcpToolDescriptors } from "./libtools.ts";
+import { pageToolDescriptors } from "./page_tools.ts";
+import { highlightToolDescriptors } from "./highlight_tool.ts";
 import { readJobSummary } from "./mcp.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
@@ -142,8 +144,14 @@ function expectSession(toolsLine: Obj | undefined): void {
   expect(session.id).toBe(toolsLine!.sessionId);
   expect(session.client.name).toBe("camwise-mcp-client-probe");
   expect(session.capabilities.tools.tiers).toEqual(["auto", "confirm"]);
-  // Registry generated from the libtools declaration, no drift.
-  expect(JSON.stringify(toolsLine!.tools)).toBe(JSON.stringify(mcpToolDescriptors()));
+  // Registry generated from the declarations, no drift:
+  // stage (libtools) + page (v428pagetools) + highlight
+  // (v428highlightmcp), as mcp.ts MCP_TOOLS composes them
+  // (v428fullpasspinsweep: this leg still expected stage-only).
+  expect(JSON.stringify(toolsLine!.tools)).toBe(JSON.stringify([
+    ...mcpToolDescriptors(), ...pageToolDescriptors(),
+    ...highlightToolDescriptors(),
+  ]));
 }
 
 describe("V5.10 MCP sessions/auth/localhost (e2e, bench container)", () => {

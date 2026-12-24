@@ -128,10 +128,13 @@ const PLANS: Record<string, { base: number[]; backfilled: number[] }> = {
   // ([EM3.17,EM4.76] 905.7/120 -> [EM9.53,EM6.35,EM3.17]
   // 675.7/360 — variant generation reshuffled by pocket
   // pricing; chosen plan A tools unchanged). Shrink-backfill
-  // deltas unchanged per plan.
-  machined: { base: [215.7, 239.3, 203.4, 283.9], backfilled: [214.4, 238.3, 202, 282.8] },
-  eight_parts: { base: [687.3, 632.7, 675.7, 679.7], backfilled: [686.6, 632, 675, 678.9] },
-  kookabus: { base: [5387.8, 5317.3, 5328.9, 6672.8], backfilled: [5383.3, 5312.8, 5324.4, 6668.3] },
+  // deltas unchanged per plan. v428fullpasspinsweep
+  // re-pin: v428chipthinning morph feed-up (missed by its
+  // sweep) moves every plan down, shrink deltas and tools
+  // unmoved (measured fresh, base + backfilled).
+  machined: { base: [214.5, 237.5, 202.2, 282.1], backfilled: [213.2, 236.4, 200.8, 281] },
+  eight_parts: { base: [685.9, 631.3, 674.6, 678.3], backfilled: [685.2, 630.6, 673.9, 677.6] },
+  kookabus: { base: [5383.6, 5313.1, 5324.7, 6666.5], backfilled: [5379.1, 5308.6, 5320.2, 6662] },
 };
 
 function benchJob(name: string): any {

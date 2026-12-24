@@ -275,10 +275,12 @@ describe("V5.2 brepjs e2e: container Bottom program -> STEP -> classify+plan", (
       )!;
       expect(chosen).toBeDefined();
       // Measured fresh Plan A (single Bottom, stages config):
-      // 154.3 s cutting + one 300 s tool change
+      // 153.2 s cutting + one 300 s tool change
       // (v428adaptivedefault: 149.3 -> 154.3, adaptive
-      // default ON pocket morph pricing).
-      expect(chosen.cutting_seconds).toBeCloseTo(154.3, 6);
+      // default ON pocket morph pricing;
+      // v428fullpasspinsweep: -> 153.2, v428chipthinning
+      // morph feed-up missed by its sweep).
+      expect(chosen.cutting_seconds).toBeCloseTo(153.2, 6);
       expect(chosen.change_seconds).toBe(300);
       const plannedOps = new Set(chosen.layers.map((l: any) => l.operation));
       expect(plannedOps.has("drill")).toBe(true);

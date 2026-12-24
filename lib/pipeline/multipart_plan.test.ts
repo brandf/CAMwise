@@ -92,7 +92,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5387.8, 360]); // v428adaptivedefault: adaptive default ON (+18.9)
+    expect(totals(r)).toEqual([5383.6, 360]); // v428adaptivedefault +18.9; v428fullpasspinsweep: v428chipthinning feed-up -4.2
   }, 30_000);
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
@@ -115,7 +115,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5346.5, 360]); // v428adaptivedefault (+18.9)
+    expect(totals(r)).toEqual([5342.3, 360]); // v428adaptivedefault +18.9; v428fullpasspinsweep chipthinning -4.2
   }, 30_000);
 
   test("container: partMinDims override is used verbatim", () => {
@@ -134,7 +134,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       { partMinDims: { P01_P01: 5, P02_P02: 100 } },
     );
     expect(r.error).toBeNull();
-    expect(totals(r)).toEqual([322.5, 120]); // v428adaptivedefault: EM6.35 pocket morph pricing (+14.6)
+    expect(totals(r)).toEqual([319.3, 120]); // v428adaptivedefault EM6.35 morph +14.6; v428fullpasspinsweep chipthinning -3.2
   }, 30_000);
 
   test("no overrides: derivation unchanged (stages.plan path)", () => {
@@ -153,8 +153,8 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5387.8, 360]); // v428adaptivedefault: adaptive default ON (+18.9)
-    expect(totals(r)).toEqual([5387.8, 360]); // v428adaptivedefault: adaptive default ON (+18.9)
+    expect(totals(r)).toEqual([5383.6, 360]); // v428adaptivedefault +18.9; v428fullpasspinsweep: v428chipthinning feed-up -4.2
+    expect(totals(r)).toEqual([5383.6, 360]); // v428adaptivedefault +18.9; v428fullpasspinsweep: v428chipthinning feed-up -4.2
   }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db
@@ -205,7 +205,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5387.8, 360, // v428adaptivedefault (+18.9)
+      5383.6, 360, // v428adaptivedefault +18.9; v428fullpasspinsweep chipthinning -4.2
     ]);
   }, 30_000);
 });

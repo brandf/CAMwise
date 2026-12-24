@@ -99,6 +99,7 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig, ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
+  adaptive_clearing: false, // v428fullpasspinsweep: conventional-model pins; adaptive default-ON reprices morph pockets x1.1/chip-factor (fullpass_pin_sweep.test.ts)
   feed_mm_s: null,
   finish_allowance_mm: 0.5,
   finish_corners: true,
