@@ -228,8 +228,13 @@ describe("multi-sheet inlay e2e (210x110 material forces 2 female sheets)", () =
       )).toBe(true);
       // Plug: one flat job for all four plugs, VCe nesting
       // preserved, no sheet state rides into it.
-      expect(layerNames(plug).every((n: string) => n.includes("_MALE"))).toBe(true);
-      expect(plug.layers).toHaveLength(4);
+      expect(
+        layerNames(plug).every(
+          (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
+        ),
+      ).toBe(true);
+      // 4 plugs + 4 profile cuts (v428plugprofilecut).
+      expect(plug.layers).toHaveLength(8);
       expect(plug.sheets).toBeUndefined();
       expect(plug.inlay_pair_job.plug_layout.chosen).toBe("true_shape");
       expect(plug.inlay_pair_job.plug_layout.sheet_mm).toEqual([90, 140]);
@@ -295,7 +300,11 @@ describe("flip inlay e2e (bottom pocket + inlay pair)", () => {
       expect(female.inlay_pair_job.female_flip.status).toBe("ready");
       expect(plug.inlay_pair_job.female_flip).toEqual(female.inlay_pair_job.female_flip);
       // Plug: one-sided flat, no flip/bottom/side-B state.
-      expect(layerNames(plug).every((n: string) => n.includes("_MALE"))).toBe(true);
+      expect(
+        layerNames(plug).every(
+          (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
+        ),
+      ).toBe(true);
       expect(plug.flip_registration).toBeUndefined();
       expect(plug.bottom_features).toBeUndefined();
       expect(plug.sheets).toBeUndefined();
@@ -365,7 +374,19 @@ describe("multi-sheet/flip split seam", () => {
       operation: name.endsWith("PROFILE_THRU") ? "profile" : "vcarve",
       start_depth: start, cut_depth: cut, depth_total: start + cut,
       floor_z: 12 - (start + cut), segment_count: 4,
-      est: { bbox_mm: bbox, ...(role ? { inlay_pair: pair(role) } : {}) },
+      est: {
+        bbox_mm: bbox,
+        perimeter_mm: 2 * ((bbox[2] - bbox[0]) + (bbox[3] - bbox[1])),
+        area_mm2: (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]),
+        min_width_mm: Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]),
+        ...(role
+          ? {
+              vbit_angle_deg: 90,
+              vbit_dia_mm: role === "male" ? 6 : 8,
+              inlay_pair: pair(role),
+            }
+          : {}),
+      },
     });
     const layers = [
       layer("P01_P01__VCARVE_D4.00_MALE", "P01_P01", "male", [51.85, 54.85, 110.85, 77.85], 1, 3),
@@ -448,7 +469,11 @@ describe("multi-sheet/flip split seam", () => {
       (p: Obj) => p.female_sheet,
     )).toEqual([0, 1]);
     expect(layerNames(res.femaleJob).some((n: string) => n.includes("_MALE"))).toBe(false);
-    expect(layerNames(res.plugJob).every((n: string) => n.includes("_MALE"))).toBe(true);
+    expect(
+      layerNames(res.plugJob).every(
+        (n: string) => n.includes("_MALE") || n.endsWith("_PLUG_PROFILE"),
+      ),
+    ).toBe(true);
   });
 
   test("hostile malformed sheets refuse by name, no partial plug", () => {

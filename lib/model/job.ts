@@ -3746,6 +3746,11 @@ export interface InlayPairJobRecord {
   plug_job_dir: string;
   female_layers: string[];
   male_layers: string[];
+  /** Plug profile-cut layers (v428plugprofilecut): one
+   * `<base>_PLUG_PROFILE` per male plug, flown last with
+   * tabs on the plug job to release each plug from plug
+   * stock. */
+  plug_profile_layers: string[];
   parameters: {
     glue_gap_mm: number;
     start_depth_mm: number;
@@ -3754,6 +3759,9 @@ export interface InlayPairJobRecord {
   pairs: {
     female_layer: string;
     male_layer: string;
+    /** This pair's plug profile-cut layer on the plug job
+     * (v428plugprofilecut). */
+    plug_profile_layer: string;
     pocket_depth_mm: number;
     proud_mm: number;
     /** Multi-part split only (VCd, v428inlaymultipart):

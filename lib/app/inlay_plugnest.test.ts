@@ -306,7 +306,19 @@ describe("plug nesting adjudication at the split seam", () => {
         operation: name.endsWith("PROFILE_THRU") ? "profile" : "vcarve",
         start_depth: start, cut_depth: cut, depth_total: start + cut,
         floor_z: 12 - (start + cut), segment_count: 4,
-        est: { bbox_mm: b, ...(role ? { inlay_pair: pair(role) } : {}) },
+        est: {
+          bbox_mm: b,
+          perimeter_mm: 2 * ((b[2]! - b[0]!) + (b[3]! - b[1]!)),
+          area_mm2: (b[2]! - b[0]!) * (b[3]! - b[1]!),
+          min_width_mm: Math.min(b[2]! - b[0]!, b[3]! - b[1]!),
+          ...(role
+            ? {
+                vbit_angle_deg: 90,
+                vbit_dia_mm: role === "male" ? 6 : 8,
+                inlay_pair: pair(role),
+              }
+            : {}),
+        },
       });
       layers.push(
         layer(male, "male", bbox, 1, 3),

@@ -71,6 +71,7 @@ import {
   layout,
   orient,
   plan,
+  toolplanSettings,
   type PartsConfig,
 } from "../pipeline/index.ts";
 import type { CheckJob } from "./format.ts";
@@ -353,7 +354,15 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
   const maybeSplitInlay = (
     assembledJob: Record<string, unknown>,
   ): Record<string, unknown> => {
-    plugSplitRef.current = splitInlayPlugJob({ tmpDir: tmp, outdir, job: assembledJob });
+    plugSplitRef.current = splitInlayPlugJob({
+      tmpDir: tmp, outdir, job: assembledJob,
+      // The plug profile cut re-plans under the run's
+      // toolplan settings (v428plugprofilecut).
+      settings: toolplanSettings(
+        args.config.toolplan, args.config.cut_direction,
+        args.config.grain_direction, args.config.tool_crib,
+      ),
+    });
     return plugSplitRef.current ? plugSplitRef.current.femaleJob : assembledJob;
   };
   const swapPlugIntoPlace = (): void => {

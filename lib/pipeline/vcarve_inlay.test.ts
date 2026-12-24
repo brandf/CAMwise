@@ -385,7 +385,10 @@ describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
         (l: Obj) => l.layer.endsWith("VCARVE_D4.00_MALE"),
       );
       expect(male).toBeDefined();
-      expect(plugJob.layers).toHaveLength(1);
+      // Male + tabbed profile cut last (v428plugprofilecut).
+      expect(plugJob.layers).toHaveLength(2);
+      expect(plugJob.layers[1].layer).toEndWith("_PLUG_PROFILE");
+      expect(plugJob.layers[1].operation).toBe("profile");
       expect(plugJob.stock.thickness).toBe(INLAY.plug_stock_mm);
       expect(on.job.inlay_pair_job.pair_sha256).toBe(
         plugJob.inlay_pair_job.pair_sha256,

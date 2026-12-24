@@ -173,8 +173,15 @@ describe("multi-part inlay pair e2e (2 signs + plain -> female sheet + nested pl
       // Plug: flat nested sheet, male layers only, own stock.
       expect(plug.parts).toBeUndefined();
       expect(plug.layout).toBeUndefined();
-      expect(layerNames(plug).length).toBe(2);
-      expect(layerNames(plug).every((n: string) => n.endsWith("_MALE"))).toBe(true);
+      // Every plug profiled (v428plugprofilecut): 2 males +
+      // 2 tabbed profile layers, profiles last.
+      expect(layerNames(plug).length).toBe(4);
+      expect(
+        layerNames(plug).filter((n: string) => n.endsWith("_MALE")).length,
+      ).toBe(2);
+      expect(
+        layerNames(plug).filter((n: string) => n.endsWith("_PLUG_PROFILE")).length,
+      ).toBe(2);
       expect(plug.job_id).toBe("sheet-job-inlay-plug");
       expect(plug.stock.thickness).toBe(18);
       expect(plug.stock.z_max).toBe(18);
@@ -187,7 +194,9 @@ describe("multi-part inlay pair e2e (2 signs + plain -> female sheet + nested pl
         readFileSync(join(plugDir, "manifest.txt"), "utf-8"),
       ).not.toContain("_FEMALE");
       expect(existsSync(join(plugDir, "parts"))).toBe(false);
-      for (const male of plug.layers) {
+      for (const male of plug.layers.filter(
+        (l: Obj) => l.layer.endsWith("_MALE"),
+      )) {
         expect(male.start_depth).toBe(1);
         expect(male.cut_depth).toBe(3);
         expect(male.floor_z).toBe(14);
@@ -199,7 +208,9 @@ describe("multi-part inlay pair e2e (2 signs + plain -> female sheet + nested pl
         expect(y1).toBeLessThanOrEqual(plug.stock.y_max - 10);
       }
       // Placements do not overlap (gap between plug bboxes).
-      const [a, b] = plug.layers.map((l: Obj) => l.est.bbox_mm);
+      const [a, b] = plug.layers
+        .filter((l: Obj) => l.layer.endsWith("_MALE"))
+        .map((l: Obj) => l.est.bbox_mm);
       const overlapX = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
       const overlapY = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
       expect(overlapX <= -10 || overlapY <= -10).toBe(true);
@@ -274,7 +285,8 @@ describe("multi-part inlay pair e2e (2 signs + plain -> female sheet + nested pl
       );
       await cmdRerun(ctx, { job_dir: femaleDir });
       expect(layerNames(readJob(femaleDir)).some((n: string) => n.endsWith("_MALE"))).toBe(false);
-      expect(layerNames(readJob(plugDir)).length).toBe(2);
+      // 2 males + 2 profile cuts after re-split.
+      expect(layerNames(readJob(plugDir)).length).toBe(4);
       expect(readJob(plugDir).stock.thickness).toBe(18);
 
       // Inlay off: plain multi-part sheet, no plug, same

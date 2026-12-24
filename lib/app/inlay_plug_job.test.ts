@@ -70,6 +70,7 @@ import {
 } from "./commands.ts";
 import { splitInlayPlugJob } from "./inlay_plug_job.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
+import { writeDxf } from "../geometry/index.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const SCRATCH = join(REPO, "..", "tmp-scratch");
@@ -147,8 +148,16 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
       expect(
         readFileSync(join(femaleDir, "manifest.txt"), "utf-8"),
       ).not.toContain("_MALE");
-      // Plug job: male only, on its own 18 mm stock.
-      expect(layerNames(plug)).toEqual(["VCARVE_D4.00_MALE"]);
+      // Plug job: male + tabbed profile cut last
+      // (v428plugprofilecut), on its own 18 mm stock.
+      expect(layerNames(plug)).toEqual([
+        "VCARVE_D4.00_MALE", "VCARVE_D4.00_PLUG_PROFILE",
+      ]);
+      const plugProfile = plug.layers[1];
+      expect(plugProfile.operation).toBe("profile");
+      expect(plugProfile.start_depth).toBe(0);
+      expect(plugProfile.cut_depth).toBe(18);
+      expect(plugProfile.floor_z).toBe(0);
       expect(plug.job_id).toBe("sign-job-inlay-plug");
       expect(plug.stock.thickness).toBe(18);
       expect(plug.stock.z_max).toBe(18);
@@ -166,6 +175,9 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
       expect(
         readFileSync(join(plugDir, "manifest.txt"), "utf-8"),
       ).not.toContain("PROFILE_THRU");
+      expect(
+        readFileSync(join(plugDir, "manifest.txt"), "utf-8"),
+      ).toContain("# tabs: VCARVE_D4.00_PLUG_PROFILE|");
       // Plug bbox offset = glue gap, measured.
       const femaleLayer = female.layers[0];
       expect(male.est.bbox_mm[0] - femaleLayer.est.bbox_mm[0]).toBeCloseTo(0.5, 3);
@@ -187,13 +199,16 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
       expect(pp.parameters).toEqual(INLAY);
       expect(fp.female_layers).toEqual(["VCARVE_D4.00_FEMALE"]);
       expect(pp.male_layers).toEqual(["VCARVE_D4.00_MALE"]);
+      expect(pp.plug_profile_layers).toEqual(["VCARVE_D4.00_PLUG_PROFILE"]);
+      expect(fp.plug_profile_layers).toEqual(pp.plug_profile_layers);
       expect(
         female.flags.some((f: string) => f.includes("inlay_plug_job:")),
       ).toBe(true);
       expect(
         plug.flags.some((f: string) => f.includes("inlay_plug_job:")),
       ).toBe(true);
-      // Tool plans filtered per side.
+      // Female tool plan filtered; plug tool plan re-planned
+      // with the profile entry last and tabbed.
       const fChosen = female.tool_plan.plans.find(
         (p: Obj) => p.id === female.tool_plan.chosen,
       );
@@ -202,8 +217,13 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
       const pChosen = plug.tool_plan.plans.find(
         (p: Obj) => p.id === plug.tool_plan.chosen,
       );
-      expect(pChosen.layers.map((l: Obj) => l.layer)).toEqual(["VCARVE_D4.00_MALE"]);
+      expect(pChosen.layers.map((l: Obj) => l.layer)).toEqual([
+        "VCARVE_D4.00_MALE", "VCARVE_D4.00_PLUG_PROFILE",
+      ]);
       expect(pChosen.layers[0].tool_id).toBe("VB90-6.00");
+      expect(pChosen.layers[0].tabs).toBeNull();
+      expect(pChosen.layers[1].operation).toBe("profile");
+      expect(pChosen.layers[1].tabs.count).toBeGreaterThanOrEqual(2);
       expect(pChosen.tools.map((t: Obj) => t.tool_number)).toEqual(
         pChosen.tools.map((_: Obj, i: number) => i + 1),
       );
@@ -254,6 +274,24 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
       expect(maleOps.length).toBeGreaterThan(0);
       expect(Math.max(...maleOps.map((o: Obj) => o.z_top_mm))).toBeCloseTo(17, 3);
       expect(Math.min(...maleOps.map((o: Obj) => o.z_bottom_mm))).toBeCloseTo(14, 3);
+      // Plug profile ops fly last (profile-last invariant),
+      // through the full plug stock, with tabs.
+      const plugOps = plugAfter.toolpaths.operations.filter(
+        (o: Obj) => o.moves.length > 0,
+      );
+      const profileOps = plugOps.filter(
+        (o: Obj) => o.layer === "VCARVE_D4.00_PLUG_PROFILE",
+      );
+      expect(profileOps.length).toBeGreaterThan(0);
+      expect(
+        plugOps.slice(plugOps.indexOf(profileOps[0])).every(
+          (o: Obj) => o.operation === "profile",
+        ),
+      ).toBe(true);
+      expect(Math.min(...profileOps.map((o: Obj) => o.z_bottom_mm))).toBeCloseTo(0, 3);
+      expect(
+        profileOps.some((o: Obj) => (o.tabs?.count ?? 0) >= 2),
+      ).toBe(true);
 
       // Rerun of the plug job refuses by name; rerun of the
       // female job regenerates the pair and re-splits.
@@ -265,7 +303,9 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
         "VCARVE_D4.00_FEMALE",
         "PROFILE_THRU",
       ]);
-      expect(layerNames(readJob(plugDir))).toEqual(["VCARVE_D4.00_MALE"]);
+      expect(layerNames(readJob(plugDir))).toEqual([
+        "VCARVE_D4.00_MALE", "VCARVE_D4.00_PLUG_PROFILE",
+      ]);
       expect(readJob(plugDir).stock.thickness).toBe(18);
 
       // Inlay off: plain job, no plug sibling, no provenance.
@@ -296,7 +336,23 @@ describe("inlay plug split hostile refusals", () => {
     const tmpDir = join(dir, "tmp");
     mkdirSync(join(tmpDir, "inputs"), { recursive: true });
     writeFileSync(join(tmpDir, "inputs", "config.json"), "{}");
-    writeFileSync(join(tmpDir, "sign.dxf"), "0\nEOF\n");
+    // Real male/female outline entities: the split reads
+    // the male outline for the plug profile cut
+    // (v428plugprofilecut).
+    const rect = (layer: string, x0: number, y0: number, x1: number, y1: number) => ([
+      { layer, type: "LINE" as const, x1: x0, y1: y0, x2: x1, y2: y0 },
+      { layer, type: "LINE" as const, x1: x1, y1: y0, x2: x1, y2: y1 },
+      { layer, type: "LINE" as const, x1: x1, y1: y1, x2: x0, y2: y1 },
+      { layer, type: "LINE" as const, x1: x0, y1: y1, x2: x0, y2: y0 },
+    ]);
+    const ents = [
+      ...rect("VCARVE_D4.00_MALE", 30.5, 33.5, 89.5, 56.5),
+      ...rect("VCARVE_D4.00_FEMALE", 30, 33, 90, 57),
+    ];
+    writeFileSync(
+      join(tmpDir, "sign.dxf"),
+      writeDxf(ents, [...new Set(ents.map((e) => e.layer))]),
+    );
     writeFileSync(
       join(tmpDir, "manifest.txt"),
       "# dxf: sign.dxf\n# plan: A\n" +
@@ -327,13 +383,21 @@ describe("inlay plug split hostile refusals", () => {
           layer: "VCARVE_D4.00_MALE", operation: "vcarve",
           start_depth: 1, cut_depth: 3, depth_total: 4, floor_z: 8,
           segment_count: 4,
-          est: { bbox_mm: [30.5, 33.5, 89.5, 56.5], inlay_pair: pair("male") },
+          est: {
+            bbox_mm: [30.5, 33.5, 89.5, 56.5], perimeter_mm: 164,
+            area_mm2: 1357, min_width_mm: 23,
+            vbit_angle_deg: 90, vbit_dia_mm: 6, inlay_pair: pair("male"),
+          },
         },
         {
           layer: "VCARVE_D4.00_FEMALE", operation: "vcarve",
           start_depth: 0, cut_depth: 4, depth_total: 4, floor_z: 8,
           segment_count: 4,
-          est: { bbox_mm: [30, 33, 90, 57], inlay_pair: pair("female") },
+          est: {
+            bbox_mm: [30, 33, 90, 57], perimeter_mm: 168,
+            area_mm2: 1440, min_width_mm: 24,
+            vbit_angle_deg: 90, vbit_dia_mm: 8, inlay_pair: pair("female"),
+          },
         },
       ],
       tool_plan: {
@@ -396,6 +460,9 @@ describe("inlay plug split hostile refusals", () => {
       j.parts = [{ name: "P01_P01", z_top: 12, layers: [] }];
       j.layout = [];
     });
+    // Strip the male outline from the DXF: no male geometry
+    // to nest or profile.
+    writeFileSync(join(tmpDir, "sign.dxf"), "0\nEOF\n");
     expect(() => splitInlayPlugJob({ tmpDir, outdir, job })).toThrow(
       /inlay_plug_job_unsupported_shape/,
     );

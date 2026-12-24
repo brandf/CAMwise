@@ -29,9 +29,9 @@
 // planner counts changes; cutting/change/total recomputed;
 // inter-entry travel dropped, never repriced wrong), and
 // manifest.txt / manifest_plan_<id>.txt / report.md are
-// rewritten per side. The DXF is copied verbatim to both
-// (no entity round-trip risk; job + manifest select the
-// layers each setup cuts). Both jobs carry inlay_pair_job
+// rewritten per side. The female DXF is copied verbatim;
+// the plug DXF carries only the male entities plus their
+// profile copies (below). Both jobs carry inlay_pair_job
 // provenance (role, pair hash, both job ids/dirs, layers,
 // parameters) and a split flag naming the sibling setup;
 // each then runs toolpaths -> gcode (own .nc + setup
@@ -65,7 +65,26 @@
 // plug job is one-sided flat (no flip/bottom/side-B state
 // rides into it), provenance records female_flip. A plug
 // pack that cannot fit the given material refuses
-// inlay_plug_job_plug_oversize. A pair with toolpaths
+// inlay_plug_job_plug_oversize.
+//
+// Plug profile cut (v428plugprofilecut): the plug job also
+// carries one profile layer per male plug,
+// `<base>_PLUG_PROFILE`, around the male outline at its
+// plug-sheet placement, through the full plug stock —
+// without it the plug is never released from plug stock
+// and the operator hand-saws it out. The plug layers are
+// re-planned through the normal planner (planTools with
+// the run's toolplan settings: profile entries last, tabs
+// on every profile, tab thickness capped at half the plug
+// stock), the plug manifest is regenerated from that plan
+// (# tabs + profile lines), and the plug DXF duplicates
+// the male outline entities onto the profile layer. The
+// profile kerf (chosen tool diameter outward from the
+// outline) must fit the plug stock/sheet and clear
+// neighbouring plugs; a profile that cannot fit refuses
+// inlay_plug_job_plug_profile_oversize by name before any
+// swap. Female job and DXF are byte-identical to the
+// pre-profile split. A pair with toolpaths
 // already generated, or a shape the split cannot prove
 // (malformed sheet assignment, flip registration
 // refused/not-ready, a pair layer on side B,
@@ -86,8 +105,10 @@ import {
   extractEntities, writeDxf, type DxfEntity,
 } from "../geometry/index.ts";
 import {
-  adjudicateNesting, formatToolPlanReport, packNested,
-  PackError, polygonArea, type NestPolygon, type NestRect,
+  adjudicateNesting, choosePlan, formatToolPlanReport,
+  manifestTxt, packNested, PackError, planTools, polygonArea,
+  TOOLPLAN_DEFAULTS, type NestPolygon, type NestRect,
+  type PlanInputLayer, type ToolplanSettings,
 } from "../pipeline/index.ts";
 import {
   canonicalJsonBytes, collectOutputs, makeTempSibling,
@@ -364,17 +385,25 @@ function publishSide(
   title: string,
   inventorySection: string,
   provenanceLines: string[],
+  /** Regenerated manifests by plan id (the plug side's
+   * re-plan, v428plugprofilecut): written verbatim instead
+   * of filtering the assembled manifest. */
+  manifestOverride?: Map<string, string>,
 ): void {
   const kept = new Set<string>((job.layers as Obj[]).map((l) => l.layer));
   const plans = (job.tool_plan?.plans ?? []) as Obj[];
   const written = new Set<string>();
   for (const plan of plans) {
+    const override = manifestOverride?.get(plan.id);
     const original = manifestByPlan.get(plan.id);
-    if (original === undefined) continue;
+    if (override === undefined && original === undefined) continue;
     const file = plan.id === job.tool_plan.chosen
       ? "manifest.txt"
       : `manifest_plan_${plan.id}.txt`;
-    writeFileSync(join(dir, file), filterManifest(original, plan, kept));
+    writeFileSync(
+      join(dir, file),
+      override ?? filterManifest(original!, plan, kept),
+    );
     written.add(file);
   }
   for (const entry of readdirSync(dir)) {
@@ -450,9 +479,10 @@ function readPlugDxf(
   if (!file) {
     fail(
       "inlay_plug_job_unsupported_shape",
-      `inlay_plug_job_unsupported_shape: the multi-part inlay job carries ` +
+      `inlay_plug_job_unsupported_shape: the inlay job carries ` +
         `${dxfs.length} root DXF file(s) and the manifest names ` +
-        `${named ?? "none"} — the male plug geometry cannot be nested; ` +
+        `${named ?? "none"} — the male plug geometry cannot be placed ` +
+        `or profiled; ` +
         `refusing to emit a plug job`,
     );
   }
@@ -477,7 +507,7 @@ function readPlugDxf(
       fail(
         "inlay_plug_job_unsupported_shape",
         `inlay_plug_job_unsupported_shape: male plug layer ${ent.layer} carries ` +
-          `${ent.ent} DXF geometry the plug nesting cannot translate — ` +
+          `${ent.ent} DXF geometry the plug split cannot translate — ` +
           `refusing to emit a plug job`,
       );
     }
@@ -488,7 +518,7 @@ function readPlugDxf(
       fail(
         "inlay_plug_job_unsupported_shape",
         `inlay_plug_job_unsupported_shape: male plug layer ${male.name} has ` +
-          `no entities in ${file} — the plug cannot be nested; refusing to ` +
+          `no entities in ${file} — the plug cannot be placed or profiled; refusing to ` +
           `emit a plug job`,
       );
     }
@@ -929,20 +959,162 @@ function packPlugs(
   };
 }
 
-/** Transform the male layers' DXF entities to their nested
- * plug placements (VCd translation, VCe quadrant rotation
+/** The plug profile layer name for one male plug
+ * (v428plugprofilecut): `<base>_PLUG_PROFILE`, the base
+ * carrying any part prefix (`P01_P01__VCARVE_D4.00` ->
+ * `P01_P01__VCARVE_D4.00_PLUG_PROFILE`). Not a THROUGH_CUT
+ * name: the generator offsets it outward as an outer
+ * profile, tool disc in the waste frame, plug wall on the
+ * male outline. */
+const plugProfileName = (male: PairLayer): string =>
+  `${male.base}_PLUG_PROFILE`;
+
+/** Perimeter of the male outline entities (the profile
+ * layer's est.perimeter_mm — the planner's tab tiers and
+ * estProfile read it). LINE lengths, ARC/CIRCLE arc
+ * lengths, LWPOLYLINE segment lengths (closing segment
+ * when closed; bulge arcs priced as their chords — the
+ * outline polygon fallback already names bulged outlines
+ * bbox-fallback for nesting, and the chord sum is the
+ * conservative tab-tier input). */
+function outlinePerimeterMm(ents: DxfEntity[]): number {
+  let perim = 0;
+  for (const ent of ents) {
+    if (ent.type === "LINE") {
+      perim += Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1);
+    } else if (ent.type === "CIRCLE") {
+      perim += 2 * Math.PI * ent.r;
+    } else if (ent.type === "ARC") {
+      let sweep = ((ent.a1 - ent.a0) % 360 + 360) % 360;
+      if (sweep === 0) sweep = 360;
+      perim += ent.r * sweep * Math.PI / 180;
+    } else if (ent.type === "LWPOLYLINE") {
+      const pts = ent.closed && ent.pts.length > 1
+        ? [...ent.pts, ent.pts[0]!]
+        : ent.pts;
+      for (let i = 1; i < pts.length; i++) {
+        perim += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+      }
+    }
+  }
+  return perim;
+}
+
+
+/** Placed outline polygon for one plug (v428plugprofilecut
+ * neighbour-kerf check): the chained male outline in
+ * footprint frame transformed to its placement, or the
+ * placement bbox rect when the outline does not chain
+ * (the bbox-fallback form nesting already names). True-
+ * shape interlocked plugs have overlapping bboxes but
+ * outline distance = the pack gap, so the kerf check must
+ * measure outlines, never bboxes. */
+function placedOutlinePolygon(
+  pl: PlugPlacement,
+  ents: DxfEntity[],
+): [number, number][] {
+  const poly = plugOutlinePolygon(ents, pl.bbox);
+  const w = pl.bbox[2] - pl.bbox[0];
+  const d = pl.bbox[3] - pl.bbox[1];
+  const pts: [number, number][] = poly ?? [
+    [0, 0], [w, 0], [w, d], [0, d],
+  ];
+  return pts.map(([fx, fy]): [number, number] => {
+    switch (((pl.rotate % 360) + 360) % 360) {
+      case 90: return [pl.x + (d - fy), pl.y + fx];
+      case 180: return [pl.x + (w - fx), pl.y + (d - fy)];
+      case 270: return [pl.x + fy, pl.y + (w - fx)];
+      default: return [pl.x + fx, pl.y + fy];
+    }
+  });
+}
+
+/** Minimum distance between two closed outline polygons
+ * (0 when they touch, cross, or one contains the other —
+ * a kerf reaching either way gouges the neighbour). */
+function outlineDistanceMm(
+  a: [number, number][],
+  b: [number, number][],
+): number {
+  const ptSeg = (
+    p: [number, number], q: [number, number], r: [number, number],
+  ): number => {
+    const dx = r[0] - q[0];
+    const dy = r[1] - q[1];
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0
+      ? Math.max(0, Math.min(1, ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / len2))
+      : 0;
+    return Math.hypot(p[0] - (q[0] + t * dx), p[1] - (q[1] + t * dy));
+  };
+  const inside = (p: [number, number], poly: [number, number][]): boolean => {
+    let hit = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i]!;
+      const [xj, yj] = poly[j]!;
+      if ((yi > p[1]) !== (yj > p[1]) &&
+          p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) {
+        hit = !hit;
+      }
+    }
+    return hit;
+  };
+  if (a.length > 0 && b.length > 0 &&
+      (inside(a[0]!, b) || inside(b[0]!, a))) {
+    return 0;
+  }
+  let best = Infinity;
+  for (let i = 0; i < a.length; i++) {
+    const a0 = a[i]!;
+    const a1 = a[(i + 1) % a.length]!;
+    for (let j = 0; j < b.length; j++) {
+      const b0 = b[j]!;
+      const b1 = b[(j + 1) % b.length]!;
+      // Segment distance via endpoint-to-segment minima is
+      // exact for non-crossing segments; crossing segments
+      // have an endpoint within the other segment's span
+      // only when they actually cross near an endpoint, so
+      // check crossing explicitly.
+      const d1 = (b1[0] - b0[0]) * (a0[1] - b0[1]) -
+        (b1[1] - b0[1]) * (a0[0] - b0[0]);
+      const d2 = (b1[0] - b0[0]) * (a1[1] - b0[1]) -
+        (b1[1] - b0[1]) * (a1[0] - b0[0]);
+      const d3 = (a1[0] - a0[0]) * (b0[1] - a0[1]) -
+        (a1[1] - a0[1]) * (b0[0] - a0[0]);
+      const d4 = (a1[0] - a0[0]) * (b1[1] - a0[1]) -
+        (a1[1] - a0[1]) * (b1[0] - a0[0]);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+          ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+        return 0;
+      }
+      best = Math.min(
+        best,
+        ptSeg(a0, b0, b1), ptSeg(a1, b0, b1),
+        ptSeg(b0, a0, a1), ptSeg(b1, a0, a1),
+      );
+      if (best === 0) return 0;
+    }
+  }
+  return best;
+}
+
+/** Transform the male layers' DXF entities to their plug
+ * placements (VCd translation, VCe quadrant rotation
  * about the male bbox frame: 90 deg maps footprint-frame
  * (x, y) to (d - y, x), 180 to (w - x, d - y), 270 to
  * (y, w - x) — the rotateNestPolygon frame the packer
- * placed). The female DXF stays verbatim; the plug DXF
- * carries only male entities at plug-sheet coordinates. */
+ * placed; single-part placements are the identity). The
+ * female DXF stays verbatim; the plug DXF carries the
+ * male entities plus a copy of each outline on its
+ * `<base>_PLUG_PROFILE` layer (v428plugprofilecut) at
+ * plug-sheet coordinates — no female/profile geometry. */
 function transformedPlugDxf(
   file: string,
   dxfByMale: Map<string, DxfEntity[]>,
-  pack: PlugPack,
+  placements: PlugPlacement[],
 ): { file: string; text: string } {
   const out: DxfEntity[] = [];
-  for (const pl of pack.placements) {
+  for (const pl of placements) {
     const w = pl.bbox[2] - pl.bbox[0];
     const d = pl.bbox[3] - pl.bbox[1];
     const pt = (x: number, y: number): [number, number] => {
@@ -955,22 +1127,23 @@ function transformedPlugDxf(
         default: return [pl.x + fx, pl.y + fy];
       }
     };
+    const moved: DxfEntity[] = [];
     for (const ent of dxfByMale.get(pl.male.name)!) {
       if (ent.type === "LINE") {
         const [x1, y1] = pt(ent.x1, ent.y1);
         const [x2, y2] = pt(ent.x2, ent.y2);
-        out.push({ ...ent, x1, y1, x2, y2 });
+        moved.push({ ...ent, x1, y1, x2, y2 });
       } else if (ent.type === "CIRCLE") {
         const [cx, cy] = pt(ent.cx, ent.cy);
-        out.push({ ...ent, cx, cy });
+        moved.push({ ...ent, cx, cy });
       } else if (ent.type === "ARC") {
         const [cx, cy] = pt(ent.cx, ent.cy);
-        out.push({
+        moved.push({
           ...ent, cx, cy,
           a0: ent.a0 + pl.rotate, a1: ent.a1 + pl.rotate,
         });
       } else if (ent.type === "LWPOLYLINE") {
-        out.push({
+        moved.push({
           ...ent,
           pts: ent.pts.map((p) => {
             const [x, y] = pt(p.x, p.y);
@@ -979,10 +1152,17 @@ function transformedPlugDxf(
         });
       }
     }
+    out.push(...moved);
+    // The profile outline is the male outline itself: the
+    // same entities on the profile layer.
+    const profileName = plugProfileName(pl.male);
+    for (const ent of moved) out.push({ ...ent, layer: profileName });
   }
   return {
     file,
-    text: writeDxf(out, pack.placements.map((pl) => pl.male.name)),
+    text: writeDxf(out, placements.flatMap((pl) => [
+      pl.male.name, plugProfileName(pl.male),
+    ])),
   };
 }
 
@@ -998,8 +1178,16 @@ export function splitInlayPlugJob(args: {
   tmpDir: string;
   outdir: string;
   job: Obj;
+  /** The run's toolplan settings (v428plugprofilecut):
+   * the plug layers re-plan through planTools under the
+   * same settings the assembled job was planned with, so
+   * the profile tool/tabs obey the operator's config.
+   * Absent (direct split-seam callers): planner defaults. */
+  settings?: ToolplanSettings;
 }): InlaySplitResult | null {
   const { tmpDir, job } = args;
+  const settings: ToolplanSettings = args.settings ??
+    { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
   const outdir = resolve(args.outdir);
   const pairs = pairLayers(job);
   if (pairs.length === 0) return null;
@@ -1214,13 +1402,42 @@ export function splitInlayPlugJob(args: {
   // VCd/VCe: read the male DXF outlines and adjudicate
   // the plug pack before anything is written — an
   // oversize/degenerate pack refuses with no partial plug.
-  const plugDxfRead = multipart ? readPlugDxf(tmpDir, males) : null;
+  // The outlines are read single-part too
+  // (v428plugprofilecut): the profile cut flies them, so
+  // missing male geometry refuses by name there as well.
+  const plugDxfRead = readPlugDxf(tmpDir, males);
   const plugPack = multipart
-    ? packPlugs(job, males, plugDxfRead!.byMale)
+    ? packPlugs(job, males, plugDxfRead.byMale)
     : null;
+  // Plug placements for every male: the adjudicated pack
+  // multi-part, the identity placement (same XY
+  // footprint/origin) single-part.
+  const plugPlacements: PlugPlacement[] = plugPack
+    ? plugPack.placements
+    : males.map((male) => {
+        const bbox = male.layer.est?.bbox_mm;
+        if (
+          !Array.isArray(bbox) || bbox.length !== 4 ||
+          bbox.some((v: unknown) => typeof v !== "number" || !Number.isFinite(v)) ||
+          !(bbox[2] > bbox[0]) || !(bbox[3] > bbox[1])
+        ) {
+          fail(
+            "inlay_plug_job_unsupported_shape",
+            `inlay_plug_job_unsupported_shape: male plug layer ${male.name} carries ` +
+              `a degenerate bbox ${JSON.stringify(bbox ?? null)} — the plug profile ` +
+              `cannot be placed on plug stock; refusing to emit a plug job`,
+          );
+        }
+        const bb = bbox as [number, number, number, number];
+        return {
+          male, bbox: bb, x: bb[0], y: bb[1],
+          w: bb[2] - bb[0], d: bb[3] - bb[1], rotate: 0,
+        };
+      });
   const placementByMale = new Map(
-    (plugPack?.placements ?? []).map((pl) => [pl.male.name, pl]),
+    plugPlacements.map((pl) => [pl.male.name, pl]),
   );
+  const plugProfileNames = males.map((m) => plugProfileName(m));
   const plugSheet = plugPack
     ? { x: ceil10(plugPack.sheetW), y: ceil10(plugPack.sheetH) }
     : null;
@@ -1308,6 +1525,7 @@ export function splitInlayPlugJob(args: {
         layer: m.name, bbox_mm: m.layer.est?.bbox_mm ?? null,
         pocket_depth_mm: m.pair.pocket_depth_mm, proud_mm: m.pair.proud_mm,
       })),
+      plug_profile_layers: plugProfileNames,
       ...(plugLayoutRecord ? { plug_layout: plugLayoutRecord } : {}),
       ...(femaleSheets ? { female_sheets: femaleSheets } : {}),
       ...(femaleFlip ? { female_flip: femaleFlip } : {}),
@@ -1323,6 +1541,7 @@ export function splitInlayPlugJob(args: {
     plug_job_dir: plugJobId,
     female_layers: femaleNames,
     male_layers: maleNames,
+    plug_profile_layers: plugProfileNames,
     parameters,
     pairs: males.map((m) => {
       const female = females.find((f) => f.base === m.base)!;
@@ -1330,6 +1549,7 @@ export function splitInlayPlugJob(args: {
       return {
         female_layer: `${m.base}_FEMALE`,
         male_layer: m.name,
+        plug_profile_layer: plugProfileName(m),
         pocket_depth_mm: m.pair.pocket_depth_mm,
         proud_mm: m.pair.proud_mm,
         ...(multipart
@@ -1406,7 +1626,11 @@ export function splitInlayPlugJob(args: {
       `as the female blank, glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, ` +
       `backing ${fmt(backing)} mm remains); glue into the female pocket proud ` +
       `${fmt(Math.max(0, proud))} mm, sand flush after glue-up; rerun the female job ` +
-      `to regenerate the pair (this plug job does not rerun alone)`) + sheetClause + flipClause;
+      `to regenerate the pair (this plug job does not rerun alone)`) +
+    `; profile cut ${plugProfileNames.join(", ")} flies last with tabs through ` +
+    `the full ${fmt(plugStock)} mm plug stock, releasing ${males.length === 1 ? "the plug" : "each plug"} ` +
+    `from the plug stock — sever the tabs by hand, no hand-sawing the plug out` +
+    sheetClause + flipClause;
   const keepFlags = ((job.flags ?? []) as string[]).filter(
     (f) => !/^(\[[^\]]+\] )?inlay_pair:/.test(f),
   );
@@ -1440,32 +1664,62 @@ export function splitInlayPlugJob(args: {
     if (idx !== -1) inventorySection = text.slice(idx);
   }
   const stem = basename(String(job.source_step ?? "sign")).replace(/\.step$/i, "");
-  // VCd/VCe: transform the male DXF geometry to the
-  // adjudicated placements before anything is written.
-  const plugDxf = plugPack && plugDxfRead
-    ? transformedPlugDxf(plugDxfRead.file, plugDxfRead.byMale, plugPack)
-    : null;
+  // Transform the male DXF geometry to the plug placements
+  // before anything is written (VCd/VCe adjudicated pack,
+  // identity single-part), with the profile outline copies
+  // (v428plugprofilecut).
+  const plugDxf = transformedPlugDxf(
+    plugDxfRead.file, plugDxfRead.byMale, plugPlacements,
+  );
 
-  // Plug job: male layers only, on plug stock. Multi-part
-  // (VCd): a flat nested sheet — layers translated to their
-  // placements, part/layout/spacing records dropped (the
-  // provenance record carries the part mapping).
+  // Plug job: male layers + one tabbed profile layer per
+  // plug (v428plugprofilecut, profile last), on plug stock.
+  // Multi-part (VCd): a flat nested sheet — layers
+  // translated to their placements, part/layout/spacing
+  // records dropped (the provenance record carries the
+  // part mapping).
   const plugJob: Obj = clone(job);
   plugJob.job_id = plugJobId;
-  plugJob.layers = males.map((m) => {
+  const malePlugLayers = males.map((m) => {
     const layer = clone(m.layer);
     const depthTotal = layer.depth_total ?? layer.start_depth + layer.cut_depth;
     layer.floor_z = round3(plugStock - depthTotal);
-    const pl = placementByMale.get(m.name);
-    if (pl) {
-      delete layer.part;
-      layer.est = {
-        ...layer.est,
-        bbox_mm: [round3(pl.x), round3(pl.y), round3(pl.x + pl.w), round3(pl.y + pl.d)],
-      };
-    }
+    const pl = placementByMale.get(m.name)!;
+    delete layer.part;
+    layer.est = {
+      ...layer.est,
+      bbox_mm: [round3(pl.x), round3(pl.y), round3(pl.x + pl.w), round3(pl.y + pl.d)],
+    };
     return layer;
   });
+  const profilePlugLayers = males.map((m) => {
+    const pl = placementByMale.get(m.name)!;
+    const ents = plugDxfRead.byMale.get(m.name)!;
+    const polygon = plugOutlinePolygon(ents, pl.bbox);
+    return {
+      layer: plugProfileName(m),
+      operation: "profile",
+      start_depth: 0,
+      cut_depth: plugStock,
+      depth_total: plugStock,
+      floor_z: 0,
+      segment_count: ents.length,
+      est: {
+        bbox_mm: [
+          round3(pl.x), round3(pl.y),
+          round3(pl.x + pl.w), round3(pl.y + pl.d),
+        ],
+        perimeter_mm: round3(outlinePerimeterMm(ents)),
+        area_mm2: round3(
+          polygon !== null ? polygonArea(polygon) : pl.w * pl.d,
+        ),
+        min_width_mm: round3(Math.min(pl.w, pl.d)),
+        depth_mm: plugStock,
+        loop_count: 1,
+      },
+    } as Obj;
+  });
+  plugJob.layers = [...malePlugLayers, ...profilePlugLayers];
   if (plugPack && plugSheet) {
     plugJob.stock = {
       x_min: 0, x_max: plugSheet.x, y_min: 0, y_max: plugSheet.y,
@@ -1527,7 +1781,146 @@ export function splitInlayPlugJob(args: {
     ),
     plugFlag,
   ];
-  plugJob.tool_plan = filterToolPlan(job, new Set(maleNames));
+  // Re-plan the plug layers through the normal planner
+  // (v428plugprofilecut): the profile entries price and
+  // tab exactly like a normal part's outer profile
+  // (profile-last ordering, tabsForLayer tiers), under the
+  // run's toolplan settings with the tab thickness capped
+  // at half the plug stock (the tabsForLayer part-thickness
+  // rule, applied to the plug blank) and the endmill cap
+  // read off the smallest plug. A planner refusal (no
+  // usable V-bit on a male layer) refuses the split by
+  // name — never a plug job with a guessed plan.
+  const plugSettings: ToolplanSettings = {
+    ...settings,
+    tabs: {
+      ...settings.tabs,
+      thickness_mm: Math.min(
+        settings.tabs.thickness_mm ?? 3.0, 0.5 * plugStock,
+      ),
+    },
+  };
+  const plugMinDim = Math.min(
+    ...plugPlacements.map((pl) => Math.min(pl.w, pl.d)),
+  );
+  const replanned = planTools(
+    plugJob.layers as PlanInputLayer[],
+    plugSettings,
+    plugMinDim,
+    null,
+    null,
+    { placed: true },
+  );
+  if (replanned.plans.length === 0) {
+    fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: the plug layers cannot be planned ` +
+        `(${replanned.error ?? "no plan"}) — refusing to emit a plug job ` +
+        `with a guessed tool plan`,
+    );
+  }
+  const plugChosen = choosePlan(
+    replanned.plans, job.tool_plan?.chosen ?? null,
+  )!;
+  plugJob.tool_plan = {
+    chosen: plugChosen.id,
+    error: null,
+    plans: replanned.plans,
+  };
+  // Plug-stock bounds: the profile kerf (the chosen tool's
+  // full diameter outward from the outline — the disc sits
+  // one radius out and reaches one diameter) must fit the
+  // plug stock/sheet, and must not reach a neighbouring
+  // plug's outline. A profile that cannot fit refuses by
+  // name before any swap; the operator gives a larger plug
+  // blank / wider plug spacing, never a silent hand-saw.
+  const stockRect = {
+    x0: plugJob.stock.x_min ?? 0, y0: plugJob.stock.y_min ?? 0,
+    x1: plugJob.stock.x_max ?? 0, y1: plugJob.stock.y_max ?? 0,
+  };
+  const chosenTools = new Map(
+    (plugChosen.tools as Obj[]).map((t) => [t.id, t]),
+  );
+  for (const entry of plugChosen.layers as Obj[]) {
+    if (entry.operation !== "profile") continue;
+    const dia = chosenTools.get(entry.tool_id)?.dia_mm ?? 0;
+    const layer = profilePlugLayers.find((l) => l.layer === entry.layer)!;
+    const [bx0, by0, bx1, by1] = layer.est.bbox_mm as number[];
+    const clearances: [string, number][] = [
+      ["left", bx0! - stockRect.x0],
+      ["bottom", by0! - stockRect.y0],
+      ["right", stockRect.x1 - bx1!],
+      ["top", stockRect.y1 - by1!],
+    ];
+    for (const [side, clearance] of clearances) {
+      if (clearance < dia - 1e-9) {
+        fail(
+          "inlay_plug_job_plug_profile_oversize",
+          `inlay_plug_job_plug_profile_oversize: plug profile ${entry.layer} ` +
+            `outline sits ${fmt(clearance)} mm from the ${side} edge of the plug ` +
+            `stock (${fmt(stockRect.x1 - stockRect.x0)}x${fmt(stockRect.y1 - stockRect.y0)} mm) ` +
+            `but the profile kerf needs ${fmt(dia)} mm (${entry.tool_id}) of waste ` +
+            `frame for the cut and its tabs — give a larger plug blank or move ` +
+            `the pocket away from the blank edge; no partial plug job`,
+        );
+      }
+    }
+    for (const other of profilePlugLayers) {
+      if (other.layer === entry.layer) continue;
+      const [ox0, oy0, ox1, oy1] = other.est.bbox_mm as number[];
+      const gapX = Math.max(ox0! - bx1!, bx0! - ox1!);
+      const gapY = Math.max(oy0! - by1!, by0! - oy1!);
+      const bboxGap = Math.max(gapX, gapY);
+      // Bbox gap is only a pre-check: true-shape interlocked
+      // plugs overlap bboxes while their outlines sit a pack
+      // gap apart, so measure outline distance whenever the
+      // bboxes come within a kerf.
+      const gap = bboxGap >= dia
+        ? bboxGap
+        : outlineDistanceMm(
+            placedOutlinePolygon(
+              placementByMale.get(
+                males.find((m) => plugProfileName(m) === entry.layer)!.name,
+              )!,
+              plugDxfRead.byMale.get(
+                males.find((m) => plugProfileName(m) === entry.layer)!.name,
+              )!,
+            ),
+            placedOutlinePolygon(
+              placementByMale.get(
+                males.find((m) => plugProfileName(m) === other.layer)!.name,
+              )!,
+              plugDxfRead.byMale.get(
+                males.find((m) => plugProfileName(m) === other.layer)!.name,
+              )!,
+            ),
+          );
+      if (gap < dia - 1e-9) {
+        fail(
+          "inlay_plug_job_plug_profile_oversize",
+          `inlay_plug_job_plug_profile_oversize: plug profile ${entry.layer} ` +
+            `kerf (${fmt(dia)} mm, ${entry.tool_id}) would reach neighbouring ` +
+            `plug ${other.layer} ${fmt(Math.max(gap, 0))} mm away — widen the ` +
+            `plug spacing/gap so each profile kerf and its tabs fit between ` +
+            `plugs; no partial plug job`,
+        );
+      }
+    }
+  }
+  // Plug manifests regenerated from the re-plan (the
+  // assembled manifest has no profile lines to filter).
+  const plugManifestByPlan = new Map<string, string>(
+    (replanned.plans as Obj[]).map((plan) => [
+      plan.id,
+      manifestTxt(
+        plan as never,
+        plugJob.layers as PlanInputLayer[],
+        plugDxf.file,
+        plugSettings,
+        plugJob.flags,
+      ),
+    ]),
+  );
   plugJob.inlay_pair_job = record("plug");
 
   // Female job: every non-male layer, stock unchanged.
@@ -1594,12 +1987,14 @@ export function splitInlayPlugJob(args: {
     for (const stale of ["gcode", "sim"]) {
       rmSync(join(plugTmpDir, stale), { recursive: true, force: true });
     }
-    if (plugDxf) {
-      // Flat nested plug sheet: no per-part subdirs, and the
-      // DXF carries only the translated male entities.
+    if (multipart) {
+      // Flat nested plug sheet: no per-part subdirs.
       rmSync(join(plugTmpDir, "parts"), { recursive: true, force: true });
-      writeFileSync(join(plugTmpDir, plugDxf.file), plugDxf.text);
     }
+    // The plug DXF carries only the male outlines at their
+    // plug placements plus the profile copies — no female
+    // or female-profile geometry rides into the plug setup.
+    writeFileSync(join(plugTmpDir, plugDxf.file), plugDxf.text);
     publishSide(
       plugTmpDir, plugJob, manifestByPlan,
       `${stem} — VCarve inlay plug report`, inventorySection,
@@ -1610,8 +2005,12 @@ export function splitInlayPlugJob(args: {
         `- pair: ${pairSha256.slice(0, 16)} (sha256 ${pairSha256})`,
         `- plug stock: ${fmt(plugStock)} mm, glue gap ${fmt(glue)} mm, ` +
           `start depth ${fmt(start)} mm, backing ${backingText}`,
+        `- plug profile cut: ${plugProfileNames.join(", ")} last with tabs ` +
+          `through the full plug stock — sever the tabs by hand to release ` +
+          `${males.length === 1 ? "the plug" : "each plug"}`,
         ...provenanceExtra,
       ],
+      plugManifestByPlan,
     );
     if (multipart) {
       // Per-part subdirs are provenance for the female sheet:

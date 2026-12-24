@@ -140,6 +140,10 @@ export type CamwiseErrorName =
   // Multi-part inlay split (v428inlaymultipart, VCd): the
   // nested plug pack cannot fit the given material.
   | "inlay_plug_job_plug_oversize"
+  // Plug profile cut (v428plugprofilecut): the profile
+  // kerf around a plug outline cannot fit the plug
+  // stock/sheet (or would gouge a neighbouring plug).
+  | "inlay_plug_job_plug_profile_oversize"
   // planning
   | "fit_error"
   | "plan_failed"
