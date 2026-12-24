@@ -56,7 +56,6 @@
   "tool_change_seconds": 300
  },
  "two_sided": false,
- "true_shape_nesting": false,
  "stock_probe": false,
  "flip_probe": false,
  "finish_boundary_raster": false,

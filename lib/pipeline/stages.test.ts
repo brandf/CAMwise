@@ -328,11 +328,30 @@ describe("stages: eight_parts (no auto)", () => {
       expect(p.flip_x).toBe(false);
       expect(p.flip_y).toBe(false);
     }
-    // Same placements and suggested sheet as runMultiPart.
-    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
-      ref.layout.map((p: any) => [p.name, p.x_mm, p.y_mm]),
-    );
-    expect(job.suggested_material).toEqual(ref.suggested_material);
+    // v428nestdefault re-pin: the default nesting
+    // adjudication chooses the nested layout over the
+    // reference manifest's shelf row (yield 43.57 vs
+    // 40.43%, req 508.96x72.7 vs 548.6x72.7, suggested
+    // 540x110 vs the ref's 580x110; P01/P07 rotate 90,
+    // P02 180 — pack-90 geometry). Explicit
+    // true_shape_nesting:false reproduces the ref layout.
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm, p.rotate_z_deg])).toEqual([
+      ["P01_P01", 419.9, 21.35, 90],
+      ["P02_P02", 477.61, 21.696, 180],
+      ["P03_P03", 99.06, 21.35, 0],
+      ["P04_P04", 264.48, 21.35, 0],
+      ["P05_P05", 362.19, 21.35, 0],
+      ["P06_P06", 186.77, 21.35, 0],
+      ["P07_P07", 264.48, 59.06, 90],
+      ["P08_P08", 21.35, 21.35, 0],
+    ]);
+    expect(job.suggested_material).toEqual({ x: 540, y: 110, thickness: 30 });
+    expect(ref.suggested_material).toEqual({ x: 580, y: 110, thickness: 30 });
+    const nesting = (job as any).nesting;
+    expect(nesting.chosen).toBe("true_shape");
+    expect(nesting.defaulted).toBe(true);
+    expect(nesting.shelf.yield_pct).toBe(40.43);
+    expect(nesting.nested.yield_pct).toBe(43.57);
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
     // Cutting is the measured TS value (v426stagespins re-pin
@@ -366,9 +385,13 @@ describe("stages: eight_parts (no auto)", () => {
     // total 4587.5 == fresh five-job regen naive total
     // (full-pass-final bc961f5d).
     // v428adaptivedefault: cutting 3987.5 -> 3994.0 (+6.5 pocket morph pricing).
-    expectClose(a.cutting_seconds, 3994, 1e-6);
+    // v428nestdefault: cutting 3994.0 -> 4070.4 (+76.4:
+    // P01 facing 519.7 -> 586.2 rotated-90 raster rows,
+    // rest travel; sheet area -6.9% in exchange, named in
+    // the nesting record/flag).
+    expectClose(a.cutting_seconds, 4070.4, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4594, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4670.4, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -478,41 +501,36 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
     // Every classify flag carries its part's [prefix]
     // (orient() adds it, mirroring runMultiPart's
     // combinedFlags); the TOOL PLAN / REGISTRATION PINS
-    // flags added later stay unprefixed, as does the
+    // flags added later stay unprefixed, as do the
     // job-level THICKNESS OPTIONS flag (F3 7bfe7004,
     // v427stalepinbatch re-pin: eight_parts spans multiple
-    // thicknesses with no material given). Exactly one
-    // THICKNESS OPTIONS flag, and the loop completes so the
-    // coordinate assertions below actually run.
+    // thicknesses with no material given) and the
+    // TRUE-SHAPE NESTING flag (v428nestdefault: the default
+    // adjudication chose the nested layout). Exactly one
+    // of each, and the loop completes so the coordinate
+    // assertions below actually run.
     expect(
       job.flags.filter((f) => f.startsWith("THICKNESS OPTIONS:")).length,
     ).toBe(1);
+    expect(
+      job.flags.filter((f) => f.startsWith("TRUE-SHAPE NESTING:")).length,
+    ).toBe(1);
     for (const f of job.flags) {
       if (f.startsWith("THICKNESS OPTIONS:")) continue;
+      if (f.startsWith("TRUE-SHAPE NESTING:")) continue;
       expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
     }
-    // The 2 dp coordinate pairs translate exactly (the
-    // classifier rounds the local face centre to 2 dp, so the
-    // sheet value is exact).
-    expect(job.flags[1]).toBe(ref.flags[1]);
-    expect(job.flags[5]).toBe(ref.flags[5]);
-    expect(job.flags[1]).toContain("(352.15,41.35)");
-    expect(job.flags[5]).toContain("(527.25,51.35)");
-    // flags[4] is the documented 1 dp boundary: the local
-    // face centre rounds to 1 dp, losing the sub-0.05 raw
-    // value that decides the sheet 1 dp boundary, so the
-    // stages path can read 31.4 where the moved-solid
-    // classify reads 31.3. The flag is identical except for
-    // that one coordinate (within 0.1 mm).
-    const got4 = job.flags[4]!;
-    const want4 = ref.flags[4] as string;
-    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)").length).toBe(
-      want4.replace(/\(473\.6,31\.[34]\)/, "(X)").length,
-    );
-    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)")).toBe(
-      want4.replace(/\(473\.6,31\.[34]\)/, "(X)"),
-    );
-    expect(got4).toMatch(/\(473\.6,31\.[34]\)/);
+    // The 2 dp coordinate pairs translate exactly into the
+    // nested sheet frame (the classifier rounds the local
+    // face centre to 2 dp, so the sheet value is exact;
+    // v428nestdefault re-pin from the shelf coordinates
+    // (352.15,41.35)/(527.25,51.35) in the reference).
+    expect(job.flags[1]).toContain("(382.19,41.35)");
+    expect(job.flags[5]).toContain("(51.35,51.35)");
+    // flags[4]: P07 rotated 90 in the nested layout; its
+    // post-process face centre lands at (274.5,65.1).
+    expect(job.flags[4]).toContain("(274.5,65.1)");
+    expect(ref.flags[1]).toContain("(352.15,41.35)");
   }, 120_000);
 });
 

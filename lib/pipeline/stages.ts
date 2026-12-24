@@ -1155,10 +1155,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     }
   }
 
-  // True-shape nesting (v428trueshapenest, NEb): opt-in
-  // only (config true_shape_nesting; absent/false = the
-  // shelf layout above, byte-identical, no record). The
-  // shelf result stands as the adjudication baseline:
+  // True-shape nesting (v428trueshapenest, NEb; default
+  // adjudication v428nestdefault, NEc): tri-state config
+  // true_shape_nesting — explicit false = the shelf layout
+  // above, byte-identical, no record; explicit true =
+  // adjudicate with the record always carried; absent =
+  // adjudicate by default on multi-part jobs, record+flag
+  // only when nesting is chosen (defaulted mark), so
+  // single-part and no-win jobs stay byte-identical to
+  // explicit false. The shelf result stands as the
+  // adjudication baseline:
   // nesting is chosen only on fewer sheets, or the same
   // sheets with a strictly smaller required-extents area —
   // never silently worse than shelf. Bounds: the given
@@ -1169,7 +1175,13 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // profile layers' outline_segs (local frame, largest
   // loop); a part with no usable outline nests by its bbox
   // rect and is named in the record.
-  if (config.true_shape_nesting === true && layoutMode === "side_by_side" && placements !== null) {
+  const nestingDefaulted = config.true_shape_nesting === undefined;
+  if (
+    config.true_shape_nesting !== false &&
+    layoutMode === "side_by_side" &&
+    placements !== null &&
+    (!nestingDefaulted || job.parts.length >= 2)
+  ) {
     const bboxFallback: string[] = [];
     const nestRects: NestRect[] = job.parts.map((p) => {
       const base = {
@@ -1268,14 +1280,23 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       : nestedSheets === null
         ? `nesting infeasible (${nestError}); shelf stands`
         : `nesting does not beat shelf (sheets ${nestedYield!.sheets} vs ${shelfYield.sheets}, required area ${pyFormatFixed(nestedReqArea!, 0)} vs ${pyFormatFixed(shelfReqArea, 0)} mm2); shelf stands`;
-    job.nesting = {
-      chosen: chooseNested ? "true_shape" : "shelf",
-      rotations_deg: [...NEST_ROTATIONS],
-      shelf: shelfYield,
-      nested: nestedYield,
-      reason,
-      ...(bboxFallback.length > 0 ? { bbox_fallback_parts: bboxFallback } : {}),
-    };
+    if (nestingDefaulted && !chooseNested) {
+      // Default no-win: the shelf layout stands exactly as
+      // explicit false wrote it — no record, no flag, so
+      // the job stays byte-identical (NEc). An explicit
+      // opt-in still carries the shelf-stands record below.
+      delete job.nesting;
+    } else {
+      job.nesting = {
+        chosen: chooseNested ? "true_shape" : "shelf",
+        rotations_deg: [...NEST_ROTATIONS],
+        shelf: shelfYield,
+        nested: nestedYield,
+        reason,
+        ...(bboxFallback.length > 0 ? { bbox_fallback_parts: bboxFallback } : {}),
+        ...(nestingDefaulted ? { defaulted: true as const } : {}),
+      };
+    }
     if (chooseNested && nestedSheets !== null) {
       const byName = new Map<string, NestPlacement>();
       for (const sheet of nestedSheets) {
@@ -1292,7 +1313,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         sheetPackings = null;
         if (usable === null) sheetUsable = null;
       }
-      job.nesting.polygons = Object.fromEntries(
+      job.nesting!.polygons = Object.fromEntries(
         [...byName.values()].map((pl) => [pl.name, pl.polygon]),
       );
       // NEa x NEb: the grain record was computed on the
@@ -1312,9 +1333,12 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         job.flags.push(grainConstraintFlag(job.grain_constraint));
       }
     }
-    job.flags.push(nestingLine(job.nesting));
+    if (job.nesting !== undefined) {
+      job.flags.push(nestingLine(job.nesting));
+    }
   } else if (layoutMode === "side_by_side") {
-    // A re-layout without the opt-in drops a stale record.
+    // A re-layout with nesting off (explicit false, or a
+    // single-part default) drops a stale record.
     delete job.nesting;
   }
 

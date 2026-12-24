@@ -1186,9 +1186,10 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       if (typeof value !== "boolean") configFail(`${where}: 'two_sided' must be true/false`);
       out[key] = value;
     } else if (key === "true_shape_nesting") {
-      // True-shape nesting opt-in (v428trueshapenest): a
-      // non-boolean is refused by name, never truthiness-
-      // coerced into a different layout than the shelf one.
+      // True-shape nesting (v428trueshapenest /
+      // v428nestdefault tri-state): a non-boolean is refused
+      // by name, never truthiness-coerced into a different
+      // layout than the shelf one.
       if (typeof value !== "boolean") {
         configFail(
           `${where}: true_shape_nesting_invalid: 'true_shape_nesting' must be true/false, got ${JSON.stringify(value)}`,
@@ -1620,16 +1621,19 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   // config file wins over home preferences (an explicit
   // false in the file turns a preferences pair off); absent
   // in both, or false, carries no key.
-  // True-shape nesting (v428trueshapenest): opt-in only —
-  // the config file wins over home preferences (an explicit
-  // false in the file turns a preferences opt-in off);
-  // absent in both, or false, carries no key (shelf layout
-  // byte-identical). Default stays OFF.
+  // True-shape nesting (v428trueshapenest, default
+  // adjudication v428nestdefault): tri-state — the config
+  // file wins over home preferences either way (an explicit
+  // false in the file turns a preferences opt-in off, an
+  // explicit true turns a preferences opt-out on); absent
+  // in both carries no key, which layout() reads as
+  // adjudicate-by-default (record only when nesting wins,
+  // so no-win jobs stay byte-identical to explicit false).
   const fileNesting = file?.true_shape_nesting;
-  if (fileNesting === true) {
-    base.true_shape_nesting = true;
-  } else if (fileNesting === undefined && prefs?.true_shape_nesting === true) {
-    base.true_shape_nesting = true;
+  if (typeof fileNesting === "boolean") {
+    base.true_shape_nesting = fileNesting;
+  } else if (typeof prefs?.true_shape_nesting === "boolean") {
+    base.true_shape_nesting = prefs.true_shape_nesting;
   }
   // Stock-zero probe (v428stockprobe): opt-in only — the
   // config file wins over home preferences (an explicit

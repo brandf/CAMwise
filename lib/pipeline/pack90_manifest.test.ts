@@ -140,8 +140,12 @@ function makeJob(): Job {
 describe("pack-90 layout geometry (v428pack90fix)", () => {
   test("rotated holed part: stock/footprint/holes/layers rotate into sheet frame", () => {
     const dir = mkdtempSync(join(scratchRoot(), "job-"));
+    // Explicit false: this leg pins the shelf pack-90
+    // geometry; v428nestdefault's default nesting stacks
+    // both rails unrotated instead (nested rotation
+    // geometry is pinned by the e2e leg below + NEc).
     const config = resolveConfig({
-      configFile: { material: "190x160x12" } as never,
+      configFile: { material: "190x160x12", true_shape_nesting: false } as never,
     });
     const ctx = {
       config, dir: jobDirFromPath(dir), kernel: null, machine: null,

@@ -21,8 +21,11 @@
 //
 // M2 contract pinned here:
 // - Opt-in config `true_shape_nesting: true` (config file
-//   wins preferences, explicit false = off); absent/false is
-//   byte-identical shelf layout, no nesting record, no flag.
+//   wins preferences, explicit false = off, byte-identical
+//   shelf layout, no nesting record, no flag). Absent key
+//   adjudicates by default since v428nestdefault (NEc,
+//   nesting_default.test.ts) — the legs below name true/
+//   false explicitly to pin the NEb opt-in semantics.
 //   Hostile non-boolean refuses by name
 //   (true_shape_nesting_invalid).
 // - packNested: polygon bottom-left-fill nesting, rotations
@@ -46,8 +49,9 @@
 //   counts; report.md carries the same line.
 // - plan()'s spacing re-check is polygon-aware on a nested
 //   job (bbox rows would false-fire on interlocked bboxes).
-// - Default stays OFF: opt-in only, whatever the measured
-//   win (ADb-style adjudication in the M2 commit message).
+// - Default stayed OFF at NEb (opt-in only); NEc
+//   (v428nestdefault) adjudicated it ON by default on
+//   bench evidence — see nesting_default.test.ts.
 //
 // E2E LEG (Brandon Dec 23): four brep L-brackets (100x100,
 // leg 40) in one STEP -> cmdPlan (nesting on) -> layout
@@ -146,18 +150,19 @@ describe("shelf yield measurement (bench multi-part jobs, base)", () => {
   }
 });
 
-describe("true-shape nesting config (opt-in)", () => {
-  test("absent/false: no resolved key; true: resolved opt-in", () => {
+describe("true-shape nesting config (tri-state, NEc)", () => {
+  test("absent: no resolved key (default adjudication); false/true resolve explicitly", () => {
     expect(resolveConfig({}).true_shape_nesting).toBeUndefined();
     expect(
       resolveConfig({ configFile: { true_shape_nesting: false } as never })
         .true_shape_nesting,
-    ).toBeUndefined();
+    ).toBe(false);
     expect(
       resolveConfig({ configFile: { true_shape_nesting: true } as never })
         .true_shape_nesting,
     ).toBe(true);
-    // Preferences opt-in stands; config file explicit false wins.
+    // Preferences opt-in stands; config file explicit false wins
+    // (and resolves false, not absent — NEc tri-state).
     expect(
       resolveConfig({ preferences: { true_shape_nesting: true } as never })
         .true_shape_nesting,
@@ -167,7 +172,7 @@ describe("true-shape nesting config (opt-in)", () => {
         preferences: { true_shape_nesting: true } as never,
         configFile: { true_shape_nesting: false } as never,
       }).true_shape_nesting,
-    ).toBeUndefined();
+    ).toBe(false);
   });
 
   test("hostile non-boolean refuses by name", () => {
@@ -362,7 +367,7 @@ describe("layout() nesting adjudication", () => {
     mkdirSync(dir, { recursive: true });
     const ctx = {
       dir: jobDirFromPath(dir),
-      config: { ...CONFIG, ...(nesting ? { true_shape_nesting: true as const } : {}) },
+      config: { ...CONFIG, true_shape_nesting: nesting },
       machine: null,
     } as unknown as StageContext;
     return layout(ctx, job, material ? { material } : {});
@@ -472,7 +477,7 @@ describe("true-shape nesting e2e (L-brackets -> plan -> toolpaths -> sim)", () =
         return { out, job, report };
       };
       const on = await run("e2e-on", { true_shape_nesting: true });
-      const off = await run("e2e-off", {});
+      const off = await run("e2e-off", { true_shape_nesting: false });
 
       // Off: shelf, no record/flag.
       expect(off.job.nesting).toBeUndefined();

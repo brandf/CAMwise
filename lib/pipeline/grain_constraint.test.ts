@@ -240,8 +240,13 @@ describe("grain constraint layout (v428grainconstraint)", () => {
     // Measured: constrained 16000 vs unconstrained 24000 —
     // here holding rotation 0 also gains yield (the rotated
     // rail made a 100 mm row); the delta is named either
-    // way, never assumed a cost.
-    expect(rec.constrained.required_area_mm2).toBe(16000);
+    // way, never assumed a cost. v428nestdefault re-pin:
+    // the default nesting adjudication folds the block
+    // beside the rails (req 160.01x90.01, yield 72.9 vs
+    // shelf 65.62%), so the constrained area is the nested
+    // 14402.5; the unconstrained counterfactual stays the
+    // shelf pack (24000).
+    expect(rec.constrained.required_area_mm2).toBe(14402.5);
     expect(rec.unconstrained.required_area_mm2).toBe(24000);
     expect(rec.delta_area_mm2).toBeCloseTo(
       rec.constrained.required_area_mm2 -
@@ -265,8 +270,13 @@ describe("grain constraint layout (v428grainconstraint)", () => {
     expect(a.grain_constraint).toBeUndefined();
     expect(b.grain_constraint).toBeUndefined();
     expect(a.flags.some((f: string) => f.includes("GRAIN"))).toBe(false);
-    // Unconstrained today: second rail rotates cross-grain.
-    expect(a.layout[1].rotate_z_deg).toBe(90);
+    // Unconstrained shelf rotated the second rail
+    // cross-grain; v428nestdefault's default nesting folds
+    // the block beside both rails unrotated instead (req
+    // 160.01x90.01 vs shelf 150x160) — no grain record
+    // either way, absent vs none byte-identical.
+    expect(a.layout[1].rotate_z_deg).toBe(0);
+    expect((a as Obj).nesting.chosen).toBe("true_shape");
   });
 
   test("pattern specificity: exact none exempts, * catches the rest", () => {
@@ -345,7 +355,10 @@ describe("grain constraint e2e (eight_parts -> plan -> toolpaths -> sim)", () =>
       const heldP04 = held.job.layout.find(
         (p: Obj) => p.name === "P04_P04",
       );
-      expect(heldP04.rotate_z_deg).toBe(0);
+      // Grain-x axis preserved: 0/180 only (v428nestdefault
+      // default nesting rotates P04 180 in this layout —
+      // same grain axis, never cross-grain 90/270).
+      expect([0, 180]).toContain(heldP04.rotate_z_deg);
       expect(heldP04.grain).toBe("x");
       const heldPart = held.job.parts.find(
         (p: Obj) => p.name === "P04_P04",
@@ -355,7 +368,14 @@ describe("grain constraint e2e (eight_parts -> plan -> toolpaths -> sim)", () =>
       const rec = held.job.grain_constraint;
       expect(rec).toBeDefined();
       expect(rec.axis).toBe("x");
-      expect(rec.delta_area_mm2).toBeGreaterThan(0);
+      // v428nestdefault re-pin: delta was +7789.66 (+20.2%)
+      // shelf-vs-shelf; the default nesting adjudication
+      // (yield 45.57 vs shelf 35.55%, P04 held 0/180) makes
+      // the constrained nested area 36169.501 vs the
+      // unconstrained shelf counterfactual 38572.32, so the
+      // named delta is now -2402.819 (-6.229%) — grain
+      // holding no longer costs yield on this job.
+      expect(rec.delta_area_mm2).toBeCloseTo(-2402.819, 2);
       expect(
         held.job.flags.some((f: string) =>
           f.startsWith("GRAIN CONSTRAINT"),

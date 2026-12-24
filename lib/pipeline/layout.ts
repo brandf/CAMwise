@@ -1825,6 +1825,7 @@ export function nestingLine(rec: {
   shelf: LayoutYield;
   nested: LayoutYield | null;
   reason: string;
+  defaulted?: boolean;
 }): string {
   const fmtY = (y: LayoutYield) =>
     `yield ${pyFormatFixed(y.yield_pct, 1)}% ` +
@@ -1833,6 +1834,8 @@ export function nestingLine(rec: {
   return (
     `TRUE-SHAPE NESTING: ${rec.chosen === "true_shape" ? "nested layout chosen" : "shelf layout stands"} — ` +
     (rec.nested !== null ? `nested ${fmtY(rec.nested)} vs shelf ${fmtY(rec.shelf)}; ` : `shelf ${fmtY(rec.shelf)}; `) +
-    `${rec.reason} (opt-in true_shape_nesting; nesting is never silently worse than shelf)`
+    `${rec.reason} (${rec.defaulted === true
+      ? "default true_shape_nesting adjudication; explicit false keeps shelf"
+      : "opt-in true_shape_nesting"}; nesting is never silently worse than shelf)`
   );
 }

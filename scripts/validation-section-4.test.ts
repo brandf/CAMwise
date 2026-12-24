@@ -666,16 +666,20 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "19. eight_parts --auto: 8 parts, 29 layers, 5 flags; P08 orients +X; Plan A 2 tools / 1483.9 s",
+    "19. eight_parts --auto: 8 parts, 29 layers, 6 flags; P08 orients +X; Plan A 2 tools / 1805.7 s",
     () => {
       const r = plan("test/eight_parts.step", "eight_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(8);
       expect(j.layers.length).toBe(29);
-      // 4 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
-      expect(j.flags.length).toBe(5);
+      // 4 + THICKNESS OPTIONS (F3 7bfe7004, no material given)
+      // + TRUE-SHAPE NESTING (v428nestdefault default
+      // adjudication chose the nested layout, yield 44.55 vs
+      // shelf 40.02%).
+      expect(j.flags.length).toBe(6);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
+      expect(j.flags.filter((f: string) => f.startsWith("TRUE-SHAPE NESTING:")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("THROUGH CUT")).length).toBe(2);
       expect(j.flags.filter((f: string) => f.includes("DRILL FROM SURFACE")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("COUNTERBORE THRU HOLE")).length).toBe(1);
@@ -725,10 +729,16 @@ describe("VALIDATION.md §4 regressions", () => {
       // measured fresh pre/post capramp, this invocation).
       // v428adaptivedefault re-pin: 1786.8 -> 1792.6 (+5.8
       // pocket morph pricing; measured fresh CLI --auto).
-      expect(plans[0]!.total_seconds).toBe(1792.6);
-      expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
+      // v428nestdefault re-pin: 1792.6 -> 1805.7 (+13.1
+      // travel/facing under the nested layout; suggested
+      // sheet 600x110 -> 540x110 in exchange, req 508.96x72.7
+      // vs shelf 566.6x72.7; measured fresh, this invocation).
+      expect(plans[0]!.total_seconds).toBe(1805.7);
+      expect(j.suggested_material).toEqual({ thickness: 15, x: 540, y: 110 });
+      expect(j.nesting.chosen).toBe("true_shape");
+      expect(j.nesting.defaulted).toBe(true);
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
-      expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
+      expect([layout["P01_P01"].x_mm, layout["P02_P02"].x_mm]).toEqual([186.77, 21.35]);
       expect(j.spacing.profile_tools_from).toBe("plan A");
     },
     SLOW,

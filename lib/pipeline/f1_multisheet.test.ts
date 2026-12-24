@@ -20,6 +20,13 @@
 // layers, so profile tools are null and spacing is the gap
 // floor — the split geometry is what is pinned.
 //
+// v428nestdefault: the split legs below pin the shelf
+// split with explicit true_shape_nesting:false — by
+// default the nesting adjudication now collapses Bartop
+// onto ONE bed sheet (req 1166.3 x 1177.2 inside the
+// 1192.4 usable area, measured rect-level), which is the
+// NEc win, not an F1 regression; one default leg pins it.
+//
 // Run: bun test lib/pipeline/f1_multisheet.test.ts
 import { describe, test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -156,14 +163,25 @@ function makeJob(parts: [string, number, number, number][]): Job {
 
 function runLayout(
   parts: [string, number, number, number][],
-  opts: { material?: { x: number; y: number; thickness: number }; bed?: boolean } = {},
+  opts: {
+    material?: { x: number; y: number; thickness: number };
+    bed?: boolean;
+    nesting?: boolean;
+  } = {},
 ): Job {
   mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, "f1-multisheet-"));
   try {
     const ctx = {
       kernel: undefined,
-      config: CONFIG,
+      // Shelf split pins: explicit false (see header). The
+      // default leg passes nesting: undefined explicitly.
+      config: {
+        ...CONFIG,
+        ...(opts.nesting === undefined && "nesting" in opts
+          ? {}
+          : { true_shape_nesting: opts.nesting ?? false }),
+      },
       dir: jobDirFromPath(dir),
       machine: opts.bed === false ? undefined : { bed: BED },
     } as unknown as StageContext;
@@ -206,6 +224,23 @@ describe("F1 slice (a) multi-sheet layout", () => {
     // Loud flag: guides/G-code are per-sheet (slice b).
     expect(job.flags.some((f) => f.startsWith("MULTI-SHEET:"))).toBe(true);
   });
+
+  test("Bartop default nesting adjudication: one bed sheet, no split (NEc)", () => {
+    const job = runLayout(BARTOP, { nesting: undefined });
+    expect(job.sheets).toBeUndefined();
+    const nesting = (job as any).nesting;
+    expect(nesting.chosen).toBe("true_shape");
+    expect(nesting.defaulted).toBe(true);
+    expect(nesting.shelf.sheets).toBe(2);
+    expect(nesting.nested.sheets).toBe(1);
+    for (const pl of job.layout) {
+      expect(pl.sheet).toBeUndefined();
+      expect(pl.x_mm + pl.w_mm).toBeLessThanOrEqual(BED.width_mm - MARGIN + 0.051);
+      expect(pl.y_mm + pl.d_mm).toBeLessThanOrEqual(BED.depth_mm - MARGIN + 0.051);
+    }
+    expect(job.suggested_material!.x).toBeLessThanOrEqual(BED.width_mm);
+    expect(job.suggested_material!.y).toBeLessThanOrEqual(BED.depth_mm);
+  }, 120_000);
 
   test("Bartop with bed-size material given: split instead of fit_error dead-end", () => {
     const job = runLayout(BARTOP, {

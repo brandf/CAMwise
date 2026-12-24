@@ -2496,6 +2496,12 @@ export interface NestingRecord {
    * are named in bbox_fallback_parts. */
   polygons?: Record<string, [number, number][]>;
   bbox_fallback_parts?: string[];
+  /** Present (true) only when the default adjudication
+   * (v428nestdefault: no true_shape_nesting key anywhere)
+   * chose the nested layout — an explicit opt-in record
+   * carries no mark, and a default no-win carries no
+   * record at all (byte-identical shelf). */
+  defaulted?: true;
 }
 
 /** The spacing rules the layout enforced (layout.py). gap_mm is
@@ -3531,11 +3537,15 @@ export interface Job {
    * (no part_grain, or every match "none") — those jobs are
    * byte-identical. */
   grain_constraint?: GrainConstraintRecord;
-  /** True-shape nesting adjudication (v428trueshapenest):
-   * present only when the run opted in (config
-   * true_shape_nesting) and layout() packed side-by-side —
-   * absent/false is shelf packing byte-identical, no
-   * record. `chosen` is the layout actually written;
+  /** True-shape nesting adjudication (v428trueshapenest,
+   * default adjudication v428nestdefault): present when
+   * layout() packed side-by-side and either the run opted
+   * in (true_shape_nesting: true — record always, incl.
+   * shelf-stands) or the default adjudication chose the
+   * nested layout (defaulted: true). Explicit false,
+   * single-part, scene, and default no-win jobs carry no
+   * record and stay byte-identical shelf. `chosen` is the
+   * layout actually written;
    * nesting is chosen only on fewer sheets or the same
    * sheets with a strictly smaller required-extents area,
    * otherwise the shelf layout stands and `reason` names

@@ -1162,8 +1162,9 @@ export function buildReport(args: {
    * parts + yield cost. Absent/null otherwise — the report
    * stays byte-identical. */
   grainConstraint?: GrainConstraintRecord | null;
-  /** True-shape nesting adjudication (v428trueshapenest).
-   * Absent / null when the run did not opt in — the report
+  /** True-shape nesting adjudication (v428trueshapenest /
+   * v428nestdefault). Absent / null on explicit-false,
+   * single-part, and default no-win jobs — the report
    * stays byte-identical. */
   nesting?: NestingRecord | null;
 }): string {

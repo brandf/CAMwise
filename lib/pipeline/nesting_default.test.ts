@@ -43,11 +43,17 @@
 // the shelf envelope, pinned below): container 62.35=62.35,
 // eight 47.94 vs 44.48, kookabus 70.11 vs 64.44, real
 // 58.90=58.90 (bbox area / required area).
+// Material-bounded: eight_parts --auto on 540x110x30,
+// shelf splits 2 sheets (P07 alone on sheet 2) Plan A
+// 4017.3/600; nesting fits 1 sheet (yield 44.55 vs shelf
+// 41.44%) Plan A 4045.6/600.
 // Grain composition: eight_parts grain-x on every part,
 // nesting on: chosen true_shape, every rotation 0 (never
 // cross-grain), req 515.449x72.7 yield 43.03 vs shelf
 // 40.43, suggested 550x110 vs 580x110, Plan A 4005.6 vs
-// 3994 (+11.6, no facing rotation). L-brackets x4 (NEb
+// 3994 (+11.6, no facing rotation). Grain-x L-brackets
+// x4 default: nested chosen, rotations 0/180/0/180.
+// L-brackets x4 (NEb
 // e2e): nested 65.68 vs shelf 48.77%, suggested 380x150
 // vs 500x150. Rounds x6 bounded: BLF loses (req area
 // ratio 1.274, NEb pin) — adjudication keeps shelf.

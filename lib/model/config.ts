@@ -244,9 +244,13 @@ export interface Preferences {
    * grain_direction; only the --config file's value is read
    * by the pipeline (grain is per job, not per shop). */
   part_grain?: Record<string, PartGrain>;
-  /** True-shape nesting opt-in (v428trueshapenest): absent/
-   * false = shelf/bbox packing byte-identical; true = polygon
-   * nesting adjudicated against shelf (never silently worse). */
+  /** True-shape nesting (v428trueshapenest, default
+   * adjudication v428nestdefault): absent = polygon nesting
+   * adjudicated against shelf by default on multi-part jobs
+   * (never silently worse; no-win jobs stay byte-identical
+   * shelf, no record); true = opt-in adjudication with the
+   * record always carried; false = shelf/bbox packing,
+   * silent and byte-identical. */
   true_shape_nesting?: boolean;
   /** Stock-zero probe opt-in (v428stockprobe): absent/false
    * = no probe program (byte-identical outputs); an object
@@ -462,8 +466,9 @@ export interface RunConfig {
    * pattern -> "x" | "y" | "none". User-supplied per job in
    * the --config file; absent = layout rotates freely. */
   part_grain?: Record<string, PartGrain>;
-  /** True-shape nesting opt-in (v428trueshapenest), same
-   * shape as Preferences.true_shape_nesting. */
+  /** True-shape nesting (v428trueshapenest /
+   * v428nestdefault), same tri-state shape as
+   * Preferences.true_shape_nesting. */
   true_shape_nesting?: boolean;
   /** Stock-zero probe opt-in (v428stockprobe), same shape
    * as Preferences.stock_probe. */
@@ -594,11 +599,20 @@ export interface ResolvedConfig {
    * object — absent/false carries no key and the plain
    * classification is byte-identical. */
   vcarve_inlay?: InlayPairConfig;
-  /** True-shape nesting (v428trueshapenest): present (true)
-   * only when the config file / preferences opt in — absent
-   * is shelf packing byte-identical, no nesting record. The
-   * default stays OFF regardless of measured yield. */
-  true_shape_nesting?: true;
+  /** True-shape nesting (v428trueshapenest, default
+   * adjudication v428nestdefault): tri-state — true when
+   * the config file / preferences opt in (adjudication
+   * record always carried), false when either explicitly
+   * opts out (shelf packing byte-identical, no record),
+   * absent when neither names it (the planner adjudicates
+   * nesting vs shelf by default on multi-part side-by-side
+   * jobs; the record/flag ride only when nesting is
+   * chosen, so single-part and no-win jobs stay
+   * byte-identical to explicit false). NEc measured:
+   * eight_parts yield 43.57 vs shelf 40.43% suggested
+   * 540x110 vs 580x110 Plan A +1.9%; container/real/
+   * kookabus/machined shelf stands unchanged. */
+  true_shape_nesting?: boolean;
   /** Stock-zero probe (v428stockprobe): present only when
    * the config file / preferences opt in with a parameter
    * object — absent/false carries no key and no probe
