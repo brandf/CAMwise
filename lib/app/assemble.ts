@@ -78,6 +78,7 @@ import {
   compareRelPaths,
   effectiveCutDirection,
   effectiveGrainDirection,
+  effectivePartGrain,
   effectiveZZero,
   loadClamps,
   loadMachine,
@@ -402,6 +403,9 @@ export function buildConfigSnapshot(
   // recorded only when supplied, so a job without a configured
   // direction keeps its snapshot byte-identical to before.
   const cutDirection = effectiveCutDirection(configFile?.contents as RunConfig | null);
+  // Per-part grain constraint (v428grainconstraint),
+  // resolved the same way — recorded only when supplied.
+  const partGrain = effectivePartGrain(configFile?.contents as RunConfig | null);
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
@@ -413,6 +417,7 @@ export function buildConfigSnapshot(
     z_zero_source: source,
     ...(grainDirection !== null ? { grain_direction: grainDirection } : {}),
     ...(cutDirection !== null ? { cut_direction: cutDirection } : {}),
+    ...(partGrain !== null ? { part_grain: partGrain } : {}),
     cli_flags: {
       mode: flags.mode,
       only: flags.only || "",

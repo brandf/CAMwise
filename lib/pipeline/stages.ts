@@ -81,6 +81,9 @@ import {
 import {
   checkFitsUsable,
   checkMarginWeb,
+  grainConstraintFlag,
+  grainConstraintRecord,
+  resolvePartGrain,
   clampMarginMm,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
@@ -98,6 +101,7 @@ import {
   webMinMm,
   PackError,
   type PackPlacement,
+  type PackRect,
   type SheetPacking,
 } from "./layout.ts";
 import {
@@ -877,6 +881,41 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     }
   }
 
+  // Grain constraint (v428grainconstraint): resolve the
+  // config part_grain patterns against the parts before
+  // packing. Unmatched/conflicting patterns refuse by name
+  // here, before any placement is written; an empty map is
+  // the unconstrained layout, byte-identical.
+  let grainByPart: Map<string, "x" | "y">;
+  try {
+    grainByPart = resolvePartGrain(
+      config.part_grain,
+      job.parts.map((p) => ({ name: p.name, label: p.label })),
+      config.grain_direction,
+    );
+  } catch (e) {
+    if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+    throw e;
+  }
+  if (layoutMode !== "side_by_side") {
+    // Scene layout keeps scene XY (pack rotation 0), so a
+    // constrained part is honored as placed — unless its
+    // oriented frame already rotated it off-axis.
+    for (const p of job.parts) {
+      if (!grainByPart.has(p.name)) continue;
+      const rot = ((p.rotate_z_deg % 180) + 180) % 180;
+      if (rot > 1e-9 && Math.abs(rot - 180) > 1e-9) {
+        throw new CamwiseError(
+          "fit_error",
+          `grain_constraint_conflict: ${p.name} grain ${grainByPart.get(p.name)} but scene layout ` +
+            `places it at rotate_z ${p.rotate_z_deg} degrees, off the grain axis — ` +
+            `align the part or drop the constraint`,
+          1,
+        );
+      }
+    }
+  }
+
   // ---- pack phase (BRA-16): shelf packing inside the usable
   // area (material minus clamp margin). Unbounded when no
   // material is given: a single row, exactly the old
@@ -899,73 +938,127 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   let placements: PackPlacement[] | null = null;
   let sheetPackings: SheetPacking[] | null = null;
   let sheetUsable: [number, number] | null = null;
-  if (layoutMode === "side_by_side") {
-    const rects = job.parts.map((p) => ({
-      name: p.name,
-      w: p.footprint_mm[0],
-      d: p.footprint_mm[1],
-      tool_dia: profileDias[p.name] ?? null,
-    }));
+  // The pack decision as a function of the rects, so the
+  // grain yield counterfactual re-runs the exact same
+  // single/multi-sheet logic unconstrained
+  // (v428grainconstraint) instead of a second copy drifting.
+  const packDecision = (
+    rects: PackRect[],
+  ): {
+    placements: PackPlacement[];
+    sheetPackings: SheetPacking[] | null;
+    sheetUsable: [number, number] | null;
+  } => {
     const flattenSheets = (sheets: SheetPacking[]): PackPlacement[] => {
       const byName = new Map<string, PackPlacement>();
-      for (const s of sheets) for (const pl of s.placements) byName.set(pl.name, pl);
+      for (const sh of sheets) for (const pl of sh.placements) byName.set(pl.name, pl);
       return rects.map((r) => byName.get(r.name)!);
     };
     if (usable !== null) {
       try {
-        placements = packShelf(rects, gap, usable[0], usable[1], webMin);
+        return {
+          placements: packShelf(rects, gap, usable[0], usable[1], webMin),
+          sheetPackings: null,
+          sheetUsable: null,
+        };
       } catch (e) {
         if (!(e instanceof PackError)) throw e;
-        let sheets: SheetPacking[];
+        const sheets = packSheets(rects, gap, usable[0], usable[1], webMin);
+        if (sheets.length <= 1) throw e;
+        return {
+          placements: flattenSheets(sheets),
+          sheetPackings: sheets,
+          sheetUsable: usable,
+        };
+      }
+    }
+    const single = packShelf(rects, gap, null, null, webMin);
+    const bed = ctx.machine?.bed;
+    if (
+      bed !== undefined &&
+      Number.isFinite(bed.width_mm) &&
+      bed.width_mm > 0 &&
+      Number.isFinite(bed.depth_mm) &&
+      bed.depth_mm > 0
+    ) {
+      const [reqW, reqD] = requiredUsableExtents(single, profileDias, webMin);
+      const maxH = Math.max(
+        0,
+        ...job.parts.map((p) =>
+          p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+        ),
+      );
+      const sug = suggestMaterial(reqW, reqD, maxH, margin);
+      if (sug.x > bed.width_mm || sug.y > bed.depth_mm) {
+        const bedUsable: [number, number] = [
+          bed.width_mm - 2 * margin,
+          bed.depth_mm - 2 * margin,
+        ];
         try {
-          sheets = packSheets(rects, gap, usable[0], usable[1], webMin);
-        } catch (e2) {
-          if (e2 instanceof PackError) throw new CamwiseError("fit_error", e2.message, 1);
-          throw e2;
-        }
-        if (sheets.length <= 1) throw new CamwiseError("fit_error", e.message, 1);
-        sheetPackings = sheets;
-        sheetUsable = usable;
-        placements = flattenSheets(sheets);
-      }
-    } else {
-      placements = packShelf(rects, gap, null, null, webMin);
-      const bed = ctx.machine?.bed;
-      if (
-        bed !== undefined &&
-        Number.isFinite(bed.width_mm) &&
-        bed.width_mm > 0 &&
-        Number.isFinite(bed.depth_mm) &&
-        bed.depth_mm > 0
-      ) {
-        const [reqW, reqD] = requiredUsableExtents(placements, profileDias, webMin);
-        const maxH = Math.max(
-          0,
-          ...job.parts.map((p) =>
-            p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
-          ),
-        );
-        const sug = suggestMaterial(reqW, reqD, maxH, margin);
-        if (sug.x > bed.width_mm || sug.y > bed.depth_mm) {
-          const bedUsable: [number, number] = [
-            bed.width_mm - 2 * margin,
-            bed.depth_mm - 2 * margin,
-          ];
-          try {
-            const sheets = packSheets(rects, gap, bedUsable[0], bedUsable[1], webMin);
-            if (sheets.length > 1) {
-              sheetPackings = sheets;
-              sheetUsable = bedUsable;
-              placements = flattenSheets(sheets);
-            }
-          } catch (e) {
-            if (!(e instanceof PackError)) throw e;
-            // A part larger than the bed usable area: no split
-            // fixes it — keep the unbounded layout + B14
-            // warning, exactly as before.
+          const sheets = packSheets(rects, gap, bedUsable[0], bedUsable[1], webMin);
+          if (sheets.length > 1) {
+            return {
+              placements: flattenSheets(sheets),
+              sheetPackings: sheets,
+              sheetUsable: bedUsable,
+            };
           }
+        } catch (e) {
+          if (!(e instanceof PackError)) throw e;
+          // A part larger than the bed usable area: no split
+          // fixes it — keep the unbounded layout + B14
+          // warning, exactly as before.
         }
       }
+    }
+    return { placements: single, sheetPackings: null, sheetUsable: null };
+  };
+  if (layoutMode === "side_by_side") {
+    const rects: PackRect[] = job.parts.map((p) => ({
+      name: p.name,
+      w: p.footprint_mm[0],
+      d: p.footprint_mm[1],
+      tool_dia: profileDias[p.name] ?? null,
+      grain: grainByPart.get(p.name) ?? null,
+    }));
+    try {
+      const decided = packDecision(rects);
+      placements = decided.placements;
+      sheetPackings = decided.sheetPackings;
+      sheetUsable = decided.sheetUsable;
+    } catch (e) {
+      if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+      throw e;
+    }
+    // Grain yield record: the same decision unconstrained.
+    // A counterfactual that does not fit records null,
+    // never a faked delta.
+    if (grainByPart.size > 0) {
+      let unconstrainedSheets: PackPlacement[][] | null = null;
+      try {
+        const free = packDecision(rects.map((r) => ({ ...r, grain: null })));
+        unconstrainedSheets =
+          free.sheetPackings !== null
+            ? free.sheetPackings.map((sh) => sh.placements)
+            : [free.placements];
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+      }
+      const constrainedSheets =
+        sheetPackings !== null
+          ? sheetPackings.map((sh) => sh.placements)
+          : [placements];
+      job.grain_constraint = grainConstraintRecord(
+        grainByPart,
+        constrainedSheets,
+        unconstrainedSheets,
+        profileDias,
+        webMin,
+      );
+      job.flags = job.flags.filter((f) => !f.startsWith("GRAIN CONSTRAINT"));
+      job.flags.push(grainConstraintFlag(job.grain_constraint));
+    } else {
+      delete job.grain_constraint;
     }
   } else {
     // layout == "scene": keep scene XY; check the union fits.
@@ -989,6 +1082,30 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           1,
         );
       }
+    }
+    if (grainByPart.size > 0) {
+      // Scene placement is the constraint honored as-is:
+      // same union either way, yield delta zero by
+      // construction (recorded, not hidden).
+      const uw =
+        Math.max(...job.parts.map((p) => p.stock.x_max)) -
+        Math.min(...job.parts.map((p) => p.stock.x_min));
+      const ud =
+        Math.max(...job.parts.map((p) => p.stock.y_max)) -
+        Math.min(...job.parts.map((p) => p.stock.y_min));
+      const area = pyRound(uw * ud, 3);
+      job.grain_constraint = {
+        axis: [...grainByPart.values()][0]!,
+        parts: [...grainByPart.entries()].map(([name, grain]) => ({ name, grain })),
+        constrained: { sheets: 1, required_area_mm2: area },
+        unconstrained: { sheets: 1, required_area_mm2: area },
+        delta_area_mm2: 0,
+        delta_pct: 0,
+      };
+      job.flags = job.flags.filter((f) => !f.startsWith("GRAIN CONSTRAINT"));
+      job.flags.push(grainConstraintFlag(job.grain_constraint));
+    } else {
+      delete job.grain_constraint;
     }
   }
 
@@ -1085,6 +1202,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         height:
           p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
         tool_dia: profileDias[p.name] ?? null,
+        grain: grainByPart.get(p.name) ?? null,
       })),
       suggestedMaterial,
       gap,
@@ -1157,6 +1275,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       // F1 slice (a): the sheet index rides only on a
       // multi-sheet job (single-sheet layout byte-identical).
       if (sheetPackings !== null) entry.sheet = sheetOf.get(p.name)!;
+      // Grain constraint rides only on constrained parts.
+      const grain = grainByPart.get(p.name);
+      if (grain !== undefined) entry.grain = grain;
       return entry;
     });
     // The per-part sheet translation, from the RAW local

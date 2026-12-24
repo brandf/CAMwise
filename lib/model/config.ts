@@ -43,6 +43,17 @@ export type ZZero = "top" | "bottom";
  * grain, and knots and figure are invisible. */
 export type GrainDirection = "x" | "y";
 
+/** Per-part grain constraint (v428grainconstraint, NEa):
+ * config part_grain maps a part pattern (exact label, exact
+ * part name, trailing-* prefix glob, or "*" for every part)
+ * to the sheet axis that part's grain must run along in its
+ * oriented (pre-pack) frame — "x" | "y" — or "none" to
+ * exempt a part a wider pattern caught. A constrained part
+ * packs at rotation 0 only, never rotated 90 cross-grain.
+ * Per job in the --config file, like grain_direction; no
+ * home fallback, absent = unconstrained byte-identical. */
+export type PartGrain = GrainDirection | "none";
+
 /** V-carve inlay pair parameters (v428inlaypair, VCb): the
  * opt-in male/female pairing for a detected v-carve feature.
  * glue_gap_mm insets the mirrored plug outline from the
@@ -154,6 +165,11 @@ export interface Preferences {
    * keys; only the --config file's value is read by the
    * pipeline (grain is per sheet, not per shop). */
   grain_direction?: GrainDirection | null;
+  /** Per-part grain constraint (v428grainconstraint) —
+   * validated and carried for the snapshot, like
+   * grain_direction; only the --config file's value is read
+   * by the pipeline (grain is per job, not per shop). */
+  part_grain?: Record<string, PartGrain>;
   /** The per-layer cut direction (F11): "climb" (the
    * generator's convention) or "conventional" (every loop
    * the other way round). Validated and carried for the
@@ -325,6 +341,10 @@ export interface RunConfig {
    * null/absent when the sheet's grain is not recorded.
    * User-supplied per sheet in the --config file. */
   grain_direction?: GrainDirection | null;
+  /** Per-part grain constraint (v428grainconstraint):
+   * pattern -> "x" | "y" | "none". User-supplied per job in
+   * the --config file; absent = layout rotates freely. */
+  part_grain?: Record<string, PartGrain>;
   /** The per-layer cut direction (F11) — "climb" |
    * "conventional", or null/absent when unconfigured (climb
    * by default, with no key emitted). User-supplied per job
@@ -385,6 +405,11 @@ export interface ResolvedConfig {
    * --config file; null when the sheet's grain is not
    * recorded. No default — a default grain would be wrong. */
   grain_direction: GrainDirection | null;
+  /** Per-part grain constraint (v428grainconstraint),
+   * resolved from the --config file only. Present only when
+   * the file names it — absent carries no key and the
+   * layout is byte-identical to unconstrained. */
+  part_grain?: Record<string, PartGrain>;
   /** The per-layer cut direction (F11), resolved from the
    * --config file; null when unconfigured. The null is the
    * climb default in stored form: the builders read an

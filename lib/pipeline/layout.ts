@@ -40,7 +40,10 @@ import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
 import { pyFormatG } from "./toolplan.ts";
 import type {
   ClampEntry,
+  GrainConstraintRecord,
+  GrainDirection,
   MaterialSpec,
+  PartGrain,
   ThicknessOption,
   ThicknessOptionBoard,
   ThicknessOptions,
@@ -254,6 +257,7 @@ export function checkFitsUsable(
   maxD: number | null,
   dia: number | null = null,
   _webMin: number = DEFAULT_WEB_MIN_MM,
+  grain: GrainDirection | null = null,
 ): void {
   if (maxW === null) return;
   // Callers pass maxW/maxD together (both from usable_area or
@@ -261,17 +265,30 @@ export function checkFitsUsable(
   // raises TypeError on it, this raises the fit error instead.
   const md = maxD ?? maxW;
   const inset = dia !== null ? dia : 0.0;
+  // Grain-constrained (v428grainconstraint): only the
+  // unrotated spin is allowed — a part that fits only
+  // rotated 90 refuses naming the grain constraint, never
+  // silently cut cross-grain.
   const fits =
     (w + 2 * inset <= maxW + TOL_MM && d + 2 * inset <= md + TOL_MM) ||
-    (d + 2 * inset <= maxW + TOL_MM && w + 2 * inset <= md + TOL_MM);
+    (grain === null &&
+      d + 2 * inset <= maxW + TOL_MM &&
+      w + 2 * inset <= md + TOL_MM);
   if (!fits) {
     const over0 = Math.max(0.0, w + 2 * inset - maxW) + Math.max(0.0, d + 2 * inset - md);
     const over1 = Math.max(0.0, d + 2 * inset - maxW) + Math.max(0.0, w + 2 * inset - md);
     throw new PackError(
-      `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
-        `usable area ${fmt(maxW)} x ${fmt(md)} mm in either spin ` +
-        `(short by ${fmt(Math.min(over0, over1))} mm in the best spin)` +
-        (inset ? ` (includes ${fmt(inset)} mm kerf inset per side)` : ""),
+      grain !== null
+        ? `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+          `usable area ${fmt(maxW)} x ${fmt(md)} mm unrotated ` +
+          `(short by ${fmt(over0)} mm) — grain constraint grain ${grain} ` +
+          `forbids the 90-degree rotation that would fit it cross-grain; ` +
+          `a larger sheet or a smaller clamp margin would fit` +
+          (inset ? ` (includes ${fmt(inset)} mm kerf inset per side)` : "")
+        : `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+          `usable area ${fmt(maxW)} x ${fmt(md)} mm in either spin ` +
+          `(short by ${fmt(Math.min(over0, over1))} mm in the best spin)` +
+          (inset ? ` (includes ${fmt(inset)} mm kerf inset per side)` : ""),
     );
   }
 }
@@ -284,6 +301,11 @@ export interface PackRect {
   w: number;
   d: number;
   tool_dia?: number | null;
+  /** Grain constraint (v428grainconstraint): the sheet axis
+   * this part's grain must run along. A constrained rect
+   * packs at rotation 0 only (180 is the same footprint
+   * axis), never 90 cross-grain. Absent/null = free. */
+  grain?: GrainDirection | null;
 }
 
 /** One placed rect, in usable-area coordinates: x/y are the
@@ -347,16 +369,21 @@ export function packShelf(
     const dia = r.tool_dia ?? null;
     const inset = dia !== null ? dia : 0.0;
     if (maxW !== null) {
-      checkFitsUsable(name, w, d, maxW, maxD, dia, webMin);
+      checkFitsUsable(name, w, d, maxW, maxD, dia, webMin, r.grain ?? null);
     }
+    // Grain-constrained rects try the unrotated spin only.
+    const spins: readonly (readonly [number, number, number])[] =
+      r.grain !== null && r.grain !== undefined
+        ? [[0, w, d]]
+        : [
+            [0, w, d],
+            [90, d, w],
+          ];
     // gap to the previous part in this row (the first part in a
     // row starts at its own edge inset, not at the usable edge)
     const prevDia = cur.items.length > 0 ? (cur.items[cur.items.length - 1]!.rect.tool_dia ?? null) : null;
     let placed: [number, number, number, number] | null = null;
-    for (const [rot, rw, rd] of [
-      [0, w, d],
-      [90, d, w],
-    ] as const) {
+    for (const [rot, rw, rd] of spins) {
       const gx = cur.items.length > 0 ? pairGap(prevDia, dia, gap, webMin) : inset;
       if (maxW === null || x + gx + rw + inset <= maxW + TOL_MM) {
         placed = [x + gx, rw, rd, rot];
@@ -369,10 +396,7 @@ export function packShelf(
       rows.push(cur);
       cur = { items: [], height: 0.0, maxDia: 0.0 };
       x = 0.0;
-      for (const [rot, rw, rd] of [
-        [0, w, d],
-        [90, d, w],
-      ] as const) {
+      for (const [rot, rw, rd] of spins) {
         if (maxW === null || rw + 2 * inset <= maxW + TOL_MM) {
           placed = [inset, rw, rd, rot];
           break;
@@ -380,9 +404,14 @@ export function packShelf(
       }
       if (placed === null) {
         throw new PackError(
-          `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
-            `usable width ${fmt(maxW ?? 0)} mm in either spin` +
-            (inset ? ` (needs ${fmt(inset)} mm kerf inset per side)` : ""),
+          r.grain !== null && r.grain !== undefined
+            ? `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+              `usable width ${fmt(maxW ?? 0)} mm unrotated — grain constraint ` +
+              `grain ${r.grain} forbids the 90-degree rotation` +
+              (inset ? ` (needs ${fmt(inset)} mm kerf inset per side)` : "")
+            : `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+              `usable width ${fmt(maxW ?? 0)} mm in either spin` +
+              (inset ? ` (needs ${fmt(inset)} mm kerf inset per side)` : ""),
         );
       }
     }
@@ -643,6 +672,10 @@ export interface ThicknessPart {
   d: number;
   height: number;
   tool_dia: number | null;
+  /** Grain constraint (v428grainconstraint), carried into
+   * the per-thickness board packs so pricing never rotates
+   * a constrained part cross-grain. */
+  grain?: GrainDirection | null;
 }
 
 /** Both priced thickness options for a multi-thickness job
@@ -731,6 +764,7 @@ export function thicknessOptions(
       w: p.w,
       d: p.d,
       tool_dia: p.tool_dia,
+      grain: p.grain ?? null,
     }));
     const toolDias = Object.fromEntries(members.map((p) => [p.name, p.tool_dia]));
     const groupMaxH = Math.max(...members.map((p) => p.height));
@@ -990,4 +1024,164 @@ export function pinPositions(
       `(${pyFormatFixed(uw, 1)} x ${pyFormatFixed(ud, 1)} mm) — parts cover the corners/edges; ` +
       `place pins manually for the two-sided flip (BRA-13)`,
   };
+}
+
+/** Resolve config part_grain patterns against the job's
+ * parts (v428grainconstraint). A pattern is an exact part
+ * label, an exact part name, a trailing-* prefix glob
+ * (matched against label and name), or "*" for every part;
+ * exact beats the longest matching prefix, which beats "*";
+ * "none" exempts. Returns name -> grain axis for the
+ * constrained parts only (empty when nothing constrains —
+ * the caller then emits no record and the layout is
+ * byte-identical). Refusals are PackErrors carrying the
+ * named code (the pipeline boundary maps them to
+ * fit_error): a hostile value part_grain_invalid (a
+ * hand-built config bypassing validation), a pattern
+ * matching no part part_grain_unmatched (never silently
+ * ignored — the agent named a part that is not there),
+ * constrained parts naming both axes or an axis against
+ * the sheet grain_direction grain_constraint_conflict
+ * (one sheet, one grain). */
+export function resolvePartGrain(
+  patterns: Record<string, PartGrain> | null | undefined,
+  parts: { name: string; label: string }[],
+  sheetGrain: GrainDirection | null,
+): Map<string, GrainDirection> {
+  const out = new Map<string, GrainDirection>();
+  if (patterns === null || patterns === undefined) return out;
+  const entries = Object.entries(patterns);
+  for (const [pattern, value] of entries) {
+    if (pattern === "" || (value !== "x" && value !== "y" && value !== "none")) {
+      throw new PackError(
+        `part_grain_invalid: part_grain.${pattern} must be "x", "y", or "none", got ${JSON.stringify(value)}`,
+      );
+    }
+  }
+  const matches = (pattern: string, p: { name: string; label: string }): number => {
+    // Specificity: exact 3, prefix glob 2 + prefix length,
+    // "*" 1, no match -1.
+    if (pattern === "*") return 1;
+    if (pattern === p.name || pattern === p.label) return 1000;
+    if (pattern.endsWith("*")) {
+      const prefix = pattern.slice(0, -1);
+      if (prefix !== "" && (p.name.startsWith(prefix) || p.label.startsWith(prefix))) {
+        return 2 + prefix.length;
+      }
+    }
+    return -1;
+  };
+  for (const [pattern] of entries) {
+    if (!parts.some((p) => matches(pattern, p) >= 0)) {
+      throw new PackError(
+        `part_grain_unmatched: part_grain pattern ${JSON.stringify(pattern)} matches no part ` +
+          `(${parts.map((p) => p.name).join(", ")}) — refusing rather than silently ignoring the grain constraint`,
+      );
+    }
+  }
+  for (const p of parts) {
+    let best: { spec: number; value: PartGrain } | null = null;
+    for (const [pattern, value] of entries) {
+      const spec = matches(pattern, p);
+      if (spec >= 0 && (best === null || spec > best.spec)) {
+        best = { spec, value };
+      }
+    }
+    if (best !== null && best.value !== "none") out.set(p.name, best.value);
+  }
+  const axes = new Set(out.values());
+  if (axes.size > 1) {
+    throw new PackError(
+      `grain_constraint_conflict: constrained parts name both grain axes ` +
+        `(${[...out.entries()].map(([n, g]) => `${n} grain ${g}`).join(", ")}) — ` +
+        `one sheet has one grain; split the job or align the constraints`,
+    );
+  }
+  if (sheetGrain !== null && axes.size === 1 && !axes.has(sheetGrain)) {
+    throw new PackError(
+      `grain_constraint_conflict: part grain ${[...axes][0]} runs against the sheet ` +
+        `grain_direction ${sheetGrain} (${[...out.keys()].join(", ")}) — ` +
+        `the parts would cut cross-grain; fix grain_direction or the part_grain axis`,
+    );
+  }
+  return out;
+}
+
+/** The grain yield record (v428grainconstraint): required
+ * usable area (parts + kerf bounding box, summed over
+ * sheets) for the constrained pack vs the unconstrained
+ * pack of the same rects, and the delta. unconstrained
+ * null = that pack does not fit at all (named in the
+ * flag/report, delta null — never a faked number). */
+export function grainConstraintRecord(
+  constrained: Map<string, GrainDirection>,
+  constrainedSheets: PackPlacement[][],
+  unconstrainedSheets: PackPlacement[][] | null,
+  toolDias: Record<string, number | null | undefined>,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): GrainConstraintRecord {
+  const area = (sheets: PackPlacement[][]): number =>
+    pyRound(
+      sheets.reduce((sum, placements) => {
+        const [w, d] = requiredUsableExtents(placements, toolDias, webMin);
+        return sum + w * d;
+      }, 0),
+      3,
+    );
+  const parts = [...constrained.entries()].map(([name, grain]) => ({ name, grain }));
+  const cArea = area(constrainedSheets);
+  const uArea = unconstrainedSheets !== null ? area(unconstrainedSheets) : null;
+  return {
+    axis: parts[0]!.grain,
+    parts,
+    constrained: { sheets: constrainedSheets.length, required_area_mm2: cArea },
+    unconstrained:
+      unconstrainedSheets !== null && uArea !== null
+        ? { sheets: unconstrainedSheets.length, required_area_mm2: uArea }
+        : null,
+    delta_area_mm2: uArea !== null ? pyRound(cArea - uArea, 3) : null,
+    delta_pct:
+      uArea !== null && uArea > 0 ? pyRound(((cArea - uArea) / uArea) * 100, 3) : null,
+  };
+}
+
+/** The GRAIN CONSTRAINT flag line: the constrained parts,
+ * the axis, and the yield cost vs unconstrained — the
+ * agent proposes, the human approves the outcome with the
+ * cost named. */
+export function grainConstraintFlag(rec: GrainConstraintRecord): string {
+  const names = rec.parts.map((p) => p.name).join(", ");
+  const yieldTxt =
+    rec.unconstrained !== null && rec.delta_area_mm2 !== null
+      ? `yield ${rec.delta_area_mm2 >= 0 ? "cost" : "gain"} ${pyFormatFixed(Math.abs(rec.delta_area_mm2), 0)} mm2 required area ` +
+        `(${rec.delta_pct !== null && rec.delta_pct >= 0 ? "+" : ""}${pyFormatFixed(rec.delta_pct ?? 0, 1)}% vs unconstrained, ` +
+        `${rec.constrained.sheets} sheet(s) vs ${rec.unconstrained.sheets})`
+      : `unconstrained pack does not fit, so no yield delta is claimed ` +
+        `(${rec.constrained.sheets} sheet(s) constrained)`;
+  return (
+    `GRAIN CONSTRAINT: ${names} grain along ${rec.axis.toUpperCase()} — ` +
+    `pack rotation held at 0, never rotated 90 cross-grain; ${yieldTxt} ` +
+    `(job.grain_constraint)`
+  );
+}
+
+/** The grain-constraint lines both surfaces print
+ * (report.md and `camwise job`), like thicknessOptionLines. */
+export function grainConstraintLines(rec: GrainConstraintRecord): string[] {
+  const names = rec.parts.map((p) => `${p.name} (grain ${p.grain})`).join(", ");
+  const yieldTxt =
+    rec.unconstrained !== null && rec.delta_area_mm2 !== null
+      ? `required area ${pyFormatFixed(rec.constrained.required_area_mm2, 0)} mm2 on ` +
+        `${rec.constrained.sheets} sheet(s) vs ${pyFormatFixed(rec.unconstrained.required_area_mm2, 0)} mm2 on ` +
+        `${rec.unconstrained.sheets} unconstrained — yield ` +
+        `${rec.delta_area_mm2 >= 0 ? "cost" : "gain"} ` +
+        `${pyFormatFixed(Math.abs(rec.delta_area_mm2), 0)} mm2 ` +
+        `(${rec.delta_pct !== null && rec.delta_pct >= 0 ? "+" : ""}${pyFormatFixed(rec.delta_pct ?? 0, 1)}%)`
+      : `required area ${pyFormatFixed(rec.constrained.required_area_mm2, 0)} mm2 on ` +
+        `${rec.constrained.sheets} sheet(s); the unconstrained pack does not fit, ` +
+        `so no yield delta is claimed`;
+  return [
+    `Grain constraint: ${names} — grain along ${rec.axis.toUpperCase()}, ` +
+      `pack rotation held at 0 (never rotated 90 cross-grain); ${yieldTxt}.`,
+  ];
 }

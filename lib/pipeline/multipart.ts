@@ -72,6 +72,7 @@ import {
   type Plan,
   type ResolvedConfig,
   type RunConfig,
+  type GrainConstraintRecord,
   type SheetLayout,
   type Spacing,
   type ThicknessOptions,
@@ -97,6 +98,10 @@ import {
 import {
   checkFitsUsable,
   checkMarginWeb,
+  grainConstraintFlag,
+  grainConstraintLines,
+  grainConstraintRecord,
+  resolvePartGrain,
   clampMarginMm,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
@@ -202,6 +207,9 @@ export interface MultiPartManifest {
   clamp_margin_mm: number;
   usable_area_mm: { x: number; y: number } | null;
   layout: LayoutPlacement[] | null;
+  /** Grain constraint yield record (v428grainconstraint),
+   * present only when a part is constrained. */
+  grain_constraint?: GrainConstraintRecord;
   spacing: Spacing;
   suggested_material: MaterialSpec | null;
   registration_pins: PinPosition[] | null;
@@ -658,6 +666,21 @@ export async function runMultiPart(
   // area (material minus clamp margin). Unbounded when no
   // material is given: a single row, exactly the old
   // behaviour, so the regressions do not move.
+  // Grain constraint (v428grainconstraint): resolve patterns
+  // against the prepared parts; refusals named, empty map =
+  // unconstrained byte-identical.
+  let grainByPart: Map<string, "x" | "y">;
+  try {
+    grainByPart = resolvePartGrain(
+      config.part_grain,
+      prepared.map((p) => ({ name: p.prefix, label: p.label })),
+      config.grain_direction,
+    );
+  } catch (e) {
+    if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+    throw e;
+  }
+  let grainRecord: GrainConstraintRecord | null = null;
   let placements: PackPlacement[] | null = null;
   if (layout === "side_by_side") {
     const rects = prepared.map((p) => ({
@@ -665,6 +688,7 @@ export async function runMultiPart(
       w: p.footprint[0],
       d: p.footprint[1],
       tool_dia: profileDias[p.prefix] ?? null,
+      grain: grainByPart.get(p.prefix) ?? null,
     }));
     try {
       placements = packShelf(
@@ -677,6 +701,25 @@ export async function runMultiPart(
     } catch (e) {
       if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
       throw e;
+    }
+    if (grainByPart.size > 0) {
+      let unconstrainedSheets: PackPlacement[][] | null = null;
+      try {
+        unconstrainedSheets = [
+          packShelf(
+            rects.map((r) => ({ ...r, grain: null })),
+            gap,
+            usable !== null ? usable[0] : null,
+            usable !== null ? usable[1] : null,
+            webMin,
+          ),
+        ];
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+      }
+      grainRecord = grainConstraintRecord(
+        grainByPart, [placements], unconstrainedSheets, profileDias, webMin,
+      );
     }
     for (let i = 0; i < prepared.length; i++) {
       prepared[i]!.placement = placements[i]!;
@@ -941,10 +984,12 @@ export async function runMultiPart(
     combinedFlags.push(`REGISTRATION PINS: ${pinNote}`);
   }
 
+  if (grainRecord !== null) combinedFlags.push(grainConstraintFlag(grainRecord));
   const layoutOut: LayoutPlacement[] | null =
     placements !== null
       ? prepared.map((p, idx) => {
           const pl = placements![idx]!;
+          const grain = grainByPart.get(p.prefix);
           return {
             name: p.prefix,
             x_mm: pyRound(margin + pl.x, 3),
@@ -953,6 +998,7 @@ export async function runMultiPart(
             d_mm: pl.d,
             rotate_z_deg: pl.rotate_z,
             profile_tool_dia_mm: profileDias[p.prefix] ?? null,
+            ...(grain !== undefined ? { grain } : {}),
           };
         })
       : null;
@@ -982,6 +1028,7 @@ export async function runMultiPart(
     usable_area_mm:
       usable !== null ? { x: pyRound(usable[0], 3), y: pyRound(usable[1], 3) } : null,
     layout: layoutOut,
+    ...(grainRecord !== null ? { grain_constraint: grainRecord } : {}),
     spacing,
     suggested_material: suggestedMaterial,
     registration_pins: twoSided ? regPins : null,
@@ -1057,6 +1104,7 @@ export async function runMultiPart(
       toolPlan: toolPlanOut,
       combinedFlags,
       bed: opts.bed ?? null,
+      grainConstraint: grainRecord,
     }),
   );
 
@@ -1108,6 +1156,10 @@ export function buildReport(args: {
    * job. Absent / null otherwise — the report stays
    * byte-identical. */
   thicknessOptions?: ThicknessOptions | null;
+  /** Grain constraint (v428grainconstraint): constrained
+   * parts + yield cost. Absent/null otherwise — the report
+   * stays byte-identical. */
+  grainConstraint?: GrainConstraintRecord | null;
 }): string {
   const {
     stem,
@@ -1132,6 +1184,7 @@ export function buildReport(args: {
     bed = null,
     sheets = [],
     thicknessOptions = null,
+    grainConstraint = null,
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1174,6 +1227,9 @@ export function buildReport(args: {
           s.parts.join(", "),
       );
     }
+  }
+  if (grainConstraint !== null) {
+    report.push(...grainConstraintLines(grainConstraint));
   }
   if (thicknessOptions !== null) {
     // F3: both priced options where the operator reads

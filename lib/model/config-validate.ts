@@ -56,6 +56,7 @@ import type {
   ClampsFile,
   CutDirection,
   GrainDirection,
+  PartGrain,
   HomePaths,
   Machine,
   MachineSlot,
@@ -770,7 +771,7 @@ const TOOLPLAN_KEYS = new Set([
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
-  "web_min_mm", "material", "grain_direction", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
+  "web_min_mm", "material", "grain_direction", "part_grain", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
 ]);
@@ -952,6 +953,24 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         configFail(
           `${where}: 'grain_direction' must be "x" or "y" (grain runs along the sheet's X or Y axis), got ${JSON.stringify(value)}`,
         );
+      }
+      out[key] = value;
+    } else if (key === "part_grain") {
+      // Per-part grain constraint (v428grainconstraint):
+      // pattern -> "x" | "y" | "none". A hostile value is a
+      // hard error named part_grain_invalid, never a silent
+      // default: a wrong grain cuts the part cross-grain.
+      if (!isObj(value)) {
+        configFail(
+          `${where}: part_grain_invalid: 'part_grain' must be an object mapping part pattern to "x"/"y"/"none", got ${JSON.stringify(value)}`,
+        );
+      }
+      for (const [pattern, v] of Object.entries(value)) {
+        if (pattern === "" || (v !== "x" && v !== "y" && v !== "none")) {
+          configFail(
+            `${where}: part_grain_invalid: 'part_grain.${pattern}' must be "x", "y", or "none" (sheet axis the part grain runs along, or exempt), got ${JSON.stringify(v)}`,
+          );
+        }
       }
       out[key] = value;
     } else if (key === "cut_direction") {
@@ -1191,6 +1210,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (typeof validated["grain_direction"] === "string") {
     config.grain_direction = validated["grain_direction"] as GrainDirection;
   }
+  if (isObj(validated["part_grain"])) {
+    config.part_grain = validated["part_grain"] as Record<string, PartGrain>;
+  }
   if (typeof validated["cut_direction"] === "string") {
     config.cut_direction = validated["cut_direction"] as CutDirection;
   }
@@ -1323,6 +1345,10 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   // fallback — the direction is per job, not per shop — and
   // no CLI flag overrides it.
   if (file?.cut_direction !== undefined) base.cut_direction = file.cut_direction;
+  // Part grain (v428grainconstraint): config file only, like
+  // grain_direction — no home fallback. Absent carries no
+  // key, so an unconstrained run is byte-identical.
+  if (file?.part_grain !== undefined) base.part_grain = { ...file.part_grain };
   if (cli.minTool !== undefined && cli.minTool !== null && cli.minTool > 0) base.min_tool_mm = cli.minTool;
   if (file?.orientation_tie_minutes !== undefined) base.orientation_tie_minutes = file.orientation_tie_minutes;
   if (file?.max_drill_mm !== undefined) base.max_drill_mm = file.max_drill_mm;
@@ -1436,6 +1462,21 @@ export function effectiveGrainDirection(
  * the same rule resolveConfig applies, exposed for the job
  * snapshot): the file's cut_direction when it names a
  * direction, else null — no home fallback, no default. */
+/** The effective per-part grain constraint from a --config
+ * file (v428grainconstraint, the same rule resolveConfig
+ * applies, exposed for the job snapshot): the file's
+ * part_grain when it names at least one pattern, else null
+ * — no home fallback, no default. */
+export function effectivePartGrain(
+  configFile?: RunConfig | null,
+): Record<string, PartGrain> | null {
+  const g = configFile?.part_grain;
+  if (g !== undefined && g !== null && typeof g === "object" && Object.keys(g).length > 0) {
+    return { ...g };
+  }
+  return null;
+}
+
 export function effectiveCutDirection(
   configFile?: RunConfig | null,
 ): CutDirection | null {

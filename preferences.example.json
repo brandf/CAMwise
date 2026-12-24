@@ -3,6 +3,7 @@
  "inventory_mode": "advisory",
  "material": null,
  "grain_direction": null,
+ "part_grain": {},
  "cut_direction": null,
  "min_tool_mm": 3.0,
  "only": null,

@@ -25,7 +25,7 @@
 // and the posts render in the job's Z-zero frame
 // (docs-v3/z_zero.md).
 
-import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
+import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
@@ -2435,6 +2435,28 @@ export interface LayoutPlacement {
    * THAT sheet. Present only on a multi-sheet job — a
    * single-sheet job's layout is byte-identical to before. */
   sheet?: number;
+  /** Grain constraint (v428grainconstraint): the sheet axis
+   * this part's grain runs along, present only on a
+   * grain-constrained part (its pack rotation is 0, never
+   * 90 cross-grain). Absent otherwise — unconstrained
+   * layouts are byte-identical. */
+  grain?: GrainDirection;
+}
+
+/** Grain-constraint yield record (v428grainconstraint):
+ * what honoring per-part grain cost vs packing the same
+ * rects unconstrained. Areas are required usable extents
+ * (parts + kerf bounding box) summed over sheets.
+ * unconstrained is null when the unconstrained pack itself
+ * does not fit (the greedy rotation choice can dead-end
+ * where the constrained pack fits) — named, never faked. */
+export interface GrainConstraintRecord {
+  axis: GrainDirection;
+  parts: { name: string; grain: GrainDirection }[];
+  constrained: { sheets: number; required_area_mm2: number };
+  unconstrained: { sheets: number; required_area_mm2: number } | null;
+  delta_area_mm2: number | null;
+  delta_pct: number | null;
 }
 
 /** One sheet of a multi-sheet job (F1 slice a): the parts
@@ -3313,6 +3335,11 @@ export interface ConfigSnapshot {
    * configured direction keeps its snapshot byte-identical
    * to before. */
   cut_direction?: CutDirection;
+  /** Per-part grain constraint (v428grainconstraint),
+   * resolved from the --config file. ABSENT when no
+   * part_grain was supplied, so other snapshots are
+   * byte-identical. */
+  part_grain?: Record<string, PartGrain>;
   cli_flags: Record<string, unknown>;
   config_file: { path: string; sha256: string; contents: unknown } | null;
   home: string | null;
@@ -3422,6 +3449,12 @@ export interface Job {
    * assigns per-sheet stock) — those jobs are byte-identical
    * to before. `choice` is null: no silent default. */
   thickness_options?: ThicknessOptions;
+  /** Grain constraint (v428grainconstraint): the constrained
+   * parts, their axis, and the yield cost vs the
+   * unconstrained pack. ABSENT when no part is constrained
+   * (no part_grain, or every match "none") — those jobs are
+   * byte-identical. */
+  grain_constraint?: GrainConstraintRecord;
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */
