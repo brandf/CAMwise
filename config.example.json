@@ -59,6 +59,7 @@
  "stock_probe": false,
  "flip_probe": false,
  "finish_boundary_raster": false,
+ "finish_constant_scallop_mm": false,
  "units": "mm",
  "vcarve": {
   "gadget_mode": "full",

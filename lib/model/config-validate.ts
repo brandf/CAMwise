@@ -778,6 +778,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
+  "finish_constant_scallop_mm",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -1209,6 +1210,20 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         );
       }
       out[key] = value;
+    } else if (key === "finish_constant_scallop_mm") {
+      // Constant-scallop finish opt-in (v428scallop): false
+      // = off; a number names the scallop target in
+      // [0.001, 0.5] mm. Anything else (including true — a
+      // target must be named, never defaulted) refuses by
+      // name, never clamped into a spacing not asked for.
+      if (value !== false
+        && (typeof value !== "number" || !Number.isFinite(value) || value < 0.001 || value > 0.5)) {
+        configFail(
+          `${where}: finish_constant_scallop_invalid: 'finish_constant_scallop_mm' must be false or a ` +
+          `scallop target in [0.001, 0.5] mm, got ${JSON.stringify(value)}`,
+        );
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1407,6 +1422,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (typeof validated["finish_boundary_raster"] === "boolean") {
     config.finish_boundary_raster = validated["finish_boundary_raster"];
+  }
+  if (validated["finish_constant_scallop_mm"] !== undefined) {
+    config.finish_constant_scallop_mm =
+      validated["finish_constant_scallop_mm"] as number | false;
   }
   if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
@@ -1647,6 +1666,17 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     base.finish_boundary_raster = true;
   } else if (fileBoundary === undefined && prefs?.finish_boundary_raster === true) {
     base.finish_boundary_raster = true;
+  }
+  // Constant-scallop finish (v428scallop): opt-in only —
+  // the config file wins over home preferences (an explicit
+  // false in the file turns a preferences target off);
+  // absent in both, or false, carries no key (fixed-stepover
+  // raster byte-identical). Default stays OFF.
+  const fileScallop = file?.finish_constant_scallop_mm;
+  if (typeof fileScallop === "number") {
+    base.finish_constant_scallop_mm = fileScallop;
+  } else if (fileScallop === undefined && typeof prefs?.finish_constant_scallop_mm === "number") {
+    base.finish_constant_scallop_mm = prefs.finish_constant_scallop_mm;
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

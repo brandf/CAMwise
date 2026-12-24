@@ -36,6 +36,7 @@ import {
   dxfEntitiesToLoops,
   finishRasterToolpaths,
   finishBoundarySummary,
+  finishConstantScallopSummary,
   groupLoopsByNesting,
   loopPoints,
   offsetLoop,
@@ -27072,18 +27073,22 @@ export function planTools(
               "endmill",
               `ball-nose finish over the sculpted surface (stepover ${pyFormatFixed(tool.stepover_mm, 2)} mm)` +
                 (() => {
-                  // Boundary accounting (v428boundaryraster):
-                  // same words/numbers as the generator note,
-                  // from the same raster. Absent boundary =
-                  // note byte-identical. A hostile boundary
-                  // throws finish_boundary_invalid here, by
+                  // Boundary accounting (v428boundaryraster)
+                  // + constant-scallop accounting
+                  // (v428scallop): same words/numbers as the
+                  // generator note, from the same raster.
+                  // Absent boundary/target = note
+                  // byte-identical. A hostile boundary/target
+                  // throws finish_boundary_invalid /
+                  // finish_constant_scallop_invalid here, by
                   // name, before any plan is priced.
-                  const summary = finishBoundarySummary(
-                    finishRasterToolpaths(L.surface!, tool.dia_mm / 2, tool.stepover_mm),
-                  );
-                  return summary === null
+                  const raster = finishRasterToolpaths(L.surface!, tool.dia_mm / 2, tool.stepover_mm);
+                  const summary = finishBoundarySummary(raster);
+                  const scallop = finishConstantScallopSummary(raster);
+                  return (summary === null
                     ? ""
-                    : `; boundary-controlled raster (classified_trim): ${summary}`;
+                    : `; boundary-controlled raster (classified_trim): ${summary}`)
+                    + (scallop === null ? "" : `; ${scallop}`);
                 })(),
               estMemo(`finishSurface|${li}|${tool.id}`, () => estFinishSurface(L, tool, st)),
             ),

@@ -249,6 +249,13 @@ export interface ClassifyOptions {
    * raster, no record, byte-identical. Resolved from config
    * finish_boundary_raster in classifySolids. */
   finishBoundaryRaster?: boolean;
+  /** Constant-scallop finish (v428scallop): the named
+   * scallop target (mm) carried on each sculpted finish
+   * surface record (the raster adapts row spacing to it);
+   * null/absent = fixed-stepover raster, no record,
+   * byte-identical. Resolved from config
+   * finish_constant_scallop_mm in classifySolids. */
+  finishConstantScallopMm?: number | null;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -9233,7 +9240,7 @@ async function classifySolid(
   // per face in this loop), emitted as FINISH layers in the
   // layer-building section below. zSpan/area feed the layer's
   // est (the surface payload itself carries only geometry).
-  const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number; boundaryNote?: string }[] = [];
+  const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number; boundaryNote?: string; scallopNote?: string }[] = [];
   const overrides = opts.postMethodOverrides;
   // V4.17: floor-fillet radii per pocket (the bull-nose signal);
   // v427bullnoseislandbase: attributed per boundary segment, so
@@ -9711,12 +9718,28 @@ async function classifySolid(
                 `no coverage clipped (opt-in finish_boundary_raster)`;
             }
           }
+          // Constant-scallop finish (v428scallop, opt-in):
+          // carry the named target on the surface record —
+          // estimator and generator derive row spacing from
+          // it against local curvature (derivation failure
+          // falls back fixed-stepover by name in the plan /
+          // toolpath notes). Absent/false: no record,
+          // byte-identical.
+          let scallopNote: string | undefined;
+          if (opts.finishConstantScallopMm !== null && opts.finishConstantScallopMm !== undefined) {
+            finishSurface.constantScallopMm = opts.finishConstantScallopMm;
+            scallopNote =
+              `scallop target ${opts.finishConstantScallopMm} mm carried on the surface; ` +
+              `raster row spacing adapts to local across curvature, rows/feed/max-scallop ` +
+              `before-vs-after in the plan and toolpath notes (opt-in finish_constant_scallop_mm)`;
+          }
           finishFaces.push({
             surface: finishSurface,
             zSpan: f.bbox.zmax - f.bbox.zmin,
             surfaceZMax: f.bbox.zmax,
             area: f.area,
             ...(boundaryNote !== undefined ? { boundaryNote } : {}),
+            ...(scallopNote !== undefined ? { scallopNote } : {}),
           });
           // The entry now describes a generated finish, not an
           // STL job: the finish pass is CAMwise's; only 3D
@@ -12222,6 +12245,11 @@ async function classifySolid(
         `FINISH BOUNDARY RASTER: FINISH_SCULPTED_${fi + 1} ${rec.boundaryNote}`,
       );
     }
+    if (rec.scallopNote !== undefined) {
+      flags.push(
+        `FINISH CONSTANT SCALLOP: FINISH_SCULPTED_${fi + 1} ${rec.scallopNote}`,
+      );
+    }
   }
 
   // Small-feature flags.
@@ -12583,6 +12611,7 @@ export async function classifySolids(
     toolplan: opts.toolplan ?? config.toolplan,
     vcarveInlay: opts.vcarveInlay ?? config.vcarve_inlay ?? null,
     finishBoundaryRaster: opts.finishBoundaryRaster ?? config.finish_boundary_raster ?? false,
+    finishConstantScallopMm: opts.finishConstantScallopMm ?? config.finish_constant_scallop_mm ?? null,
   };
   let material: MaterialSpec | null;
   try {

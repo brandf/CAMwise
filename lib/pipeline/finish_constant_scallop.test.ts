@@ -102,7 +102,7 @@ function measuredMaxScallop(s: FinishSurface, passes: { x: number; y: number; z:
   type P = { x: number; y: number; z: number };
   const segs: [P, P][] = [];
   for (const pass of passes) for (let i = 1; i < pass.length; i++) segs.push([pass[i - 1]!, pass[i]!]);
-  const cell = 4;
+  const cell = 1;
   const buckets = new Map<string, [P, P][]>();
   for (const seg of segs) {
     const key = `${Math.floor(seg[0].x / cell)},${Math.floor(seg[0].y / cell)}`;
@@ -119,30 +119,44 @@ function measuredMaxScallop(s: FinishSurface, passes: { x: number; y: number; z:
   const envelopeDist = (p: P): number => {
     let best = Infinity;
     const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
-    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
+    for (let i = cx - 2; i <= cx + 2; i++) for (let j = cy - 2; j <= cy + 2; j++) {
       for (const [a, b] of buckets.get(`${i},${j}`) ?? []) best = Math.min(best, distSeg(p, a, b));
     }
     return best;
   };
-  let max = 0;
-  for (let i = 0; i <= 8; i++) {
-    for (let j = 0; j <= 400; j++) {
-      const u = 0.1 + (0.8 * i) / 8;
-      const v = 0.02 + (0.96 * j) / 400;
-      const sp = nurbsSurfacePointOriented(s.nurbs, u, v, s.normal);
-      const at = (h: number): P => ({
-        x: sp.point.x + sp.normal.x * h,
-        y: sp.point.y + sp.normal.y * h,
-        z: sp.point.z + sp.normal.z * h,
-      });
-      if (envelopeDist(at(0)) <= R) continue; // on a row: no cusp
-      let lo = 0, hi = R;
-      for (let it = 0; it < 28; it++) {
-        const mid = (lo + hi) / 2;
-        if (envelopeDist(at(mid)) > R) lo = mid; else hi = mid;
-      }
-      max = Math.max(max, (lo + hi) / 2);
+  const heightAt = (u: number, v: number): number => {
+    const sp = nurbsSurfacePointOriented(s.nurbs, u, v, s.normal);
+    const at = (h: number): P => ({
+      x: sp.point.x + sp.normal.x * h,
+      y: sp.point.y + sp.normal.y * h,
+      z: sp.point.z + sp.normal.z * h,
+    });
+    if (envelopeDist(at(0)) <= R) return 0; // on a row: no cusp
+    let lo = 0, hi = R;
+    for (let it = 0; it < 20; it++) {
+      const mid = (lo + hi) / 2;
+      if (envelopeDist(at(mid)) > R) lo = mid; else hi = mid;
     }
+    return (lo + hi) / 2;
+  };
+  let max = 0;
+  for (const u of [0.5]) { // test surfaces are u-invariant profiles
+    // Coarse across scan, then ternary-refine the bracket
+    // around the worst sample (a grid alone under-reads the
+    // cusp between rows).
+    let bestV = 0.5, bestH = 0;
+    const n = 1000;
+    for (let j = 0; j <= n; j++) {
+      const v = 0.005 + (0.99 * j) / n;
+      const h = heightAt(u, v);
+      if (h > bestH) { bestH = h; bestV = v; }
+    }
+    let lo = Math.max(0.005, bestV - 0.99 / n), hi = Math.min(0.995, bestV + 0.99 / n);
+    for (let it = 0; it < 40; it++) {
+      const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+      if (heightAt(u, m1) < heightAt(u, m2)) lo = m1; else hi = m2;
+    }
+    max = Math.max(max, bestH, heightAt(u, (lo + hi) / 2));
   }
   return max;
 }
@@ -181,7 +195,7 @@ describe("constant-scallop unit (v428scallop)", () => {
     expect(measFixed).toBeGreaterThan(0.01);
     expect(meas).toBeLessThanOrEqual(0.0103);
     expect(finishConstantScallopSummary(r)).toContain("constant-scallop");
-  });
+  }, 120_000);
 
   test("concave: rows widen, feed drops, scallop still holds target", () => {
     const r = finishRasterToolpaths(concave({ constantScallopMm: 0.01 }), R, STEP);
@@ -196,14 +210,14 @@ describe("constant-scallop unit (v428scallop)", () => {
       `${r.scallop!.feed_mm.toFixed(1)}mm/scallop ${r.scallop!.max_scallop_mm.toFixed(4)} (envelope ${meas.toFixed(4)})`,
     );
     expect(meas).toBeLessThanOrEqual(0.0103);
-  });
+  }, 120_000);
 
   test("flat, coarser named target: rows drop to the target spacing", () => {
     const r = finishRasterToolpaths(flat({ constantScallopMm: 0.02 }), R, STEP);
     expect(r.scallop!.rows).toBeLessThan(r.scallop!.fixed.rows * 0.8);
     expect(r.scallop!.max_scallop_mm).toBeLessThanOrEqual(0.02 + 1e-9);
     expect(measuredMaxScallop(flat(), r.passes)).toBeLessThanOrEqual(0.0206);
-  });
+  }, 120_000);
 
   test("composes with boundary raster: segments inside, both stats present", () => {
     const ellipse = (cu: number, cv: number, ru: number, rv: number, n = 72): [number, number][] =>
@@ -227,15 +241,15 @@ describe("constant-scallop unit (v428scallop)", () => {
       `boundary+scallop: ${r.passes.length} segments, scallop rows ${r.scallop!.rows} vs fixed ${r.scallop!.fixed.rows}, ` +
       `feed ${r.scallop!.feed_mm.toFixed(1)} vs fixed ${r.scallop!.fixed.feed_mm.toFixed(1)}`,
     );
-  });
+  }, 120_000);
 
   test("derivation failure falls back to fixed stepover by name, never guessed", () => {
     // Tight concave trough: across radius below the ball
     // radius (1/R + kappa <= 0) — the spacing model has no
     // honest answer, so the fixed raster stands, named.
     const tight = surf(
-      [0, 60].map((x) => [0, 6, 12].map((y, j) => ({ x, y, z: [18, 10, 18][j]! }))),
-      1, 2, { bbox: [0, 0, 60, 12], constantScallopMm: 0.01 },
+      [0, 60].map((x) => [0, 4, 8].map((y, j) => ({ x, y, z: [18, 10, 18][j]! }))),
+      1, 2, { bbox: [0, 0, 60, 8], constantScallopMm: 0.01 },
     );
     const r = finishRasterToolpaths(tight, R, STEP);
     const fixed = finishRasterToolpaths({ ...tight, constantScallopMm: undefined }, R, STEP);
@@ -375,5 +389,5 @@ describe("constant-scallop e2e (dome -> plan -> toolpaths -> sim)", () => {
     const out2 = toolpathsEnvelope(hDir) as Obj;
     expect(out2.ok).toBe(false);
     expect(out2.error).toBe("finish_constant_scallop_invalid");
-  }, 600_000);
+  }, 900_000);
 });

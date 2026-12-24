@@ -102,7 +102,7 @@ import {
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
 } from "../geometry/index.ts";
-import { finishRasterToolpaths, finishBoundarySummary, validateFinishBoundary, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
+import { finishRasterToolpaths, finishBoundarySummary, finishConstantScallopSummary, validateFinishBoundary, validateFinishConstantScallop, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
 
 // F13 step-boundary overcut: the geometry core lives in
@@ -6181,12 +6181,19 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     fail("bad_stepover", `finish layer ${layer.layer}: stepover must be > 0, got ${tool.stepover_mm}`);
   }
   const R = tool.dia_mm / 2;
-  // Hostile stored boundary refuses by name pre-posting
-  // (v428boundaryraster), never a guessed clip.
+  // Hostile stored boundary / scallop target refuses by
+  // name pre-posting (v428boundaryraster / v428scallop),
+  // never a guessed clip or spacing.
   try {
     validateFinishBoundary(surface);
   } catch (e) {
     fail("finish_boundary_invalid",
+      `finish layer ${layer.layer}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    validateFinishConstantScallop(surface);
+  } catch (e) {
+    fail("finish_constant_scallop_invalid",
       `finish layer ${layer.layer}: ${e instanceof Error ? e.message : String(e)}`);
   }
   let raster;
@@ -6195,6 +6202,9 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("finish_boundary_invalid")) {
       fail("finish_boundary_invalid", `finish layer ${layer.layer}: ${e.message}`);
+    }
+    if (e instanceof Error && e.message.startsWith("finish_constant_scallop_invalid")) {
+      fail("finish_constant_scallop_invalid", `finish layer ${layer.layer}: ${e.message}`);
     }
     throw e;
   }
@@ -6219,6 +6229,9 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       `ball-nose finish over the sculpted surface: ${raster.passes.length} passes along ${raster.direction}, stepover ${r3(tool.stepover_mm)} mm, tool R ${r3(R)} mm`,
       ...(finishBoundarySummary(raster) !== null
         ? [`boundary-controlled finish raster (classified_trim): ${finishBoundarySummary(raster)}`]
+        : []),
+      ...(finishConstantScallopSummary(raster) !== null
+        ? [finishConstantScallopSummary(raster)!]
         : []),
     ],
   };

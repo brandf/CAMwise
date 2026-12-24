@@ -267,6 +267,14 @@ export interface Preferences {
    * segments to it (never silently clipping required
    * coverage). */
   finish_boundary_raster?: boolean;
+  /** Constant-scallop finish opt-in (v428scallop):
+   * absent/false = fixed-stepover ball-nose raster
+   * byte-identical; a number names the scallop-height
+   * target (mm, [0.001, 0.5]) the raster's row spacing
+   * adapts to against local surface curvature. Home
+   * preferences may carry the shop target; the --config
+   * file wins, explicit false turns it off. */
+  finish_constant_scallop_mm?: number | false;
   /** The per-layer cut direction (F11): "climb" (the
    * generator's convention) or "conventional" (every loop
    * the other way round). Validated and carried for the
@@ -455,6 +463,9 @@ export interface RunConfig {
    * (v428boundaryraster), same shape as
    * Preferences.finish_boundary_raster. */
   finish_boundary_raster?: boolean;
+  /** Constant-scallop finish opt-in (v428scallop), same
+   * shape as Preferences.finish_constant_scallop_mm. */
+  finish_constant_scallop_mm?: number | false;
   /** The per-layer cut direction (F11) — "climb" |
    * "conventional", or null/absent when unconfigured (climb
    * by default, with no key emitted). User-supplied per job
@@ -589,6 +600,12 @@ export interface ResolvedConfig {
    * opt in — absent is the whole-patch raster
    * byte-identical, no boundary record. Default stays OFF. */
   finish_boundary_raster?: true;
+  /** Constant-scallop finish (v428scallop): present (the
+   * named target mm) only when the config file /
+   * preferences opt in — absent is the fixed-stepover
+   * raster byte-identical, no surface record. Default
+   * stays OFF. */
+  finish_constant_scallop_mm?: number;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

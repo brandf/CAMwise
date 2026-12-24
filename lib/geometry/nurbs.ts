@@ -565,6 +565,41 @@ export interface FinishSurface {
    * stored job carries it explicitly); layout translation
    * does not move it (UV is frame-invariant). */
   boundary?: FinishBoundary;
+  /** Constant-scallop finish (v428scallop, opt-in config
+   * finish_constant_scallop_mm): the named scallop-height
+   * target (mm) the raster's row spacing adapts to against
+   * local across curvature. Absent = fixed-stepover raster,
+   * byte-identical to before. Carried on the surface (like
+   * the boundary) so estimator, generator and stored-job
+   * reads share one record; layout translation does not
+   * move it. */
+  constantScallopMm?: number;
+}
+
+/** The named scallop target's honest range (mm): below
+ * 0.001 the row spacing is under any finish need and the
+ * pass count explodes; above 0.5 it is no longer a finish
+ * scallop (spacing past the 0.5*dia cap for the standard
+ * ball). Outside = refused by name, never clamped. */
+export const FINISH_CONSTANT_SCALLOP_MIN_MM = 0.001;
+export const FINISH_CONSTANT_SCALLOP_MAX_MM = 0.5;
+
+/** Validate a stored constant-scallop target, or return null
+ * when the surface carries none (fixed stepover). Hostile /
+ * out-of-range targets refuse by name
+ * (finish_constant_scallop_invalid) — never clamped to a
+ * spacing the user did not name. */
+export function validateFinishConstantScallop(surface: FinishSurface): number | null {
+  const t = surface.constantScallopMm as number | undefined | null;
+  if (t === undefined || t === null) return null;
+  if (typeof t !== "number" || !Number.isFinite(t)
+    || t < FINISH_CONSTANT_SCALLOP_MIN_MM || t > FINISH_CONSTANT_SCALLOP_MAX_MM) {
+    throw new Error(
+      `finish_constant_scallop_invalid: constant scallop target ${JSON.stringify(t)} mm is outside ` +
+      `[${FINISH_CONSTANT_SCALLOP_MIN_MM}, ${FINISH_CONSTANT_SCALLOP_MAX_MM}] mm`,
+    );
+  }
+  return t;
 }
 
 /** The classified finish boundary (v428boundaryraster): the
@@ -854,6 +889,28 @@ export interface FinishRaster {
     /** Tangent/point intervals dropped (no length to fly). */
     dropped_point_segments: number;
   };
+  /** Constant-scallop accounting (v428scallop), present only
+   * when the surface carries a named target: rows/points/
+   * feed/max-scallop before (the fixed-stepover raster at
+   * stepoverMm, same boundary) vs after. On derivation
+   * failure `fallback` names the reason and the flown
+   * passes ARE the fixed raster — never a guessed spacing. */
+  scallop?: {
+    target_mm: number;
+    /** Rows flown (before boundary segmentation). */
+    rows: number;
+    points: number;
+    feed_mm: number;
+    /** Modelled max scallop between adjacent rows
+     * (exact cusp of the effective radius, sampled along
+     * each row pair). Infinity where the concave radius is
+     * at/below the ball radius (no honest scallop). */
+    max_scallop_mm: number;
+    min_spacing_mm: number;
+    max_spacing_mm: number;
+    fixed: { rows: number; points: number; feed_mm: number; max_scallop_mm: number };
+    fallback?: string;
+  };
 }
 
 /** One-line boundary accounting for plan/toolpath notes, or
@@ -871,6 +928,29 @@ export function finishBoundarySummary(raster: FinishRaster): string | null {
       ? " (boundary region narrower than the stepover between pass rows — reported, not silently clipped)"
       : "") +
     (b.dropped_point_segments > 0 ? `, ${b.dropped_point_segments} tangent point segment(s) dropped` : "")
+  );
+}
+
+/** One-line constant-scallop accounting for plan/toolpath
+ * notes, or null on a fixed-stepover raster. The estimator
+ * note and the generator note carry the same words/numbers.
+ * A derivation failure is named here with the fixed raster
+ * standing — never a guessed spacing. */
+export function finishConstantScallopSummary(raster: FinishRaster): string | null {
+  const s = raster.scallop;
+  if (!s) return null;
+  if (s.fallback !== undefined) {
+    return (
+      `constant-scallop target ${s.target_mm} mm: derivation failed (${s.fallback}) — ` +
+      `fixed-stepover raster stands (${s.rows} rows, feed ${s.feed_mm.toFixed(1)} mm), no guessed spacing`
+    );
+  }
+  return (
+    `constant-scallop target ${s.target_mm} mm: ${s.rows} rows, feed ${s.feed_mm.toFixed(1)} mm, ` +
+    `max scallop ${s.max_scallop_mm.toFixed(4)} mm ` +
+    `(fixed-stepover ${s.fixed.rows} rows, feed ${s.fixed.feed_mm.toFixed(1)} mm, ` +
+    `max scallop ${s.fixed.max_scallop_mm.toFixed(4)} mm), ` +
+    `row spacing ${s.min_spacing_mm.toFixed(3)}..${s.max_spacing_mm.toFixed(3)} mm`
   );
 }
 
@@ -910,13 +990,270 @@ export function finishBoundarySummary(raster: FinishRaster): string | null {
  * chord crossing excluded region retracts instead of cutting
  * across it at depth. Absent boundary = whole patch,
  * byte-identical passes.
+ *
+ * Constant-scallop (v428scallop, opt-in): when the surface
+ * carries a named scallop target, row positions march across
+ * the patch so the local arc spacing holds the target
+ * against the local across curvature (effective radius
+ * 1/R_eff = 1/R + kappa_across; spacing
+ * 2*sqrt(2*R_eff*h - h^2), capped at R = 0.5*dia, the
+ * existing stepover cap) instead of the fixed stepover
+ * everywhere — tighter over convex crowns where the fixed
+ * raster exceeds the target, wider in concave troughs where
+ * it wastes rows. Edge rows still ride the patch boundary
+ * (edge-kiss semantics unchanged), and the boundary
+ * segmentation composes unchanged. Derivation failure
+ * (concave radius at/below the ball, non-finite
+ * metric/curvature, row-count explosion) falls back to the
+ * fixed-stepover rows, named in the scallop summary —
+ * never a guessed spacing. Absent target = fixed stepover,
+ * byte-identical passes.
  */
+// Constant-scallop raster cache: the planner prices the
+// same surface across many candidate plans (note + estimate
+// per candidate), and the derivation + fixed comparison is
+// the expensive part. Keyed by surface identity + tool /
+// stepover / pitch / target / boundary shape; the target
+// and boundary validate on every call before the lookup,
+// so a hostile record still refuses by name. Callers read
+// the raster, never mutate it. Fixed-stepover rasters are
+// not cached (off path untouched).
+const scallopRasterCache = new WeakMap<FinishSurface, Map<string, FinishRaster>>();
+
 export function finishRasterToolpaths(
   surface: FinishSurface,
   toolRadiusMm: number,
   stepoverMm: number,
   alongPitchMm = 0.5,
 ): FinishRaster {
+  const target = validateFinishConstantScallop(surface);
+  if (target === null) {
+    return buildFinishRaster(surface, toolRadiusMm, stepoverMm, alongPitchMm, null).raster;
+  }
+  const boundary = validateFinishBoundary(surface);
+  const cacheKey = [
+    toolRadiusMm, stepoverMm, alongPitchMm, target,
+    boundary === null ? "whole" : `b${boundary.outer.length}/${boundary.inners.map((i) => i.length).join(",")}`,
+  ].join("|");
+  const cached = scallopRasterCache.get(surface)?.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const fixed = buildFinishRaster(surface, toolRadiusMm, stepoverMm, alongPitchMm, null, true);
+  const adapted = buildFinishRaster(surface, toolRadiusMm, stepoverMm, alongPitchMm, target);
+  const flown = (b: BuiltFinishRaster) => {
+    let points = 0;
+    let feed = 0;
+    b.raster.passes.forEach((pass, i) => {
+      points += pass.length;
+      for (let k = 1; k < pass.length; k++) {
+        feed += Math.hypot(pass[k]!.x - pass[k - 1]!.x, pass[k]!.y - pass[k - 1]!.y, pass[k]!.z - pass[k - 1]!.z);
+      }
+      if (i > 0 && b.raster.links[i] === "feed") {
+        const prev = b.raster.passes[i - 1]!;
+        const a = prev[prev.length - 1]!, c = pass[0]!;
+        feed += Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z);
+      }
+    });
+    return { rows: b.rowAcross.length, points, feed_mm: feed, max_scallop_mm: b.rowStats.maxScallopMm };
+  };
+  const f = flown(fixed);
+  const a = flown(adapted);
+  adapted.raster.scallop = {
+    target_mm: target,
+    rows: a.rows,
+    points: a.points,
+    feed_mm: a.feed_mm,
+    max_scallop_mm: a.max_scallop_mm,
+    min_spacing_mm: adapted.rowStats.minSpacingMm,
+    max_spacing_mm: adapted.rowStats.maxSpacingMm,
+    fixed: f,
+    ...(adapted.fallback !== undefined ? { fallback: adapted.fallback } : {}),
+  };
+  let perSurface = scallopRasterCache.get(surface);
+  if (perSurface === undefined) {
+    perSurface = new Map();
+    scallopRasterCache.set(surface, perSurface);
+  }
+  perSurface.set(cacheKey, adapted.raster);
+  return adapted.raster;
+}
+
+interface BuiltFinishRaster {
+  raster: FinishRaster;
+  rowAcross: number[];
+  rowStats: { maxScallopMm: number; minSpacingMm: number; maxSpacingMm: number };
+  fallback?: string;
+}
+
+function finishPointAt(
+  surface: FinishSurface, direction: "u" | "v", along: number, across: number,
+): SurfacePoint {
+  const a = direction === "u" ? along : across;
+  const b = direction === "u" ? across : along;
+  return nurbsSurfacePointOriented(surface.nurbs, a, b, surface.normal);
+}
+
+/** Across curvature kappa (1/mm, convex toward the tool
+ * positive) and across metric |dS/dacross| at a sample, by
+ * finite difference of the oriented normal over ~0.3 mm of
+ * arc. Null on a degenerate metric/normal. */
+function acrossCurvature(
+  surface: FinishSurface, direction: "u" | "v",
+  along: number, across: number, acrossMin: number, acrossMax: number,
+): { kappa: number; metric: number } | null {
+  const sp = finishPointAt(surface, direction, along, across);
+  const partial = direction === "u" ? sp.dv : sp.du;
+  const metric = norm(partial);
+  if (!(metric > 1e-9) || !Number.isFinite(metric)) return null;
+  if (sp.normal.x === 0 && sp.normal.y === 0 && sp.normal.z === 0) return null;
+  const delta = Math.min(0.3 / metric, (acrossMax - acrossMin) / 8);
+  if (!(delta > 0)) return null;
+  const lo = Math.max(acrossMin, across - delta);
+  const hi = Math.min(acrossMax, across + delta);
+  if (!(hi > lo)) return null;
+  const a = finishPointAt(surface, direction, along, lo);
+  const b = finishPointAt(surface, direction, along, hi);
+  const arc = Math.hypot(
+    b.point.x - a.point.x, b.point.y - a.point.y, b.point.z - a.point.z,
+  );
+  if (!(arc > 1e-9)) return null;
+  const kappa = (
+    (b.normal.x - a.normal.x) * partial.x
+    + (b.normal.y - a.normal.y) * partial.y
+    + (b.normal.z - a.normal.z) * partial.z
+  ) / metric / arc;
+  if (!Number.isFinite(kappa)) return null;
+  return { kappa, metric };
+}
+
+/** Modelled scallop/spacing over adjacent row pairs,
+ * sampled along each pair (boundary-interior samples only
+ * when a boundary is present). The cusp height is the exact
+ * effective-radius form R_eff - sqrt(R_eff^2 - (s/2)^2). */
+function finishRowStats(
+  surface: FinishSurface, direction: "u" | "v", rowAcross: number[],
+  alongParams: number[], toolRadiusMm: number, boundary: FinishBoundary | null,
+): { maxScallopMm: number; minSpacingMm: number; maxSpacingMm: number } {
+  const [uMin, uMax, vMin, vMax] = surface.uv;
+  const acrossMin = direction === "u" ? vMin : uMin;
+  const acrossMax = direction === "u" ? vMax : uMax;
+  const stride = Math.max(1, Math.ceil(alongParams.length / 25));
+  const samples = alongParams.filter((_, i) => i % stride === 0 || i === alongParams.length - 1);
+  let maxScallop = 0;
+  let minSpacing = Infinity;
+  let maxSpacing = 0;
+  for (let k = 0; k + 1 < rowAcross.length; k++) {
+    const a0 = rowAcross[k]!, a1 = rowAcross[k + 1]!;
+    const mid = (a0 + a1) / 2;
+    for (const along of samples) {
+      if (boundary !== null) {
+        const u = direction === "u" ? along : mid;
+        const v = direction === "u" ? mid : along;
+        if (!pointInFinishBoundary(boundary, u, v)) continue;
+      }
+      const pa = finishPointAt(surface, direction, along, a0).point;
+      const pb = finishPointAt(surface, direction, along, a1).point;
+      const spacing = Math.hypot(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
+      minSpacing = Math.min(minSpacing, spacing);
+      maxSpacing = Math.max(maxSpacing, spacing);
+      const cur = acrossCurvature(surface, direction, along, mid, acrossMin, acrossMax);
+      if (cur === null) { maxScallop = Infinity; continue; }
+      const denom = 1 / toolRadiusMm + cur.kappa;
+      if (!(denom > 0)) { maxScallop = Infinity; continue; }
+      const rEff = 1 / denom;
+      const half = spacing / 2;
+      const h = half >= rEff ? rEff : rEff - Math.sqrt(rEff * rEff - half * half);
+      if (h > maxScallop) maxScallop = h;
+    }
+  }
+  return {
+    maxScallopMm: maxScallop,
+    minSpacingMm: Number.isFinite(minSpacing) ? minSpacing : 0,
+    maxSpacingMm: maxSpacing,
+  };
+}
+
+/** March constant-scallop row positions across the patch:
+ * each advance is the smallest, over along samples, of the
+ * allowed arc spacing (target vs local curvature, capped
+ * at R) over the local metric, checked at the row and at
+ * the advance midpoint, with a 3% safety factor for
+ * between-sample variation. Edge rows land exactly on the
+ * patch boundary. Throws with the reason on derivation
+ * failure — the caller falls back to fixed rows by name. */
+function deriveConstantScallopRows(
+  surface: FinishSurface, direction: "u" | "v", alongParams: number[],
+  toolRadiusMm: number, targetMm: number,
+): number[] {
+  const [uMin, uMax, vMin, vMax] = surface.uv;
+  const acrossMin = direction === "u" ? vMin : uMin;
+  const acrossMax = direction === "u" ? vMax : uMax;
+  const stride = Math.max(1, Math.ceil(alongParams.length / 25));
+  const samples = alongParams.filter((_, i) => i % stride === 0 || i === alongParams.length - 1);
+  const advanceAt = (across: number): number => {
+    let adv = Infinity;
+    for (const along of samples) {
+      const cur = acrossCurvature(surface, direction, along, across, acrossMin, acrossMax);
+      if (cur === null) {
+        throw new Error("degenerate surface metric/normal across the patch");
+      }
+      const denom = 1 / toolRadiusMm + cur.kappa;
+      if (!(denom > 0)) {
+        throw new Error(
+          `concave across radius at/below the ball radius ${toolRadiusMm} mm ` +
+          `(curvature ${cur.kappa.toFixed(4)}/mm) — the ball does not fit the trough`,
+        );
+      }
+      const rEff = 1 / denom;
+      const allowed = targetMm >= rEff
+        ? toolRadiusMm
+        : Math.min(2 * Math.sqrt(2 * rEff * targetMm - targetMm * targetMm), toolRadiusMm);
+      if (!(allowed >= 0.02)) {
+        throw new Error(
+          `required row spacing ${allowed.toFixed(4)} mm is below the 0.02 mm floor ` +
+          `(target ${targetMm} mm on curvature ${cur.kappa.toFixed(4)}/mm)`,
+        );
+      }
+      adv = Math.min(adv, allowed / cur.metric);
+    }
+    return adv * 0.97;
+  };
+  const rows = [acrossMin];
+  while (rows[rows.length - 1]! < acrossMax) {
+    if (rows.length > 5000) {
+      throw new Error("row count would exceed 5000 at the named target");
+    }
+    const cur = rows[rows.length - 1]!;
+    let adv = advanceAt(cur);
+    adv = Math.min(adv, advanceAt(Math.min(acrossMax, cur + adv / 2)));
+    if (!(adv > 1e-12 * Math.max(1, Math.abs(acrossMax - acrossMin)))) {
+      throw new Error("row advance degenerates across the patch");
+    }
+    const remaining = acrossMax - cur;
+    if (remaining <= adv) rows.push(acrossMax);
+    else if (remaining < 1.6 * adv) rows.push(cur + remaining / 2);
+    else rows.push(cur + adv);
+  }
+  // A tiny final interval (march landing just short of the
+  // edge) wastes a near-duplicate row: redistribute the
+  // last two intervals evenly — spacing stays under the
+  // allowed advance that produced them.
+  if (rows.length >= 3) {
+    const n = rows.length;
+    const last = rows[n - 1]! - rows[n - 2]!;
+    const prev = rows[n - 2]! - rows[n - 3]!;
+    if (last < 0.6 * prev) rows[n - 2] = (rows[n - 3]! + rows[n - 1]!) / 2;
+  }
+  return rows;
+}
+
+function buildFinishRaster(
+  surface: FinishSurface,
+  toolRadiusMm: number,
+  stepoverMm: number,
+  alongPitchMm: number,
+  scallopTargetMm: number | null,
+  wantRowStats = scallopTargetMm !== null,
+): BuiltFinishRaster {
   const { nurbs, uv, normal } = surface;
   const [uMin, uMax, vMin, vMax] = uv;
   const boundary = validateFinishBoundary(surface);
@@ -965,12 +1302,34 @@ export function finishRasterToolpaths(
   };
   const uvOf = (along: number, across: number): [number, number] =>
     direction === "u" ? [along, across] : [across, along];
-  const rows: { across: number; pts: Vec3[] }[] = [];
-  for (let k = 0; k < nPasses; k++) {
+  const acrossMin = direction === "u" ? vMin : uMin;
+  const acrossMax = direction === "u" ? vMax : uMax;
+  const fixedRowAcross = Array.from({ length: nPasses }, (_, k) => {
     const t = nPasses === 1 ? 0.5 : k / (nPasses - 1);
-    const across = direction === "u" ? vMin + (vMax - vMin) * t : uMin + (uMax - uMin) * t;
-    rows.push({ across, pts: alongParams.map((along) => centreAt(along, across)) });
+    return acrossMin + (acrossMax - acrossMin) * t;
+  });
+  // Constant-scallop rows (v428scallop): march against local
+  // curvature/metric; derivation failure falls back to the
+  // fixed rows by name, never a guessed spacing.
+  let rowAcross = fixedRowAcross;
+  let fallback: string | undefined;
+  if (scallopTargetMm !== null) {
+    try {
+      rowAcross = deriveConstantScallopRows(
+        surface, direction, alongParams, toolRadiusMm, scallopTargetMm,
+      );
+    } catch (e) {
+      fallback = e instanceof Error ? e.message : String(e);
+      rowAcross = fixedRowAcross;
+    }
   }
+  const rowStats = wantRowStats
+    ? finishRowStats(surface, direction, rowAcross, alongParams, toolRadiusMm, boundary)
+    : { maxScallopMm: 0, minSpacingMm: 0, maxSpacingMm: 0 };
+  const rows: { across: number; pts: Vec3[] }[] = rowAcross.map((across) => ({
+    across,
+    pts: alongParams.map((along) => centreAt(along, across)),
+  }));
   const polyLen = (pts: Vec3[]): number => {
     let len = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -981,8 +1340,12 @@ export function finishRasterToolpaths(
   if (boundary === null) {
     const passes = rows.map((row, k) => (k % 2 === 1 ? [...row.pts].reverse() : row.pts));
     return {
-      direction, passes, stepoverMm,
-      links: passes.map((_, i) => (i === 0 ? "start" as const : "feed" as const)),
+      raster: {
+        direction, passes, stepoverMm,
+        links: passes.map((_, i) => (i === 0 ? "start" as const : "feed" as const)),
+      },
+      rowAcross, rowStats,
+      ...(fallback !== undefined ? { fallback } : {}),
     };
   }
   // Whole-patch accounting (the before numbers).
@@ -1079,7 +1442,10 @@ export function finishRasterToolpaths(
   });
   // Uncovered required samples: boundary-interior grid at
   // stepover/2, nearest centre (bucketed) beyond threshold.
-  const thresh = 0.75 * Math.max(stepoverMm, alongPitchMm);
+  const thresh = 0.75 * Math.max(
+    scallopTargetMm !== null && fallback === undefined ? rowStats.maxSpacingMm : stepoverMm,
+    alongPitchMm,
+  );
   const buckets = new Map<string, Vec3[]>();
   for (const seg of segments) {
     for (const c of seg.pts) {
@@ -1113,6 +1479,7 @@ export function finishRasterToolpaths(
   const boundaryArea = Math.abs(polygonAreaUv(boundary.outer))
     - boundary.inners.reduce((acc, p) => acc + Math.abs(polygonAreaUv(p)), 0);
   return {
+    raster: {
     direction, passes, links, stepoverMm,
     boundary: {
       source: boundary.source,
@@ -1125,5 +1492,8 @@ export function finishRasterToolpaths(
       uncovered_samples: uncovered,
       dropped_point_segments: dropped,
     },
+    },
+    rowAcross, rowStats,
+    ...(fallback !== undefined ? { fallback } : {}),
   };
 }

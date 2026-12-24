@@ -50,7 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface } from "../geometry/index.ts";
-import { validateFinishBoundary } from "../geometry/index.ts";
+import { validateFinishBoundary, validateFinishConstantScallop } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { mirrorFootprint, mirrorPoint } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
@@ -167,6 +167,15 @@ function asFinishSurface(v: unknown): FinishSurface | undefined {
     validateFinishBoundary(v as FinishSurface);
   } catch (e) {
     fail("finish_boundary_invalid", e instanceof Error ? e.message : String(e));
+  }
+  // Constant-scallop finish (v428scallop): a stored target
+  // validates here too, so every geometry consumer refuses
+  // a hostile one by name instead of spacing rows to a
+  // guess.
+  try {
+    validateFinishConstantScallop(v as FinishSurface);
+  } catch (e) {
+    fail("finish_constant_scallop_invalid", e instanceof Error ? e.message : String(e));
   }
   return v as FinishSurface;
 }
