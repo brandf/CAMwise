@@ -145,7 +145,10 @@ describe("rest-machining corners (v428restcorners)", () => {
       validatePreferences({ toolplan: { rest_threshold_mm3: -5 } }, "test"),
     ).toThrow(/rest_threshold_mm3/);
     // Settings: flag on materializes with the named default
-    // threshold; absent/false carry no rest keys at all.
+    // threshold; explicit false carries no rest keys at
+    // all. Absent key (v428restdefault REb adjudication):
+    // rest_report naming, no flying — see
+    // rest_default.test.ts for the measured table.
     const on = toolplanSettings({ rest_machining: true } as never) as Obj;
     expect(on.rest_machining).toBe(true);
     expect(on.rest_threshold_mm3).toBe(25);
@@ -153,11 +156,14 @@ describe("rest-machining corners (v428restcorners)", () => {
       { rest_machining: true, rest_threshold_mm3: 100 } as never,
     ) as Obj;
     expect(custom.rest_threshold_mm3).toBe(100);
-    for (const cfg of [{}, { rest_machining: false }]) {
-      const st = toolplanSettings(cfg as never) as Obj;
-      expect("rest_machining" in st).toBe(false);
-      expect("rest_threshold_mm3" in st).toBe(false);
-    }
+    const off = toolplanSettings({ rest_machining: false } as never) as Obj;
+    expect("rest_machining" in off).toBe(false);
+    expect("rest_report" in off).toBe(false);
+    expect("rest_threshold_mm3" in off).toBe(false);
+    const dflt = toolplanSettings({} as never) as Obj;
+    expect("rest_machining" in dflt).toBe(false);
+    expect(dflt.rest_report).toBe(true);
+    expect(dflt.rest_threshold_mm3).toBe(25);
   });
 
   test("flat sharp pocket: rest pass in base, leftover measured before/after", () => {
@@ -384,14 +390,24 @@ export default function build() {
       const absent = await run("absent", { ...base });
       const on = await run("on", { ...base, rest_machining: true });
 
-      // Opt-out honored byte-identical (tool_plan + toolpaths).
-      expect(JSON.stringify(off.job.tool_plan)).toBe(
-        JSON.stringify(absent.job.tool_plan),
-      );
+      // Opt-out honored: explicit false is the silent
+      // pre-REa conventional plan. Absent key
+      // (v428restdefault REb) flies nothing — toolpaths
+      // byte-identical to explicit false — but names the
+      // leftover rest NOT FLOWN (rest_not_enabled) on the
+      // chosen plan instead of shipping it silent.
       expect(JSON.stringify(off.job.toolpaths)).toBe(
         JSON.stringify(absent.job.toolpaths),
       );
       expect(JSON.stringify(off.job.tool_plan)).not.toContain('"rest"');
+      expect(JSON.stringify(off.job.tool_plan)).not.toContain("rest_not_flown");
+      const absentChosen = absent.job.tool_plan.plans.find(
+        (p: Obj) => p.id === absent.job.tool_plan.chosen,
+      );
+      expect(absentChosen.layers.some((l: Obj) => l.rest)).toBe(false);
+      expect(absentChosen.rest_not_flown).toHaveLength(1);
+      expect(absentChosen.rest_not_flown[0].reason).toBe("rest_not_enabled");
+      expect(absentChosen.rest_not_flown[0].residual_mm3).toBeCloseTo(207.7, 0);
 
       const chosenOf = (job: Obj) =>
         job.tool_plan.plans.find((p: Obj) => p.id === job.tool_plan.chosen);

@@ -887,14 +887,18 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       if (v !== null) requireNum(value, key, where, 0, true);
       out[key] = v;
     } else if (key === "rest_machining") {
-      // Rest-machining corners flag (v428restcorners): a
-      // bool, default off (plans byte-identical).
+      // Rest-machining corners flag (v428restcorners; REb
+      // default v428restdefault): a bool. True flies rest
+      // passes, false is silent byte-identical, absent
+      // (default) measures + names over-threshold corner
+      // residual without flying (measured adjudication:
+      // lib/app/rest_default.test.ts).
       if (typeof v !== "boolean") configFail(`${where}: 'rest_machining' must be true/false`);
       out[key] = v;
     } else if (key === "rest_threshold_mm3") {
       // Named rest threshold (mm3); null = the 25 mm3
-      // default. A non-positive threshold would emit a rest
-      // pass everywhere or nowhere — refuse by name.
+      // default. A non-positive threshold would emit/name
+      // a rest region everywhere or nowhere — refuse by name.
       if (v !== null) requireNum(value, key, where, 0, true);
       out[key] = v;
     } else if (key === "through_cut_flute") {

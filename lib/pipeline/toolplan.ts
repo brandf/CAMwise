@@ -214,9 +214,28 @@ export interface ToolplanSettings {
   /** Rest-machining corners (v428restcorners, REa),
    * resolved from toolplan.rest_machining /
    * rest_threshold_mm3. Materialized only when the config
-   * explicitly enables it — absent/false carries no rest
-   * keys and plans are byte-identical. */
+   * explicitly enables flying it. Default adjudication
+   * (v428restdefault, REb): flying by default measured
+   * +3.1..+98% total across the bench/brep jobs where it
+   * fires (machined/eight_parts chosen plans fly no rest
+   * pass at all — tool shrink instead; eight_parts P07
+   * residual worsens 48.7 -> 109.5), so the absent key
+   * does NOT fly: it sets rest_report instead (below).
+   * Explicit false carries no rest keys and plans are
+   * byte-identical to pre-REa conventional. Full table:
+   * lib/app/rest_default.test.ts. */
   rest_machining?: boolean;
+  /** Rest report (v428restdefault, REb): the absent-key
+   * default. The planner measures every pocket's
+   * final-tool corner residual and names any over
+   * rest_threshold_mm3 rest NOT FLOWN (reason
+   * rest_not_enabled, enable hint) on the plan + layer
+   * note — no pass flown, seconds/tools/motion unchanged,
+   * no-residual jobs byte-identical to explicit false.
+   * Materialized only by toolplanSettings on an absent
+   * rest_machining key; direct TOOLPLAN_DEFAULTS plans
+   * carry neither rest key (adaptive precedent). */
+  rest_report?: boolean;
   rest_threshold_mm3?: number;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
@@ -334,13 +353,29 @@ export function toolplanSettings(
   if (cfg.adaptive_clearing !== false) st.adaptive_clearing = true;
   if (cfg.adaptive_clearing !== false && cfg.adaptive_engagement_mm !== undefined)
     st.adaptive_engagement_mm = cfg.adaptive_engagement_mm;
-  // Rest-machining corners (v428restcorners, REa): opt-in
-  // only. Absent/false materializes nothing, so settings
-  // and plans stay byte-identical; a hostile threshold in
-  // a direct cfg falls back to the named default (the
-  // config-file validator refuses it by name).
+  // Rest-machining corners (v428restcorners, REa; default
+  // adjudicated v428restdefault, REb): tri-state.
+  // Explicit true flies the REa rest pass. Explicit false
+  // materializes nothing — silent, byte-identical to the
+  // pre-REa conventional plan. Absent (the default) does
+  // not fly: REb measured flying-by-default at +3.1..+98%
+  // total where it fires, with machined/eight_parts
+  // chosen plans flying no rest pass at all (tool shrink)
+  // and eight_parts P07 residual worsening — not a
+  // win/match, never forced. Instead the absent key
+  // reports: rest_report names every over-threshold
+  // final-tool corner residual on the plan (see
+  // restReportNaming in planTools), seconds unchanged.
+  // A threshold alone rides the report (it does not fly);
+  // a hostile threshold in a direct cfg falls back to the
+  // named default (the config-file validator refuses it
+  // by name). Full table: lib/app/rest_default.test.ts.
   if (cfg.rest_machining === true) {
     st.rest_machining = true;
+  } else if (cfg.rest_machining !== false) {
+    st.rest_report = true;
+  }
+  if (st.rest_machining === true || st.rest_report === true) {
     st.rest_threshold_mm3 =
       typeof cfg.rest_threshold_mm3 === "number" &&
       Number.isFinite(cfg.rest_threshold_mm3) &&
@@ -24946,6 +24981,68 @@ function restRecord(
   };
 }
 
+/** Rest report naming (v428restdefault, REb): the
+ * absent-key default measures each pocket's FINAL-tool
+ * corner residual (smallest tool radius on the layer,
+ * raised by a partial island-clip finish's effective
+ * radius — the cornerGateOk reading) and names any over
+ * the threshold rest NOT FLOWN (rest_not_enabled) on the
+ * layer's last entry. No pass flies and no seconds move:
+ * naming is a pure function of the ordered entries, so
+ * ranking, tools, and motion are the explicit-false
+ * plan's; a job with no over-threshold residual gains no
+ * naming and stays byte-identical. Unknown corner radius
+ * or depth cannot be measured and stays unnamed here
+ * (explicit rest_machining:true names those NOT FLOWN,
+ * REa); a layer already carrying a flown rest record or
+ * a NOT FLOWN naming is never double-named. */
+function restReportNaming(
+  ordered: AssignedEntry[],
+  layerIndex: Map<PlanInputLayer, number>,
+  st: ToolplanSettings,
+): Map<AssignedEntry, PlanRestNotFlown> {
+  const naming = new Map<AssignedEntry, PlanRestNotFlown>();
+  if (st.rest_report !== true) return naming;
+  const thr = restThresholdMm3(st);
+  const groups = new Map<number, AssignedEntry[]>();
+  for (const e of ordered) {
+    if (e.operation !== "pocket") continue;
+    const idx = layerIndex.get(e._L) ?? -1;
+    const g = groups.get(idx);
+    if (g) g.push(e);
+    else groups.set(idx, [e]);
+  }
+  for (const es of groups.values()) {
+    if (es.some((e) => e.rest || e.rest_not_flown)) continue;
+    const L = es[0]!._L;
+    const cornerR = L.est.corner_radius_mm ?? null;
+    if (
+      typeof cornerR !== "number" ||
+      !Number.isFinite(cornerR) ||
+      cornerR < 0
+    ) continue;
+    const depth = depthMm(L);
+    if (!(depth > 0)) continue;
+    const finalR = Math.max(
+      Math.min(...es.map((e) => e.tool.dia_mm / 2.0)),
+      ...es.map((e) => e.finish_partial_corner_mm ?? 0),
+    );
+    const residual = cornerResidualMm3(finalR, cornerR, depth);
+    if (!(residual > thr)) continue;
+    naming.set(es[es.length - 1]!, {
+      layer: L.layer,
+      reason: "rest_not_enabled",
+      residual_mm3: pyRound(residual, 1),
+      detail:
+        `rest NOT FLOWN (rest_machining off by default — residual ` +
+        `${pyFormatFixed(residual, 1)} mm3 over threshold ` +
+        `${pyFormatG(thr, 6)} mm3 left; set ` +
+        `toolplan.rest_machining=true to fly a rest pass)`,
+    });
+  }
+  return naming;
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
@@ -27172,6 +27269,25 @@ export function planTools(
           if (prev !== null && tool.id !== prev) changes += 1;
           prev = tool.id;
         }
+        // Rest report naming (v428restdefault, REb): the
+        // absent-key default names over-threshold final-tool
+        // corner residual on the plan + layer note. Pure
+        // function of the ordered entries — seconds, tools,
+        // ranking, and motion are the explicit-false plan's.
+        const restNaming = restReportNaming(ordered, layerIndex, st);
+        const restNotFlownAll = [
+          ...ordered.filter((e) => e.rest_not_flown).map((e) => e.rest_not_flown!),
+          ...restNaming.values(),
+        ].filter(
+          (r, i, all) =>
+            all.findIndex(
+              (x) =>
+                x.layer === r.layer &&
+                x.reason === r.reason &&
+                x.residual_mm3 === r.residual_mm3 &&
+                x.detail === r.detail,
+            ) === i,
+        );
         candidates.push({
           id: "",
           variant,
@@ -27216,9 +27332,10 @@ export function planTools(
                 }
               : {}),
             tabs: tabsMemo(e._L),
-            note: st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
+            note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
-              : e.note,
+              : e.note) +
+              (restNaming.has(e) ? `; ${restNaming.get(e)!.detail}` : ""),
           })),
           tool_changes: changes,
           tools: toolsInOrder.map((t, i) => ({ ...t, tool_number: i + 1 })),
@@ -27235,15 +27352,12 @@ export function planTools(
           // B3: the same skip list on every plan (a property of
           // the layers, not the candidate).
           skipped: [...skippedPockets],
-          // Rest regions NOT FLOWN (v428restcorners): only
-          // when rest_machining withheld one — absent keeps
-          // flag-off plans byte-identical.
-          ...(ordered.some((e) => e.rest_not_flown)
-            ? {
-                rest_not_flown: ordered
-                  .filter((e) => e.rest_not_flown)
-                  .map((e) => e.rest_not_flown!),
-              }
+          // Rest regions NOT FLOWN (v428restcorners REa
+          // withheld regions; v428restdefault REb default
+          // rest_not_enabled naming): absent keeps
+          // explicit-false plans byte-identical.
+          ...(restNotFlownAll.length > 0
+            ? { rest_not_flown: restNotFlownAll }
             : {}),
           overcuts: ordered
             .filter((e) => e.overcut_mm_per_side > 0)

@@ -2598,12 +2598,20 @@ export interface PlanLayerRest {
 
 /** A rest region the planner derived but did not fly
  * (v428restcorners): named on the plan, never silent,
- * never gouged. Present only with rest_machining on and a
- * non-empty list. residual_mm3 is null when the residual
- * itself could not be derived (unknown corner radius). */
+ * never gouged. Present with rest_machining on and an
+ * unfittable region, or — v428restdefault REb default
+ * adjudication — with the rest_machining key absent and
+ * a final-tool corner residual over threshold (reason
+ * rest_not_enabled: flying by default measured
+ * +3.1..+98% total where it fires, so the default
+ * measures + names the leftover instead; explicit false
+ * stays silent byte-identical). residual_mm3 is null
+ * when the residual itself could not be derived
+ * (unknown corner radius). */
 export interface PlanRestNotFlown {
   layer: string;
   reason:
+    | "rest_not_enabled"
     | "no_smaller_tool"
     | "corner_radius_unknown"
     | "overcut_pocket"
@@ -2801,9 +2809,11 @@ export interface Plan {
    * Absent on plans built before the E3 port. cutting_seconds
    * INCLUDES travel_priced_seconds (V3 _build_candidate adds it
    * to cutting), so the total needs no extra term. */
-  /** Rest regions derived but NOT FLOWN (v428restcorners),
-   * named with reason + residual. Present only with
-   * toolplan.rest_machining on and a non-empty list. */
+  /** Rest regions derived but NOT FLOWN (v428restcorners;
+   * v428restdefault default rest_not_enabled naming),
+   * named with reason + residual. Present only with a
+   * non-empty list; explicit rest_machining:false plans
+   * never carry it (byte-identical conventional). */
   rest_not_flown?: PlanRestNotFlown[];
   travel_mm?: number;
   travel_priced_seconds?: number;

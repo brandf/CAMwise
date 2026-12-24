@@ -408,19 +408,31 @@ export interface ToolplanConfig {
    * adaptive_engagement_invalid otherwise). Smaller bounds
    * engagement further at proportional path/time cost. */
   adaptive_engagement_mm?: number | null;
-  /** Rest-machining corners (v428restcorners, REa): when
-   * true, the planner derives each pocket's corner
-   * residual (the analytic stock_extra wedge) and emits a
+  /** Rest-machining corners (v428restcorners, REa; default
+   * adjudicated v428restdefault, REb): tri-state. True:
+   * the planner derives each pocket's corner residual
+   * (the analytic stock_extra wedge) and emits a
    * smaller-tool rest finish pass in the base assignment
    * only where the residual exceeds rest_threshold_mm3,
    * with leftover before/after on the plan layer;
-   * unfittable regions are named NOT FLOWN. Absent/false
-   * (the REa default) = plans byte-identical to before. */
+   * unfittable regions are named NOT FLOWN. Absent (the
+   * default): no pass flies — flying by default measured
+   * +3.1..+98% total where it fires across the bench/brep
+   * jobs (machined/eight_parts chosen plans fly no rest
+   * pass at all, tool shrink instead; eight_parts P07
+   * residual worsens), so the planner instead measures
+   * each pocket's final-tool residual and names any over
+   * threshold rest NOT FLOWN (rest_not_enabled, enable
+   * hint) on the plan + layer note, seconds/tools/motion
+   * unchanged. False: silent, plans byte-identical to
+   * pre-REa conventional. Full table:
+   * lib/app/rest_default.test.ts. */
   rest_machining?: boolean;
   /** Named rest threshold (mm3 of corner residual): a rest
-   * pass flies only where the derived residual exceeds
-   * this. Absent = 25. Must be > 0. Only read when
-   * rest_machining is true. */
+   * pass flies (true) or a leftover is named (absent)
+   * only where the derived residual exceeds this.
+   * Absent/null = 25. Must be > 0. A threshold alone rides
+   * the absent-key report; it does not fly a pass. */
   rest_threshold_mm3?: number | null;
   chipload_mm?: ChiploadOverrides;
   /** Machine limits the derivation clamps to (named clamps);

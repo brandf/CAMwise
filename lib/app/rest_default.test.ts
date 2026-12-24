@@ -41,8 +41,7 @@
 //     in the set and ordering groups it (no extra switch).
 //
 // Flown (stored job + replanned plan + toolpaths + sim;
-// container/real also from STEP, identical; kookabus
-// toolpaths leg, sim in header addendum if landed):
+// container/real also from STEP, identical):
 //   container/real_container_auto motion + sim identical
 //     on/off (257.2 / 186.6 s stored route, gouge 0,
 //     failed_probes 0; stock_extra_above pre-existing
@@ -57,7 +56,10 @@
 //     overcut above), other parts stock_extra_above
 //     pre-existing both sides. No rest op flown.
 //   kookabus motion 4619.8 -> 4798.5 s (+3.9%), rest op
-//     flown (129 vs 128 ops).
+//     flown (129 vs 128 ops), sim P01 extra 936.384 ->
+//     5.263 mm3, gouge 0 / failed 0 both, other parts
+//     identical (stock_extra_above / not_released
+//     pre-existing both sides).
 //   brep sharp pocket (180x140x14, 140x100x6 pocket,
 //     adaptive off, change 120): absent=false 306.4/0
 //     [EM12.70] motion 305.1 sim extra 180.66 gouge 0;
