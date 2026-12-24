@@ -152,6 +152,11 @@ export type CamwiseErrorName =
   // every loop-clear candidate overlaps a tool cylinder, so no
   // clamp can be placed without sitting in the toolpath
   | "guides_clamp_toolpath_collision"
+  // guides placement vs holder cylinder (v428holderguides):
+  // no loop-clear candidate clears the holder cylinder (the
+  // holder is the binding constraint), so no clamp can be
+  // placed without sitting inside it
+  | "guides_clamp_holder_collision"
   // tool crib (v428toolcrib): malformed home crib, and a
   // config override naming a tool in no crib
   | "tool_crib_invalid"

@@ -153,14 +153,17 @@ describe(`guides placement clears the holder cylinder (bench)${SKIP}`, () => {
     "container 25.4/12: guides relocate; sim holder clamp-clean, min clamp clearance >= 0",
     async () => {
       // Before: tool-clear placement, holder overlaps -1.211.
-      const { job: before, dxf } = loadBenchJob("container");
+      const { job: before } = loadBenchJob("container");
       stampHolder(before, 25.4, 12, "config");
-      const { machine, clamps } = benchMachineClamps();
-      const whBefore = computeGuides(before as Job, dxf, machine, clamps);
-      // M1 RED: this is the placement guides bless today.
-      const jobBefore = { ...before, workholding: whBefore };
-      expect(whBefore.clamps.map((c) => [c.x_mm, c.y_mm]))
-        .toEqual([[235, 6], [30, 6]]);
+      // Census placement: the tool-clear placement guides
+      // blessed before this slice (M1 measured holder -1.211).
+      const jobBefore = {
+        ...before,
+        workholding: { clamps: [[235, 6], [30, 6]].map(([x, y]) => ({
+          clamp_id: "test-tt-clamp", x_mm: x, y_mm: y,
+          footprint_mm: [20, 12],
+        })) },
+      };
       expect(toolCheck(jobBefore).verdict).toBe("pass");
       expect(holderClampCheck(jobBefore, 25.4, 12).minClampClearanceMm!)
         .toBeCloseTo(-1.211, 2);
@@ -190,7 +193,7 @@ describe(`guides placement clears the holder cylinder (bench)${SKIP}`, () => {
       const positions = (job.workholding.clamps as Obj[]).map((c) => [c.x_mm, c.y_mm]);
       // Relocated off the holder-colliding tool-clear placement.
       expect(positions).not.toEqual([[235, 6], [30, 6]]);
-      // Exact positions pinned from measurement in M2.
+      expect(positions).toEqual([[240, 6], [30, 6]]);
       expect(
         (job.workholding.notes as string[]).some((n) =>
           n.startsWith("Clamp placement avoids the holder cylinder:")),
@@ -205,6 +208,8 @@ describe(`guides placement clears the holder cylinder (bench)${SKIP}`, () => {
       expect(hc.verdict).toBe("pass");
       expect(hc.clampCollisionCount).toBe(0);
       expect(hc.minClampClearanceMm!).toBeGreaterThan(0);
+      expect(hc.minClampClearanceMm!).toBeCloseTo(0.203, 2);
+      expect(toolCheck(job).minClearanceMm!).toBeCloseTo(6.551, 2);
 
       // Sim verify: holder section clamp-clean with the min
       // clamp clearance reported (stock-top strike from the
@@ -258,7 +263,7 @@ describe(`guides placement clears the holder cylinder (bench)${SKIP}`, () => {
       const wh = computeGuides(job as Job, dxf, machine, clamps);
       const positions = wh.clamps.map((c) => [c.x_mm, c.y_mm]);
       expect(positions).not.toEqual([[395, 6], [10, 84], [144, 100], [280, 84]]);
-      // Exact positions pinned from measurement in M2.
+      expect(positions).toEqual([[25, 84], [144, 100], [473.55, 84], [310, 84]]);
       const note = wh.notes.find((n) =>
         n.startsWith("Clamp placement avoids the holder cylinder:"));
       expect(note).toBeDefined();
@@ -268,6 +273,8 @@ describe(`guides placement clears the holder cylinder (bench)${SKIP}`, () => {
       const hc = holderClampCheck(guided, 19.05, 25.4);
       expect(hc.clampCollisionCount).toBe(0);
       expect(hc.minClampClearanceMm!).toBeGreaterThan(0);
+      expect(hc.minClampClearanceMm!).toBeCloseTo(0.995, 2);
+      expect(toolCheck(guided).minClearanceMm!).toBeCloseTo(7.345, 2);
     },
     300_000,
   );

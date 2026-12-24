@@ -1250,6 +1250,32 @@ export function momentBalance(
 // toolpaths exist; re-running guides then relocates a clamp
 // the flown path would hit. A job whose toolpaths cannot be
 // read refuses by name instead of placing unchecked.
+//
+// The HOLDER cylinder rides the same segments
+// (v428holderguides, COc): the holder/shank is the
+// larger-diameter body above the flute (v428holdercollision
+// stamps its dia + exposed length on every plan tool — crib /
+// config / config-override / labelled default-unproven,
+// precedence resolved at plan time). A tool-clear clamp can
+// still sit inside the holder cylinder: measured on the bench
+// jobs, container's tool-clear placement overlaps a recorded
+// 25.4/12 holder by -1.211 mm and eight_parts' overlaps even
+// the default-unproven 19.05/25.4 holder by -0.645 mm, so sim
+// verify named holder_collision on placements guides had just
+// blessed. Each move whose tool carries holder dims therefore
+// also flies a holder segment: radius holder dia/2 (+ sagitta
+// bound), clipped to the portion with the holder bottom face
+// (tip + length) at or below the clamp-box top — tip at or
+// below box top minus stickout. Same graze rule: placement
+// rejects holder clearance <= 0. A tool with no holder stamp
+// (pre-slice stored plan) flies no holder segment — dims are
+// never invented here, and a job whose holder already clears
+// (or has no holder data) places byte-identically, with no
+// holder note. A malformed holder stamp refuses by name
+// (job_invalid) instead of placing unchecked. The holder vs
+// STOCK TOP strike is not placement's to fix (no clamp move
+// changes it); sim verify keeps naming it holder_collision
+// with the longer-stickout remedy.
 
 /** Arc chord sagitta bound for the flown check, mm — the
  * verify check's bound (clamp_check COLLISION_SAGITTA_MM). */
@@ -1260,16 +1286,20 @@ const FLOWN_ARC_SAMPLE_DEG = 5;
 const FLOWN_GRID_CELL_MM = 25.0;
 
 /** One flown segment at or below the clamp-box top, clipped to
- * that portion: the tip-axis XY segment, the tool radius plus
- * arc sagitta bound to subtract, and the move it came from
- * (named in refusals/notes). */
+ * that portion: the tip-axis XY segment, the cylinder radius
+ * plus arc sagitta bound to subtract, and the move it came
+ * from (named in refusals/notes). `kind` is the tool cylinder
+ * (tip at/below the box top) or the holder cylinder (holder
+ * bottom face at/below the box top); absent = tool (segments
+ * constructed before v428holderguides). */
 export interface FlownSegment {
   ax: number;
   ay: number;
   bx: number;
   by: number;
-  /** Tool radius + sagitta bound, mm (0 + sagitta when the
-   * tool diameter is unknown — tip-to-rect, stated). */
+  /** Cylinder radius + sagitta bound, mm: tool radius (0 +
+   * sagitta when the tool diameter is unknown — tip-to-rect,
+   * stated) or holder dia/2 on a holder segment. */
   radiusMm: number;
   moveIndex: number;
   type: "rapid" | "feed" | "arc";
@@ -1277,6 +1307,15 @@ export interface FlownSegment {
   layer: string;
   toolId: string;
   toolDiaMm: number | null;
+  kind?: "tool" | "holder";
+  /** Holder dims + per-field sources as stamped on the plan
+   * tool (holder segments only; null/absent on tool segments).
+   * A source the stamp does not label reads "unlabelled" —
+   * never upgraded to crib/config/default by guess. */
+  holderDiaMm?: number | null;
+  holderLengthMm?: number | null;
+  holderDiaSource?: string | null;
+  holderLengthSource?: string | null;
 }
 
 /** The clamp-box top: the stock top in job coords, mirroring
@@ -1346,6 +1385,49 @@ function flownToolDiaMm(
   return Number.isFinite(d) && d > 0 ? d : null;
 }
 
+/** The holder dims stamped on a plan tool (v428holderguides),
+ * or null when the tool carries no holder stamp (pre-slice
+ * stored plan — no holder segment flies, dims never invented).
+ * A stamp that is present but malformed (non-object, or dia /
+ * length not finite positive) refuses by name: placing
+ * unchecked against a holder the plan claims to record is how
+ * a clamp ends up inside it. Sources pass through as labelled;
+ * an unlabelled field reads "unlabelled". */
+function flownHolder(
+  toolId: string,
+  planTools: ReadonlyMap<string, { holder?: unknown }>,
+): {
+  diaMm: number; lengthMm: number;
+  diaSource: string; lengthSource: string;
+} | null {
+  const holder = planTools.get(toolId)?.holder;
+  if (holder === undefined || holder === null) return null;
+  const h = holder as {
+    dia_mm?: unknown; length_mm?: unknown;
+    sources?: { dia_mm?: unknown; length_mm?: unknown };
+  };
+  if (
+    typeof holder !== "object" ||
+    typeof h.dia_mm !== "number" || !Number.isFinite(h.dia_mm) || h.dia_mm <= 0 ||
+    typeof h.length_mm !== "number" || !Number.isFinite(h.length_mm) || h.length_mm <= 0
+  ) {
+    throw new CamwiseError(
+      "job_invalid",
+      `the chosen plan's tool ${toolId} carries malformed holder dims ` +
+        `(dia_mm=${JSON.stringify(h.dia_mm)}, length_mm=${JSON.stringify(h.length_mm)}) — ` +
+        "guides will not place clamps unchecked against the holder cylinder; " +
+        "record the real holder in the tool crib or toolplan.holder and re-plan, then re-run guides",
+    );
+  }
+  const source = (v: unknown) => (typeof v === "string" && v !== "" ? v : "unlabelled");
+  return {
+    diaMm: h.dia_mm,
+    lengthMm: h.length_mm,
+    diaSource: source(h.sources?.dia_mm),
+    lengthSource: source(h.sources?.length_mm),
+  };
+}
+
 /** The job's flown segments at or below the clamp-box top, or
  * null when the job carries no toolpaths (nothing flown to
  * avoid — placement is the loop-only placement, unchanged).
@@ -1368,8 +1450,8 @@ export function flownSegments(job: Job): FlownSegment[] | null {
   }
   const zTop = clampBoxTopMm(job);
   const plan = chosenPlan(job);
-  const planTools = new Map<string, { dia_mm?: number; kind?: string; head_dia_mm?: unknown }>();
-  for (const t of plan?.tools ?? []) planTools.set(t.id, t as { dia_mm?: number; kind?: string; head_dia_mm?: unknown });
+  const planTools = new Map<string, { dia_mm?: number; kind?: string; head_dia_mm?: unknown; holder?: unknown }>();
+  for (const t of plan?.tools ?? []) planTools.set(t.id, t as { dia_mm?: number; kind?: string; head_dia_mm?: unknown; holder?: unknown });
   const segs: FlownSegment[] = [];
   let prev: { x: number; y: number; z: number } | null = null;
   let moveIndex = -1;
@@ -1383,6 +1465,7 @@ export function flownSegments(job: Job): FlownSegment[] | null {
     }
     const dia = flownToolDiaMm(op.tool_id, planTools);
     const radius = dia !== null ? dia / 2 : 0;
+    const holder = flownHolder(op.tool_id, planTools);
     for (const m of op.moves) {
       moveIndex++;
       if (![m.x, m.y, m.z].every(Number.isFinite)) {
@@ -1443,24 +1526,43 @@ export function flownSegments(job: Job): FlownSegment[] | null {
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i]!;
         const b = pts[i + 1]!;
-        // Clip to the portion with tip z <= clamp-box top.
-        const aBelow = a.z <= zTop;
-        const bBelow = b.z <= zTop;
-        if (!aBelow && !bBelow) continue;
-        let ca = a;
-        let cb = b;
-        if (aBelow !== bBelow) {
-          const t = (zTop - a.z) / (b.z - a.z);
-          const cross = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: zTop };
-          if (aBelow) cb = cross;
-          else ca = cross;
-        }
-        segs.push({
-          ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y,
+        // Clip each cylinder to the portion that can reach the
+        // clamp box: tool tip z <= clamp-box top; holder bottom
+        // face (tip + stickout) <= clamp-box top, i.e. tip z <=
+        // box top - stickout. A chord crossing the plane clips
+        // at the crossing, exactly as the verify check clips.
+        const emit = (zLimit: number, seg: Omit<FlownSegment, "ax" | "ay" | "bx" | "by">) => {
+          const aBelow = a.z <= zLimit;
+          const bBelow = b.z <= zLimit;
+          if (!aBelow && !bBelow) return;
+          let ca = a;
+          let cb = b;
+          if (aBelow !== bBelow) {
+            const t = (zLimit - a.z) / (b.z - a.z);
+            const cross = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: zLimit };
+            if (aBelow) cb = cross;
+            else ca = cross;
+          }
+          segs.push({ ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y, ...seg });
+        };
+        emit(zTop, {
           radiusMm: radius + sagitta,
           moveIndex, type: m.t, operation: op.operation,
           layer: op.layer, toolId: op.tool_id, toolDiaMm: dia,
+          kind: "tool",
         });
+        if (holder !== null) {
+          emit(zTop - holder.lengthMm, {
+            radiusMm: holder.diaMm / 2 + sagitta,
+            moveIndex, type: m.t, operation: op.operation,
+            layer: op.layer, toolId: op.tool_id, toolDiaMm: dia,
+            kind: "holder",
+            holderDiaMm: holder.diaMm,
+            holderLengthMm: holder.lengthMm,
+            holderDiaSource: holder.diaSource,
+            holderLengthSource: holder.lengthSource,
+          });
+        }
       }
       prev = end;
     }
@@ -1469,16 +1571,24 @@ export function flownSegments(job: Job): FlownSegment[] | null {
 }
 
 /** A candidate rect's flown-cylinder verdict: clear only with
- * positive clearance against every flown segment; the worst
- * nearby clearance and its segment when not (or when a segment
- * passes near enough to measure). */
+ * positive clearance against every flown segment (tool and
+ * holder); the worst nearby clearance and its segment when not
+ * (or when a segment passes near enough to measure), overall
+ * and per cylinder kind — the refusal/note wording names which
+ * cylinder binds. */
 export interface FlownClearance {
   clear: boolean;
   /** Smallest clearance among segments near the rect, mm;
-   * null when no flown segment passes within its tool radius
-   * of the rect (clearance is positive but unmeasured). */
+   * null when no flown segment passes within its cylinder
+   * radius of the rect (clearance is positive but unmeasured). */
   minClearanceMm: number | null;
   collider: FlownSegment | null;
+  toolClear: boolean;
+  holderClear: boolean;
+  toolMinClearanceMm: number | null;
+  holderMinClearanceMm: number | null;
+  toolCollider: FlownSegment | null;
+  holderCollider: FlownSegment | null;
 }
 
 /** Spatial index over flown segments so each candidate rect
@@ -1530,6 +1640,10 @@ export class FlownIndex {
     this.stamp++;
     let min: number | null = null;
     let collider: FlownSegment | null = null;
+    let toolMin: number | null = null;
+    let toolCollider: FlownSegment | null = null;
+    let holderMin: number | null = null;
+    let holderCollider: FlownSegment | null = null;
     const cx0 = Math.floor(rect[0] / FLOWN_GRID_CELL_MM);
     const cx1 = Math.floor(rect[2] / FLOWN_GRID_CELL_MM);
     const cy0 = Math.floor(rect[1] / FLOWN_GRID_CELL_MM);
@@ -1548,10 +1662,29 @@ export class FlownIndex {
             min = clearance;
             collider = s;
           }
+          if (s.kind === "holder") {
+            if (holderMin === null || clearance < holderMin) {
+              holderMin = clearance;
+              holderCollider = s;
+            }
+          } else if (toolMin === null || clearance < toolMin) {
+            toolMin = clearance;
+            toolCollider = s;
+          }
         }
       }
     }
-    return { clear: min === null || min > 0, minClearanceMm: min, collider };
+    return {
+      clear: min === null || min > 0,
+      minClearanceMm: min,
+      collider,
+      toolClear: toolMin === null || toolMin > 0,
+      holderClear: holderMin === null || holderMin > 0,
+      toolMinClearanceMm: toolMin,
+      holderMinClearanceMm: holderMin,
+      toolCollider,
+      holderCollider,
+    };
   }
 }
 
@@ -1947,21 +2080,38 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     return momentBalance(cutSamples, placedContacts(placedList), zTop);
   }
 
-  // Flown-toolpath avoidance (v428clampplacement): when the
-  // job carries toolpaths, a candidate whose footprint overlaps
-  // a tool cylinder at/below the clamp-box top is rejected
-  // exactly like a loop keep-out failure — the loop rules alone
-  // bless clamps over pocket interiors and lead-in plunges.
+  // Flown-toolpath avoidance (v428clampplacement, holder
+  // cylinder v428holderguides): when the job carries toolpaths,
+  // a candidate whose footprint overlaps a tool cylinder
+  // at/below the clamp-box top — or the larger holder cylinder
+  // whose bottom face reaches the box top — is rejected exactly
+  // like a loop keep-out failure — the loop rules alone bless
+  // clamps over pocket interiors and lead-in plunges, and the
+  // tool cylinder alone blesses clamps inside the holder.
   // No toolpaths: flown is null and placement is byte-identical
-  // to the loop-only placement.
+  // to the loop-only placement. No holder stamp / holder
+  // already clears: no holder rejection, no holder note,
+  // placement byte-identical to the tool-only placement.
   const flownSegs = flownSegments(job);
   const flown = flownSegs !== null && flownSegs.length > 0 ? new FlownIndex(flownSegs) : null;
   const flownCache = new Map<Candidate, FlownClearance>();
   const flownRejected = new Set<Candidate>();
+  const toolRejected = new Set<Candidate>();
+  const holderRejected = new Set<Candidate>();
+  // Candidates the holder alone forbids (tool clears): the
+  // holder is the binding constraint for these, which is what
+  // the refusal name and remedy key on.
+  const holderOnlyRejected = new Set<Candidate>();
   const flownState: {
-    firstCollider: { cand: Candidate; clearance: FlownClearance } | null;
-    relocated: boolean;
-  } = { firstCollider: null, relocated: false };
+    firstToolCollider: { cand: Candidate; clearance: FlownClearance } | null;
+    firstHolderCollider: { cand: Candidate; clearance: FlownClearance } | null;
+    relocatedTool: boolean;
+    relocatedHolder: boolean;
+    holderBlocked: boolean;
+  } = {
+    firstToolCollider: null, firstHolderCollider: null,
+    relocatedTool: false, relocatedHolder: false, holderBlocked: false,
+  };
   function flownClearanceOf(cand: Candidate): FlownClearance | null {
     if (flown === null) return null;
     let result = flownCache.get(cand);
@@ -1971,10 +2121,18 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         cand.x + cand.w / 2, cand.y + cand.d / 2,
       ]);
       flownCache.set(cand, result);
-      if (!result.clear) {
-        flownRejected.add(cand);
-        if (flownState.firstCollider === null) {
-          flownState.firstCollider = { cand, clearance: result };
+      if (!result.clear) flownRejected.add(cand);
+      if (!result.toolClear) {
+        toolRejected.add(cand);
+        if (flownState.firstToolCollider === null) {
+          flownState.firstToolCollider = { cand, clearance: result };
+        }
+      }
+      if (!result.holderClear) {
+        holderRejected.add(cand);
+        if (result.toolClear) holderOnlyRejected.add(cand);
+        if (flownState.firstHolderCollider === null) {
+          flownState.firstHolderCollider = { cand, clearance: result };
         }
       }
     }
@@ -2004,7 +2162,7 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     if (uncovered.size === 0 && placed.length >= minClamps) {
       if (balanceOf(placed).verdict !== "insufficient") break;
     }
-    const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number; flownClear: boolean }[] = [];
+    const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number; flownClear: boolean; flownResult: FlownClearance | null }[] = [];
     for (const cand of remaining) {
       const rect: [number, number, number, number] = [cand.x - cand.w / 2, cand.y - cand.d / 2, cand.x + cand.w / 2, cand.y + cand.d / 2];
       if (!clears(rect) || !clearsOrigin(cand.x, cand.y)) continue;
@@ -2026,13 +2184,29 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         pyRound(cand.x, 3),
         pyRound(cand.y, 3),
       ];
-      scored.push({ key, cand, layer, dist, flownClear: flownResult === null || flownResult.clear });
+      scored.push({ key, cand, layer, dist, flownClear: flownResult === null || flownResult.clear, flownResult });
     }
     if (scored.length === 0) break;
     scored.sort((a, b) => compareKey(a.key, b.key));
     const best = scored.find((entry) => entry.flownClear);
-    if (best === undefined) break;
-    if (best !== scored[0]) flownState.relocated = true;
+    if (best === undefined) {
+      // No surviving candidate clears: if the holder alone
+      // forbids some of them, the holder note below says so
+      // (placed > 0) — the zero-placed case refuses by name.
+      if (scored.some((e) => e.flownResult !== null && !e.flownResult.holderClear && e.flownResult.toolClear)) {
+        flownState.holderBlocked = true;
+      }
+      break;
+    }
+    // Candidates ranked ahead of the placed one were skipped
+    // for the cylinder(s) they overlap — that is the relocation
+    // each note reports.
+    for (const entry of scored) {
+      if (entry === best) break;
+      if (entry.flownResult === null) continue;
+      if (!entry.flownResult.toolClear) flownState.relocatedTool = true;
+      if (!entry.flownResult.holderClear) flownState.relocatedHolder = true;
+    }
     placed.push(best.cand);
     remaining.splice(remaining.indexOf(best.cand), 1);
     placedSlots.add(`${best.cand.slot.axis}:${slotAt(best.cand.slot)}`);
@@ -2043,22 +2217,48 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   }
   // No clear placement at all because of the flown path:
   // candidates cleared the cut loops, every one overlaps a
-  // tool cylinder, and none could be placed. Refuse by name —
+  // flown cylinder, and none could be placed. Refuse by name —
   // the loop-only fallback ("place by hand") would present a
   // colliding clamp as the plan. (Zero placed for loop reasons
   // alone keeps the existing place-by-hand recommendation.)
-  if (placed.length === 0 && flownRejected.size > 0 && flownState.firstCollider !== null) {
-    const { cand, clearance } = flownState.firstCollider;
-    const hit = clearance.collider!;
-    throw new CamwiseError(
-      "guides_clamp_toolpath_collision",
-      `no clamp position on any real T-track slot clears the flown toolpaths: every one of the ` +
-        `${flownRejected.size} candidate position(s) for ${clamp.id} that clears the cut loops overlaps a tool cylinder ` +
-        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
-        `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, clearance ` +
-        `${pyFormatFixed(clearance.minClearanceMm ?? 0, 3)} mm)) — guides will not place a clamp in the toolpath; ` +
-        "enlarge the stock, move the parts or slots, or re-plan so a slot position clears the flown path, then re-run guides",
-    );
+  // When the holder alone forbids some candidate the tool
+  // clears, the holder is the binding constraint and the
+  // refusal names it (guides_clamp_holder_collision) with the
+  // holder remedy; otherwise the toolpath refusal stands
+  // unchanged.
+  if (placed.length === 0 && flownRejected.size > 0) {
+    if (holderOnlyRejected.size > 0 && flownState.firstHolderCollider !== null) {
+      const { cand, clearance } = flownState.firstHolderCollider;
+      const hit = clearance.holderCollider!;
+      throw new CamwiseError(
+        "guides_clamp_holder_collision",
+        `no clamp position on any real T-track slot clears the holder cylinder: ` +
+          `${holderRejected.size} candidate position(s) for ${clamp.id} that clear the cut loops overlap a holder cylinder` +
+          (toolRejected.size > 0
+            ? ` and ${toolRejected.size} overlap a tool cylinder`
+            : "") +
+          ` (first holder overlap: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
+          `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, holder dia ` +
+          `${pyFormatG(hit.holderDiaMm ?? 0, 6)} mm (${hit.holderDiaSource ?? "unlabelled"}), stickout ` +
+          `${pyFormatG(hit.holderLengthMm ?? 0, 6)} mm (${hit.holderLengthSource ?? "unlabelled"}), clearance ` +
+          `${pyFormatFixed(clearance.holderMinClearanceMm ?? 0, 3)} mm)) — guides will not place a clamp inside the holder cylinder; ` +
+          "record a longer stickout or smaller holder in the tool crib or toolplan.holder and re-plan, " +
+          "or enlarge the stock, move the parts or slots, then re-run guides",
+      );
+    }
+    if (flownState.firstToolCollider !== null) {
+      const { cand, clearance } = flownState.firstToolCollider;
+      const hit = clearance.toolCollider!;
+      throw new CamwiseError(
+        "guides_clamp_toolpath_collision",
+        `no clamp position on any real T-track slot clears the flown toolpaths: every one of the ` +
+          `${flownRejected.size} candidate position(s) for ${clamp.id} that clears the cut loops overlaps a tool cylinder ` +
+          `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
+          `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, clearance ` +
+          `${pyFormatFixed(clearance.toolMinClearanceMm ?? 0, 3)} mm)) — guides will not place a clamp in the toolpath; ` +
+          "enlarge the stock, move the parts or slots, or re-plan so a slot position clears the flown path, then re-run guides",
+      );
+    }
   }
   // Contact balance for the placed set (see the module
   // docstring, points 2 and 7). The verdict is proven only
@@ -2366,15 +2566,32 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   }
 
   const notes: string[] = [];
-  if (flown !== null && flownState.relocated && flownState.firstCollider !== null) {
-    const { cand, clearance } = flownState.firstCollider;
-    const hit = clearance.collider!;
+  if (flown !== null && flownState.relocatedTool && flownState.firstToolCollider !== null) {
+    const { cand, clearance } = flownState.firstToolCollider;
+    const hit = clearance.toolCollider!;
     notes.push(
-      `Clamp placement avoids the flown toolpaths: ${flownRejected.size} candidate position(s) that clear the cut loops ` +
+      `Clamp placement avoids the flown toolpaths: ${toolRejected.size} candidate position(s) that clear the cut loops ` +
         `overlap a tool cylinder at or below the clamp-box top (${pyFormatG(clampBoxTopMm(job), 6)} mm) and were rejected ` +
         `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
         `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, clearance ` +
-        `${pyFormatFixed(clearance.minClearanceMm ?? 0, 3)} mm)); placed clamps clear every flown move with positive clearance.`,
+        `${pyFormatFixed(clearance.toolMinClearanceMm ?? 0, 3)} mm)); placed clamps clear every flown move with positive clearance.`,
+    );
+  }
+  if (
+    flown !== null &&
+    (flownState.relocatedHolder || flownState.holderBlocked) &&
+    flownState.firstHolderCollider !== null
+  ) {
+    const { cand, clearance } = flownState.firstHolderCollider;
+    const hit = clearance.holderCollider!;
+    notes.push(
+      `Clamp placement avoids the holder cylinder: ${holderRejected.size} candidate position(s) that clear the cut loops ` +
+        `overlap a holder cylinder whose bottom face reaches the clamp-box top (${pyFormatG(clampBoxTopMm(job), 6)} mm) and were rejected ` +
+        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) vs move ${hit.moveIndex} ` +
+        `(${hit.type}, ${hit.operation} ${hit.layer}, ${hit.toolId}, holder dia ` +
+        `${pyFormatG(hit.holderDiaMm ?? 0, 6)} mm (${hit.holderDiaSource ?? "unlabelled"}), stickout ` +
+        `${pyFormatG(hit.holderLengthMm ?? 0, 6)} mm (${hit.holderLengthSource ?? "unlabelled"}), clearance ` +
+        `${pyFormatFixed(clearance.holderMinClearanceMm ?? 0, 3)} mm)); placed clamps clear the holder cylinder with positive clearance.`,
     );
   }
   if (cut.ignored) {
