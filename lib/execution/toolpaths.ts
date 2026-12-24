@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6795,10 +6795,18 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // clamps): side-B/registration layers record a named
     // skip and the profile flies side A unmirrored — never
     // a flip the datum refused. Census with a ready flip
-    // but no synthesised layers (a pre-F2c stored job)
-    // refuses by name instead of silently omitting side B,
-    // unless the plan already flagged every feature
-    // not-flown (non-rectangular / through).
+    // but no synthesised layers refuses by name instead of
+    // silently omitting side B — per feature, structurally
+    // (v428sidebplanmissing): a feature synthesis would not
+    // fly (already cut from side A, through, non-rectangular
+    // pocket with no validated outline) is accounted and
+    // the job is one-sided (eight_parts P07: sole census
+    // feature already-cut, flown set empty, no layers — the
+    // old global SIDE-B+NOT FLOWN flag-text exemption both
+    // refused that job forever and exempted a flown-eligible
+    // feature whenever any unrelated not-flown flag existed).
+    // A flown-eligible feature with no side-B layers is a
+    // pre-synthesis stored job: refuse, naming it.
     const censusParts = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
       .filter((pt) => Array.isArray(pt.bottom_features) && (pt.bottom_features as unknown[]).length > 0);
     const flip = (job.flip_registration ?? null) as FlipRegistration | null;
@@ -6808,24 +6816,47 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const hasSideBLayers = planLayers.some(
       (l) => l.side === "B" || l.layer.startsWith("FLIP_REGISTRATION"),
     );
-    const flags = Array.isArray(job.flags) ? (job.flags as string[]) : [];
-    const notFlownFlagged = flags.some((f) => f.includes("SIDE-B") && f.includes("NOT FLOWN"));
-    let sideBMode: "none" | "two-sided" | "flip-refused" = "none";
-    if (censusParts.length > 0 && hasSideBLayers) {
-      sideBMode = readySheets.size > 0 ? "two-sided" : "flip-refused";
-    } else if (censusParts.length > 0 && readySheets.size > 0 && !notFlownFlagged) {
-      fail(
-        "side_b_plan_missing",
-        "this job carries bottom features and a ready flip registration but its plan " +
-          "has no side-B layers (planned before side-B synthesis) — re-plan the job " +
-          "so the side-B program is planned, instead of silently omitting second-side work",
-      );
-    }
     const layoutSheetOf = (partName: string): number => {
       const layout = Array.isArray(job.layout) ? (job.layout as Record<string, unknown>[]) : [];
       const placement = layout.find((l) => l.name === partName);
       return typeof placement?.sheet === "number" ? placement.sheet : 0;
     };
+    let sideBMode: "none" | "two-sided" | "flip-refused" = "none";
+    if (censusParts.length > 0 && hasSideBLayers) {
+      sideBMode = readySheets.size > 0 ? "two-sided" : "flip-refused";
+    } else if (censusParts.length > 0 && readySheets.size > 0) {
+      const unaccounted: string[] = [];
+      for (const pt of censusParts) {
+        const sheet = readySheets.get(layoutSheetOf(String(pt.name)));
+        if (!sheet) continue;
+        const thickness = sheet.thickness_mm ?? stockTop;
+        for (const f of pt.bottom_features as BottomFeature[]) {
+          if (bottomFeatureAlreadyCutLayer(layers as never, String(pt.name), f)) continue;
+          if (isThroughBottomFeature(f, thickness)) continue;
+          if (
+            f.type === "pocket" &&
+            Array.isArray(f.footprint_mm) &&
+            f.footprint_mm.length === 4 &&
+            f.footprint_mm.every((v) => Number.isFinite(v)) &&
+            !bottomPocketFlown(f)
+          ) continue;
+          unaccounted.push(
+            `${String(pt.name)} bottom ${f.type} footprint ` +
+              `(${f.footprint_mm?.[0]},${f.footprint_mm?.[1]})..` +
+              `(${f.footprint_mm?.[2]},${f.footprint_mm?.[3]}) depth ${f.depth_mm}`,
+          );
+        }
+      }
+      if (unaccounted.length > 0) {
+        fail(
+          "side_b_plan_missing",
+          "this job carries bottom features and a ready flip registration but its plan " +
+            "has no side-B layers for flown-eligible feature(s) " +
+            `${unaccounted.join("; ")} (planned before side-B synthesis) — re-plan the job ` +
+            "so the side-B program is planned, instead of silently omitting second-side work",
+        );
+      }
+    }
     const flipSheetFor = (jl: JobLayer): FlipSheetPlan | null =>
       readySheets.get(layoutSheetOf(jl.part)) ?? null;
     if (sideBMode === "two-sided") {

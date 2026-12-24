@@ -36,6 +36,7 @@
 
 import { fmt as classifyFmt } from "../geometry/index.ts";
 import {
+  bottomFeatureAlreadyCutLayer,
   isRectangularBottomPocket,
   isThroughBottomFeature,
   pointInBottomOutline,
@@ -267,23 +268,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // layer on the same part is that layer's floor
         // censused from below (eight_parts P07 pocket) —
         // side A already cuts it, never again on side B.
-        const alreadyCut = job.layers.find(
-          (l) =>
-            l.part === part.name &&
-            (l.operation === "pocket" || l.operation === "drill") &&
-            l.est?.bbox_mm != null &&
-            l.est.bbox_mm.every(
-              (v, i) => Math.abs(v - f.footprint_mm[i]!) <= 0.01,
-            ) &&
-            Math.abs(l.cut_depth - f.depth_mm) <= 0.01 &&
-            // A non-rectangular census floor sharing a side-A
-            // layer's bbox+depth is that layer only when the
-            // areas also agree (an L under a rect pocket's
-            // bbox is different work, not a double-cut).
-            (f.outline_mm === undefined ||
-              typeof l.est.area_mm2 !== "number" ||
-              Math.abs(l.est.area_mm2 - (f.area_mm2 ?? 0)) <=
-                Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
+        const alreadyCut = bottomFeatureAlreadyCutLayer(
+          job.layers, part.name, f,
         );
         if (alreadyCut) {
           alreadyCutCount++;

@@ -22,7 +22,9 @@
 // outline is named not-flown, never bbox-cut, never
 // guessed.
 
-import type { BottomFeature, BottomOutline, FlipSheetPlan } from "./job.ts";
+import type {
+  BottomFeature, BottomOutline, FlipSheetPlan, JobLayer,
+} from "./job.ts";
 
 export function round3(n: number): number {
   const r = Math.round(n * 1000) / 1000;
@@ -84,6 +86,48 @@ export function isThroughBottomFeature(
   return (
     f.floor_z_mm >= thicknessMm - 0.001 ||
     start + f.depth_mm >= thicknessMm - 0.001
+  );
+}
+
+/** The side-A layer that already cuts this census feature,
+ * if any (v428sidebplanmissing): a pocket/drill layer on
+ * the same part whose footprint + depth match the census
+ * record is that layer's floor censused from below
+ * (eight_parts P07 side slot: ceiling face censused as a
+ * bottom pocket, floor face flown as the side-A pocket) —
+ * side A already cuts it, never again on side B. A
+ * non-rectangular census floor sharing a side-A layer's
+ * bbox+depth is that layer only when the areas also agree
+ * (an L under a rect pocket's bbox is different work, not
+ * a double-cut). Synthetic side-B layers never match
+ * themselves. This is the one predicate plan synthesis,
+ * the generator's plan-missing gate, and side-B sim all
+ * read — the three copies it replaces disagreed on
+ * whether the disposition existed. */
+export function bottomFeatureAlreadyCutLayer(
+  layers: readonly JobLayer[],
+  part: string,
+  f: BottomFeature,
+): JobLayer | null {
+  if (!Array.isArray(f.footprint_mm) || f.footprint_mm.length !== 4) {
+    return null;
+  }
+  return (
+    layers.find(
+      (l) =>
+        l.part === part &&
+        l.side !== "bottom" &&
+        (l.operation === "pocket" || l.operation === "drill") &&
+        l.est?.bbox_mm != null &&
+        l.est.bbox_mm.every(
+          (v, i) => Math.abs(v - f.footprint_mm[i]!) <= 0.01,
+        ) &&
+        Math.abs(l.cut_depth - f.depth_mm) <= 0.01 &&
+        (f.outline_mm === undefined ||
+          typeof l.est.area_mm2 !== "number" ||
+          Math.abs(l.est.area_mm2 - (f.area_mm2 ?? 0)) <=
+            Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
+    ) ?? null
   );
 }
 

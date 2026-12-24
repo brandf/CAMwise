@@ -42,6 +42,7 @@
 // toolpaths_hash.ts + the envelope's verified field).
 // One-sided jobs never enter here — byte-identical.
 import {
+  bottomFeatureAlreadyCutLayer,
   bottomOutlineLoops,
   distToBottomOutline,
   isRectangularBottomPocket,
@@ -361,19 +362,7 @@ export function verifySideBSim(args: {
   /** F2c's already-cut guard: the census feature is a side-A
    * layer's floor seen from below — side A already cuts it. */
   const alreadyCutFromA = (part: string, f: BottomFeature): boolean =>
-    jobLayers.some(
-      (l) =>
-        l.part === part &&
-        l.side !== "bottom" &&
-        (l.operation === "pocket" || l.operation === "drill") &&
-        Array.isArray(l.est?.bbox_mm) &&
-        l.est.bbox_mm.every((v: number, i: number) => Math.abs(v - f.footprint_mm[i]!) <= DATUM_TOL) &&
-        Math.abs(l.cut_depth - f.depth_mm) <= DATUM_TOL &&
-        (f.outline_mm === undefined ||
-          typeof l.est.area_mm2 !== "number" ||
-          Math.abs(l.est.area_mm2 - (f.area_mm2 ?? 0)) <=
-            Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
-    );
+    bottomFeatureAlreadyCutLayer(jobLayers as never, part, f) !== null;
 
   interface CensusFeature { part: string; f: BottomFeature }
   const census: CensusFeature[] = [];
