@@ -45,10 +45,14 @@
 // sheet (parts/layout/suggested unchanged, males removed
 // from layers/parts/tool plans/manifests/per-part dirs/
 // flags) and the plug sibling is a flat nested sheet —
-// only the male layers, DXF entities translated to
-// shelf-packed placements (clamp margin + spacing gap,
-// sheet area minimized over candidate row widths) on
-// plug_stock_mm stock, provenance extended per pair (part,
+// only the male layers, DXF entities transformed to
+// adjudicated placements on plug_stock_mm stock: true-
+// shape nesting (VCe, v428plugnest — NEb packNested over
+// the male DXF outline polygons, quadrant rotation,
+// grain-constrained parts held 0/180) against the VCd
+// shelf/bbox pack (clamp margin + spacing gap) on plug
+// stock area, winner + forgone side named in the record,
+// provenance extended per pair (part,
 // glue/start measured per part, female/original-male/
 // nested-plug bboxes, plug layout). A plug pack that
 // cannot fit the given material refuses
@@ -70,7 +74,10 @@ import { CamwiseError, type InlayPairJobRecord } from "../model/index.ts";
 import {
   extractEntities, writeDxf, type DxfEntity,
 } from "../geometry/index.ts";
-import { formatToolPlanReport } from "../pipeline/index.ts";
+import {
+  adjudicateNesting, formatToolPlanReport, packNested,
+  PackError, polygonArea, type NestPolygon, type NestRect,
+} from "../pipeline/index.ts";
 import {
   canonicalJsonBytes, collectOutputs, makeTempSibling,
 } from "./assemble.ts";
@@ -381,24 +388,223 @@ interface PlugPlacement {
   y: number;
   w: number;
   d: number;
+  rotate: number;
 }
 
-interface PlugPack {
+interface PlugCandidate {
   placements: PlugPlacement[];
   sheetW: number;
   sheetH: number;
-  margin: number;
-  gap: number;
+  fitsMaterial: boolean;
 }
 
-/** Shelf-pack the male plug bboxes on plug stock (VCd):
- * clamp margin + spacing gap, rows in height order, sheet
- * area minimized over candidate row widths. A given
- * material bounds the sheet in either blank orientation —
- * a pack that cannot fit refuses inlay_plug_job_plug_
- * oversize by name, never a plug sheet the operator's
- * blank cannot hold. */
-function packPlugs(job: Obj, males: PairLayer[]): PlugPack {
+interface PlugPack extends PlugCandidate {
+  margin: number;
+  gap: number;
+  chosen: "true_shape" | "shelf";
+  shelf: PlugCandidate;
+  nested: PlugCandidate | null;
+  reason: string;
+  grainConstrainedParts: string[];
+  bboxFallbackLayers: string[];
+}
+
+const ceil10 = (v: number): number => Math.ceil(v / 10) * 10;
+const candidateSheet = (c: PlugCandidate): [number, number] =>
+  [ceil10(c.sheetW), ceil10(c.sheetH)];
+const candidateArea = (c: PlugCandidate): number => {
+  const [w, h] = candidateSheet(c);
+  return w * h;
+};
+
+/** Read the male layers' DXF entities (VCd/VCe) before any
+ * packing: the true-shape outline comes from these
+ * entities, and missing/untranslatable male geometry
+ * refuses by name before anything is written. */
+function readPlugDxf(
+  tmpDir: string,
+  males: PairLayer[],
+): { file: string; byMale: Map<string, DxfEntity[]> } {
+  const manifestPath = join(tmpDir, "manifest.txt");
+  const manifestText = existsSync(manifestPath)
+    ? readFileSync(manifestPath, "utf-8")
+    : undefined;
+  const named = manifestText?.match(/^# dxf: (.+)$/m)?.[1]?.trim();
+  const dxfs = readdirSync(tmpDir).filter((f) => f.toLowerCase().endsWith(".dxf"));
+  const file = named && dxfs.includes(named)
+    ? named
+    : dxfs.length === 1
+      ? dxfs[0]!
+      : undefined;
+  if (!file) {
+    fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: the multi-part inlay job carries ` +
+        `${dxfs.length} root DXF file(s) and the manifest names ` +
+        `${named ?? "none"} — the male plug geometry cannot be nested; ` +
+        `refusing to emit a plug job`,
+    );
+  }
+  let ents: DxfEntity[];
+  try {
+    ents = extractEntities(readFileSync(join(tmpDir, file!), "utf-8"));
+  } catch (e) {
+    fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: could not read male plug geometry ` +
+        `from ${file} (${e instanceof Error ? e.message : String(e)}) — ` +
+        `refusing to emit a plug job`,
+    );
+  }
+  const maleNames = new Set(males.map((m) => m.name));
+  const byMale = new Map<string, DxfEntity[]>(
+    males.map((m) => [m.name, []]),
+  );
+  for (const ent of ents!) {
+    if (!maleNames.has(ent.layer)) continue;
+    if (ent.type === "UNKNOWN") {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: male plug layer ${ent.layer} carries ` +
+          `${ent.ent} DXF geometry the plug nesting cannot translate — ` +
+          `refusing to emit a plug job`,
+      );
+    }
+    byMale.get(ent.layer)!.push(ent);
+  }
+  for (const male of males) {
+    if (byMale.get(male.name)!.length === 0) {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: male plug layer ${male.name} has ` +
+          `no entities in ${file} — the plug cannot be nested; refusing to ` +
+          `emit a plug job`,
+      );
+    }
+  }
+  return { file: file!, byMale };
+}
+
+/** The male plug outline polygon in footprint frame (origin
+ * at the bbox min, extents w x d) chained from its DXF
+ * entities (VCe): LINE/ARC pieces chained by endpoint,
+ * arcs sampled at sagitta <= 0.005 mm (the NEb outline
+ * rule), a lone CIRCLE sampled, a closed LWPOLYLINE taken
+ * as-is. Null when the entities do not chain into exactly
+ * one closed loop covering the bbox (multiple loops, open
+ * chains, bulged polylines) — the caller nests that plug
+ * by its bbox rect and names it bbox_fallback, the stages
+ * precedent, never a guessed outline. */
+function plugOutlinePolygon(
+  ents: DxfEntity[],
+  bbox: [number, number, number, number],
+): NestPolygon | null {
+  const w = bbox[2] - bbox[0];
+  const d = bbox[3] - bbox[1];
+  const rel = (x: number, y: number): [number, number] =>
+    [x - bbox[0], y - bbox[1]];
+  const arcPts = (
+    cx: number, cy: number, r: number, a0: number, a1: number,
+  ): [number, number][] => {
+    let sweep = ((a1 - a0) % 360 + 360) % 360;
+    if (sweep === 0) sweep = 360;
+    const step = r > 0.005
+      ? 2 * Math.acos(Math.max(-1, 1 - 0.005 / r)) * 180 / Math.PI
+      : 15;
+    const n = Math.min(256, Math.max(2, Math.ceil(sweep / Math.max(step, 0.5))));
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = (a0 + (sweep * i) / n) * Math.PI / 180;
+      pts.push(rel(cx + r * Math.cos(a), cy + r * Math.sin(a)));
+    }
+    return pts;
+  };
+  let poly: [number, number][] | null = null;
+  if (ents.length === 1 && ents[0]!.type === "CIRCLE") {
+    const c = ents[0] as Extract<DxfEntity, { type: "CIRCLE" }>;
+    poly = arcPts(c.cx, c.cy, c.r, 0, 360).slice(0, -1);
+  } else {
+    const pieces: [number, number][][] = [];
+    for (const ent of ents) {
+      if (ent.type === "LINE") {
+        pieces.push([rel(ent.x1, ent.y1), rel(ent.x2, ent.y2)]);
+      } else if (ent.type === "ARC") {
+        pieces.push(arcPts(ent.cx, ent.cy, ent.r, ent.a0, ent.a1));
+      } else if (ent.type === "LWPOLYLINE") {
+        if ((ent.bulges ?? []).some((b) => b !== 0)) return null;
+        const pts = ent.pts.map((p) => rel(p.x, p.y));
+        if (ent.closed && pts.length > 0) pts.push(pts[0]!);
+        pieces.push(pts);
+      } else {
+        return null;
+      }
+    }
+    if (pieces.length === 0 || pieces.some((p) => p.length < 2)) return null;
+    const near = (a: [number, number], b: [number, number]) =>
+      Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.01;
+    const used = new Set<number>([0]);
+    const loop: [number, number][] = [...pieces[0]!];
+    while (used.size < pieces.length) {
+      const end = loop[loop.length - 1]!;
+      let advanced = false;
+      for (let i = 0; i < pieces.length; i++) {
+        if (used.has(i)) continue;
+        const piece = pieces[i]!;
+        if (near(piece[0]!, end)) {
+          loop.push(...piece.slice(1));
+        } else if (near(piece[piece.length - 1]!, end)) {
+          loop.push(...[...piece].reverse().slice(1));
+        } else {
+          continue;
+        }
+        used.add(i);
+        advanced = true;
+        break;
+      }
+      if (!advanced) return null;
+    }
+    if (!near(loop[loop.length - 1]!, loop[0]!)) return null;
+    poly = loop.slice(0, -1);
+  }
+  const deduped = poly.filter((p, i) => {
+    const q = poly![(i + 1) % poly!.length]!;
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-9;
+  });
+  if (deduped.length < 3 || deduped.length > 900) return null;
+  if (polygonArea(deduped) <= 1e-9) return null;
+  const xs = deduped.map((p) => p[0]);
+  const ys = deduped.map((p) => p[1]);
+  const tol = 0.1;
+  if (
+    Math.min(...xs) < -tol || Math.min(...ys) < -tol ||
+    Math.max(...xs) > w + tol || Math.max(...ys) > d + tol ||
+    Math.abs(Math.min(...xs)) > tol || Math.abs(Math.min(...ys)) > tol ||
+    Math.abs(Math.max(...xs) - w) > tol || Math.abs(Math.max(...ys) - d) > tol
+  ) {
+    return null;
+  }
+  return deduped;
+}
+
+/** Adjudicate the plug pack (VCe): true-shape nesting
+ * (NEb packNested over the male outline polygons, quadrant
+ * rotation, grain-constrained parts held 0/180) against
+ * the VCd shelf/bbox pack, on plug stock area — the
+ * suggested sheet (ceil 10 mm) area first, raw sheet area
+ * breaking a suggested-area tie, shelf standing on an
+ * exact tie (never silently worse stock). The verdict
+ * reuses adjudicateNesting's area criterion: plug Plan A
+ * motion is unpriceable at split (layer seconds do not
+ * move with placement), named in the reason, never
+ * invented. A given material bounds both candidates in
+ * either blank orientation — nesting that fits where
+ * shelf does not rescues the job; neither fitting refuses
+ * inlay_plug_job_plug_oversize by name, no partial plug. */
+function packPlugs(
+  job: Obj,
+  males: PairLayer[],
+  dxfByMale: Map<string, DxfEntity[]>,
+): PlugPack {
   const margin =
     typeof job.clamp_margin_mm === "number" &&
     Number.isFinite(job.clamp_margin_mm) && job.clamp_margin_mm >= 0
@@ -430,12 +636,63 @@ function packPlugs(job: Obj, males: PairLayer[]): PlugPack {
       d: bbox[3] - bbox[1],
     };
   });
+  const grainByPart = new Map<string, "x" | "y">();
+  for (const p of (job.grain_constraint?.parts ?? []) as Obj[]) {
+    if (typeof p?.name === "string" && (p.grain === "x" || p.grain === "y")) {
+      grainByPart.set(p.name, p.grain);
+    }
+  }
+  const grainConstrainedParts = items
+    .map((it) => String(it.male.layer.part ?? ""))
+    .filter((part) => grainByPart.has(part));
+  const bboxFallbackLayers: string[] = [];
+  const nestRects: NestRect[] = items.map((it) => {
+    const polygon = plugOutlinePolygon(dxfByMale.get(it.male.name)!, it.bbox);
+    if (polygon === null) bboxFallbackLayers.push(it.male.name);
+    return {
+      name: it.male.name,
+      w: it.w,
+      d: it.d,
+      tool_dia: null,
+      grain: grainByPart.get(String(it.male.layer.part ?? "")) ?? null,
+      ...(polygon !== null ? { polygon } : {}),
+    };
+  });
+  const material =
+    job.material && typeof job.material.x === "number" &&
+    typeof job.material.y === "number" &&
+    Number.isFinite(job.material.x) && Number.isFinite(job.material.y)
+      ? job.material
+      : null;
+  const fits = (c: PlugCandidate): boolean =>
+    material === null ||
+    ((c.sheetW <= material.x + 1e-9 && c.sheetH <= material.y + 1e-9) ||
+      (c.sheetW <= material.y + 1e-9 && c.sheetH <= material.x + 1e-9));
+  const better = (a: PlugCandidate, b: PlugCandidate | null): boolean => {
+    if (b === null) return true;
+    if (material !== null && fits(a) !== fits(b)) return fits(a);
+    if (candidateArea(a) !== candidateArea(b)) {
+      return candidateArea(a) < candidateArea(b);
+    }
+    const rawA = a.sheetW * a.sheetH;
+    const rawB = b.sheetW * b.sheetH;
+    if (Math.abs(rawA - rawB) > 1e-9) return rawA < rawB;
+    if (Math.abs(a.sheetW + a.sheetH - (b.sheetW + b.sheetH)) > 1e-9) {
+      return a.sheetW + a.sheetH < b.sheetW + b.sheetH;
+    }
+    return a.sheetW < b.sheetW;
+  };
+
+  // Shelf candidate: the VCd pack (clamp margin + spacing
+  // gap, rows in height order, sheet area minimized over
+  // candidate row widths; given material bounds the sheet
+  // in either blank orientation).
   const sorted = [...items].sort(
     (a, b) =>
       round3(b.d) - round3(a.d) || round3(b.w) - round3(a.w) ||
       a.male.name.localeCompare(b.male.name),
   );
-  const pack = (widthLimit: number): PlugPack | null => {
+  const shelfPack = (widthLimit: number): PlugCandidate | null => {
     if (sorted.some((it) => it.w > widthLimit + 1e-9)) return null;
     const placements: PlugPlacement[] = [];
     let x = margin;
@@ -448,141 +705,272 @@ function packPlugs(job: Obj, males: PairLayer[]): PlugPack {
         x = margin;
         rowH = 0;
       }
-      placements.push({ male: it.male, bbox: it.bbox, x, y, w: it.w, d: it.d });
+      placements.push({
+        male: it.male, bbox: it.bbox, x, y, w: it.w, d: it.d, rotate: 0,
+      });
       x += it.w + gap;
       rowH = Math.max(rowH, it.d);
       sheetW = Math.max(sheetW, x - gap + margin);
     }
-    return { placements, sheetW, sheetH: y + rowH + margin, margin, gap };
+    const cand: PlugCandidate = {
+      placements, sheetW, sheetH: y + rowH + margin, fitsMaterial: false,
+    };
+    cand.fitsMaterial = fits(cand);
+    return cand;
   };
-  const better = (a: PlugPack, b: PlugPack | null): boolean =>
-    b === null ||
-    a.sheetW * a.sheetH < b.sheetW * b.sheetH - 1e-9 ||
-    (Math.abs(a.sheetW * a.sheetH - b.sheetW * b.sheetH) <= 1e-9 &&
-      (a.sheetW + a.sheetH < b.sheetW + b.sheetH - 1e-9 ||
-        (Math.abs(a.sheetW + a.sheetH - (b.sheetW + b.sheetH)) <= 1e-9 &&
-          a.sheetW < b.sheetW)));
-  const material = job.material;
-  if (
-    material && typeof material.x === "number" && typeof material.y === "number" &&
-    Number.isFinite(material.x) && Number.isFinite(material.y)
-  ) {
-    let best: PlugPack | null = null;
-    for (const [blankW, blankH] of [[material.x, material.y], [material.y, material.x]]) {
-      const packed = pack(blankW - 2 * margin);
-      if (
-        packed && packed.sheetW <= blankW + 1e-9 && packed.sheetH <= blankH + 1e-9 &&
-        better(packed, best)
-      ) {
-        best = packed;
-      }
-    }
-    if (!best) {
-      const widest = Math.max(...items.map((it) => it.w));
-      fail(
-        "inlay_plug_job_plug_oversize",
-        `inlay_plug_job_plug_oversize: ${items.length} male plug(s) ` +
-          `(${items.map((it) => `${it.male.name} ${fmt(it.w)}x${fmt(it.d)}`).join(", ")}) ` +
-          `nested at ${fmt(margin)} mm margin / ${fmt(gap)} mm gap do not fit the ` +
-          `given material ${fmt(material.x)}x${fmt(material.y)} mm in either ` +
-          `orientation (widest plug ${fmt(widest)} mm) — give larger plug stock ` +
-          `material or plan fewer inlay parts per sheet; no partial plug job`,
-      );
-    }
-    return best!;
-  }
-  const limits = new Set<number>();
+  const shelfLimits = new Set<number>();
   let prefix = 0;
   sorted.forEach((it, i) => {
     prefix += it.w + (i > 0 ? gap : 0);
-    limits.add(prefix);
+    shelfLimits.add(prefix);
   });
   const suggestedX = job.suggested_material?.x;
   if (typeof suggestedX === "number" && suggestedX > 2 * margin) {
-    limits.add(suggestedX - 2 * margin);
+    shelfLimits.add(suggestedX - 2 * margin);
   }
-  limits.add(Math.ceil(Math.sqrt(items.reduce((a, it) => a + it.w * it.d, 0))));
-  let best: PlugPack | null = null;
-  for (const limit of limits) {
-    const packed = pack(limit);
-    if (packed && better(packed, best)) best = packed;
+  shelfLimits.add(Math.ceil(Math.sqrt(items.reduce((a, it) => a + it.w * it.d, 0))));
+  if (material !== null) {
+    shelfLimits.add(material.x - 2 * margin);
+    shelfLimits.add(material.y - 2 * margin);
   }
-  return best!;
-}
+  let shelf: PlugCandidate | null = null;
+  for (const limit of shelfLimits) {
+    if (!(limit > 0)) continue;
+    const packed = shelfPack(limit);
+    if (packed && better(packed, shelf)) shelf = packed;
+  }
+  shelf ??= shelfPack(Math.max(...items.map((it) => it.w)))!;
 
-/** Translate the male layers' DXF entities to their nested
- * plug placements (VCd). The female DXF stays verbatim;
- * the plug DXF carries only male entities at plug-sheet
- * coordinates. Missing/untranslatable male geometry
- * refuses by name before anything is written. */
-function translatedPlugDxf(
-  tmpDir: string,
-  manifestText: string | undefined,
-  pack: PlugPack,
-): { file: string; text: string } {
-  const named = manifestText?.match(/^# dxf: (.+)$/m)?.[1]?.trim();
-  const dxfs = readdirSync(tmpDir).filter((f) => f.toLowerCase().endsWith(".dxf"));
-  const file = named && dxfs.includes(named)
-    ? named
-    : dxfs.length === 1
-      ? dxfs[0]!
-      : undefined;
-  if (!file) {
-    fail(
-      "inlay_plug_job_unsupported_shape",
-      `inlay_plug_job_unsupported_shape: the multi-part inlay job carries ` +
-        `${dxfs.length} root DXF file(s) and the manifest names ` +
-        `${named ?? "none"} — the male plug geometry cannot be nested; ` +
-        `refusing to emit a plug job`,
-    );
-  }
-  let ents: DxfEntity[];
-  try {
-    ents = extractEntities(readFileSync(join(tmpDir, file!), "utf-8"));
-  } catch (e) {
-    fail(
-      "inlay_plug_job_unsupported_shape",
-      `inlay_plug_job_unsupported_shape: could not read male plug geometry ` +
-        `from ${file} (${e instanceof Error ? e.message : String(e)}) — ` +
-        `refusing to emit a plug job`,
-    );
-  }
-  const byMale = new Map(pack.placements.map((pl) => [pl.male.name, pl]));
-  const seen = new Set<string>();
-  const out: DxfEntity[] = [];
-  for (const ent of ents!) {
-    const pl = byMale.get(ent.layer);
-    if (!pl) continue;
-    seen.add(ent.layer);
-    const dx = pl.x - pl.bbox[0];
-    const dy = pl.y - pl.bbox[1];
-    if (ent.type === "LINE") {
-      out.push({ ...ent, x1: ent.x1 + dx, y1: ent.y1 + dy, x2: ent.x2 + dx, y2: ent.y2 + dy });
-    } else if (ent.type === "CIRCLE" || ent.type === "ARC") {
-      out.push({ ...ent, cx: ent.cx + dx, cy: ent.cy + dy });
-    } else if (ent.type === "LWPOLYLINE") {
-      out.push({ ...ent, pts: ent.pts.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) });
-    } else {
-      fail(
-        "inlay_plug_job_unsupported_shape",
-        `inlay_plug_job_unsupported_shape: male plug layer ${ent.layer} carries ` +
-          `${ent.ent} DXF geometry the plug nesting cannot translate — ` +
-          `refusing to emit a plug job`,
-      );
+  // Nested candidate: packNested bounded by the given
+  // material's usable area (either orientation), else by
+  // the shelf usable envelope (either orientation) plus
+  // area-equivalent candidate widths — nesting must fit
+  // inside shelf's stock area to win an unbounded job (the
+  // stages bound rule, widened so a rotated pack whose
+  // envelope is neither shelf orientation still competes).
+  const bounds: [number, number][] = [];
+  const addBound = (bw: number, bd: number) => {
+    if (!(bw > 0) || !(bd > 0)) return;
+    const key = `${round3(bw)}x${round3(bd)}`;
+    if (!bounds.some(([w, d]) => `${round3(w)}x${round3(d)}` === key)) {
+      bounds.push([bw, bd]);
+    }
+  };
+  if (material !== null) {
+    addBound(material.x - 2 * margin, material.y - 2 * margin);
+    addBound(material.y - 2 * margin, material.x - 2 * margin);
+  } else {
+    const usableW = shelf.sheetW - 2 * margin;
+    const usableD = shelf.sheetH - 2 * margin;
+    addBound(usableW, usableD);
+    addBound(usableD, usableW);
+    const usableArea = usableW * usableD;
+    const widths = new Set<number>([
+      Math.ceil(Math.sqrt(usableArea)),
+      ...items.flatMap((it) => [it.w, it.d]),
+    ]);
+    let run = 0;
+    for (const it of sorted) {
+      run += Math.min(it.w, it.d) + gap;
+      widths.add(run - gap);
+    }
+    for (const width of [...widths].sort((a, b) => a - b).slice(0, 8)) {
+      addBound(width, usableArea / width);
+      addBound(usableArea / width, width);
+    }
+    // Aspect sweep around the square bound: an interlocked
+    // pack's envelope is often neither shelf orientation
+    // nor a plug dimension (two L plugs interlock at
+    // 94x66 usable inside a 56x122 shelf envelope).
+    for (const f of [0.7, 0.85, 1.15, 1.3]) {
+      const width = Math.sqrt(usableArea) * f;
+      addBound(width, usableArea / width);
+      addBound(usableArea / width, width);
     }
   }
+  const byMale = new Map(items.map((it) => [it.male.name, it]));
+  let nested: PlugCandidate | null = null;
+  let nestError: string | null = null;
+  for (const [boundW, boundD] of bounds) {
+    let placed;
+    try {
+      placed = packNested(nestRects, gap, boundW, boundD);
+    } catch (e) {
+      if (!(e instanceof PackError)) throw e;
+      nestError ??= e.message;
+      continue;
+    }
+    const placements: PlugPlacement[] = placed.map((pl) => {
+      const it = byMale.get(pl.name)!;
+      return {
+        male: it.male, bbox: it.bbox,
+        x: pl.x + margin, y: pl.y + margin,
+        w: pl.w, d: pl.d, rotate: pl.rotate_z,
+      };
+    });
+    const cand: PlugCandidate = {
+      placements,
+      sheetW: Math.max(...placements.map((p) => p.x + p.w)) + margin,
+      sheetH: Math.max(...placements.map((p) => p.y + p.d)) + margin,
+      fitsMaterial: false,
+    };
+    cand.fitsMaterial = fits(cand);
+    if (better(cand, nested)) nested = cand;
+  }
+
+  if (material !== null && !shelf.fitsMaterial &&
+      (nested === null || !nested.fitsMaterial)) {
+    const widest = Math.max(...items.map((it) => it.w));
+    fail(
+      "inlay_plug_job_plug_oversize",
+      `inlay_plug_job_plug_oversize: ${items.length} male plug(s) ` +
+        `(${items.map((it) => `${it.male.name} ${fmt(it.w)}x${fmt(it.d)}`).join(", ")}) ` +
+        `nested at ${fmt(margin)} mm margin / ${fmt(gap)} mm gap do not fit the ` +
+        `given material ${fmt(material.x)}x${fmt(material.y)} mm in either ` +
+        `orientation under shelf packing (sheet ${fmt(shelf.sheetW)}x${fmt(shelf.sheetH)} mm) ` +
+        `or true-shape nesting (${nested === null
+          ? `infeasible: ${nestError ?? "no feasible bound"}`
+          : `sheet ${fmt(nested.sheetW)}x${fmt(nested.sheetH)} mm`}) ` +
+        `(widest plug ${fmt(widest)} mm) — give larger plug stock ` +
+        `material or plan fewer inlay parts per sheet; no partial plug job`,
+    );
+  }
+
+  const verdict = nested === null
+    ? null
+    : adjudicateNesting({
+        shelfSheets: 1,
+        nestedSheets: 1,
+        shelfAreaMm2: candidateArea(shelf),
+        nestedAreaMm2: candidateArea(nested),
+        shelfPlanASeconds: null,
+        nestedPlanASeconds: null,
+      });
+  const rawShelf = shelf.sheetW * shelf.sheetH;
+  const rawNested = nested === null ? null : nested.sheetW * nested.sheetH;
+  const chooseNested = nested !== null && verdict !== null &&
+    (material !== null
+      ? nested.fitsMaterial &&
+        (!shelf.fitsMaterial || verdict.chooseNested ||
+          (candidateArea(nested) === candidateArea(shelf) &&
+            rawNested! < rawShelf - 1e-6))
+      : verdict.chooseNested ||
+        (candidateArea(nested) === candidateArea(shelf) &&
+          rawNested! < rawShelf - 1e-6));
+  const pct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+  const areaTxt = (c: PlugCandidate) => {
+    const [w, h] = candidateSheet(c);
+    return `${candidateArea(c)} mm2 (${w}x${h} mm sheet, raw ${fmt(c.sheetW)}x${fmt(c.sheetH)})`;
+  };
+  const grainTxt = grainConstrainedParts.length > 0
+    ? `; grain constraint held on ${grainConstrainedParts.join(", ")} ` +
+      `(rotation 0/180 only, never cross-grain)`
+    : "";
+  const fallbackTxt = bboxFallbackLayers.length > 0
+    ? `; bbox fallback outline for ${bboxFallbackLayers.join(", ")} ` +
+      `(male DXF does not chain into one closed loop, nested by bbox rect)`
+    : "";
+  const criterionTxt =
+    `; area criterion only (plug Plan A motion unpriceable at split: ` +
+    `layer seconds do not move with placement)`;
+  let reason: string;
+  if (chooseNested && nested !== null && verdict !== null) {
+    reason = material !== null && !shelf.fitsMaterial
+      ? `true-shape nesting fits the given material ${fmt(material.x)}x${fmt(material.y)} mm ` +
+        `at ${areaTxt(nested)} where shelf packing does not fit in either orientation ` +
+        `(shelf sheet ${fmt(shelf.sheetW)}x${fmt(shelf.sheetH)} mm); forgone shelf pack named` +
+        grainTxt + fallbackTxt + criterionTxt
+      : `true-shape nesting wins plug stock area ${areaTxt(nested)} vs shelf ` +
+        `${areaTxt(shelf)} (${pct(verdict.areaDeltaPct)} suggested area, ` +
+        `${pct((100 * (rawNested! - rawShelf)) / rawShelf)} raw); ` +
+        `forgone shelf area ${candidateArea(shelf) - candidateArea(nested)} mm2 named` +
+        grainTxt + fallbackTxt + criterionTxt;
+  } else if (nested === null) {
+    reason =
+      `shelf stands: true-shape nesting infeasible (${nestError ?? "no feasible bound"}); ` +
+      `shelf plug stock area ${areaTxt(shelf)}; forgone nested pack named` +
+      grainTxt + fallbackTxt + criterionTxt;
+  } else if (material !== null && !nested.fitsMaterial) {
+    reason =
+      `shelf stands: true-shape nesting sheet ${fmt(nested.sheetW)}x${fmt(nested.sheetH)} mm ` +
+      `does not fit the given material ${fmt(material.x)}x${fmt(material.y)} mm in either ` +
+      `orientation; shelf plug stock area ${areaTxt(shelf)}; forgone nested pack named` +
+      grainTxt + fallbackTxt + criterionTxt;
+  } else {
+    reason =
+      `shelf stands: true-shape nesting ${areaTxt(nested)} does not beat shelf ` +
+      `${areaTxt(shelf)} (${pct(verdict!.areaDeltaPct)} suggested area, ` +
+      `${pct((100 * (rawNested! - rawShelf)) / rawShelf)} raw); ` +
+      `forgone nested area ${candidateArea(nested) - candidateArea(shelf)} mm2 named` +
+      grainTxt + fallbackTxt + criterionTxt;
+  }
+  const chosen = chooseNested && nested !== null ? nested : shelf;
+  return {
+    ...chosen,
+    margin,
+    gap,
+    chosen: chooseNested ? "true_shape" : "shelf",
+    shelf,
+    nested,
+    reason,
+    grainConstrainedParts,
+    bboxFallbackLayers,
+  };
+}
+
+/** Transform the male layers' DXF entities to their nested
+ * plug placements (VCd translation, VCe quadrant rotation
+ * about the male bbox frame: 90 deg maps footprint-frame
+ * (x, y) to (d - y, x), 180 to (w - x, d - y), 270 to
+ * (y, w - x) — the rotateNestPolygon frame the packer
+ * placed). The female DXF stays verbatim; the plug DXF
+ * carries only male entities at plug-sheet coordinates. */
+function transformedPlugDxf(
+  file: string,
+  dxfByMale: Map<string, DxfEntity[]>,
+  pack: PlugPack,
+): { file: string; text: string } {
+  const out: DxfEntity[] = [];
   for (const pl of pack.placements) {
-    if (!seen.has(pl.male.name)) {
-      fail(
-        "inlay_plug_job_unsupported_shape",
-        `inlay_plug_job_unsupported_shape: male plug layer ${pl.male.name} has ` +
-          `no entities in ${file} — the plug cannot be nested; refusing to ` +
-          `emit a plug job`,
-      );
+    const w = pl.bbox[2] - pl.bbox[0];
+    const d = pl.bbox[3] - pl.bbox[1];
+    const pt = (x: number, y: number): [number, number] => {
+      const fx = x - pl.bbox[0];
+      const fy = y - pl.bbox[1];
+      switch (((pl.rotate % 360) + 360) % 360) {
+        case 90: return [pl.x + (d - fy), pl.y + fx];
+        case 180: return [pl.x + (w - fx), pl.y + (d - fy)];
+        case 270: return [pl.x + fy, pl.y + (w - fx)];
+        default: return [pl.x + fx, pl.y + fy];
+      }
+    };
+    for (const ent of dxfByMale.get(pl.male.name)!) {
+      if (ent.type === "LINE") {
+        const [x1, y1] = pt(ent.x1, ent.y1);
+        const [x2, y2] = pt(ent.x2, ent.y2);
+        out.push({ ...ent, x1, y1, x2, y2 });
+      } else if (ent.type === "CIRCLE") {
+        const [cx, cy] = pt(ent.cx, ent.cy);
+        out.push({ ...ent, cx, cy });
+      } else if (ent.type === "ARC") {
+        const [cx, cy] = pt(ent.cx, ent.cy);
+        out.push({
+          ...ent, cx, cy,
+          a0: ent.a0 + pl.rotate, a1: ent.a1 + pl.rotate,
+        });
+      } else if (ent.type === "LWPOLYLINE") {
+        out.push({
+          ...ent,
+          pts: ent.pts.map((p) => {
+            const [x, y] = pt(p.x, p.y);
+            return { x, y };
+          }),
+        });
+      }
     }
   }
   return {
-    file: file!,
+    file,
     text: writeDxf(out, pack.placements.map((pl) => pl.male.name)),
   };
 }
@@ -691,17 +1079,50 @@ export function splitInlayPlugJob(args: {
     }
   }
 
-  // VCd: nest the plugs before anything is written — an
+  // VCd/VCe: read the male DXF outlines and adjudicate
+  // the plug pack before anything is written — an
   // oversize/degenerate pack refuses with no partial plug.
-  const plugPack = multipart ? packPlugs(job, males) : null;
+  const plugDxfRead = multipart ? readPlugDxf(tmpDir, males) : null;
+  const plugPack = multipart
+    ? packPlugs(job, males, plugDxfRead!.byMale)
+    : null;
   const placementByMale = new Map(
     (plugPack?.placements ?? []).map((pl) => [pl.male.name, pl]),
   );
-  const ceil10 = (v: number): number => Math.ceil(v / 10) * 10;
   const plugSheet = plugPack
+    ? { x: ceil10(plugPack.sheetW), y: ceil10(plugPack.sheetH) }
+    : null;
+  const candidateRecord = (c: PlugCandidate | null) =>
+    c === null
+      ? null
+      : {
+          sheet_mm: candidateSheet(c),
+          area_mm2: candidateArea(c),
+          raw_sheet_mm: [round3(c.sheetW), round3(c.sheetH)] as [number, number],
+          ...(job.material ? { fits_material: c.fitsMaterial } : {}),
+        };
+  const plugLayoutRecord = plugPack
     ? {
-        x: ceil10(plugPack.sheetW),
-        y: ceil10(plugPack.sheetH),
+        sheet_mm: [plugSheet!.x, plugSheet!.y] as [number, number],
+        margin_mm: plugPack.margin,
+        gap_mm: plugPack.gap,
+        chosen: plugPack.chosen,
+        shelf: candidateRecord(plugPack.shelf)!,
+        nested: candidateRecord(plugPack.nested),
+        reason: plugPack.reason,
+        ...(plugPack.grainConstrainedParts.length > 0
+          ? { grain_constrained_parts: plugPack.grainConstrainedParts }
+          : {}),
+        ...(plugPack.bboxFallbackLayers.length > 0
+          ? { bbox_fallback_layers: plugPack.bboxFallbackLayers }
+          : {}),
+        placements: plugPack.placements.map((pl) => ({
+          male_layer: pl.male.name,
+          part: String(pl.male.layer.part ?? ""),
+          x_mm: round3(pl.x), y_mm: round3(pl.y),
+          w_mm: round3(pl.w), d_mm: round3(pl.d),
+          rotate_z_deg: pl.rotate,
+        })),
       }
     : null;
 
@@ -755,21 +1176,7 @@ export function splitInlayPlugJob(args: {
         layer: m.name, bbox_mm: m.layer.est?.bbox_mm ?? null,
         pocket_depth_mm: m.pair.pocket_depth_mm, proud_mm: m.pair.proud_mm,
       })),
-      ...(plugPack
-        ? {
-            plug_layout: {
-              sheet_mm: [plugSheet!.x, plugSheet!.y],
-              margin_mm: plugPack.margin,
-              gap_mm: plugPack.gap,
-              placements: plugPack.placements.map((pl) => ({
-                male_layer: pl.male.name,
-                part: pl.male.layer.part ?? null,
-                x_mm: round3(pl.x), y_mm: round3(pl.y),
-                w_mm: round3(pl.w), d_mm: round3(pl.d),
-              })),
-            },
-          }
-        : {}),
+      ...(plugLayoutRecord ? { plug_layout: plugLayoutRecord } : {}),
     }))
     .digest("hex");
   const record = (role: "female" | "plug"): InlayPairJobRecord => ({
@@ -809,17 +1216,7 @@ export function splitInlayPlugJob(args: {
       ? {
           multipart: true,
           female_parts: (job.parts as Obj[]).map((part) => String(part.name)),
-          plug_layout: {
-            sheet_mm: [plugSheet!.x, plugSheet!.y] as [number, number],
-            margin_mm: plugPack.margin,
-            gap_mm: plugPack.gap,
-            placements: plugPack.placements.map((pl) => ({
-              male_layer: pl.male.name,
-              part: String(pl.male.layer.part ?? ""),
-              x_mm: round3(pl.x), y_mm: round3(pl.y),
-              w_mm: round3(pl.w), d_mm: round3(pl.d),
-            })),
-          },
+          plug_layout: plugLayoutRecord!,
         }
       : {}),
   });
@@ -833,7 +1230,8 @@ export function splitInlayPlugJob(args: {
     ? `inlay_plug_job: female pocket job — the male plugs (${maleNames.join(", ")}) ` +
       `are a separate nested job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug ` +
       `stock (sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm, glue gap ${fmt(glue)} mm, ` +
-      `start depth ${fmt(start)} mm, backing ${backingText}); cut both setups, glue each ` +
+      `start depth ${fmt(start)} mm, backing ${backingText}; plug nesting adjudication: ` +
+      `${plugPack!.reason}); cut both setups, glue each ` +
       `plug into its part's pocket proud ${fmt(Math.max(0, proud))} mm, sand flush after glue-up`
     : `inlay_plug_job: female pocket job — the male plug (${maleNames.join(", ")}) ` +
       `is a separate job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug stock ` +
@@ -845,7 +1243,8 @@ export function splitInlayPlugJob(args: {
       `${maleNames.join(", ")} nested on ${fmt(plugStock)} mm plug stock ` +
       `(sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm at ${fmt(plugPack!.margin)} mm ` +
       `margin / ${fmt(plugPack!.gap)} mm gap, glue gap ${fmt(glue)} mm, start depth ` +
-      `${fmt(start)} mm, backing ${backingText} remains); glue each plug into its ` +
+      `${fmt(start)} mm, backing ${backingText} remains; plug nesting adjudication: ` +
+      `${plugPack!.reason}); glue each plug into its ` +
       `part's female pocket proud ${fmt(Math.max(0, proud))} mm, sand flush after ` +
       `glue-up; rerun the female job to regenerate the pair (this plug job does not rerun alone)`
     : `inlay_plug_job: male plug job for female job ${femaleJobId} — cut ` +
@@ -878,10 +1277,10 @@ export function splitInlayPlugJob(args: {
     if (idx !== -1) inventorySection = text.slice(idx);
   }
   const stem = basename(String(job.source_step ?? "sign")).replace(/\.step$/i, "");
-  // VCd: prove the male DXF geometry translates to the
-  // nested placements before anything is written.
-  const plugDxf = plugPack
-    ? translatedPlugDxf(tmpDir, manifestByPlan.get(chosenId), plugPack)
+  // VCd/VCe: transform the male DXF geometry to the
+  // adjudicated placements before anything is written.
+  const plugDxf = plugPack && plugDxfRead
+    ? transformedPlugDxf(plugDxfRead.file, plugDxfRead.byMale, plugPack)
     : null;
 
   // Plug job: male layers only, on plug stock. Multi-part

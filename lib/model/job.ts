@@ -3761,13 +3761,37 @@ export interface InlayPairJobRecord {
   /** Multi-part split only (VCd): the female job is the
    * multi-part sheet (female_parts in layout order) and
    * the plug job is a flat nested sheet at these
-   * placements. Absent on the single-part VCc split. */
+   * placements. Absent on the single-part VCc split.
+   * VCe (v428plugnest): the plug pack adjudicates
+   * true-shape nesting against the shelf/bbox pack on
+   * plug stock area — chosen names the winner, shelf /
+   * nested carry both candidate sheet areas (nested null
+   * when infeasible), reason names the forgone side,
+   * grain-constrained parts held rotation 0/180 and
+   * bbox-fallback outlines are named, and placements
+   * carry their quadrant rotation. */
   multipart?: boolean;
   female_parts?: string[];
   plug_layout?: {
     sheet_mm: [number, number];
     margin_mm: number;
     gap_mm: number;
+    chosen: "true_shape" | "shelf";
+    shelf: {
+      sheet_mm: [number, number];
+      area_mm2: number;
+      raw_sheet_mm: [number, number];
+      fits_material?: boolean;
+    };
+    nested: {
+      sheet_mm: [number, number];
+      area_mm2: number;
+      raw_sheet_mm: [number, number];
+      fits_material?: boolean;
+    } | null;
+    reason: string;
+    grain_constrained_parts?: string[];
+    bbox_fallback_layers?: string[];
     placements: {
       male_layer: string;
       part: string;
@@ -3775,6 +3799,7 @@ export interface InlayPairJobRecord {
       y_mm: number;
       w_mm: number;
       d_mm: number;
+      rotate_z_deg: number;
     }[];
   };
 }

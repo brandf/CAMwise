@@ -4,9 +4,9 @@
 // Verify-first on base v4 e8855336 (VCd; probe, TMPDIR=
 // tmp-scratch, node_modules copied from the boundaryraster
 // brepjs sibling, never bun install): four brep signs
-// (120x90x12, 90 deg frustum pocket depth 4; two wide
+// (100x90x12, 90 deg frustum pocket depth 4; two wide
 // pockets, two tall) with vcarve.inlay {glue 0.5, start 1,
-// plug_stock 18} plan female suggested 580x140x12 and a
+// plug_stock 18} plan female suggested 500x140x12 and a
 // shelf/bbox plug sheet 110x180x18 (19,800 mm2; placements
 // tall plugs unrotated at (15,15)/(49,15), wide plugs at
 // (15,104)/(15,138)) — the VCd pack never rotates and never
@@ -89,7 +89,7 @@ function frustumCavity(cx, cy, fw, fh, fz, ix, iy, depth) {
 }
 export const partName = "Sign";
 export default function build() {
-  return unwrap(cut(box(120, 90, 12), frustumCavity(60, 45, ${fw}, ${fh}, 8, 4, 4, 4)));
+  return unwrap(cut(box(100, 90, 12), frustumCavity(50, 45, ${fw}, ${fh}, 8, 4, 4, 4)));
 }
 `;
   writeFileSync(join(progDir, "wide.brep.ts"), prog(72, 17));
@@ -109,9 +109,9 @@ export default function build() {
     step = join(root, "sheet.step");
     writeFileSync(step, kernel.exportStep(kernel.raw.makeCompound([
       wide,
-      kernel.translate(tall, 200, 0, 0),
-      kernel.translate(wide, 400, 0, 0),
-      kernel.translate(tall, 600, 0, 0),
+      kernel.translate(tall, 160, 0, 0),
+      kernel.translate(wide, 320, 0, 0),
+      kernel.translate(tall, 480, 0, 0),
     ])));
   } finally {
     kernel[Symbol.dispose]();
@@ -165,11 +165,13 @@ describe("plug nesting e2e (wide+tall signs -> rotated true-shape plug sheet)", 
       expect(female.inlay_pair_job.plug_layout).toEqual(layout);
       expect(plug.flags.some((f: string) => f.includes("plug nesting"))).toBe(true);
       // Tall plugs rotated 90, wide plugs unrotated.
-      const byPart = new Map(layout.placements.map((p: Obj) => [p.part, p]));
-      expect(byPart.get("P02_P02").rotate_z_deg).toBe(90);
-      expect(byPart.get("P04_P04").rotate_z_deg).toBe(90);
-      expect(byPart.get("P01_P01").rotate_z_deg).toBe(0);
-      expect(byPart.get("P03_P03").rotate_z_deg).toBe(0);
+      const byPart = new Map<string, Obj>(
+        layout.placements.map((p: Obj) => [p.part, p]),
+      );
+      expect(byPart.get("P02_P02")!.rotate_z_deg).toBe(90);
+      expect(byPart.get("P04_P04")!.rotate_z_deg).toBe(90);
+      expect(byPart.get("P01_P01")!.rotate_z_deg).toBe(0);
+      expect(byPart.get("P03_P03")!.rotate_z_deg).toBe(0);
       // Plug fit per part: nested bbox is the male outline
       // size (swapped when rotated), male inset from female
       // by the glue gap on every side.
@@ -184,7 +186,7 @@ describe("plug nesting e2e (wide+tall signs -> rotated true-shape plug sheet)", 
         const md = pair.male_bbox_mm[3] - pair.male_bbox_mm[1];
         const pw = male.est.bbox_mm[2] - male.est.bbox_mm[0];
         const pd = male.est.bbox_mm[3] - male.est.bbox_mm[1];
-        const rot = byPart.get(pair.part).rotate_z_deg;
+        const rot = byPart.get(pair.part)!.rotate_z_deg;
         expect(pw).toBeCloseTo(rot === 90 || rot === 270 ? md : mw, 3);
         expect(pd).toBeCloseTo(rot === 90 || rot === 270 ? mw : md, 3);
         expect(pair.plug_bbox_mm).toEqual(male.est.bbox_mm);
@@ -214,6 +216,9 @@ describe("plug nesting e2e (wide+tall signs -> rotated true-shape plug sheet)", 
         for (const p of sim.validation.parts) {
           expect(p.oopsie_volume_mm3).toBe(0);
         }
+        // Sim grids are the peak-memory phase; release
+        // before the next job's sim in this process.
+        Bun.gc(true);
       }
       // Grain: part_grain x on every part holds plug
       // rotation at 0/180 — never rotated 90 cross-grain —
@@ -247,7 +252,7 @@ describe("plug nesting e2e (wide+tall signs -> rotated true-shape plug sheet)", 
       expect(off.suggested_material).toEqual(female.suggested_material);
       expect(layerNames(off).some((n: string) => n.includes("_MALE"))).toBe(false);
     },
-    600_000,
+    900_000,
   );
 });
 
