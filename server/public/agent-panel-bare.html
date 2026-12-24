@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent panel — bare host example</title>
+<!-- Bare host for the standalone agent-panel library
+     (V5.13, v428panellib): library script + library CSS
+     only — no CAMwise app scripts, stylesheet, or tabs.
+     Open with ?job=<job id>&anchor=<anchor id> (e.g.
+     anchor=pocket/P01_P01__POCKET_D6.00); the page renders
+     one anchored element for that job and mounts the panel
+     with an explicit host contract. Missing parameters or
+     a refused contract render the refusal by name. -->
+<link rel="stylesheet" href="/public/agent-panel.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2em; }
+  #anchor-root button { font: inherit; padding: 0.4em 0.8em; }
+</style>
+</head>
+<body>
+<h1>Agent panel — bare host</h1>
+<p id="bare-status">Mounting agent panel…</p>
+<div id="anchor-root"></div>
+<div id="panel-host"></div>
+<script src="/public/agent-panel-lib.js"></script>
+<script>
+"use strict";
+(function () {
+  var status = document.getElementById("bare-status");
+  var params = new URLSearchParams(window.location.search);
+  var jobId = params.get("job");
+  var anchorId = params.get("anchor");
+  if (!jobId || !anchorId) {
+    status.textContent =
+      "agent_panel_bare_host_params_missing: open with " +
+      "?job=<job id>&anchor=<anchor id>";
+    return;
+  }
+  // One anchored element standing in for the host's own
+  // geometry/feature UI: data-anchor-id on the element,
+  // data-job-id on its host stamp. Values are assigned via
+  // setAttribute/textContent only, never markup.
+  var anchorRoot = document.getElementById("anchor-root");
+  var hostStamp = document.createElement("div");
+  hostStamp.setAttribute("data-anchor-host", "job");
+  hostStamp.setAttribute("data-job-id", jobId);
+  var anchored = document.createElement("button");
+  anchored.setAttribute("type", "button");
+  anchored.setAttribute("data-anchor-id", anchorId);
+  anchored.textContent = anchorId;
+  hostStamp.appendChild(anchored);
+  anchorRoot.appendChild(hostStamp);
+  try {
+    window.__barePanel = window.CamwiseAgentPanel.mount(
+      document.getElementById("panel-host"),
+      {
+        endpoint: window.location.origin,
+        author: "Brandon",
+        theme: { vars: { "--muted": "#5b6b7a" } },
+        jobContext: { jobId: jobId },
+        anchorRoot: anchorRoot,
+        pageTools: false,
+      },
+    );
+    status.textContent =
+      "Agent panel mounted for job " + jobId +
+      " — click the anchored element to start a thread.";
+  } catch (e) {
+    status.textContent = e.message;
+  }
+})();
+</script>
+</body>
+</html>

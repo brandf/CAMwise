@@ -428,7 +428,7 @@ describe(`standalone agent-panel library${SKIP}`, () => {
       const shape = await evalJs(`(() => ({
         tabMain: !!document.getElementById('tab-main'),
         tabNav: !!document.getElementById('tab-nav'),
-        scripts: [...document.scripts].map((s) => s.getAttribute('src')),
+        scripts: [...document.scripts].map((s) => s.getAttribute('src')).filter(Boolean),
         styles: [...document.querySelectorAll('link[rel="stylesheet"]')]
           .map((l) => l.getAttribute('href')),
         anchor: document.querySelector('[data-anchor-id]')?.getAttribute('data-anchor-id'),
@@ -531,8 +531,14 @@ describe(`standalone agent-panel library${SKIP}`, () => {
         `document.querySelector('.agent-panel-undo[data-undo-id="${entry.undo_id}"] [data-action="undo"]').click()`);
       const deadline = Date.now() + WAIT_MS;
       for (;;) {
-        const now = hashTree(approveDir, new Set(["activity.jsonl"]));
-        if (JSON.stringify([...now]) === JSON.stringify([...before])) break;
+        // Undo swaps files back; a hash mid-swap can see a
+        // momentarily missing file — retry, don't fail.
+        let now: Map<string, string> | null = null;
+        try {
+          now = hashTree(approveDir, new Set(["activity.jsonl"]));
+        } catch { /* mid-swap */ }
+        if (now && JSON.stringify([...now]) ===
+            JSON.stringify([...before])) break;
         if (Date.now() > deadline) {
           throw new Error("bare panel undo did not restore job byte-equal");
         }

@@ -16,6 +16,18 @@ bun run server.ts --port 3000   # directly, from this dir
 
 Localhost only (`127.0.0.1`), single user, no auth.
 
+The agent panel is a standalone library (V5.13):
+`public/agent-panel-lib.ts` + `public/agent-panel.css`,
+mounted explicitly via `window.CamwiseAgentPanel.mount(host,
+contract)` with a host contract (endpoint, author, theme,
+jobContext, anchorRoot, pageTools — missing/invalid fields
+refused by name, never a silent half-mount). The CAMwise app
+is one host (`public/agent-panel.ts`, thin adapter);
+`public/agent-panel-bare.html?job=<id>&anchor=<anchor id>`
+is the bare example host (library + CSS only, no app
+scripts/styles/tabs). A host on a different origin must
+proxy/serve same-origin — approval POSTs do not widen CORS.
+
 ## API (every endpoint maps 1:1 to a CLI command)
 
 | Endpoint | CLI equivalent |

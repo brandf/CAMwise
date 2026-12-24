@@ -160,9 +160,52 @@ export interface DesignTab extends Tab {
   render: (el: HTMLElement) => void;
 }
 
-/** The agent panel dock shell (window.MldxfAgentPanel, V5.3a). */
+/** Host contract for the standalone agent-panel library
+ * (V5.13, v428panellib): every field explicit, missing or
+ * invalid fields refused by name before any DOM/timer
+ * exists. endpoint is the agent API base URL (the panel
+ * fetches <endpoint>/api/...); theme.vars apply to the
+ * panel element ({} inherits host CSS vars); jobContext is
+ * a fixed jobId or discovery from the anchor host under
+ * anchorRoot; pageTools true only when the host provides
+ * the tab/run-form registry. */
+export interface AgentPanelHostContract {
+  endpoint: string;
+  author: string;
+  theme: { vars?: Record<string, string> };
+  jobContext: { jobId: string } | { discover: true };
+  anchorRoot: HTMLElement;
+  pageTools: boolean;
+  placement?: "inside" | "after-host";
+  storageKey?: string;
+  pollMs?: number;
+}
+
+/** A mounted panel: element, manual re-sync, teardown
+ * (listeners/timer/decorations removed). */
+export interface AgentPanelHandle {
+  element: HTMLElement;
+  refresh: () => void;
+  unmount: () => void;
+}
+
+/** The standalone agent-panel library
+ * (window.CamwiseAgentPanel, server/public/agent-panel-lib.ts).
+ * Loading it mounts nothing; mount(host, contract) is the
+ * whole API. One panel per page; same-host mount is
+ * idempotent, a different host refuses
+ * agent_panel_already_mounted. */
+export interface CamwiseAgentPanelLib {
+  mount: (
+    host: HTMLElement, contract: AgentPanelHostContract,
+  ) => AgentPanelHandle;
+}
+
+/** The CAMwise app's panel host adapter surface
+ * (window.MldxfAgentPanel, V5.3a; thin adapter over the
+ * library since V5.13). */
 export interface AgentPanel {
-  mount: () => void;
+  mount: () => AgentPanelHandle;
 }
 
 /** One job's agent activity as GET /api/agent/activity returns
@@ -317,6 +360,7 @@ declare global {
     MldxfDesign: DesignTab;
     MldxfView3d?: View3dBundle;
     MldxfAgentPanel: AgentPanel;
+    CamwiseAgentPanel: CamwiseAgentPanelLib;
   }
 }
 

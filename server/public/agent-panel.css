@@ -1,0 +1,158 @@
+/* Standalone agent-panel library stylesheet (V5.13,
+ * v428panellib) — the panel half of the library boundary
+ * (agent-panel-lib.ts is the script half). A host page
+ * links this file and mounts the panel; no app stylesheet
+ * required. Theme vars read the host's values when defined
+ * (the CAMwise app defines them in style.css :root, so app
+ * rendering is unchanged) and fall back to the app palette
+ * otherwise; the mount contract's theme.vars override per
+ * panel. Body padding reserves the fixed right dock's
+ * width — a host that does not want the dock layout can
+ * override aside.agent-panel/body rules after this file.
+ */
+
+/* ---- Agent panel dock (V5.3a) ----
+ * Right-side fixed dock on every tab; body reserves its width
+ * (--agent-panel-width, set from localStorage chrome by
+ * agent-panel.ts) so tab content shifts instead of hiding
+ * under it. Collapsed = a 44px rail with just the toggle.
+ * Narrow widths stack it full-width below the tab content —
+ * never an overlay breaking the tab layout. */
+body { padding-right: calc(var(--agent-panel-width, 320px) + 1em); }
+body.agent-panel-collapsed { padding-right: calc(44px + 1em); }
+aside.agent-panel {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: var(--agent-panel-width, 320px);
+  background: var(--surface, #ffffff); border-left: 1px solid var(--border, #d9dee5);
+  box-shadow: var(--shadow, 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08)); overflow-y: auto; z-index: 20;
+  padding: 0.8em 1em 1.5em;
+}
+aside.agent-panel.collapsed { width: 44px; padding: 0.8em 0.3em; overflow: hidden; }
+.agent-panel-resize {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 6px;
+  cursor: ew-resize; touch-action: none;
+}
+.agent-panel-resize:hover, .agent-panel-resize:focus-visible {
+  background: var(--accent-soft, #e8f0fb); outline: none;
+}
+aside.agent-panel.collapsed .agent-panel-resize { display: none; }
+.agent-panel-header {
+  display: flex; align-items: center; gap: 0.5em;
+  border-bottom: 1px solid var(--border, #d9dee5); padding-bottom: 0.4em;
+}
+.agent-panel-title { margin: 0; border-bottom: none; padding-bottom: 0; flex: 1; }
+.agent-panel-toggle, .agent-panel-refresh {
+  font: inherit; cursor: pointer; background: transparent;
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  color: var(--muted, #5b6470); padding: 0.2em 0.55em;
+}
+.agent-panel-toggle:hover, .agent-panel-refresh:hover {
+  background: var(--surface-hover, #e9eef5); color: var(--text, #171a21);
+}
+.agent-panel-toggle:focus-visible, .agent-panel-refresh:focus-visible {
+  outline: 2px solid var(--accent, #1a5fb4); outline-offset: 2px;
+}
+aside.agent-panel.collapsed .agent-panel-title,
+aside.agent-panel.collapsed .agent-panel-refresh,
+aside.agent-panel.collapsed .agent-panel-highlights,
+aside.agent-panel.collapsed .agent-panel-threads,
+aside.agent-panel.collapsed .agent-panel-body { display: none; }
+.agent-panel-empty { color: var(--muted, #5b6470); }
+.agent-panel-job { border-bottom: 1px solid var(--border, #d9dee5); padding: 0.5em 0; }
+.agent-panel-job-id { margin: 0.2em 0; overflow-wrap: anywhere; }
+.agent-panel-summary { margin: 0.2em 0; color: var(--muted, #5b6470); font-size: var(--text-sm, 0.85rem); }
+.agent-panel-error { color: var(--danger, #b42318); font-size: var(--text-sm, 0.85rem); overflow-wrap: anywhere; }
+.agent-panel-sessions {
+  margin: 0.3em 0 0.2em; padding-left: 1.1em;
+  font-size: var(--text-sm, 0.85rem); color: var(--muted, #5b6470); overflow-wrap: anywhere;
+}
+/* Panel sync cards (V5.3b): prose conversation vs tool-result
+ * facts, visually distinct; stale/gone named states. */
+.agent-panel-cards { display: flex; flex-direction: column; gap: 0.4em; margin-top: 0.4em; }
+.agent-panel-card {
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  padding: 0.4em 0.6em; overflow-wrap: anywhere;
+}
+.agent-panel-card-tool { border-left: 3px solid var(--accent, #1a5fb4); }
+.agent-panel-card-prose { background: var(--surface-hover, #e9eef5); border-left: 3px solid var(--muted, #5b6470); }
+.agent-panel-card-head { margin: 0; font-family: monospace; font-size: var(--text-sm, 0.85rem); }
+.agent-panel-card-meta { margin: 0.15em 0 0; color: var(--muted, #5b6470); font-size: var(--text-sm, 0.85rem); }
+.agent-panel-prose { margin: 0.25em 0 0; white-space: pre-wrap; }
+/* Confirmation ladder + undo (V5.11b): approval cards are the
+ * human decision surface; undo rows restore agent actions. */
+.agent-panel-approval {
+  border: 1px solid var(--accent, #1a5fb4); border-radius: var(--radius-sm, 6px);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-approval-head { margin: 0; font-weight: 600; font-size: var(--text-sm, 0.85rem); }
+.agent-panel-actions { display: flex; gap: 0.4em; margin-top: 0.4em; }
+.agent-panel-actions button {
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  background: var(--surface-hover, #e9eef5); color: var(--text, #171a21);
+  padding: 0.25em 0.8em; cursor: pointer;
+}
+.agent-panel-actions button[data-action="approve"] { border-color: var(--accent, #1a5fb4); }
+.agent-panel-actions button:focus-visible { outline: 2px solid var(--accent, #1a5fb4); outline-offset: 2px; }
+.agent-panel-undo {
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  padding: 0.4em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-stale { border: 1px solid var(--danger, #b42318); border-radius: var(--radius-sm, 6px); padding: 0.4em 0.6em; }
+/* Thread UI (V5.4b): anchored discussion in the panel —
+ * composer bound to the right-clicked anchor, thread cards
+ * with reply/resolve/reopen. Feature chips under the layout
+ * preview are the pocket/drill/profile anchored elements. */
+.agent-panel-threads { border-bottom: 1px solid var(--border, #d9dee5); padding: 0.5em 0; }
+.agent-panel-threads-head {
+  display: flex; align-items: baseline; gap: 0.5em; flex-wrap: wrap;
+}
+.agent-panel-threads-title { margin: 0; font-size: var(--text-sm, 0.85rem); }
+.agent-panel-threads-job { color: var(--muted, #5b6470); font-size: var(--text-sm, 0.85rem); overflow-wrap: anywhere; }
+.agent-panel-thread, .agent-panel-thread-composer {
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-thread-composer { border-color: var(--accent, #1a5fb4); }
+.agent-panel-thread[data-status="resolved"] { opacity: 0.75; }
+.agent-panel-thread-head {
+  margin: 0; font-weight: 600; font-size: var(--text-sm, 0.85rem);
+  font-family: monospace; overflow-wrap: anywhere;
+}
+.agent-panel-thread-input {
+  width: 100%; box-sizing: border-box; margin-top: 0.4em;
+  font: inherit; color: var(--text, #171a21); background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #d9dee5); border-radius: var(--radius-sm, 6px);
+  padding: 0.35em 0.5em; resize: vertical;
+}
+.agent-panel-thread-input:focus-visible { outline: 2px solid var(--accent, #1a5fb4); outline-offset: 1px; }
+/* Highlight intents (V5.5): agent pointing cards in the panel
+ * + in-place decoration of the anchored element. Intent
+ * colors: show accent, problem danger, changed warn,
+ * suggest success. Decoration is outline + soft background
+ * so SVG hooks, feature chips, and controls all read. */
+.agent-panel-highlights { border-bottom: 1px solid var(--border, #d9dee5); padding: 0.5em 0; }
+.agent-panel-highlight {
+  border: 1px solid var(--border, #d9dee5); border-left: 3px solid var(--accent, #1a5fb4);
+  border-radius: var(--radius-sm, 6px);
+  padding: 0.5em 0.6em; margin: 0.4em 0; overflow-wrap: anywhere;
+}
+.agent-panel-highlight-problem { border-left-color: var(--danger, #b42318); }
+.agent-panel-highlight-changed { border-left-color: var(--warn-border, #c99a2b); }
+.agent-panel-highlight-suggest { border-left-color: var(--success, #1a7f37); }
+.agent-highlight { outline: 2px solid var(--accent, #1a5fb4); outline-offset: 2px; }
+.agent-highlight-problem { outline-color: var(--danger, #b42318); }
+.agent-highlight-changed { outline-color: var(--warn-border, #c99a2b); }
+.agent-highlight-suggest { outline-color: var(--success, #1a7f37); }
+button.agent-highlight, div.agent-highlight { background: var(--accent-soft, #e8f0fb); }
+button.agent-highlight-problem { background: var(--danger-bg, #fdecea); }
+button.agent-highlight-changed { background: var(--warn-bg, #fff4d6); }
+button.agent-highlight-suggest { background: var(--success-bg, #e6f4ea); }
+@media (max-width: 720px) {
+  body, body.agent-panel-collapsed { padding-right: 1em; }
+  aside.agent-panel, aside.agent-panel.collapsed {
+    position: static; width: auto; margin-top: 1em;
+    border: 1px solid var(--border, #d9dee5); border-radius: var(--radius, 8px);
+    overflow: visible;
+  }
+  .agent-panel-resize { display: none; }
+}
