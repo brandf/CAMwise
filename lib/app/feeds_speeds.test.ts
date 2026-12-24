@@ -6,8 +6,9 @@
 // (WxDxT), toolplan.material_class is refused as an unknown
 // key, and EM6.35 plans at the planner formula 30 mm/s /
 // 20000 rpm whether the sheet is jatoba or plywood. Five-job
-// replan pins exact (container 240.6/120, real 167.2/240,
-// machined 210.4/120, eight 680.9/120, kookabus 5368.9/360).
+// replan pins exact (container 247.9/120, real 172.5/240,
+// machined 215.7/120, eight 687.3/120, kookabus 5387.8/360;
+// v428adaptivedefault adaptive default ON).
 //
 // The slice: a chipload table by material class
 // (softwood/hardwood/ply/mdf/acrylic — labelled defaults with
@@ -272,7 +273,7 @@ describe(`v428feedsspeeds bench container replan (pins/decomposition)${SKIP}`, (
     const job = JSON.parse(readFileSync(join(BENCH, "container", "job.json"), "utf-8")) as Obj;
     const cfg = structuredClone(job.config_snapshot.libraries.preferences.contents.toolplan);
     const plain = replanJob(job as never, cfg as never);
-    expect(plain.plans[0]!.cutting_seconds).toBeCloseTo(240.6, 1);
+    expect(plain.plans[0]!.cutting_seconds).toBeCloseTo(247.9, 1);
     expect(plain.plans[0]!.change_seconds).toBe(120);
     for (const tool of plain.plans[0]!.tools) {
       expect("feeds_derivation" in tool).toBe(false);

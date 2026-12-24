@@ -240,12 +240,18 @@ export interface ToolplanConfig {
    * explicitly removes a class's chipload (derivation then
    * refuses feeds_speeds_missing_chipload). */
   /** Adaptive (constant-engagement morph) pocket clearing
-   * (v428adaptiveclear): true flies the outside-in morph
-   * spiral on eligible pocket rough/endmill layers instead
-   * of concentric offset rings. Default false/absent =
-   * conventional rings, byte-identical plans. Ineligible
-   * loops fall back to conventional rings by name in the
-   * toolpath entry notes, never silently. */
+   * (v428adaptiveclear): flies the outside-in morph spiral
+   * on eligible pocket rough/endmill layers instead of
+   * concentric offset rings. Default ON (absent = true)
+   * since v428adaptivedefault: bench adjudication measured
+   * container pocket max engagement 145 -> 85 deg flown at
+   * stepover engagement, plan cutting +0.35..+3.17% across
+   * the five bench pocket jobs, no sim gouge/failed-probe
+   * regression (lib/app/adaptive_default.test.ts). Explicit
+   * false = conventional rings, byte-identical to the ADa
+   * flag-off plans. Ineligible loops fall back to
+   * conventional rings by name in the toolpath entry notes,
+   * never silently. */
   adaptive_clearing?: boolean;
   /** Radial engagement bound for adaptive clearing (mm):
    * the morph spiral's turn pitch. Null/absent = the tool's

@@ -57,11 +57,14 @@ const PROFILE_COUNT: Record<string, number> = {
 // pins) vs with the measured contour factor backfilled.
 const PLAN_A: Record<string, { base: number; backfilled: number }> = {
   // Stacked re-pin (v426stack57), measured fresh.
-  container: { base: 240.6, backfilled: 240.6 },
-  real_container_auto: { base: 167.2, backfilled: 167.2 },
-  machined: { base: 210.4, backfilled: 210.4 },
-  eight_parts: { base: 680.9, backfilled: 680.7 },
-  kookabus: { base: 5368.9, backfilled: 5368.9 } // v426capramp3d re-pin (was stale 5363.0 on HEAD),
+  // v428adaptivedefault re-pin: adaptive default ON moves base
+  // (and backfilled by the same pocket delta; contour delta
+  // unchanged: eight -0.2, others 0.0).
+  container: { base: 247.9, backfilled: 247.9 },
+  real_container_auto: { base: 172.5, backfilled: 172.5 },
+  machined: { base: 215.7, backfilled: 215.7 },
+  eight_parts: { base: 687.3, backfilled: 687.2 },
+  kookabus: { base: 5387.8, backfilled: 5387.8 },
 };
 
 function benchJob(name: string): any {

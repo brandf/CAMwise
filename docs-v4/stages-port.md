@@ -538,9 +538,9 @@ What it proves, and what it does not:
   (D-drill tools, EM0.50 pockets, pre-B24 overcut eligibility,
   an older estimator) over layers the current classifier no
   longer emits. Canonical re-plan vs stored (cutting/change):
-  container 240.6/120 vs 243.5/120, real_container_auto
-  167.2/240 vs 215.6/240, machined 210.4/120 vs 228.7/120,
-  eight_parts 680.9/120 vs 674.0/120, kookabus 5368.9/360 vs
+  container 247.9/120 vs 243.5/120, real_container_auto
+  172.5/240 vs 215.6/240, machined 215.7/120 vs 228.7/120,
+  eight_parts 687.3/120 vs 674.0/120, kookabus 5387.8/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -581,7 +581,13 @@ What it proves, and what it does not:
   (entry ramp at true 3D length over the capped lead-in;
   machined 210.3 → 210.4, eight 680.7 → 680.9, container/
   real unmoved at 0.1 rounding, measured fresh rebased
-  tree vs HEAD).
+  tree vs HEAD), then 5368.9 → 5387.8 by
+  v428adaptivedefault (adaptive clearing default ON at
+  stepover engagement, ADb bench adjudication; all five
+  moved: container 240.6 → 247.9, real 167.2 → 172.5,
+  machined 210.4 → 215.7, eight 680.9 → 687.3, kookabus
+  +18.9 POCKET_D11.30 only; explicit adaptive_clearing:false
+  reproduces the pre-flip figures exact).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.

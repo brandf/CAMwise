@@ -540,8 +540,9 @@ describe("B24 cost-aware tool selection", () => {
     // sits further out and is longer by shrink x 0.67 (the
     // 0.66 overcut + 0.01 centreline nudge)). The tool set
     // is unchanged.
-    expect(plan.cutting_seconds).toBe(122.5);
-    expect(planTotalSeconds(plan)).toBe(722.5);
+    // v428adaptivedefault re-pin: 122.5 -> 124.7 (adaptive default ON pocket morph pricing).
+    expect(plan.cutting_seconds).toBe(124.7);
+    expect(planTotalSeconds(plan)).toBe(724.7); // v428adaptivedefault (was 722.5)
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
   });
 
@@ -549,11 +550,11 @@ describe("B24 cost-aware tool selection", () => {
     const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
     expect(plan120.tool_change_seconds).toBe(120);
     expect(plan120.change_seconds).toBe(240);
-    expect(planTotalSeconds(plan120)).toBe(362.5);
+    expect(planTotalSeconds(plan120)).toBe(364.7); // v428adaptivedefault (was 362.5)
     // 0 disables the change cost entirely (the overcut still
     // applies — it is a time saving, not a cost).
     const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
-    expect(planTotalSeconds(plan0)).toBe(122.5);
+    expect(planTotalSeconds(plan0)).toBe(124.7); // v428adaptivedefault (was 122.5)
   });
 
   test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
@@ -1019,7 +1020,9 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     };
   }
   function d2120Settings() {
-    const st = toolplanSettings(CFG);
+    // Conventional estimator pin: adaptive default ON since
+    // v428adaptivedefault would price the morph (x1.1) here.
+    const st = toolplanSettings({ ...CFG, adaptive_clearing: false });
     st._part_z_top = { P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 };
     return st;
   }
@@ -1134,7 +1137,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     };
   }
   function d6Settings() {
-    const st = toolplanSettings(CFG);
+    const st = toolplanSettings({ ...CFG, adaptive_clearing: false });
     st._part_z_top = { P01_P01: 9.5, P02_P02: 8.0 };
     return st;
   }
@@ -1484,7 +1487,8 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     // (0.084) exceeds the old precision-1 tolerance. The
     // travel wiring itself is unchanged (260.8 mm, priced
     // 4.6 s, first approach 0.6 s — asserted above).
-    expect(plan.cutting_seconds).toBe(89.2);
+    // v428adaptivedefault re-pin: 89.2 -> 90.4 (adaptive default ON).
+    expect(plan.cutting_seconds).toBe(90.4);
     const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
     expect(report).toContain("Inter-entry travel (E3)");
     expect(report).toContain("260.8 mm");

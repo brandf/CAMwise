@@ -135,25 +135,29 @@ describe("drill-mode cliff (v426drillcliff)", () => {
 
   // Explicit 30_000: 16-mode planTools under fleet load runs
   // seconds (machinedtimeout lesson — not a perf gate).
-  test("infeas4: exact enumeration finds the mixed optimum 330.0 (tools unmoved, chunk12)", () => {
-    expect(planA(INFEAS4)).toEqual({ total: 330, tools: ["D0.60", "EM4.76"] });
+  test("infeas4: exact enumeration finds the mixed optimum 339.6 (tools unmoved, chunk12)", () => {
+    // v428adaptivedefault re-pin: 330 -> 339.6 (adaptive default ON pocket morph pricing; tools unmoved).
+    expect(planA(INFEAS4)).toEqual({ total: 339.6, tools: ["D0.60", "EM4.76"] });
   }, 30_000);
 
-  test("infeas5: bore-infeasible dia is force-drilled, Plan A 359.1 not extremes-only 694.4", () => {
-    expect(planA(INFEAS5)).toEqual({ total: 359.1, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas5: bore-infeasible dia is force-drilled, Plan A 363.3 not extremes-only 694.4", () => {
+    // v428adaptivedefault re-pin: 359.1 -> 363.3.
+    expect(planA(INFEAS5)).toEqual({ total: 363.3, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("infeas8: Plan A 368.6 not extremes-only 1057.8", () => {
-    expect(planA(INFEAS8)).toEqual({ total: 368.6, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas8: Plan A 372.7 not extremes-only 1057.8", () => {
+    // v428adaptivedefault re-pin: 368.6 -> 372.7.
+    expect(planA(INFEAS8)).toEqual({ total: 372.7, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("eight_parts residual: extremes-only Plan C 1025.7 (smoothing unimplemented, chunk12 totals)", () => {
+  test("eight_parts residual: extremes-only Plan C 1035.7 (smoothing unimplemented, chunk12 totals)", () => {
     const bench = join(import.meta.dir, "..", "..", "docs-v4", "bench", "runs", "jobs", "eight_parts", "job.json");
     const job = JSON.parse(readFileSync(bench, "utf8"));
     const r = replanJob(job, job.config_snapshot.libraries.preferences.contents.toolplan);
     expect(r.error).toBeNull();
     const totals = r.plans.map((p) => Math.round((p.cutting_seconds + p.change_seconds) * 10) / 10);
-    expect(totals).toEqual([800.9, 866.2, 1025.7, 1033.5]);
+    // v428adaptivedefault re-pin (adaptive default ON).
+    expect(totals).toEqual([807.3, 872.7, 1035.7, 1039.7]);
   }, 30_000);
 
   test("toolplan.ts carries the forced-drill enumeration + decision record", () => {

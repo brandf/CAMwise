@@ -403,7 +403,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 91.6 -> 91.5.
       // v426tabbedbottom re-pin: 91.5 -> 94.2 (+2.7 profile
       // tabbed-bottom verticals; measured fresh).
-      expect(plans[0]!.total_seconds).toBe(94.2);
+      // v428adaptivedefault re-pin: 94.2 -> 98.5 (adaptive
+      // default ON, pocket morph pricing; measured fresh).
+      expect(plans[0]!.total_seconds).toBe(98.5);
       const pocketLines = manifest(r.dir).filter((l) => l.startsWith("POCKET_D5.00|"));
       expect(pocketLines.length).toBe(1);
     },
@@ -458,7 +460,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426facingphantomzero re-pin: 844.6 -> 809.3 (-33.4
       // P01 zero-depth facing phantom, -1.5 priced travel;
       // measured fresh CLI --auto).
-      expect(plans[0]!.total_seconds).toBe(809.3);
+      // v428adaptivedefault re-pin: 809.3 -> 814.7 (+5.4
+      // pocket morph pricing; == stages pin).
+      expect(plans[0]!.total_seconds).toBe(814.7);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -501,7 +505,8 @@ describe("VALIDATION.md §4 regressions", () => {
       // V4.24 E1: P01 +Z 13.87 -> 14.01, -Z 41.85 -> 42; P02 -Z 13.61 -> 13.77, +Z 41.74 -> 41.9 — the facing estimator prices the facing layer in the orientation scorer.
       // prices the annulus 25.8 -> 30.2, shifting the +Z score by 0.08.
       // v426facingrasterexactlen: P01 -Z 42.05 -> 42.04.
-      expect(ranked(p01)).toMatchObject({ "+Z": 14.07, "-Z": 42.04, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // v428adaptivedefault: P01 +Z 14.07 -> 14.1, P02 -Z 13.82 -> 13.88 (pocket morph pricing in scorer).
+      expect(ranked(p01)).toMatchObject({ "+Z": 14.1, "-Z": 42.04, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
       // V4.24 slice 6: P02 -Z 13.6 -> 13.61 — the shrink moves it
       // back by 0.01 (measured on this branch; v4's 13.6 was the
@@ -513,7 +518,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // combined 13.83/41.95 measured fresh (facing delta
       // absorbed in the 2 dp rounding).
       // v426facingrasterexactlen: P02 -Z 13.83 -> 13.82.
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.82, "+Z": 41.95, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.88, "+Z": 41.95, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
@@ -677,7 +682,8 @@ describe("VALIDATION.md §4 regressions", () => {
       const p08 = partByLabel(j, "P08");
       expect(p08.orientation_search.best).toBe("+X");
       const ranked = Object.fromEntries(p08.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
-      expect(ranked).toMatchObject({ "+X": 1.56, "-X": 31.18, "+Z": 36.77 });
+      // v428adaptivedefault: +X 1.56 -> 1.6 (pocket morph pricing in scorer).
+      expect(ranked).toMatchObject({ "+X": 1.6, "-X": 31.18, "+Z": 36.77 });
       // P08's per-part list is the classifier's (per-part stock
       // 15 mm == its height, so no per-part facing); the FACING
       // comes from the merged-stock fix-up and lives in
@@ -717,7 +723,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // at true 3D length; cutting only, P01 PROFILE_THRU
       // 36.2 -> 36.3 rounded + sub-0.1 profile layers;
       // measured fresh pre/post capramp, this invocation).
-      expect(plans[0]!.total_seconds).toBe(1786.8);
+      // v428adaptivedefault re-pin: 1786.8 -> 1792.6 (+5.8
+      // pocket morph pricing; measured fresh CLI --auto).
+      expect(plans[0]!.total_seconds).toBe(1792.6);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -793,9 +801,12 @@ describe("VALIDATION.md §4 regressions", () => {
       // P02 PROFILE_THRU +0.1 rounded in A/B; measured
       // fresh pre/post capramp, this invocation).
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 609.4],
-        ["B", ["D5.00", "EM12.70"], 1, 623.9],
-        ["C", ["EM3.17", "EM9.53"], 1, 654.2],
+        // v428adaptivedefault re-pin: A 609.4 -> 616.9,
+        // B 623.9 -> 631.3, C 654.2 -> 664.1 (pocket morph
+        // pricing; measured fresh CLI --auto).
+        ["A", ["EM3.17", "EM12.70"], 1, 616.9],
+        ["B", ["D5.00", "EM12.70"], 1, 631.3],
+        ["C", ["EM3.17", "EM9.53"], 1, 664.1],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -985,7 +996,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // seconds + 4 extra tool changes x 300 s; measured
       // fresh CLI --mode full on v4 ad0d4ea4, the deltas add
       // exactly).
-      expect(planA.total_seconds).toBe(13484.8);
+      // v428adaptivedefault re-pin: 13484.8 -> 13524.3
+      // (+39.5 pocket morph pricing incl side-B pockets;
+      // == stages kookabus pin).
+      expect(planA.total_seconds).toBe(13524.3);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

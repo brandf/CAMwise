@@ -2558,7 +2558,8 @@ export interface PlanLayer {
    * flies the constant-engagement morph spiral on eligible
    * loops (conventional fallback by name otherwise). Absent
    * = conventional offset rings, byte-identical. Planner
-   * stamps it only from config toolplan.adaptive_clearing,
+   * stamps it from toolplan.adaptive_clearing (default ON
+   * since v428adaptivedefault; explicit false opts out),
    * on pocket rough/endmill layers, never finish. */
   clearing?: "adaptive";
   /** Radial engagement bound (mm) for adaptive clearing;

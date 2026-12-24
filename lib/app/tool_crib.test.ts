@@ -2,8 +2,9 @@
 //
 // Verify-first on base 6ee5cd27 (probe, tmp-scratch, bench
 // fixtures copied read-only from the v4 tree): five-job replan
-// pins exact (container 240.6/120, real 167.2/240, machined
-// 210.4/120, eight 680.9/120, kookabus 5368.9/360); the planner
+// pins exact (container 247.9/120, real 172.5/240, machined
+// 215.7/120, eight 687.3/120, kookabus 5387.8/360;
+// v428adaptivedefault adaptive default ON); the planner
 // has NO crib input — home tools.json is advisory owned-flags
 // only (assemble.ts: "the pipeline does not read the
 // libraries"), so a recorded per-tool feeds block changes
@@ -210,7 +211,7 @@ describe(`v428toolcrib bench container replan from crib (e2e leg, replan)${SKIP}
     const current = replanJob(job as never, cfg as never);
     const fromCrib = replanJob(job as never, cfg as never, null, "", DEFAULT_TOOL_CRIB);
     expect(fromCrib.plans).toEqual(current.plans);
-    expect(fromCrib.plans[0]!.cutting_seconds).toBeCloseTo(240.6, 1);
+    expect(fromCrib.plans[0]!.cutting_seconds).toBeCloseTo(247.9, 1);
     expect(fromCrib.plans[0]!.change_seconds).toBe(120);
   });
 

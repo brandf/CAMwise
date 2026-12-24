@@ -81,12 +81,21 @@ function prefsCfg(job: any): any {
 // profile layers +0.1 each rounded), kookabus 5368.8 ->
 // 5368.9 (P03 profile +0.1 rounded); measured fresh rebased
 // tree vs HEAD, profile/through layers only.
+// v428adaptivedefault re-pin (ADb): adaptive clearing default
+// ON at stepover engagement (bench adjudication in
+// lib/app/adaptive_default.test.ts) — pocket layers priced
+// morph where eligible: container 240.6 -> 247.9 (+7.3),
+// real 167.2 -> 172.5 (+5.3), machined 210.4 -> 215.7
+// (+5.3), eight 680.9 -> 687.3 (+6.4), kookabus 5368.9 ->
+// 5387.8 (+18.9, POCKET_D11.30 only); naive container
+// 229.2 -> 236.4 (+7.2). Explicit adaptive_clearing:false
+// reproduces the pre-flip pins exact.
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
-  container: { stored: [243.5, 120], replan: [240.6, 120] },
-  real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
-  machined: { stored: [228.7, 120], replan: [210.4, 120] },
-  eight_parts: { stored: [674.0, 120], replan: [680.9, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5368.9, 360] },
+  container: { stored: [243.5, 120], replan: [247.9, 120] },
+  real_container_auto: { stored: [215.6, 240], replan: [172.5, 240] },
+  machined: { stored: [228.7, 120], replan: [215.7, 120] },
+  eight_parts: { stored: [674.0, 120], replan: [687.3, 120] },
+  kookabus: { stored: [15296.3, 480], replan: [5387.8, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
@@ -123,7 +132,7 @@ describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
     );
     // Defaults: tool_change 300 (not prefs 120), tabs 3.0 (not 1.0),
     // no min-dims/z-tops/caps.
-    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([229.2, 300]);
+    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([236.4, 300]);
     const full = replanJob!(job, prefsCfg(job));
     expect(full.plans[0].cutting_seconds).not.toBe(naive.plans[0]!.cutting_seconds);
   });

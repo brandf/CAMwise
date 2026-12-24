@@ -151,7 +151,7 @@ describe("enumeration multipliers (v426drillmultiplier)", () => {
 
   // Explicit 30_000: 16-mode planTools under fleet load runs
   // seconds (machinedtimeout lesson — not a perf gate).
-  test("synthetic Plan A must not move: 310.5 [EM3.17+EM9.53] at N=9, L=9, 4 choice dias", () => {
+  test("synthetic Plan A must not move: 323.0 [EM3.17+EM9.53] at N=9, L=9, 4 choice dias", () => {
     const drill = (dia: number): PlanInputLayer => ({
       layer: `DRILL_D${dia}`,
       operation: "drill",
@@ -174,7 +174,7 @@ describe("enumeration multipliers (v426drillmultiplier)", () => {
     const r = planTools(layers, toolplanSettings(CFG));
     expect(r.error).toBeNull();
     const a = r.plans[0]!;
-    expect(Math.round((a.cutting_seconds + a.change_seconds) * 10) / 10).toBe(311.4) // stacked re-pin, measured fresh;
+    expect(Math.round((a.cutting_seconds + a.change_seconds) * 10) / 10).toBe(323) // v428adaptivedefault re-pin: 311.4 -> 323.0 (adaptive default ON pocket morph pricing; tools unmoved);
     expect(a.tools.map((t) => t.id)).toEqual(["EM3.17", "EM9.53"]);
   }, 30_000);
 });

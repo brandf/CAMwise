@@ -125,20 +125,21 @@ describe("planner: smallest-standard rough + clipping gap stays silent (decision
   test("recorded gap 0: EM0.50 single is bare — no invented 'clips any finish'", () => {
     const s = smallestSingles([layer({ wallGap: 0 })]);
     expect(s.length).toBe(1);
-    expect(s[0]!.note).toBe("largest endmill that fits");
+    // v428adaptivedefault: adaptive default ON suffix; still no clip claim.
+    expect(s[0]!.note).toBe("largest endmill that fits; adaptive clearing (engagement stepover)");
     expect(s[0]!.seconds).toBeCloseTo(75392.0, 0);
   });
 
   test("recorded gap 0.3: still silent — a smaller finish would fly, so no clip claim is true", () => {
     const s = smallestSingles([layer({ wallGap: 0.3 })]);
     expect(s.length).toBe(1);
-    expect(s[0]!.note).toBe("largest endmill that fits");
+    expect(s[0]!.note).toBe("largest endmill that fits; adaptive clearing (engagement stepover)");
   });
 
   test("absent wall_gap, bbox gap 0.3: silent, never a mislabelled source", () => {
     const s = smallestSingles([layer({ islandBbox: [0.3, 18, 54, 38] })]);
     expect(s.length).toBe(1);
-    expect(s[0]!.note).toBe("largest endmill that fits");
+    expect(s[0]!.note).toBe("largest endmill that fits; adaptive clearing (engagement stepover)");
   });
 
   test("gap 4.5 / no island: EM0.50 flies as finish (corners R0.25), no clipped form exists", () => {

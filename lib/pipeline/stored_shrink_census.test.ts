@@ -122,9 +122,16 @@ const ROWS: {
 // real_container_auto have no THROUGH_CUT layer and are
 // unmoved by construction).
 const PLANS: Record<string, { base: number[]; backfilled: number[] }> = {
-  machined: { base: [210.4, 230.9, 198, 275.9], backfilled: [209, 229.9, 196.6, 274.8] },
-  eight_parts: { base: [680.9, 626.2, 905.7, 673.5], backfilled: [680.1, 625.5, 905, 672.7] },
-  kookabus: { base: [5368.9, 5298.4, 5310, 6644.7], backfilled: [5364.4, 5293.9, 5305.5, 6640.2] }, // v426capramp3d re-pin measured fresh (base was stale on HEAD)
+  // v428adaptivedefault re-pin (adaptive default ON, measured
+  // fresh): every plan's pocket layers reprice morph-where-
+  // eligible; eight_parts plan C variant itself changes
+  // ([EM3.17,EM4.76] 905.7/120 -> [EM9.53,EM6.35,EM3.17]
+  // 675.7/360 — variant generation reshuffled by pocket
+  // pricing; chosen plan A tools unchanged). Shrink-backfill
+  // deltas unchanged per plan.
+  machined: { base: [215.7, 239.3, 203.4, 283.9], backfilled: [214.4, 238.3, 202, 282.8] },
+  eight_parts: { base: [687.3, 632.7, 675.7, 679.7], backfilled: [686.6, 632, 675, 678.9] },
+  kookabus: { base: [5387.8, 5317.3, 5328.9, 6672.8], backfilled: [5383.3, 5312.8, 5324.4, 6668.3] },
 };
 
 function benchJob(name: string): any {

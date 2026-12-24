@@ -191,9 +191,12 @@ describe("stages: container (auto)", () => {
     // replicating CONFIG + stage calls): tabbed-bottom
     // verticals P01 7.44 -> 7.49 / 33.36 -> 33.45, P02
     // 1.49 -> 1.54 / 30.8 -> 30.85.
+    // v428adaptivedefault re-pin (adaptive default ON):
+    // pocket morph pricing in the scorer, P01 7.49 -> 7.57,
+    // P02 1.54 -> 1.6; ranked losers unmoved.
     const measuredScores = [
-      [7.49, 33.45, 110, 110, 110, 110],
-      [1.54, 30.85, 70, 70, 70, 70],
+      [7.57, 33.45, 110, 110, 110, 110],
+      [1.6, 30.85, 70, 70, 70, 70],
     ];
     for (let i = 0; i < job.parts.length; i++) {
       const got = job.parts[i]!.orientation_search!;
@@ -248,9 +251,10 @@ describe("stages: container (auto)", () => {
     // total 610.8 -> 609.4 (exact flown raster length
     // 1183.755 vs model 1225.700, -41.945 mm / feed 30 =
     // -1.398 s, P02 FACING only; measured fresh CLI plan).
-    expectClose(a.cutting_seconds, 309.4, 1e-6);
+    // v428adaptivedefault: 309.4 -> 316.9 (+7.5 pocket morph pricing).
+    expectClose(a.cutting_seconds, 316.9, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 609.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 616.9, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -265,17 +269,18 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 809.3 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 814.7 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     // Orient scores, measured (v426stagespins: pinned here for
     // the first time; == validation-4 T12 pins, ref was
     // P01 +Z 13.34/-Z 41.57, P02 -Z 13.24/+Z 41.51).
     expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
-    expectClose(job.parts[0]!.orientation_search!.best_score, 14.07, 1e-9);
+    // v428adaptivedefault: 14.07 -> 14.1 / 13.82 -> 13.88 (pocket morph pricing in scorer).
+    expectClose(job.parts[0]!.orientation_search!.best_score, 14.1, 1e-9);
     expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
     // v426facingrasterexactlen: P02 best 13.83 -> 13.82
     // (exact raster -11.481 mm/layer in the scorer).
-    expectClose(job.parts[1]!.orientation_search!.best_score, 13.82, 1e-9);
+    expectClose(job.parts[1]!.orientation_search!.best_score, 13.88, 1e-9);
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
       ["P02_P02", 85.05, 21.35],
@@ -304,11 +309,12 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // phantom seconds, -1.5 priced travel; measured fresh,
     // this test's own invocation).
     // Cohort-A stack re-pin measured: cutting 209.7 -> 209.3.
-    expectClose(a.cutting_seconds, 209.3, 1e-6);
+    // v428adaptivedefault: cutting 209.3 -> 214.7 (+5.4 pocket morph pricing).
+    expectClose(a.cutting_seconds, 214.7, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 809.3, 1e-6); // 209.3 + 600
-    // 809.3 s = 13.5 min, which displays as 13.5 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
+    expectClose(a.cutting_seconds + a.change_seconds, 814.7, 1e-6); // 214.7 + 600
+    // 814.7 s = 13.6 min, which displays as 13.6 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.6);
   }, 120_000);
 });
 
@@ -359,9 +365,10 @@ describe("stages: eight_parts (no auto)", () => {
     // Suite-debt re-pin: +0.2 exact (one APPROACH rapid);
     // total 4587.5 == fresh five-job regen naive total
     // (full-pass-final bc961f5d).
-    expectClose(a.cutting_seconds, 3987.5, 1e-6);
+    // v428adaptivedefault: cutting 3987.5 -> 3994.0 (+6.5 pocket morph pricing).
+    expectClose(a.cutting_seconds, 3994, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4587.5, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4594, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -458,8 +465,9 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // adds registration bore 18.0 + side-B drill 2.2 =
     // +20.2 cutting (365.2 -> 385.4); registration slots
     // beside the EM3.17 work, so changes stay 300.
-    expectClose(a.cutting_seconds, 385.4, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 685.4, 1e-6);
+    // v428adaptivedefault: cutting 385.4 -> 388.4 (+3.0 pocket morph pricing).
+    expectClose(a.cutting_seconds, 388.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 688.4, 1e-6);
   }, 120_000);
 });
 
@@ -509,7 +517,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 13484.8 s (F2c side-B)", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 13524.3 s (F2c side-B)", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -603,8 +611,10 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // bench job predates the census, so the validation-4
     // T24 replan pin stays 9546.7 — fresh-plan and stored-
     // replan totals diverge until the bench regen.
-    expectClose(a.cutting_seconds, 11084.8, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 13484.8, 1e-6);
+    // v428adaptivedefault: cutting 11084.8 -> 11124.3
+    // (+39.5 pocket morph pricing incl side-B pockets).
+    expectClose(a.cutting_seconds, 11124.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 13524.3, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

@@ -33,9 +33,12 @@
 // vs conventional rings at the same pitch (wall + innermost
 // ring traversals). That is the core this slice builds.
 //
-// The slice: config toolplan.adaptive_clearing (bool, default
-// OFF — flag-off plans/toolpaths byte-identical, five-job
-// pins exact) + toolplan.adaptive_engagement_mm (named radial
+// The slice: config toolplan.adaptive_clearing (bool; ADa
+// landed default OFF, v428adaptivedefault ADb adjudication
+// flipped the default ON at stepover engagement on bench
+// evidence — lib/app/adaptive_default.test.ts — explicit
+// false keeps flag-off plans/toolpaths byte-identical) +
+// toolplan.adaptive_engagement_mm (named radial
 // engagement parameter, default = tool stepover); planner
 // stamps clearing:"adaptive" (+ engagement) on pocket
 // rough/endmill plan layers only and prices the morph path
@@ -51,8 +54,10 @@
 //
 // E2E LEG (Brandon Dec 23): bench container STEP plan with
 // flag on vs off — adaptive moves present + sim-verify clean
-// + time/engagement comparison; flag off byte-identical to
-// base pins (five-job replan pins + no clearing keys).
+// + time/engagement comparison; explicit false byte-identical
+// to base pins (five-job replan pins + no clearing keys);
+// absent key (the ADb default) flies the morph at stepover
+// engagement through the full pipeline clean.
 //
 // Run: bun test lib/app/adaptive_clearing.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -307,12 +312,14 @@ describe("adaptive config + planner stamp", () => {
     )).toThrow(/adaptive_engagement/);
   });
 
-  test.skipIf(!HAVE_BENCH)("replan container flag on stamps pocket layers; flag off pins exact, no keys", () => {
+  test.skipIf(!HAVE_BENCH)("replan container flag on stamps pocket layers; explicit false pins exact, no keys; absent key defaults on", () => {
     const job = JSON.parse(
       readFileSync(join(BENCH, "container", "job.json"), "utf-8"),
     ) as Obj;
     const cfg = job.config_snapshot.libraries.preferences.contents.toolplan;
-    const off = replanJob(job as never, cfg as never) as Obj;
+    const off = replanJob(job as never, {
+      ...cfg, adaptive_clearing: false,
+    } as never) as Obj;
     expect(off.error).toBeNull();
     expect([off.plans[0].cutting_seconds, off.plans[0].change_seconds])
       .toEqual([240.6, 120]);
@@ -334,6 +341,18 @@ describe("adaptive config + planner stamp", () => {
       expect("clearing" in l).toBe(false);
     // Engagement 2.54 on EM12.70 (stepover 5.08) prices slower.
     expect(on.plans[0].cutting_seconds).toBeGreaterThan(off.plans[0].cutting_seconds);
+    // ADb default: snapshot cfg carries no adaptive key and
+    // replans adaptive at stepover engagement, pin 247.9/120
+    // (240.6 + 7.3 morph pricing, adaptive_default table).
+    const dflt = replanJob(job as never, cfg as never) as Obj;
+    expect([dflt.plans[0].cutting_seconds, dflt.plans[0].change_seconds])
+      .toEqual([247.9, 120]);
+    for (const l of dflt.plans[0].layers.filter(
+      (x: Obj) => x.operation === "pocket",
+    )) {
+      expect(l.clearing).toBe("adaptive");
+      expect("adaptive_engagement_mm" in l).toBe(false);
+    }
   }, 120_000);
 });
 
@@ -370,10 +389,15 @@ describe(`adaptive e2e pipeline (bench container)${SKIP}`, () => {
         return { out, job };
       };
 
-      const off = await runPipeline("pipe-off", {});
+      const off = await runPipeline("pipe-off", {
+        adaptive_clearing: false,
+      });
       const on = await runPipeline("pipe-on", {
         adaptive_clearing: true, adaptive_engagement_mm: 2.54,
       });
+      // ADb chosen default through the full pipeline: absent
+      // key flies the morph at stepover engagement.
+      const dflt = await runPipeline("pipe-default", {});
 
       const pocketOps = (job: Obj) =>
         job.toolpaths.operations.filter((o: Obj) => o.operation === "pocket");
@@ -410,22 +434,46 @@ describe(`adaptive e2e pipeline (bench container)${SKIP}`, () => {
       );
       expect(ea.maxDeg).toBeLessThan(eo.maxDeg);
       expect(ea.meanDeg).toBeLessThan(eo.meanDeg);
+      // Default leg: morph flown, sim clean, motion and
+      // engagement at the ADb measured pins (off 269.1 s /
+      // max 145 deg; default 274.7 s / max 85 deg mean 60.1;
+      // engagement 2.54 leg slower still).
+      const dfltOps = pocketOps(dflt.job);
+      expect(dfltOps[0].notes.join(" ")).toContain("adaptive clearing");
+      expect(dfltOps[0].notes.join(" ")).not.toContain("fallback");
+      const dbody = simVerifyEnvelope(dflt.out) as Obj;
+      expect(dbody.counts.failed_probes).toBe(0);
+      expect(dbody.global.gouge_columns).toBe(0);
+      expect(off.job.toolpaths.motion_time_s).toBe(269.1);
+      expect(dflt.job.toolpaths.motion_time_s).toBe(274.7);
+      expect(on.job.toolpaths.motion_time_s).toBeGreaterThan(
+        dflt.job.toolpaths.motion_time_s,
+      );
+      const ed = engagement(first(dflt.job).moves, inside, 6.35, 12, first(dflt.job).z_mm);
+      console.log(
+        `container pocket engagement default(stepover) max ${ed.maxDeg} mean ${ed.meanDeg.toFixed(1)} path ${ed.pathMm.toFixed(0)}mm; ` +
+        `motion default ${dflt.job.toolpaths.motion_time_s}s`,
+      );
+      expect(ed.maxDeg).toBe(85);
+      expect(ed.maxDeg).toBeLessThan(eo.maxDeg);
+      expect(ed.meanDeg).toBeLessThan(eo.meanDeg);
     },
     900_000,
   );
 });
 
-describe(`five-job replan pins exact flag-off${SKIP}`, () => {
-  const PINS: Record<string, [number, number]> = {
-    container: [240.6, 120],
-    real_container_auto: [167.2, 240],
-    machined: [210.4, 120],
-    eight_parts: [680.9, 120],
-    kookabus: [5368.9, 360],
+describe(`five-job replan pins exact (ADb default on; explicit false = ADa flag-off)${SKIP}`, () => {
+  // [default-on cutting, change, explicit-false cutting]
+  const PINS: Record<string, [number, number, number]> = {
+    container: [247.9, 120, 240.6],
+    real_container_auto: [172.5, 240, 167.2],
+    machined: [215.7, 120, 210.4],
+    eight_parts: [687.3, 120, 680.9],
+    kookabus: [5387.8, 360, 5368.9],
   };
-  for (const [name, pin] of Object.entries(PINS)) {
+  for (const [name, [onCut, change, offCut]] of Object.entries(PINS)) {
     test.skipIf(!existsSync(join(BENCH, name, "job.json")))(
-      `${name}: replan ${pin[0]}/${pin[1]}, no clearing keys`,
+      `${name}: default replan ${onCut}/${change} stamped; explicit false ${offCut}/${change}, no clearing keys`,
       () => {
         const job = JSON.parse(
           readFileSync(join(BENCH, name, "job.json"), "utf-8"),
@@ -433,8 +481,17 @@ describe(`five-job replan pins exact flag-off${SKIP}`, () => {
         const cfg = job.config_snapshot.libraries.preferences.contents.toolplan;
         const r = replanJob(job as never, cfg as never) as Obj;
         expect(r.error).toBeNull();
-        expect([r.plans[0].cutting_seconds, r.plans[0].change_seconds]).toEqual(pin);
-        for (const p of r.plans)
+        expect([r.plans[0].cutting_seconds, r.plans[0].change_seconds])
+          .toEqual([onCut, change]);
+        for (const l of r.plans[0].layers.filter(
+          (x: Obj) => x.operation === "pocket",
+        )) expect(l.clearing).toBe("adaptive");
+        const off = replanJob(job as never, {
+          ...cfg, adaptive_clearing: false,
+        } as never) as Obj;
+        expect([off.plans[0].cutting_seconds, off.plans[0].change_seconds])
+          .toEqual([offCut, change]);
+        for (const p of off.plans)
           for (const l of p.layers) expect("clearing" in l).toBe(false);
       },
       60_000,

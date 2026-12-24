@@ -382,7 +382,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // v426tabbedbottom re-pin: 842.6 -> 846.8 (+4.2 tabbed-bottom verticals, as validation rc 840.4 -> 844.6; measured fresh stacked harness).
       // v426facingrasterexactlen re-pin: 846.8 -> 846.0 (exact flown raster length -0.766 s; measured fresh, this test's own CLI --auto --material 160x90x10 invocation, init home).
       // v426capramp3d re-pin: 846.0 -> 846.1 (entry ramp at true 3D length; P02 PROFILE_THRU 21.3 -> 21.4 rounded, every other layer identical; measured fresh pre/post capramp on the drain stack, this test's own CLI invocation).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(846.1);
+      // v428adaptivedefault re-pin: 846.1 -> 851.5 (adaptive default ON pocket morph pricing; measured fresh, this CLI invocation).
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(851.5);
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -443,7 +444,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(14.1); // v426capramp3d: 846.1 s = 14.1 min
+      expect(plan.minutes).toBe(14.2); // v428adaptivedefault: 851.5 s = 14.2 min
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
@@ -473,7 +474,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(846.1); // v426capramp3d re-pin
+      expect(plans[0].total_seconds).toBe(851.5); // v428adaptivedefault re-pin
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -655,7 +656,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(846.1); // v426capramp3d re-pin
+      expect(uiPlans[0].total_seconds).toBe(851.5); // v428adaptivedefault re-pin
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);
@@ -720,7 +721,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "12. toolpaths: non-job dir refused; v2 -> v3 with 15 ops / 338 moves; regenerate + rerun idempotent",
+    "12. toolpaths: non-job dir refused; v2 -> v3 with 15 ops / 1991 moves; regenerate + rerun idempotent",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const job = body.job ?? {};
@@ -757,12 +758,12 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // instead of EM3.17).
       expect(job3.job_version).toBe(3);
       expect(stats.operations).toBe(15);
-      expect(stats.moves).toBe(338);
-      expect(stats.rapid).toBe(138);
-      expect(stats.feed).toBe(140);
-      expect(stats.arc).toBe(60);
+      expect(stats.moves).toBe(1991); // v428adaptivedefault: morph spiral segments (was 338)
+      expect(stats.rapid).toBe(144); // v428adaptivedefault
+      expect(stats.feed).toBe(1816); // v428adaptivedefault
+      expect(stats.arc).toBe(31); // v428adaptivedefault
       expect(tp.skipped).toEqual([]);
-      expect((tp.operations ?? []).reduce((n: number, o: any) => n + (o.moves ?? []).length, 0)).toBe(338);
+      expect((tp.operations ?? []).reduce((n: number, o: any) => n + (o.moves ?? []).length, 0)).toBe(1991);
       expect(readFileSync(join(CLI_DIR, "manifest.txt")).equals(manifestBefore)).toBe(true);
       expect(dxfSignature(join(CLI_DIR, "real_container.dxf"))).toBe(sigBefore);
       expect(readFileSync(join(CLI_DIR, "manifest.json")).equals(readFileSync(join(CLI_DIR, "job.json")))).toBe(true);
@@ -774,7 +775,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const entry2 = (listing2.jobs ?? []).find((j: any) => j.id === CLI_JOB_ID);
       const tps = (entry2?.summary ?? {}).toolpaths ?? {};
       expect(tps.operations).toBe(15);
-      expect(tps.moves).toBe(338);
+      expect(tps.moves).toBe(1991);
       expect(tps.skipped).toEqual([]);
       const tpBytes = sortedJson(tp);
       const { status: tp2Status } = await postJson(`/api/jobs/${CLI_JOB_ID}/toolpaths`, {});
@@ -792,36 +793,36 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job5.job_version).toBe(3);
       // `camwise job` shows the toolpaths summary (V4 strings).
       const r = runBun(["camwise.ts", "job", CLI_DIR]);
-      expect(r.out).toContain("toolpaths (v3, plan A, clearance 15.0 mm): 15 operations, 338 moves");
+      expect(r.out).toContain("toolpaths (v3, plan A, clearance 15.0 mm): 15 operations, 1991 moves");
       expect(r.out).toContain("no loops skipped");
     },
     TIMEOUT,
   );
 
   test(
-    "13. cut-time feedback (V3.14): motion 248.4 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
+    "13. cut-time feedback (V3.14): motion 258.5 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const tp = (body.job ?? {}).toolpaths ?? {};
       // Re-pinned 2026-12-02 for the B24 port (300.9 s before B24).
-      expect(Math.abs((tp.motion_time_s ?? -1) - 248.5)).toBeLessThan(0.15);
+      expect(Math.abs((tp.motion_time_s ?? -1) - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
       const mbt = tp.motion_by_tool ?? {};
       const mbo = tp.motion_by_operation ?? {};
-      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 248.5)).toBeLessThan(0.3);
-      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 248.5)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 258.5)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 258.5)).toBeLessThan(0.3);
       const r = runBun(["camwise.ts", "job", CLI_DIR]);
-      expect(r.out).toContain("motion time (measured from the toolpaths): 248.4 s");
+      expect(r.out).toContain("motion time (measured from the toolpaths): 258.5 s");
       expect(r.out).toContain("plan estimate (Plan A):");
       expect(r.out).toContain("motion time is the toolpath clock, not a machine measurement");
       const report = readFileSync(join(CLI_DIR, "report.md"), "utf-8");
       expect(report).toContain("## Toolpaths (V3.14)");
-      expect(report).toContain("motion time (measured from the toolpaths): 248.4 s");
+      expect(report).toContain("motion time (measured from the toolpaths): 258.5 s");
       expect(report.split("## Toolpaths (V3.14)").length - 1).toBe(1);
       const cut = runBun(["lib/execution/cuttime.ts", CLI_DIR, "--json"]);
       expect(cut.code).toBe(0);
       const cutBody = JSON.parse(cut.out);
       expect(cutBody.ok).toBe(true);
-      expect(Math.abs(cutBody.motion_time_s - 248.5)).toBeLessThan(0.15);
+      expect(Math.abs(cutBody.motion_time_s - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
       // A pre-V3.14 v3 job (toolpaths without motion) gains motion on rerun.
       const preDir = join(HOME, "jobs", "v314-pre");
       rmSync(preDir, { recursive: true, force: true });
@@ -837,7 +838,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const rerun = runBun(["camwise.ts", "rerun", preDir, "--json"]);
       expect(rerun.code).toBe(0);
       const preJob2 = JSON.parse(readFileSync(join(preDir, "job.json"), "utf-8"));
-      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 248.5)).toBeLessThan(0.15);
+      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
       const preReport = readFileSync(join(preDir, "report.md"), "utf-8");
       expect(preReport.split("## Toolpaths (V3.14)").length - 1).toBe(1);
     },
@@ -876,12 +877,12 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(sim.pitch_coarse).toBe(false);
       expect(cps.file).toBe("sim/delta.bin");
       expect(cps.format).toBe(2);
-      expect(cps.moves).toBe(338);
+      expect(cps.moves).toBe(1991); // v428adaptivedefault
       expect(cps.slices).toBe(9);
-      expect(cps.bytes).toBe(61467844);
+      expect(cps.bytes).toBe(73181156); // v428adaptivedefault: morph delta entries
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 338, slice: 8, time_s: 248.4401834980673 },
+        { move: 1991, slice: 8, time_s: 258.54093029960353 }, // v428adaptivedefault
       ]);
       expect(existsSync(join(CLI_DIR, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(CLI_DIR, "sim", "delta.bin")).size).toBe(cps.bytes);

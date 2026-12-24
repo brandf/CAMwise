@@ -257,11 +257,11 @@ describe("highlight intents (V5.5)", () => {
 
 describe("five-job replan pins exact (highlighting moves no plan)", () => {
   const PINS: Record<string, [number, number]> = {
-    container: [240.6, 120],
-    real_container_auto: [167.2, 240],
-    machined: [210.4, 120],
-    eight_parts: [680.9, 120],
-    kookabus: [5368.9, 360],
+    container: [247.9, 120], // v428adaptivedefault adaptive default ON
+    real_container_auto: [172.5, 240],
+    machined: [215.7, 120],
+    eight_parts: [687.3, 120],
+    kookabus: [5387.8, 360],
   };
   for (const [name, pin] of Object.entries(PINS)) {
     test.skipIf(!existsSync(join(BENCH, name, "job.json")))(

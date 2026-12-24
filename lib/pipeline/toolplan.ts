@@ -192,7 +192,10 @@ export interface ToolplanSettings {
   grain_direction?: GrainDirection | null;
   /** Adaptive clearing (v428adaptiveclear), resolved from
    * toolplan.adaptive_clearing / adaptive_engagement_mm.
-   * Absent/false = conventional rings, byte-identical plans;
+   * Default ON since v428adaptivedefault (ADb bench
+   * adjudication): toolplanSettings sets this true unless
+   * the config explicitly says false, which keeps
+   * conventional rings byte-identical to ADa flag-off.
    * planTools stamps clearing:"adaptive" on pocket
    * rough/endmill layers and estPocket prices the morph. */
   adaptive_clearing?: boolean;
@@ -300,8 +303,18 @@ export function toolplanSettings(
   }
   st.tool_defaults = resolveToolDefaults(crib ?? DEFAULT_TOOL_CRIB, cfg);
   if (cfg.holder !== undefined) st.holder_config = cfg.holder;
-  if (cfg.adaptive_clearing) st.adaptive_clearing = true;
-  if (cfg.adaptive_clearing && cfg.adaptive_engagement_mm !== undefined)
+  // Adaptive clearing default ON (v428adaptivedefault, ADb
+  // adjudication on bench evidence, base 94a38883): absent
+  // key = adaptive at stepover engagement; explicit false =
+  // conventional rings, byte-identical to the ADa flag-off
+  // plans. Measured: container pocket engagement max
+  // 145 -> 85 deg flown, plan cutting +0.35..+3.17% across
+  // the five bench pocket jobs, flown motion +1.0..+5.6%
+  // (kookabus identical, all-fallback by name), sim-verify
+  // failed_probes/gouge 0 both sides everywhere flown, tool
+  // sets unchanged. Full table: lib/app/adaptive_default.test.ts.
+  if (cfg.adaptive_clearing !== false) st.adaptive_clearing = true;
+  if (cfg.adaptive_clearing !== false && cfg.adaptive_engagement_mm !== undefined)
     st.adaptive_engagement_mm = cfg.adaptive_engagement_mm;
   return st;
 }

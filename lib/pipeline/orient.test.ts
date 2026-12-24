@@ -262,9 +262,9 @@ describe("searchOrientations on container (Python reference)", () => {
   > = {
     P01: {
       best: "+Z",
-      bestScore: 4.68,
+      bestScore: 4.76, // v428adaptivedefault: adaptive default ON
       ranked: [
-        { orientation: "+Z", score: 4.68, layers: 3, flags: 0, cut_minutes: 4.68, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "+Z", score: 4.76, layers: 3, flags: 0, cut_minutes: 4.76, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
         { orientation: "-Z", score: 33.78, layers: 2, flags: 1, cut_minutes: 3.78, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "-X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
@@ -274,9 +274,9 @@ describe("searchOrientations on container (Python reference)", () => {
     },
     P02: {
       best: "-Z",
-      bestScore: 1.51,
+      bestScore: 1.57, // v428adaptivedefault
       ranked: [
-        { orientation: "-Z", score: 1.51, layers: 2, flags: 0, cut_minutes: 1.51, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "-Z", score: 1.57, layers: 2, flags: 0, cut_minutes: 1.57, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
         { orientation: "+Z", score: 30.82, layers: 1, flags: 1, cut_minutes: 0.82, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "-X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
