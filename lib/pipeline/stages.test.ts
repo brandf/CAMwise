@@ -19,9 +19,13 @@
 // the search, but still applies the entry transforms,
 // bottom-align, and re-classification).
 //
-// Run: bun test lib/pipeline/stages.test.ts (~30 s; the
-// searches run 6 oracle classifications per part, and orient()
-// re-classifies every part once).
+// Run: bun test lib/pipeline/stages.test.ts (minutes under
+// sibling load; the searches run 6 oracle classifications per
+// part, and orient() re-classifies every part once. The
+// kookabus leg alone measures 85.7-90.7 s loaded-solo,
+// classify+orient 88-90% of it — v428stageskookabustimeout
+// decomposition + 300_000 budget record in
+// stages_kookabus_timeout.test.ts).
 //
 // PIN-REFRESH ADJUDICATION (v426stagespins M1, 2026-12-08):
 // four tests fail on the base tree (4 pass / 4 fail) on stale
@@ -52,7 +56,7 @@
 // 9655.1 -> 9661.9 (+6.8 vanished-arc facing swing growth,
 // cutting only; still == the T24 pin).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { readFileSync, rmSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
@@ -64,7 +68,14 @@ import { classify, layout, orient, plan, type PipelineOptions, type StageContext
 import { createKernelTeardown } from "./kernel_teardown.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
-const TMP = join(tmpdir(), "stages-test");
+// Per-process scratch (v428stageskookabustimeout): the old
+// fixed join(tmpdir(), "stages-test") was shared by every
+// slice running under the mandated TMPDIR=tmp-scratch, and
+// beforeAll rmSync'd it recursively — a sibling stages run
+// deleted this run's job dirs mid-leg (reproduced: ENOENT
+// kookabus-stages/parts/P02_P02.step at 117.8 s, no assert
+// failure). mkdtemp in beforeAll isolates each process.
+let TMP = "";
 
 // The multipart parity runner's config (Python DEFAULTS:
 // spindle 20000, standard endmill sizes, real penalties,
@@ -129,12 +140,17 @@ const teardown = createKernelTeardown();
 // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
-  rmSync(TMP, { recursive: true, force: true });
-  mkdirSync(TMP, { recursive: true });
+  TMP = mkdtempSync(join(tmpdir(), "stages-test-"));
 }, 60_000);
 
 afterAll(() => {
  teardown.dispose(kernel);
+ // Remove this process's scratch only when no tracked leg
+ // is still in flight — a timed-out leg keeps its job dirs
+ // until it settles (same rule as the kernel dispose).
+ if (teardown.inFlight === 0 && TMP !== "") {
+   rmSync(TMP, { recursive: true, force: true });
+ }
 });
 
 /** |a - b| <= tol, with a readable failure. */
@@ -681,7 +697,13 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     expect(
       job.tool_plan.plans[0]!.layers.some((l: any) => l.layer.includes("SIDE_B")),
     ).toBe(true);
-  }, 120_000);
+    // 300_000 (v428stageskookabustimeout): measured leg
+    // 85.7-90.7 s loaded-solo, 127.6 s composed — the old
+    // 120_000 had no composed headroom and timed out under
+    // sibling load with no assert failure. Decomposition
+    // (classify+orient 88-90%, layout+plan 8-10 s) and
+    // decision record in stages_kookabus_timeout.test.ts.
+  }, 300_000);
 });
 
 describe("stages: classifyStep is untouched by the wiring", () => {

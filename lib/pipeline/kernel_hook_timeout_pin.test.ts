@@ -127,7 +127,7 @@ describe("createKernel hooks carry a measured timeout, not the 5 s default", () 
     }
   });
 
-  test("swept heavy-leg files keep their 60 s closings; stages keeps 8x 120_000", () => {
+  test("swept heavy-leg files keep their 60 s closings; stages keeps 7x 120_000 + kookabus 300_000", () => {
     for (const [rel, min] of Object.entries(HEAVY_LEG_CLOSES)) {
       const src = readFileSync(join(REPO, rel), "utf8");
       const closes = (src.match(/\},\s*60_?000\);/g) ?? []).length;
@@ -138,6 +138,11 @@ describe("createKernel hooks carry a measured timeout, not the 5 s default", () 
       "utf8",
     );
     const closes120 = (stages.match(/\},\s*120_000\);/g) ?? []).length;
-    expect(closes120 >= 8).toBe(true);
+    expect(closes120 >= 7).toBe(true);
+    // Kookabus leg measured budget (v428stageskookabustimeout:
+    // 85.7-90.7 s loaded-solo, 127.6 s composed; record in
+    // stages_kookabus_timeout.test.ts).
+    const closes300 = (stages.match(/\},\s*300_000\);/g) ?? []).length;
+    expect(closes300 >= 1).toBe(true);
   });
 });

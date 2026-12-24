@@ -85,7 +85,7 @@ describe("stages kookabus leg carries the measured budget + isolated scratch", (
     expect(firstClose?.[1]).toBe("300_000");
     // Scratch isolation: no fixed shared stages-test path,
     // per-process mkdtemp instead.
-    expect(src.includes('join(tmpdir(), "stages-test")')).toBe(false);
+    expect(src.includes('const TMP = join(tmpdir(), "stages-test")')).toBe(false);
     expect(src.includes("mkdtempSync")).toBe(true);
   });
 });
