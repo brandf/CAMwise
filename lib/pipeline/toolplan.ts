@@ -21786,8 +21786,17 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   // the most-work/name pick — starting a rest tool's
   // pockets before the roughs that unblock its rests
   // splits that tool group and multiplies switches
-  // (eight_parts rest candidate 480 -> grouped). Absent =
-  // the original pick, byte-identical.
+  // (eight_parts rest candidate 480 -> grouped).
+  // Profile-tool deferral (v428restswitchcost): a pooled
+  // tool that flies profiles and whose available entries
+  // unblock nothing is deferred while any other pooled
+  // tool exists, so its non-profile entries (bores)
+  // group adjacent to its profiles instead of splitting
+  // it around the rest block (machined candidate G
+  // EM6.35 bores first = 3 changes -> grouped 2).
+  // Unlockers — rough pockets rests depend on, facing —
+  // are never deferred. Absent = the original pick,
+  // byte-identical.
   opts?: { unlockFirst?: boolean },
 ): [T[], string[]] {
   const n = entries.length;
@@ -22026,6 +22035,12 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   // an available entry of this tool. Picking this tool's
   // group first lets those entries join their own tool
   // group instead of splitting it.
+  // Tools flying a profile entry (v428restswitchcost
+  // deferral set); only read on the unlock-first path.
+  const profTools = new Set<string>();
+  if (opts?.unlockFirst) {
+    for (let i = 0; i < n; i++) if (isProf[i]) profTools.add(tool[i]!);
+  }
   const unlockScore = (tk: string): number => {
     const avail = availByTool.get(tk);
     if (!avail || avail.size === 0) return 0;
@@ -22055,34 +22070,47 @@ export function orderEntries<T extends { layer: string; operation: string; depen
       let tk: string;
       if (lastTool !== null && stateOf(lastTool).pool > 0) {
         tk = lastTool;
+      } else if (opts?.unlockFirst) {
+        // Unlock-first + profile-tool deferral (REc /
+        // v428restswitchcost): scan the pooled tools with
+        // their unlock scores. A tool that flies profiles
+        // and unblocks nothing is ineligible while any
+        // other pooled tool exists — its entries ride
+        // adjacent to its profiles (profile-last intact,
+        // no dependency crossed: score 0 means no
+        // unplaced other-tool entry depends on its
+        // available entries). Among eligible tools the
+        // original precedence stands: finishable smallest
+        // group, then unlock-first, then most work; ties
+        // by name (pool size first where noted).
+        const pooled: { tk: string; pool: number; fin: boolean; score: number }[] = [];
+        for (const [cand, cst] of states) {
+          if (cst.pool <= 0) continue;
+          pooled.push({
+            tk: cand,
+            pool: cst.pool,
+            fin: cst.pool === cst.unplaced,
+            score: unlockScore(cand),
+          });
+        }
+        const eligible = pooled.filter(
+          (c) => !(profTools.has(c.tk) && c.score === 0),
+        );
+        const cands = eligible.length > 0 ? eligible : pooled;
+        const byPoolName = (
+          a: { pool: number; tk: string },
+          b: { pool: number; tk: string },
+        ) => b.pool - a.pool || (a.tk < b.tk ? -1 : a.tk > b.tk ? 1 : 0);
+        const fin = cands
+          .filter((c) => c.fin)
+          .sort((a, b) => a.pool - b.pool || (a.tk < b.tk ? -1 : 1))[0];
+        const unlocker = cands
+          .filter((c) => c.score > 0)
+          .sort((a, b) => b.score - a.score || byPoolName(a, b))[0];
+        tk = (fin ?? unlocker ?? [...cands].sort(byPoolName)[0])!.tk;
       } else {
         const fin = peekChoice(finHeap, true);
-        if (fin !== null) {
-          tk = fin;
-        } else if (opts?.unlockFirst) {
-          // Unlock-first (REc): among pooled tools, the one
-          // unblocking the most other-tool entries first;
-          // ties by pool size, then name. No unlocker =
-          // the original most-work pick.
-          let best: string | null = null;
-          let bestScore = 0;
-          for (const [cand, cst] of states) {
-            if (cst.pool <= 0) continue;
-            const score = unlockScore(cand);
-            if (
-              score > bestScore ||
-              (score === bestScore && score > 0 && best !== null &&
-                (cst.pool > stateOf(best).pool ||
-                  (cst.pool === stateOf(best).pool && cand < best)))
-            ) {
-              best = cand;
-              bestScore = score;
-            }
-          }
-          tk = best ?? peekChoice(maxHeap, false)!;
-        } else {
-          tk = peekChoice(maxHeap, false)!;
-        }
+        tk = fin ?? peekChoice(maxHeap, false)!;
       }
       const st = stateOf(tk);
       i = st.group.pop()!;

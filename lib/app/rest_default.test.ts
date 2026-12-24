@@ -171,7 +171,7 @@ const PINS: Record<string, [number, number, number, number, string[], string[], 
   container: [246.2, 120, 246.2, 120, ["EM3.17", "EM12.70"], ["EM3.17", "EM12.70"], 0], // ADc feed-up (ADb/REc 247.9, cap1 exact)
   real_container_auto: [171.3, 240, 171.3, 240, ["EM6.35", "D2.25"], ["EM6.35", "D2.25"], 0], // ADc (172.5)
   // REc pins: corner-only + grouped switches (see header).
-  machined: [214.5, 120, 243, 240, ["EM3.17", "EM9.53"], ["EM9.53", "EM3.17"], 3], // ADc (215.7/244.2)
+  machined: [214.5, 120, 218.7, 240, ["EM3.17", "EM9.53"], ["EM12.70", "EM3.17", "EM6.35"], 3], // ADc 243/240 [EM9.53,EM3.17]; v428restswitchcost profile-tool deferral groups EM6.35 bores with profiles, grouped candidate ranks first
   eight_parts: [685.9, 120, 655.5, 360, ["EM3.17", "EM6.35"], ["EM3.17", "EM6.35", "EM4.76"], 2], // ADc (687.3/656.9)
   kookabus: [5383.6, 360, 5460.7, 360, ["EM9.53", "EM1.00", "EM1.59"], ["EM9.53", "EM1.00", "EM1.59"], 1], // ADc (5387.8/5464.9)
 };
