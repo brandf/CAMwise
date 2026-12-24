@@ -3757,7 +3757,32 @@ export interface InlayPairJobRecord {
     female_bbox_mm?: [number, number, number, number] | null;
     male_bbox_mm?: [number, number, number, number] | null;
     plug_bbox_mm?: [number, number, number, number] | null;
+    /** Multi-sheet female only (VCf, v428inlaymultisheet):
+     * the female sheet (0-based, into female_sheets /
+     * Job.sheets) this pair's pocket is cut on — the plug
+     * job is one flat sheet for every female sheet, so this
+     * names which sheet each plug seats into. Absent on a
+     * one-sheet female job. */
+    female_sheet?: number;
   }[];
+  /** Multi-sheet female only (VCf): the female job's sheet
+   * assignment as split (index, parts, per-sheet material)
+   * — sheets/layout ride the female job unchanged, one
+   * plug job carries every sheet's plugs. Absent one-sheet. */
+  female_sheets?: {
+    index: number;
+    parts: string[];
+    material: MaterialSpec;
+  }[];
+  /** Flip/two-sided female only (VCf): flip registration
+   * was ready on these female sheets (0-based) at split —
+   * side-B work stays on the female job, the plug job is
+   * one-sided. A refused datum never splits. Absent on a
+   * one-sided female job. */
+  female_flip?: {
+    status: "ready";
+    sheets: number[];
+  };
   /** Multi-part split only (VCd): the female job is the
    * multi-part sheet (female_parts in layout order) and
    * the plug job is a flat nested sheet at these

@@ -41,7 +41,10 @@
 // leg below).
 //
 // E2E LEG (Brandon Dec 23): inlay job forcing 2 female
-// sheets (300x140 material) -> female sheets + plug
+// sheets (210x110 material; e2e fixture shrunk to
+// 70x60 signs in M2 — the 300x140 female sim measured
+// 350 s wall under sibling load, probes 7324, ok/gouge 0
+// — same 2-sheet shape, half the stock area) -> female sheets + plug
 // toolpaths/G-code verified (one file per female sheet),
 // sim clean gouge 0 both, plug fit per part measured;
 // flip inlay e2e (female side A+B G-code verified, sim
@@ -69,7 +72,7 @@ const FIXTURE = join(REPO, "lib", "pipeline", "testdata", "guides-fixture");
 type Obj = Record<string, any>;
 
 const INLAY = { glue_gap_mm: 0.5, start_depth_mm: 1, plug_stock_mm: 18 };
-const MATERIAL = "300x140x12";
+const MATERIAL = "210x110x12";
 
 let root = "";
 let progDir = "";
@@ -93,11 +96,11 @@ function frustumCavity(cx, cy, fw, fh, fz, ix, iy, depth) {
 }
 export const partName = "Sign";
 export default function build() {
-  return unwrap(cut(box(100, 90, 12), frustumCavity(50, 45, ${fw}, ${fh}, 8, 4, 4, 4)));
+  return unwrap(cut(box(70, 60, 12), frustumCavity(35, 30, ${fw}, ${fh}, 8, 4, 4, 4)));
 }
 `;
-  writeFileSync(join(progDir, "wide.brep.ts"), prog(72, 17));
-  writeFileSync(join(progDir, "tall.brep.ts"), prog(17, 72));
+  writeFileSync(join(progDir, "wide.brep.ts"), prog(44, 12));
+  writeFileSync(join(progDir, "tall.brep.ts"), prog(12, 44));
   await runProgram(join(progDir, "wide.brep.ts"), { stepPath: join(root, "wide.step") });
   await runProgram(join(progDir, "tall.brep.ts"), { stepPath: join(root, "tall.step") });
   const kernel = await createKernel();
@@ -113,23 +116,23 @@ export default function build() {
     step = join(root, "sheet.step");
     writeFileSync(step, kernel.exportStep(kernel.raw.makeCompound([
       wide,
-      kernel.translate(tall, 160, 0, 0),
-      kernel.translate(wide, 320, 0, 0),
-      kernel.translate(tall, 480, 0, 0),
+      kernel.translate(tall, 120, 0, 0),
+      kernel.translate(wide, 240, 0, 0),
+      kernel.translate(tall, 360, 0, 0),
     ])));
     // Flip fixture: P01 wide sign + bottom pocket
-    // (20,20)..(50,45) depth 4, P02 tall sign plain.
+    // (15,15)..(40,35) depth 4, P02 tall sign plain.
     const raw = kernel.raw;
     const wideBottom = raw.getSubShapes(
       raw.cut(wide, raw.makeBoxFromCorners(
-        { x: 20, y: 20, z: -1 }, { x: 50, y: 45, z: 4 },
+        { x: 15, y: 15, z: -1 }, { x: 40, y: 35, z: 4 },
       )),
       "solid",
     )[0]!;
     flipStep = join(root, "flip.step");
     writeFileSync(flipStep, raw.exportStep(raw.makeCompound([
       wideBottom,
-      kernel.translate(tall, 160, 0, 0),
+      kernel.translate(tall, 120, 0, 0),
     ])));
   } finally {
     kernel[Symbol.dispose]();
@@ -184,7 +187,7 @@ async function expectSimClean(name: string, dir: string): Promise<void> {
   Bun.gc(true);
 }
 
-describe("multi-sheet inlay e2e (300x140 material forces 2 female sheets)", () => {
+describe("multi-sheet inlay e2e (210x110 material forces 2 female sheets)", () => {
   test(
     "female sheets + one plug job, per-sheet gcode verified, sim clean, fit measured; off plain multi-sheet",
     async () => {
@@ -229,7 +232,7 @@ describe("multi-sheet inlay e2e (300x140 material forces 2 female sheets)", () =
       expect(plug.layers).toHaveLength(4);
       expect(plug.sheets).toBeUndefined();
       expect(plug.inlay_pair_job.plug_layout.chosen).toBe("true_shape");
-      expect(plug.inlay_pair_job.plug_layout.sheet_mm).toEqual([110, 160]);
+      expect(plug.inlay_pair_job.plug_layout.sheet_mm).toEqual([90, 140]);
       expectFit(female, plug);
       // Female guides clamp per sheet; toolpaths + one
       // verified G-code file per sheet; sim clean.

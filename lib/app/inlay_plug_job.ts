@@ -54,11 +54,22 @@
 // stock area, winner + forgone side named in the record,
 // provenance extended per pair (part,
 // glue/start measured per part, female/original-male/
-// nested-plug bboxes, plug layout). A plug pack that
-// cannot fit the given material refuses
+// nested-plug bboxes, plug layout). Multi-sheet female
+// jobs (VCf, v428inlaymultisheet): sheets/layout ride the
+// female job unchanged (guides clamp per sheet, G-code
+// posts per sheet), one plug job carries every sheet's
+// plugs, provenance records female_sheets + per-pair
+// female_sheet. Flip/two-sided female jobs (VCf):
+// flip_registration + side-B/registration layers stay on
+// the female job (guides finalise the datum there), the
+// plug job is one-sided flat (no flip/bottom/side-B state
+// rides into it), provenance records female_flip. A plug
+// pack that cannot fit the given material refuses
 // inlay_plug_job_plug_oversize. A pair with toolpaths
 // already generated, or a shape the split cannot prove
-// (sheets/flip, degenerate/missing male geometry) refuses
+// (malformed sheet assignment, flip registration
+// refused/not-ready, a pair layer on side B,
+// degenerate/missing male geometry) refuses
 // by name before any swap rather than emitting an
 // uncuttable pair. No male/female pair layers: null,
 // byte-identical path (inlay off/absent and the
@@ -1041,13 +1052,134 @@ export function splitInlayPlugJob(args: {
       seenBases.add(p.base);
     }
   }
-  if (job.toolpaths || job.sheets || job.flip_registration) {
+  if (job.toolpaths) {
     fail(
       "inlay_plug_job_unsupported_shape",
       `inlay_plug_job_unsupported_shape: the inlay pair job already carries ` +
-        `${job.toolpaths ? "toolpaths" : job.sheets ? "sheets" : "flip_registration"} — ` +
-        `the split runs at plan assembly before toolpaths; re-plan the job to split the pair`,
+        `toolpaths — the split runs at plan assembly before toolpaths; ` +
+        `re-plan the job to split the pair`,
     );
+  }
+  // VCf: multi-sheet female. Sheets/layout ride the female
+  // job unchanged and one plug job carries every sheet's
+  // plugs — but only a sheet assignment the split can prove:
+  // every part on exactly one sheet, layout sheet indices
+  // agreeing, per-sheet material sane. Anything else is a
+  // malformed sheet record, refused by name (never a plug
+  // whose female sheet provenance is a guess).
+  const sheetOfPart = new Map<string, number>();
+  let femaleSheets: {
+    index: number; parts: string[];
+    material: { x: number; y: number; thickness: number };
+  }[] | null = null;
+  if (job.sheets !== undefined && job.sheets !== null) {
+    const sheetFail = (detail: string): never => fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: the inlay pair job's sheet ` +
+        `assignment is malformed (${detail}) — refusing to split the pair ` +
+        `across sheets it cannot prove; re-plan the job`,
+    );
+    if (!multipart) {
+      sheetFail("sheets record on a non-multi-part job — one part cannot split across sheets");
+    }
+    if (!Array.isArray(job.sheets) || job.sheets.length < 2) {
+      sheetFail(`sheets is ${Array.isArray(job.sheets) ? `${job.sheets.length} sheet(s)` : "not an array"}, expected 2+ sheets`);
+    }
+    const partNames = new Set((job.parts as Obj[]).map((p) => String(p.name)));
+    femaleSheets = [];
+    (job.sheets as Obj[]).forEach((sheet, i) => {
+      if (!sheet || sheet.index !== i || !Array.isArray(sheet.parts) ||
+          sheet.parts.length === 0) {
+        sheetFail(`sheet ${i} carries index ${JSON.stringify(sheet?.index ?? null)} / parts ${JSON.stringify(sheet?.parts ?? null)}`);
+      }
+      const mat = sheet.material;
+      if (!mat || !(mat.x > 0) || !(mat.y > 0) || !(mat.thickness > 0) ||
+          ![mat.x, mat.y, mat.thickness].every(Number.isFinite)) {
+        sheetFail(`sheet ${i} material ${JSON.stringify(mat ?? null)} is not a positive sheet size`);
+      }
+      for (const part of sheet.parts as unknown[]) {
+        if (typeof part !== "string" || !partNames.has(part)) {
+          sheetFail(`sheet ${i} names unknown part ${JSON.stringify(part)}`);
+        }
+        if (sheetOfPart.has(part as string)) {
+          sheetFail(`part ${part} is assigned to both sheet ${sheetOfPart.get(part as string)} and sheet ${i}`);
+        }
+        sheetOfPart.set(part as string, i);
+      }
+      femaleSheets!.push({
+        index: i,
+        parts: [...(sheet.parts as string[])],
+        material: { x: mat.x, y: mat.y, thickness: mat.thickness },
+      });
+    });
+    for (const part of partNames) {
+      if (!sheetOfPart.has(part)) {
+        sheetFail(`part ${part} is assigned to no sheet`);
+      }
+    }
+    for (const placement of (job.layout ?? []) as Obj[]) {
+      const assigned = sheetOfPart.get(String(placement.name));
+      if (assigned !== undefined && placement.sheet !== assigned) {
+        sheetFail(
+          `layout places part ${placement.name} on sheet ` +
+            `${JSON.stringify(placement.sheet ?? null)} but the sheet ` +
+            `assignment says sheet ${assigned}`,
+        );
+      }
+    }
+    for (const p of pairs) {
+      const part = String(p.layer.part ?? "");
+      if (!sheetOfPart.has(part)) {
+        sheetFail(`inlay ${p.role} layer ${p.name} belongs to part ${part || "(none)"}, which is on no sheet`);
+      }
+    }
+  }
+  // VCf: flip/two-sided female. The flip plan and side-B
+  // work stay on the female job; the plug is one-sided.
+  // Only a ready datum splits — a refused flip registration
+  // (DO NOT FLIP) is never split into a cuttable pair, and
+  // an inlay pair layer on side B (pocket opening downward)
+  // has no proven glue-up frame.
+  let femaleFlip: { status: "ready"; sheets: number[] } | null = null;
+  if (job.flip_registration !== undefined && job.flip_registration !== null) {
+    const flip = job.flip_registration as Obj;
+    const flipFail = (detail: string): never => fail(
+      "inlay_plug_job_unsupported_shape",
+      `inlay_plug_job_unsupported_shape: the inlay pair job's flip ` +
+        `registration ${detail} — refusing to split a two-sided pair ` +
+        `whose flip setup is not proven ready`,
+    );
+    if (flip.status !== "ready" || !Array.isArray(flip.sheets) ||
+        flip.sheets.length === 0) {
+      flipFail(
+        `is ${JSON.stringify(flip.status ?? null)} (not ready) — ` +
+          `do not flip for second-side work until the datum is ready`,
+      );
+    }
+    const flipSheets: number[] = [];
+    for (const sheet of flip.sheets as Obj[]) {
+      if (!sheet || sheet.status !== "ready" ||
+          !Number.isInteger(sheet.sheet) || sheet.sheet < 0 ||
+          (femaleSheets !== null && sheet.sheet >= femaleSheets.length)) {
+        flipFail(
+          `sheet ${JSON.stringify(sheet?.sheet ?? null)} is ` +
+            `${JSON.stringify(sheet?.status ?? null)} (not ready)`,
+        );
+      }
+      flipSheets.push(sheet.sheet as number);
+    }
+    femaleFlip = { status: "ready", sheets: flipSheets };
+  }
+  for (const p of pairs) {
+    const side = p.layer.side;
+    if (side === "bottom" || side === "B") {
+      fail(
+        "inlay_plug_job_unsupported_shape",
+        `inlay_plug_job_unsupported_shape: inlay ${p.role} layer ${p.name} ` +
+          `sits on side B (bottom face) — a downward-opening inlay pocket ` +
+          `has no proven plug glue-up frame; refusing to split`,
+      );
+    }
   }
 
   const params = males[0]!.pair;
@@ -1177,6 +1309,8 @@ export function splitInlayPlugJob(args: {
         pocket_depth_mm: m.pair.pocket_depth_mm, proud_mm: m.pair.proud_mm,
       })),
       ...(plugLayoutRecord ? { plug_layout: plugLayoutRecord } : {}),
+      ...(femaleSheets ? { female_sheets: femaleSheets } : {}),
+      ...(femaleFlip ? { female_flip: femaleFlip } : {}),
     }))
     .digest("hex");
   const record = (role: "female" | "plug"): InlayPairJobRecord => ({
@@ -1208,6 +1342,13 @@ export function splitInlayPlugJob(args: {
               plug_bbox_mm: pl
                 ? [round3(pl.x), round3(pl.y), round3(pl.x + pl.w), round3(pl.y + pl.d)]
                 : null,
+              ...(femaleSheets
+                ? {
+                    female_sheet: sheetOfPart.get(
+                      String(m.layer.part ?? female.layer.part ?? ""),
+                    )!,
+                  }
+                : {}),
             }
           : {}),
       };
@@ -1219,6 +1360,8 @@ export function splitInlayPlugJob(args: {
           plug_layout: plugLayoutRecord!,
         }
       : {}),
+    ...(femaleSheets ? { female_sheets: femaleSheets } : {}),
+    ...(femaleFlip ? { female_flip: femaleFlip } : {}),
   });
   const proud = males[0]!.pair.proud_mm;
   const backing = plugStock - males[0]!.pair.pocket_depth_mm;
@@ -1226,7 +1369,18 @@ export function splitInlayPlugJob(args: {
   const backingText = Math.min(...backings) === Math.max(...backings)
     ? `${fmt(backing)} mm`
     : `${fmt(Math.min(...backings))}-${fmt(Math.max(...backings))} mm`;
-  const femaleFlag = multipart
+  const sheetClause = femaleSheets
+    ? `; the female job is split across ${femaleSheets.length} sheets (` +
+      femaleSheets.map((s) => `sheet ${s.index + 1}: ${s.parts.join(", ")}`).join("; ") +
+      `) — one plug job carries every sheet's plugs, per-pair female_sheet ` +
+      `in inlay_pair_job names which sheet each plug seats into`
+    : "";
+  const flipClause = femaleFlip
+    ? `; the female job is two-sided (flip registration ready on ` +
+      `sheet(s) ${femaleFlip.sheets.map((s) => s + 1).join(", ")}) — ` +
+      `side-B work stays on the female job, the plug job is one-sided`
+    : "";
+  const femaleFlag = (multipart
     ? `inlay_plug_job: female pocket job — the male plugs (${maleNames.join(", ")}) ` +
       `are a separate nested job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug ` +
       `stock (sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm, glue gap ${fmt(glue)} mm, ` +
@@ -1237,8 +1391,8 @@ export function splitInlayPlugJob(args: {
       `is a separate job in sibling dir ${plugJobId} on ${fmt(plugStock)} mm plug stock ` +
       `(glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, backing ${fmt(backing)} mm); ` +
       `cut both setups aligned to the same XY origin, glue the plug in proud ` +
-      `${fmt(Math.max(0, proud))} mm, sand flush after glue-up`;
-  const plugFlag = multipart
+      `${fmt(Math.max(0, proud))} mm, sand flush after glue-up`) + sheetClause + flipClause;
+  const plugFlag = (multipart
     ? `inlay_plug_job: male plug job for female job ${femaleJobId} — cut ` +
       `${maleNames.join(", ")} nested on ${fmt(plugStock)} mm plug stock ` +
       `(sheet ${fmt(plugSheet!.x)}x${fmt(plugSheet!.y)} mm at ${fmt(plugPack!.margin)} mm ` +
@@ -1252,9 +1406,18 @@ export function splitInlayPlugJob(args: {
       `as the female blank, glue gap ${fmt(glue)} mm, start depth ${fmt(start)} mm, ` +
       `backing ${fmt(backing)} mm remains); glue into the female pocket proud ` +
       `${fmt(Math.max(0, proud))} mm, sand flush after glue-up; rerun the female job ` +
-      `to regenerate the pair (this plug job does not rerun alone)`;
+      `to regenerate the pair (this plug job does not rerun alone)`) + sheetClause + flipClause;
   const keepFlags = ((job.flags ?? []) as string[]).filter(
     (f) => !/^(\[[^\]]+\] )?inlay_pair:/.test(f),
+  );
+  // Sheet/flip flags describe the female setup only — the
+  // plug is one flat sheet, one side. They never ride into
+  // the plug job (the plug flag above names the female
+  // sheets/flip provenance instead).
+  const plugKeepFlags = keepFlags.filter((f) =>
+    !(femaleSheets && /^MULTI-SHEET:/.test(f)) &&
+    !(femaleFlip && /^(FLIP REGISTRATION|REGISTRATION PINS):/.test(f)) &&
+    !(femaleFlip && /POCKET NOT FROM TOP|second-side|side-B/.test(f)),
   );
 
   // Original manifests per plan id (manifest.txt = the
@@ -1343,8 +1506,23 @@ export function splitInlayPlugJob(args: {
   plugJob.pocket_count = males.length;
   plugJob.post_process = [];
   delete plugJob.bottom_features;
+  if (femaleFlip) {
+    // VCf: the plug is one-sided — no flip datum, pins, or
+    // per-part bottom census rides into it (multipart plug
+    // already drops parts/flip above; single-part strips
+    // here so a one-sided plug never poses as two-sided).
+    delete plugJob.flip_registration;
+    plugJob.registration_pins = null;
+    if (Array.isArray(plugJob.parts)) {
+      plugJob.parts = (plugJob.parts as Obj[]).map((part) => {
+        const { bottom_features: _bf, ...rest } = part;
+        void _bf;
+        return rest;
+      });
+    }
+  }
   plugJob.flags = [
-    ...keepFlags.filter(
+    ...plugKeepFlags.filter(
       (f) => !/^(\[[^\]]+\] )?vcarve_detected:/.test(f),
     ),
     plugFlag,
@@ -1385,6 +1563,26 @@ export function splitInlayPlugJob(args: {
   );
   femaleJob.inlay_pair_job = record("female");
 
+  const provenanceExtra: string[] = [
+    ...(femaleSheets
+      ? [
+          `- female sheets: ${femaleSheets.length} (` +
+            femaleSheets.map(
+              (s) => `sheet ${s.index + 1}: ${s.parts.join(", ")} ` +
+                `on ${fmt(s.material.x)}x${fmt(s.material.y)}x${fmt(s.material.thickness)} mm`,
+            ).join("; ") +
+            `) — one plug job carries every sheet's plugs`,
+        ]
+      : []),
+    ...(femaleFlip
+      ? [
+          `- female flip: two-sided, flip registration ready on sheet(s) ` +
+            `${femaleFlip.sheets.map((s) => s + 1).join(", ")} — side-B work ` +
+            `stays on the female job, the plug job is one-sided`,
+        ]
+      : []),
+  ];
+
   // Build the plug job in a temp sibling (proves the parent
   // is writable before the female swap); any failure here
   // removes the temp and refuses by name, female untouched.
@@ -1412,6 +1610,7 @@ export function splitInlayPlugJob(args: {
         `- pair: ${pairSha256.slice(0, 16)} (sha256 ${pairSha256})`,
         `- plug stock: ${fmt(plugStock)} mm, glue gap ${fmt(glue)} mm, ` +
           `start depth ${fmt(start)} mm, backing ${backingText}`,
+        ...provenanceExtra,
       ],
     );
     if (multipart) {
@@ -1479,6 +1678,7 @@ export function splitInlayPlugJob(args: {
         `- pair: ${pairSha256.slice(0, 16)} (sha256 ${pairSha256})`,
         `- plug stock: ${fmt(plugStock)} mm, glue gap ${fmt(glue)} mm, ` +
           `start depth ${fmt(start)} mm, backing ${backingText}`,
+        ...provenanceExtra,
       ],
     );
   } catch (e) {
