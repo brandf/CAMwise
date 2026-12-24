@@ -100,9 +100,10 @@
 // bucket whose leg pins the safe form (local const, single
 // dispose in finally, no await in between, no module-scope
 // kernel) so a future await/shared-kernel edit goes RED
-// and must reclassify. M1 encodes that evidence leg with
+// and must reclassify. M1 encoded that evidence leg with
 // the census still RED (+13); M2 wires both classes into
-// the census expected set.
+// the census expected set (38 tracked + sibling 3 + 7
+// local-finally = 48).
 //
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
@@ -111,10 +112,12 @@ import { join } from "node:path";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 
-// The 16 suites this slice wires, with the minimum tracked-
-// leg sites each must carry (0 = sync-only, dispose-only
-// adoption, named in the header).
-const SIXTEEN: Record<string, number> = {
+// Tracked-teardown suites (the original 16 this slice wired,
+// grown by later census adjudications incl. v428kernelcensus2
+// class (a) below), with the minimum tracked-leg sites each
+// must carry (0 = sync-only, dispose-only adoption, named in
+// the header).
+const TRACKED: Record<string, number> = {
   "lib/geometry/nurbs.test.ts": 0,
   "lib/kernel/kernel.test.ts": 0,
   "lib/pipeline/b10_profile_outline.test.ts": 1,
@@ -165,6 +168,19 @@ const SIXTEEN: Record<string, number> = {
   // Flip-registration e2e suite (v428flipreg): tracked teardown
   // from birth; track sites at the cmdPlan legs.
   "lib/app/flip_registration.test.ts": 1,
+  // v428kernelcensus2 class (a): already tracked teardown from
+  // birth, merely unclassified until this adjudication (header
+  // measurement). flip_probe tracks both direct cmdPlan legs;
+  // side_b_* track at the shared plan helper's cmdPlan (suite
+  // kernel only builds STEP fixtures in beforeAll, the
+  // flip_registration form); vcarve_* track at the shared
+  // classify helper's classifyStep(kernel, ...) heavy leg.
+  "lib/app/flip_probe.test.ts": 2,
+  "lib/app/side_b_nonrect.test.ts": 1,
+  "lib/app/side_b_sim_verify.test.ts": 1,
+  "lib/app/side_b_toolpaths.test.ts": 1,
+  "lib/pipeline/vcarve_detect.test.ts": 1,
+  "lib/pipeline/vcarve_inlay.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the
@@ -189,8 +205,8 @@ const SIBLING_THREE = [
   "lib/pipeline/through_cut_overcut.test.ts",
 ];
 
-describe("dispose-after-leg-timeout: other 16 suites use tracked teardown", () => {
-  test("census is complete: every kernel-creating suite is in the 16 or the sibling 3", () => {
+describe("dispose-after-leg-timeout: kernel suites classified tracked / sibling / local-finally", () => {
+  test("census is complete: every kernel-creating suite is tracked, sibling 3, or local-finally", () => {
     const found = (readdirSync(join(REPO, "lib"), { recursive: true }) as string[])
       .filter((p) => p.endsWith(".test.ts") && !p.includes("kernel_teardown"))
       .map((p) => `lib/${p.split("\\").join("/")}`)
@@ -198,12 +214,16 @@ describe("dispose-after-leg-timeout: other 16 suites use tracked teardown", () =
         readFileSync(join(REPO, rel), "utf8").includes("await createKernel()"),
       )
       .sort();
-    const expected = [...Object.keys(SIXTEEN), ...SIBLING_THREE].sort();
+    const expected = [
+      ...Object.keys(TRACKED),
+      ...SIBLING_THREE,
+      ...LOCAL_FINALLY,
+    ].sort();
     expect(found).toEqual(expected);
   });
 
-  test("all 16 dispose via kernel_teardown, never bare or merely guarded", () => {
-    for (const rel of Object.keys(SIXTEEN)) {
+  test("all tracked suites dispose via kernel_teardown, never bare or merely guarded", () => {
+    for (const rel of Object.keys(TRACKED)) {
       const src = readFileSync(join(REPO, rel), "utf8");
       // Boolean asserts: a string assert dumps the whole
       // source file into the failure log.
@@ -214,8 +234,8 @@ describe("dispose-after-leg-timeout: other 16 suites use tracked teardown", () =
     }
   });
 
-  test("heavy legs in the 16 are tracked (sync-only suites named at 0)", () => {
-    for (const [rel, min] of Object.entries(SIXTEEN)) {
+  test("heavy legs in tracked suites are tracked (sync-only suites named at 0)", () => {
+    for (const [rel, min] of Object.entries(TRACKED)) {
       const src = readFileSync(join(REPO, rel), "utf8");
       const sites = src.split("teardown.track(").length - 1;
       expect(sites >= min).toBe(true);
