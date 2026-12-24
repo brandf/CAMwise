@@ -96,6 +96,9 @@ import {
   pageToolDescriptors, validatePageArgs,
 } from "./page_tools.ts";
 import {
+  callHighlightTool, highlightTool, highlightToolDescriptors,
+} from "./highlight_tool.ts";
+import {
   designHandoffStatus, type DesignHandoffRecord,
   type DesignHandoffStatusName,
 } from "./design_handoff.ts";
@@ -263,10 +266,14 @@ export function readJobSummary(jobDirPath: string): ReadJobSummary {
   return summarizeJob(job, dir.root, activitySummary(dir.root), handoff);
 }
 
-/** tools/list: library stage tools (V5.7) then page tools
- * (V5.6, lib/app/page_tools.ts), each generated from its
- * registry; never-tier is never listed. */
-export const MCP_TOOLS = [...mcpToolDescriptors(), ...pageToolDescriptors()];
+/** tools/list: library stage tools (V5.7), page tools
+ * (V5.6, lib/app/page_tools.ts), then the highlight tool
+ * (v428highlightmcp, lib/app/highlight_tool.ts), each
+ * generated from its registry; never-tier is never listed. */
+export const MCP_TOOLS = [
+  ...mcpToolDescriptors(), ...pageToolDescriptors(),
+  ...highlightToolDescriptors(),
+];
 
 type JsonRpcId = string | number | null;
 
@@ -338,7 +345,8 @@ async function callTool(
       : {};
   const stage = typeof name === "string" ? stageTool(name) : undefined;
   const page = typeof name === "string" ? pageTool(name) : undefined;
-  const tool = stage ?? page;
+  const highlight = typeof name === "string" ? highlightTool(name) : undefined;
+  const tool = stage ?? page ?? highlight;
   if (tool === undefined) {
     return {
       response: rpcError(id, -32602, `unknown tool: ${JSON.stringify(name ?? null)}`),
@@ -461,6 +469,11 @@ async function callTool(
         }
       }
       structured = readJobSummary(jobDir);
+    } else if (highlight) {
+      // Highlight tool (v428highlightmcp): auto-tier pointing
+      // over the V5.5 store; writes highlights.json only, no
+      // undo snapshot (undo preserves highlights by design).
+      structured = await callHighlightTool(tool.name, args);
     } else if (page) {
       // Page tools (V5.6): bound command rendezvous with the
       // page; confirm-tier already approved above. No job-dir

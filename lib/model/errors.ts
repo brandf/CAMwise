@@ -74,6 +74,7 @@ export type CamwiseErrorName =
   // Highlight intents (V5.5, lib/app/highlight_intents.ts):
   // unknown intent / unknown or non-active highlight refuse
   // by name; corrupt lines surface named, never thrown.
+  | "highlight_action_unknown"
   | "highlight_intent_unknown"
   | "highlight_not_found"
   | "highlight_not_active"

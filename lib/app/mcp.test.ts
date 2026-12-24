@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mcpToolDescriptors } from "./libtools.ts";
 import { pageToolDescriptors } from "./page_tools.ts";
+import { highlightToolDescriptors } from "./highlight_tool.ts";
 import {
   createMcpHttpHandler,
   isLoopbackHost,
@@ -193,12 +194,14 @@ describe("MCP protocol handler (in session)", () => {
     });
     const tools = (listed.response?.result as { tools: Obj[] }).tools;
     expect(JSON.stringify(tools)).toBe(JSON.stringify(
-      [...mcpToolDescriptors(), ...pageToolDescriptors()]));
+      [...mcpToolDescriptors(), ...pageToolDescriptors(),
+      ...highlightToolDescriptors()]));
     expect(tools.map((t) => t.name)).toEqual([
       "readJob", "classify", "plan", "toolpaths", "verify",
       "inspectJob", "geometry", "guides", "gcode", "rerun", "editDesignProgram",
       "sendDesignToJobPrep",
       "pageState", "pageNavigate", "pageSetField", "pageTrigger",
+      "highlight",
     ]);
     expect(tools[0]!.inputSchema.required).toEqual(["jobDir"]);
     expect(tools.find((t) => t.name === "plan")!.confirmationTier).toBe("confirm");

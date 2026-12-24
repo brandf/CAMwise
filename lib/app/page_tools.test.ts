@@ -142,11 +142,15 @@ describe("page tool registry + ladder tiers", () => {
     expect([...PAGE_TABS]).toEqual(
       ["job-prep", "jobs", "design", "tools", "clamps-machine", "preferences"]);
     expect([...PAGE_FIELDS]).toEqual(
-      ["step_path", "material", "plan", "mode", "min_tool", "only", "auto"]);
+      ["step_path", "material", "plan", "mode", "min_tool", "only", "auto",
+      "design_source", "design_program"]);
     expect(PAGE_ACTIONS["plan"]).toBe("confirm");
     expect(PAGE_ACTIONS["serve"]).toBe("never");
     expect(PAGE_ACTIONS["init"]).toBe("never");
     expect(PAGE_ACTIONS["build-view3d"]).toBe("never");
+    expect(PAGE_ACTIONS["design-load"]).toBe("never");
+    expect(PAGE_ACTIONS["design-edit-apply"]).toBe("never");
+    expect(PAGE_ACTIONS["design-send-job-prep"]).toBe("never");
   });
 
   test("descriptors: state/navigate auto, set/trigger confirm, never unlisted", () => {
@@ -168,7 +172,8 @@ describe("page tool registry + ladder tiers", () => {
     const actionEnum = (trigger.inputSchema as Obj)
       .properties.action.enum as string[];
     expect(actionEnum).toContain("plan");
-    for (const never of ["serve", "init", "build-view3d"]) {
+    for (const never of ["serve", "init", "build-view3d",
+      "design-load", "design-edit-apply", "design-send-job-prep"]) {
       expect(actionEnum).not.toContain(never);
     }
     expect(pageTool("pageState")!.tier).toBe("auto");
@@ -195,7 +200,8 @@ describe("argument validation refuses by name before publish", () => {
   });
 
   test("never-tier page actions refused tool_never_allowed, nothing published", async () => {
-    for (const action of ["serve", "init", "build-view3d"]) {
+    for (const action of ["serve", "init", "build-view3d",
+      "design-load", "design-edit-apply", "design-send-job-prep"]) {
       expect(await errorName(callPageTool("pageTrigger",
         { action, confirm: true }, SESSION))).toBe("tool_never_allowed");
     }

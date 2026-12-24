@@ -59,10 +59,13 @@ export const PAGE_TABS = [
   "job-prep", "jobs", "design", "tools", "clamps-machine", "preferences",
 ] as const;
 
-/** Run-form fields (server/public/job-prep.ts name= hooks),
- * addressable bare or as the anchor form control/<field>. */
+/** Page fields addressable bare or as control/<field>:
+ * run-form fields (server/public/job-prep.ts name= hooks) plus
+ * Design-tab fields (server/public/design.ts name= hooks,
+ * v428highlightmcp — the V5.6 named residual). */
 export const PAGE_FIELDS = [
   "step_path", "material", "plan", "mode", "min_tool", "only", "auto",
+  "design_source", "design_program",
 ] as const;
 
 export type PageField = (typeof PAGE_FIELDS)[number];
@@ -70,7 +73,12 @@ export type PageField = (typeof PAGE_FIELDS)[number];
 /** Page actions and their ladder tiers. plan/toolpaths/
  * guides/gcode trigger the page's own buttons (data-role
  * run-form submit / run-toolpaths / run-guides / run-gcode);
- * serve/init/build-view3d are never an agent operation. */
+ * serve/init/build-view3d are never an agent operation, and
+ * neither are the Design-tab buttons (design-load /
+ * design-edit-apply / design-send-job-prep): clicking them as
+ * Brandon would bypass the ladder — their agent paths are the
+ * confirm-tier editDesignProgram / sendDesignToJobPrep tools,
+ * and design_source/design_program are set via pageSetField. */
 export const PAGE_ACTIONS: Readonly<Record<string, PageTier>> = {
   plan: "confirm",
   toolpaths: "confirm",
@@ -79,6 +87,9 @@ export const PAGE_ACTIONS: Readonly<Record<string, PageTier>> = {
   serve: "never",
   init: "never",
   "build-view3d": "never",
+  "design-load": "never",
+  "design-edit-apply": "never",
+  "design-send-job-prep": "never",
 };
 
 export interface PageTool {
@@ -100,7 +111,8 @@ export const PAGE_TOOLS: readonly PageTool[] = [
     tier: "auto",
     description:
       "Read the web page Brandon is looking at as facts: current tab, " +
-      "registered tabs, run-form field values, open job id, run status. " +
+      "registered tabs, page field values (run-form + Design), open " +
+      "job id, run status. " +
       "Read-only. Refuses page_unavailable when no page heartbeat is fresh.",
     args: [],
   },
@@ -109,8 +121,9 @@ export const PAGE_TOOLS: readonly PageTool[] = [
     tier: "auto",
     description:
       "Navigate the web page to a registered tab by id " +
-      "(job-prep|jobs|tools|clamps-machine|preferences) and return the " +
-      "resulting page state. Unknown tab refuses page_tab_unknown.",
+      "(job-prep|jobs|design|tools|clamps-machine|preferences) and " +
+      "return the resulting page state. Unknown tab refuses " +
+      "page_tab_unknown.",
     args: [{
       name: "tab", kind: "string", required: true,
       choices: PAGE_TABS, description: "Registered tab id.",
@@ -120,8 +133,9 @@ export const PAGE_TOOLS: readonly PageTool[] = [
     name: "pageSetField",
     tier: "confirm",
     description:
-      "Propose setting one run-form field by control id " +
-      "(step_path|material|plan|mode|min_tool|only|auto, or the anchor " +
+      "Propose setting one page field by control id " +
+      "(run-form step_path|material|plan|mode|min_tool|only|auto, " +
+      "Design-tab design_source|design_program, or the anchor " +
       "form control/<field>) on the page. Ask-tier: requires confirm:true " +
       "and panel approval naming the exact value. Unknown control refuses " +
       "page_control_unknown, hostile/invalid value page_value_invalid, " +
@@ -134,9 +148,10 @@ export const PAGE_TOOLS: readonly PageTool[] = [
       {
         name: "value", kind: "string", required: true,
         description:
-          "New value: string for text/select fields, number for " +
-          "min_tool, boolean for auto. Validated per field; markup/" +
-          "script is refused, never injected.",
+          "New value: string for text/select fields (design_program " +
+          "is program text, capped), number for min_tool, boolean " +
+          "for auto. Validated per field; values assign via .value " +
+          "only, never injected as markup/script.",
       },
     ],
   },
@@ -253,6 +268,23 @@ function validateFieldValue(
     }
     return value;
   }
+  if (control === "design_program") {
+    // Program text: markup characters and newlines are
+    // legitimate code; the value only ever assigns to the
+    // editor textarea's .value (Apply is Brandon's click /
+    // the confirm-tier editDesignProgram tool). Cap size and
+    // refuse control chars other than newline/tab/CR.
+    if (typeof value !== "string") {
+      throw valueInvalid(control, "value must be a string");
+    }
+    if (value.length > 65536 ||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) {
+      throw valueInvalid(
+        control,
+        "value must be program text up to 65536 chars without control characters");
+    }
+    return value;
+  }
   if (typeof value !== "string") {
     throw valueInvalid(control, "value must be a string");
   }
@@ -263,6 +295,7 @@ function validateFieldValue(
   }
   const trimmed = value.trim();
   switch (control) {
+    case "design_source":
     case "step_path":
       if (trimmed !== "" && /^\w+:/.test(trimmed) &&
           !/^[A-Za-z]:[\\/]/.test(trimmed)) {
@@ -390,6 +423,12 @@ export function pageApprovalSummary(
   toolName: string, normalizedArgs: Record<string, unknown>,
 ): string {
   if (toolName === "pageSetField") {
+    if (normalizedArgs.control === "design_program") {
+      // Name the proposal by size; dumping a whole program
+      // into the card would bury the decision.
+      const text = String(normalizedArgs.value);
+      return `set design_program = <${text.length} chars of program text> on the page (draft only; Apply stays Brandon's)`;
+    }
     return `set ${String(normalizedArgs.control)} = ${JSON.stringify(normalizedArgs.value)} on the page`;
   }
   if (toolName === "pageTrigger") {
@@ -401,7 +440,9 @@ export function pageApprovalSummary(
     const f = fresh.state.fields;
     const parts = PAGE_FIELDS
       .filter((field) => f[field] !== undefined && f[field] !== "")
-      .map((field) => `${field}=${String(f[field])}`);
+      .map((field) => field === "design_program"
+        ? `design_program=<${String(f[field]).length} chars>`
+        : `${field}=${String(f[field])}`);
     return `trigger ${action} on the page (${fresh.state.tab}` +
       (parts.length ? `; ${parts.join(", ")}` : "") + ")";
   }
@@ -460,6 +501,13 @@ export function sanitizePageState(raw: unknown): PageState {
       const value = (r.fields as Record<string, unknown>)[field];
       if (field === "auto") {
         if (typeof value === "boolean") fields[field] = value;
+      } else if (field === "design_program") {
+        if (typeof value === "string") {
+          const stripped = value.replace(
+            /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+          fields[field] = stripped.length <= 4096
+            ? stripped : stripped.slice(0, 4095) + "…";
+        }
       } else {
         const text = cleanText(value, 512);
         if (text !== null) fields[field] = text;

@@ -28,12 +28,14 @@ describe("stage registry + confirmation ladder", () => {
   test("ladder table covers every tool; descriptors generated for auto+confirm only", () => {
     expect(Object.keys(CONFIRMATION_LADDER).sort()).toEqual(
       [...STAGE_TOOLS.map((t) => t.name),
-        "pageState", "pageNavigate", "pageSetField", "pageTrigger"].sort(),
+        "pageState", "pageNavigate", "pageSetField", "pageTrigger",
+        "highlight"].sort(),
     );
     expect(CONFIRMATION_LADDER["pageState"]).toBe("auto");
     expect(CONFIRMATION_LADDER["pageNavigate"]).toBe("auto");
     expect(CONFIRMATION_LADDER["pageSetField"]).toBe("confirm");
     expect(CONFIRMATION_LADDER["pageTrigger"]).toBe("confirm");
+    expect(CONFIRMATION_LADDER["highlight"]).toBe("auto");
     expect(CONFIRMATION_LADDER["classify"]).toBe("auto");
     expect(CONFIRMATION_LADDER["verify"]).toBe("auto");
     expect(CONFIRMATION_LADDER["plan"]).toBe("confirm");

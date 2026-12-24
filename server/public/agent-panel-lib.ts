@@ -1376,11 +1376,12 @@ const CamwiseAgentPanelLib = (() => {
     }
 
     // ---- page tools executor (V5.6) ----
-    /** Run-form fields the agent may set, by control id:
-     * mirrors PAGE_FIELDS in lib/app/page_tools.ts. */
+    /** Page fields the agent may set, by control id:
+     * mirrors PAGE_FIELDS in lib/app/page_tools.ts (run-form
+     * + Design-tab fields, v428highlightmcp). */
     const PAGE_FIELDS = [
       "step_path", "material", "plan", "mode", "min_tool",
-      "only", "auto",
+      "only", "auto", "design_source", "design_program",
     ];
     /** Page actions -> the page's own button hook. Never-tier
      * actions have no hook and refuse by name below. */
@@ -1401,14 +1402,13 @@ const CamwiseAgentPanelLib = (() => {
       const selected = tabButtons.find(
         (b) => b.getAttribute("aria-selected") === "true");
       const fields: Record<string, string | boolean> = {};
-      const form = document.querySelector('[data-role="run-form"]');
-      if (form) {
-        for (const field of PAGE_FIELDS) {
-          const node = form.querySelector(
-            `[name="${field}"]`) as HTMLInputElement | null;
-          if (!node) continue;
-          fields[field] = field === "auto" ? node.checked : node.value;
-        }
+      for (const field of PAGE_FIELDS) {
+        // Run-form fields live in the run form, Design fields
+        // in the Design tab; name= hooks are unique per field.
+        const node = document.querySelector(
+          `[name="${field}"]`) as HTMLInputElement | null;
+        if (!node) continue;
+        fields[field] = field === "auto" ? node.checked : node.value;
       }
       const hash = /#job=([^&]+)/.exec(window.location.hash);
       const status = document.querySelector('[data-role="status-line"]');
@@ -1456,16 +1456,16 @@ const CamwiseAgentPanelLib = (() => {
           return pageRefusal(
             "page_control_unknown", `unknown control: ${control}`);
         }
-        const form = document.querySelector('[data-role="run-form"]');
-        const node = form
-          ? form.querySelector(`[name="${control}"]`) as
-            HTMLInputElement | HTMLSelectElement | null
-          : null;
+        const node = document.querySelector(`[name="${control}"]`) as
+          HTMLInputElement | HTMLSelectElement |
+          HTMLTextAreaElement | null;
         if (!node) {
+          const home = control.startsWith("design_")
+            ? "design" : "job-prep";
           return pageRefusal(
             "page_control_not_rendered",
             `control ${control} is not rendered on the ` +
-            `${collectPageState().tab} tab — navigate to job-prep first`);
+            `${collectPageState().tab} tab — navigate to ${home} first`);
         }
         if (control === "auto") {
           if (typeof args.value !== "boolean") {
@@ -1495,7 +1495,8 @@ const CamwiseAgentPanelLib = (() => {
       }
       if (cmd.tool === "pageTrigger") {
         const action = typeof args.action === "string" ? args.action : "";
-        if (["serve", "init", "build-view3d"].includes(action)) {
+        if (["serve", "init", "build-view3d", "design-load",
+          "design-edit-apply", "design-send-job-prep"].includes(action)) {
           return pageRefusal(
             "tool_never_allowed",
             `${action} is never-tier — not an agent operation`);

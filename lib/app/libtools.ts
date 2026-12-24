@@ -38,6 +38,7 @@
 
 import { CamwiseError } from "../model/index.ts";
 import { PAGE_TOOL_TIERS } from "./page_tools.ts";
+import { HIGHLIGHT_TOOL_TIERS } from "./highlight_tool.ts";
 import {
   buildCommandContext,
   cmdCheck,
@@ -286,7 +287,8 @@ export const STAGE_TOOLS: readonly StageTool[] = [
 
 /** The confirmation-ladder policy table, derived from the
  * stage registry plus the page-tool registry (V5.6,
- * lib/app/page_tools.ts) — server-enforced on every
+ * lib/app/page_tools.ts) and the highlight-tool registry
+ * (v428highlightmcp) — server-enforced on every
  * tools/call, and the table panel approval checks, so an
  * Ask-tier page proposal is offered/decided exactly like an
  * Ask-tier stage write and a forged never-tier request is
@@ -294,6 +296,7 @@ export const STAGE_TOOLS: readonly StageTool[] = [
 export const CONFIRMATION_LADDER: Readonly<Record<string, ConfirmationTier>> = {
   ...Object.fromEntries(STAGE_TOOLS.map((tool) => [tool.name, tool.tier])),
   ...PAGE_TOOL_TIERS,
+  ...HIGHLIGHT_TOOL_TIERS,
 };
 
 export function stageTool(name: string): StageTool | undefined {
