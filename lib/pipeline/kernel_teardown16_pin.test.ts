@@ -82,7 +82,9 @@
 // teardown.dispose(kernel) in afterAll, no bare/guarded
 // dispose. Adjudication: classify into the tracked bucket
 // at their measured track-site minima.
-// (b) Local-finally kernel (7): inlay_multipart,
+// (b) Local-finally kernel (8): inlay_multipart,
+// inlay_multisheet (VCf, classified at round-28 landing
+// stack composition — same sync try/finally form),
 // inlay_plugnest, finish_boundary_raster,
 // finish_constant_scallop, nesting_default,
 // nesting_motion, true_shape_nesting. Each creates a
@@ -102,8 +104,8 @@
 // kernel) so a future await/shared-kernel edit goes RED
 // and must reclassify. M1 encoded that evidence leg with
 // the census still RED (+13); M2 wires both classes into
-// the census expected set (38 tracked + sibling 3 + 7
-// local-finally = 48).
+// the census expected set (38 tracked + sibling 3 + 8
+// local-finally = 49).
 //
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
@@ -190,6 +192,7 @@ const TRACKED: Record<string, number> = {
 // leg below pins the safe form instead.
 const LOCAL_FINALLY = [
   "lib/app/inlay_multipart.test.ts",
+  "lib/app/inlay_multisheet.test.ts",
   "lib/app/inlay_plugnest.test.ts",
   "lib/pipeline/finish_boundary_raster.test.ts",
   "lib/pipeline/finish_constant_scallop.test.ts",
