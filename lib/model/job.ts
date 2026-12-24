@@ -2472,6 +2472,32 @@ export interface SheetLayout {
   material: MaterialSpec;
 }
 
+/** One layout's measured yield (v428trueshapenest):
+ * sheet count, required usable extents (parts + kerf
+ * insets; per-sheet max on a split), and true-shape yield
+ * = summed outline-polygon area / summed required-extents
+ * area, percent. */
+export interface NestingYield {
+  sheets: number;
+  required_mm: [number, number];
+  yield_pct: number;
+}
+
+/** The nesting adjudication record (see Job.nesting). */
+export interface NestingRecord {
+  chosen: "true_shape" | "shelf";
+  rotations_deg: number[];
+  shelf: NestingYield;
+  nested: NestingYield | null;
+  reason: string;
+  /** Placed outline polygons by part name, usable-area
+   * coordinates; only when chosen is "true_shape". Parts
+   * whose outline was not recorded nest by bbox rect and
+   * are named in bbox_fallback_parts. */
+  polygons?: Record<string, [number, number][]>;
+  bbox_fallback_parts?: string[];
+}
+
 /** The spacing rules the layout enforced (layout.py). gap_mm is
  * the requested part gap; the enforced gap is
  * max(gap_mm, D_A + D_B + web_min_mm) — kerf + web + kerf
@@ -3455,6 +3481,20 @@ export interface Job {
    * (no part_grain, or every match "none") — those jobs are
    * byte-identical. */
   grain_constraint?: GrainConstraintRecord;
+  /** True-shape nesting adjudication (v428trueshapenest):
+   * present only when the run opted in (config
+   * true_shape_nesting) and layout() packed side-by-side —
+   * absent/false is shelf packing byte-identical, no
+   * record. `chosen` is the layout actually written;
+   * nesting is chosen only on fewer sheets or the same
+   * sheets with a strictly smaller required-extents area,
+   * otherwise the shelf layout stands and `reason` names
+   * why (never silently worse). `polygons` are the placed
+   * outer outlines in usable-area coordinates of each
+   * part's sheet (present only when chosen is true_shape)
+   * — plan()'s polygon-aware spacing re-check reads them,
+   * since interlocked bboxes overlap. */
+  nesting?: NestingRecord;
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */

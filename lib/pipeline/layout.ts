@@ -1185,3 +1185,654 @@ export function grainConstraintLines(rec: GrainConstraintRecord): string[] {
       `pack rotation held at 0 (never rotated 90 cross-grain); ${yieldTxt}.`,
   ];
 }
+/** True-shape nesting (v428trueshapenest, NEb): polygon
+ * bottom-left-fill packing as the opt-in alternative to
+ * shelf/bbox packing. A part's polygon is its outer outline
+ * in footprint frame (origin at the footprint bbox min,
+ * extents w x d); absent polygon = the bbox rect (a
+ * rectangular part's true shape). Rotations are quadrant
+ * only (0/90/180/270): grain axes are preserved and the
+ * pipeline's pack rotation is quadrant-only (manifest
+ * conversion rotates the solid by pack_rotate_z_deg before
+ * the final classify/DXF, the same mechanism shelf 90
+ * relies on) — arbitrary-angle nesting would need geometry
+ * rotation the estimator records do not carry.
+ *
+ * Separation rule is unchanged: polygon-to-polygon distance
+ * >= pairGap(D_A, D_B, gap, web_min) (kerf + web + kerf),
+ * and every outline sits its own profile dia (the kerf)
+ * inside the usable-area boundary, clamp margin unchanged.
+ * Feasibility is decided by exact polygon distance, so
+ * overlap / kerf violation is impossible by construction;
+ * verifyNestedSpacing re-checks a finished layout
+ * independently (plan()'s re-check against the chosen
+ * plan's actual tools). Arc outlines are sampled by the
+ * caller (outlineSegsToPolygon, sagitta <= 0.005 mm) and
+ * the separation test carries a 0.01 mm guard over the
+ * sampled polygon, so sampling cannot eat the web. */
+export type NestPolygon = [number, number][];
+
+/** One part to nest: footprint + profile dia (as PackRect)
+ * plus its outer-outline polygon in footprint frame. */
+export interface NestRect extends PackRect {
+  polygon?: NestPolygon;
+}
+
+/** A nested placement: PackPlacement plus the placed
+ * polygon in usable-area coordinates (the record plan()
+ * verifies spacing from — interlocked bboxes overlap, so
+ * the bbox row check cannot speak for a nested layout). */
+export interface NestPlacement extends PackPlacement {
+  polygon: NestPolygon;
+}
+
+/** Quadrant rotations the nester tries (see header). */
+export const NEST_ROTATIONS = [0, 90, 180, 270] as const;
+
+/** Separation guard over sampled arc polygons (sagitta). */
+const NEST_GUARD_MM = 0.01;
+
+/** Polygon area (absolute shoelace), mm2. */
+export function polygonArea(poly: NestPolygon): number {
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    s += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(s) / 2;
+}
+
+function validateNestPolygon(name: string, poly: NestPolygon): NestPolygon {
+  if (
+    !Array.isArray(poly) ||
+    poly.length < 3 ||
+    poly.length > 1024 ||
+    poly.some(
+      (p) =>
+        !Array.isArray(p) || p.length !== 2 ||
+        !Number.isFinite(p[0]) || !Number.isFinite(p[1]),
+    ) ||
+    polygonArea(poly) <= 1e-9
+  ) {
+    throw new PackError(
+      `nesting_polygon_invalid: part ${name} outline polygon is not a ` +
+        `finite simple polygon with area (got ${Array.isArray(poly) ? poly.length : "non-array"} points)`,
+    );
+  }
+  return poly;
+}
+
+/** The part's polygon in footprint frame: the recorded
+ * outline, or the bbox rect when none was recorded. */
+function nestPolygonOf(r: NestRect): NestPolygon {
+  if (r.polygon === undefined) {
+    return [[0, 0], [r.w, 0], [r.w, r.d], [0, r.d]];
+  }
+  return validateNestPolygon(r.name, r.polygon);
+}
+
+/** Rotate a footprint-frame polygon by a quadrant angle
+ * about the footprint centre, re-based to the rotated
+ * footprint's bbox min — the same transform manifest
+ * conversion applies to the solid (rotateAboutCentre CCW,
+ * then translate so the bbox min sits at the placement). */
+export function rotateNestPolygon(
+  poly: NestPolygon,
+  w: number,
+  d: number,
+  rot: number,
+): NestPolygon {
+  switch (((rot % 360) + 360) % 360) {
+    case 0:
+      return poly.map(([x, y]) => [x, y] as [number, number]);
+    case 90:
+      return poly.map(([x, y]) => [d - y, x] as [number, number]);
+    case 180:
+      return poly.map(([x, y]) => [w - x, d - y] as [number, number]);
+    case 270:
+      return poly.map(([x, y]) => [y, w - x] as [number, number]);
+    default:
+      throw new PackError(
+        `nesting_rotation_invalid: rotation ${rot} deg is not a quadrant ` +
+          `(0/90/180/270 — grain axes + pack-rotation mechanism)`,
+      );
+  }
+}
+
+function segSegDist(
+  a: [number, number], b: [number, number],
+  c: [number, number], d: [number, number],
+): number {
+  const ptSeg = (p: [number, number], s: [number, number], e: [number, number]) => {
+    const vx = e[0] - s[0];
+    const vy = e[1] - s[1];
+    const len2 = vx * vx + vy * vy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1,
+      ((p[0] - s[0]) * vx + (p[1] - s[1]) * vy) / len2));
+    return Math.hypot(p[0] - (s[0] + t * vx), p[1] - (s[1] + t * vy));
+  };
+  const orient = (p: [number, number], q: [number, number], r: [number, number]) =>
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const o1 = orient(a, b, c);
+  const o2 = orient(a, b, d);
+  const o3 = orient(c, d, a);
+  const o4 = orient(c, d, b);
+  if (((o1 > 0) !== (o2 > 0)) && ((o3 > 0) !== (o4 > 0))) return 0;
+  return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+}
+
+function pointInPolygon(p: [number, number], poly: NestPolygon): boolean {
+  let inside = false;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    if ((y1 > p[1]) !== (y2 > p[1])) {
+      const x = x1 + ((p[1] - y1) / (y2 - y1)) * (x2 - x1);
+      if (p[0] < x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Exact polygon-to-polygon distance: 0 when the polygons
+ * intersect or one contains the other. */
+export function polygonDistance(
+  a: NestPolygon,
+  b: NestPolygon,
+  threshold: number = Infinity,
+): number {
+  let best = Infinity;
+  for (let i = 0; i < a.length; i++) {
+    const a1 = a[i]!;
+    const a2 = a[(i + 1) % a.length]!;
+    for (let j = 0; j < b.length; j++) {
+      const b1 = b[j]!;
+      const b2 = b[(j + 1) % b.length]!;
+      // Segment-bbox prefilter: pairs farther apart than
+      // the incumbent/threshold cannot improve the answer.
+      const cap = Math.min(best, threshold);
+      const dx = Math.max(
+        Math.min(a1[0], a2[0]) - Math.max(b1[0], b2[0]),
+        Math.min(b1[0], b2[0]) - Math.max(a1[0], a2[0]), 0);
+      if (dx >= cap) continue;
+      const dy = Math.max(
+        Math.min(a1[1], a2[1]) - Math.max(b1[1], b2[1]),
+        Math.min(b1[1], b2[1]) - Math.max(a1[1], a2[1]), 0);
+      if (dy >= cap || Math.hypot(dx, dy) >= cap) continue;
+      const dist = segSegDist(a1, a2, b1, b2);
+      if (dist < best) best = dist;
+      // Feasibility callers only need "< threshold" (a
+      // finite threshold; Infinity means exact distance).
+      if (Number.isFinite(threshold) && best < threshold) return best;
+      if (best === 0) return 0;
+    }
+  }
+  if (pointInPolygon(a[0]!, b) || pointInPolygon(b[0]!, a)) return 0;
+  return best;
+}
+
+interface PlacedNest {
+  rect: NestRect;
+  placement: NestPlacement;
+  /** Feasibility polygon (convex-decimated when safe) and
+   * its decimation guard: sampled rounds carry ~50 points
+   * and exact segment-pair distance against every candidate
+   * is the packer's hot loop. A convex outline decimated to
+   * <=20 points is inscribed in the true outline, so the
+   * separation test adds the exact max distance from the
+   * removed vertices to the decimated polygon — feasibility
+   * stays conservative, never optimistic. Concave outlines
+   * (L-brackets) are never decimated. */
+  feasPolygon: NestPolygon;
+  feasGuard: number;
+}
+
+
+/** Bottom-left-fill nesting in one deterministic part
+ * order. Candidate origins are vertex alignments against
+ * placed polygons (offset by the pair separation) plus the
+ * usable-area corner; the feasible candidate minimizing
+ * (top edge, right edge, y, x) wins, over all quadrant
+ * rotations. Throws PackError naming the part when no
+ * rotation/spot fits the usable area. */
+function packNestedOrder(
+  rects: NestRect[],
+  gap: number,
+  maxW: number,
+  maxD: number,
+  webMin: number,
+): NestPlacement[] {
+  const placed: PlacedNest[] = [];
+  for (const r of rects) {
+    const poly = nestPolygonOf(r);
+    const dia = r.tool_dia ?? null;
+    const inset = dia ?? 0;
+    // Current required extents of the placed set: the
+    // candidate score is the required-extents AREA after
+    // placing this part (then top, then right) — a pure
+    // bottom-left (top-edge) score never folds a row into
+    // the waste beside a tall part, which is where shelf
+    // loses. Area-increment scoring folds.
+    const curReqW = placed.reduce(
+      (m, q) => Math.max(m, q.placement.x + q.placement.w + (q.rect.tool_dia ?? 0)), 0);
+    const curReqD = placed.reduce(
+      (m, q) => Math.max(m, q.placement.y + q.placement.d + (q.rect.tool_dia ?? 0)), 0);
+    let best: {
+      score: [number, number, number, number, number];
+      pl: NestPlacement;
+      feasPolygon: NestPolygon;
+      feasGuard: number;
+    } | null = null;
+    const seenRotations = new Set<string>();
+    // Grain composition (NEa x NEb): a grain-constrained part
+    // may nest at 0/180 only (same grain axis) — never 90/270
+    // cross-grain, exactly as shelf packing holds it.
+    const rotations = r.grain !== null && r.grain !== undefined
+      ? ([0, 180] as const)
+      : NEST_ROTATIONS;
+    for (const rot of rotations) {
+      const rp = rotateNestPolygon(poly, r.w, r.d, rot);
+      // Rotationally symmetric outlines (rounds, squares)
+      // nest identically at several quadrants — try each
+      // distinct point set once.
+      const sig = rp
+        .map(([x, y]) => `${pyRound(x, 3)},${pyRound(y, 3)}`)
+        .sort()
+        .join(";");
+      if (seenRotations.has(sig)) continue;
+      seenRotations.add(sig);
+      const cw = rot === 90 || rot === 270 ? r.d : r.w;
+      const cd = rot === 90 || rot === 270 ? r.w : r.d;
+      if (cw + 2 * inset > maxW + TOL_MM || cd + 2 * inset > maxD + TOL_MM) continue;
+      // Full-polygon feasibility: convex decimation was
+      // measured and rejected — its sagitta guard (0.58 mm
+      // on a 60 mm round) eats more yield than the speed
+      // is worth; candidate pruning carries the speed.
+      const feas = { poly: rp, guard: 0 };
+      const xs = new Set<number>([inset]);
+      const ys = new Set<number>([inset]);
+      for (const q of placed) {
+        const sep = pairGap(q.rect.tool_dia, dia, gap, webMin) + NEST_GUARD_MM;
+        xs.add(q.placement.x + q.placement.w + sep);
+        xs.add(q.placement.x - sep - cw);
+        ys.add(q.placement.y + q.placement.d + sep);
+        ys.add(q.placement.y - sep - cd);
+        // Candidate vertices stride-capped: a sampled round
+        // carries ~50 points and full vertex cross-product
+        // candidate generation explodes; feasibility still
+        // tests the full polygon exactly.
+        const stride = (poly: NestPolygon) => {
+          const step = Math.max(1, Math.ceil(poly.length / 12));
+          return poly.filter((_, i) => i % step === 0);
+        };
+        for (const pv of stride(q.placement.polygon)) {
+          for (const cv of stride(rp)) {
+            xs.add(pv[0] - cv[0]);
+            xs.add(pv[0] - cv[0] + sep);
+            xs.add(pv[0] - cv[0] - sep);
+            ys.add(pv[1] - cv[1]);
+            ys.add(pv[1] - cv[1] + sep);
+            ys.add(pv[1] - cv[1] - sep);
+          }
+        }
+      }
+      // Dedupe candidates on a 0.25 mm grid (sampled rounds
+      // generate hundreds of near-identical alignments);
+      // feasibility is still exact at the chosen origin.
+      const dedupe = (vals: Set<number>) => {
+        // Adaptive grid: sampled rounds generate hundreds
+        // of alignments per axis and the candidate cross
+        // product is the hot loop — coarsen until bounded.
+        // Exact bbox-edge/inset candidates survive at any
+        // grid (they are the first value in their cell or
+        // added back below by the caller order).
+        let grid = 0.25;
+        for (;;) {
+          const seen = new Set<number>();
+          const out: number[] = [];
+          for (const v of [...vals].sort((a, b) => a - b)) {
+            const key = Math.round(v / grid);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push(pyRound(v, 3));
+          }
+          if (out.length <= 140 || grid > 8) return out;
+          grid *= 2;
+        }
+      };
+      const candX = dedupe(xs);
+      const candY = dedupe(ys);
+      for (const oy of candY) {
+        if (oy < inset - TOL_MM || oy + cd + inset > maxD + TOL_MM) continue;
+        // Area pruning: extents area is monotonic in oy, so
+        // once this row's smallest possible area cannot beat
+        // the incumbent, later (higher) rows cannot either.
+        if (
+          best !== null &&
+          Math.max(curReqW, inset + cw + inset) *
+            Math.max(curReqD, oy + cd + inset) >= best.score[0] - 1e-9 &&
+          oy + cd >= best.score[1] - 1e-9
+        ) break;
+        for (const ox of candX) {
+          if (ox < inset - TOL_MM || ox + cw + inset > maxW + TOL_MM) continue;
+          const score: [number, number, number, number, number] = [
+            Math.max(curReqW, ox + cw + inset) *
+              Math.max(curReqD, oy + cd + inset),
+            oy + cd, ox + cw, oy, ox,
+          ];
+          if (
+            best !== null &&
+            (score[0] > best.score[0] + 1e-9 ||
+              (Math.abs(score[0] - best.score[0]) <= 1e-9 &&
+                (score[1] > best.score[1] + 1e-9 ||
+                  (Math.abs(score[1] - best.score[1]) <= 1e-9 &&
+                    score[2] >= best.score[2] - 1e-9))))
+          ) continue;
+          const placedPoly = rp.map(
+            ([x, y]) => [pyRound(x + ox, 3), pyRound(y + oy, 3)] as [number, number],
+          );
+          const feasPoly = feas.poly.map(
+            ([x, y]) => [x + ox, y + oy] as [number, number],
+          );
+          let feasible = true;
+          for (const q of placed) {
+            const sep = pairGap(q.rect.tool_dia, dia, gap, webMin) +
+              NEST_GUARD_MM + feas.guard + q.feasGuard;
+            // Bbox pre-filter: far-apart bboxes cannot violate.
+            const dx = Math.max(
+              q.placement.x - (ox + cw), ox - (q.placement.x + q.placement.w), 0);
+            const dy = Math.max(
+              q.placement.y - (oy + cd), oy - (q.placement.y + q.placement.d), 0);
+            if (Math.hypot(dx, dy) >= sep) continue;
+            if (polygonDistance(feasPoly, q.feasPolygon, sep - 1e-6) < sep - 1e-6) {
+              feasible = false;
+              break;
+            }
+          }
+          if (!feasible) continue;
+          best = {
+            score,
+            pl: {
+              name: r.name, x: ox, y: oy,
+              w: pyRound(cw, 3), d: pyRound(cd, 3),
+              rotate_z: rot, polygon: placedPoly,
+            },
+            feasPolygon: feasPoly,
+            feasGuard: feas.guard,
+          };
+        }
+      }
+    }
+    if (best === null) {
+      throw new PackError(
+        `part ${r.name} footprint ${fmt(r.w)} x ${fmt(r.d)} mm does not nest ` +
+          `inside usable area ${fmt(maxW)} x ${fmt(maxD)} mm in any ` +
+          `${r.grain !== null && r.grain !== undefined ? `grain-${r.grain} rotation (0/180 only, never cross-grain)` : "quadrant rotation"} ` +
+          `(separations per the tool-spacing rule ` +
+          `(D_A + D_B + ${pyFormatG(webMin, 3)} mm web), kerf inset per side) — ` +
+          `a larger sheet, a smaller clamp margin, or shelf packing would fit`,
+      );
+    }
+    placed.push({
+      rect: r, placement: best.pl,
+      feasPolygon: best.feasPolygon, feasGuard: best.feasGuard,
+    });
+  }
+  const byName = new Map(placed.map((p) => [p.placement.name, p.placement]));
+  return rects.map((r) => byName.get(r.name)!);
+}
+
+/** True-shape nesting: bottom-left-fill over three
+ * deterministic part orders (input, polygon-area desc,
+ * max-dim desc), keeping the layout with the smallest
+ * required-extents area (then depth, then width). Bounded
+ * by the usable area — the caller adjudicates against
+ * shelf (never-worse) and supplies the bound (the given
+ * material's usable area, the bed's, or shelf's own
+ * required extents when no material is given). */
+export function packNested(
+  rects: NestRect[],
+  gap: number,
+  maxW: number,
+  maxD: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): NestPlacement[] {
+  if (rects.length === 0) return [];
+  const area = (r: NestRect) => polygonArea(nestPolygonOf(r));
+  const orders: NestRect[][] = [
+    rects,
+    [...rects].sort((a, b) => area(b) - area(a) || (a.name < b.name ? -1 : 1)),
+    [...rects].sort(
+      (a, b) =>
+        Math.max(b.w, b.d) - Math.max(a.w, a.d) || (a.name < b.name ? -1 : 1),
+    ),
+  ];
+  const dias = Object.fromEntries(rects.map((r) => [r.name, r.tool_dia ?? null]));
+  let best: { key: [number, number, number]; pl: NestPlacement[] } | null = null;
+  let firstError: PackError | null = null;
+  const seen = new Set<string>();
+  for (const order of orders) {
+    const sig = order.map((r) => r.name).join(",");
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    let pl: NestPlacement[];
+    try {
+      pl = packNestedOrder(order, gap, maxW, maxD, webMin);
+    } catch (e) {
+      if (!(e instanceof PackError)) throw e;
+      firstError ??= e;
+      continue;
+    }
+    const [rw, rd] = requiredUsableExtents(pl, dias, webMin);
+    const key: [number, number, number] = [rw * rd, rd, rw];
+    if (
+      best === null ||
+      key[0] < best.key[0] - 1e-9 ||
+      (Math.abs(key[0] - best.key[0]) <= 1e-9 &&
+        (key[1] < best.key[1] - 1e-9 ||
+          (Math.abs(key[1] - best.key[1]) <= 1e-9 && key[2] < best.key[2])))
+    ) {
+      best = { key, pl };
+    }
+  }
+  if (best === null) throw firstError!;
+  return best.pl;
+}
+
+/** Multi-sheet nesting: first-fit sheets, each re-nested
+ * with packNested (the packSheets shape). A part that fits
+ * no sheet at all propagates packNested's named PackError. */
+export function packNestedSheets(
+  rects: NestRect[],
+  gap: number,
+  usableW: number,
+  usableD: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): { index: number; placements: NestPlacement[] }[] {
+  const sheets: { rects: NestRect[]; placements: NestPlacement[] }[] = [];
+  for (const r of rects) {
+    let placed = false;
+    for (const sheet of sheets) {
+      try {
+        sheet.placements = packNested(
+          [...sheet.rects, r], gap, usableW, usableD, webMin);
+        sheet.rects.push(r);
+        placed = true;
+        break;
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+      }
+    }
+    if (!placed) {
+      const placements = packNested([r], gap, usableW, usableD, webMin);
+      sheets.push({ rects: [r], placements });
+    }
+  }
+  return sheets.map((s, index) => ({ index, placements: s.placements }));
+}
+
+/** Verify a nested layout against the spacing rule with
+ * the ACTUAL profile tools: every polygon pair's distance
+ * >= pairGap, every polygon inside the usable area inset
+ * by its own dia (kerf). Returns violation strings (empty
+ * = the layout holds). The polygon-aware counterpart of
+ * verifySpacing + verifyEdgeInsets for interlocked
+ * layouts whose bboxes overlap. */
+export function verifyNestedSpacing(
+  placements: NestPlacement[],
+  toolDias: Record<string, number | null | undefined>,
+  gapMm: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+  usable: [number, number] | null = null,
+): string[] {
+  const violations: string[] = [];
+  for (const p of placements) {
+    validateNestPolygon(p.name, p.polygon);
+    if (usable !== null) {
+      const dia = toolDias[p.name];
+      const inset = dia !== null && dia !== undefined ? dia : 0;
+      for (const [x, y] of p.polygon) {
+        if (
+          x + TOL_MM < inset || y + TOL_MM < inset ||
+          x + inset > usable[0] + TOL_MM || y + inset > usable[1] + TOL_MM
+        ) {
+          violations.push(
+            `${p.name} outline point (${fmt(x)}, ${fmt(y)}) mm breaks the ` +
+              `${fmt(inset)} mm kerf inset inside usable area ` +
+              `${fmt(usable[0])} x ${fmt(usable[1])} mm`,
+          );
+          break;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < placements.length; i++) {
+    for (let j = i + 1; j < placements.length; j++) {
+      const a = placements[i]!;
+      const b = placements[j]!;
+      const req = pairGap(toolDias[a.name], toolDias[b.name], gapMm, webMin);
+      const dist = polygonDistance(a.polygon, b.polygon);
+      if (dist + 1e-6 < req) {
+        violations.push(
+          `${a.name}–${b.name} polygon separation ${fmt(dist)} mm < ${fmt(req)} mm required ` +
+            `(${toolDias[a.name]} + ${toolDias[b.name]} + ${pyFormatG(webMin, 3)} mm web)`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+/** Sample an outline-seg record loop (classifier
+ * outline_segs form: L/A/C/P tuples, arc angles in degrees
+ * CCW) into a polygon, arcs chorded at sagitta <= 0.005 mm.
+ * Returns null on a hostile/degenerate record — the caller
+ * falls back to the bbox rect, never invented geometry. */
+export function outlineSegsToPolygon(
+  segs: readonly (readonly unknown[])[],
+): NestPolygon | null {
+  if (!Array.isArray(segs) || segs.length === 0 || segs.length > 256) return null;
+  const fin = (...vs: unknown[]) =>
+    vs.every((v) => typeof v === "number" && Number.isFinite(v));
+  const pts: NestPolygon = [];
+  const push = (x: number, y: number) => {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(x - last[0], y - last[1]) > 1e-9) pts.push([x, y]);
+  };
+  for (const s of segs) {
+    if (!Array.isArray(s)) return null;
+    if (s[0] === "L") {
+      if (s.length !== 5 || !fin(s[1], s[2], s[3], s[4])) return null;
+      push(s[1] as number, s[2] as number);
+      push(s[3] as number, s[4] as number);
+    } else if (s[0] === "A" || s[0] === "C") {
+      const isCircle = s[0] === "C";
+      if (s.length !== (isCircle ? 4 : 6) || !fin(s[1], s[2], s[3]) ||
+          (s[3] as number) <= 0 || (!isCircle && !fin(s[4], s[5]))) return null;
+      const cx = s[1] as number;
+      const cy = s[2] as number;
+      const r = s[3] as number;
+      const a0 = isCircle ? 0 : ((s[4] as number) * Math.PI) / 180;
+      let span = isCircle
+        ? 2 * Math.PI
+        : (((s[5] as number) - (s[4] as number)) * Math.PI) / 180;
+      span = ((span % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+      const step = 2 * Math.acos(Math.max(-1, 1 - 0.005 / r));
+      const n = Math.min(512, Math.max(2, Math.ceil(span / Math.max(step, 1e-6))));
+      for (let i = 0; i <= n; i++) {
+        const a = a0 + (span * i) / n;
+        push(cx + r * Math.cos(a), cy + r * Math.sin(a));
+      }
+    } else if (s[0] === "P") {
+      const vs = s.slice(1) as number[];
+      if (vs.length < 6 || vs.length > 1024 || vs.length % 2 !== 0 || !fin(...vs)) {
+        return null;
+      }
+      for (let i = 0; i < vs.length; i += 2) push(vs[i]!, vs[i + 1]!);
+    } else {
+      return null;
+    }
+    if (pts.length > 1024) return null;
+  }
+  if (pts.length > 1) {
+    const f = pts[0]!;
+    const l = pts[pts.length - 1]!;
+    if (Math.hypot(f[0] - l[0], f[1] - l[1]) <= 0.02) pts.pop();
+  }
+  if (pts.length < 3 || polygonArea(pts) <= 1e-9) return null;
+  return pts;
+}
+
+/** One layout's measured yield (v428trueshapenest): sheet
+ * count, required usable extents (parts + kerf insets, the
+ * suggestMaterial input), and true-shape yield = summed
+ * polygon area / required-extents area. For a multi-sheet
+ * layout the required area is the sum over sheets. */
+export interface LayoutYield {
+  sheets: number;
+  required_mm: [number, number];
+  yield_pct: number;
+}
+
+export function layoutYield(
+  sheets: PackPlacement[][],
+  rects: NestRect[],
+  toolDias: Record<string, number | null | undefined>,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): LayoutYield {
+  const partArea = rects.reduce((s, r) => s + polygonArea(nestPolygonOf(r)), 0);
+  let reqArea = 0;
+  let reqW = 0;
+  let reqD = 0;
+  for (const placements of sheets) {
+    const [w, d] = requiredUsableExtents(placements, toolDias, webMin);
+    reqArea += w * d;
+    reqW = Math.max(reqW, w);
+    reqD = Math.max(reqD, d);
+  }
+  return {
+    sheets: sheets.length,
+    required_mm: [pyRound(reqW, 3), pyRound(reqD, 3)],
+    yield_pct: reqArea > 0 ? pyRound((100 * partArea) / reqArea, 2) : 0,
+  };
+}
+
+/** The TRUE-SHAPE NESTING line surfaces print (flag +
+ * report): both yields, both sheet counts, the choice. */
+export function nestingLine(rec: {
+  chosen: "true_shape" | "shelf";
+  shelf: LayoutYield;
+  nested: LayoutYield | null;
+  reason: string;
+}): string {
+  const fmtY = (y: LayoutYield) =>
+    `yield ${pyFormatFixed(y.yield_pct, 1)}% ` +
+    `(required ${pyFormatFixed(y.required_mm[0], 1)} x ${pyFormatFixed(y.required_mm[1], 1)} mm, ` +
+    `${y.sheets} sheet${y.sheets === 1 ? "" : "s"})`;
+  return (
+    `TRUE-SHAPE NESTING: ${rec.chosen === "true_shape" ? "nested layout chosen" : "shelf layout stands"} — ` +
+    (rec.nested !== null ? `nested ${fmtY(rec.nested)} vs shelf ${fmtY(rec.shelf)}; ` : `shelf ${fmtY(rec.shelf)}; `) +
+    `${rec.reason} (opt-in true_shape_nesting; nesting is never silently worse than shelf)`
+  );
+}

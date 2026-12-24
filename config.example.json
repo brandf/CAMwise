@@ -55,6 +55,7 @@
   "through_cut_flute": null
  },
  "two_sided": false,
+ "true_shape_nesting": false,
  "units": "mm",
  "vcarve": {
   "gadget_mode": "full",

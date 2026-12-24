@@ -170,6 +170,10 @@ export interface Preferences {
    * grain_direction; only the --config file's value is read
    * by the pipeline (grain is per job, not per shop). */
   part_grain?: Record<string, PartGrain>;
+  /** True-shape nesting opt-in (v428trueshapenest): absent/
+   * false = shelf/bbox packing byte-identical; true = polygon
+   * nesting adjudicated against shelf (never silently worse). */
+  true_shape_nesting?: boolean;
   /** The per-layer cut direction (F11): "climb" (the
    * generator's convention) or "conventional" (every loop
    * the other way round). Validated and carried for the
@@ -345,6 +349,9 @@ export interface RunConfig {
    * pattern -> "x" | "y" | "none". User-supplied per job in
    * the --config file; absent = layout rotates freely. */
   part_grain?: Record<string, PartGrain>;
+  /** True-shape nesting opt-in (v428trueshapenest), same
+   * shape as Preferences.true_shape_nesting. */
+  true_shape_nesting?: boolean;
   /** The per-layer cut direction (F11) — "climb" |
    * "conventional", or null/absent when unconfigured (climb
    * by default, with no key emitted). User-supplied per job
@@ -461,6 +468,11 @@ export interface ResolvedConfig {
    * object — absent/false carries no key and the plain
    * classification is byte-identical. */
   vcarve_inlay?: InlayPairConfig;
+  /** True-shape nesting (v428trueshapenest): present (true)
+   * only when the config file / preferences opt in — absent
+   * is shelf packing byte-identical, no nesting record. The
+   * default stays OFF regardless of measured yield. */
+  true_shape_nesting?: true;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

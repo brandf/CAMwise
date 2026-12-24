@@ -437,6 +437,7 @@ export async function convertJobToManifest(
       sheets: job.sheets ?? [],
       thicknessOptions: job.thickness_options ?? null,
       grainConstraint: job.grain_constraint ?? null,
+      nesting: job.nesting ?? null,
     }),
   );
 

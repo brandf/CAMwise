@@ -773,7 +773,7 @@ const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
   "web_min_mm", "material", "grain_direction", "part_grain", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
-  "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
+  "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -1042,6 +1042,16 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
     } else if (key === "two_sided") {
       if (typeof value !== "boolean") configFail(`${where}: 'two_sided' must be true/false`);
       out[key] = value;
+    } else if (key === "true_shape_nesting") {
+      // True-shape nesting opt-in (v428trueshapenest): a
+      // non-boolean is refused by name, never truthiness-
+      // coerced into a different layout than the shelf one.
+      if (typeof value !== "boolean") {
+        configFail(
+          `${where}: true_shape_nesting_invalid: 'true_shape_nesting' must be true/false, got ${JSON.stringify(value)}`,
+        );
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1229,6 +1239,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (typeof validated["tol_mm"] === "number") config.tol_mm = validated["tol_mm"];
   if (isObj(validated["toolplan"])) config.toolplan = validated["toolplan"] as RunConfig["toolplan"];
   if (typeof validated["two_sided"] === "boolean") config.two_sided = validated["two_sided"];
+  if (typeof validated["true_shape_nesting"] === "boolean") {
+    config.true_shape_nesting = validated["true_shape_nesting"];
+  }
   if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -1418,6 +1431,17 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   // config file wins over home preferences (an explicit
   // false in the file turns a preferences pair off); absent
   // in both, or false, carries no key.
+  // True-shape nesting (v428trueshapenest): opt-in only —
+  // the config file wins over home preferences (an explicit
+  // false in the file turns a preferences opt-in off);
+  // absent in both, or false, carries no key (shelf layout
+  // byte-identical). Default stays OFF.
+  const fileNesting = file?.true_shape_nesting;
+  if (fileNesting === true) {
+    base.true_shape_nesting = true;
+  } else if (fileNesting === undefined && prefs?.true_shape_nesting === true) {
+    base.true_shape_nesting = true;
+  }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {
     base.vcarve_inlay = { ...fileInlay };

@@ -75,6 +75,7 @@ import {
   type GrainConstraintRecord,
   type SheetLayout,
   type Spacing,
+  type NestingRecord,
   type ThicknessOptions,
 } from "../model/index.ts";
 import {
@@ -112,6 +113,7 @@ import {
   requiredUsableExtents,
   suggestMaterial,
   suggestedMaterialWarning,
+  nestingLine,
   thicknessOptionLines,
   TOL_MM,
   usableArea,
@@ -1160,6 +1162,10 @@ export function buildReport(args: {
    * parts + yield cost. Absent/null otherwise — the report
    * stays byte-identical. */
   grainConstraint?: GrainConstraintRecord | null;
+  /** True-shape nesting adjudication (v428trueshapenest).
+   * Absent / null when the run did not opt in — the report
+   * stays byte-identical. */
+  nesting?: NestingRecord | null;
 }): string {
   const {
     stem,
@@ -1185,6 +1191,7 @@ export function buildReport(args: {
     sheets = [],
     thicknessOptions = null,
     grainConstraint = null,
+    nesting = null,
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1235,6 +1242,11 @@ export function buildReport(args: {
     // F3: both priced options where the operator reads
     // before buying stock — no silent default.
     report.push(...thicknessOptionLines(thicknessOptions));
+  }
+  if (nesting !== null) {
+    // NEb: nested vs shelf yield + sheet count where the
+    // operator approves the layout — never silently worse.
+    report.push(nestingLine(nesting));
   }
   if (placements !== null) {
     const toolsTxt = prepared

@@ -9,8 +9,8 @@
 
 import { pyFormatFixed } from "../geometry/index.ts";
 import { CamwiseError, zZeroOf } from "../model/index.ts";
-import { grainConstraintLines, pyStrFloat, thicknessOptionLines } from "../pipeline/index.ts";
-import type { GrainConstraintRecord, ThicknessOptions } from "../model/index.ts";
+import { grainConstraintLines, nestingLine, pyStrFloat, thicknessOptionLines } from "../pipeline/index.ts";
+import type { GrainConstraintRecord, NestingRecord, ThicknessOptions } from "../model/index.ts";
 import {
   displayTools,
   inventoryState,
@@ -307,6 +307,11 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
     const optLines = thicknessOptionLines(manifest["thickness_options"] as ThicknessOptions);
     optLines[0] = optLines[0]!.replace("Thickness options", "thickness options:");
     lines.push(...optLines);
+  }
+  // NEb: true-shape nesting adjudication, same words as
+  // report.md — shown only when the run opted in.
+  if (manifest["nesting"]) {
+    lines.push(nestingLine(manifest["nesting"] as NestingRecord));
   }
   // V4.21a: the sheet's grain direction, where the job's stock
   // is described — shown only when the sheet's grain was

@@ -87,8 +87,15 @@ import {
   clampMarginMm,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
+  layoutYield,
+  nestingLine,
+  NEST_ROTATIONS,
+  outlineSegsToPolygon,
+  packNested,
+  packNestedSheets,
   packShelf,
   packSheets,
+  polygonArea,
   pinClearanceMm,
   pinPositions,
   requiredUsableExtents,
@@ -97,9 +104,12 @@ import {
   TOL_MM,
   usableArea,
   verifyEdgeInsets,
+  verifyNestedSpacing,
   verifySpacing,
   webMinMm,
   PackError,
+  type NestPlacement,
+  type NestRect,
   type PackPlacement,
   type PackRect,
   type SheetPacking,
@@ -936,6 +946,9 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // sheet separately and G-code posts one file per sheet —
   // never the overlapped sheets as one.
   let placements: PackPlacement[] | null = null;
+  // Grain counterfactual retained so the record can be
+  // recomputed if nesting (below) replaces the shelf layout.
+  let grainUnconstrainedSheets: PackPlacement[][] | null = null;
   let sheetPackings: SheetPacking[] | null = null;
   let sheetUsable: [number, number] | null = null;
   // The pack decision as a function of the rects, so the
@@ -1041,6 +1054,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           free.sheetPackings !== null
             ? free.sheetPackings.map((sh) => sh.placements)
             : [free.placements];
+        grainUnconstrainedSheets = unconstrainedSheets;
       } catch (e) {
         if (!(e instanceof PackError)) throw e;
       }
@@ -1107,6 +1121,169 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     } else {
       delete job.grain_constraint;
     }
+  }
+
+  // True-shape nesting (v428trueshapenest, NEb): opt-in
+  // only (config true_shape_nesting; absent/false = the
+  // shelf layout above, byte-identical, no record). The
+  // shelf result stands as the adjudication baseline:
+  // nesting is chosen only on fewer sheets, or the same
+  // sheets with a strictly smaller required-extents area —
+  // never silently worse than shelf. Bounds: the given
+  // material's usable area, else the bed usable area a
+  // split was bounded by, else shelf's own required
+  // extents (nesting must fit inside shelf's envelope to
+  // win an unbounded job). Part polygons come from the
+  // profile layers' outline_segs (local frame, largest
+  // loop); a part with no usable outline nests by its bbox
+  // rect and is named in the record.
+  if (config.true_shape_nesting === true && layoutMode === "side_by_side" && placements !== null) {
+    const bboxFallback: string[] = [];
+    const nestRects: NestRect[] = job.parts.map((p) => {
+      const base = {
+        name: p.name,
+        w: p.footprint_mm[0],
+        d: p.footprint_mm[1],
+        tool_dia: profileDias[p.name] ?? null,
+        // NEa x NEb composition: nesting honors the grain
+        // constraint (0/180 only) instead of rotating a
+        // constrained part cross-grain for yield.
+        grain: grainByPart.get(p.name) ?? null,
+      };
+      const layer = job.layers.find(
+        (L) => L.part === p.name && L.operation === "profile" &&
+          Array.isArray(L.est.outline_segs) && L.est.outline_segs.length > 0,
+      );
+      if (layer === undefined) {
+        bboxFallback.push(p.name);
+        return base;
+      }
+      let bestPoly: [number, number][] | null = null;
+      for (const loop of layer.est.outline_segs!) {
+        const poly = outlineSegsToPolygon(loop);
+        if (poly !== null &&
+            (bestPoly === null || polygonArea(poly) > polygonArea(bestPoly))) {
+          bestPoly = poly;
+        }
+      }
+      if (bestPoly === null) {
+        bboxFallback.push(p.name);
+        return base;
+      }
+      const ox = p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.x_min : p.stock.x_min;
+      const oy = p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.y_min : p.stock.y_min;
+      const poly = bestPoly.map(
+        ([x, y]) => [x - ox, y - oy] as [number, number],
+      );
+      const xs = poly.map(([x]) => x);
+      const ys = poly.map(([, y]) => y);
+      const tol = 0.5;
+      if (
+        Math.min(...xs) < -tol || Math.min(...ys) < -tol ||
+        Math.max(...xs) > base.w + tol || Math.max(...ys) > base.d + tol
+      ) {
+        bboxFallback.push(p.name);
+        return base;
+      }
+      return { ...base, polygon: poly };
+    });
+    const shelfSheets: PackPlacement[][] =
+      sheetPackings !== null
+        ? sheetPackings.map((s) => s.placements)
+        : [placements];
+    const shelfYield = layoutYield(shelfSheets, nestRects, profileDias, webMin);
+    const reqArea = (sheets: PackPlacement[][]) =>
+      sheets.reduce((sum, pl) => {
+        const [w, d] = requiredUsableExtents(pl, profileDias, webMin);
+        return sum + w * d;
+      }, 0);
+    const shelfReqArea = reqArea(shelfSheets);
+    const bound: [number, number] =
+      usable ?? sheetUsable ?? requiredUsableExtents(placements, profileDias, webMin);
+    let nestedSheets: NestPlacement[][] | null = null;
+    let nestError: string | null = null;
+    try {
+      nestedSheets = [packNested(nestRects, gap, bound[0], bound[1], webMin)];
+    } catch (e) {
+      if (!(e instanceof PackError)) throw e;
+      nestError = e.message;
+      if (usable !== null || sheetUsable !== null) {
+        try {
+          nestedSheets = packNestedSheets(
+            nestRects, gap, bound[0], bound[1], webMin,
+          ).map((s) => s.placements);
+          nestError = null;
+        } catch (e2) {
+          if (!(e2 instanceof PackError)) throw e2;
+          nestError = e2.message;
+        }
+      }
+    }
+    const nestedYield =
+      nestedSheets !== null
+        ? layoutYield(nestedSheets, nestRects, profileDias, webMin)
+        : null;
+    const nestedReqArea = nestedSheets !== null ? reqArea(nestedSheets) : null;
+    const chooseNested =
+      nestedSheets !== null && nestedYield !== null && nestedReqArea !== null &&
+      (nestedYield.sheets < shelfYield.sheets ||
+        (nestedYield.sheets === shelfYield.sheets &&
+          nestedReqArea < shelfReqArea - 1e-6));
+    const reason = chooseNested
+      ? nestedYield!.sheets < shelfYield.sheets
+        ? `nesting fits ${nestedYield!.sheets} sheet(s) where shelf needs ${shelfYield.sheets}`
+        : `nesting required area ${pyFormatFixed(nestedReqArea!, 0)} mm2 beats shelf ${pyFormatFixed(shelfReqArea, 0)} mm2 on the same sheet count`
+      : nestedSheets === null
+        ? `nesting infeasible (${nestError}); shelf stands`
+        : `nesting does not beat shelf (sheets ${nestedYield!.sheets} vs ${shelfYield.sheets}, required area ${pyFormatFixed(nestedReqArea!, 0)} vs ${pyFormatFixed(shelfReqArea, 0)} mm2); shelf stands`;
+    job.nesting = {
+      chosen: chooseNested ? "true_shape" : "shelf",
+      rotations_deg: [...NEST_ROTATIONS],
+      shelf: shelfYield,
+      nested: nestedYield,
+      reason,
+      ...(bboxFallback.length > 0 ? { bbox_fallback_parts: bboxFallback } : {}),
+    };
+    if (chooseNested && nestedSheets !== null) {
+      const byName = new Map<string, NestPlacement>();
+      for (const sheet of nestedSheets) {
+        for (const pl of sheet) byName.set(pl.name, pl);
+      }
+      placements = nestRects.map((r) => byName.get(r.name)!);
+      if (nestedSheets.length > 1) {
+        sheetPackings = nestedSheets.map((pl, index) => ({
+          index,
+          placements: pl,
+        }));
+        sheetUsable = bound;
+      } else {
+        sheetPackings = null;
+        if (usable === null) sheetUsable = null;
+      }
+      job.nesting.polygons = Object.fromEntries(
+        [...byName.values()].map((pl) => [pl.name, pl.polygon]),
+      );
+      // NEa x NEb: the grain record was computed on the
+      // shelf layout nesting just replaced — recompute it
+      // on the final nested sheets so the reported yield
+      // cost is the layout actually emitted (rotations were
+      // held 0/180 for constrained parts above).
+      if (grainByPart.size > 0) {
+        job.grain_constraint = grainConstraintRecord(
+          grainByPart,
+          nestedSheets,
+          grainUnconstrainedSheets,
+          profileDias,
+          webMin,
+        );
+        job.flags = job.flags.filter((f) => !f.startsWith("GRAIN CONSTRAINT"));
+        job.flags.push(grainConstraintFlag(job.grain_constraint));
+      }
+    }
+    job.flags.push(nestingLine(job.nesting));
+  } else if (layoutMode === "side_by_side") {
+    // A re-layout without the opt-in drops a stale record.
+    delete job.nesting;
   }
 
   // Suggested size when none was given (BRA-16): required
@@ -1792,9 +1969,6 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
       bySheet.set(key, group);
     });
     const violations: string[] = [];
-    for (const group of bySheet.values()) {
-      violations.push(...verifySpacing(group, actualDias, gap, webMin));
-    }
     const materialRaw = opts.material ?? config.material ?? null;
     const material =
       materialRaw !== null
@@ -1803,9 +1977,39 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
           : materialRaw
         : null;
     const usable = usableArea(material, margin);
-    if (material !== null && usable !== null) {
+    // True-shape nesting (v428trueshapenest): interlocked
+    // bboxes overlap, so the bbox row check would false-fire
+    // — a nested job verifies polygon separation + kerf
+    // insets from the stored placed polygons instead, with
+    // the chosen plan's actual tools. A hostile stored
+    // polygon refuses as a fit_error, never a crash.
+    if (job.nesting?.chosen === "true_shape" && job.nesting.polygons) {
+      const polygons = job.nesting.polygons;
+      try {
+        for (const group of bySheet.values()) {
+          const nestGroup: NestPlacement[] = group.map((pl) => ({
+            ...pl,
+            polygon: polygons[pl.name] ?? [],
+          }));
+          violations.push(
+            ...verifyNestedSpacing(
+              nestGroup, actualDias, gap, webMin,
+              material !== null ? usable : null,
+            ),
+          );
+        }
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+        violations.push(e.message);
+      }
+    } else {
       for (const group of bySheet.values()) {
-        violations.push(...verifyEdgeInsets(group, actualDias, usable[0], usable[1], webMin));
+        violations.push(...verifySpacing(group, actualDias, gap, webMin));
+      }
+      if (material !== null && usable !== null) {
+        for (const group of bySheet.values()) {
+          violations.push(...verifyEdgeInsets(group, actualDias, usable[0], usable[1], webMin));
+        }
       }
     }
     if (violations.length > 0) {
