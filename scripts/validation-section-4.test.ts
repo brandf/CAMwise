@@ -1061,7 +1061,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // EM1.00 + P02 recess D9.90 723.4; +300 one extra
       // tool change; == stages kookabus pin, measured
       // fresh CLI --mode full throwaway home).
-      expect(planA.total_seconds).toBe(19391.8); // v428chipthinning ADc feed-up 19400.6 -> 19391.8
+      expect(planA.total_seconds).toBe(19391.7); // v428chipthinning ADc feed-up 19400.6 -> 19391.8; v428fullpassadjudicate flip thickness 22 -> 21.8 registration drill -0.1
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

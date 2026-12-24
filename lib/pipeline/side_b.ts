@@ -244,6 +244,19 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   const taken = new Set(job.layers.map((l) => l.layer));
   const flown: FlownFeature[] = [];
   const flownSheets = new Set<number>();
+  // Disposition census (v428fullpassadjudicate): when every
+  // censused feature is dispositioned without flying
+  // (already cut from side A / through / not flown), no
+  // side-B program is required — record that by name below
+  // so the generator guard does not refuse a correct
+  // no-program plan as pre-synthesis (eight_parts P07).
+  let alreadyCutCount = 0;
+  let throughCount = 0;
+  let notFlownCount = 0;
+  const censusTotal = censusParts.reduce(
+    (n, p) => n + (p.bottom_features?.length ?? 0),
+    0,
+  );
   for (const sheet of readySheets) {
     const thickness = sheet.thickness_mm ?? 0;
     for (const part of censusParts) {
@@ -273,6 +286,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                 Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
         );
         if (alreadyCut) {
+          alreadyCutCount++;
           flagOnce(
             `[${part.name}] SIDE-B FEATURE ALREADY CUT FROM SIDE A: bottom ${f.type} ` +
               `footprint (${fmt(f.footprint_mm[0])},${fmt(f.footprint_mm[1])})..` +
@@ -282,6 +296,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           continue;
         }
         if (isThroughBottomFeature(f, thickness)) {
+          throughCount++;
           flagOnce(
             `[${part.name}] SIDE-B THROUGH FEATURE NOT FLOWN: bottom ${f.type} reaches ` +
               `the top face (floor Z ${fmt(f.floor_z_mm)} of ${fmt(thickness)} stock) — ` +
@@ -293,6 +308,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         if (f.type === "pocket" && !isRectangularBottomPocket(f)) {
           const v = validateBottomPocketOutline(f);
           if ("error" in v) {
+            notFlownCount++;
             const [x1, y1, x2, y2] = f.footprint_mm;
             flagOnce(
               `[${part.name}] SIDE-B POCKET NOT FLOWN: bottom pocket footprint ` +
@@ -321,7 +337,18 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       }
     }
   }
-  if (flown.length === 0 || plans.length === 0) return false;
+  if (flown.length === 0) {
+    if (alreadyCutCount + throughCount + notFlownCount === censusTotal) {
+      flagOnce(
+        "SIDE-B NOT FLOWN: no side-B program required — every censused " +
+          `bottom feature is dispositioned (already_cut=${alreadyCutCount} ` +
+          `through=${throughCount} not_flown=${notFlownCount}); the profile ` +
+          "stays on side A and no second-side work is omitted",
+      );
+    }
+    return false;
+  }
+  if (plans.length === 0) return false;
 
   // Flag consistency (v428validation4sidebpin): the
   // classifier flagged each bottom feature "no toolpath

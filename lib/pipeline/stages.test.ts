@@ -495,8 +495,8 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // +20.2 cutting (365.2 -> 385.4); registration slots
     // beside the EM3.17 work, so changes stay 300.
     // v428adaptivedefault: cutting 385.4 -> 388.4 (+3.0 pocket morph pricing).
-    expectClose(a.cutting_seconds, 387.7, 1e-6); // ADc feed-up 388.4 -> 387.7
-    expectClose(a.cutting_seconds + a.change_seconds, 687.7, 1e-6);
+    expectClose(a.cutting_seconds, 386.2, 1e-6); // ADc feed-up 388.4 -> 387.7; v428fullpassadjudicate flip thickness 15 -> 14 (B7, suggested ceil never sets board) registration bore -1.5
+    expectClose(a.cutting_seconds + a.change_seconds, 686.2, 1e-6); // v428fullpassadjudicate -1.5 flip thickness
   }, 120_000);
 });
 
@@ -524,6 +524,11 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
     for (const f of job.flags) {
       if (f.startsWith("THICKNESS OPTIONS:")) continue;
       if (f.startsWith("TRUE-SHAPE NESTING:")) continue;
+      // v428fullpassadjudicate: job-level side-B disposition
+      // (every censused feature already cut / through /
+      // not flown, no program required) is unprefixed like
+      // the nesting/thickness job-level flags above.
+      if (f.startsWith("SIDE-B NOT FLOWN:")) continue;
       expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
     }
     // The 2 dp coordinate pairs translate exactly into the
@@ -647,8 +652,8 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // changes 2400 -> 2700 (+1 EM1.00 side-B group),
     // total 13524.3 -> 19400.6. No SIDE-B POCKET NOT
     // FLOWN flags remain on the fresh plan.
-    expectClose(a.cutting_seconds, 16691.8, 1e-6); // ADc feed-up 16700.6 -> 16691.8
-    expectClose(a.cutting_seconds + a.change_seconds, 19391.8, 1e-6); // ADc feed-up 19400.6 -> 19391.8
+    expectClose(a.cutting_seconds, 16691.7, 1e-6); // ADc feed-up 16700.6 -> 16691.8; v428fullpassadjudicate flip thickness 22 -> 21.8 (B7) registration drill -0.1
+    expectClose(a.cutting_seconds + a.change_seconds, 19391.7, 1e-6); // ADc feed-up 19400.6 -> 19391.8; v428fullpassadjudicate -0.1 flip thickness
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

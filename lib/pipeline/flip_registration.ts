@@ -527,8 +527,28 @@ export function buildFlipRegistration(
     } else {
       clamps = null;
     }
+    // B7 stock-top rule (v428fullpassadjudicate): the
+    // suggested material's thickness is ceil(tallest part)
+    // and never sets the board — sheet thickness_mm is the
+    // flipped stock top every consumer (generator, sim,
+    // validator via stockTopMm) reads, so with no explicit
+    // material it is the tallest part on the sheet, not the
+    // suggestion's ceil (kookabus 21.8, not 22). Explicit
+    // material thickness stands.
+    let sheetMaterial = def.material;
+    if (sheetMaterial !== null && (job.material === null || job.material === undefined)) {
+      const tallest = Math.max(
+        0,
+        ...parts
+          .filter((p) => def.names.includes(p.name))
+          .map((p) => p.z_top ?? p.height_mm ?? 0),
+      );
+      if (tallest > 0 && tallest !== sheetMaterial.thickness) {
+        sheetMaterial = { ...sheetMaterial, thickness: tallest };
+      }
+    }
     sheets.push(
-      planSheet(job, def.index, def.material, sheetParts, placements, clamps, pinDia, pinClearance),
+      planSheet(job, def.index, sheetMaterial, sheetParts, placements, clamps, pinDia, pinClearance),
     );
   }
   if (sheets.length === 0) return null;

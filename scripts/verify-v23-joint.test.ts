@@ -244,7 +244,7 @@ describe("verify_v23_joint — UI + CLI parity", () => {
   );
 
   test(
-    "4. the fetched job: Plan A 2 tools / 13.6 min, all owned, workholding null",
+    "4. the fetched job: Plan A 2 tools / 13.5 min, all owned, workholding null",
     async () => {
       const { status, body } = await getJson(`/api/jobs/${jobId}`);
       expect(status).toBe(200);
@@ -257,7 +257,7 @@ describe("verify_v23_joint — UI + CLI parity", () => {
       // real-container pin and fresh regen naive total;
       // EM3.17 no longer picked, EM6.35 + D2.25 owned.
       expect((planA.tools ?? []).length).toBe(2);
-      expect(Math.abs(minutes - 13.578)).toBeLessThan(0.05); // v428adaptivedefault: 809.3 -> 814.7 s
+      expect(Math.abs(minutes - 13.522)).toBeLessThan(0.05); // v428fullpassadjudicate: 814.7 -> 811.3 s (-2.2 nestdefault, -1.2 chipthinning)
       expect(Object.fromEntries((planA.tools ?? []).map((t: any) => [t.id, t.owned]))).toEqual({
         "D2.25": true,
         "EM6.35": true,

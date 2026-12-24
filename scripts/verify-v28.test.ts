@@ -8,7 +8,7 @@
 //      job created via the UI, and a manifest-only dir — newest
 //      first, with the plan summary and status.
 //   2. GET /api/jobs/:id on the v2 CLI job: layout P01 (21.35,21.35)
-//      / P02 (85.05,21.35), material 160x90x10, clamp margin 15,
+//      / P02 (85.06,21.35), material 160x90x10, clamp margin 15,
 //      workholding null, Plan A 3 tools / 7.6 min.
 //   3. GET /api/jobs/:id on the manifest-only dir: 400 job_invalid
 //      — a dir without job.json is not a job, and the manifest is
@@ -383,7 +383,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // v426facingrasterexactlen re-pin: 846.8 -> 846.0 (exact flown raster length -0.766 s; measured fresh, this test's own CLI --auto --material 160x90x10 invocation, init home).
       // v426capramp3d re-pin: 846.0 -> 846.1 (entry ramp at true 3D length; P02 PROFILE_THRU 21.3 -> 21.4 rounded, every other layer identical; measured fresh pre/post capramp on the drain stack, this test's own CLI invocation).
       // v428adaptivedefault re-pin: 846.1 -> 851.5 (adaptive default ON pocket morph pricing; measured fresh, this CLI invocation).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(851.5);
+      // v428fullpassadjudicate re-pin: 851.5 -> 847.3 (-3.0 nestdefault nested layout, shelf 850.3 measured; -1.2 chipthinning feed-up).
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(847.3);
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -444,7 +445,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(14.2); // v428adaptivedefault: 851.5 s = 14.2 min
+      expect(plan.minutes).toBe(14.1); // v428fullpassadjudicate: 847.3 s = 14.1 min
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
@@ -468,13 +469,13 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(byName.P01_P01.y_mm).toBe(21.35);
       expect(byName.P01_P01.w_mm).toBe(46.0);
       expect(byName.P01_P01.d_mm).toBe(46.0);
-      expect(byName.P02_P02.x_mm).toBe(85.05);
+      expect(byName.P02_P02.x_mm).toBe(85.06); // v428fullpassadjudicate: nestdefault nested layout (rotate 180)
       expect(byName.P02_P02.y_mm).toBe(21.35);
       expect(job.material).toEqual({ x: 160.0, y: 90.0, thickness: 10.0 });
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(851.5); // v428adaptivedefault re-pin
+      expect(plans[0].total_seconds).toBe(847.3); // v428fullpassadjudicate re-pin
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -656,7 +657,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(851.5); // v428adaptivedefault re-pin
+      expect(uiPlans[0].total_seconds).toBe(847.3); // v428fullpassadjudicate re-pin
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);
@@ -800,29 +801,29 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "13. cut-time feedback (V3.14): motion 258.5 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
+    "13. cut-time feedback (V3.14): motion 258.1 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const tp = (body.job ?? {}).toolpaths ?? {};
       // Re-pinned 2026-12-02 for the B24 port (300.9 s before B24).
-      expect(Math.abs((tp.motion_time_s ?? -1) - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
+      expect(Math.abs((tp.motion_time_s ?? -1) - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
       const mbt = tp.motion_by_tool ?? {};
       const mbo = tp.motion_by_operation ?? {};
-      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 258.5)).toBeLessThan(0.3);
-      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 258.5)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 258.1)).toBeLessThan(0.3);
+      expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 258.1)).toBeLessThan(0.3);
       const r = runBun(["camwise.ts", "job", CLI_DIR]);
-      expect(r.out).toContain("motion time (measured from the toolpaths): 258.5 s");
+      expect(r.out).toContain("motion time (measured from the toolpaths): 258.1 s");
       expect(r.out).toContain("plan estimate (Plan A):");
       expect(r.out).toContain("motion time is the toolpath clock, not a machine measurement");
       const report = readFileSync(join(CLI_DIR, "report.md"), "utf-8");
       expect(report).toContain("## Toolpaths (V3.14)");
-      expect(report).toContain("motion time (measured from the toolpaths): 258.5 s");
+      expect(report).toContain("motion time (measured from the toolpaths): 258.1 s");
       expect(report.split("## Toolpaths (V3.14)").length - 1).toBe(1);
       const cut = runBun(["lib/execution/cuttime.ts", CLI_DIR, "--json"]);
       expect(cut.code).toBe(0);
       const cutBody = JSON.parse(cut.out);
       expect(cutBody.ok).toBe(true);
-      expect(Math.abs(cutBody.motion_time_s - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
+      expect(Math.abs(cutBody.motion_time_s - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
       // A pre-V3.14 v3 job (toolpaths without motion) gains motion on rerun.
       const preDir = join(HOME, "jobs", "v314-pre");
       rmSync(preDir, { recursive: true, force: true });
@@ -838,7 +839,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const rerun = runBun(["camwise.ts", "rerun", preDir, "--json"]);
       expect(rerun.code).toBe(0);
       const preJob2 = JSON.parse(readFileSync(join(preDir, "job.json"), "utf-8"));
-      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 258.5)).toBeLessThan(0.15); // v428adaptivedefault: 248.5 -> 258.5
+      expect(Math.abs(((preJob2.toolpaths ?? {}).motion_time_s ?? -1) - 258.1)).toBeLessThan(0.15); // v428fullpassadjudicate: 258.5 -> 258.1 chipthinning feed-up (was 248.5 -> 258.5 adaptivedefault)
       const preReport = readFileSync(join(preDir, "report.md"), "utf-8");
       expect(preReport.split("## Toolpaths (V3.14)").length - 1).toBe(1);
     },
@@ -879,10 +880,10 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(1991); // v428adaptivedefault
       expect(cps.slices).toBe(9);
-      expect(cps.bytes).toBe(73181156); // v428adaptivedefault: morph delta entries
+      expect(cps.bytes).toBe(73152004); // v428fullpassadjudicate: 73181156 -> 73152004 nested layout + chip feed-up
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 1991, slice: 8, time_s: 258.54093029960353 }, // v428adaptivedefault
+        { move: 1991, slice: 8, time_s: 258.1041467589366 }, // v428adaptivedefault
       ]);
       expect(existsSync(join(CLI_DIR, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(CLI_DIR, "sim", "delta.bin")).size).toBe(cps.bytes);
@@ -962,7 +963,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // The FACING layers raise the bounds' z_max to the stock
       // top (10 mm) — the part tops are 9.5/8.0, but the facing
       // clears stock from 10 mm down.
-      expect(geo.bounds).toEqual({ x_min: 21.35, x_max: 131.05, y_min: 21.35, y_max: 67.35, z_min: 0, z_max: 10 });
+      expect(geo.bounds).toEqual({ x_min: 21.35, x_max: 131.06, y_min: 21.35, y_max: 67.35, z_min: 0, z_max: 10 }); // v428fullpassadjudicate: nested layout +0.01
       expect(
         (geo.layers ?? []).every((l: any) =>
           Array.isArray(l.loops) &&
