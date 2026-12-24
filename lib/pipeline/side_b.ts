@@ -338,26 +338,38 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     "no toolpath emitted in this setup; cut as second-side work after a flip";
   for (const x of flown) {
     const f = x.feature;
+    // Footprint corners in either order: layout's flag-pair
+    // transform rotates each printed corner independently,
+    // so a 180-degree pack rotation (v428nestmotion made
+    // one reachable by default on real_container) prints
+    // the census footprint's corners reversed while the
+    // census record itself stays min..max ordered.
     const needles =
       f.type === "pocket"
         ? [
-            "POCKET NOT FROM TOP",
-            `footprint (${classifyFmt(f.footprint_mm[0])},${classifyFmt(f.footprint_mm[1])})..` +
-              `(${classifyFmt(f.footprint_mm[2])},${classifyFmt(f.footprint_mm[3])})`,
-            `depth ${classifyFmt(f.depth_mm)} from the bottom face`,
+            ["POCKET NOT FROM TOP"],
+            [
+              `footprint (${classifyFmt(f.footprint_mm[0])},${classifyFmt(f.footprint_mm[1])})..` +
+                `(${classifyFmt(f.footprint_mm[2])},${classifyFmt(f.footprint_mm[3])})`,
+              `footprint (${classifyFmt(f.footprint_mm[2])},${classifyFmt(f.footprint_mm[3])})..` +
+                `(${classifyFmt(f.footprint_mm[0])},${classifyFmt(f.footprint_mm[1])})`,
+            ],
+            [`depth ${classifyFmt(f.depth_mm)} from the bottom face`],
           ]
         : f.centre_mm !== undefined
           ? [
-              "HOLE NOT FROM TOP",
-              `dia ${classifyFmt(f.dia_mm ?? 0)} at ` +
-                `(${classifyFmt(f.centre_mm[0])},${classifyFmt(f.centre_mm[1])})`,
+              ["HOLE NOT FROM TOP"],
+              [
+                `dia ${classifyFmt(f.dia_mm ?? 0)} at ` +
+                  `(${classifyFmt(f.centre_mm[0])},${classifyFmt(f.centre_mm[1])})`,
+              ],
             ]
           : null;
     if (needles === null) continue;
     const idx = job.flags.findIndex(
       (flag) =>
         flag.includes(STALE_FLAG_SUFFIX) &&
-        needles.every((n) => flag.includes(n)) &&
+        needles.every((group) => group.some((n) => flag.includes(n))) &&
         (flag.startsWith(`[${x.part}] `) || !flag.startsWith("[")),
     );
     if (idx >= 0) {

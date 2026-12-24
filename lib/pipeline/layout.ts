@@ -1818,24 +1818,105 @@ export function layoutYield(
   };
 }
 
+/** Motion-aware nesting adjudication (v428nestmotion):
+ * the combined area+motion criterion. Fewer sheets
+ * dominates (a sheet/setup win; the motion delta is still
+ * recorded and named by the caller when worse); more
+ * sheets never wins on motion alone; same sheets, nested
+ * iff (nestedArea/shelfArea) * (nestedPlanA/shelfPlanA)
+ * < 1 — equal log weighting, a % of Plan A motion costs
+ * exactly a % of required sheet area, so an area win
+ * bought with a bigger motion loss leaves shelf standing
+ * and a motion win bought with a smaller area loss wins
+ * nested. Motion unpriceable (null seconds, or a
+ * non-positive shelf Plan A) falls back to the NEc area
+ * criterion (fewer sheets, or same sheets strictly
+ * smaller area) with combinedRatio null — the caller
+ * names the fallback, never an invented motion number. */
+export function adjudicateNesting(input: {
+  shelfSheets: number;
+  nestedSheets: number;
+  shelfAreaMm2: number;
+  nestedAreaMm2: number;
+  shelfPlanASeconds: number | null;
+  nestedPlanASeconds: number | null;
+}): {
+  chooseNested: boolean;
+  areaDeltaPct: number;
+  motionDeltaPct: number | null;
+  combinedRatio: number | null;
+} {
+  const areaDeltaPct =
+    input.shelfAreaMm2 > 0
+      ? (100 * (input.nestedAreaMm2 - input.shelfAreaMm2)) / input.shelfAreaMm2
+      : 0;
+  const priced =
+    input.shelfPlanASeconds !== null &&
+    input.nestedPlanASeconds !== null &&
+    Number.isFinite(input.shelfPlanASeconds) &&
+    Number.isFinite(input.nestedPlanASeconds) &&
+    input.shelfPlanASeconds > 0 &&
+    input.nestedPlanASeconds >= 0 &&
+    input.shelfAreaMm2 > 0;
+  const motionDeltaPct = priced
+    ? (100 * (input.nestedPlanASeconds! - input.shelfPlanASeconds!)) /
+      input.shelfPlanASeconds!
+    : null;
+  const combinedRatio = priced
+    ? (input.nestedAreaMm2 / input.shelfAreaMm2) *
+      (input.nestedPlanASeconds! / input.shelfPlanASeconds!)
+    : null;
+  let chooseNested: boolean;
+  if (input.nestedSheets < input.shelfSheets) {
+    chooseNested = true;
+  } else if (input.nestedSheets > input.shelfSheets) {
+    chooseNested = false;
+  } else if (combinedRatio !== null) {
+    chooseNested = combinedRatio < 1 - 1e-9;
+  } else {
+    chooseNested = input.nestedAreaMm2 < input.shelfAreaMm2 - 1e-6;
+  }
+  return { chooseNested, areaDeltaPct, motionDeltaPct, combinedRatio };
+}
+
 /** The TRUE-SHAPE NESTING line surfaces print (flag +
- * report): both yields, both sheet counts, the choice. */
+ * report): both yields, both sheet counts, the choice,
+ * and (v428nestmotion) the counterfactual Plan A motion
+ * delta the choice was adjudicated on. */
 export function nestingLine(rec: {
   chosen: "true_shape" | "shelf";
   shelf: LayoutYield;
   nested: LayoutYield | null;
   reason: string;
   defaulted?: boolean;
+  motion?: {
+    shelf_plan_a_seconds: number;
+    nested_plan_a_seconds: number;
+    delta_seconds: number;
+    delta_pct: number;
+    combined_ratio: number;
+  } | null;
+  motion_unavailable?: string;
 }): string {
   const fmtY = (y: LayoutYield) =>
     `yield ${pyFormatFixed(y.yield_pct, 1)}% ` +
     `(required ${pyFormatFixed(y.required_mm[0], 1)} x ${pyFormatFixed(y.required_mm[1], 1)} mm, ` +
     `${y.sheets} sheet${y.sheets === 1 ? "" : "s"})`;
+  const motionTxt =
+    rec.motion !== null && rec.motion !== undefined
+      ? `; Plan A motion ${pyFormatFixed(rec.motion.shelf_plan_a_seconds, 1)}s shelf vs ` +
+        `${pyFormatFixed(rec.motion.nested_plan_a_seconds, 1)}s nested ` +
+        `(${rec.motion.delta_seconds >= 0 ? "+" : ""}${pyFormatFixed(rec.motion.delta_seconds, 1)}s, ` +
+        `${rec.motion.delta_pct >= 0 ? "+" : ""}${pyFormatFixed(rec.motion.delta_pct, 2)}%, ` +
+        `combined area x Plan A ratio ${pyFormatFixed(rec.motion.combined_ratio, 3)})`
+      : rec.motion_unavailable !== undefined
+        ? `; Plan A motion unpriceable (${rec.motion_unavailable}), area criterion only`
+        : "";
   return (
     `TRUE-SHAPE NESTING: ${rec.chosen === "true_shape" ? "nested layout chosen" : "shelf layout stands"} — ` +
     (rec.nested !== null ? `nested ${fmtY(rec.nested)} vs shelf ${fmtY(rec.shelf)}; ` : `shelf ${fmtY(rec.shelf)}; `) +
-    `${rec.reason} (${rec.defaulted === true
+    `${rec.reason}${motionTxt} (${rec.defaulted === true
       ? "default true_shape_nesting adjudication; explicit false keeps shelf"
-      : "opt-in true_shape_nesting"}; nesting is never silently worse than shelf)`
+      : "opt-in true_shape_nesting"}; nesting is never silently worse than shelf on area x Plan A motion)`
   );
 }

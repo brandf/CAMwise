@@ -269,7 +269,7 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 814.7 s", async () => {
+  test("layout (21.35,21.35)/(85.06,21.35), suggested 160×90×10, Plan A 812.5 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     // Orient scores, measured (v426stagespins: pinned here for
     // the first time; == validation-4 T12 pins, ref was
@@ -281,9 +281,13 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // v426facingrasterexactlen: P02 best 13.83 -> 13.82
     // (exact raster -11.481 mm/layer in the scorer).
     expectClose(job.parts[1]!.orientation_search!.best_score, 13.88, 1e-9);
+    // v428nestmotion: nested layout wins combined area x
+    // Plan A motion (area +0.01% forgone named, Plan A
+    // 814.7 -> 812.5 -2.2s/-0.27%, combined 0.9974); P02
+    // rot180 at the sampled-arc separation x 85.06.
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
-      ["P02_P02", 85.05, 21.35],
+      ["P02_P02", 85.06, 21.35],
     ]);
     expect(job.suggested_material).toEqual({ x: 160, y: 90, thickness: 10 });
     const a = chosenPlan(job);
@@ -310,11 +314,13 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // this test's own invocation).
     // Cohort-A stack re-pin measured: cutting 209.7 -> 209.3.
     // v428adaptivedefault: cutting 209.3 -> 214.7 (+5.4 pocket morph pricing).
-    expectClose(a.cutting_seconds, 214.7, 1e-6);
+    // v428nestmotion: cutting 214.7 -> 212.5 (-2.2 nested
+    // layout motion win above).
+    expectClose(a.cutting_seconds, 212.5, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 814.7, 1e-6); // 214.7 + 600
-    // 814.7 s = 13.6 min, which displays as 13.6 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.6);
+    expectClose(a.cutting_seconds + a.change_seconds, 812.5, 1e-6); // 212.5 + 600
+    // 812.5 s = 13.5 min, which displays as 13.5 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
   }, 120_000);
 });
 

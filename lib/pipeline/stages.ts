@@ -49,6 +49,7 @@ import {
   type LayoutPlacement,
   type Machine,
   type MaterialSpec,
+  type NestingMotion,
   type OutlineSegRecord,
   type PartInfo,
   type ResolvedConfig,
@@ -90,6 +91,7 @@ import {
   grainConstraintFlag,
   grainConstraintRecord,
   resolvePartGrain,
+  adjudicateNesting,
   clampMarginMm,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
@@ -174,6 +176,16 @@ export interface PipelineOptions {
   only?: string | null;
   minTool?: number;
   plan?: string;
+  /** Internal (v428nestmotion): counterfactual layout run
+   * for motion adjudication — layout() writes no job file
+   * and prices no motion of its own (no recursion). Only
+   * layout()'s nesting block sets this, on a cloned job. */
+  nestingCounterfactual?: boolean;
+  /** Internal (v428nestmotion): forced nested sheets for a
+   * counterfactual run — the nesting block adopts them as
+   * chosen without re-packing or re-adjudicating, so the
+   * candidate priced is exactly the candidate computed. */
+  nestingForcedSheets?: NestPlacement[][] | null;
 }
 
 /** classify: read the STEP, find the solids, and emit parts +
@@ -1156,7 +1168,8 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   }
 
   // True-shape nesting (v428trueshapenest, NEb; default
-  // adjudication v428nestdefault, NEc): tri-state config
+  // adjudication v428nestdefault, NEc; motion-aware
+  // adjudication v428nestmotion, NEd): tri-state config
   // true_shape_nesting — explicit false = the shelf layout
   // above, byte-identical, no record; explicit true =
   // adjudicate with the record always carried; absent =
@@ -1164,10 +1177,15 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // only when nesting is chosen (defaulted mark), so
   // single-part and no-win jobs stay byte-identical to
   // explicit false. The shelf result stands as the
-  // adjudication baseline:
-  // nesting is chosen only on fewer sheets, or the same
-  // sheets with a strictly smaller required-extents area —
-  // never silently worse than shelf. Bounds: the given
+  // adjudication baseline: both candidate layouts are
+  // priced counterfactually (clone + forced layout +
+  // planJobLayers, the core plan() uses) and nesting is
+  // chosen on the combined area x Plan A motion criterion
+  // (adjudicateNesting: fewer sheets dominates, same
+  // sheets area_ratio * plan_a_ratio < 1, more sheets
+  // never; motion unpriceable = named area-only fallback)
+  // — never silently worse than shelf, forgone area or
+  // motion named in the reason. Bounds: the given
   // material's usable area, else the bed usable area a
   // split was bounded by, else shelf's own required
   // extents (nesting must fit inside shelf's envelope to
@@ -1246,20 +1264,28 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       usable ?? sheetUsable ?? requiredUsableExtents(placements, profileDias, webMin);
     let nestedSheets: NestPlacement[][] | null = null;
     let nestError: string | null = null;
-    try {
-      nestedSheets = [packNested(nestRects, gap, bound[0], bound[1], webMin)];
-    } catch (e) {
-      if (!(e instanceof PackError)) throw e;
-      nestError = e.message;
-      if (usable !== null || sheetUsable !== null) {
-        try {
-          nestedSheets = packNestedSheets(
-            nestRects, gap, bound[0], bound[1], webMin,
-          ).map((s) => s.placements);
-          nestError = null;
-        } catch (e2) {
-          if (!(e2 instanceof PackError)) throw e2;
-          nestError = e2.message;
+    const forcedSheets = opts.nestingForcedSheets ?? null;
+    if (forcedSheets !== null) {
+      // Counterfactual run (v428nestmotion): adopt the
+      // candidate sheets exactly as computed by the outer
+      // adjudication — no re-pack, no re-adjudication.
+      nestedSheets = forcedSheets;
+    } else {
+      try {
+        nestedSheets = [packNested(nestRects, gap, bound[0], bound[1], webMin)];
+      } catch (e) {
+        if (!(e instanceof PackError)) throw e;
+        nestError = e.message;
+        if (usable !== null || sheetUsable !== null) {
+          try {
+            nestedSheets = packNestedSheets(
+              nestRects, gap, bound[0], bound[1], webMin,
+            ).map((s) => s.placements);
+            nestError = null;
+          } catch (e2) {
+            if (!(e2 instanceof PackError)) throw e2;
+            nestError = e2.message;
+          }
         }
       }
     }
@@ -1268,18 +1294,142 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         ? layoutYield(nestedSheets, nestRects, profileDias, webMin)
         : null;
     const nestedReqArea = nestedSheets !== null ? reqArea(nestedSheets) : null;
+    // Motion pricing (v428nestmotion): counterfactual Plan A
+    // for both candidates — clone the pre-layout job, lay it
+    // out shelf (explicit false) and forced-nested, re-plan
+    // each with planJobLayers (the core plan() uses, same
+    // settings/thickness/plan id), so the seconds recorded
+    // are the totals the flown job carries. Any failure
+    // (no layers, no plan, hostile record) names
+    // motion_unavailable and adjudication falls back to the
+    // NEc area criterion — never an invented motion number,
+    // and a counterfactual failure never fails the layout.
+    let motion: NestingMotion | null = null;
+    let motionUnavailable: string | null = null;
+    let verdict: ReturnType<typeof adjudicateNesting> | null = null;
+    if (nestedSheets !== null && nestedYield !== null && nestedReqArea !== null) {
+      if (opts.nestingCounterfactual === true) {
+        motionUnavailable = "counterfactual layout run";
+      } else if (job.layers.length === 0) {
+        motionUnavailable = "no layers to price";
+      } else {
+        const priceCandidate = (
+          forced: NestPlacement[][] | null,
+        ): number | null => {
+          const clone = structuredClone(job);
+          const laid = layout(
+            {
+              ...ctx,
+              config: {
+                ...config,
+                true_shape_nesting: forced !== null,
+              },
+            },
+            clone,
+            {
+              ...opts,
+              nestingCounterfactual: true,
+              nestingForcedSheets: forced,
+            },
+          );
+          const toolPlan = planJobLayers(
+            laid.layers,
+            laid.parts,
+            laid.layout,
+            laid.material !== null ? laid.material.thickness : null,
+            settings,
+            planId,
+          );
+          if (toolPlan.plans.length === 0) return null;
+          const chosenPlan = choosePlan(toolPlan.plans, planId);
+          return chosenPlan === null
+            ? null
+            : chosenPlan.cutting_seconds + chosenPlan.change_seconds;
+        };
+        try {
+          const shelfSeconds = priceCandidate(null);
+          const nestedSeconds =
+            shelfSeconds === null ? null : priceCandidate(nestedSheets);
+          if (shelfSeconds === null || nestedSeconds === null) {
+            motionUnavailable = "no Plan A for a candidate layout";
+          } else {
+            verdict = adjudicateNesting({
+              shelfSheets: shelfYield.sheets,
+              nestedSheets: nestedYield.sheets,
+              shelfAreaMm2: shelfReqArea,
+              nestedAreaMm2: nestedReqArea,
+              shelfPlanASeconds: shelfSeconds,
+              nestedPlanASeconds: nestedSeconds,
+            });
+            motion = {
+              shelf_plan_a_seconds: pyRound(shelfSeconds, 1),
+              nested_plan_a_seconds: pyRound(nestedSeconds, 1),
+              delta_seconds: pyRound(nestedSeconds - shelfSeconds, 1),
+              delta_pct: pyRound(verdict.motionDeltaPct ?? 0, 2),
+              area_delta_pct: pyRound(verdict.areaDeltaPct, 2),
+              combined_ratio: pyRound(verdict.combinedRatio ?? 1, 4),
+              criterion:
+                "fewer sheets dominates; same sheets nested iff " +
+                "(nested area / shelf area) * (nested Plan A / shelf Plan A) < 1 " +
+                "(equal log weighting); more sheets never wins on motion alone",
+              method:
+                "counterfactual Plan A re-plan of both candidate layouts " +
+                "(clone + forced shelf/nested layout + planJobLayers)",
+            };
+          }
+        } catch (e) {
+          motionUnavailable =
+            `counterfactual pricing failed (${e instanceof Error ? e.message : String(e)})`;
+          motion = null;
+          verdict = null;
+        }
+      }
+      if (verdict === null) {
+        verdict = adjudicateNesting({
+          shelfSheets: shelfYield.sheets,
+          nestedSheets: nestedYield.sheets,
+          shelfAreaMm2: shelfReqArea,
+          nestedAreaMm2: nestedReqArea,
+          shelfPlanASeconds: null,
+          nestedPlanASeconds: null,
+        });
+      }
+    }
     const chooseNested =
-      nestedSheets !== null && nestedYield !== null && nestedReqArea !== null &&
-      (nestedYield.sheets < shelfYield.sheets ||
-        (nestedYield.sheets === shelfYield.sheets &&
-          nestedReqArea < shelfReqArea - 1e-6));
+      forcedSheets !== null
+        ? nestedSheets !== null
+        : verdict !== null && verdict.chooseNested;
+    const pct = (v: number) =>
+      `${v >= 0 ? "+" : ""}${pyFormatFixed(v, 2)}%`;
     const reason = chooseNested
       ? nestedYield!.sheets < shelfYield.sheets
-        ? `nesting fits ${nestedYield!.sheets} sheet(s) where shelf needs ${shelfYield.sheets}`
-        : `nesting required area ${pyFormatFixed(nestedReqArea!, 0)} mm2 beats shelf ${pyFormatFixed(shelfReqArea, 0)} mm2 on the same sheet count`
+        ? `nesting fits ${nestedYield!.sheets} sheet(s) where shelf needs ${shelfYield.sheets}` +
+          (motion !== null && motion.delta_seconds > 0
+            ? `; forgone motion ${pct(motion.delta_pct)} Plan A named, sheet win dominates`
+            : "")
+        : motion !== null
+          ? `nesting wins combined area x Plan A motion (area ${pct(motion.area_delta_pct)}, ` +
+            `Plan A motion ${pct(motion.delta_pct)}, combined ratio ` +
+            `${pyFormatFixed(motion.combined_ratio, 3)} < 1) on the same sheet count` +
+            (motion.area_delta_pct > 0
+              ? `; forgone sheet area ${pct(motion.area_delta_pct)} named`
+              : motion.delta_seconds > 0
+                ? `; forgone motion +${pyFormatFixed(motion.delta_seconds, 1)}s Plan A named`
+                : "")
+          : `nesting required area ${pyFormatFixed(nestedReqArea!, 0)} mm2 beats shelf ${pyFormatFixed(shelfReqArea, 0)} mm2 on the same sheet count (Plan A motion unpriceable: ${motionUnavailable}; area criterion only)`
       : nestedSheets === null
         ? `nesting infeasible (${nestError}); shelf stands`
-        : `nesting does not beat shelf (sheets ${nestedYield!.sheets} vs ${shelfYield.sheets}, required area ${pyFormatFixed(nestedReqArea!, 0)} vs ${pyFormatFixed(shelfReqArea, 0)} mm2); shelf stands`;
+        : motion !== null
+          ? `nesting does not beat shelf on combined area x Plan A motion ` +
+            `(sheets ${nestedYield!.sheets} vs ${shelfYield.sheets}, area ${pct(motion.area_delta_pct)}, ` +
+            `Plan A motion ${pct(motion.delta_pct)}, combined ratio ` +
+            `${pyFormatFixed(motion.combined_ratio, 3)}); shelf stands` +
+            (motion.area_delta_pct < 0
+              ? `; forgone sheet area ${pct(motion.area_delta_pct)} named`
+              : motion.delta_pct < 0
+                ? `; forgone motion ${pct(motion.delta_pct)} Plan A named`
+                : "")
+          : `nesting does not beat shelf (sheets ${nestedYield!.sheets} vs ${shelfYield.sheets}, required area ${pyFormatFixed(nestedReqArea!, 0)} vs ${pyFormatFixed(shelfReqArea, 0)} mm2; Plan A motion unpriceable: ${motionUnavailable}; area criterion only); shelf stands`;
     if (nestingDefaulted && !chooseNested) {
       // Default no-win: the shelf layout stands exactly as
       // explicit false wrote it — no record, no flag, so
@@ -1293,6 +1443,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         shelf: shelfYield,
         nested: nestedYield,
         reason,
+        motion,
+        ...(motion === null && motionUnavailable !== null
+          ? { motion_unavailable: motionUnavailable }
+          : {}),
         ...(bboxFallback.length > 0 ? { bbox_fallback_parts: bboxFallback } : {}),
         ...(nestingDefaulted ? { defaulted: true as const } : {}),
       };
@@ -2174,7 +2328,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
       sheetMaterial: material ?? suggestedMaterial,
     }),
   );
-  writeJob(ctx.dir, job);
+  // Counterfactual motion-pricing runs (v428nestmotion)
+  // lay out a clone only to price it — never write it over
+  // the real job file.
+  if (opts.nestingCounterfactual !== true) writeJob(ctx.dir, job);
   return job;
 }
 

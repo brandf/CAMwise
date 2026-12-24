@@ -438,15 +438,20 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 7 flags; Plan A 2 tools / 842.3 s",
+    "12. real_container --auto: 2 parts, 10 layers, 8 flags; Plan A 2 tools / 812.5 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
       expect(j.layers.length).toBe(10);
-      // 6 + THICKNESS OPTIONS (F3 7bfe7004, no material given).
-      expect(j.flags.length).toBe(7);
+      // 6 + THICKNESS OPTIONS (F3 7bfe7004, no material given)
+      // + TRUE-SHAPE NESTING (v428nestmotion: nested wins
+      // combined area x Plan A motion — area +0.01% forgone
+      // named, Plan A 814.7 -> 812.5 -2.2s/-0.27%, combined
+      // 0.9974; P02 rot180 at x 85.06).
+      expect(j.flags.length).toBe(8);
+      expect(j.flags.filter((f: string) => f.startsWith("TRUE-SHAPE NESTING:")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       // Facing pockets: P01 has 3 DXF circles, P02 has 1.
       expect(circleRadii(join(r.dir, "real_container.dxf"), "P01_P01__POCKET_D1.50")).toEqual([15, 17.97, 23]);
@@ -471,7 +476,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // measured fresh CLI --auto).
       // v428adaptivedefault re-pin: 809.3 -> 814.7 (+5.4
       // pocket morph pricing; == stages pin).
-      expect(plans[0]!.total_seconds).toBe(814.7);
+      // v428nestmotion re-pin: 814.7 -> 812.5 (-2.2 nested
+      // layout motion win above; == stages pin).
+      expect(plans[0]!.total_seconds).toBe(812.5);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -533,7 +540,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "13. real_container without --auto: 18 layers / 17 flags (Top pocket + holes flagged)",
+    "13. real_container without --auto: 18 layers / 18 flags (Top pocket + holes flagged)",
     () => {
       const r = plan("test/real_container.step", "rc_noauto", []);
       expect(r.code).toBe(0);
@@ -560,9 +567,10 @@ describe("VALIDATION.md §4 regressions", () => {
         "P02_P02__SIDE_B_DRILL_D2.25_D1.55_8",
       ]);
       // 16 + THICKNESS OPTIONS (F3 7bfe7004, no material
-      // given); no SIDE-B POCKET NOT FLOWN (F2e flies both
-      // outline pockets).
-      expect(j.flags.length).toBe(17);
+      // given) + TRUE-SHAPE NESTING (v428nestmotion combined
+      // motion win, T12 decomposition); no SIDE-B POCKET NOT
+      // FLOWN (F2e flies both outline pockets).
+      expect(j.flags.length).toBe(18);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(0);
       expect(partByLabel(j, "P01").layers.length).toBe(5);
@@ -589,17 +597,20 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "14. real_container --material 170x100x10: 10 layers, 6 flags; Bottom (21.35,21.35), Top (85.05,21.35)",
+    "14. real_container --material 170x100x10: 10 layers, 7 flags; Bottom (21.35,21.35), Top (85.06,21.35)",
     () => {
       const r = plan("test/real_container.step", "rc_170", ["--auto", "--material", "170x100x10"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.layers.length).toBe(10);
-      expect(j.flags.length).toBe(6);
+      // 6 + TRUE-SHAPE NESTING (v428nestmotion combined
+      // motion win, T12 decomposition; nested P02 rot180
+      // sits 0.01 mm right at the sampled-arc separation).
+      expect(j.flags.length).toBe(7);
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect([layout["P01_P01"].x_mm, layout["P01_P01"].y_mm]).toEqual([21.35, 21.35]);
-      expect([layout["P02_P02"].x_mm, layout["P02_P02"].y_mm]).toEqual([85.05, 21.35]);
-      expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 46).toBeCloseTo(17.7, 2);
+      expect([layout["P02_P02"].x_mm, layout["P02_P02"].y_mm]).toEqual([85.06, 21.35]);
+      expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 46).toBeCloseTo(17.71, 2);
     },
     FAST,
   );
@@ -671,7 +682,9 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.layers.length).toBe(10);
-      expect(j.flags.length).toBe(6);
+      // 6 + TRUE-SHAPE NESTING (v428nestmotion combined
+      // motion win, T12 decomposition).
+      expect(j.flags.length).toBe(7);
       expect(
         (j.registration_pins as any[]).map((p) => [p.x, p.y, p.diameter_mm, p.keep_out_radius_mm]),
       ).toEqual([

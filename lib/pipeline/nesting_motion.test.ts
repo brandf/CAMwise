@@ -73,10 +73,7 @@ import { join } from "node:path";
 import type { ResolvedConfig } from "../model/config.ts";
 import type { Job, PartInfo } from "../model/job.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
-import { verifyNestedSpacing } from "./layout.ts";
-import * as layoutModule from "./layout.ts";
-// M1 RED: adjudicateNesting does not exist on base yet.
-const adjudicateNesting = (layoutModule as Obj).adjudicateNesting as (i: Obj) => Obj;
+import { adjudicateNesting, verifyNestedSpacing } from "./layout.ts";
 import { layout, type StageContext } from "./stages.ts";
 import { runProgram } from "../design/run_program.ts";
 import { createKernel } from "../kernel/index.ts";
@@ -229,7 +226,7 @@ describe("layout() nesting motion record (NEd)", () => {
     job: Job,
     nesting: boolean | undefined,
     extra: Obj = {},
-    machine: Obj = null,
+    machine: Obj | null = null,
   ) => {
     const dir = join(root, `job-${seq++}`);
     mkdirSync(dir, { recursive: true });

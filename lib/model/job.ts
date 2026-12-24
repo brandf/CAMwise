@@ -2515,6 +2515,26 @@ export interface NestingYield {
   yield_pct: number;
 }
 
+/** Motion-aware nesting adjudication (v428nestmotion):
+ * both candidate layouts priced counterfactually at layout
+ * time (clone + forced shelf/nested layout + planJobLayers,
+ * the same core plan() uses), so shelf/nested Plan A
+ * seconds are the totals the flown job carries, not a
+ * proxy. Combined criterion: fewer sheets dominates; same
+ * sheets, nested iff area_ratio * plan_a_ratio < 1 (equal
+ * log weighting — a % of motion costs a % of sheet area);
+ * more sheets never wins on motion alone. */
+export interface NestingMotion {
+  shelf_plan_a_seconds: number;
+  nested_plan_a_seconds: number;
+  delta_seconds: number;
+  delta_pct: number;
+  area_delta_pct: number;
+  combined_ratio: number;
+  criterion: string;
+  method: string;
+}
+
 /** The nesting adjudication record (see Job.nesting). */
 export interface NestingRecord {
   chosen: "true_shape" | "shelf";
@@ -2522,6 +2542,14 @@ export interface NestingRecord {
   shelf: NestingYield;
   nested: NestingYield | null;
   reason: string;
+  /** Counterfactual Plan A pricing of both layouts
+   * (v428nestmotion); null when motion could not be priced
+   * (no layers / no plan / counterfactual failure), with
+   * motion_unavailable naming why and adjudication falling
+   * back to the area criterion — never an invented number.
+   * Absent on records written before v428nestmotion. */
+  motion?: NestingMotion | null;
+  motion_unavailable?: string;
   /** Placed outline polygons by part name, usable-area
    * coordinates; only when chosen is "true_shape". Parts
    * whose outline was not recorded nest by bbox rect and
@@ -3592,10 +3620,12 @@ export interface Job {
    * single-part, scene, and default no-win jobs carry no
    * record and stay byte-identical shelf. `chosen` is the
    * layout actually written;
-   * nesting is chosen only on fewer sheets or the same
-   * sheets with a strictly smaller required-extents area,
-   * otherwise the shelf layout stands and `reason` names
-   * why (never silently worse). `polygons` are the placed
+   * nesting is chosen on the combined area+motion
+   * criterion (v428nestmotion, see NestingMotion; area-only
+   * fallback named when motion is unpriceable), otherwise
+   * the shelf layout stands and `reason` names why,
+   * including the forgone area or motion (never silently
+   * worse). `polygons` are the placed
    * outer outlines in usable-area coordinates of each
    * part's sheet (present only when chosen is true_shape)
    * — plan()'s polygon-aware spacing re-check reads them,
