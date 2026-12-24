@@ -2904,7 +2904,15 @@ export function validateStockJob(
   const tp = job["toolpaths"] as { operations?: unknown[] } | undefined;
   const rawOps = Array.isArray(tp?.operations) ? tp.operations : [];
   if (!rawOps.length) return null;
-  const entries: ToolpathEntryIn[] = rawOps
+  return validateStockWithEntries(
+    jobDir, prep, simGrid, loaded, validationEntriesFromOps(rawOps));
+}
+
+/** The check-B entry shape read off raw toolpath operations
+ * (validateStockJob's mapping, shared with the per-sheet
+ * check B in sim_verify so both read ops identically). */
+export function validationEntriesFromOps(rawOps: unknown[]): ToolpathEntryIn[] {
+  return rawOps
     .filter((o): o is Record<string, unknown> => typeof o === "object" && o !== null)
     .map((o) => ({
       layer: typeof o["layer"] === "string" ? o["layer"] : "",
@@ -2915,7 +2923,6 @@ export function validateStockJob(
       z_bottom_mm: typeof o["z_bottom_mm"] === "number" ? o["z_bottom_mm"] : undefined,
       moves: Array.isArray(o["moves"]) ? (o["moves"] as ToolpathMoveIn[]) : undefined,
     }));
-  return validateStockWithEntries(jobDir, prep, simGrid, loaded, entries);
 }
 
 /** Check B with caller-supplied entries + loaded geometry

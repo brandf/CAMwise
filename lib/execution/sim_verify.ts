@@ -68,7 +68,7 @@ import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS } from "./sim_prepass.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
 import { toolpathsSha256 } from "./toolpaths_hash.ts";
-import { validateStockJob, gcHint } from "./sim_validate.ts";
+import { validateStockJob, validateStockWithEntries, validationEntriesFromOps, gcHint } from "./sim_validate.ts";
 import { jobNeedsSideBVerify, verifySideBSim } from "./side_b_sim.ts";
 import { mkdirSync, openSync, writeSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -890,22 +890,35 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
 
     const tp = simJob.toolpaths as { operations: OpEntry[]; skipped: { layer: string; loop: number; reason: string }[]; step_overcut?: unknown };
 
-    // Per-setup check A (v428basepinadjudicate): a two-sided
-    // job's side-A and side-B programs live in different
-    // frames (side B mirrored through the flip datum), so
+    // Per-frame check A: a frame is one (setup, sheet) pair.
+    // Per-setup (v428basepinadjudicate): a two-sided job's
+    // side-A and side-B programs live in different frames
+    // (side B mirrored through the flip datum), so
     // simulating/verdicting both setups in one grid + one F
     // superimposes mirror-image points: a side-A cut gouges
     // a side-B expectation wherever the frames overlap in
     // sheet coordinates (measured: rect side-B e2e, P01
     // side-A through-drill disc vs P02 mirrored side-B tab
     // strip, 318 false gouge columns worst 3 mm, side_b_sim
-    // residual clean). When side-B layers/ops are present,
-    // heights and F are built per setup (interval sim of
-    // that setup's moves only, same grid/pitch mapping as
-    // the merged replay above) and every layer probe +
-    // the global no-gouge check verdicts in its own frame.
-    // The merged grid/seek log above is unchanged (playback
-    // record); one-sided jobs take the identical path.
+    // residual clean). Per-sheet (v428sheetsimsep): a
+    // multi-sheet job's sheets share per-sheet coordinates,
+    // so one grid + one F superimposes sheets at the same
+    // XY — measured on two 60x40 plates, D10 drill depth 2
+    // on sheet 1 vs depth 6 on sheet 2 at the same layout
+    // XY: removing sheet 1's drill ops verified
+    // ok/verified true (sheet 2's deeper drill covered
+    // sheet 1's expectation in the merged heights, F, and
+    // check-B overlay), and check B masked sheet 1's
+    // pocket-corner extra the same way. When side-B
+    // layers/ops or multiple sheets are present, heights
+    // and F are built per frame (interval sim of that
+    // frame's moves only, same grid/pitch mapping as the
+    // merged replay above, one frame at a time so peak
+    // memory stays one heights + one F) and every layer
+    // probe + the global no-gouge check verdicts in its
+    // own frame. The merged grid/seek log above is
+    // unchanged (playback record); single-sheet one-sided
+    // jobs take the identical path and envelope.
     type Setup = "A" | "B";
     const setupOfLayer = (l: { side?: string }): Setup =>
       l.side === "B" ? "B" : "A";
@@ -915,50 +928,146 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const perSetup = loaded.layers.some((l) => l.side === "B")
       && (tp.operations ?? []).some(
         (o) => (o as { side?: unknown }).side === "B");
-    let heightsBySetup: Record<Setup, Float32Array> | null = null;
-    let fBySetup: Record<Setup, Float32Array> | null = null;
-    let mergedHeights: Float32Array | null = null;
-    if (perSetup) {
-      mergedHeights = Float32Array.from(grid.heights);
-      const heightsFor = (setup: Setup): Float32Array => {
-        const opRemap = new Map<number, number>();
-        const operations = flat.operations.filter((op) => {
-          if (opSetup(op.index) !== setup) return false;
-          opRemap.set(op.index, opRemap.size);
-          return true;
-        });
-        const moves = flat.moves
-          .filter((m) => opRemap.has(m.opIndex))
-          .map((m, i) => ({ ...m, index: i, opIndex: opRemap.get(m.opIndex)! }));
-        const subFlat: FlatToolpaths = {
-          moves, operations,
-          totalSeconds: flat.totalSeconds,
-          clearanceZ: flat.clearanceZ,
-          timeAtMoveStart: flat.timeAtMoveStart,
-        };
-        const setupGrid = createSimGrid(
-          prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
-        simulateRangeIntervals(
-          setupGrid, subFlat, tools, 0, moves.length, null, signal);
-        const fine = gridToHeights(setupGrid);
-        return setupGrid.nx === grid.nx && setupGrid.ny === grid.ny
-          ? fine
-          : downsampleHeights(fine, setupGrid.nx, setupGrid.ny, grid.nx, grid.ny);
-      };
-      heightsBySetup = { A: heightsFor("A"), B: heightsFor("B") };
-      const freshF = (): Float32Array => {
-        const f = new Float32Array(grid.heights.length);
-        f.fill(grid.topMm);
-        return f;
-      };
-      fBySetup = { A: freshF(), B: freshF() };
+    // Sheet assignment is canonical job.sheets[].parts (the
+    // gcode sheetContexts rule): an operation/layer on no
+    // sheet, a part on two sheets, or a layout sheet that
+    // disagrees refuses by name — never superimposed into
+    // another sheet's verdict, never dropped.
+    const rawSheets = Array.isArray(job.sheets) ? job.sheets : [];
+    const multiSheet = rawSheets.length > 1;
+    const sheetOfPart = new Map<string, number>();
+    const sheetIndexes: number[] = [];
+    const layerByName = new Map(loaded.layers.map((l) => [l.layer, l]));
+    if (multiSheet) {
+      const unassigned = (what: string): never => fail(
+        "sim_multi_sheet_unassigned",
+        `${what} on a ${rawSheets.length}-sheet job — sim verify will not guess its sheet, drop it, or merge it into another sheet's verdict; re-plan the job`,
+      );
+      for (const raw of rawSheets) {
+        const sheet = raw as { index?: unknown; parts?: unknown };
+        if (typeof sheet.index !== "number" || !Number.isInteger(sheet.index)
+          || !Array.isArray(sheet.parts)) {
+          unassigned("a sheets[] entry carries no integer index / parts list");
+        }
+        const index = sheet.index as number;
+        if (sheetIndexes.includes(index)) {
+          unassigned(`sheet index ${index} is declared twice`);
+        }
+        sheetIndexes.push(index);
+        for (const name of sheet.parts as unknown[]) {
+          if (typeof name !== "string") {
+            unassigned(`sheet ${index + 1} lists a non-string part`);
+          }
+          if (sheetOfPart.has(name as string)) {
+            unassigned(
+              `part ${name} is assigned to both sheet ${sheetOfPart.get(name as string)! + 1} and sheet ${index + 1}`,
+            );
+          }
+          sheetOfPart.set(name as string, index);
+        }
+      }
+      for (const entry of (job.layout ?? []) as { name?: unknown; sheet?: unknown }[]) {
+        if (typeof entry.name === "string" && typeof entry.sheet === "number"
+          && sheetOfPart.get(entry.name) !== entry.sheet) {
+          unassigned(
+            `layout places part ${entry.name} on sheet ${entry.sheet + 1} but sheets[] assigns it to ${sheetOfPart.has(entry.name) ? `sheet ${sheetOfPart.get(entry.name)! + 1}` : "no sheet"}`,
+          );
+        }
+      }
+      for (const l of loaded.layers) {
+        if (l.part === null || !sheetOfPart.has(l.part)) {
+          unassigned(
+            `layer ${l.layer} (part ${JSON.stringify(l.part)}) is assigned to no sheet`,
+          );
+        }
+      }
+      for (const op of tp.operations ?? []) {
+        const layer = layerByName.get(op.layer);
+        if (!layer || layer.part === null || !sheetOfPart.has(layer.part)) {
+          unassigned(
+            `toolpath operation on layer ${JSON.stringify(op.layer)} is assigned to no sheet`,
+          );
+        }
+      }
+      sheetIndexes.sort((a, b) => a - b);
     }
+    type Frame = { setup: Setup; sheet: number | null; key: string };
+    const frameKey = (setup: Setup, sheet: number | null): string =>
+      `${setup}:${sheet ?? ""}`;
+    const sheetOfLayer = (l: { part: string | null }): number | null =>
+      multiSheet && l.part !== null ? sheetOfPart.get(l.part) ?? null : null;
+    const frameOfLayer = (l: { side?: string; part: string | null }): Frame => {
+      const setup = setupOfLayer(l);
+      const sheet = sheetOfLayer(l);
+      return { setup, sheet, key: frameKey(setup, sheet) };
+    };
+    const opFrame = (i: number): Frame => {
+      const setup = opSetup(i);
+      const layer = layerByName.get(tp.operations[i]?.layer ?? "");
+      const sheet = layer ? sheetOfLayer(layer) : null;
+      return { setup, sheet, key: frameKey(setup, sheet) };
+    };
+    const perFrame = perSetup || multiSheet;
+    const frames: Frame[] = [];
+    if (!perFrame) {
+      frames.push({ setup: "A", sheet: null, key: frameKey("A", null) });
+    } else {
+      const seen = new Map<string, Frame>();
+      const addFrame = (f: Frame): void => {
+        if (!seen.has(f.key)) seen.set(f.key, f);
+      };
+      for (const l of loaded.layers) addFrame(frameOfLayer(l));
+      (tp.operations ?? []).forEach((_, i) => addFrame(opFrame(i)));
+      frames.push(...[...seen.values()].sort((a, b) =>
+        a.setup === b.setup
+          ? (a.sheet ?? -1) - (b.sheet ?? -1)
+          : a.setup === "A" ? -1 : 1));
+    }
+    const mergedHeights: Float32Array | null = perFrame
+      ? Float32Array.from(grid.heights) : null;
+    const heightsForFrame = (frame: Frame): Float32Array => {
+      const opRemap = new Map<number, number>();
+      const operations = flat.operations.filter((op) => {
+        if (opFrame(op.index).key !== frame.key) return false;
+        opRemap.set(op.index, opRemap.size);
+        return true;
+      });
+      const moves = flat.moves
+        .filter((m) => opRemap.has(m.opIndex))
+        .map((m, i) => ({ ...m, index: i, opIndex: opRemap.get(m.opIndex)! }));
+      const subFlat: FlatToolpaths = {
+        moves, operations,
+        totalSeconds: flat.totalSeconds,
+        clearanceZ: flat.clearanceZ,
+        timeAtMoveStart: flat.timeAtMoveStart,
+      };
+      const frameGrid = createSimGrid(
+        prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
+      simulateRangeIntervals(
+        frameGrid, subFlat, tools, 0, moves.length, null, signal);
+      const fine = gridToHeights(frameGrid);
+      return frameGrid.nx === grid.nx && frameGrid.ny === grid.ny
+        ? fine
+        : downsampleHeights(fine, frameGrid.nx, frameGrid.ny, grid.nx, grid.ny);
+    };
+    // Per-sheet check-A verdicts for the envelope (multi-
+    // sheet only; single-sheet carries no sheet_sim section).
+    type SheetStat = {
+      sheet: number; gougeColumns: number; boundaryColumns: number;
+      worstGougeMm: number; probes: number; failedProbes: number;
+    };
+    const sheetStats = new Map<number, SheetStat>(
+      sheetIndexes.map((sheet) => [sheet, {
+        sheet, gougeColumns: 0, boundaryColumns: 0,
+        worstGougeMm: 0, probes: 0, failedProbes: 0,
+      }]),
+    );
 
     // Intended-floor map F (init = stock top: uncovered = uncut).
-    // Per-setup jobs rebind F (and grid.heights) per layer below.
-    let F = fBySetup ? fBySetup.A : new Float32Array(grid.heights.length);
-    if (!fBySetup) F.fill(grid.topMm);
-    let currentSetup: Setup = "A";
+    // Rebound fresh per frame in the frame loop below.
+    let F = new Float32Array(grid.heights.length);
+    F.fill(grid.topMm);
+    let currentFrame: Frame = frames[0]!;
     const entriesByLayer = new Map<string, OpEntry[]>();
     for (const op of tp.operations ?? []) {
       if (!entriesByLayer.has(op.layer)) entriesByLayer.set(op.layer, []);
@@ -1002,7 +1111,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       };
     });
 
-    const results: LayerResult[] = [];
+    const results: LayerResult[] = new Array(loaded.layers.length);
     let totalProbes = 0, totalFailed = 0;
     // B24: the overcut walls (the offset loops F was built from)
     // are walls too — the boundary excuse must know them, or the
@@ -1011,717 +1120,734 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // 10 columns within 0.01 mm of the offset wall, cut 1.5 mm
     // below an F that says uncut). Collected during the F build,
     // consumed by the global check's boundary set below.
-    const overcutWalls: { pts: Pt[]; setup: Setup }[] = [];
+    const overcutWalls: { pts: Pt[]; frame: string }[] = [];
     // Step-overcut excuse regions are frame-bound too: a
-    // declared into region from the other setup must not
-    // lower this setup's F (same cross-frame rule as above).
-    const setupByLayerName = new Map(
-      loaded.layers.map((l) => [l.layer, setupOfLayer(l)]));
-    const stepOvercutLayersFor = (setup: Setup): StepOvercutLayerInfo[] =>
-      perSetup
+    // declared into region from another frame must not
+    // lower this frame's F (same cross-frame rule as above).
+    const frameByLayerName = new Map(
+      loaded.layers.map((l) => [l.layer, frameOfLayer(l).key]));
+    const stepOvercutLayersFor = (frame: Frame): StepOvercutLayerInfo[] =>
+      perFrame
         ? stepOvercutLayers.filter(
-            (l) => setupByLayerName.get(l.layer) === setup)
+            (l) => frameByLayerName.get(l.layer) === frame.key)
         : stepOvercutLayers;
-
-    for (const jl of loaded.layers) {
-      // Cancellation lands per layer (V4.10 slice C) — the
-      // sweep itself checks every 1024 moves via simulateRange.
-      throwIfCancelled(signal);
-      currentSetup = setupOfLayer(jl);
-      if (fBySetup && heightsBySetup) {
-        F = fBySetup[currentSetup];
-        grid.heights.set(heightsBySetup[currentSetup]);
-      }
-      const entries = entriesByLayer.get(jl.layer) ?? [];
-      const skipped = skippedByLayer.get(jl.layer) ?? new Set<number>();
-      const res: LayerResult = {
-        layer: jl.layer, operation: entries[0]?.operation ?? jl.operation ?? null,
-        floor_mm: null, probes: 0, failed: 0, worst_mm: 0, note: null,
-        overcut_mm_per_side: overcutByLayer.get(jl.layer) ?? 0,
-      };
-      results.push(res);
-      if (!entries.length) {
-        res.note = inlayMaleSet.has(jl.layer)
-          ? "inlay male plug — declared separate plug stock, ops excluded from the female stock sim (see inlay_pair_sim)"
-          : "no toolpaths entries — must stay uncut (the global check enforces it)";
-        continue;
-      }
-      const floor = Math.min(...entries.map((e) => e.z_bottom_mm));
-      res.floor_mm = floor;
-      const op = entries[0].operation;
-      const loopPts = jl.loops.map((loop) => loopPoints(loop));
-      // Fine-sampled loops for the F build (fill + outline spans):
-      // the chord polygon must track the true loop to a sagitta,
-      // not to 5 deg, or the wall band is mis-covered (see
-      // loopPointsFine). Probes keep the 5-deg points — their inset
-      // (R + 2*pitch) dwarfs the sampling error.
-      const loopPtsFineList = jl.loops.map((loop) => loopPointsFine(loop, pitch));
-      // Tool radii across the layer's entries (rough + finish may
-      // differ — the smallest defines what is reachable).
-      let rMin = Infinity;
-      for (const e of entries) {
-        const t = tools.get(e.tool_id);
-        if (t) rMin = Math.min(rMin, t.radiusMm);
-      }
-      if (!Number.isFinite(rMin)) {
-        fail("tool_unknown", `layer ${jl.layer} uses a tool with no resolved profile`);
-      }
-
-      if (op === "pocket" || op === "facing") {
-        // Fill the non-skipped closed loops (even-odd: islands
-        // are holes automatically). A skipped loop stays uncut.
-        // A facing layer fills its part outline with floor = the
-        // part top (the entries' z_bottom_mm) — without this the
-        // faced region keeps F = stock top and the sim (cut to
-        // the part top) fails the global no-gouge check there.
-        const polys: Pt[][] = [];
-        const overcut = overcutByLayer.get(jl.layer) ?? 0;
-        jl.loops.forEach((loop, li) => {
-          if (!loop.closed || skipped.has(li)) return;
-          if (overcut > 0) {
-            // B24: the tool overcut this pocket's walls by
-            // `overcut` per side, so the intended floor covers the
-            // overcut region too — outer loops outward, island
-            // loops (odd containment depth) inward. A loop the
-            // offset degenerates (null) keeps its design shape, so
-            // the job fails loudly on gouge, never silently.
-            const depth = jl.loops.reduce(
-              (n, other, oi) => n + (oi !== li && pointInPolygon(loopPts[li]![0]!.x, loopPts[li]![0]!.y, loopPts[oi]!) ? 1 : 0), 0);
-            const shifted = offsetLoop(loop, depth % 2 === 1 ? -overcut : overcut);
-            // The offset wall joins the boundary set (see
-            // overcutWalls): a column within the boundary band of
-            // the effective wall is a boundary column, exactly as
-            // for a design wall.
-            const shiftedPts = shifted ? loopPointsFine({ segs: shifted }, pitch) : loopPtsFineList[li]!;
-            if (shifted) overcutWalls.push({ pts: shiftedPts, setup: currentSetup });
-            polys.push(shiftedPts);
-          } else {
-            polys.push(loopPtsFineList[li]!);
-          }
-        });
-        fillEvenOdd(grid, F, polys, floor);
-        // F13: a declared step overcut from this pocket lowers F
-        // to this floor inside the deeper into region within
-        // maxMm of the source loop (see applyDeclaredStepOvercut).
-        if (op === "pocket") {
-          applyDeclaredStepOvercut(grid, F, tp.step_overcut, {
-            layer: jl.layer, operation: jl.operation, part: jl.part,
-            floorMm: floor,
-            loops: jl.loops.filter((loop, li) => loop.closed && !skipped.has(li)),
-          }, stepOvercutLayersFor(currentSetup));
-        }
-        if (!polys.length) {
-          res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
-          continue;
-        }
-        // Probes: interior points inset by R + 2*pitch from every
-        // wall (outer + islands) — the tool centre can reach there,
-        // so the floor must be reached. Cap 2000 per layer.
-        const inset = rMin + 2 * pitch;
-        const cand: Pt[] = [];
-        let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
-        for (const poly of polys) for (const p of poly) {
-          if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
-          if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
-        }
-        const step = 0.5;
-        const insetIndex = loopPts.map((pts) => simPolyIndex(pts, inset));
-        for (let y = yLo + step / 2; y <= yHi; y += step) {
-          const crossings = polys.map((poly) => loopRowCrossings(poly, y));
-          for (let x = xLo + step / 2; x <= xHi; x += step) {
-            const p = { x, y };
-            let insideCount = 0;
-            for (const xs of crossings) if (insideCrossings(xs, x)) insideCount++;
-            if (insideCount % 2 === 0) continue;
-            let ok = true;
-            for (let li = 0; li < loopPts.length; li++) {
-              const near = insetIndex[li]?.within(p, inset, true)
-                ?? distToLoop(p, loopPts[li]!) <= inset;
-              if (near) { ok = false; break; }
-            }
-            if (ok) cand.push(p);
-          }
-        }
-        const stride = Math.max(1, Math.ceil(cand.length / 2000));
-        for (let k = 0; k < cand.length; k += stride) {
-          const p = cand[k];
-          const h = heightAt(grid, p.x, p.y);
-          res.probes++;
-          if (h > floor + tol) {
-            res.failed++;
-            if (h - floor > res.worst_mm) res.worst_mm = h - floor;
-            if (process.env.SIM_VERIFY_DEBUG) {
-              console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${floor.toFixed(2)} sim h=${h.toFixed(2)}`);
-            }
-          }
-        }
-        if (!res.probes) res.note = "no interior probe point fits (pocket too small for the tool to reach an inset point)";
-      } else if (op === "drill" || op === "bore") {
-        jl.loops.forEach((loop, li) => {
-          if (!loop.closed || skipped.has(li)) return;
-          const pts = loopPts[li];
-          let cx = 0, cy = 0;
-          for (const p of pts) { cx += p.x; cy += p.y; }
-          cx /= pts.length; cy /= pts.length;
-          let r = 0;
-          for (const p of pts) r += Math.hypot(p.x - cx, p.y - cy);
-          r /= pts.length;
-          // expand=true: the host floor path (see fillDisc's doc
-          // comment — the same pitch/2 convention as
-          // rasteriseCapsule's expand on the profile-kerf path).
-          fillDisc(grid, F, cx, cy, r, floor, true);
-          // Probes: centre + 4 points at r/2.
-          const probes: Pt[] = [
-            { x: cx, y: cy },
-            { x: cx + r / 2, y: cy }, { x: cx - r / 2, y: cy },
-            { x: cx, y: cy + r / 2 }, { x: cx, y: cy - r / 2 },
-          ];
-          for (const p of probes) {
-            const h = heightAt(grid, p.x, p.y);
-            res.probes++;
-            if (h > floor + tol) {
-              res.failed++;
-              if (h - floor > res.worst_mm) res.worst_mm = h - floor;
-            }
-          }
-        });
-        if (!res.probes) res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
-      } else if (op === "vcarve") {
-        // The intended surface is the V-groove: at a point inside a
-        // non-skipped closed loop the floor is zTop − min(clearance /
-        // tan(θ/2), hMax) — the depth rule (vcarveFloorMm), the same
-        // surface the generator's centerline passes and flat clearing
-        // cut. A skipped loop stays uncut (F keeps the stock top).
-        // The layer's floor (res.floor_mm, the min entry bottom) is
-        // only the flat's depth — the per-column floor is the groove
-        // surface, so the probes below compare against the groove
-        // floor at each probe point, not the flat.
-        // The V-bit is the first entry whose tool resolves to one
-        // (V4.25 F1: the flat-clearing entry carries an endmill, so
-        // entries[0] is the V-bit only when the loop has a
-        // centerline pass first — a pure-wide loop with a collapsed
-        // offset puts the endmill raster first).
-        const vbitEntry = entries.find((e) => {
-          const t = tools.get(e.tool_id);
-          return !!t && t.kind === "v-bit" && typeof t.angleDeg === "number";
-        });
-        const tool = vbitEntry ? tools.get(vbitEntry.tool_id) : undefined;
-        if (!vbitEntry || !tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
-          fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
-        } else {
-          const angleDeg = tool.angleDeg;
-          const diaMm = tool.diameterMm;
-          const zTop = vbitEntry.z_top_mm;
-          jl.loops.forEach((loop, li) => {
-            if (!loop.closed || skipped.has(li)) return;
-            fillVCarve(
-              grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop,
-              jl.inlay_plug ? grid.topMm : undefined,
-            );
-          });
-          // Probes: 0.5 mm lattice over the loops' bbox, inset 1 mm
-          // from every wall (the wall band is the global check's
-          // business — a probe on the wall reads the chord sagitta,
-          // not the groove). Expected = the groove floor at the
-          // probe's own clearance to its containing loop. Cap 2000
-          // per layer, mirroring the pocket branch.
-          const inset = 1;
-          const cand: { p: Pt; floor: number }[] = [];
-          let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
-          for (const poly of loopPtsFineList) for (const p of poly) {
-            if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
-            if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
-          }
-          const step = 0.5;
-          const exactIndex = jl.loops.map((loop) =>
-            simLoopIndex(loop.segs, Math.max(inset, diaMm / 2)));
-          for (let y = yLo + step / 2; y <= yHi; y += step) {
-            const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
-            for (let x = xLo + step / 2; x <= xHi; x += step) {
-              const p = { x, y };
-              let containing: number | null = null;
-              for (let li = 0; li < jl.loops.length; li++) {
-                if (jl.loops[li]!.closed && !skipped.has(li) && insideCrossings(crossings[li]!, x)) {
-                  containing = li;
-                  break;
-                }
-              }
-              if (containing === null) continue;
-              let ok = true;
-              for (let li = 0; li < jl.loops.length; li++) {
-                if (!jl.loops[li]!.closed || skipped.has(li)) continue;
-                const near = exactIndex[li]?.within(p, inset, true)
-                  ?? distToLoopExact(p, jl.loops[li]!) <= inset;
-                if (near) { ok = false; break; }
-              }
-              if (!ok) continue;
-              const clearance = exactIndex[containing]?.capped(p, diaMm / 2)
-                ?? distToLoopExact(p, jl.loops[containing]!);
-              cand.push({ p, floor: vcarveFloorMm(clearance, angleDeg, diaMm, zTop) });
-            }
-          }
-          const stride = Math.max(1, Math.ceil(cand.length / 2000));
-          for (let k = 0; k < cand.length; k += stride) {
-            const { p, floor: expFloor } = cand[k]!;
-            const h = heightAt(grid, p.x, p.y);
-            res.probes++;
-            if (h > expFloor + tol) {
-              res.failed++;
-              if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
-              if (process.env.SIM_VERIFY_DEBUG) {
-                console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
-              }
-            }
-          }
-          if (!res.probes) res.note = "no probe point fits (groove too narrow for a 1 mm wall inset)";
-        }
-      } else if (op === "profile") {
-        // Through-cut slots are centred on the outline; outer
-        // profiles run at tool radius outside it (the generator's
-        // rule, mirrored here: /THROUGH_CUT/ in the layer name).
-        const isThroughCut = /THROUGH_CUT/.test(jl.layer);
-        const outlinePolys: Pt[][] = [];
-        jl.loops.forEach((loop, li) => {
-          if (loop.closed) outlinePolys.push(loopPtsFineList[li]);
-        });
-        const outside = isThroughCut ? null : outlineSpansByRow(grid, outlinePolys);
-        // Bottom pass = the entry carrying tabs, else the lowest z.
-        const bottom = entries.find((e) => e.tabs !== null)
-          ?? entries.reduce((a, b) => ((a.z_mm ?? Infinity) < (b.z_mm ?? Infinity) ? a : b));
-        const bottomTool = tools.get(bottom.tool_id);
-        if (!bottomTool) fail("tool_unknown", `layer ${jl.layer} uses tool ${bottom.tool_id} with no resolved profile`);
-        const R = bottomTool.radiusMm;
-        // Kerf from every pass's feed/arc moves (rapids excluded:
-        // a rapid's capsule is air, not a cut — rasterising it
-        // would erase the no-stray-cut check under its path).
-        // flat.moves carry opIndex = the index into
-        // toolpaths.operations, so moves per entry are a filter.
-        // The capsule is rasterised WITHOUT subtracting the outline
-        // spans: the offset contour sits exactly one tool radius
-        // outside the loop, so the capsule never goes inside the
-        // part except for the chord-sagitta strip (up to pitch/4)
-        // at the loop itself — and the sim genuinely cuts that
-        // strip (its chords sag the same way). Subtracting the
-        // outline removes exactly the strip the sim cuts and
-        // manufactures a false gouge around every circular profile.
-        const opIndex = new Map<OpEntry, number>();
-        tp.operations.forEach((e, i) => opIndex.set(e, i));
-        const movesOf = (e: OpEntry): FlatMove[] => {
-          const idx = opIndex.get(e);
-          return flat.moves.filter((m) => m.opIndex === idx);
-        };
-        for (const e of entries) {
-          const moves = movesOf(e);
-          for (const m of moves) {
-            if (m.t === "rapid") continue;
-            const pts = sampleMove(m, stepFor(m, pitch));
-            // expand=true: the host floor path (see rasteriseCapsule's
-            // doc comment — the kernel verifier's moveBasedF keeps the
-            // exact capsule).
-            rasteriseCapsule(grid, F, pts, R, floor, null, "min", null, true);
-          }
-        }
-        // Tabs: the bottom pass rides at floor + thickness over the
-        // tab spans (vertical lifts at the span boundaries in the
-        // moves, then level contour segments at floor + thickness).
-        // A tab segment is one that sits LEVEL at exactly the tab
-        // height — merely being above the floor is NOT a tab: the
-        // bottom pass also reaches the contour by a helical descent
-        // that traverses the whole kerf while descending, and
-        // mistaking the descent for tabs raises F to the tab height
-        // across the whole kerf (a real bug this verifier had:
-        // 877k false gouge columns before this condition).
-        // The tab survives only where no other move cut below the
-        // tab height: the lift/drop discs at the span ends (at the
-        // floor) reach one tool radius into the span, and the
-        // non-tab segments cut the kerf to the floor on both sides
-        // of it. So the tab mask is the tab atoms' capsules MINUS
-        // the capsules of every move that dips below the tab height
-        // (this layer's own entries only — pockets and drills cut
-        // inside the part and cannot reach the profile kerf).
-        // A two-sided probe at each atom's middle then checks the
-        // tab EXISTS at the tab height: a one-sided probe (h <=
-        // tabZ) passes when the tab is cut away to 0, which is
-        // exactly the failure the old generator had (its lifts sat
-        // at the span boundaries, so the end discs ate the whole
-        // 5 mm span under a 6.35 mm tool).
-        if (bottom.tabs) {
-          const thick = bottom.tabs.thickness_mm;
-          const tabZ = floor + thick;
-          let tabSkipped = 0;
-          const cutBelowTab = new Uint8Array(grid.heights.length);
-          for (const e of entries) {
-            for (const m of movesOf(e)) {
-              if (m.t !== "rapid" && Math.min(m.start.z, m.end.z) < tabZ - 1e-9) {
-                rasteriseCapsuleMask(grid, cutBelowTab, sampleMove(m, stepFor(m, pitch)), R);
-              }
-            }
-          }
-          // Maximal runs of level segments at tabZ in the bottom
-          // entry = the tab atoms (the generator lifts one radius
-          // outside each span, so an atom spans the plan span plus
-          // one radius on each side, and its middle is the span
-          // middle — safely clear of the lift/drop discs).
-          const moves = movesOf(bottom);
-          const tabAtoms: { x: number; y: number }[][] = [];
-          let run: { x: number; y: number }[] = [];
-          const flush = () => { if (run.length >= 2) tabAtoms.push(run); run = []; };
-          for (const m of moves) {
-            if (m.t === "rapid") { flush(); continue; }
-            const pts = sampleMove(m, stepFor(m, pitch));
-            for (let k = 0; k + 1 < pts.length; k++) {
-              const a = pts[k], b = pts[k + 1];
-              if (Math.abs(a.z - b.z) < 1e-9
-                && Math.abs(a.z - tabZ) < 0.01 && Math.abs(b.z - tabZ) < 0.01) {
-                if (!run.length) run.push(a);
-                run.push(b);
-              } else {
-                flush();
-              }
-            }
-          }
-          flush();
-          for (const atom of tabAtoms) {
-            for (let k = 0; k + 1 < atom.length; k++) {
-              rasteriseCapsule(grid, F, [atom[k], atom[k + 1]], R, thick, outside, "max", cutBelowTab);
-            }
-            // The atom's middle is the point at half its arclength
-            // — NOT atom[len/2]: a line segment samples to 2 points,
-            // so atom[len/2] is the segment's END (the drop point,
-            // cut to the floor), and the two-sided probe fails
-            // spuriously on a healthy tab. (The container's atoms
-            // are arcs with many points, so this never showed there.)
-            let total = 0;
-            for (let k = 0; k + 1 < atom.length; k++) total += Math.hypot(atom[k + 1].x - atom[k].x, atom[k + 1].y - atom[k].y);
-            let mid = atom[atom.length - 1];
-            if (total > 0) {
-              let acc = 0;
-              for (let k = 0; k + 1 < atom.length; k++) {
-                const segLen = Math.hypot(atom[k + 1].x - atom[k].x, atom[k + 1].y - atom[k].y);
-                if (acc + segLen >= total / 2) {
-                  const t = segLen > 0 ? (total / 2 - acc) / segLen : 0;
-                  mid = {
-                    x: atom[k].x + t * (atom[k + 1].x - atom[k].x),
-                    y: atom[k].y + t * (atom[k + 1].y - atom[k].y),
-                  };
-                  break;
-                }
-                acc += segLen;
-              }
-            }
-            // A tab atom on an outer profile sits on the offset
-            // contour — outside the stock when the part IS the sheet
-            // (the machined plate). There is no stock there to
-            // probe; heightAt would clamp it to the edge column and
-            // fail spuriously. Skip it (counted, not hidden).
-            if (mid.x < grid.x0 || mid.x >= grid.x0 + grid.nx * grid.pitchMm
-              || mid.y < grid.y0 || mid.y >= grid.y0 + grid.ny * grid.pitchMm) {
-              tabSkipped++;
-              continue;
-            }
-            // Only probe atoms long enough to be a tab. The bottom
-            // entry's helical descent and the tabbed traversal's
-            // boundary splits leave hairline level fragments at the
-            // tab height (0.02–0.06 mm) that are not tabs — a ramp
-            // crossing z=1, or a sub-segment sliver — and the tool
-            // cuts straight through them to the floor, so a
-            // two-sided probe on one fails by the full tab
-            // thickness (Kookabus P02 through-cut: 20 such
-            // fragments vs 3 real 5.5 mm tabs). A real tab is
-            // length_mm long (plus the tool-radius extension), so
-            // an atom under half the tab length is a fragment.
-            const minTabLen = (bottom.tabs?.length_mm ?? 0) * 0.5;
-            if (total < minTabLen) continue;
-            const h = heightAt(grid, mid.x, mid.y);
-            res.probes++;
-            if (Math.abs(h - tabZ) > tol) {
-              res.failed++;
-              if (Math.abs(h - tabZ) > res.worst_mm) res.worst_mm = Math.abs(h - tabZ);
-              if (process.env.SIM_VERIFY_DEBUG) {
-                console.error(`[debug] failed tab probe ${jl.layer}: atom ${tabAtoms.indexOf(atom)} mid=(${mid.x.toFixed(2)},${mid.y.toFixed(2)}) expected tabZ=${tabZ.toFixed(2)} sim h=${h.toFixed(2)} atomLen=${total.toFixed(2)}`);
-              }
-            }
-          }
-          if (process.env.SIM_VERIFY_DEBUG) {
-            console.error(`[debug] ${jl.layer}: tabAtoms=${tabAtoms.length} tabZ=${tabZ} R=${R}`);
-          }
-          res.note = `${bottom.tabs.count} tab(s) of ${thick} mm on the bottom pass${tabSkipped ? `; ${tabSkipped} tab probe(s) outside the stock (part is the sheet), skipped` : ""}`;
-        }
-        // Probes: bottom-pass toolpath points (expected = the
-        // move's Z there — floor, or the tab height over a tab).
-        // Points outside the stock are skipped (an outer profile's
-        // tool centre sits a radius outside the part, which is
-        // outside the sheet when the part IS the sheet — there is
-        // no stock there to probe, and heightAt would clamp to the
-        // uncut edge column and fail spuriously).
-        const probes: { x: number; y: number; z: number }[] = [];
-        const moves = movesOf(bottom);
-        let lastKept: { x: number; y: number } | null = null;
-        let skippedOut = 0;
-        for (const m of moves) {
-          if (m.t === "rapid") continue;
-          const pts = sampleMove(m, stepFor(m, pitch));
-          for (const p of pts) {
-            if (p.x < grid.x0 || p.x >= grid.x0 + grid.nx * grid.pitchMm
-              || p.y < grid.y0 || p.y >= grid.y0 + grid.ny * grid.pitchMm) { skippedOut++; continue; }
-            if (!lastKept || Math.hypot(p.x - lastKept.x, p.y - lastKept.y) >= 2) {
-              probes.push(p);
-              lastKept = p;
-            }
-          }
-        }
-        for (const p of probes.slice(0, 2000)) {
-          const h = heightAt(grid, p.x, p.y);
-          res.probes++;
-          // The expected height is the move's Z, raised to the
-          // intended floor F at that point: a probe on a z=0 move
-          // that sits inside a tab's disc (within a tool radius of
-          // a level segment at the tab height) is cut to the tab
-          // height, not the floor, and F already encodes the tabs
-          // (the tab pass raises F over the tab capsule). Without
-          // the max, such probes fail by exactly the tab thickness
-          // (Kookabus P02 through-cut: 20 probes at 1 mm).
-          const gx = Math.floor((p.x - grid.x0) / grid.pitchMm);
-          const gy = Math.floor((p.y - grid.y0) / grid.pitchMm);
-          const expected = Math.max(p.z, F[gy * grid.nx + gx]);
-          if (h > expected + tol) {
-            res.failed++;
-            if (h - expected > res.worst_mm) res.worst_mm = h - expected;
-            if (process.env.SIM_VERIFY_DEBUG) {
-              console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected z=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
-            }
-          }
-        }
-        if (!res.probes) {
-          res.note = (res.note ? res.note + "; " : "") +
-            (skippedOut > 0
-              ? `no bottom-pass probe points (${skippedOut} sampled point(s) outside the stock — part is the sheet, skipped)`
-              : "no bottom-pass probe points (empty moves)");
-        }
-      } else if (op === "finish") {
-        // V4.15: the finish layer's intended floor IS the
-        // sculpted surface — F = min(F, surface height) over the
-        // footprint, from the shared NURBS evaluator's
-        // per-column sampler (the same surface the generator's
-        // raster rode, so the intended floor and the cut agree
-        // to the column pitch). A finish layer with no entries
-        // never reaches this branch: the no-entries continue
-        // above leaves F at stock top — nothing cuts it, so it
-        // must stay uncut.
-        const surface = jl.surface;
-        if (surface === undefined) {
-          fail("finish_no_surface", `finish layer ${jl.layer} has no surface payload in the loaded geometry`);
-        }
-        // Boundary-controlled finish (v428boundaryraster):
-        // F is the surface only inside the classified trim
-        // boundary; outside it the neighbour floor stands.
-        const finishBoundary = validateFinishBoundary(surface);
-        const cols = sampleSurfaceColumns(surface.nurbs, surface.uv, pitch, pitch, surface.bbox, finishBoundary);
-        if (cols === null) {
-          fail("finish_not_heightfield", `finish layer ${jl.layer}: the surface sampler degenerated (the classifier's heightfield guard passed it, so this is a verifier bug)`);
-        }
-        // cols is a grid over the surface bbox at the sim pitch,
-        // heights[j*nx+i] the minimum surface z in that column
-        // (null where no sample fell — the sampler's pitch is
-        // capped at 0.8x the column pitch, so a null is a hole
-        // in the footprint, not an uncovered column; F keeps
-        // the stock top there and the global check guards it).
-        for (let j = 0; j < cols.ny; j++) {
-          for (let i = 0; i < cols.nx; i++) {
-            const z = cols.heights[j * cols.nx + i];
-            if (z === null) continue;
-            const gx = Math.floor((cols.x0 + i * cols.pitch - grid.x0) / pitch);
-            const gy = Math.floor((cols.y0 + j * cols.pitch - grid.y0) / pitch);
-            if (gx < 0 || gx >= grid.nx || gy < 0 || gy >= grid.ny) continue;
-            const idx = gy * grid.nx + gx;
-            if (z < F[idx]) F[idx] = z;
-          }
-        }
-        // Probes: interior points of the footprint, inset by the
-        // tool radius + 2*pitch from every edge (the pocket
-        // probes' inset rule — the ball's centre at the
-        // footprint edge leaves the edge column half-cut), on a
-        // ~2 mm grid. Expected = the surface height at the probe
-        // (two-sided the same way: the sim must have cut DOWN
-        // to the surface — a probe fails when material the
-        // finish should have removed is still there). The sim's
-        // height at a probe is the surface height at the nearest
-        // raster tangency point (within stepover/2 = 0.25 mm
-        // horizontally), so the slope error is ~0.04 mm on the
-        // gentle dome — inside tol (pitch + 0.05).
-        const R = rMin;
-        const inset = R + 2 * pitch;
-        const [bx0, by0, bx1, by1] = surface.bbox;
-        let probeTotal = 0;
-        for (let y = by0 + inset; y <= by1 - inset + 1e-9; y += 2) {
-          for (let x = bx0 + inset; x <= bx1 - inset + 1e-9; x += 2) {
-            if (x < grid.x0 || x >= grid.x0 + grid.nx * pitch
-              || y < grid.y0 || y >= grid.y0 + grid.ny * pitch) continue;
-            const hit = nurbsSurfaceUvAt(surface.nurbs, surface.uv, x, y);
-            if (hit === null) continue;
-            // Probes only inside the classified boundary —
-            // outside it no finish is required (or flown).
-            if (finishBoundary !== null && !pointInFinishBoundary(finishBoundary, hit[0], hit[1])) continue;
-            const expected = hit[2];
-            const h = heightAt(grid, x, y);
-            res.probes++;
-            probeTotal++;
-            if (h > expected + tol) {
-              res.failed++;
-              if (h - expected > res.worst_mm) res.worst_mm = h - expected;
-              if (process.env.SIM_VERIFY_DEBUG) {
-                console.error(`[debug] failed finish probe ${jl.layer}: (${x.toFixed(2)},${y.toFixed(2)}) expected surface z=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
-              }
-            }
-          }
-        }
-        res.note = `${probeTotal} surface probes (inset ${inset.toFixed(2)} mm), expected = the sculpted surface`;
-      } else {
-        res.note = `unknown operation ${JSON.stringify(op)} — no feature built (the global check still guards it)`;
-      }
-      totalProbes += res.probes;
-      totalFailed += res.failed;
-      if (process.env.SIM_VERIFY_DEBUG) {
-        let covered = 0;
-        for (let i = 0; i < F.length; i++) if (F[i] < grid.topMm) covered++;
-        console.error(`[debug] after ${jl.layer}: covered=${covered} probes=${res.probes} failed=${res.failed}`);
-      }
-    }
-
-    // Global no-gouge: every column >= F - tol, except columns
-    // within the boundary uncertainty band of a loop wall. Both
-    // the sim and the verifier sample arcs as chords (sagitta <=
-    // pitch/4), so at a feature boundary the two disagree by up to
-    // a sagitta: the sim's toolpath chord reaches a sagitta past
-    // the wall, and the fill's chord polygon stops a sagitta short
-    // of it (the span expansion only partly compensates, because a
-    // diagonal chord's sag projects to more than pitch/2 in x).
-    // A column within (sagitta + pitch/2) of a loop wall is
-    // therefore indistinguishable from the sampling error and is
-    // not a gouge. This cannot hide a real defect: a real gouge
-    // (a rapid groove, a ring plowing an island) cuts columns
-    // millimetres from any wall, so it is still flagged by the
-    // columns outside the band. Boundary columns are counted
-    // separately and reported, never silently dropped.
+    // Global no-gouge aggregates across frames (the check
+    // itself runs per frame at the end of the frame loop).
     const sagitta = pitch / 4;
     const boundaryTol = sagitta + pitch / 2;
-    // Per-setup verdicts (see perSetup above): each setup's
-    // heights are checked against that setup's F with that
-    // setup's boundary walls only. One-sided jobs run the
-    // single "A" pass on the merged grid/F, unchanged.
     let gougeColumns = 0;
     let boundaryColumns = 0;
     let worstGouge = 0;
     const gougeSample: string[] = [];
     let gougeSeen = 0;
-    const setupsToCheck: Setup[] = perSetup ? ["A", "B"] : ["A"];
-    for (const setup of setupsToCheck) {
-      const heights = heightsBySetup ? heightsBySetup[setup] : grid.heights;
-      const setupF = fBySetup ? fBySetup[setup] : F;
-      const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number; index?: SimLoopIndex | null }[] = [];
-      const pushWall = (pts: Pt[]) => {
-        if (!pts.length) return;
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-        for (const pt of pts) {
-          if (pt.x < x0) x0 = pt.x;
-          if (pt.x > x1) x1 = pt.x;
-          if (pt.y < y0) y0 = pt.y;
-          if (pt.y > y1) y1 = pt.y;
+
+    for (const frame of frames) {
+      currentFrame = frame;
+      if (perFrame) grid.heights.set(heightsForFrame(frame));
+      F = new Float32Array(grid.heights.length);
+      F.fill(grid.topMm);
+      const sheetStat = frame.sheet !== null
+        ? sheetStats.get(frame.sheet) : undefined;
+      for (const [layerIndex, jl] of loaded.layers.entries()) {
+        if (frameOfLayer(jl).key !== frame.key) continue;
+        // Cancellation lands per layer (V4.10 slice C) — the
+        // sweep itself checks every 1024 moves via simulateRange.
+        throwIfCancelled(signal);
+        const entries = entriesByLayer.get(jl.layer) ?? [];
+        const skipped = skippedByLayer.get(jl.layer) ?? new Set<number>();
+        const res: LayerResult = {
+          layer: jl.layer, operation: entries[0]?.operation ?? jl.operation ?? null,
+          floor_mm: null, probes: 0, failed: 0, worst_mm: 0, note: null,
+          overcut_mm_per_side: overcutByLayer.get(jl.layer) ?? 0,
+        };
+        results[layerIndex] = res;
+        if (!entries.length) {
+          res.note = inlayMaleSet.has(jl.layer)
+            ? "inlay male plug — declared separate plug stock, ops excluded from the female stock sim (see inlay_pair_sim)"
+            : "no toolpaths entries — must stay uncut (the global check enforces it)";
+          continue;
         }
-        loopPtsAll.push({ pts, x0, x1, y0, y1 });
-      };
-      for (const jl of loaded.layers) {
-        if (perSetup && setupOfLayer(jl) !== setup) continue;
-        for (const loop of jl.loops) pushWall(loopPointsFine(loop, pitch));
-      }
-      // B24: the overcut walls join the boundary set — a column
-      // within the band of the effective (offset) wall is a boundary
-      // column, exactly as for a design wall. Without this the
-      // chord-vs-chord disagreement at the offset wall (the sim's
-      // toolpath chord reaches a sagitta past it, the fill's chord
-      // polygon stops a sagitta short) flags knife-edge columns as
-      // gouge.
-      for (const wall of overcutWalls) {
-        if (perSetup && wall.setup !== setup) continue;
-        pushWall(wall.pts);
-      }
-      const isBoundary = (x: number, y: number): boolean => {
-        const pt = { x, y };
-        for (const l of loopPtsAll) {
-          if (x < l.x0 - boundaryTol || x > l.x1 + boundaryTol || y < l.y0 - boundaryTol || y > l.y1 + boundaryTol) continue;
-          if (l.index === undefined) l.index = simPolyIndex(l.pts, boundaryTol);
-          const near = l.index?.within(pt, boundaryTol, false)
-            ?? distToLoop(pt, l.pts) < boundaryTol;
-          if (near) return true;
+        const floor = Math.min(...entries.map((e) => e.z_bottom_mm));
+        res.floor_mm = floor;
+        const op = entries[0].operation;
+        const loopPts = jl.loops.map((loop) => loopPoints(loop));
+        // Fine-sampled loops for the F build (fill + outline spans):
+        // the chord polygon must track the true loop to a sagitta,
+        // not to 5 deg, or the wall band is mis-covered (see
+        // loopPointsFine). Probes keep the 5-deg points — their inset
+        // (R + 2*pitch) dwarfs the sampling error.
+        const loopPtsFineList = jl.loops.map((loop) => loopPointsFine(loop, pitch));
+        // Tool radii across the layer's entries (rough + finish may
+        // differ — the smallest defines what is reachable).
+        let rMin = Infinity;
+        for (const e of entries) {
+          const t = tools.get(e.tool_id);
+          if (t) rMin = Math.min(rMin, t.radiusMm);
         }
-        return false;
-      };
-      const setupTag = perSetup ? `${setup}:` : "";
-      let setupGouge = 0;
-      for (let i = 0; i < heights.length; i++) {
-        const d = heights[i] - setupF[i];
-        if (d < -tol) {
-          const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-          const cx = grid.x0 + (gx + 0.5) * grid.pitchMm;
-          const cy = grid.y0 + (gy + 0.5) * grid.pitchMm;
-          if (isBoundary(cx, cy)) { boundaryColumns++; continue; }
-          gougeColumns++;
-          setupGouge++;
-          if (-d > worstGouge) worstGouge = -d;
-          if (process.env.SIM_VERIFY_DEBUG) {
-            gougeSeen++;
-            // Spread the samples across the grid (every ~75th gouge
-            // column) instead of the first 20 in index order, so the
-            // samples show every region, not just the lowest rows.
-            if (gougeSample.length < 20 && gougeSeen % 75 === 1) {
-              gougeSample.push(`${setupTag}(${cx.toFixed(2)},${cy.toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
+        if (!Number.isFinite(rMin)) {
+          fail("tool_unknown", `layer ${jl.layer} uses a tool with no resolved profile`);
+        }
+
+        if (op === "pocket" || op === "facing") {
+          // Fill the non-skipped closed loops (even-odd: islands
+          // are holes automatically). A skipped loop stays uncut.
+          // A facing layer fills its part outline with floor = the
+          // part top (the entries' z_bottom_mm) — without this the
+          // faced region keeps F = stock top and the sim (cut to
+          // the part top) fails the global no-gouge check there.
+          const polys: Pt[][] = [];
+          const overcut = overcutByLayer.get(jl.layer) ?? 0;
+          jl.loops.forEach((loop, li) => {
+            if (!loop.closed || skipped.has(li)) return;
+            if (overcut > 0) {
+              // B24: the tool overcut this pocket's walls by
+              // `overcut` per side, so the intended floor covers the
+              // overcut region too — outer loops outward, island
+              // loops (odd containment depth) inward. A loop the
+              // offset degenerates (null) keeps its design shape, so
+              // the job fails loudly on gouge, never silently.
+              const depth = jl.loops.reduce(
+                (n, other, oi) => n + (oi !== li && pointInPolygon(loopPts[li]![0]!.x, loopPts[li]![0]!.y, loopPts[oi]!) ? 1 : 0), 0);
+              const shifted = offsetLoop(loop, depth % 2 === 1 ? -overcut : overcut);
+              // The offset wall joins the boundary set (see
+              // overcutWalls): a column within the boundary band of
+              // the effective wall is a boundary column, exactly as
+              // for a design wall.
+              const shiftedPts = shifted ? loopPointsFine({ segs: shifted }, pitch) : loopPtsFineList[li]!;
+              if (shifted) overcutWalls.push({ pts: shiftedPts, frame: frame.key });
+              polys.push(shiftedPts);
+            } else {
+              polys.push(loopPtsFineList[li]!);
             }
+          });
+          fillEvenOdd(grid, F, polys, floor);
+          // F13: a declared step overcut from this pocket lowers F
+          // to this floor inside the deeper into region within
+          // maxMm of the source loop (see applyDeclaredStepOvercut).
+          if (op === "pocket") {
+            applyDeclaredStepOvercut(grid, F, tp.step_overcut, {
+              layer: jl.layer, operation: jl.operation, part: jl.part,
+              floorMm: floor,
+              loops: jl.loops.filter((loop, li) => loop.closed && !skipped.has(li)),
+            }, stepOvercutLayersFor(frame));
+          }
+          if (!polys.length) {
+            res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
+            continue;
+          }
+          // Probes: interior points inset by R + 2*pitch from every
+          // wall (outer + islands) — the tool centre can reach there,
+          // so the floor must be reached. Cap 2000 per layer.
+          const inset = rMin + 2 * pitch;
+          const cand: Pt[] = [];
+          let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+          for (const poly of polys) for (const p of poly) {
+            if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
+            if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
+          }
+          const step = 0.5;
+          const insetIndex = loopPts.map((pts) => simPolyIndex(pts, inset));
+          for (let y = yLo + step / 2; y <= yHi; y += step) {
+            const crossings = polys.map((poly) => loopRowCrossings(poly, y));
+            for (let x = xLo + step / 2; x <= xHi; x += step) {
+              const p = { x, y };
+              let insideCount = 0;
+              for (const xs of crossings) if (insideCrossings(xs, x)) insideCount++;
+              if (insideCount % 2 === 0) continue;
+              let ok = true;
+              for (let li = 0; li < loopPts.length; li++) {
+                const near = insetIndex[li]?.within(p, inset, true)
+                  ?? distToLoop(p, loopPts[li]!) <= inset;
+                if (near) { ok = false; break; }
+              }
+              if (ok) cand.push(p);
+            }
+          }
+          const stride = Math.max(1, Math.ceil(cand.length / 2000));
+          for (let k = 0; k < cand.length; k += stride) {
+            const p = cand[k];
+            const h = heightAt(grid, p.x, p.y);
+            res.probes++;
+            if (h > floor + tol) {
+              res.failed++;
+              if (h - floor > res.worst_mm) res.worst_mm = h - floor;
+              if (process.env.SIM_VERIFY_DEBUG) {
+                console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${floor.toFixed(2)} sim h=${h.toFixed(2)}`);
+              }
+            }
+          }
+          if (!res.probes) res.note = "no interior probe point fits (pocket too small for the tool to reach an inset point)";
+        } else if (op === "drill" || op === "bore") {
+          jl.loops.forEach((loop, li) => {
+            if (!loop.closed || skipped.has(li)) return;
+            const pts = loopPts[li];
+            let cx = 0, cy = 0;
+            for (const p of pts) { cx += p.x; cy += p.y; }
+            cx /= pts.length; cy /= pts.length;
+            let r = 0;
+            for (const p of pts) r += Math.hypot(p.x - cx, p.y - cy);
+            r /= pts.length;
+            // expand=true: the host floor path (see fillDisc's doc
+            // comment — the same pitch/2 convention as
+            // rasteriseCapsule's expand on the profile-kerf path).
+            fillDisc(grid, F, cx, cy, r, floor, true);
+            // Probes: centre + 4 points at r/2.
+            const probes: Pt[] = [
+              { x: cx, y: cy },
+              { x: cx + r / 2, y: cy }, { x: cx - r / 2, y: cy },
+              { x: cx, y: cy + r / 2 }, { x: cx, y: cy - r / 2 },
+            ];
+            for (const p of probes) {
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > floor + tol) {
+                res.failed++;
+                if (h - floor > res.worst_mm) res.worst_mm = h - floor;
+              }
+            }
+          });
+          if (!res.probes) res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
+        } else if (op === "vcarve") {
+          // The intended surface is the V-groove: at a point inside a
+          // non-skipped closed loop the floor is zTop − min(clearance /
+          // tan(θ/2), hMax) — the depth rule (vcarveFloorMm), the same
+          // surface the generator's centerline passes and flat clearing
+          // cut. A skipped loop stays uncut (F keeps the stock top).
+          // The layer's floor (res.floor_mm, the min entry bottom) is
+          // only the flat's depth — the per-column floor is the groove
+          // surface, so the probes below compare against the groove
+          // floor at each probe point, not the flat.
+          // The V-bit is the first entry whose tool resolves to one
+          // (V4.25 F1: the flat-clearing entry carries an endmill, so
+          // entries[0] is the V-bit only when the loop has a
+          // centerline pass first — a pure-wide loop with a collapsed
+          // offset puts the endmill raster first).
+          const vbitEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "v-bit" && typeof t.angleDeg === "number";
+          });
+          const tool = vbitEntry ? tools.get(vbitEntry.tool_id) : undefined;
+          if (!vbitEntry || !tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
+            fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
+          } else {
+            const angleDeg = tool.angleDeg;
+            const diaMm = tool.diameterMm;
+            const zTop = vbitEntry.z_top_mm;
+            jl.loops.forEach((loop, li) => {
+              if (!loop.closed || skipped.has(li)) return;
+              fillVCarve(
+                grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop,
+                jl.inlay_plug ? grid.topMm : undefined,
+              );
+            });
+            // Probes: 0.5 mm lattice over the loops' bbox, inset 1 mm
+            // from every wall (the wall band is the global check's
+            // business — a probe on the wall reads the chord sagitta,
+            // not the groove). Expected = the groove floor at the
+            // probe's own clearance to its containing loop. Cap 2000
+            // per layer, mirroring the pocket branch.
+            const inset = 1;
+            const cand: { p: Pt; floor: number }[] = [];
+            let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+            for (const poly of loopPtsFineList) for (const p of poly) {
+              if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
+              if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
+            }
+            const step = 0.5;
+            const exactIndex = jl.loops.map((loop) =>
+              simLoopIndex(loop.segs, Math.max(inset, diaMm / 2)));
+            for (let y = yLo + step / 2; y <= yHi; y += step) {
+              const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
+              for (let x = xLo + step / 2; x <= xHi; x += step) {
+                const p = { x, y };
+                let containing: number | null = null;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (jl.loops[li]!.closed && !skipped.has(li) && insideCrossings(crossings[li]!, x)) {
+                    containing = li;
+                    break;
+                  }
+                }
+                if (containing === null) continue;
+                let ok = true;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (!jl.loops[li]!.closed || skipped.has(li)) continue;
+                  const near = exactIndex[li]?.within(p, inset, true)
+                    ?? distToLoopExact(p, jl.loops[li]!) <= inset;
+                  if (near) { ok = false; break; }
+                }
+                if (!ok) continue;
+                const clearance = exactIndex[containing]?.capped(p, diaMm / 2)
+                  ?? distToLoopExact(p, jl.loops[containing]!);
+                cand.push({ p, floor: vcarveFloorMm(clearance, angleDeg, diaMm, zTop) });
+              }
+            }
+            const stride = Math.max(1, Math.ceil(cand.length / 2000));
+            for (let k = 0; k < cand.length; k += stride) {
+              const { p, floor: expFloor } = cand[k]!;
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > expFloor + tol) {
+                res.failed++;
+                if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            if (!res.probes) res.note = "no probe point fits (groove too narrow for a 1 mm wall inset)";
+          }
+        } else if (op === "profile") {
+          // Through-cut slots are centred on the outline; outer
+          // profiles run at tool radius outside it (the generator's
+          // rule, mirrored here: /THROUGH_CUT/ in the layer name).
+          const isThroughCut = /THROUGH_CUT/.test(jl.layer);
+          const outlinePolys: Pt[][] = [];
+          jl.loops.forEach((loop, li) => {
+            if (loop.closed) outlinePolys.push(loopPtsFineList[li]);
+          });
+          const outside = isThroughCut ? null : outlineSpansByRow(grid, outlinePolys);
+          // Bottom pass = the entry carrying tabs, else the lowest z.
+          const bottom = entries.find((e) => e.tabs !== null)
+            ?? entries.reduce((a, b) => ((a.z_mm ?? Infinity) < (b.z_mm ?? Infinity) ? a : b));
+          const bottomTool = tools.get(bottom.tool_id);
+          if (!bottomTool) fail("tool_unknown", `layer ${jl.layer} uses tool ${bottom.tool_id} with no resolved profile`);
+          const R = bottomTool.radiusMm;
+          // Kerf from every pass's feed/arc moves (rapids excluded:
+          // a rapid's capsule is air, not a cut — rasterising it
+          // would erase the no-stray-cut check under its path).
+          // flat.moves carry opIndex = the index into
+          // toolpaths.operations, so moves per entry are a filter.
+          // The capsule is rasterised WITHOUT subtracting the outline
+          // spans: the offset contour sits exactly one tool radius
+          // outside the loop, so the capsule never goes inside the
+          // part except for the chord-sagitta strip (up to pitch/4)
+          // at the loop itself — and the sim genuinely cuts that
+          // strip (its chords sag the same way). Subtracting the
+          // outline removes exactly the strip the sim cuts and
+          // manufactures a false gouge around every circular profile.
+          const opIndex = new Map<OpEntry, number>();
+          tp.operations.forEach((e, i) => opIndex.set(e, i));
+          const movesOf = (e: OpEntry): FlatMove[] => {
+            const idx = opIndex.get(e);
+            return flat.moves.filter((m) => m.opIndex === idx);
+          };
+          for (const e of entries) {
+            const moves = movesOf(e);
+            for (const m of moves) {
+              if (m.t === "rapid") continue;
+              const pts = sampleMove(m, stepFor(m, pitch));
+              // expand=true: the host floor path (see rasteriseCapsule's
+              // doc comment — the kernel verifier's moveBasedF keeps the
+              // exact capsule).
+              rasteriseCapsule(grid, F, pts, R, floor, null, "min", null, true);
+            }
+          }
+          // Tabs: the bottom pass rides at floor + thickness over the
+          // tab spans (vertical lifts at the span boundaries in the
+          // moves, then level contour segments at floor + thickness).
+          // A tab segment is one that sits LEVEL at exactly the tab
+          // height — merely being above the floor is NOT a tab: the
+          // bottom pass also reaches the contour by a helical descent
+          // that traverses the whole kerf while descending, and
+          // mistaking the descent for tabs raises F to the tab height
+          // across the whole kerf (a real bug this verifier had:
+          // 877k false gouge columns before this condition).
+          // The tab survives only where no other move cut below the
+          // tab height: the lift/drop discs at the span ends (at the
+          // floor) reach one tool radius into the span, and the
+          // non-tab segments cut the kerf to the floor on both sides
+          // of it. So the tab mask is the tab atoms' capsules MINUS
+          // the capsules of every move that dips below the tab height
+          // (this layer's own entries only — pockets and drills cut
+          // inside the part and cannot reach the profile kerf).
+          // A two-sided probe at each atom's middle then checks the
+          // tab EXISTS at the tab height: a one-sided probe (h <=
+          // tabZ) passes when the tab is cut away to 0, which is
+          // exactly the failure the old generator had (its lifts sat
+          // at the span boundaries, so the end discs ate the whole
+          // 5 mm span under a 6.35 mm tool).
+          if (bottom.tabs) {
+            const thick = bottom.tabs.thickness_mm;
+            const tabZ = floor + thick;
+            let tabSkipped = 0;
+            const cutBelowTab = new Uint8Array(grid.heights.length);
+            for (const e of entries) {
+              for (const m of movesOf(e)) {
+                if (m.t !== "rapid" && Math.min(m.start.z, m.end.z) < tabZ - 1e-9) {
+                  rasteriseCapsuleMask(grid, cutBelowTab, sampleMove(m, stepFor(m, pitch)), R);
+                }
+              }
+            }
+            // Maximal runs of level segments at tabZ in the bottom
+            // entry = the tab atoms (the generator lifts one radius
+            // outside each span, so an atom spans the plan span plus
+            // one radius on each side, and its middle is the span
+            // middle — safely clear of the lift/drop discs).
+            const moves = movesOf(bottom);
+            const tabAtoms: { x: number; y: number }[][] = [];
+            let run: { x: number; y: number }[] = [];
+            const flush = () => { if (run.length >= 2) tabAtoms.push(run); run = []; };
+            for (const m of moves) {
+              if (m.t === "rapid") { flush(); continue; }
+              const pts = sampleMove(m, stepFor(m, pitch));
+              for (let k = 0; k + 1 < pts.length; k++) {
+                const a = pts[k], b = pts[k + 1];
+                if (Math.abs(a.z - b.z) < 1e-9
+                  && Math.abs(a.z - tabZ) < 0.01 && Math.abs(b.z - tabZ) < 0.01) {
+                  if (!run.length) run.push(a);
+                  run.push(b);
+                } else {
+                  flush();
+                }
+              }
+            }
+            flush();
+            for (const atom of tabAtoms) {
+              for (let k = 0; k + 1 < atom.length; k++) {
+                rasteriseCapsule(grid, F, [atom[k], atom[k + 1]], R, thick, outside, "max", cutBelowTab);
+              }
+              // The atom's middle is the point at half its arclength
+              // — NOT atom[len/2]: a line segment samples to 2 points,
+              // so atom[len/2] is the segment's END (the drop point,
+              // cut to the floor), and the two-sided probe fails
+              // spuriously on a healthy tab. (The container's atoms
+              // are arcs with many points, so this never showed there.)
+              let total = 0;
+              for (let k = 0; k + 1 < atom.length; k++) total += Math.hypot(atom[k + 1].x - atom[k].x, atom[k + 1].y - atom[k].y);
+              let mid = atom[atom.length - 1];
+              if (total > 0) {
+                let acc = 0;
+                for (let k = 0; k + 1 < atom.length; k++) {
+                  const segLen = Math.hypot(atom[k + 1].x - atom[k].x, atom[k + 1].y - atom[k].y);
+                  if (acc + segLen >= total / 2) {
+                    const t = segLen > 0 ? (total / 2 - acc) / segLen : 0;
+                    mid = {
+                      x: atom[k].x + t * (atom[k + 1].x - atom[k].x),
+                      y: atom[k].y + t * (atom[k + 1].y - atom[k].y),
+                    };
+                    break;
+                  }
+                  acc += segLen;
+                }
+              }
+              // A tab atom on an outer profile sits on the offset
+              // contour — outside the stock when the part IS the sheet
+              // (the machined plate). There is no stock there to
+              // probe; heightAt would clamp it to the edge column and
+              // fail spuriously. Skip it (counted, not hidden).
+              if (mid.x < grid.x0 || mid.x >= grid.x0 + grid.nx * grid.pitchMm
+                || mid.y < grid.y0 || mid.y >= grid.y0 + grid.ny * grid.pitchMm) {
+                tabSkipped++;
+                continue;
+              }
+              // Only probe atoms long enough to be a tab. The bottom
+              // entry's helical descent and the tabbed traversal's
+              // boundary splits leave hairline level fragments at the
+              // tab height (0.02–0.06 mm) that are not tabs — a ramp
+              // crossing z=1, or a sub-segment sliver — and the tool
+              // cuts straight through them to the floor, so a
+              // two-sided probe on one fails by the full tab
+              // thickness (Kookabus P02 through-cut: 20 such
+              // fragments vs 3 real 5.5 mm tabs). A real tab is
+              // length_mm long (plus the tool-radius extension), so
+              // an atom under half the tab length is a fragment.
+              const minTabLen = (bottom.tabs?.length_mm ?? 0) * 0.5;
+              if (total < minTabLen) continue;
+              const h = heightAt(grid, mid.x, mid.y);
+              res.probes++;
+              if (Math.abs(h - tabZ) > tol) {
+                res.failed++;
+                if (Math.abs(h - tabZ) > res.worst_mm) res.worst_mm = Math.abs(h - tabZ);
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed tab probe ${jl.layer}: atom ${tabAtoms.indexOf(atom)} mid=(${mid.x.toFixed(2)},${mid.y.toFixed(2)}) expected tabZ=${tabZ.toFixed(2)} sim h=${h.toFixed(2)} atomLen=${total.toFixed(2)}`);
+                }
+              }
+            }
+            if (process.env.SIM_VERIFY_DEBUG) {
+              console.error(`[debug] ${jl.layer}: tabAtoms=${tabAtoms.length} tabZ=${tabZ} R=${R}`);
+            }
+            res.note = `${bottom.tabs.count} tab(s) of ${thick} mm on the bottom pass${tabSkipped ? `; ${tabSkipped} tab probe(s) outside the stock (part is the sheet), skipped` : ""}`;
+          }
+          // Probes: bottom-pass toolpath points (expected = the
+          // move's Z there — floor, or the tab height over a tab).
+          // Points outside the stock are skipped (an outer profile's
+          // tool centre sits a radius outside the part, which is
+          // outside the sheet when the part IS the sheet — there is
+          // no stock there to probe, and heightAt would clamp to the
+          // uncut edge column and fail spuriously).
+          const probes: { x: number; y: number; z: number }[] = [];
+          const moves = movesOf(bottom);
+          let lastKept: { x: number; y: number } | null = null;
+          let skippedOut = 0;
+          for (const m of moves) {
+            if (m.t === "rapid") continue;
+            const pts = sampleMove(m, stepFor(m, pitch));
+            for (const p of pts) {
+              if (p.x < grid.x0 || p.x >= grid.x0 + grid.nx * grid.pitchMm
+                || p.y < grid.y0 || p.y >= grid.y0 + grid.ny * grid.pitchMm) { skippedOut++; continue; }
+              if (!lastKept || Math.hypot(p.x - lastKept.x, p.y - lastKept.y) >= 2) {
+                probes.push(p);
+                lastKept = p;
+              }
+            }
+          }
+          for (const p of probes.slice(0, 2000)) {
+            const h = heightAt(grid, p.x, p.y);
+            res.probes++;
+            // The expected height is the move's Z, raised to the
+            // intended floor F at that point: a probe on a z=0 move
+            // that sits inside a tab's disc (within a tool radius of
+            // a level segment at the tab height) is cut to the tab
+            // height, not the floor, and F already encodes the tabs
+            // (the tab pass raises F over the tab capsule). Without
+            // the max, such probes fail by exactly the tab thickness
+            // (Kookabus P02 through-cut: 20 probes at 1 mm).
+            const gx = Math.floor((p.x - grid.x0) / grid.pitchMm);
+            const gy = Math.floor((p.y - grid.y0) / grid.pitchMm);
+            const expected = Math.max(p.z, F[gy * grid.nx + gx]);
+            if (h > expected + tol) {
+              res.failed++;
+              if (h - expected > res.worst_mm) res.worst_mm = h - expected;
+              if (process.env.SIM_VERIFY_DEBUG) {
+                console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected z=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
+              }
+            }
+          }
+          if (!res.probes) {
+            res.note = (res.note ? res.note + "; " : "") +
+              (skippedOut > 0
+                ? `no bottom-pass probe points (${skippedOut} sampled point(s) outside the stock — part is the sheet, skipped)`
+                : "no bottom-pass probe points (empty moves)");
+          }
+        } else if (op === "finish") {
+          // V4.15: the finish layer's intended floor IS the
+          // sculpted surface — F = min(F, surface height) over the
+          // footprint, from the shared NURBS evaluator's
+          // per-column sampler (the same surface the generator's
+          // raster rode, so the intended floor and the cut agree
+          // to the column pitch). A finish layer with no entries
+          // never reaches this branch: the no-entries continue
+          // above leaves F at stock top — nothing cuts it, so it
+          // must stay uncut.
+          const surface = jl.surface;
+          if (surface === undefined) {
+            fail("finish_no_surface", `finish layer ${jl.layer} has no surface payload in the loaded geometry`);
+          }
+          // Boundary-controlled finish (v428boundaryraster):
+          // F is the surface only inside the classified trim
+          // boundary; outside it the neighbour floor stands.
+          const finishBoundary = validateFinishBoundary(surface);
+          const cols = sampleSurfaceColumns(surface.nurbs, surface.uv, pitch, pitch, surface.bbox, finishBoundary);
+          if (cols === null) {
+            fail("finish_not_heightfield", `finish layer ${jl.layer}: the surface sampler degenerated (the classifier's heightfield guard passed it, so this is a verifier bug)`);
+          }
+          // cols is a grid over the surface bbox at the sim pitch,
+          // heights[j*nx+i] the minimum surface z in that column
+          // (null where no sample fell — the sampler's pitch is
+          // capped at 0.8x the column pitch, so a null is a hole
+          // in the footprint, not an uncovered column; F keeps
+          // the stock top there and the global check guards it).
+          for (let j = 0; j < cols.ny; j++) {
+            for (let i = 0; i < cols.nx; i++) {
+              const z = cols.heights[j * cols.nx + i];
+              if (z === null) continue;
+              const gx = Math.floor((cols.x0 + i * cols.pitch - grid.x0) / pitch);
+              const gy = Math.floor((cols.y0 + j * cols.pitch - grid.y0) / pitch);
+              if (gx < 0 || gx >= grid.nx || gy < 0 || gy >= grid.ny) continue;
+              const idx = gy * grid.nx + gx;
+              if (z < F[idx]) F[idx] = z;
+            }
+          }
+          // Probes: interior points of the footprint, inset by the
+          // tool radius + 2*pitch from every edge (the pocket
+          // probes' inset rule — the ball's centre at the
+          // footprint edge leaves the edge column half-cut), on a
+          // ~2 mm grid. Expected = the surface height at the probe
+          // (two-sided the same way: the sim must have cut DOWN
+          // to the surface — a probe fails when material the
+          // finish should have removed is still there). The sim's
+          // height at a probe is the surface height at the nearest
+          // raster tangency point (within stepover/2 = 0.25 mm
+          // horizontally), so the slope error is ~0.04 mm on the
+          // gentle dome — inside tol (pitch + 0.05).
+          const R = rMin;
+          const inset = R + 2 * pitch;
+          const [bx0, by0, bx1, by1] = surface.bbox;
+          let probeTotal = 0;
+          for (let y = by0 + inset; y <= by1 - inset + 1e-9; y += 2) {
+            for (let x = bx0 + inset; x <= bx1 - inset + 1e-9; x += 2) {
+              if (x < grid.x0 || x >= grid.x0 + grid.nx * pitch
+                || y < grid.y0 || y >= grid.y0 + grid.ny * pitch) continue;
+              const hit = nurbsSurfaceUvAt(surface.nurbs, surface.uv, x, y);
+              if (hit === null) continue;
+              // Probes only inside the classified boundary —
+              // outside it no finish is required (or flown).
+              if (finishBoundary !== null && !pointInFinishBoundary(finishBoundary, hit[0], hit[1])) continue;
+              const expected = hit[2];
+              const h = heightAt(grid, x, y);
+              res.probes++;
+              probeTotal++;
+              if (h > expected + tol) {
+                res.failed++;
+                if (h - expected > res.worst_mm) res.worst_mm = h - expected;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed finish probe ${jl.layer}: (${x.toFixed(2)},${y.toFixed(2)}) expected surface z=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+          }
+          res.note = `${probeTotal} surface probes (inset ${inset.toFixed(2)} mm), expected = the sculpted surface`;
+        } else {
+          res.note = `unknown operation ${JSON.stringify(op)} — no feature built (the global check still guards it)`;
+        }
+        totalProbes += res.probes;
+        totalFailed += res.failed;
+        if (sheetStat) {
+          sheetStat.probes += res.probes;
+          sheetStat.failedProbes += res.failed;
+        }
+        if (process.env.SIM_VERIFY_DEBUG) {
+          let covered = 0;
+          for (let i = 0; i < F.length; i++) if (F[i] < grid.topMm) covered++;
+          console.error(`[debug] after ${jl.layer}: covered=${covered} probes=${res.probes} failed=${res.failed}`);
+        }
+      }
+
+      // Global no-gouge: every column >= F - tol, except columns
+      // within the boundary uncertainty band of a loop wall. Both
+      // the sim and the verifier sample arcs as chords (sagitta <=
+      // pitch/4), so at a feature boundary the two disagree by up to
+      // a sagitta: the sim's toolpath chord reaches a sagitta past
+      // the wall, and the fill's chord polygon stops a sagitta short
+      // of it (the span expansion only partly compensates, because a
+      // diagonal chord's sag projects to more than pitch/2 in x).
+      // A column within (sagitta + pitch/2) of a loop wall is
+      // therefore indistinguishable from the sampling error and is
+      // not a gouge. This cannot hide a real defect: a real gouge
+      // (a rapid groove, a ring plowing an island) cuts columns
+      // millimetres from any wall, so it is still flagged by the
+      // columns outside the band. Boundary columns are counted
+      // separately and reported, never silently dropped.
+      // Per-frame verdict (see frames above): this frame's
+      // heights are checked against this frame's F with this
+      // frame's boundary walls only. Single-frame jobs run
+      // the one pass on the merged grid/F, unchanged.
+      {
+        const heights = grid.heights;
+        const setupF = F;
+        const loopPtsAll: { pts: Pt[]; x0: number; x1: number; y0: number; y1: number; index?: SimLoopIndex | null }[] = [];
+        const pushWall = (pts: Pt[]) => {
+          if (!pts.length) return;
+          let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+          for (const pt of pts) {
+            if (pt.x < x0) x0 = pt.x;
+            if (pt.x > x1) x1 = pt.x;
+            if (pt.y < y0) y0 = pt.y;
+            if (pt.y > y1) y1 = pt.y;
+          }
+          loopPtsAll.push({ pts, x0, x1, y0, y1 });
+        };
+        for (const jl of loaded.layers) {
+          if (perFrame && frameOfLayer(jl).key !== frame.key) continue;
+          for (const loop of jl.loops) pushWall(loopPointsFine(loop, pitch));
+        }
+        // B24: the overcut walls join the boundary set — a column
+        // within the band of the effective (offset) wall is a boundary
+        // column, exactly as for a design wall. Without this the
+        // chord-vs-chord disagreement at the offset wall (the sim's
+        // toolpath chord reaches a sagitta past it, the fill's chord
+        // polygon stops a sagitta short) flags knife-edge columns as
+        // gouge.
+        for (const wall of overcutWalls) {
+          if (perFrame && wall.frame !== frame.key) continue;
+          pushWall(wall.pts);
+        }
+        const isBoundary = (x: number, y: number): boolean => {
+          const pt = { x, y };
+          for (const l of loopPtsAll) {
+            if (x < l.x0 - boundaryTol || x > l.x1 + boundaryTol || y < l.y0 - boundaryTol || y > l.y1 + boundaryTol) continue;
+            if (l.index === undefined) l.index = simPolyIndex(l.pts, boundaryTol);
+            const near = l.index?.within(pt, boundaryTol, false)
+              ?? distToLoop(pt, l.pts) < boundaryTol;
+            if (near) return true;
+          }
+          return false;
+        };
+        const setupTag = perFrame ? `${frame.key}:` : "";
+        let frameGouge = 0;
+        for (let i = 0; i < heights.length; i++) {
+          const d = heights[i] - setupF[i];
+          if (d < -tol) {
+            const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+            const cx = grid.x0 + (gx + 0.5) * grid.pitchMm;
+            const cy = grid.y0 + (gy + 0.5) * grid.pitchMm;
+            if (isBoundary(cx, cy)) {
+              boundaryColumns++;
+              if (sheetStat) sheetStat.boundaryColumns++;
+              continue;
+            }
+            gougeColumns++;
+            frameGouge++;
+            if (sheetStat) {
+              sheetStat.gougeColumns++;
+              if (-d > sheetStat.worstGougeMm) sheetStat.worstGougeMm = -d;
+            }
+            if (-d > worstGouge) worstGouge = -d;
+            if (process.env.SIM_VERIFY_DEBUG) {
+              gougeSeen++;
+              // Spread the samples across the grid (every ~75th gouge
+              // column) instead of the first 20 in index order, so the
+              // samples show every region, not just the lowest rows.
+              if (gougeSample.length < 20 && gougeSeen % 75 === 1) {
+                gougeSample.push(`${setupTag}(${cx.toFixed(2)},${cy.toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
+              }
+            }
+          }
+        }
+        if (process.env.SIM_VERIFY_DEBUG) {
+          const isRealGouge = (i: number): boolean => {
+            if (heights[i] - setupF[i] >= -tol) return false;
+            const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+            return !isBoundary(grid.x0 + (gx + 0.5) * grid.pitchMm, grid.y0 + (gy + 0.5) * grid.pitchMm);
+          };
+          const byF = new Map<string, number>();
+          const byH = new Map<string, number>();
+          const byCell = new Map<string, number>();
+          for (let i = 0; i < heights.length; i++) {
+            if (!isRealGouge(i)) continue;
+            byF.set(setupF[i].toFixed(2), (byF.get(setupF[i].toFixed(2)) ?? 0) + 1);
+            byH.set(heights[i].toFixed(2), (byH.get(heights[i].toFixed(2)) ?? 0) + 1);
+            const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+            const cx = Math.floor((grid.x0 + (gx + 0.5) * grid.pitchMm) / 10) * 10;
+            const cy = Math.floor((grid.y0 + (gy + 0.5) * grid.pitchMm) / 10) * 10;
+            const key = `${cx},${cy}`;
+            byCell.set(key, (byCell.get(key) ?? 0) + 1);
+          }
+          console.error(`[debug] gouge by F (${frame.key}): ${[...byF.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
+          const topH = [...byH.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+          console.error(`[debug] gouge by h (top 8, ${frame.key}): ${topH.map(([k, v]) => `${k}:${v}`).join(" ")}`);
+          console.error(`[debug] gouge by 10mm cell (${frame.key}): ${[...byCell.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
+          // When the count is small, list every column: a residual
+          // handful is usually a boundary artefact, and the list is
+          // what diagnoses it.
+          if (frameGouge > 0 && frameGouge <= 50) {
+            const all: string[] = [];
+            for (let i = 0; i < heights.length; i++) {
+              if (!isRealGouge(i)) continue;
+              const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
+              all.push(`${setupTag}(${(grid.x0 + (gx + 0.5) * grid.pitchMm).toFixed(2)},${(grid.y0 + (gy + 0.5) * grid.pitchMm).toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
+            }
+            console.error(`[debug] gouge all (${frameGouge}, ${frame.key}): ${all.join(" ")}`);
           }
         }
       }
       if (process.env.SIM_VERIFY_DEBUG) {
-        const isRealGouge = (i: number): boolean => {
-          if (heights[i] - setupF[i] >= -tol) return false;
-          const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-          return !isBoundary(grid.x0 + (gx + 0.5) * grid.pitchMm, grid.y0 + (gy + 0.5) * grid.pitchMm);
-        };
-        const byF = new Map<string, number>();
-        const byH = new Map<string, number>();
-        const byCell = new Map<string, number>();
-        for (let i = 0; i < heights.length; i++) {
-          if (!isRealGouge(i)) continue;
-          byF.set(setupF[i].toFixed(2), (byF.get(setupF[i].toFixed(2)) ?? 0) + 1);
-          byH.set(heights[i].toFixed(2), (byH.get(heights[i].toFixed(2)) ?? 0) + 1);
-          const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-          const cx = Math.floor((grid.x0 + (gx + 0.5) * grid.pitchMm) / 10) * 10;
-          const cy = Math.floor((grid.y0 + (gy + 0.5) * grid.pitchMm) / 10) * 10;
-          const key = `${cx},${cy}`;
-          byCell.set(key, (byCell.get(key) ?? 0) + 1);
-        }
-        console.error(`[debug] gouge by F (${setup}): ${[...byF.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
-        const topH = [...byH.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
-        console.error(`[debug] gouge by h (top 8, ${setup}): ${topH.map(([k, v]) => `${k}:${v}`).join(" ")}`);
-        console.error(`[debug] gouge by 10mm cell (${setup}): ${[...byCell.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}:${v}`).join(" ")}`);
-        // When the count is small, list every column: a residual
-        // handful is usually a boundary artefact, and the list is
-        // what diagnoses it.
-        if (setupGouge > 0 && setupGouge <= 50) {
-          const all: string[] = [];
-          for (let i = 0; i < heights.length; i++) {
-            if (!isRealGouge(i)) continue;
-            const gx = i % grid.nx, gy = Math.floor(i / grid.nx);
-            all.push(`${setupTag}(${(grid.x0 + (gx + 0.5) * grid.pitchMm).toFixed(2)},${(grid.y0 + (gy + 0.5) * grid.pitchMm).toFixed(2)}) h=${heights[i].toFixed(2)} F=${setupF[i].toFixed(2)}`);
-          }
-          console.error(`[debug] gouge all (${setupGouge}, ${setup}): ${all.join(" ")}`);
-        }
+        console.error(`[debug] gouge samples: ${gougeSample.join(" ")}`);
+        console.error(`[debug] boundary columns (within ${boundaryTol.toFixed(4)} mm of a loop wall, excused): ${boundaryColumns}`);
       }
     }
-    if (process.env.SIM_VERIFY_DEBUG) {
-      console.error(`[debug] gouge samples: ${gougeSample.join(" ")}`);
-      console.error(`[debug] boundary columns (within ${boundaryTol.toFixed(4)} mm of a loop wall, excused): ${boundaryColumns}`);
-    }
-    // Restore the merged heights the layer loop rebound per
-    // setup; downstream sections read the merged grid.
+    // Restore the merged heights the frame loop rebound;
+    // downstream sections read the merged grid.
     if (mergedHeights) grid.heights.set(mergedHeights);
 
     const plan = job.tool_plan as { chosen?: unknown; plans?: { id?: unknown; total_seconds?: number }[] } | undefined;
@@ -1820,12 +1946,86 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // failed job is never diagnosed by B. It reuses the sim
     // grid, no re-sim. A two-sided job's check B is the
     // cross-flip validation above, on its own interval
-    // grid simmed across the flip.
+    // grid simmed across the flip. A multi-sheet one-sided
+    // job validates per sheet (v428sheetsimsep): each
+    // sheet's interval grid (that sheet's moves only),
+    // layers, parts, and entries — the merged overlay
+    // superimposed sheets at the same XY and masked one
+    // sheet's extra/oopsie behind another sheet's cut.
+    // Sections merge parts in sheet order, verdict ladder
+    // fail > expected_extra > pass. A sheet with no ops
+    // validates its uncut stock (never vanishes from the
+    // section). Residual: a multi-sheet two-sided job's
+    // cross-flip check B still superimposes sheets inside
+    // side_b_sim — check A verdicts per (setup, sheet)
+    // frame above; the cross-flip grid separation is its
+    // own slice.
+    const validatePerSheet = () => {
+      const sections = sheetIndexes.map((sheet) => {
+        const partsOnSheet = new Set(
+          [...sheetOfPart].filter(([, s]) => s === sheet).map(([n]) => n));
+        const layersOnSheet = loaded.layers.filter(
+          (l) => l.part !== null && partsOnSheet.has(l.part));
+        const layerNames = new Set(layersOnSheet.map((l) => l.layer));
+        const rawOps = ((job.toolpaths as { operations?: unknown[] } | undefined)
+          ?.operations ?? []).filter((o) => {
+            const layer = (o as { layer?: unknown }).layer;
+            return typeof layer === "string" && layerNames.has(layer);
+          });
+        const opRemap = new Map<number, number>();
+        const operations = flat.operations.filter((op) => {
+          if (opFrame(op.index).sheet !== sheet) return false;
+          opRemap.set(op.index, opRemap.size);
+          return true;
+        });
+        const moves = flat.moves
+          .filter((m) => opRemap.has(m.opIndex))
+          .map((m, i) => ({ ...m, index: i, opIndex: opRemap.get(m.opIndex)! }));
+        const sheetGrid = createSimGrid(
+          prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
+        simulateRangeIntervals(sheetGrid, {
+          moves, operations,
+          totalSeconds: flat.totalSeconds,
+          clearanceZ: flat.clearanceZ,
+          timeAtMoveStart: flat.timeAtMoveStart,
+        }, tools, 0, moves.length, null, signal);
+        const sheetJob: Record<string, unknown> = {
+          ...job,
+          parts: ((job.parts as { name?: unknown }[] | null | undefined) ?? [])
+            .filter((p) => typeof p.name === "string" && partsOnSheet.has(p.name)),
+          layout: ((job.layout ?? []) as { name?: unknown }[])
+            .filter((l) => typeof l.name === "string" && partsOnSheet.has(l.name)),
+          sheets: rawSheets.filter(
+            (s) => (s as { index?: unknown }).index === sheet),
+          toolpaths: {
+            ...(job.toolpaths as Record<string, unknown>),
+            operations: rawOps,
+          },
+        };
+        return validateStockWithEntries(
+          jobDir, prep, sheetGrid,
+          { ...loaded, job: sheetJob, layers: layersOnSheet },
+          validationEntriesFromOps(rawOps));
+      });
+      const verdict = sections.some((s) => s.verdict === "fail")
+        ? "fail" as const
+        : sections.some((s) => s.verdict === "expected_extra")
+          ? "expected_extra" as const
+          : "pass" as const;
+      return {
+        ok: verdict !== "fail",
+        verdict,
+        tolerance_mm: sections[0]!.tolerance_mm,
+        parts: sections.flatMap((s) => s.parts),
+      };
+    };
     const validation = !ok
       ? null
       : sideB
         ? sideB.validation
-        : validateStockJob(jobDir, prep, simGrid, loaded);
+        : multiSheet
+          ? validatePerSheet()
+          : validateStockJob(jobDir, prep, simGrid, loaded);
     // Clamp collision (v428clampcollision, COa): the tool
     // cylinder against the placed clamp boxes from workholding.
     // Stock verification alone passes a clamp sitting in the
@@ -2050,7 +2250,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           ? `simmed stock matches the intended geometry (${totalProbes} probes, 0 failed; ${gougeColumns} gouge columns; ${boundaryColumns} boundary columns within ${r3(boundaryTol)} mm of a wall, excused)`
           : [
               ...failedLayers.map((r) => `${r.layer}: ${r.failed}/${r.probes} probes above floor (worst ${r3(r.worst_mm)} mm)`),
-              ...(gougeColumns ? [`global: ${gougeColumns} columns below intended floor (worst ${r3(worstGouge)} mm)`] : []),
+              ...(multiSheet
+                ? [...sheetStats.values()]
+                    .filter((s) => s.gougeColumns > 0)
+                    .map((s) => `sheet ${s.sheet + 1}: ${s.gougeColumns} columns below intended floor (worst ${r3(s.worstGougeMm)} mm)`)
+                : gougeColumns ? [`global: ${gougeColumns} columns below intended floor (worst ${r3(worstGouge)} mm)`] : []),
             ].join("; "),
         ...(sideB ? [sideB.reason] : []),
         ...(clampMessage ? [clampMessage] : []),
@@ -2098,6 +2302,24 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         worst_gouge_mm: r3(worstGouge),
       },
       counts: { probes: totalProbes, failed_probes: totalFailed },
+      // Per-sheet check-A verdicts (v428sheetsimsep):
+      // multi-sheet jobs only — a single-sheet envelope is
+      // byte-identical to before. Verdict aggregates the
+      // sheet's frames (both setups when two-sided).
+      ...(multiSheet
+        ? {
+            sheet_sim: [...sheetStats.values()].map((s) => ({
+              sheet: s.sheet,
+              verdict: s.gougeColumns === 0 && s.failedProbes === 0
+                ? "pass" : "fail",
+              gouge_columns: s.gougeColumns,
+              boundary_columns: s.boundaryColumns,
+              worst_gouge_mm: r3(s.worstGougeMm),
+              probes: s.probes,
+              failed_probes: s.failedProbes,
+            })),
+          }
+        : {}),
       ...(inlayMaleLayers.length
         ? {
             inlay_pair_sim: {
