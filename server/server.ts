@@ -123,6 +123,12 @@ import {
 // edit — brep valid + cuttable, last-good preserved on any
 // named refusal (design_edit.ts).
 import { editDesignProgram } from "../lib/app/design_edit.ts";
+// Design -> Job Prep handoff (V5.9): send a verified design
+// to Job Prep with provenance; query a job's revision state
+// (design_handoff.ts).
+import {
+  designHandoffStatus, sendDesignToJobPrep,
+} from "../lib/app/design_handoff.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -1320,6 +1326,40 @@ async function handleDesignEdit(req: Request): Promise<Response> {
   }
 }
 
+/** Design -> Job Prep handoff (V5.9): POST
+ * /api/design/handoff {source, out?, author?, material?}
+ * sends a verified design to Job Prep (verify + export +
+ * plan + provenance record; corrupt/unverified refuse by
+ * name, no partial job). GET /api/design/handoff?jobDir=
+ * names a job's revision state (current /
+ * design_newer_revision_available / ...). */
+async function handleDesignHandoff(req: Request): Promise<Response> {
+  if (req.method === "GET") {
+    const jobDir = new URL(req.url).searchParams.get("jobDir");
+    try {
+      const status = designHandoffStatus(jobDir);
+      return jsonResponse({ ok: true, design_handoff_status: status });
+    } catch (e) {
+      return threadErrorResponse(e);
+    }
+  }
+  const body = await req.json().catch(() => null) as
+    { source?: unknown; out?: unknown; author?: unknown;
+      material?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const designHandoff = await sendDesignToJobPrep(body.source, {
+      out: typeof body.out === "string" ? body.out : null,
+      author: body.author ?? "Brandon",
+      material: typeof body.material === "string" ? body.material : null,
+      home: resolveHome(),
+    });
+    return jsonResponse({ ok: true, design_handoff: designHandoff });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
 // ---------------------------------------------------------------- HTTP helpers
 
 function jsonResponse(body: any, status = 200): Response {
@@ -2231,6 +2271,9 @@ async function handleRequest(req: Request): Promise<Response> {
       return await handleDesignSelection(req);
     if (req.method === "POST" && url.pathname === "/api/design/edit")
       return await handleDesignEdit(req);
+    if ((req.method === "GET" || req.method === "POST") &&
+        url.pathname === "/api/design/handoff")
+      return await handleDesignHandoff(req);
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);

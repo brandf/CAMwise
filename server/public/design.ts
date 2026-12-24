@@ -19,9 +19,18 @@
  * The agent's path is the same gate via the MCP
  * editDesignProgram tool (confirm-tier panel approval).
  *
+ * Handoff (V5.9): Send to Job Prep sends the verified
+ * design (program or STEP) to a Job Prep job with
+ * provenance (program revision + STEP hash in job.json);
+ * a later design edit never changes that job silently —
+ * readJob / GET /api/design/handoff name the newer
+ * revision. The agent's path is the MCP
+ * sendDesignToJobPrep tool (confirm-tier panel approval).
+ *
  * API: POST /api/design/load {source},
  * GET|POST /api/design/selection,
- * POST /api/design/edit {source, program, author}.
+ * POST /api/design/edit {source, program, author},
+ * POST /api/design/handoff {source, author}.
  */
 "use strict";
 
@@ -37,6 +46,7 @@ import type {
     /** Editor draft; null = show the last-good program text. */
     programDraft: string | null;
     editResult: string;
+    handoffResult: string;
     rootEl: HTMLElement | null;
     view: { destroy: () => void; setSelected: (a: string | null) => void } | null;
     bootstrapped: boolean;
@@ -47,6 +57,7 @@ import type {
     error: "",
     programDraft: null,
     editResult: "",
+    handoffResult: "",
     rootEl: null,
     view: null,
     bootstrapped: false,
@@ -143,6 +154,28 @@ import type {
       // build and the draft stays for fixing.
       state.error = e instanceof Error ? e.message : String(e);
       state.editResult = "";
+    }
+    renderInto();
+  }
+
+  async function sendToJobPrep(): Promise<void> {
+    if (!state.design) return;
+    const source = state.design.source;
+    try {
+      const data = await api("POST", "/api/design/handoff", {
+        source, author: "Brandon",
+      });
+      const handoff = data.design_handoff;
+      state.handoffResult =
+        `Sent ${handoff.anchor_id ?? handoff.program_id} to Job Prep job ` +
+        `${handoff.job_dir} · revision ` +
+        `${handoff.program_revision.slice(0, 12)}… · STEP ` +
+        `${handoff.step_sha256.slice(0, 12)}…`;
+      state.error = "";
+    } catch (e) {
+      // Named refusal; no partial job was created.
+      state.error = e instanceof Error ? e.message : String(e);
+      state.handoffResult = "";
     }
     renderInto();
   }
@@ -248,6 +281,15 @@ import type {
       list.appendChild(b);
     }
     root.appendChild(list);
+
+    const send = el("button", "", "Send to Job Prep");
+    send.type = "button";
+    send.setAttribute("data-role", "design-send-job-prep");
+    send.addEventListener("click", () => { void sendToJobPrep(); });
+    root.appendChild(send);
+    const handoffResult = el("p", "", state.handoffResult);
+    handoffResult.setAttribute("data-role", "design-handoff-result");
+    root.appendChild(handoffResult);
 
     if (design.kind === "program") {
       root.appendChild(el(

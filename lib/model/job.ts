@@ -3445,4 +3445,28 @@ export interface Job {
   /** Null until the CLI (V4.7) records the machine profile. */
   machine_profile: Machine | null;
   outputs: JobOutput[];
+  /** Design -> Job Prep handoff provenance (V5.9,
+   * lib/app/design_handoff.ts): present only on a job sent
+   * from a verified design; ABSENT on a directly planned
+   * job (byte-identical to before). program_revision is
+   * sha256 of the .brep.ts program bytes, or the STEP hash
+   * for an unedited loaded STEP. A later design edit never
+   * rewrites this record — designHandoffStatus compares it
+   * against the source as it stands and names a newer
+   * revision instead of silently changing the job. */
+  design_handoff?: DesignHandoffRecord;
+}
+
+/** The V5.9 handoff provenance record (see Job.design_handoff). */
+export interface DesignHandoffRecord {
+  kind: "program" | "step";
+  program_id: string;
+  source: string;
+  program_revision: string;
+  step_path: string;
+  step_sha256: string;
+  part_name: string | null;
+  anchor_id: string | null;
+  author: string;
+  sent_at: string;
 }

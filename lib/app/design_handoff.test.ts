@@ -163,6 +163,21 @@ describe("Design -> Job Prep handoff (V5.9)", () => {
     const summary = readJobSummary(JOB) as unknown as Record<string, any>;
     expect(summary.design_handoff.program_revision).toBe(shaText(ORIGINAL));
     expect(summary.design_handoff_status).toBe("current");
+
+    // A tampered provenance record fails job validation by
+    // check name and surfaces design_handoff_corrupt, never
+    // invented provenance.
+    const tampered = join(SCRATCH, "tampered-job");
+    mkdirSync(tampered, { recursive: true });
+    writeFileSync(join(tampered, "job.json"), JSON.stringify({
+      ...job,
+      design_handoff: { ...job.design_handoff, program_revision: "nope" },
+    }));
+    const verdict = validateJobEnvelope(join(tampered, "job.json"));
+    expect(verdict.ok).toBe(false);
+    expect(JSON.stringify(verdict)).toContain("job.design_handoff");
+    expect(designHandoffStatus(tampered).status)
+      .toBe("design_handoff_corrupt");
   }, 180000);
 
   test("corrupt/uncuttable/unknown refuse by name, no partial job", async () => {

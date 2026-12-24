@@ -109,6 +109,12 @@ export type CamwiseErrorName =
   // name with the last-good build preserved.
   | "design_not_cuttable"
   | "design_edit_unwritable"
+  // Design -> Job Prep handoff (V5.9, lib/app/design_handoff.ts):
+  // a verified design whose export/job cannot land (or whose
+  // output dir is not a job dir), and a source that changed
+  // mid-verify — both refuse by name with no partial job.
+  | "design_handoff_unwritable"
+  | "design_revision_changed"
   // planning
   | "fit_error"
   | "plan_failed"

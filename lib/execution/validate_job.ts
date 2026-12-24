@@ -1027,6 +1027,41 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
       checks.push({ name: "job.tool_plan.clearing", ok: false, detail: `layer clearing outside "adaptive" / engagement not positive: ${bad.join("; ")}` });
     }
   }
+  // Design handoff provenance (V5.9): absent/null reads as
+  // "not sent from a design"; a present record must be
+  // well-formed (kind, ids, sha256 revision + STEP hash) or
+  // it is tampered/hand-written and must never publish as
+  // provenance it does not carry.
+  {
+    const dh = (job as { design_handoff?: unknown }).design_handoff;
+    if (dh === undefined || dh === null) {
+      checks.push({ name: "job.design_handoff", ok: true });
+    } else if (isObj(dh)) {
+      const hex64 = /^[0-9a-f]{64}$/;
+      const str = (v: unknown) => typeof v === "string" && v.length > 0;
+      const bad: string[] = [];
+      if (dh["kind"] !== "program" && dh["kind"] !== "step")
+        bad.push(`kind ${JSON.stringify(dh["kind"])}`);
+      for (const key of ["program_id", "source", "step_path", "author", "sent_at"])
+        if (!str(dh[key])) bad.push(`${key} ${JSON.stringify(dh[key])}`);
+      for (const key of ["program_revision", "step_sha256"])
+        if (!(typeof dh[key] === "string" && hex64.test(dh[key] as string)))
+          bad.push(`${key} ${JSON.stringify(dh[key])}`);
+      for (const key of ["part_name", "anchor_id"])
+        if (!(dh[key] === null || str(dh[key])))
+          bad.push(`${key} ${JSON.stringify(dh[key])}`);
+      checks.push({
+        name: "job.design_handoff",
+        ok: bad.length === 0,
+        ...(bad.length === 0 ? {} : { detail: `design_handoff malformed: ${bad.join("; ")}` }),
+      });
+    } else {
+      checks.push({
+        name: "job.design_handoff", ok: false,
+        detail: `design_handoff is ${JSON.stringify(dh)}, expected an object or absent`,
+      });
+    }
+  }
   const hasTp = job.toolpaths !== undefined && job.toolpaths !== null;
   if (version === 3 && !hasTp) {
     checks.push({ name: "job.toolpaths_present", ok: false, detail: "job_version is 3 but toolpaths is absent" });

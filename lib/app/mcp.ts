@@ -95,6 +95,10 @@ import {
   callPageTool, pageApprovalSummary, pageTool,
   pageToolDescriptors, validatePageArgs,
 } from "./page_tools.ts";
+import {
+  designHandoffStatus, type DesignHandoffRecord,
+  type DesignHandoffStatusName,
+} from "./design_handoff.ts";
 
 /** Protocol revisions this server speaks, newest first.
  * Negotiation: echo the client's version when supported,
@@ -149,12 +153,25 @@ export interface ReadJobSummary {
    * for a job no agent session has touched, so byte-equal
    * pins for untouched jobs do not move. */
   activity?: ActivitySummary;
+  /** Design handoff provenance + revision state (V5.9).
+   * Present only on a job sent from a verified design, so
+   * byte-equal pins for directly planned jobs do not move.
+   * design_handoff_status is current /
+   * design_newer_revision_available / design_source_missing
+   * / design_handoff_corrupt — a design edit after handoff
+   * surfaces here, never as a silent job change. */
+  design_handoff?: DesignHandoffRecord;
+  design_handoff_status?: DesignHandoffStatusName;
 }
 
 export function summarizeJob(
   job: Job,
   jobDir: string,
   activity: ActivitySummary | null = null,
+  handoff: {
+    record: DesignHandoffRecord;
+    status: DesignHandoffStatusName;
+  } | null = null,
 ): ReadJobSummary {
   const byOperation: Record<string, number> = {};
   for (const layer of job.layers ?? []) {
@@ -211,6 +228,12 @@ export function summarizeJob(
     cut_order: job.cut_order ?? [],
     outputs: job.outputs?.length ?? 0,
     ...(activity ? { activity } : {}),
+    ...(handoff
+      ? {
+          design_handoff: handoff.record,
+          design_handoff_status: handoff.status,
+        }
+      : {}),
   };
 }
 
@@ -219,7 +242,25 @@ export function summarizeJob(
  * job_invalid); the transports render them, never swallow. */
 export function readJobSummary(jobDirPath: string): ReadJobSummary {
   const dir = jobDirFromPath(jobDirPath);
-  return summarizeJob(readJob(dir), dir.root, activitySummary(dir.root));
+  const job = readJob(dir);
+  // Handoff state only when the job carries provenance; a
+  // corrupt record surfaces by name, never invented.
+  let handoff: {
+    record: DesignHandoffRecord;
+    status: DesignHandoffStatusName;
+  } | null = null;
+  if (job.design_handoff !== undefined && job.design_handoff !== null) {
+    const status = designHandoffStatus(dir.root);
+    if (status.design_handoff) {
+      handoff = { record: status.design_handoff, status: status.status };
+    } else {
+      handoff = {
+        record: job.design_handoff,
+        status: "design_handoff_corrupt",
+      };
+    }
+  }
+  return summarizeJob(job, dir.root, activitySummary(dir.root), handoff);
 }
 
 /** tools/list: library stage tools (V5.7) then page tools
@@ -331,7 +372,8 @@ async function callTool(
       if (stage) validateStageArgs(stage, args);
       const targetJobDir =
         typeof args.jobDir === "string" ? args.jobDir
-        : tool.name === "plan" && typeof args.out === "string" ? args.out
+        : (tool.name === "plan" || tool.name === "sendDesignToJobPrep") &&
+            typeof args.out === "string" ? args.out
         : null;
       let requestId = "";
       try {
@@ -354,7 +396,16 @@ async function callTool(
                     `(${typeof args.program === "string" ? args.program.length : 0} chars) — ` +
                     "commits only if brep-valid + cuttable; last-good preserved on refusal",
                 }
-              : {}),
+              : tool.name === "sendDesignToJobPrep"
+                ? {
+                    summary:
+                      `send design ${String(args.source)} to Job Prep` +
+                      `${typeof args.out === "string" ? ` job ${args.out}` : ""} — ` +
+                      "exports the verified STEP, plans the job from it, " +
+                      "records program revision + STEP hash provenance; " +
+                      "corrupt/unverified refused, no partial job",
+                  }
+                : {}),
         });
         approval = {
           request_id: outcome.requestId,

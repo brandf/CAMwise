@@ -48,6 +48,7 @@ import {
   cmdJob,
   cmdPlan,
   cmdRerun,
+  cmdSendDesignToJobPrep,
   cmdToolpaths,
   cmdValidateJob,
   type CmdCtx,
@@ -234,6 +235,32 @@ export const STAGE_TOOLS: readonly StageTool[] = [
       { name: "config", dest: "config", kind: "string", description: "Run config file (JSON); missing file is a hard error." },
     ],
     handler: cmdEditDesignProgram,
+  },
+  {
+    name: "sendDesignToJobPrep",
+    tier: "confirm",
+    description:
+      "Design -> Job Prep handoff (V5.9): send a verified design (.brep.ts " +
+      "program or unedited STEP) to Job Prep — verify brep validity + " +
+      "cuttability (classify the exported STEP: layers present, no " +
+      "no-toolpath flag), export the verified STEP beside the program, plan " +
+      "the job from that export, and record provenance in job.json " +
+      "(design_handoff: program id + program revision sha256 — the STEP " +
+      "hash for an unedited STEP — + STEP path/hash). A corrupt/unverified " +
+      "design refuses by name (design_program_invalid/design_not_cuttable) " +
+      "with no partial job. Later design edits never change the job; " +
+      "readJob names design_newer_revision_available. Writes; requires " +
+      "confirm:true and panel approval.",
+    args: [
+      {
+        name: "source", dest: "source", kind: "string", required: true,
+        description: "Path to the .brep.ts design program or .step/.stp file to send.",
+      },
+      { name: "out", dest: "out", kind: "string", description: "Output Job Prep job directory (default <home>/jobs/<id>)." },
+      { name: "material", dest: "material", kind: "string", description: "Stock size WxDxT, mm, the design must fit." },
+      { name: "config", dest: "config", kind: "string", description: "Run config file (JSON); missing file is a hard error." },
+    ],
+    handler: cmdSendDesignToJobPrep,
   },
   // Never-tier: declared so the refusal is by name and the
   // policy table is complete; never listed, never dispatched.

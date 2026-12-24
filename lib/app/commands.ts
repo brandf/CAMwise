@@ -79,6 +79,7 @@ import {
 } from "./format.ts";
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
 import { editDesignProgram } from "./design_edit.ts";
+import { sendDesignToJobPrep } from "./design_handoff.ts";
 import { emitSetupSheets } from "./setup_sheet.ts";
 import { progress, runWithProgressSink } from "../model/index.ts";
 export { progress, runWithProgressSink } from "../model/index.ts";
@@ -589,6 +590,40 @@ export async function cmdEditDesignProgram(
   };
 }
 
+/** Design -> Job Prep handoff (V5.9): send a verified
+ * design (.brep.ts program or unedited STEP) to Job Prep —
+ * verify brep validity + cuttability under the run config,
+ * export the verified STEP, plan the job from that export,
+ * record provenance (program id + revision + STEP hash) in
+ * job.json. Any named refusal leaves no partial job
+ * (design_handoff.ts). */
+export async function cmdSendDesignToJobPrep(
+  ctx: CmdCtx, args: Record<string, unknown>,
+): Promise<HandlerResult> {
+  const { config, configFile } = planConfig(ctx, args);
+  const designHandoff = await sendDesignToJobPrep(
+    asStr(args["source"], "source"),
+    {
+      out: asOptStr(args["out"]),
+      author: "agent",
+      material: asOptStr(args["material"]),
+      config,
+      configFile,
+      configPath: ctx.configPath,
+      home: ctx.home,
+      signal: ctx.signal,
+    },
+  );
+  return {
+    payload: { design_handoff: designHandoff },
+    human:
+      `sent ${designHandoff.anchor_id ?? designHandoff.program_id} ` +
+      `(revision ${designHandoff.program_revision.slice(0, 12)}…, ` +
+      `STEP ${designHandoff.step_sha256.slice(0, 12)}…) to Job Prep job ` +
+      `${designHandoff.job_dir}`,
+  };
+}
+
 // ---------------------------------------------------------------- job
 
 export async function cmdJob(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
@@ -832,6 +867,32 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
             throw new CamwiseError(
               name as CamwiseError["errorName"],
               `rerun's merged v3 job failed job-model validation: ${message}`,
+              2,
+            );
+          }
+          current = JSON.parse(readFileSync(join(tmp, "job.json"), "utf-8")) as Obj;
+        }
+        // Design handoff provenance (V5.9) survives a rerun:
+        // the replay reproduces the same job from its
+        // embedded STEP, so the recorded design revision is
+        // still the revision this job came from — dropping it
+        // would silently un-record provenance.
+        const oldHandoff = manifest["design_handoff"];
+        if (isObj(oldHandoff)) {
+          current = JSON.parse(readFileSync(join(tmp, "job.json"), "utf-8")) as Obj;
+          current["design_handoff"] = oldHandoff;
+          const blob = canonicalJsonBytes(current);
+          writeFileSync(join(tmp, "job.json"), blob);
+          writeFileSync(join(tmp, "manifest.json"), blob);
+          const vbody = validateJobEnvelope(join(tmp, "job.json"));
+          if (vbody["ok"] !== true) {
+            const name =
+              typeof vbody["error"] === "string" ? vbody["error"] : "job_invalid";
+            const message =
+              typeof vbody["message"] === "string" ? vbody["message"] : "no detail";
+            throw new CamwiseError(
+              name as CamwiseError["errorName"],
+              `rerun's job with design handoff provenance failed job-model validation: ${message}`,
               2,
             );
           }
