@@ -43,6 +43,7 @@ import {
   planTotalSeconds,
   zZeroOf,
   type FlipRegistration,
+  type InlayPairJobRecord,
   type Job,
   type Plan,
   type PlacedClamp,
@@ -243,6 +244,12 @@ export interface SetupSheetPacket {
     refusal?: string;
   };
   activity_log?: ActivitySummary;
+  /** Inlay pair split provenance (v428inlayplugjob, VCc):
+   * present only on a split female/plug job, verbatim from
+   * job.inlay_pair_job — the packet names the sibling setup
+   * and the pair parameters. Absent unpaired (packet
+   * byte-identical). */
+  inlay_pair_job?: InlayPairJobRecord;
   missing_stages: { stage: string; detail: string }[];
   preflight: {
     gcode_verified: boolean | null;
@@ -758,6 +765,7 @@ export function buildSetupSheet(
     ...(stockProbeSection ? { stock_probe: stockProbeSection } : {}),
     ...(flipProbeSection ? { flip_probe: flipProbeSection } : {}),
     ...(activityLog ? { activity_log: activityLog } : {}),
+    ...(job.inlay_pair_job ? { inlay_pair_job: job.inlay_pair_job } : {}),
     missing_stages: missing,
     preflight: {
       gcode_verified:
@@ -1090,6 +1098,17 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
   lines.push("## Missing stages");
   if (packet.missing_stages.length === 0) lines.push("- none");
   for (const m of packet.missing_stages) lines.push(`- ${m.stage}: ${m.detail}`);
+  if (packet.inlay_pair_job) {
+    const r = packet.inlay_pair_job;
+    lines.push("");
+    lines.push("## Inlay pair");
+    lines.push(
+      `- Role: ${r.role} — sibling job ${r.role === "plug" ? r.female_job_dir : r.plug_job_dir} ` +
+        `(pair ${r.pair_id}, glue gap ${r.parameters.glue_gap_mm} mm, ` +
+        `start depth ${r.parameters.start_depth_mm} mm, ` +
+        `plug stock ${r.parameters.plug_stock_mm} mm)`,
+    );
+  }
   if (packet.activity_log) {
     const a = packet.activity_log;
     lines.push("");

@@ -646,6 +646,22 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
   const { job: manifest } = loadJobFile(jobDir);
+  // VCc inlay plug split: a plug job is derived from the
+  // female job's plan (its snapshot carries the pair config
+  // against the female STEP) — rerunning it alone would
+  // re-plan the pair into the plug dir. Refuse by name;
+  // rerunning the female job regenerates and re-splits both.
+  const inlayPairJob = manifest["inlay_pair_job"];
+  if (isObj(inlayPairJob) && inlayPairJob["role"] === "plug") {
+    throw new CamwiseError(
+      "inlay_plug_job_rerun_unsupported",
+      `inlay_plug_job_rerun_unsupported: ${jobDir} is the inlay plug job for female job ` +
+        `${String(inlayPairJob["female_job_id"] ?? "?")} — rerun the female job ` +
+        `(${String(inlayPairJob["female_job_dir"] ?? "the sibling dir")}) to regenerate ` +
+        `the pair; the plug job does not rerun alone`,
+      1,
+    );
+  }
   const snapshot = manifest["config_snapshot"];
   if (!isObj(snapshot) || !isObj(snapshot["cli_flags"])) {
     throw new CamwiseError(

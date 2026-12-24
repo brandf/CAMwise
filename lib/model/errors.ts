@@ -126,6 +126,16 @@ export type CamwiseErrorName =
   | "inlay_pair_plug_stock_too_thin"
   | "inlay_pair_glue_gap_too_large"
   | "inlay_pair_outline_unsupported"
+  // v-carve inlay plug split (v428inlayplugjob, VCc): the
+  // pair split into female + plug jobs refuses by name
+  // before any swap — no partial plug job, never an
+  // unsplit pair cut into the female stock.
+  | "inlay_plug_job_missing_female"
+  | "inlay_plug_job_missing_male"
+  | "inlay_plug_job_multipart_unsupported"
+  | "inlay_plug_job_unsupported_shape"
+  | "inlay_plug_job_unwritable"
+  | "inlay_plug_job_rerun_unsupported"
   // planning
   | "fit_error"
   | "plan_failed"

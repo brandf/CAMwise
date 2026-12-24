@@ -3604,6 +3604,43 @@ export interface Job {
    * against the source as it stands and names a newer
    * revision instead of silently changing the job. */
   design_handoff?: DesignHandoffRecord;
+  /** V-carve inlay plug split provenance (v428inlayplugjob,
+   * VCc, lib/app/inlay_plug_job.ts): present only on the two
+   * jobs a vcarve.inlay plan split into — the female pocket
+   * job and its sibling plug job; ABSENT on every unpaired
+   * job (byte-identical). Recorded both ways so either setup
+   * names the other; pair_sha256 hashes the source STEP
+   * hash, both job ids, the parameters, and both sides'
+   * layer bboxes/depths (a job.json cannot carry its own
+   * byte hash, so the pair content is the fingerprint). */
+  inlay_pair_job?: InlayPairJobRecord;
+}
+
+/** The VCc inlay split provenance record (see
+ * Job.inlay_pair_job). female_job_dir / plug_job_dir are
+ * sibling dir names (the two jobs sit side by side), so the
+ * pair survives the parent folder moving. */
+export interface InlayPairJobRecord {
+  role: "female" | "plug";
+  pair_id: string;
+  pair_sha256: string;
+  female_job_id: string;
+  plug_job_id: string;
+  female_job_dir: string;
+  plug_job_dir: string;
+  female_layers: string[];
+  male_layers: string[];
+  parameters: {
+    glue_gap_mm: number;
+    start_depth_mm: number;
+    plug_stock_mm: number;
+  };
+  pairs: {
+    female_layer: string;
+    male_layer: string;
+    pocket_depth_mm: number;
+    proud_mm: number;
+  }[];
 }
 
 /** The V5.9 handoff provenance record (see Job.design_handoff). */

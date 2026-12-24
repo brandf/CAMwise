@@ -340,7 +340,7 @@ describe("v-carve inlay pair (v428inlaypair)", () => {
 
 describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
   test(
-    "pair on: female + male V-bit toolpaths, sim clean; opt-out: no male",
+    "pair on: female + plug jobs split, V-bit toolpaths, sims clean; opt-out: no male",
     async () => {
       const step = steps.get("frustum90")!;
       const run = async (name: string, cfg: Obj) => {
@@ -355,7 +355,7 @@ describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
         const job = JSON.parse(
           readFileSync(join(out, "job.json"), "utf-8"),
         ) as Obj;
-        return { out, job };
+        return { out, job, ctx };
       };
       const base = { toolplan: { tool_change_seconds: 120 } };
       const on = await run("e2e-on", {
@@ -367,19 +367,34 @@ describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
         vcarve: { inlay: false },
       });
 
+      // VCc split: female job carries the pocket, the male
+      // plug is the sibling plug job on plug stock.
       const female = on.job.layers.find(
         (l: Obj) => l.layer.endsWith("VCARVE_D4.00_FEMALE"),
       );
-      const male = on.job.layers.find(
+      expect(female).toBeDefined();
+      expect(
+        on.job.layers.some((l: Obj) => l.layer.endsWith("_MALE")),
+      ).toBe(false);
+      const plugOut = `${on.out}-inlay-plug`;
+      await cmdToolpaths(on.ctx, { job_dir: plugOut });
+      const plugJob = JSON.parse(
+        readFileSync(join(plugOut, "job.json"), "utf-8"),
+      ) as Obj;
+      const male = plugJob.layers.find(
         (l: Obj) => l.layer.endsWith("VCARVE_D4.00_MALE"),
       );
-      expect(female).toBeDefined();
       expect(male).toBeDefined();
+      expect(plugJob.layers).toHaveLength(1);
+      expect(plugJob.stock.thickness).toBe(INLAY.plug_stock_mm);
+      expect(on.job.inlay_pair_job.pair_sha256).toBe(
+        plugJob.inlay_pair_job.pair_sha256,
+      );
       // Plug outline = pocket outline offset by the glue gap.
       expect(male.est.bbox_mm[0] - female.est.bbox_mm[0]).toBeCloseTo(0.5, 3);
       expect(female.est.bbox_mm[2] - male.est.bbox_mm[2]).toBeCloseTo(0.5, 3);
       expect(
-        on.job.flags.some((f: string) => f.includes("inlay_pair:")),
+        on.job.flags.some((f: string) => f.includes("inlay_plug_job:")),
       ).toBe(true);
       const chosen = on.job.tool_plan.plans.find(
         (p: Obj) => p.id === on.job.tool_plan.chosen,
@@ -387,40 +402,47 @@ describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
       const planFemale = chosen.layers.find(
         (l: Obj) => l.layer === female.layer,
       );
-      const planMale = chosen.layers.find((l: Obj) => l.layer === male.layer);
       expect(planFemale.kind).toBe("v-bit");
       expect(planFemale.tool_id).toBe("VB90-8.00");
+      const plugChosen = plugJob.tool_plan.plans.find(
+        (p: Obj) => p.id === plugJob.tool_plan.chosen,
+      );
+      const planMale = plugChosen.layers.find(
+        (l: Obj) => l.layer === male.layer,
+      );
       expect(planMale.kind).toBe("v-bit");
       expect(planMale.tool_id).toBe("VB90-6.00");
       const femaleOps = on.job.toolpaths.operations.filter(
         (o: Obj) => o.layer === female.layer && o.moves.length > 0,
       );
-      const maleOps = on.job.toolpaths.operations.filter(
+      const maleOps = plugJob.toolpaths.operations.filter(
         (o: Obj) => o.layer === male.layer && o.moves.length > 0,
       );
       expect(femaleOps.length).toBeGreaterThan(0);
       expect(maleOps.length).toBeGreaterThan(0);
       // Male surface is the start depth below the plug top
-      // (part top 12 - 1), flat one pocket-depth below it.
+      // (plug stock 12 - 1), flat one pocket-depth below it.
       expect(Math.max(...maleOps.map((o: Obj) => o.z_top_mm))).toBeCloseTo(11, 3);
       expect(Math.min(...maleOps.map((o: Obj) => o.z_bottom_mm))).toBeCloseTo(8, 3);
 
-      const sim = simVerifyEnvelope(on.out) as Obj;
-      console.log(
-        `inlay e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
-          `failed_probes ${sim.counts?.failed_probes} ` +
-          `oopsie ${sim.validation?.parts?.[0]?.oopsie_volume_mm3} ` +
-          `error ${sim.validation?.parts?.[0]?.error} ` +
-          `excluded_male_ops ${sim.inlay_pair_sim?.excluded_operations}`,
-      );
-      expect(sim.ok).toBe(true);
-      expect(sim.global.gouge_columns).toBe(0);
-      expect(sim.counts.failed_probes).toBe(0);
-      expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
-      expect(sim.inlay_pair_sim.excluded_operations).toBeGreaterThan(0);
-      expect(sim.inlay_pair_sim.declared_male_layers).toContain(male.layer);
+      for (const [name, dir] of [["female", on.out], ["plug", plugOut]] as const) {
+        const sim = simVerifyEnvelope(dir) as Obj;
+        console.log(
+          `inlay e2e ${name}: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
+            `failed_probes ${sim.counts?.failed_probes} ` +
+            `oopsie ${sim.validation?.parts?.[0]?.oopsie_volume_mm3} ` +
+            `error ${sim.validation?.parts?.[0]?.error} ` +
+            `excluded_male_ops ${sim.inlay_pair_sim?.excluded_operations ?? 0}`,
+        );
+        expect(sim.ok).toBe(true);
+        expect(sim.global.gouge_columns).toBe(0);
+        expect(sim.counts.failed_probes).toBe(0);
+        expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
+        // Split jobs simulate their own stock; no exclusion.
+        expect(sim.inlay_pair_sim).toBeUndefined();
+      }
 
-      // Opt-out leg: plain v-carve, no male anywhere.
+      // Opt-out leg: plain v-carve, no male anywhere, no plug.
       expect(
         off.job.layers.some((l: Obj) => l.layer.includes("_MALE")),
       ).toBe(false);
@@ -431,6 +453,7 @@ describe("v-carve inlay pair e2e (sign -> plan -> toolpaths -> sim)", () => {
         off.job.flags.some((f: string) => f.includes("inlay_pair")),
       ).toBe(false);
       expect(existsSync(join(off.out, "job.json"))).toBe(true);
+      expect(existsSync(`${off.out}-inlay-plug`)).toBe(false);
     },
     300_000,
   );

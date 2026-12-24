@@ -15,3 +15,4 @@ export * from "./view_build.ts";
 export * from "./mcp.ts";
 export * from "./activity_log.ts";
 export * from "./setup_sheet.ts";
+export * from "./inlay_plug_job.ts";

@@ -452,6 +452,14 @@ export function fillDisc(grid: DexelGrid, F: Float32Array, cx: number, cy: numbe
 export function fillVCarve(
   grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
   angleDeg: number, diaMm: number, zTopMm: number,
+  // VCc plug job (v428inlayplugjob): the male outline sits
+  // start_depth below the plug stock top (grid.topMm), so
+  // the cone surface extends OUTSIDE the outline, rising
+  // from zTopMm at the wall to the stock top one
+  // start_depth*tan(angle/2) away — the nick in the waste
+  // frame is intended, not gouge. Absent: inside only,
+  // byte-identical.
+  plugTopMm?: number,
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   let yLo = Infinity, yHi = -Infinity;
@@ -463,7 +471,12 @@ export function fillVCarve(
   // v426simverifyindex: the floor saturates at clearance
   // dia/2, so a capped index answers byte-identically;
   // null (small/hostile/bad dia) -> exact scan as base.
-  const clearIndex = simLoopIndex(loop.segs, diaMm / 2);
+  const tanHalf = Math.tan((angleDeg / 2) * (Math.PI / 180));
+  const bandMm =
+    plugTopMm !== undefined && plugTopMm > zTopMm && tanHalf > 0
+      ? (plugTopMm - zTopMm) * tanHalf
+      : 0;
+  const clearIndex = simLoopIndex(loop.segs, Math.max(diaMm / 2, bandMm));
   const xs: number[] = [];
   for (let j = j0; j <= j1; j++) {
     const y = y0 + (j + 0.5) * pitch;
@@ -484,6 +497,34 @@ export function fillVCarve(
         const x = x0 + (i + 0.5) * pitch;
         const clearance = clearIndex?.capped({ x, y }, diaMm / 2) ?? distToLoopExact({ x, y }, loop);
         const fl = vcarveFloorMm(clearance, angleDeg, diaMm, zTopMm);
+        const idx = row + i;
+        if (fl < F[idx]) F[idx] = fl;
+      }
+    }
+  }
+  if (bandMm > 0) {
+    // Waste-frame band pass over the expanded bbox (corner
+    // rows outside the loop's own rows included): F =
+    // min(F, zTop + dist/tan) capped at the plug top. Inside
+    // the outline this is >= the groove floor already
+    // filled, so the min combine never raises it.
+    let xLo = Infinity, xHi = -Infinity;
+    for (const p of finePts) {
+      if (p.x < xLo) xLo = p.x;
+      if (p.x > xHi) xHi = p.x;
+    }
+    const [bi0, bi1] = colsInSpan(grid, xLo - bandMm, xHi + bandMm);
+    const [bj0, bj1] = rowsInSpan(grid, yLo - bandMm, yHi + bandMm);
+    for (let j = bj0; j <= bj1; j++) {
+      const y = y0 + (j + 0.5) * pitch;
+      const row = j * nx;
+      for (let i = bi0; i <= bi1; i++) {
+        if (i < 0 || i >= nx) continue;
+        const x = x0 + (i + 0.5) * pitch;
+        const dist = clearIndex?.capped({ x, y }, bandMm)
+          ?? distToLoopExact({ x, y }, loop);
+        if (dist > bandMm) continue;
+        const fl = Math.min(plugTopMm!, zTopMm + dist / tanHalf);
         const idx = row + i;
         if (fl < F[idx]) F[idx] = fl;
       }
@@ -1092,7 +1133,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           const zTop = vbitEntry.z_top_mm;
           jl.loops.forEach((loop, li) => {
             if (!loop.closed || skipped.has(li)) return;
-            fillVCarve(grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop);
+            fillVCarve(
+              grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop,
+              jl.inlay_plug ? grid.topMm : undefined,
+            );
           });
           // Probes: 0.5 mm lattice over the loops' bbox, inset 1 mm
           // from every wall (the wall band is the global check's

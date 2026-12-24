@@ -85,8 +85,7 @@ beforeAll(async () => {
   root = mkdtempSync(join(SCRATCH, "inlayplug-"));
   progDir = mkdtempSync(join(REPO, ".inlayplug-prog-"));
   const prog = join(progDir, "sign.brep.ts");
-  writeFileSync(prog, `
-import { box, cut, unwrap, polygon, solid } from "brepjs";
+  writeFileSync(prog, `import { box, cut, unwrap, polygon, solid } from "brepjs";
 function frustumCavity(cx, cy, fw, fh, fz, ix, iy, depth) {
   const s = (depth + 2) / depth;
   const tw = fw + 2*ix*s, th = fh + 2*iy*s, tz = fz + depth + 2;

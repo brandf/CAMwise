@@ -1511,9 +1511,35 @@ export function buildStockOverlay(
       const entry = entries.find((e) => e.layer === l.layer && e.operation === "vcarve");
       const prof = entry ? toolProfileById.get(entry.tool_id) : undefined;
       const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
+      // VCc plug job (v428inlayplugjob): the male outline
+      // sits start_depth below the plug top (the part
+      // height), so the intended void extends through the
+      // cap above the outline AND outside it, where the cone
+      // surface rises from z_top at the wall to the plug top
+      // one start_depth*tan(angle/2) away (the waste-frame
+      // nick is intended, not oopsie). Mask = loops offset by
+      // that band (outer out, island in, the overcut parity);
+      // loMap below carries the extended surface. Absent the
+      // plug flag: the plain groove void, byte-identical.
+      const partHeightMm = parts[p]!.heightMm;
+      const plugBandMm =
+        l.inlay_plug && prof && typeof prof.angleDeg === "number" &&
+        partHeightMm > l.z_top_mm
+          ? (partHeightMm - l.z_top_mm) *
+            Math.tan((prof.angleDeg / 2) * (Math.PI / 180))
+          : 0;
       const voidPolys: Pt[][] = [];
       l.loops.forEach((loop, li) => {
-        if (loop.closed) voidPolys.push(loopPtsByLi[li]!);
+        if (!loop.closed) return;
+        if (plugBandMm > 0) {
+          const depth = l.loops.reduce(
+            (n, other, oi) => n + (oi !== li && other.closed &&
+              pointInPolygon(loopPtsByLi[li]![0]!.x, loopPtsByLi[li]![0]!.y, loopPtsByLi[oi]!) ? 1 : 0), 0);
+          const shifted = offsetLoop(loop, depth % 2 === 1 ? -plugBandMm : plugBandMm);
+          voidPolys.push(shifted ? loopPoints({ segs: shifted }) : loopPtsByLi[li]!);
+        } else {
+          voidPolys.push(loopPtsByLi[li]!);
+        }
       });
       const m = fillMask(voidPolys, nx, ny, x0, y0, pitchMm);
       // The void's bbox (expanded by one column), shared by the
@@ -1540,8 +1566,10 @@ export function buildStockOverlay(
         // v426simverifyindex: row crossings (pointInPolygon
         // arithmetic verbatim) + capped-clearance index (the
         // floor saturates at dia/2); null -> exact base scan.
+        const capMm = Math.max(prof.diameterMm / 2, plugBandMm);
         const clearIndex = l.loops.map((loop) =>
-          simLoopIndex(loop.segs, prof.diameterMm / 2));
+          simLoopIndex(loop.segs, capMm));
+        const tanHalf = Math.tan((prof.angleDeg / 2) * (Math.PI / 180));
         for (let j = vj0; j <= vj1; j++) {
           const cy = y0 + (j + 0.5) * pitchMm;
           const crossings = loopPtsByLi.map((pts) => polyRowCrossings(pts, cy));
@@ -1550,14 +1578,33 @@ export function buildStockOverlay(
             if (!m[col]) continue;
             const cx = x0 + (i + 0.5) * pitchMm;
             const p = { x: cx, y: cy };
+            let containing = -1;
             for (let li = 0; li < l.loops.length; li++) {
               const loop = l.loops[li]!;
               if (!loop.closed) continue;
               if (!insideCrossings(crossings[li]!, cx)) continue;
-              const clearance = clearIndex[li]?.capped(p, prof.diameterMm / 2)
+              containing = li;
+              break;
+            }
+            if (containing >= 0) {
+              const loop = l.loops[containing]!;
+              const clearance = clearIndex[containing]?.capped(p, capMm)
                 ?? distToLoopExact(p, loop);
               loMap[(j - vj0) * bboxW + (i - vi0)] = vcarveFloorMm(clearance, prof.angleDeg, prof.diameterMm, l.z_top_mm);
-              break;
+            } else if (plugBandMm > 0 && tanHalf > 0) {
+              // Outside the outline, inside the expanded mask:
+              // the cone surface rising to the plug top.
+              let dist = Infinity;
+              for (let li = 0; li < l.loops.length; li++) {
+                const loop = l.loops[li]!;
+                if (!loop.closed) continue;
+                const d = clearIndex[li]?.capped(p, capMm)
+                  ?? distToLoopExact(p, loop);
+                if (d < dist) dist = d;
+              }
+              loMap[(j - vj0) * bboxW + (i - vi0)] = Math.min(
+                partHeightMm, l.z_top_mm + dist / tanHalf,
+              );
             }
           }
         }
@@ -1566,7 +1613,10 @@ export function buildStockOverlay(
         mask: cropMask(m, nx, bbox),
         bbox,
         loMm: l.z_bottom_mm,
-        hiMm: l.z_top_mm,
+        // Plug void reaches the plug top (cap above the
+        // outline is cut away); plain groove void tops at
+        // its z_top.
+        hiMm: plugBandMm > 0 ? partHeightMm : l.z_top_mm,
         layer: l.layer,
         part: p,
         // B3: a planner-skipped layer is skipped whole (see the

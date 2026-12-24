@@ -74,6 +74,7 @@ import {
   type PartsConfig,
 } from "../pipeline/index.ts";
 import type { CheckJob } from "./format.ts";
+import { splitInlayPlugJob, type InlaySplitResult } from "./inlay_plug_job.ts";
 import { progress } from "../model/index.ts";
 
 export type PlanMode = "full" | "check" | "dxf" | "manifest";
@@ -342,6 +343,36 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       ? args.out
       : join(args.home, "jobs", defaultJobId(args.step));
   const tmp = makeTempSibling(outdir);
+  // VCc inlay plug split (v428inlayplugjob): an assembled
+  // pair job splits in the temp dir before the swap (female
+  // rewritten in tmp, plug built in its own temp sibling);
+  // the plug swaps in right after the female. A refused
+  // split throws before any swap — prior job untouched, no
+  // partial plug. No pair layers: null, byte-identical.
+  const plugSplitRef: { current: InlaySplitResult | null } = { current: null };
+  const maybeSplitInlay = (
+    assembledJob: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    plugSplitRef.current = splitInlayPlugJob({ tmpDir: tmp, outdir, job: assembledJob });
+    return plugSplitRef.current ? plugSplitRef.current.femaleJob : assembledJob;
+  };
+  const swapPlugIntoPlace = (): void => {
+    const plugSplit = plugSplitRef.current;
+    if (!plugSplit) return;
+    try {
+      swapIntoPlace(plugSplit.plugTmpDir, plugSplit.plugOutdir);
+    } catch (e) {
+      throw new CamwiseError(
+        "inlay_plug_job_unwritable",
+        `inlay_plug_job_unwritable: the female job landed at ${outdir} but the plug job ` +
+          `could not swap into ${plugSplit.plugOutdir} ` +
+          `(${e instanceof Error ? e.message : String(e)}) — no partial plug job; ` +
+          `rerun the female job to regenerate the pair`,
+        1,
+      );
+    }
+    plugSplitRef.current = null;
+  };
   try {
     const partsCfg =
       pathKind === "multi" && args.parts !== null ? loadPartsConfig(args.parts) : null;
@@ -473,6 +504,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         ),
         mode,
       );
+      if (mode !== "dxf") flat = maybeSplitInlay(flat);
       if (args.replay?.onAssembled) {
         flat = await args.replay.onAssembled(tmp, flat);
       }
@@ -488,6 +520,8 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         });
       }
       swapIntoPlace(tmp, outdir);
+      if (plugSplitRef.current) flat["inlay_plug_job_dir"] = plugSplitRef.current.plugOutdir;
+      swapPlugIntoPlace();
       flat["job_dir"] = resolve(outdir);
       flat["path"] = pathKind;
       return { kind: "job", job: flat };
@@ -586,11 +620,14 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         buildConfigSnapshot(cliFlagsFor(args, pathKind), args.configPath, args.configFile, args.home),
       ),
     );
+    assembled = maybeSplitInlay(assembled);
     if (args.replay?.onAssembled) {
       assembled = await args.replay.onAssembled(tmp, assembled);
     }
     assertNoPath(tmp, tmp);
     swapIntoPlace(tmp, outdir);
+    if (plugSplitRef.current) assembled["inlay_plug_job_dir"] = plugSplitRef.current.plugOutdir;
+    swapPlugIntoPlace();
     assembled["job_dir"] = resolve(outdir);
     assembled["path"] = pathKind;
     return { kind: "job", job: assembled };
@@ -600,6 +637,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     // finished job dir (or the pre-existing one, on failure)
     // is untouched.
     rmSync(tmp, { recursive: true, force: true });
+    if (plugSplitRef.current) rmSync(plugSplitRef.current.plugTmpDir, { recursive: true, force: true });
   }
 }
 

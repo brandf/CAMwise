@@ -116,8 +116,19 @@ export type JobLayerGeometry = {
    * inlay_pair record. The male plug is declared separate
    * plug stock — sim-verify excludes its ops from the
    * female stock sim and the stock overlay voids no male
-   * geometry in the female solid. Absent unpaired. */
+   * geometry in the female solid. Absent unpaired, and
+   * absent on a VCc plug-role job (v428inlayplugjob): there
+   * the male layer IS this job's stock, so it simulates and
+   * voids like any v-carve layer. */
   inlay_role?: "female" | "male";
+  /** VCc plug job (v428inlayplugjob): this male layer is the
+   * plug job's own stock. Its outline sits start_depth below
+   * the plug top, so the V-bit cone nicks the waste frame
+   * outside the outline up to the plug top — the sim checks
+   * model that intended surface extension (fillVCarve band /
+   * overlay void expansion) instead of reading it as gouge.
+   * Absent on every other layer. */
+  inlay_plug?: boolean;
 };
 
 export type LoadedJobGeometry = {
@@ -419,8 +430,12 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
     } | null;
-    const inlayRole =
-      est?.inlay_pair?.role === "female" || est?.inlay_pair?.role === "male"
+    const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
+    const inlayPlug =
+      pairJob?.role === "plug" && est?.inlay_pair?.role === "male";
+    const inlayRole = inlayPlug
+      ? undefined
+      : est?.inlay_pair?.role === "female" || est?.inlay_pair?.role === "male"
         ? est.inlay_pair.role
         : undefined;
     const rcRaw = est?.floor_fillet_radius_mm;
@@ -459,6 +474,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       floor_fillet_radius_mm: rc,
       ...(side ? { side } : {}),
       ...(inlayRole ? { inlay_role: inlayRole } : {}),
+      ...(inlayPlug ? { inlay_plug: true } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

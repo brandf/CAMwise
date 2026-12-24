@@ -147,6 +147,14 @@ export function summarizePlanHuman(manifest: Obj, jobDir: string): string {
   }
   const plan = planSummary(manifest);
   if (plan !== "") lines.push(plan);
+  const inlayPairJob = asObj(manifest["inlay_pair_job"]);
+  if (inlayPairJob["role"] === "female") {
+    lines.push(
+      `inlay plug job: ${String(manifest["inlay_plug_job_dir"] ?? inlayPairJob["plug_job_dir"] ?? "?")} ` +
+        `(male plug on ${String(asObj(inlayPairJob["parameters"])["plug_stock_mm"] ?? "?")} mm plug stock — ` +
+        `run toolpaths/gcode/sim on both jobs)`,
+    );
+  }
   return lines.join("\n");
 }
 
