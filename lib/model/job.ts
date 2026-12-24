@@ -86,6 +86,26 @@ export interface BottomFeature {
   centre_mm?: [number, number];
   dia_mm?: number;
   start_depth_mm?: number;
+  /** Non-rectangular pocket records only (v428sidebnonrect,
+   * F2e): the floor outline polygon (outer wire + boss
+   * island inners, sampled/simplified by the classifier)
+   * the side-B clearing flies in the mirrored frame.
+   * Absent on rectangular pockets (footprint+area already
+   * prove the rectangle — byte-identical to F2c) and on
+   * drills. A non-rectangular pocket WITHOUT a valid
+   * outline (legacy census, degenerate record) is named
+   * not-flown, never bbox-cut. */
+  outline_mm?: BottomOutline;
+}
+
+/** A bottom pocket floor outline (v428sidebnonrect):
+ * closed polygons as [x, y] vertices in the same frame as
+ * the carrying record's footprint (part-local in the
+ * census, sheet frame after layout, side-A sheet frame on
+ * the synthetic job layer). No repeated closing vertex. */
+export interface BottomOutline {
+  outer: [number, number][];
+  inners: [number, number][][];
 }
 
 /** One dowel-pin registration hole (v428flipreg, F2b): sheet
@@ -124,6 +144,12 @@ export interface FlipBottomFeature {
    * proof the side-B pocket gate reads (area == footprint
    * bbox area means the floor fills its bbox). */
   area_mm2?: number;
+  /** Non-rectangular pocket records only (v428sidebnonrect):
+   * the floor outline in side-A sheet coordinates and its
+   * exact mirror in the side-B frame — the guide layer
+   * draws the side-B outline, sim verify checks the mirror. */
+  side_a_outline_mm?: BottomOutline;
+  side_b_outline_mm?: BottomOutline;
 }
 
 /** The flip-registration plan for one sheet (v428flipreg,
@@ -2414,6 +2440,12 @@ export interface JobLayer {
    * Absent on every classifier layer (byte-identical). */
   side?: "bottom";
   footprint_mm?: [number, number, number, number];
+  /** Non-rectangular side-B pocket only (v428sidebnonrect):
+   * the floor outline in the side-A sheet frame; the
+   * generator mirrors it and clears it with buildPocket
+   * (the top-side pocket machinery). Absent on rectangular
+   * side-B pockets (footprint rectangle, byte-identical). */
+  outline_mm?: BottomOutline;
 }
 
 /** One part's placement on the sheet (layout output). x_mm /

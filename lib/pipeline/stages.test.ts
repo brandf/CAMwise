@@ -535,7 +535,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 13524.3 s (F2c side-B)", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 19400.6 s (F2e side-B outline)", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -631,8 +631,18 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // replan totals diverge until the bench regen.
     // v428adaptivedefault: cutting 11084.8 -> 11124.3
     // (+39.5 pocket morph pricing incl side-B pockets).
-    expectClose(a.cutting_seconds, 11124.3, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 13524.3, 1e-6);
+    // v428sidebnonrect (F2e) re-pin: the non-rectangular
+    // bottom pockets F2c named NOT FLOWN now fly on their
+    // census outlines — cutting 11124.3 -> 16700.6
+    // (+5576.3 = P01 6x hex-frame D2.20 274.2 + P03 4x
+    // D8.60 716.8 + P03 recess D6.00 144.5 + P02 frame
+    // ring D7.40 3717.4 at EM1.00 (inscribed width
+    // 1.195 mm) + P02 recess D9.90 723.4 at EM9.53),
+    // changes 2400 -> 2700 (+1 EM1.00 side-B group),
+    // total 13524.3 -> 19400.6. No SIDE-B POCKET NOT
+    // FLOWN flags remain on the fresh plan.
+    expectClose(a.cutting_seconds, 16700.6, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 19400.6, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

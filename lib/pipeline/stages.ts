@@ -1643,6 +1643,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             const [cx, cy] = pt(f.centre_mm[0], f.centre_mm[1]);
             f.centre_mm = [pyRound(cx, 3), pyRound(cy, 3)];
           }
+          if (f.outline_mm !== undefined) {
+            const move = (poly: [number, number][]): [number, number][] =>
+              poly.map(([x, y]) => {
+                const [mx, my] = pt(x, y);
+                return [pyRound(mx, 3), pyRound(my, 3)] as [number, number];
+              });
+            f.outline_mm = {
+              outer: move(f.outline_mm.outer),
+              inners: f.outline_mm.inners.map(move),
+            };
+          }
         }
       }
       for (const L of job.layers) {

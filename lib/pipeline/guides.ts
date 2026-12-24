@@ -2834,18 +2834,35 @@ export function addGuideLayer(
     for (const sheet of flip.sheets) {
       if (sheet.status !== "ready") continue;
       for (const f of sheet.bottom_features) {
-        const [x1, y1, x2, y2] = f.side_b_footprint_mm;
-        ents.push({
-          layer: GUIDE_SIDE_B_LAYER,
-          type: "LWPOLYLINE",
-          pts: [
-            { x: x1, y: y1 },
-            { x: x2, y: y1 },
-            { x: x2, y: y2 },
-            { x: x1, y: y2 },
-          ],
-          closed: true,
-        });
+        // Non-rectangular pocket (F2e): draw the mirrored
+        // outline the second setup actually clears, not
+        // its bbox.
+        const polys = f.side_b_outline_mm
+          ? [f.side_b_outline_mm.outer, ...f.side_b_outline_mm.inners]
+          : null;
+        if (polys) {
+          for (const poly of polys) {
+            ents.push({
+              layer: GUIDE_SIDE_B_LAYER,
+              type: "LWPOLYLINE",
+              pts: poly.map(([x, y]) => ({ x, y })),
+              closed: true,
+            });
+          }
+        } else {
+          const [x1, y1, x2, y2] = f.side_b_footprint_mm;
+          ents.push({
+            layer: GUIDE_SIDE_B_LAYER,
+            type: "LWPOLYLINE",
+            pts: [
+              { x: x1, y: y1 },
+              { x: x2, y: y1 },
+              { x: x2, y: y2 },
+              { x: x1, y: y2 },
+            ],
+            closed: true,
+          });
+        }
         sideBDrawn = true;
       }
     }

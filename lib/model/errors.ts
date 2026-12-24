@@ -195,6 +195,10 @@ export type CamwiseErrorName =
   | "side_b_double_cut"
   | "side_b_gouge"
   | "side_b_leftover"
+  // non-rectangular bottom pocket (v428sidebnonrect, F2e):
+  // a flown side-B pocket whose census outline is missing
+  // or degenerate — never bbox-cut, never verified
+  | "side_b_outline_degenerate"
   // toolpaths / rerun
   | "tool_invalid"
   | "toolpaths_unavailable"

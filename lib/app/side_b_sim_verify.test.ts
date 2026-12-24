@@ -26,8 +26,10 @@
 // side_b_pocket_deeper_than_stock; through feature flown
 // on side B named side_b_double_cut; a side-B pocket cut
 // too deep / too shallow named side_b_gouge /
-// side_b_leftover with location; a not-flown bottom
-// pocket (boss island) is leftover, never verified.
+// side_b_leftover with location; a boss-island bottom
+// pocket flies on its outline and verifies (F2e), while
+// the same pocket flown with its outline stripped
+// (degenerate census) is named, never verified.
 // Control: one-sided job carries no side_b_sim section
 // and its validation carries no side-B note (byte-identical
 // surface).
@@ -257,18 +259,29 @@ describe("v428sidebsimverify side-B sim+verify (F2d)", () => {
     expect(typeof body.sim.side_b_sim.failures[0].x_mm).toBe("number");
   }, 300_000);
 
-  test("not-flown bottom pocket: leftover, never verified", async () => {
+  test("boss-island bottom pocket: outline flown verifies; stripped outline degenerate, never verified (F2e)", async () => {
     const dir = await planGuidesToolpaths(bossStep, "boss");
-    const body = simVerifyEnvelope(dir) as Obj;
+    let body = simVerifyEnvelope(dir) as Obj;
+    expect(body.verified).toBe(true);
+    expect(body.sim.side_b_sim.verdict).toBe("pass");
+    expect(body.sim.side_b_sim.residual.failed_probes).toBe(0);
+    expect(body.sim.side_b_sim.residual.gouge_mm3).toBeLessThanOrEqual(1);
+    // Legacy/degenerate census: outline stripped but the
+    // side-B pocket still flown — named degenerate.
+    const job = readJob(dir);
+    for (const f of job.parts[0].bottom_features) delete f.outline_mm;
+    for (const l of job.layers) delete l.outline_mm;
+    writeJob(dir, job);
+    body = simVerifyEnvelope(dir) as Obj;
     expect(body.verified).not.toBe(true);
-    expect(body.error).toBe("side_b_leftover");
+    expect(body.error).toBe("side_b_outline_degenerate");
     expect(body.sim.side_b_sim.verdict).toBe("fail");
     await expect(cmdSim(ctx(), { job_dir: dir, verify: true })).rejects.toMatchObject({
-      errorName: "side_b_leftover",
+      errorName: "side_b_outline_degenerate",
     });
-    const job = readJob(dir);
-    expect(job.sim.toolpaths_sha256 ?? null).toBeNull();
-    expect(job.validation.verdict).toBe("fail");
+    const after = readJob(dir);
+    expect(after.sim?.toolpaths_sha256 ?? null).toBeNull();
+    expect(body.sim.side_b_sim.failures[0].code).toBe("side_b_outline_degenerate");
   }, 300_000);
 
   test("one-sided control: no side-B surface, verify unchanged", async () => {

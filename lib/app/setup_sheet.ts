@@ -947,7 +947,10 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
         }
         for (const f of sheet.bottom_features) {
           lines.push(
-            `- ${f.part} bottom ${f.type}: centre (${fmt(f.side_a_centre_mm[0])}, ${fmt(f.side_a_centre_mm[1])}) -> side B (${fmt(f.side_b_centre_mm[0])}, ${fmt(f.side_b_centre_mm[1])}), depth ${fmt(f.depth_mm)} mm`,
+            `- ${f.part} bottom ${f.type}: centre (${fmt(f.side_a_centre_mm[0])}, ${fmt(f.side_a_centre_mm[1])}) -> side B (${fmt(f.side_b_centre_mm[0])}, ${fmt(f.side_b_centre_mm[1])}), depth ${fmt(f.depth_mm)} mm` +
+              (f.side_b_outline_mm
+                ? `, non-rectangular floor cleared on its mirrored outline (${f.side_b_outline_mm.outer.length} outer vertices)`
+                : ""),
           );
         }
       }

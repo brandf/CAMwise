@@ -15,13 +15,18 @@
 // no synthetic layers, no side tags, byte-identical plans.
 //
 // Flown-feature gate: drills are exact by centre/dia;
-// pockets fly only when the census proves the floor is
-// its footprint rectangle (area == bbox area, model/
-// side_b.ts). A non-rectangular bottom pocket is flagged
-// SIDE-B POCKET NOT FLOWN with its footprint — never
-// bbox-cut into a boss island or round recess. A through
-// feature censused as bottom work is flagged and excluded
-// (the generator refuses a hand-edited one by name).
+// rectangular pockets fly on the area == bbox proof; a
+// non-rectangular pocket (L shape, boss island, round
+// recess) flies on its validated census outline
+// (v428sidebnonrect, F2e — outline bbox == footprint and
+// outline area == floor area, model/side_b.ts), cleared
+// by buildPocket on the mirrored outline loops with the
+// tool sized to the inscribed width, never the bbox. A
+// missing/degenerate outline is flagged SIDE-B POCKET
+// NOT FLOWN with the reason — never bbox-cut, never
+// guessed. A through feature censused as bottom work is
+// flagged and excluded (the generator refuses a
+// hand-edited one by name).
 //
 // Seconds are a stated mechanistic estimate (levels x
 // clearing path / feed, helix/plunge for drills) added to
@@ -33,12 +38,15 @@ import { fmt as classifyFmt } from "../geometry/index.ts";
 import {
   isRectangularBottomPocket,
   isThroughBottomFeature,
+  pointInBottomOutline,
+  validateBottomPocketOutline,
   type BottomFeature,
   type Job,
   type JobLayer,
   type Plan,
   type PlanLayer,
   type PlanTool,
+  type ValidatedBottomOutline,
 } from "../model/index.ts";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -53,6 +61,8 @@ interface FlownFeature {
   sheet: number;
   feature: BottomFeature;
   layerName: string;
+  /** Validated outline for a non-rectangular pocket. */
+  validated?: ValidatedBottomOutline;
 }
 
 function sheetOfPart(job: Job, part: string): number {
@@ -158,10 +168,16 @@ function pickDrillTool(
   return any ? { tool: any, kind: "bore" } : null;
 }
 
-function pocketSeconds(tool: PlanTool, f: BottomFeature): number {
+function pocketSeconds(
+  tool: PlanTool, f: BottomFeature, validated?: ValidatedBottomOutline,
+): number {
   const [x1, y1, x2, y2] = f.footprint_mm;
-  const area = Math.abs((x2 - x1) * (y2 - y1));
-  const perim = 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1));
+  // Non-rectangular: the outline's true area/perimeter,
+  // not the bbox's (an L clears 975 mm2, not 1600).
+  const area = validated ? validated.area_mm2 : Math.abs((x2 - x1) * (y2 - y1));
+  const perim = validated
+    ? validated.perimeter_mm
+    : 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1));
   const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
   const levels = Math.max(1, Math.ceil(f.depth_mm / Math.max(tool.stepdown_mm, 0.1) - 1e-9));
   const pathPerLevel = area / Math.max(stepover, 0.1) + perim;
@@ -206,7 +222,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   if (censusParts.length === 0) return false;
 
   const flagOnce = (flag: string) => {
-    if (!job.flags.some((f) => f.startsWith(flag.slice(0, 40)))) {
+    // Exact-flag dedup: distinct features on one part each
+    // get named (the old 40-char prefix suppressed every
+    // later SIDE-B POCKET NOT FLOWN on the same part).
+    if (!job.flags.includes(flag)) {
       job.flags.push(flag);
     }
   };
@@ -243,7 +262,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             l.est.bbox_mm.every(
               (v, i) => Math.abs(v - f.footprint_mm[i]!) <= 0.01,
             ) &&
-            Math.abs(l.cut_depth - f.depth_mm) <= 0.01,
+            Math.abs(l.cut_depth - f.depth_mm) <= 0.01 &&
+            // A non-rectangular census floor sharing a side-A
+            // layer's bbox+depth is that layer only when the
+            // areas also agree (an L under a rect pocket's
+            // bbox is different work, not a double-cut).
+            (f.outline_mm === undefined ||
+              typeof l.est.area_mm2 !== "number" ||
+              Math.abs(l.est.area_mm2 - (f.area_mm2 ?? 0)) <=
+                Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
         );
         if (alreadyCut) {
           flagOnce(
@@ -262,17 +289,21 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           );
           continue;
         }
+        let validated: ValidatedBottomOutline | undefined;
         if (f.type === "pocket" && !isRectangularBottomPocket(f)) {
-          const [x1, y1, x2, y2] = f.footprint_mm;
-          flagOnce(
-            `[${part.name}] SIDE-B POCKET NOT FLOWN: bottom pocket footprint ` +
-              `(${fmt(x1)},${fmt(y1)})..(${fmt(x2)},${fmt(y2)}) depth ${fmt(f.depth_mm)} ` +
-              `has floor area ${fmt(f.area_mm2 ?? 0)} mm2, not its bbox area ` +
-              `${fmt(Math.abs((x2 - x1) * (y2 - y1)))} mm2 — the census cannot prove ` +
-              "the floor shape (boss island / round recess / filleted corners), so " +
-              "it is not bbox-cut; cut it as manual second-side work",
-          );
-          continue;
+          const v = validateBottomPocketOutline(f);
+          if ("error" in v) {
+            const [x1, y1, x2, y2] = f.footprint_mm;
+            flagOnce(
+              `[${part.name}] SIDE-B POCKET NOT FLOWN: bottom pocket footprint ` +
+                `(${fmt(x1)},${fmt(y1)})..(${fmt(x2)},${fmt(y2)}) depth ${fmt(f.depth_mm)} ` +
+                `has floor area ${fmt(f.area_mm2 ?? 0)} mm2, not its bbox area ` +
+                `${fmt(Math.abs((x2 - x1) * (y2 - y1)))} mm2, and ${v.error} — ` +
+                "it is not bbox-cut; cut it as manual second-side work",
+            );
+            continue;
+          }
+          validated = v;
         }
         const base =
           f.type === "pocket"
@@ -284,6 +315,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           sheet: sheet.sheet,
           feature: f,
           layerName: uniqueName(base, taken),
+          ...(validated ? { validated } : {}),
         });
         flownSheets.add(sheet.sheet);
       }
@@ -384,6 +416,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     const f = x.feature;
     if (f.type === "pocket") {
       const [x1, y1, x2, y2] = f.footprint_mm;
+      const v = x.validated;
       newLayers.push({
         layer: x.layerName,
         part: x.part,
@@ -391,18 +424,26 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         start_depth: 0,
         cut_depth: r3(f.depth_mm),
         depth_total: r3(f.depth_mm),
-        segment_count: 4,
+        segment_count: v
+          ? v.outline.outer.length +
+            v.outline.inners.reduce((s, p) => s + p.length, 0)
+          : 4,
         est: {
           area_mm2: f.area_mm2,
-          perimeter_mm: 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1)),
-          min_width_mm: Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)),
+          perimeter_mm: v
+            ? v.perimeter_mm
+            : 2 * (Math.abs(x2 - x1) + Math.abs(y2 - y1)),
+          min_width_mm: v
+            ? v.min_width_mm
+            : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)),
           corner_radius_mm: 0,
           depth_mm: r3(f.depth_mm),
           bbox_mm: f.footprint_mm,
-          loop_count: 1,
+          loop_count: v ? 1 + v.outline.inners.length : 1,
         },
         side: "bottom",
         footprint_mm: f.footprint_mm,
+        ...(v ? { outline_mm: v.outline } : {}),
       });
     } else {
       const parent = orderedFlown.find(
@@ -410,10 +451,14 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           y.feature.type === "pocket" &&
           y.part === x.part &&
           f.centre_mm !== undefined &&
-          f.centre_mm[0] >= y.feature.footprint_mm[0] &&
-          f.centre_mm[0] <= y.feature.footprint_mm[2] &&
-          f.centre_mm[1] >= y.feature.footprint_mm[1] &&
-          f.centre_mm[1] <= y.feature.footprint_mm[3],
+          (y.validated
+            ? pointInBottomOutline(
+                f.centre_mm[0], f.centre_mm[1], y.validated.outline, 1e-6,
+              )
+            : f.centre_mm[0] >= y.feature.footprint_mm[0] &&
+              f.centre_mm[0] <= y.feature.footprint_mm[2] &&
+              f.centre_mm[1] >= y.feature.footprint_mm[1] &&
+              f.centre_mm[1] <= y.feature.footprint_mm[3]),
       );
       newLayers.push({
         layer: x.layerName,
@@ -461,7 +506,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       const f = x.feature;
       if (f.type === "pocket") {
         const [x1, y1, x2, y2] = f.footprint_mm;
-        const minWidth = Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        // Non-rectangular: size the tool to the inscribed
+        // width (L leg / boss frame), never the bbox.
+        const minWidth = x.validated
+          ? x.validated.min_width_mm
+          : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
         const tool = pickPocketTool(plan, minWidth);
         if (!tool) continue;
         added.push({
@@ -469,13 +518,21 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           operation: "pocket",
           kind: "endmill",
           tool_id: tool.id,
-          seconds: pocketSeconds(tool, f),
+          seconds: pocketSeconds(tool, f, x.validated),
           allowance_mm: 0,
           overcut_mm_per_side: 0,
           tabs: null,
           note:
             `side-B bottom pocket in the flipped frame, depth ${fmt(f.depth_mm)} ` +
             "from the former bottom face" +
+            (x.validated
+              ? ` — non-rectangular floor cleared on its census outline ` +
+                `(${x.validated.outline.outer.length} outer vertices` +
+                (x.validated.outline.inners.length
+                  ? `, ${x.validated.outline.inners.length} island inner(s)`
+                  : "") +
+                `, inscribed width ${fmt(minWidth)} mm), never bbox-cut`
+              : "") +
             (tool.dia_mm > minWidth
               ? ` — tool ${tool.id} is wider than the ${fmt(minWidth)} mm pocket, the generator records the skip`
               : ""),

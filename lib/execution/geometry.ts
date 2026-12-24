@@ -52,7 +52,8 @@ import {
 import type { Loop, FinishSurface } from "../geometry/index.ts";
 import { validateFinishBoundary, validateFinishConstantScallop } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { mirrorFootprint, mirrorPoint } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint } from "../model/index.ts";
+import type { BottomOutline } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -388,12 +389,19 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
           circleLoopOf(name, h.x_mm, h.y_mm, h.diameter_mm / 2),
         );
       } else if (jl.operation === "pocket" && Array.isArray(jl.footprint_mm)) {
-        loops = [
-          rectLoopOf(
-            name,
-            mirrorFootprint(sheetPlan, jl.footprint_mm as [number, number, number, number]),
-          ),
-        ];
+        // Non-rectangular floor (F2e): the mirrored census
+        // outline loops, not the footprint rectangle.
+        loops = jl.outline_mm !== undefined
+          ? bottomOutlineLoops(
+              name,
+              mirrorBottomOutline(sheetPlan, jl.outline_mm as BottomOutline),
+            ) as Loop[]
+          : [
+              rectLoopOf(
+                name,
+                mirrorFootprint(sheetPlan, jl.footprint_mm as [number, number, number, number]),
+              ),
+            ];
       } else if (jl.operation === "drill" && Array.isArray(jl.centres)) {
         const dia = typeof jl.diameter === "number" ? jl.diameter : 0;
         loops = (jl.centres as [number, number][]).map(([cx, cy]) => {

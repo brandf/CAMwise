@@ -136,6 +136,7 @@ import type {
   PartInfo,
   HoleInfo,
   BottomFeature,
+  BottomOutline,
   MaterialSpec,
   SuggestedMaterial,
   JobOutput,
@@ -828,6 +829,147 @@ function wireSamplePoints(kernel: Kernel, wire: ShapeHandle, perEdge = 12): Pt[]
     }
   }
   return pts;
+}
+
+/** Floor outline polygon for a non-rectangular bottom
+ * pocket (v428sidebnonrect, F2e): the floor face's outer
+ * wire + island inner wires, sampled densely (72/edge so
+ * a round recess is a 72-gon, area within 0.13% of the
+ * disc) and simplified — collinear runs collapse to their
+ * corners (an L floor is its 6 vertices), arcs keep
+ * vertices within 0.02 mm of the sampled curve
+ * (Douglas-Peucker). Outer CCW, inners CW. The census
+ * records this only when the floor is not its footprint
+ * rectangle; plan synthesis validates it against the
+ * footprint + floor area before flying it. */
+function bottomFloorOutline(kernel: Kernel, face: FaceRec): BottomOutline {
+  const simplify = (raw: Pt[]): [number, number][] => {
+    const pts: Pt[] = [];
+    for (const p of raw) {
+      const prev = pts[pts.length - 1];
+      if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y) > 1e-9) pts.push(p);
+    }
+    if (pts.length > 1) {
+      const first = pts[0]!, last = pts[pts.length - 1]!;
+      if (Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9) pts.pop();
+    }
+    // Collinear collapse (line edges sampled at 72 points).
+    let changed = true;
+    while (changed && pts.length > 3) {
+      changed = false;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[(i + pts.length - 1) % pts.length]!;
+        const b = pts[i]!;
+        const c = pts[(i + 1) % pts.length]!;
+        const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+        const dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+        if (Math.abs(cross) <= 1e-9 && dot > 0) {
+          pts.splice(i, 1);
+          changed = true;
+          break;
+        }
+      }
+    }
+    // Douglas-Peucker on the closed chain (tol 0.02 mm).
+    if (pts.length > 8) {
+      const chain = [...pts, pts[0]!];
+      const keep = new Array<boolean>(chain.length).fill(false);
+      keep[0] = keep[chain.length - 1] = true;
+      const stack: [number, number][] = [[0, chain.length - 1]];
+      while (stack.length) {
+        const [lo, hi] = stack.pop()!;
+        const a = chain[lo]!, b = chain[hi]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len = Math.hypot(dx, dy);
+        let worst = -1, worstD = 0.02;
+        for (let i = lo + 1; i < hi; i++) {
+          const p = chain[i]!;
+          const d = len > 1e-12
+            ? Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len
+            : Math.hypot(p.x - a.x, p.y - a.y);
+          if (d > worstD) { worstD = d; worst = i; }
+        }
+        if (worst >= 0) {
+          keep[worst] = true;
+          stack.push([lo, worst], [worst, hi]);
+        }
+      }
+      const kept = chain.filter((_, i) => keep[i]);
+      kept.pop(); // closing duplicate of the first vertex
+      if (kept.length >= 3) pts.splice(0, pts.length, ...kept);
+    }
+    return pts.map((p) => [pyRound(p.x, 3), pyRound(p.y, 3)] as [number, number]);
+  };
+  const orient = (poly: [number, number][], ccw: boolean): [number, number][] => {
+    let a = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const [x1, y1] = poly[i]!;
+      const [x2, y2] = poly[(i + 1) % poly.length]!;
+      a += x1 * y2 - x2 * y1;
+    }
+    return (a > 0) === ccw ? poly : [...poly].reverse();
+  };
+  // Exact wire segments, chained in traversal order: line
+  // endpoints are the true corners (dense wire sampling
+  // chamfers a corner by one sample step), arcs sample at
+  // <=5 degrees, a full circle is a 72-gon.
+  const wirePoints = (wire: ShapeHandle): Pt[] => {
+    const pts: Pt[] = [];
+    let prevEnd: Pt | null = null;
+    const segs = wireSegments(kernel, wire);
+    for (let si = 0; si < segs.length; si++) {
+      const seg = segs[si]!;
+      const [s0, s1] = segEnds(seg);
+      // First segment: orient by which end meets the next
+      // segment (a reversed arc's stored a0 is its traversal
+      // END — taking it as the start scrambles the chain
+      // into chords across the floor, kookabus P02 recess).
+      const reversed: boolean =
+        prevEnd !== null
+          ? Math.hypot(s1.x - prevEnd.x, s1.y - prevEnd.y) <
+            Math.hypot(s0.x - prevEnd.x, s0.y - prevEnd.y) - 1e-9
+          : si + 1 < segs.length &&
+            (() => {
+              const [n0, n1] = segEnds(segs[si + 1]!);
+              const d = (p: Pt) =>
+                Math.min(
+                  Math.hypot(p.x - n0.x, p.y - n0.y),
+                  Math.hypot(p.x - n1.x, p.y - n1.y),
+                );
+              return d(s0) < d(s1) - 1e-9;
+            })();
+      if (seg.kind === "line") {
+        pts.push(reversed ? seg.p2 : seg.p1);
+        prevEnd = reversed ? seg.p1 : seg.p2;
+      } else if (seg.kind === "circle") {
+        for (let i = 0; i < 72; i++) {
+          const a = (i / 72) * Math.PI * 2;
+          pts.push({ x: seg.c.x + seg.r * Math.cos(a), y: seg.c.y + seg.r * Math.sin(a) });
+        }
+        prevEnd = pts[0]!;
+      } else if (seg.kind === "arc") {
+        const spanDeg = ((seg.a1 - seg.a0) % 360 + 360) % 360 || 360;
+        const n = Math.max(2, Math.ceil(spanDeg / 5));
+        for (let i = 0; i < n; i++) {
+          const deg = reversed
+            ? seg.a1 - (spanDeg * i) / n
+            : seg.a0 + (spanDeg * i) / n;
+          const a = (deg * Math.PI) / 180;
+          pts.push({ x: seg.c.x + seg.r * Math.cos(a), y: seg.c.y + seg.r * Math.sin(a) });
+        }
+        prevEnd = reversed ? s0 : s1;
+      } else {
+        const poly: Pt[] = reversed ? [...seg.pts].reverse() : seg.pts;
+        pts.push(...poly.slice(0, -1));
+        prevEnd = poly[poly.length - 1]!;
+      }
+    }
+    return pts;
+  };
+  return {
+    outer: orient(simplify(wirePoints(face.outer)), true),
+    inners: face.inners.map((w) => orient(simplify(wirePoints(w)), false)),
+  };
 }
 
 /** Outer wire of the XY silhouette = union of the outer wires
@@ -8245,6 +8387,15 @@ async function classifySolid(
       const nz = f.normal.z;
       if (nz < -0.5) {
         const fb = f.bbox;
+        // Non-rectangular floor (area != bbox area, the
+        // isRectangularBottomPocket proof): record the
+        // outline so side B can clear the true shape
+        // (F2e). Rectangular floors carry no outline —
+        // byte-identical census to F2c.
+        const bboxArea = Math.abs((fb.xmax - fb.xmin) * (fb.ymax - fb.ymin));
+        const rectangular =
+          bboxArea > 0 &&
+          Math.abs(f.area - bboxArea) <= Math.max(0.01, bboxArea * 0.001);
         bottomFeatures.push({
           type: "pocket",
           side: "bottom",
@@ -8257,6 +8408,7 @@ async function classifySolid(
           depth_mm: pyRound(z - zmin, 3),
           floor_z_mm: pyRound(z, 3),
           area_mm2: pyRound(f.area, 3),
+          ...(rectangular ? {} : { outline_mm: bottomFloorOutline(kernel, f) }),
         });
         flags.push(
           `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): footprint (${fmt(fb.xmin)},${fmt(fb.ymin)})..(${fmt(fb.xmax)},${fmt(fb.ymax)}) ${fmt(fb.xmax - fb.xmin)}x${fmt(fb.ymax - fb.ymin)} mm, floor Z ${fmt(z)}, depth ${fmt(z - zmin)} from the bottom face — no toolpath emitted in this setup; cut as second-side work after a flip`,

@@ -230,6 +230,24 @@ function mapFeatures(
           ? { start_depth_mm: f.start_depth_mm }
           : {}),
         ...(f.area_mm2 !== undefined ? { area_mm2: f.area_mm2 } : {}),
+        ...(f.outline_mm !== undefined
+          ? {
+              side_a_outline_mm: {
+                outer: f.outline_mm.outer.map(
+                  ([x, y]) => [round3(x), round3(y)] as [number, number],
+                ),
+                inners: f.outline_mm.inners.map((poly) =>
+                  poly.map(([x, y]) => [round3(x), round3(y)] as [number, number]),
+                ),
+              },
+              side_b_outline_mm: {
+                outer: f.outline_mm.outer.map(([x, y]) => mirror(x, y)),
+                inners: f.outline_mm.inners.map((poly) =>
+                  poly.map(([x, y]) => mirror(x, y)),
+                ),
+              },
+            }
+          : {}),
       });
     }
   }

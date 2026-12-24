@@ -34,8 +34,9 @@
 // a censused "bottom drill" that actually reaches the top
 // face is a through feature and refuses instead of
 // double-cutting; a non-rectangular bottom pocket (boss
-// island — census footprint/area cannot prove the floor
-// shape) is named not-flown, never cut as its bbox.
+// island) flies on its census outline (F2e,
+// v428sidebnonrect), clearing around the island — never
+// cut as its bbox.
 // Control: a one-sided job carries no side fields, no
 // side-B guide layer, and the historical single G-code
 // file name (byte-identical surface).
@@ -101,8 +102,8 @@ beforeAll(async () => {
   twoSidedStep = join(root, "two_sided.step");
   writeFileSync(twoSidedStep, raw.exportStep(raw.makeCompound([p01, second])));
   // Boss island inside a bottom pocket: floor area (1080)
-  // < bbox area (1200) — the census cannot prove the floor
-  // shape, so F2c must name it not-flown, never bbox-cut it.
+  // < bbox area (1200) — F2e flies it on the census
+  // outline (outer + island inner), never bbox-cut.
   const frame = raw.getSubShapes(
     raw.cut(box(-20, -15, -1, 20, 15, 4), box(-6, -5, -1, 6, 5, 4)),
     "solid",
@@ -343,18 +344,49 @@ describe("v428sidebtoolpaths side-B toolpaths (F2c)", () => {
     });
   }, 180_000);
 
-  test("non-rectangular bottom pocket: named not-flown, profile stays side A", async () => {
+  test("non-rectangular bottom pocket (boss island): flown on outline around island (F2e)", async () => {
     const dir = await planGuides(bossStep, "boss");
     let job = readJob(dir);
-    expect(job.flags.join("\n")).toContain("SIDE-B POCKET NOT FLOWN");
+    expect(job.flags.join("\n")).not.toContain("SIDE-B POCKET NOT FLOWN");
     const plan = chosenPlan(job);
-    expect(plan.layers.some((l: Obj) => l.layer.includes("SIDE_B"))).toBe(false);
+    const bPocket = plan.layers.find(
+      (l: Obj) => l.layer.includes("SIDE_B") && l.operation === "pocket",
+    );
+    expect(bPocket).toBeDefined();
+    expect(bPocket!.side).toBe("B");
     expect(
-      plan.layers.filter((l: Obj) => l.operation === "profile").every((l: Obj) => l.side !== "B"),
+      plan.layers.filter((l: Obj) => l.operation === "profile").every((l: Obj) => l.side === "B"),
     ).toBe(true);
+    const census = job.parts[0].bottom_features.find((f: Obj) => f.type === "pocket");
+    expect(census.outline_mm.inners).toHaveLength(1);
     await cmdToolpaths(ctx(), { job_dir: dir });
     job = readJob(dir);
-    expect(job.toolpaths.operations.some((o: Obj) => o.side === "B")).toBe(false);
+    const ops = job.toolpaths.operations.filter(
+      (o: Obj) => o.layer === bPocket!.layer,
+    );
+    expect(ops.length).toBeGreaterThan(0);
+    expect(ops.every((o: Obj) => o.side === "B")).toBe(true);
+    // No cutting move inside the mirrored boss island
+    // (inset 1 mm): the outline, not the bbox, was cut.
+    const sheet = job.flip_registration.sheets[0];
+    const [W, H] = sheet.sheet_mm;
+    const inner = census.outline_mm.inners[0];
+    const xs = inner.map((p: number[]) => p[0]);
+    const ys = inner.map((p: number[]) => p[1]);
+    const mirrorX = (x: number) => (sheet.frame.axis === "vertical" ? W - x : x);
+    const mirrorY = (y: number) => (sheet.frame.axis === "vertical" ? y : H - y);
+    const ix = [mirrorX(Math.min(...xs)), mirrorX(Math.max(...xs))].sort((a, b) => a - b);
+    const iy = [mirrorY(Math.min(...ys)), mirrorY(Math.max(...ys))].sort((a, b) => a - b);
+    const clearance = job.toolpaths.clearance_z_mm;
+    for (const o of ops) {
+      for (const m of o.moves) {
+        if (m.t === "rapid" || m.z >= clearance - 0.001) continue;
+        const insideIsland =
+          m.x > ix[0]! + 1 && m.x < ix[1]! - 1 &&
+          m.y > iy[0]! + 1 && m.y < iy[1]! - 1;
+        expect(insideIsland).toBe(false);
+      }
+    }
   }, 180_000);
 
   test("one-sided control: no side surface anywhere", async () => {

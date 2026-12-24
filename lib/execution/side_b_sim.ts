@@ -42,19 +42,26 @@
 // toolpaths_hash.ts + the envelope's verified field).
 // One-sided jobs never enter here — byte-identical.
 import {
+  bottomOutlineLoops,
+  distToBottomOutline,
+  isRectangularBottomPocket,
   isThroughBottomFeature,
   mirrorFootprint,
   mirrorPoint,
+  pointInBottomOutline,
   round3,
+  validateBottomPocketOutline,
 } from "../model/index.ts";
 import type {
   BottomFeature,
+  BottomOutline,
   FlipRegistration,
   FlipSheetPlan,
   SideBSimFailure,
   SideBSimResidual,
   ValidationSection,
 } from "../model/index.ts";
+import { offsetLoopAll } from "../geometry/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import { flattenToolpaths } from "./moves.ts";
@@ -151,6 +158,41 @@ function filletedRectLoop(
       arc(x1 + r, y1 + r, Math.PI, Math.PI + H),
     ],
   };
+}
+
+/** Reachable floor void for a non-rectangular bottom
+ * pocket (F2e): the outline opened by the flown tool
+ * radius (inset then outset — convex corners fillet at
+ * the radius a round tool can reach, concave corners stay
+ * sharp), island inners closed by the radius (the tool
+ * rounds around a boss corner, so the void grows into
+ * the wedge beside it). Voiding the sharp outline would
+ * read unreachable corner wedges as leftover and fail
+ * every clean L/boss job — the filletedRectLoop rule,
+ * generalized. Radius 0 = the exact outline. */
+function reachableOutlineLoops(
+  layer: string, outline: BottomOutline, radius: number,
+): Loop[] {
+  const exact = bottomOutlineLoops(layer, outline) as Loop[];
+  if (!(radius > 0.001)) return exact;
+  const morph = (loop: Loop, first: number, second: number): Loop[] => {
+    const out: Loop[] = [];
+    for (const lobe of offsetLoopAll(loop, first)) {
+      const lobeLoop: Loop = { layer, segs: lobe, closed: true };
+      for (const back of offsetLoopAll(lobeLoop, second)) {
+        out.push({ layer, segs: back, closed: true });
+      }
+    }
+    return out;
+  };
+  const outer = morph(exact[0]!, -radius, radius);
+  if (outer.length === 0) return [];
+  const inners: Loop[] = [];
+  for (const inner of exact.slice(1)) {
+    const closed = morph(inner, radius, -radius);
+    inners.push(...(closed.length ? closed : [inner]));
+  }
+  return [...outer, ...inners];
 }
 
 function circleLoop(layer: string, cx: number, cy: number, r: number): Loop {
@@ -271,6 +313,34 @@ export function verifySideBSim(args: {
           f.part, null, f.side_b_centre_mm[0], f.side_b_centre_mm[1],
         );
       }
+      // Non-rectangular outline (F2e): every side-B vertex
+      // is the exact mirror of its side-A vertex.
+      if (f.side_a_outline_mm || f.side_b_outline_mm) {
+        const a = f.side_a_outline_mm, b = f.side_b_outline_mm;
+        const polysA = a ? [a.outer, ...a.inners] : [];
+        const polysB = b ? [b.outer, ...b.inners] : [];
+        let outlineOff = polysA.length !== polysB.length;
+        if (!outlineOff) {
+          outer: for (let i = 0; i < polysA.length; i++) {
+            if (polysA[i]!.length !== polysB[i]!.length) { outlineOff = true; break; }
+            for (let j = 0; j < polysA[i]!.length; j++) {
+              const [vx, vy] = mirrorPoint(sheet, polysA[i]![j]![0], polysA[i]![j]![1]);
+              if (Math.abs(vx - polysB[i]![j]![0]) > DATUM_TOL ||
+                  Math.abs(vy - polysB[i]![j]![1]) > DATUM_TOL) {
+                outlineOff = true;
+                break outer;
+              }
+            }
+          }
+        }
+        if (outlineOff) {
+          fail(
+            "side_b_misregistered",
+            `${f.part} bottom ${f.type} side-B outline is not the mirror of its side-A outline — the flip datum and the feature map disagree`,
+            f.part, null, f.side_b_centre_mm[0], f.side_b_centre_mm[1],
+          );
+        }
+      }
     }
   }
 
@@ -298,7 +368,11 @@ export function verifySideBSim(args: {
         (l.operation === "pocket" || l.operation === "drill") &&
         Array.isArray(l.est?.bbox_mm) &&
         l.est.bbox_mm.every((v: number, i: number) => Math.abs(v - f.footprint_mm[i]!) <= DATUM_TOL) &&
-        Math.abs(l.cut_depth - f.depth_mm) <= DATUM_TOL,
+        Math.abs(l.cut_depth - f.depth_mm) <= DATUM_TOL &&
+        (f.outline_mm === undefined ||
+          typeof l.est.area_mm2 !== "number" ||
+          Math.abs(l.est.area_mm2 - (f.area_mm2 ?? 0)) <=
+            Math.max(1, (f.area_mm2 ?? 0) * 0.02)),
     );
 
   interface CensusFeature { part: string; f: BottomFeature }
@@ -328,6 +402,24 @@ export function verifySideBSim(args: {
         fail(
           "side_b_double_cut",
           `${part} bottom ${f.type} at (${round3(cx)}, ${round3(cy)}) reaches the top face (Z ${round3(ceiling)} of ${round3(thickness)} stock) and is flown again on side B as ${flown.layer} — through work side A already cuts, double-cut on the flip`,
+          part, flown.layer, cx, cy,
+        );
+      }
+    }
+    // A flown non-rectangular pocket whose outline does
+    // not validate was bbox-cut or guessed — named, never
+    // verified (F2e). Not flown: leftover below names it.
+    if (f.type === "pocket" && !isRectangularBottomPocket(f) &&
+        ceiling <= thickness + 0.001) {
+      const v = validateBottomPocketOutline(f);
+      const flown = flownLayerFor(part, f);
+      const flownOps = flown
+        ? ops.some((o) => o.layer === flown.layer && o.side === "B" && o.moves?.length > 0)
+        : false;
+      if ("error" in v && flown && flownOps) {
+        fail(
+          "side_b_outline_degenerate",
+          `${part} bottom pocket at (${round3(cx)}, ${round3(cy)}) is flown on side B as ${flown.layer} but ${v.error} — a non-rectangular floor is never bbox-cut or guessed`,
           part, flown.layer, cx, cy,
         );
       }
@@ -437,9 +529,17 @@ export function verifySideBSim(args: {
       if (jobLayer?.side === "bottom" && l.operation === "pocket" && Array.isArray(jobLayer.footprint_mm)) {
         // Bottom pocket void [0, ceiling], corners filleted
         // at the flown tool radius (reachable floor).
+        // Non-rectangular (F2e): the reachable outline void
+        // in the side-A frame, never the bbox rectangle.
         transformedLayers.push({
           ...l,
-          loops: [filletedRectLoop(l.layer, jobLayer.footprint_mm as [number, number, number, number], toolRadiusForLayer(l.layer))],
+          loops: jobLayer.outline_mm !== undefined
+            ? reachableOutlineLoops(
+                l.layer,
+                jobLayer.outline_mm as BottomOutline,
+                toolRadiusForLayer(l.layer),
+              )
+            : [filletedRectLoop(l.layer, jobLayer.footprint_mm as [number, number, number, number], toolRadiusForLayer(l.layer))],
           z_bottom_mm: 0,
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -507,11 +607,15 @@ export function verifySideBSim(args: {
       part,
       z_top_mm: round3(ceiling),
       z_bottom_mm: round3(f.start_depth_mm ?? 0),
-      loops: [
-        f.type === "drill" && f.centre_mm && f.dia_mm
-          ? circleLoop(layer, f.centre_mm[0], f.centre_mm[1], f.dia_mm / 2)
-          : rectLoop(layer, f.footprint_mm),
-      ],
+      loops:
+        f.type === "pocket" && f.outline_mm !== undefined &&
+        !("error" in validateBottomPocketOutline(f))
+          ? bottomOutlineLoops(layer, f.outline_mm) as Loop[]
+          : [
+              f.type === "drill" && f.centre_mm && f.dia_mm
+                ? circleLoop(layer, f.centre_mm[0], f.centre_mm[1], f.dia_mm / 2)
+                : rectLoop(layer, f.footprint_mm),
+            ],
       floor_fillet_radius_mm: null,
     });
   }
@@ -595,6 +699,27 @@ export function verifySideBSim(args: {
         [f.centre_mm[0], f.centre_mm[1] + r / 2],
         [f.centre_mm[0], f.centre_mm[1] - r / 2],
       );
+    } else if (
+      f.type === "pocket" && f.outline_mm !== undefined &&
+      !("error" in validateBottomPocketOutline(f))
+    ) {
+      // Non-rectangular floor (F2e): probe only inside the
+      // outline (never the L's missing quadrant, never a
+      // boss island), clear of the walls a round tool
+      // cannot reach into.
+      const outline = f.outline_mm;
+      let best: [number, number] | null = null;
+      let bestD = -1;
+      for (let x = x1 + 1; x <= x2 - 1 + 1e-9; x += 2) {
+        for (let y = y1 + 1; y <= y2 - 1 + 1e-9; y += 2) {
+          if (!pointInBottomOutline(x, y, outline)) continue;
+          const d = distToBottomOutline(x, y, outline);
+          if (d > bestD) { bestD = d; best = [x, y]; }
+          if (d >= 1.5) points.push([x, y]);
+        }
+      }
+      if (!points.length && best) points.push(best);
+      if (!points.length) points.push([(x1 + x2) / 2, (y1 + y2) / 2]);
     } else {
       const insetX = Math.min(2, (x2 - x1) / 4);
       const insetY = Math.min(2, (y2 - y1) / 4);

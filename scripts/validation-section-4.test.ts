@@ -102,6 +102,15 @@
 // now name their SIDE_B layer (synthesizeSideB rewrites
 // "no toolpath emitted in this setup"); not-flown pocket
 // flags keep the no-toolpath text.
+// v428sidebnonrect (F2e) re-pin: non-rectangular bottom
+// pockets fly on their census outlines. Test 13 rc
+// no-auto 16 -> 18 layers (+2 P02 SIDE_B_POCKET outline
+// layers), flags 18 -> 17 (SIDE-B POCKET NOT FLOWN gone);
+// test 24 kookabus 38 -> 51 layers (+13 outline pockets:
+// P01 6x D2.20, P03 4x D8.60 + recess D6.00, P02 frame
+// D7.40_5 + recess D9.90), flags 195 -> 192 (3 NOT FLOWN
+// gone), changes 8 -> 9, Plan A 13524.3 -> 19400.6
+// (+5576.3 layer seconds + 300 change; == stages pin).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -524,21 +533,23 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "13. real_container without --auto: 16 layers / 18 flags (Top pocket + holes flagged)",
+    "13. real_container without --auto: 18 layers / 17 flags (Top pocket + holes flagged)",
     () => {
       const r = plan("test/real_container.step", "rc_noauto", []);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       // 7 + FLIP_REGISTRATION_D6.00 + 8 P02 bottom drills
-      // flown on side B; the two bottom pockets are
-      // non-rectangular and not flown (F2 side-B synthesis).
-      expect(j.layers.length).toBe(16);
+      // + 2 non-rectangular bottom pockets flown on their
+      // outlines on side B (F2e).
+      expect(j.layers.length).toBe(18);
       expect(
         layerNames(j).filter(
           (n) => n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"),
         ),
       ).toEqual([
         "FLIP_REGISTRATION_D6.00",
+        "P02_P02__SIDE_B_POCKET_D1.50",
+        "P02_P02__SIDE_B_POCKET_D5.00",
         "P02_P02__SIDE_B_DRILL_D2.25_D1.55",
         "P02_P02__SIDE_B_DRILL_D2.25_D1.55_2",
         "P02_P02__SIDE_B_DRILL_D2.25_D1.55_3",
@@ -549,16 +560,22 @@ describe("VALIDATION.md §4 regressions", () => {
         "P02_P02__SIDE_B_DRILL_D2.25_D1.55_8",
       ]);
       // 16 + THICKNESS OPTIONS (F3 7bfe7004, no material
-      // given) + SIDE-B POCKET NOT FLOWN.
-      expect(j.flags.length).toBe(18);
+      // given); no SIDE-B POCKET NOT FLOWN (F2e flies both
+      // outline pockets).
+      expect(j.flags.length).toBe(17);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
-      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(1);
+      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(0);
       expect(partByLabel(j, "P01").layers.length).toBe(5);
       expect(partByLabel(j, "P02").layers).toEqual(["FACING", "PROFILE_THRU"]);
       const pocketFlags = j.flags.filter((f: string) => f.includes("POCKET NOT FROM TOP"));
       expect(pocketFlags.length).toBe(2);
-      // Not flown: pocket flags keep the no-toolpath text.
-      expect(pocketFlags.every((f: string) => f.includes("no toolpath emitted"))).toBe(true);
+      // Flown on outline (F2e): pocket flags name their
+      // side-B pocket layer.
+      expect(
+        pocketFlags.every((f: string) =>
+          f.includes("side-B toolpath emitted as P02_P02__SIDE_B_POCKET_"),
+        ),
+      ).toBe(true);
       const holeFlags = j.flags.filter((f: string) => f.includes("HOLE NOT FROM TOP"));
       expect(holeFlags.length).toBe(8);
       // Flown: every hole flag names its side-B drill layer.
@@ -850,30 +867,43 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "24. kookabus full: no crash; layers 38, flags 195; plan exists; spacing from plan A",
+    "24. kookabus full: no crash; layers 51, flags 192; plan exists; spacing from plan A",
     () => {
       const r = plan("test/external/kookabus-03-enclosure.step", "kookabus_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(3);
-      // 21 + FLIP_REGISTRATION_D6.00 + 12 SIDE_B pockets +
-      // 4 SIDE_B drills (F2 side-B synthesis).
-      expect(j.layers.length).toBe(38);
+      // 21 + FLIP_REGISTRATION_D6.00 + 25 SIDE_B pockets
+      // (12 rectangular + 13 outline, F2e) + 4 SIDE_B drills.
+      expect(j.layers.length).toBe(51);
       expect(
         layerNames(j).filter(
           (n) => n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"),
         ),
       ).toEqual([
         "FLIP_REGISTRATION_D6.00",
+        "P01_P01__SIDE_B_POCKET_D2.20",
+        "P01_P01__SIDE_B_POCKET_D2.20_2",
+        "P01_P01__SIDE_B_POCKET_D2.20_3",
+        "P01_P01__SIDE_B_POCKET_D2.20_4",
+        "P01_P01__SIDE_B_POCKET_D2.20_5",
+        "P01_P01__SIDE_B_POCKET_D2.20_6",
         "P03_P03__SIDE_B_POCKET_D3.30",
+        "P02_P02__SIDE_B_POCKET_D7.40_5",
+        "P03_P03__SIDE_B_POCKET_D8.60",
+        "P03_P03__SIDE_B_POCKET_D8.60_2",
+        "P03_P03__SIDE_B_POCKET_D8.60_3",
+        "P03_P03__SIDE_B_POCKET_D8.60_4",
         "P01_P01__SIDE_B_POCKET_D15.00",
         "P01_P01__SIDE_B_POCKET_D17.50",
+        "P03_P03__SIDE_B_POCKET_D6.00",
+        "P02_P02__SIDE_B_POCKET_D9.90",
         "P02_P02__SIDE_B_POCKET_D7.40",
         "P02_P02__SIDE_B_POCKET_D7.40_2",
         "P02_P02__SIDE_B_POCKET_D7.40_3",
         "P02_P02__SIDE_B_POCKET_D7.40_4",
-        "P02_P02__SIDE_B_POCKET_D7.40_5",
         "P02_P02__SIDE_B_POCKET_D7.40_6",
+        "P02_P02__SIDE_B_POCKET_D7.40_7",
         "P02_P02__SIDE_B_POCKET_D7.70",
         "P02_P02__SIDE_B_POCKET_D10.12",
         "P01_P01__SIDE_B_POCKET_D21.20",
@@ -883,10 +913,11 @@ describe("VALIDATION.md §4 regressions", () => {
         "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
       ]);
       // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material
-      // given) + 3 SIDE-B POCKET NOT FLOWN (one per part).
-      expect(j.flags.length).toBe(195);
+      // given); no SIDE-B POCKET NOT FLOWN (F2e flies all
+      // 13 outline pockets).
+      expect(j.flags.length).toBe(192);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
-      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(3);
+      expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(0);
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
       // Tool order is first-use order: the facing runs EM9.53
@@ -896,7 +927,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(planA.tools.map((t: any) => t.id)).toEqual([
         "EM9.53", "EM0.50", "EM1.00", "EM4.76", "EM1.59", "EM3.17",
       ]);
-      expect(planA.tool_changes).toBe(8);
+      expect(planA.tool_changes).toBe(9);
       // Combined re-pin (rebase onto the entry-count tip cc25441):
       // entry-count moves Plan A 9680.1 -> 9643.0 (-37.1, D0.60
       // 9 entries/level instead of 11 contours; the D0.60 layer
@@ -1009,7 +1040,14 @@ describe("VALIDATION.md §4 regressions", () => {
       // v428adaptivedefault re-pin: 13484.8 -> 13524.3
       // (+39.5 pocket morph pricing incl side-B pockets;
       // == stages kookabus pin).
-      expect(planA.total_seconds).toBe(13524.3);
+      // v428sidebnonrect (F2e) re-pin: 13524.3 -> 19400.6
+      // (+5576.3 outline-pocket layer seconds: P01 6x
+      // D2.20 274.2 + P03 4x D8.60 716.8 + P03 recess
+      // D6.00 144.5 + P02 frame ring D7.40 3717.4 at
+      // EM1.00 + P02 recess D9.90 723.4; +300 one extra
+      // tool change; == stages kookabus pin, measured
+      // fresh CLI --mode full throwaway home).
+      expect(planA.total_seconds).toBe(19400.6);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

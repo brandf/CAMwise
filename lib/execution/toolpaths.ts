@@ -113,8 +113,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, isRectangularBottomPocket, isThroughBottomFeature, mirrorFootprint, mirrorPoint, sideBFeatureCollision } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -884,7 +884,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
-type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number] };
+type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
 // so the part's bottom is 0, the stock bottom.
@@ -6508,7 +6508,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 "side A already cuts; refusing to double-cut it on side B",
             );
           }
-          const flownEligible = f.type === "drill" || isRectangularBottomPocket(f);
+          const flownEligible = f.type === "drill" || bottomPocketFlown(f);
           if (!flownEligible) continue;
           const collision = sideBFeatureCollision(sheet, f);
           if (collision) {
@@ -6643,15 +6643,44 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         const fp = jl.footprint_mm;
         if (!fp) fail("job_invalid", `side-B pocket layer ${pl.layer} carries no footprint_mm`);
         const mirrored = mirrorFootprint(sheet, fp!);
+        // Non-rectangular floor (F2e): clear the mirrored
+        // census outline with the top-side pocket machinery
+        // (buildPocket rings/islands), never the bbox. A
+        // hand-edited degenerate outline refuses by name.
+        let loops: Loop[] = [rectLoop(mirrored)];
+        let outlineNote = "";
+        if (jl.outline_mm !== undefined) {
+          const v = validateBottomPocketOutline({
+            type: "pocket", side: "bottom",
+            footprint_mm: fp!, depth_mm: jl.cut_depth,
+            floor_z_mm: jl.cut_depth,
+            area_mm2: typeof jl.est?.area_mm2 === "number" ? jl.est.area_mm2 : undefined,
+            outline_mm: jl.outline_mm,
+          });
+          if ("error" in v) {
+            fail(
+              "side_b_outline_degenerate",
+              `side-B pocket layer ${pl.layer}: ${v.error} — refusing to ` +
+                "bbox-cut a non-rectangular bottom pocket; re-plan from the STEP",
+            );
+          }
+          loops = bottomOutlineLoops(
+            pl.layer, mirrorBottomOutline(sheet, (v as { outline: BottomOutline }).outline),
+          ) as Loop[];
+          outlineNote =
+            `, non-rectangular floor cleared on its mirrored census outline ` +
+            `(${(v as { outline: BottomOutline }).outline.outer.length} outer vertices), never bbox-cut`;
+        }
         made = buildPocket(
-          jl, pl, tool, bPart, clearanceZ, [rectLoop(mirrored)],
+          jl, pl, tool, bPart, clearanceZ, loops,
           { zTop: thickness, zBot: thickness - jl.cut_depth }, null, undefined, stepOvercutReport,
         );
         for (const e of made) {
           e.notes.push(
             `side-B bottom pocket in the flipped frame: footprint ` +
               `(${mirrored[0]},${mirrored[1]})..(${mirrored[2]},${mirrored[3]}), ` +
-              `floor Z ${r3(thickness - jl.cut_depth)} (depth ${jl.cut_depth} from the former bottom face)`,
+              `floor Z ${r3(thickness - jl.cut_depth)} (depth ${jl.cut_depth} from the former bottom face)` +
+              outlineNote,
           );
         }
       }

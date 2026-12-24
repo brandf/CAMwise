@@ -285,7 +285,7 @@ describe("bottom census (v428bottomcensus F2a)", () => {
     expect(man.layers.some((l) => l.operation === "drill")).toBe(false);
   }, 30_000);
 
-  test("boss island inside a bottom pocket: outer footprint, annular area", async () => {
+  test("boss island inside a bottom pocket: outer footprint, annular area, outline (F2e)", async () => {
     const { man } = await classifyVariant("bottom_pocket_boss", (raw) => {
       const frame = raw.getSubShapes(
         raw.cut(box(raw, -20, -15, -1, 20, 15, 4), box(raw, -6, -5, -1, 6, 5, 4)),
@@ -301,6 +301,12 @@ describe("bottom census (v428bottomcensus F2a)", () => {
         depth_mm: 4,
         floor_z_mm: 4,
         area_mm2: 1080,
+        // F2e: non-rectangular floor carries its outline
+        // (outer CCW, island inner CW) for side-B clearing.
+        outline_mm: {
+          outer: [[20, -15], [20, 15], [-20, 15], [-20, -15]],
+          inners: [[[6, 5], [6, -5], [-6, -5], [-6, 5]]],
+        },
       },
     ]);
   }, 30_000);
