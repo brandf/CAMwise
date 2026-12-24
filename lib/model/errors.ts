@@ -103,6 +103,12 @@ export type CamwiseErrorName =
   // a corrupt stored selection surfaces named, never invented.
   | "design_source_unknown"
   | "design_selection_corrupt"
+  // Agent design edit loop (V5.8b, lib/app/design_edit.ts):
+  // a verified solid classify cannot cut, and a verified
+  // candidate that cannot be committed — both refuse by
+  // name with the last-good build preserved.
+  | "design_not_cuttable"
+  | "design_edit_unwritable"
   // planning
   | "fit_error"
   | "plan_failed"

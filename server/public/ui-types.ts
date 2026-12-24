@@ -147,6 +147,8 @@ export interface DesignLoad {
   source: string;
   kind: "program" | "step";
   parts: DesignPart[];
+  /** Last-good program text (V5.8b editor), program kind only. */
+  program_text?: string;
   selection: DesignSelection | null;
   selection_status: "anchored" | "orphaned" | null;
   selection_error?: "anchor_orphaned" | "design_selection_corrupt";

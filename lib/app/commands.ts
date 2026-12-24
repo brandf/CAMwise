@@ -78,6 +78,7 @@ import {
   summarizePlanHuman,
 } from "./format.ts";
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
+import { editDesignProgram } from "./design_edit.ts";
 import { emitSetupSheets } from "./setup_sheet.ts";
 import { progress, runWithProgressSink } from "../model/index.ts";
 export { progress, runWithProgressSink } from "../model/index.ts";
@@ -563,6 +564,29 @@ export async function cmdPlan(ctx: CmdCtx, args: Record<string, unknown>): Promi
 export async function cmdCheck(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const check = await runCheck(planArgsFrom(ctx, args, "check"));
   return { payload: { job: check }, human: formatCheckHuman(check) };
+}
+
+/** Agent design edit (V5.8b): propose a whole .brep.ts
+ * program, verify brep validity + cuttability (classify
+ * under the run config, so home/crib/config-file material
+ * applies), commit only on both — last-good preserved
+ * byte-for-byte on any named refusal (design_edit.ts). */
+export async function cmdEditDesignProgram(
+  ctx: CmdCtx, args: Record<string, unknown>,
+): Promise<HandlerResult> {
+  const { config } = planConfig(ctx, args);
+  const designEdit = await editDesignProgram(
+    asStr(args["source"], "source"),
+    asStr(args["program"], "program"),
+    { author: "agent", material: asOptStr(args["material"]), config },
+  );
+  return {
+    payload: { design_edit: designEdit },
+    human:
+      `verified ${designEdit.anchor_id} (${designEdit.volume_mm3.toFixed(1)} mm3, ` +
+      `layers ${designEdit.cuttability.layers.join(", ")}) — committed ` +
+      `${designEdit.source}, STEP ${designEdit.step_path}`,
+  };
 }
 
 // ---------------------------------------------------------------- job

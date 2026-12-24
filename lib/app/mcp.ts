@@ -347,7 +347,14 @@ async function callTool(
           // field values currently on the page.
           ...(normalizedPageArgs
             ? { summary: pageApprovalSummary(tool.name, normalizedPageArgs) }
-            : {}),
+            : tool.name === "editDesignProgram"
+              ? {
+                  summary:
+                    `edit design program ${String(args.source)} ` +
+                    `(${typeof args.program === "string" ? args.program.length : 0} chars) — ` +
+                    "commits only if brep-valid + cuttable; last-good preserved on refusal",
+                }
+              : {}),
         });
         approval = {
           request_id: outcome.requestId,

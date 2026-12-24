@@ -41,6 +41,7 @@ import { PAGE_TOOL_TIERS } from "./page_tools.ts";
 import {
   buildCommandContext,
   cmdCheck,
+  cmdEditDesignProgram,
   cmdGcode,
   cmdGeometry,
   cmdGuides,
@@ -208,6 +209,31 @@ export const STAGE_TOOLS: readonly StageTool[] = [
       "stage. Writes; requires confirm:true and panel approval.",
     args: [jobDirArg],
     handler: cmdRerun,
+  },
+  {
+    name: "editDesignProgram",
+    tier: "confirm",
+    description:
+      "Agent design edit loop (V5.8b): propose a whole .brep.ts design program; " +
+      "the machine verifies brep validity (V5.2 runProgram) AND cuttability " +
+      "(classify the exported STEP: layers present, no no-toolpath flag) and " +
+      "commits program + verified STEP (<stem>.step) only on both. A failed " +
+      "edit refuses by name (design_program_invalid/design_solid_invalid/" +
+      "design_not_cuttable) and the last-good program + STEP stay byte-for-byte. " +
+      "Writes; requires confirm:true and panel approval.",
+    args: [
+      {
+        name: "source", dest: "source", kind: "string", required: true,
+        description: "Path to the .brep.ts design program to edit (created if absent).",
+      },
+      {
+        name: "program", dest: "program", kind: "string", required: true,
+        description: "Full replacement .brep.ts program text (default-export build returning one brepjs solid; partName export names the part).",
+      },
+      { name: "material", dest: "material", kind: "string", description: "Stock size WxDxT, mm, the cuttability classify must fit." },
+      { name: "config", dest: "config", kind: "string", description: "Run config file (JSON); missing file is a hard error." },
+    ],
+    handler: cmdEditDesignProgram,
   },
   // Never-tier: declared so the refusal is by name and the
   // policy table is complete; never listed, never dispatched.

@@ -72,6 +72,9 @@ export interface DesignLoad {
   source: string;
   kind: "program" | "step";
   parts: DesignPart[];
+  /** The program's current (last-good) text, program kind
+   * only — the Design tab editor's starting point (V5.8b). */
+  program_text?: string;
   /** Stored selection for this source, or null. */
   selection: DesignSelection | null;
   selection_status: "anchored" | "orphaned" | null;
@@ -214,20 +217,27 @@ export async function loadDesign(sourceInput: unknown): Promise<DesignLoad> {
     );
   }
 
+  const programText = kind === "program"
+    ? { program_text: readFileSync(source, "utf-8") }
+    : {};
   const read = readDesignSelection();
   if (read.selection_error) {
     return {
-      source, kind, parts, selection: null, selection_status: null,
+      source, kind, parts, ...programText,
+      selection: null, selection_status: null,
       selection_error: read.selection_error,
     };
   }
   const stored = read.selection;
   if (!stored || stored.source !== source) {
-    return { source, kind, parts, selection: null, selection_status: null };
+    return {
+      source, kind, parts, ...programText,
+      selection: null, selection_status: null,
+    };
   }
   const anchored = parts.some((p) => p.anchor_id === stored.anchor_id);
   return {
-    source, kind, parts,
+    source, kind, parts, ...programText,
     selection: stored,
     selection_status: anchored ? "anchored" : "orphaned",
     ...(anchored ? {} : { selection_error: "anchor_orphaned" as const }),

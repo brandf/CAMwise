@@ -1,4 +1,5 @@
-/* mldxf Design tab (V5.8a, v428designtab).
+/* mldxf Design tab (V5.8a viewer/selector, v428designtab;
+ * V5.8b edit loop, v428designloop).
  *
  * Agentic-first design surface: load a .brep.ts design
  * program or a STEP file, see its parts in the reused 3D
@@ -9,8 +10,18 @@
  * same anchor shows selected. Unknown/corrupt sources
  * refuse by name in the tab, selection unchanged.
  *
+ * Edit loop (V5.8b): a program load shows its last-good
+ * text in the editor; Apply proposes the whole program to
+ * POST /api/design/edit — verify-then-commit (brep valid +
+ * cuttable classify), so a refused edit names its failure
+ * and the shown part + file stay the last-good build; a
+ * verified edit reloads the part and names the outcome.
+ * The agent's path is the same gate via the MCP
+ * editDesignProgram tool (confirm-tier panel approval).
+ *
  * API: POST /api/design/load {source},
- * GET|POST /api/design/selection.
+ * GET|POST /api/design/selection,
+ * POST /api/design/edit {source, program, author}.
  */
 "use strict";
 
@@ -23,6 +34,9 @@ import type {
     design: DesignLoad | null;
     selection: DesignSelection | null;
     error: string;
+    /** Editor draft; null = show the last-good program text. */
+    programDraft: string | null;
+    editResult: string;
     rootEl: HTMLElement | null;
     view: { destroy: () => void; setSelected: (a: string | null) => void } | null;
     bootstrapped: boolean;
@@ -31,6 +45,8 @@ import type {
     design: null,
     selection: null,
     error: "",
+    programDraft: null,
+    editResult: "",
     rootEl: null,
     view: null,
     bootstrapped: false,
@@ -74,6 +90,7 @@ import type {
     try {
       const data = await api("POST", "/api/design/load", { source });
       state.design = data.design as DesignLoad;
+      state.programDraft = null;
       if (state.design.selection) state.selection = state.design.selection;
       state.error = state.design.selection_error
         ? `${state.design.selection_error}: stored selection ` +
@@ -99,6 +116,33 @@ import type {
       state.error = "";
     } catch (e) {
       state.error = e instanceof Error ? e.message : String(e);
+    }
+    renderInto();
+  }
+
+  async function applyEdit(): Promise<void> {
+    if (!state.design || state.design.kind !== "program") return;
+    const source = state.design.source;
+    const program = state.programDraft ?? state.design.program_text ?? "";
+    try {
+      const data = await api("POST", "/api/design/edit", {
+        source, program, author: "Brandon",
+      });
+      const edit = data.design_edit;
+      state.editResult =
+        `Verified edit committed: ${edit.anchor_id} · ` +
+        `${edit.volume_mm3.toFixed(1)} mm³ · layers ` +
+        `${edit.cuttability.layers.join(", ")} · STEP ${edit.step_path}`;
+      state.error = "";
+      // Reload the committed program: part/mesh/editor now
+      // show the new last-good build.
+      await loadSource(source);
+      return;
+    } catch (e) {
+      // Named refusal; the shown design stays the last-good
+      // build and the draft stays for fixing.
+      state.error = e instanceof Error ? e.message : String(e);
+      state.editResult = "";
     }
     renderInto();
   }
@@ -204,6 +248,34 @@ import type {
       list.appendChild(b);
     }
     root.appendChild(list);
+
+    if (design.kind === "program") {
+      root.appendChild(el(
+        "p", "muted",
+        "Edit the program and Apply: the edit commits only if " +
+        "the solid verifies and classifies cuttable — a refused " +
+        "edit names its failure and the last-good build stays."));
+      const editor = document.createElement("textarea");
+      editor.className = "design-program";
+      editor.rows = 18;
+      editor.cols = 90;
+      editor.spellcheck = false;
+      editor.setAttribute("data-role", "design-program");
+      editor.name = "design_program";
+      editor.value = state.programDraft ?? design.program_text ?? "";
+      editor.addEventListener("input", () => {
+        state.programDraft = editor.value;
+      });
+      root.appendChild(editor);
+      const apply = el("button", "", "Apply verified edit");
+      apply.type = "button";
+      apply.setAttribute("data-role", "design-edit-apply");
+      apply.addEventListener("click", () => { void applyEdit(); });
+      root.appendChild(apply);
+      const result = el("p", "", state.editResult);
+      result.setAttribute("data-role", "design-edit-result");
+      root.appendChild(result);
+    }
 
     const view = el("div", "design-view3d", "");
     view.setAttribute("data-role", "design-view3d");

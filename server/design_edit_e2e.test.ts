@@ -338,8 +338,12 @@ describe(`agent design edit loop (V5.8b)${SKIP}`, () => {
       expect(planned.isError).toBe(false);
       expect(toolpaths.isError).toBe(false);
       const sim = simVerifyEnvelope(PLANNED) as any;
+      // Sim-verify clean: check A ok, no named error, check B
+      // not failed (the `verified` key only rides the envelope
+      // when clamp/holder/side-B sections exist).
       expect(sim.ok).toBe(true);
-      expect(sim.verified).toBe(true);
+      expect(sim.error).toBeNull();
+      expect(sim.validation?.verdict).not.toBe("fail");
     }, 600000);
 
   test.skipIf(!HAVE_BENCH)(

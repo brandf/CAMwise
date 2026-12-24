@@ -196,7 +196,7 @@ describe("MCP protocol handler (in session)", () => {
       [...mcpToolDescriptors(), ...pageToolDescriptors()]));
     expect(tools.map((t) => t.name)).toEqual([
       "readJob", "classify", "plan", "toolpaths", "verify",
-      "inspectJob", "geometry", "guides", "gcode", "rerun",
+      "inspectJob", "geometry", "guides", "gcode", "rerun", "editDesignProgram",
       "pageState", "pageNavigate", "pageSetField", "pageTrigger",
     ]);
     expect(tools[0]!.inputSchema.required).toEqual(["jobDir"]);

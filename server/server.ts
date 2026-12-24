@@ -119,6 +119,10 @@ import {
 import {
   loadDesign, readDesignSelection, selectDesignPart,
 } from "../lib/app/design_tab.ts";
+// Agent design edit loop (V5.8b): verify-then-commit program
+// edit — brep valid + cuttable, last-good preserved on any
+// named refusal (design_edit.ts).
+import { editDesignProgram } from "../lib/app/design_edit.ts";
 import { CamwiseError } from "../lib/model/index.ts";
 // The 3D view bundle build, in-process (V4.10 slice E): the
 // server ensures the bundle at startup without spawning.
@@ -1296,6 +1300,26 @@ async function handleDesignSelection(req: Request): Promise<Response> {
   }
 }
 
+/** Agent design edit (V5.8b): POST /api/design/edit
+ * {source, program, author?, material?}. Verify-then-commit:
+ * brep valid (V5.2) + cuttable (classify) or a named refusal
+ * with the last-good program + STEP byte-identical. */
+async function handleDesignEdit(req: Request): Promise<Response> {
+  const body = await req.json().catch(() => null) as
+    { source?: unknown; program?: unknown; author?: unknown;
+      material?: unknown } | null;
+  if (!body) return errorResponse("invalid_json", "POST body must be valid JSON");
+  try {
+    const designEdit = await editDesignProgram(body.source, body.program, {
+      author: body.author ?? "Brandon",
+      material: typeof body.material === "string" ? body.material : null,
+    });
+    return jsonResponse({ ok: true, design_edit: designEdit });
+  } catch (e) {
+    return threadErrorResponse(e);
+  }
+}
+
 // ---------------------------------------------------------------- HTTP helpers
 
 function jsonResponse(body: any, status = 200): Response {
@@ -2205,6 +2229,8 @@ async function handleRequest(req: Request): Promise<Response> {
     if ((req.method === "GET" || req.method === "POST") &&
         url.pathname === "/api/design/selection")
       return await handleDesignSelection(req);
+    if (req.method === "POST" && url.pathname === "/api/design/edit")
+      return await handleDesignEdit(req);
     if (parts[0] === "api" && parts[1] === "jobs") {
       if (parts.length === 2 && req.method === "POST")
         return await handleCreateJob(req);
