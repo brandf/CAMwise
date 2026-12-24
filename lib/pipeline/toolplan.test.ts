@@ -541,8 +541,8 @@ describe("B24 cost-aware tool selection", () => {
     // 0.66 overcut + 0.01 centreline nudge)). The tool set
     // is unchanged.
     // v428adaptivedefault re-pin: 122.5 -> 124.7 (adaptive default ON pocket morph pricing).
-    expect(plan.cutting_seconds).toBe(124.7);
-    expect(planTotalSeconds(plan)).toBe(724.7); // v428adaptivedefault (was 722.5)
+    expect(plan.cutting_seconds).toBe(124.2); // ADc feed-up 124.7 -> 124.2
+    expect(planTotalSeconds(plan)).toBe(724.2); // ADc feed-up (ADb 724.7)
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
   });
 
@@ -550,11 +550,11 @@ describe("B24 cost-aware tool selection", () => {
     const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
     expect(plan120.tool_change_seconds).toBe(120);
     expect(plan120.change_seconds).toBe(240);
-    expect(planTotalSeconds(plan120)).toBe(364.7); // v428adaptivedefault (was 362.5)
+    expect(planTotalSeconds(plan120)).toBe(364.2); // ADc feed-up (ADb 364.7)
     // 0 disables the change cost entirely (the overcut still
     // applies — it is a time saving, not a cost).
     const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
-    expect(planTotalSeconds(plan0)).toBe(124.7); // v428adaptivedefault (was 122.5)
+    expect(planTotalSeconds(plan0)).toBe(124.2); // ADc feed-up (ADb 124.7)
   });
 
   test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
@@ -1488,7 +1488,7 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     // travel wiring itself is unchanged (260.8 mm, priced
     // 4.6 s, first approach 0.6 s — asserted above).
     // v428adaptivedefault re-pin: 89.2 -> 90.4 (adaptive default ON).
-    expect(plan.cutting_seconds).toBe(90.4);
+    expect(plan.cutting_seconds).toBe(90.2); // ADc feed-up 90.4 -> 90.2
     const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
     expect(report).toContain("Inter-entry travel (E3)");
     expect(report).toContain("260.8 mm");

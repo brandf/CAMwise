@@ -91,11 +91,11 @@ function prefsCfg(job: any): any {
 // 229.2 -> 236.4 (+7.2). Explicit adaptive_clearing:false
 // reproduces the pre-flip pins exact.
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
-  container: { stored: [243.5, 120], replan: [247.9, 120] },
-  real_container_auto: { stored: [215.6, 240], replan: [172.5, 240] },
-  machined: { stored: [228.7, 120], replan: [215.7, 120] },
-  eight_parts: { stored: [674.0, 120], replan: [687.3, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5387.8, 360] },
+  container: { stored: [243.5, 120], replan: [246.2, 120] }, // ADc feed-up (ADb 247.9)
+  real_container_auto: { stored: [215.6, 240], replan: [171.3, 240] }, // ADc feed-up (ADb 172.5)
+  machined: { stored: [228.7, 120], replan: [214.5, 120] }, // ADc feed-up (ADb 215.7)
+  eight_parts: { stored: [674.0, 120], replan: [685.9, 120] }, // ADc feed-up (ADb 687.3)
+  kookabus: { stored: [15296.3, 480], replan: [5383.6, 360] }, // ADc feed-up (ADb 5387.8)
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
@@ -132,7 +132,7 @@ describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
     );
     // Defaults: tool_change 300 (not prefs 120), tabs 3.0 (not 1.0),
     // no min-dims/z-tops/caps.
-    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([236.4, 300]);
+    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([234.8, 300]) // ADc feed-up (ADb 236.4);
     const full = replanJob!(job, prefsCfg(job));
     expect(full.plans[0].cutting_seconds).not.toBe(naive.plans[0]!.cutting_seconds);
   });

@@ -369,11 +369,20 @@ export function roundTripVerify(
     const feedMmS = m.feedMmMin !== null
       ? m.feedMmMin / 60
       : (jobFeed.get(m.toolId)?.feed ?? 10);
+    // Per-move feed (v428chipthinning): the parsed F word
+    // rides on the synthetic move so round-trip motion
+    // prices chip-thinning feed-up segments at their flown
+    // feed, not the run's first feed.
+    const moveFeed = m.t !== "rapid" && m.feedMmMin !== null
+      ? { feed_mm_s: m.feedMmMin / 60 }
+      : {};
     if (last && last.tool_id === m.toolId) {
       last.moves.push(
         m.t === "arc"
-          ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false }
-          : { t: m.t, x: m.x, y: m.y, z: m.z },
+          ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false, ...moveFeed }
+          : m.t === "feed"
+            ? { t: "feed", x: m.x, y: m.y, z: m.z, ...moveFeed }
+            : { t: "rapid", x: m.x, y: m.y, z: m.z },
       );
     } else {
       const jf = jobFeed.get(m.toolId);
@@ -387,8 +396,10 @@ export function roundTripVerify(
         pass: { kind: "rough", stepdown_index: null },
         moves: [
           m.t === "arc"
-            ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false }
-            : { t: m.t, x: m.x, y: m.y, z: m.z },
+            ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false, ...moveFeed }
+            : m.t === "feed"
+              ? { t: "feed", x: m.x, y: m.y, z: m.z, ...moveFeed }
+              : { t: "rapid", x: m.x, y: m.y, z: m.z },
         ],
       });
     }

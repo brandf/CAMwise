@@ -51,10 +51,14 @@
 // above the clearance plane), the job's total Z span against the
 // Z travel, and X/Y against the bed when the post names one.
 //
-// FEEDS — the move model carries no per-move feed (ts/README.md):
-// a Z-only feed move runs at the operation's plunge_mm_s, an XY
-// feed move or an arc at feed_mm_s. The core derives which applies
-// from the move's geometry, exactly as the view's timeline does.
+// FEEDS — a Z-only feed move runs at the operation's
+// plunge_mm_s, an XY feed move or an arc at the operation's
+// feed_mm_s, or at its per-move feed_mm_s when present
+// (chip-thinning feed-up, v428chipthinning — checked against
+// the post max feed like every other feed, refused by name
+// over the limit, never clamped). The core derives which
+// applies from the move's geometry, exactly as the view's
+// timeline does.
 // Rapids carry no feed; the post emits no F word on a rapid.
 //
 // DRILLS — explicit peck moves, never canned cycles. The
@@ -122,8 +126,8 @@ export type OperationIn = {
   spindle_rpm: number;
   moves: (
     | { t: "rapid"; x: number; y: number; z: number }
-    | { t: "feed"; x: number; y: number; z: number }
-    | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean }
+    | { t: "feed"; x: number; y: number; z: number; feed_mm_s?: number }
+    | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean; feed_mm_s?: number }
   )[];
 };
 
@@ -460,7 +464,7 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
         counts.rapid++;
       } else if (m.t === "feed") {
         // Z-only feed -> plunge feed; XY feed -> cutting feed
-        // (ts/README.md: the move model carries no per-move feed).
+        // (per-move feed_mm_s when present).
         // `cur` is the machine position (post units) after the
         // previous move; a Z-only move keeps its XY. A feed with
         // unknown XY (no rapid yet — a generator bug) is refused,
@@ -472,14 +476,18 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
           );
         }
         const zOnlyMm = Math.abs(toUnits(m.x) - cur.x) < 1e-9 && Math.abs(toUnits(m.y) - cur.y) < 1e-9;
-        const feedMmMin = (zOnlyMm ? op.plunge_mm_s : op.feed_mm_s) * 60;
+        const feedMmMin = (zOnlyMm ? op.plunge_mm_s : (m.feed_mm_s ?? op.feed_mm_s)) * 60;
+        if (!zOnlyMm && m.feed_mm_s !== undefined)
+          checkFeed(feedMmMin, `${op.operation} ${op.layer} chip-thinning feed-up`);
         lines.push(`G1 X${X} Y${Y} Z${Z} F${fmtFeed(feedMmMin)}`);
         counts.feed++;
       } else if (m.t === "arc") {
         const I = fmt(toUnits(m.i));
         const J = fmt(toUnits(m.j));
         const code = m.cw ? "G2" : "G3";
-        const feedMmMin = op.feed_mm_s * 60;
+        const feedMmMin = (m.feed_mm_s ?? op.feed_mm_s) * 60;
+        if (m.feed_mm_s !== undefined)
+          checkFeed(feedMmMin, `${op.operation} ${op.layer} chip-thinning feed-up`);
         lines.push(`${code} X${X} Y${Y} Z${Z} I${I} J${J} F${fmtFeed(feedMmMin)}`);
         counts.arc++;
       } else {

@@ -1095,13 +1095,23 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
           if (eng !== undefined &&
               !(typeof eng === "number" && Number.isFinite(eng) && eng > 0))
             bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: adaptive_engagement_mm ${JSON.stringify(eng)}`);
+          // Chip-thinning feed-up (v428chipthinning): cap is
+          // a multiplier >= 1, machine max a positive feed.
+          const cap = layer["adaptive_feed_up_max"];
+          if (cap !== undefined &&
+              !(typeof cap === "number" && Number.isFinite(cap) && cap >= 1))
+            bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: adaptive_feed_up_max ${JSON.stringify(cap)}`);
+          const maxFeed = layer["adaptive_max_feed_mm_s"];
+          if (maxFeed !== undefined &&
+              !(typeof maxFeed === "number" && Number.isFinite(maxFeed) && maxFeed > 0))
+            bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: adaptive_max_feed_mm_s ${JSON.stringify(maxFeed)}`);
         }
       }
     }
     if (bad.length === 0) {
       checks.push({ name: "job.tool_plan.clearing", ok: true });
     } else {
-      checks.push({ name: "job.tool_plan.clearing", ok: false, detail: `layer clearing outside "adaptive" / engagement not positive: ${bad.join("; ")}` });
+      checks.push({ name: "job.tool_plan.clearing", ok: false, detail: `layer clearing outside "adaptive" / engagement not positive / feed-up cap or max-feed hostile: ${bad.join("; ")}` });
     }
   }
   // Design handoff provenance (V5.9): absent/null reads as

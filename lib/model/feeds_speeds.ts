@@ -320,3 +320,34 @@ export function deriveFeedsSpeeds(
     feed_mm_s: feed,
   };
 }
+
+/** Default cap on the adaptive chip-thinning feed-up
+ * multiplier (v428chipthinning, ADc): the derived factor
+ * grows without bound as engagement -> 0, so it is clamped
+ * at x2 unless toolplan.adaptive_feed_up_max names another
+ * cap (>= 1; 1 = feed-up off). */
+export const DEFAULT_ADAPTIVE_FEED_UP_MAX = 2;
+
+/** Chip-thinning feed factor (v428chipthinning, ADc): at
+ * radial engagement ae < D/2 the max chip thickness scales
+ * as sin(engagement angle) = 2*sqrt(r(1-r)), r = ae/D, so
+ * restoring the full-width chip load multiplies the feed by
+ * 1/(2*sqrt(r(1-r))) — r=0.4 x1.021, r=0.25 x1.155,
+ * r=0.1 x1.667. At r >= 0.5 there is no thinning (x1).
+ * Clamped to `cap` (default DEFAULT_ADAPTIVE_FEED_UP_MAX);
+ * hostile inputs (non-finite, ae <= 0, D <= 0, cap < 1)
+ * derive no feed-up (x1) here — the config validator and
+ * the generator refuse a hostile cap by name before this
+ * is reached on a real plan. */
+export function chipThinningFeedFactor(
+  engagementMm: number,
+  diaMm: number,
+  cap: number = DEFAULT_ADAPTIVE_FEED_UP_MAX,
+): number {
+  if (!Number.isFinite(engagementMm) || !Number.isFinite(diaMm) ||
+      !Number.isFinite(cap) || engagementMm <= 0 || diaMm <= 0 || cap < 1)
+    return 1;
+  const r = engagementMm / diaMm;
+  if (r >= 0.5) return 1;
+  return Math.min(cap, 1 / (2 * Math.sqrt(r * (1 - r))));
+}

@@ -37,7 +37,9 @@ import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 //   move is always a rapid to (x, y, clearance), so this loses
 //   nothing and gives the first rapid a real start.
 // - Durations: a feed move runs at the operation's feed_mm_s (a
-//   Z-only feed at plunge_mm_s); an arc at feed_mm_s; a rapid at
+//   Z-only feed at plunge_mm_s), or at its per-move feed_mm_s
+//   when present (chip-thinning feed-up, v428chipthinning);
+//   an arc likewise; a rapid at
 //   RAPID_FEED_MM_S (50 mm/s — rapids carry no feed in the move
 //   model, so the timeline uses this stated constant, not a guess
 //   per move). The timeline is a cut-time estimate for playback,
@@ -50,8 +52,10 @@ import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 export type Pt3 = { x: number; y: number; z: number };
 export type MoveIn =
   | { t: "rapid"; x: number; y: number; z: number }
-  | { t: "feed"; x: number; y: number; z: number }
-  | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean };
+  // Per-move feed (v428chipthinning): present only on
+  // chip-thinning feed-up segments; absent = operation feed.
+  | { t: "feed"; x: number; y: number; z: number; feed_mm_s?: number }
+  | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean; feed_mm_s?: number };
 export type OperationIn = {
   operation: string;
   layer: string;
@@ -209,6 +213,11 @@ export function flattenToolpaths(tp: ToolpathsIn): FlatToolpaths {
       if (![end.x, end.y, end.z].every(Number.isFinite)) {
         throw new Error(`operation ${opIndex} has a move with a non-finite coordinate`);
       }
+      const moveFeed = m.t === "rapid" ? undefined : m.feed_mm_s;
+      if (moveFeed !== undefined &&
+          !(typeof moveFeed === "number" && Number.isFinite(moveFeed) && moveFeed > 0)) {
+        throw new Error(`operation ${opIndex} has a move with a non-positive feed_mm_s ${JSON.stringify(moveFeed)}`);
+      }
       const start: Pt3 = prev ?? { x: end.x, y: end.y, z: clearanceZ };
       let lengthMm: number;
       let durationS: number;
@@ -234,14 +243,14 @@ export function flattenToolpaths(tp: ToolpathsIn): FlatToolpaths {
         const dz = end.z - start.z;
         lengthMm = Math.hypot(planar, dz);
         helical = Math.abs(dz) > 1e-9;
-        durationS = lengthMm / op.feed_mm_s;
+        durationS = lengthMm / (moveFeed ?? op.feed_mm_s);
       } else if (m.t === "rapid") {
         lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
         durationS = lengthMm / RAPID_FEED_MM_S;
       } else if (m.t === "feed") {
         lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
         const zOnly = Math.abs(end.x - start.x) < 1e-9 && Math.abs(end.y - start.y) < 1e-9;
-        durationS = lengthMm / (zOnly ? op.plunge_mm_s : op.feed_mm_s);
+        durationS = lengthMm / (zOnly ? op.plunge_mm_s : (moveFeed ?? op.feed_mm_s));
       } else {
         throw new Error(`operation ${opIndex} has an unknown move type ${(m as { t: unknown }).t}`);
       }

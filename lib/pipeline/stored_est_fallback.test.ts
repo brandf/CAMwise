@@ -60,11 +60,11 @@ const PLAN_A: Record<string, { base: number; backfilled: number }> = {
   // v428adaptivedefault re-pin: adaptive default ON moves base
   // (and backfilled by the same pocket delta; contour delta
   // unchanged: eight -0.2, others 0.0).
-  container: { base: 247.9, backfilled: 247.9 },
-  real_container_auto: { base: 172.5, backfilled: 172.5 },
-  machined: { base: 215.7, backfilled: 215.7 },
-  eight_parts: { base: 687.3, backfilled: 687.2 },
-  kookabus: { base: 5387.8, backfilled: 5387.8 },
+  container: { base: 246.2, backfilled: 246.2 }, // ADc feed-up (ADb 247.9)
+  real_container_auto: { base: 171.3, backfilled: 171.3 }, // ADc (172.5)
+  machined: { base: 214.5, backfilled: 214.5 }, // ADc (215.7)
+  eight_parts: { base: 685.9, backfilled: 685.7 }, // ADc (687.3/687.2)
+  kookabus: { base: 5383.6, backfilled: 5383.6 }, // ADc (5387.8)
 };
 
 function benchJob(name: string): any {

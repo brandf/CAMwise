@@ -211,7 +211,7 @@ describe(`v428toolcrib bench container replan from crib (e2e leg, replan)${SKIP}
     const current = replanJob(job as never, cfg as never);
     const fromCrib = replanJob(job as never, cfg as never, null, "", DEFAULT_TOOL_CRIB);
     expect(fromCrib.plans).toEqual(current.plans);
-    expect(fromCrib.plans[0]!.cutting_seconds).toBeCloseTo(247.9, 1);
+    expect(fromCrib.plans[0]!.cutting_seconds).toBeCloseTo(246.2, 1) /* ADc feed-up pin (ADb 247.9) */;
     expect(fromCrib.plans[0]!.change_seconds).toBe(120);
   });
 

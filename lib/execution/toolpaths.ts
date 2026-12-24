@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -122,8 +122,11 @@ import { stockTopMm } from "./stock_top.ts";
 // ---------------------------------------------------------------- types
 type Move =
   | { t: "rapid"; x: number; y: number; z: number }
-  | { t: "feed"; x: number; y: number; z: number }
-  | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean };
+  // Per-move feed (v428chipthinning): present only on
+  // chip-thinning feed-up segments; absent = the operation's
+  // feed_mm_s (byte-identical everywhere else).
+  | { t: "feed"; x: number; y: number; z: number; feed_mm_s?: number }
+  | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean; feed_mm_s?: number };
 
 type ToolpathEntry = {
   operation: string;
@@ -183,7 +186,10 @@ const r1map = (r: Record<string, number>): Record<string, number> => {
   return out;
 };
 const mvRapid = (x: number, y: number, z: number): Move => ({ t: "rapid", x: r3(x), y: r3(y), z: r3(z) });
-const mvFeed = (x: number, y: number, z: number): Move => ({ t: "feed", x: r3(x), y: r3(y), z: r3(z) });
+const mvFeed = (x: number, y: number, z: number, feedMmS?: number): Move =>
+  feedMmS === undefined
+    ? { t: "feed", x: r3(x), y: r3(y), z: r3(z) }
+    : { t: "feed", x: r3(x), y: r3(y), z: r3(z), feed_mm_s: r3(feedMmS) };
 const mvArc = (x: number, y: number, z: number, i: number, j: number, cw: boolean): Move =>
   ({ t: "arc", x: r3(x), y: r3(y), z: r3(z), i: r3(i), j: r3(j), cw });
 
@@ -883,7 +889,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -2323,6 +2329,46 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     fail("adaptive_engagement_invalid",
       `plan layer ${layer.layer} adaptive_engagement_mm ${engagementMm} must be > 0 and <= tool dia ${tool.dia_mm} mm (tool ${tool.id})`);
   const adaptivePitch = floorR > 0 && floorR < engagementMm ? floorR : engagementMm;
+  // Chip-thinning feed-up (v428chipthinning, ADc): morph
+  // segments after the two-turn entry ramp fly at
+  // tool.feed x chipThinningFeedFactor(engagement, dia),
+  // clamped by the named cap (plan adaptive_feed_up_max,
+  // default x2, 1 = off) and by the machine max feed when
+  // stamped (adaptive_max_feed_mm_s). Ramp + bottom
+  // wall-ring repeat stay at base feed (axial entry / wall
+  // contour). Hostile cap/max-feed refuse by name; every
+  // clamp is named in the entry note, never silent.
+  const feedUpCapRaw = (plan as { adaptive_feed_up_max?: unknown }).adaptive_feed_up_max;
+  const maxFeedRaw = (plan as { adaptive_max_feed_mm_s?: unknown }).adaptive_max_feed_mm_s;
+  if (adaptive && feedUpCapRaw !== undefined &&
+      !(typeof feedUpCapRaw === "number" && Number.isFinite(feedUpCapRaw) && feedUpCapRaw >= 1))
+    fail("adaptive_feed_up_invalid",
+      `plan layer ${layer.layer} adaptive_feed_up_invalid: adaptive_feed_up_max ${JSON.stringify(feedUpCapRaw)} must be a finite multiplier >= 1 (1 = feed-up off)`);
+  if (adaptive && maxFeedRaw !== undefined &&
+      !(typeof maxFeedRaw === "number" && Number.isFinite(maxFeedRaw) && maxFeedRaw > 0))
+    fail("adaptive_feed_up_invalid",
+      `plan layer ${layer.layer} adaptive_feed_up_invalid: adaptive_max_feed_mm_s ${JSON.stringify(maxFeedRaw)} must be a positive finite feed (mm/s)`);
+  const feedUpCap = typeof feedUpCapRaw === "number" ? feedUpCapRaw : DEFAULT_ADAPTIVE_FEED_UP_MAX;
+  const derivedFeedUp = adaptive
+    ? chipThinningFeedFactor(engagementMm, tool.dia_mm, Number.POSITIVE_INFINITY)
+    : 1;
+  let feedUpFactor = adaptive
+    ? chipThinningFeedFactor(engagementMm, tool.dia_mm, feedUpCap)
+    : 1;
+  const feedUpClamps: string[] = [];
+  if (adaptive && derivedFeedUp > feedUpCap)
+    feedUpClamps.push(`derived x${derivedFeedUp.toFixed(3)} clamped to cap x${feedUpCap}`);
+  let raisedFeedMmS = tool.feed_mm_s * feedUpFactor;
+  if (adaptive && typeof maxFeedRaw === "number" && raisedFeedMmS > maxFeedRaw) {
+    feedUpClamps.push(
+      `machine max feed ${maxFeedRaw} mm/s clamps ${r3(raisedFeedMmS)} mm/s`);
+    raisedFeedMmS = maxFeedRaw;
+    feedUpFactor = tool.feed_mm_s > 0 ? raisedFeedMmS / tool.feed_mm_s : 1;
+  }
+  const feedUpActive = adaptive && raisedFeedMmS > tool.feed_mm_s + 1e-9;
+  const feedUpNote = adaptive && (feedUpActive || feedUpClamps.length)
+    ? `chip-thinning feed-up x${feedUpFactor.toFixed(3)} (engagement ${r3(engagementMm)} mm = ${Math.round((engagementMm / tool.dia_mm) * 100)}% dia, cap x${feedUpCap}, feed ${tool.feed_mm_s} -> ${r3(raisedFeedMmS)} mm/s on morph segments after the entry ramp; ramp/wall repeat at base feed${feedUpClamps.length ? `; ${feedUpClamps.join("; ")}` : ""})`
+    : null;
   const adaptiveNotes: string[] = [];
   // V4.17: a rough whose finish is a bull-nose stops floor_stock
   // above the floor — the fillet zone belongs to the finish. A
@@ -2524,6 +2570,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               adaptiveMorph = morph;
               adaptiveNotes.push(
                 `adaptive clearing: morph spiral loop ${oi}, engagement ${r3(engagementMm)} mm (pitch ${r3(adaptivePitch)} mm), ${ar.rings.length} turns, two-turn entry ramp then spiral inward`);
+              if (feedUpNote && !adaptiveNotes.includes(feedUpNote))
+                adaptiveNotes.push(feedUpNote);
             }
           }
         }
@@ -2702,7 +2750,10 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         }
         for (let i = rampPoints + 1; i < points.length; i++) {
           const q = points[i]!;
-          entry.moves.push(mvFeed(q.x, q.y, levelZ));
+          entry.moves.push(mvFeed(
+            q.x, q.y, levelZ,
+            feedUpActive ? raisedFeedMmS : undefined,
+          ));
         }
         cur = points[points.length - 1]!;
         if (isBottom) {
@@ -6576,12 +6627,17 @@ function mirrorMoves(entries: ToolpathEntry[], sheet: FlipSheetPlan): void {
   for (const e of entries) {
     e.moves = e.moves.map((m) => {
       const [x, y] = mirrorPoint(sheet, m.x, m.y);
+      // Per-move feed (v428chipthinning) rides the mirror.
+      const feed = m.t !== "rapid" && m.feed_mm_s !== undefined
+        ? { feed_mm_s: m.feed_mm_s } : {};
       if (m.t === "arc") {
         return sheet.frame.axis === "vertical"
-          ? { t: "arc" as const, x, y, z: m.z, i: r3(-m.i), j: m.j, cw: !m.cw }
-          : { t: "arc" as const, x, y, z: m.z, i: m.i, j: r3(-m.j), cw: !m.cw };
+          ? { t: "arc" as const, x, y, z: m.z, i: r3(-m.i), j: m.j, cw: !m.cw, ...feed }
+          : { t: "arc" as const, x, y, z: m.z, i: m.i, j: r3(-m.j), cw: !m.cw, ...feed };
       }
-      return { t: m.t, x, y, z: m.z };
+      return m.t === "feed"
+        ? { t: "feed" as const, x, y, z: m.z, ...feed }
+        : { t: "rapid" as const, x, y, z: m.z };
     });
   }
 }

@@ -412,6 +412,14 @@ export interface ToolplanConfig {
    * adaptive_engagement_invalid otherwise). Smaller bounds
    * engagement further at proportional path/time cost. */
   adaptive_engagement_mm?: number | null;
+  /** Chip-thinning feed-up cap (v428chipthinning, ADc):
+   * adaptive morph segments after the entry ramp fly at
+   * feed x chipThinningFeedFactor(engagement, dia), clamped
+   * to this multiplier (default x2) and to machine_limits
+   * max_feed_mm_s when configured. 1 = feed-up off
+   * (byte-identical adaptive). Must be >= 1; the config
+   * validator and generator refuse a hostile cap by name. */
+  adaptive_feed_up_max?: number | null;
   /** Rest-machining corners (v428restcorners, REa; default
    * adjudicated v428restdefault, REb): tri-state. True:
    * the planner derives each pocket's corner residual

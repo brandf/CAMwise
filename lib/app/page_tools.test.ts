@@ -397,11 +397,11 @@ describe("command rendezvous", () => {
 
 describe("five-job replan pins exact (page tools move no plan)", () => {
   const PINS: Record<string, [number, number]> = {
-    container: [247.9, 120], // v428adaptivedefault adaptive default ON
-    real_container_auto: [172.5, 240],
-    machined: [215.7, 120],
-    eight_parts: [687.3, 120],
-    kookabus: [5387.8, 360],
+    container: [246.2, 120], // v428chipthinning ADc feed-up pins (ADb 247.9/172.5/215.7/687.3/5387.8, cap1 exact)
+    real_container_auto: [171.3, 240],
+    machined: [214.5, 120],
+    eight_parts: [685.9, 120],
+    kookabus: [5383.6, 360],
   };
   for (const [name, pin] of Object.entries(PINS)) {
     test.skipIf(!existsSync(join(BENCH, name, "job.json")))(

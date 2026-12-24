@@ -168,12 +168,12 @@ function replan(name: string, extra: Obj): Obj {
 // [off cutting, off change, on cutting, on change,
 //  off tools, on tools, rest flown on Plan A on]
 const PINS: Record<string, [number, number, number, number, string[], string[], number]> = {
-  container: [247.9, 120, 247.9, 120, ["EM3.17", "EM12.70"], ["EM3.17", "EM12.70"], 0],
-  real_container_auto: [172.5, 240, 172.5, 240, ["EM6.35", "D2.25"], ["EM6.35", "D2.25"], 0],
+  container: [246.2, 120, 246.2, 120, ["EM3.17", "EM12.70"], ["EM3.17", "EM12.70"], 0], // ADc feed-up (ADb/REc 247.9, cap1 exact)
+  real_container_auto: [171.3, 240, 171.3, 240, ["EM6.35", "D2.25"], ["EM6.35", "D2.25"], 0], // ADc (172.5)
   // REc pins: corner-only + grouped switches (see header).
-  machined: [215.7, 120, 244.2, 240, ["EM3.17", "EM9.53"], ["EM9.53", "EM3.17"], 3],
-  eight_parts: [687.3, 120, 656.9, 360, ["EM3.17", "EM6.35"], ["EM3.17", "EM6.35", "EM4.76"], 2],
-  kookabus: [5387.8, 360, 5464.9, 360, ["EM9.53", "EM1.00", "EM1.59"], ["EM9.53", "EM1.00", "EM1.59"], 1],
+  machined: [214.5, 120, 243, 240, ["EM3.17", "EM9.53"], ["EM9.53", "EM3.17"], 3], // ADc (215.7/244.2)
+  eight_parts: [685.9, 120, 655.5, 360, ["EM3.17", "EM6.35"], ["EM3.17", "EM6.35", "EM4.76"], 2], // ADc (687.3/656.9)
+  kookabus: [5383.6, 360, 5460.7, 360, ["EM9.53", "EM1.00", "EM1.59"], ["EM9.53", "EM1.00", "EM1.59"], 1], // ADc (5387.8/5464.9)
 };
 
 describe(`rest default bench measurement (replan)${SKIP}`, () => {

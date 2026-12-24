@@ -273,7 +273,7 @@ describe(`v428feedsspeeds bench container replan (pins/decomposition)${SKIP}`, (
     const job = JSON.parse(readFileSync(join(BENCH, "container", "job.json"), "utf-8")) as Obj;
     const cfg = structuredClone(job.config_snapshot.libraries.preferences.contents.toolplan);
     const plain = replanJob(job as never, cfg as never);
-    expect(plain.plans[0]!.cutting_seconds).toBeCloseTo(247.9, 1);
+    expect(plain.plans[0]!.cutting_seconds).toBeCloseTo(246.2, 1); // ADc feed-up pin (ADb 247.9)
     expect(plain.plans[0]!.change_seconds).toBe(120);
     for (const tool of plain.plans[0]!.tools) {
       expect("feeds_derivation" in tool).toBe(false);

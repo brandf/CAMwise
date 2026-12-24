@@ -2756,6 +2756,15 @@ export interface PlanLayer {
   /** Radial engagement bound (mm) for adaptive clearing;
    * absent = tool stepover. */
   adaptive_engagement_mm?: number;
+  /** Chip-thinning feed-up cap multiplier
+   * (v428chipthinning); absent = x2 default, 1 = off.
+   * Stamped only when configured. */
+  adaptive_feed_up_max?: number;
+  /** Machine max feed (mm/s) clamping the chip-thinning
+   * feed-up; stamped only when machine_limits is
+   * configured. Absent = no machine clamp (the post's own
+   * max-feed refusal still applies at posting). */
+  adaptive_max_feed_mm_s?: number;
   /** Rest-machining record (v428restcorners): present only
    * on a rest finish pass emitted under
    * toolplan.rest_machining; absent = no rest pass,

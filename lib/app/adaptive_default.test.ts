@@ -87,12 +87,18 @@ const SKIP = HAVE_BENCH ? "" : " (bench fixture absent — copy it in read-only)
 type Obj = Record<string, any>;
 
 // [off cutting, on cutting, change, pocket layers stamped]
+// On pins re-measured v428chipthinning (ADc chip-thinning
+// feed-up priced in the estimator): container 247.9->246.2,
+// real 172.5->171.3, machined 215.7->214.5, eight
+// 687.3->685.9, kookabus 5387.8->5383.6; cap
+// adaptive_feed_up_max:1 restores every ADb pin exact
+// (lib/app/chip_thinning.test.ts), off pins unchanged.
 const PINS: Record<string, [number, number, number, number]> = {
-  container: [240.6, 247.9, 120, 2],
-  real_container_auto: [167.2, 172.5, 240, 4],
-  machined: [210.4, 215.7, 120, 3],
-  eight_parts: [680.9, 687.3, 120, 3],
-  kookabus: [5368.9, 5387.8, 360, 9],
+  container: [240.6, 246.2, 120, 2],
+  real_container_auto: [167.2, 171.3, 240, 4],
+  machined: [210.4, 214.5, 120, 3],
+  eight_parts: [680.9, 685.9, 120, 3],
+  kookabus: [5368.9, 5383.6, 360, 9],
 };
 
 function loadJob(name: string): Obj {
@@ -166,7 +172,7 @@ describe("adaptive default resolution", () => {
       const r = replanJob(job as never, cfg as never) as Obj;
       expect(r.error).toBeNull();
       expect([r.plans[0].cutting_seconds, r.plans[0].change_seconds])
-        .toEqual([247.9, 120]);
+        .toEqual([246.2, 120]); // ADc feed-up pin (ADb 247.9)
       const pocket = r.plans[0].layers.filter(
         (l: Obj) => l.operation === "pocket",
       );

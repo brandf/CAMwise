@@ -768,7 +768,7 @@ const TOOLPLAN_KEYS = new Set([
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
   "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute", "tool_overrides",
   "material_class", "chipload_mm", "machine_limits", "holder",
-  "adaptive_clearing", "adaptive_engagement_mm",
+  "adaptive_clearing", "adaptive_engagement_mm", "adaptive_feed_up_max",
   "rest_machining", "rest_threshold_mm3",
 ]);
 const PREF_KEYS = new Set([
@@ -885,6 +885,17 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       // The per-tool upper bound (<= dia) is the generator's
       // adaptive_engagement_invalid refusal.
       if (v !== null) requireNum(value, key, where, 0, true);
+      out[key] = v;
+    } else if (key === "adaptive_feed_up_max") {
+      // Chip-thinning feed-up cap (v428chipthinning): a
+      // multiplier >= 1 (1 = feed-up off), null = the x2
+      // default. Below 1 would be a feed-DOWN disguised as a
+      // cap — refuse by name, never silently clamp.
+      if (v !== null && !(isNum(v) && (v as number) >= 1)) {
+        configFail(
+          `${where}: 'adaptive_feed_up_max' must be a number >= 1 (1 = feed-up off) or null, got ${JSON.stringify(v)}`,
+        );
+      }
       out[key] = v;
     } else if (key === "rest_machining") {
       // Rest-machining corners flag (v428restcorners; REb

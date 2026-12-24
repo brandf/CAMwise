@@ -346,7 +346,7 @@ describe("adaptive config + planner stamp", () => {
     // (240.6 + 7.3 morph pricing, adaptive_default table).
     const dflt = replanJob(job as never, cfg as never) as Obj;
     expect([dflt.plans[0].cutting_seconds, dflt.plans[0].change_seconds])
-      .toEqual([247.9, 120]);
+      .toEqual([246.2, 120]); // ADc feed-up pin (ADb 247.9)
     for (const l of dflt.plans[0].layers.filter(
       (x: Obj) => x.operation === "pocket",
     )) {
@@ -465,11 +465,11 @@ describe(`adaptive e2e pipeline (bench container)${SKIP}`, () => {
 describe(`five-job replan pins exact (ADb default on; explicit false = ADa flag-off)${SKIP}`, () => {
   // [default-on cutting, change, explicit-false cutting]
   const PINS: Record<string, [number, number, number]> = {
-    container: [247.9, 120, 240.6],
-    real_container_auto: [172.5, 240, 167.2],
-    machined: [215.7, 120, 210.4],
-    eight_parts: [687.3, 120, 680.9],
-    kookabus: [5387.8, 360, 5368.9],
+    container: [246.2, 120, 240.6], // ADc feed-up (ADb 247.9, cap1 exact)
+    real_container_auto: [171.3, 240, 167.2], // ADc (ADb 172.5)
+    machined: [214.5, 120, 210.4], // ADc (ADb 215.7)
+    eight_parts: [685.9, 120, 680.9], // ADc (ADb 687.3)
+    kookabus: [5383.6, 360, 5368.9], // ADc (ADb 5387.8)
   };
   for (const [name, [onCut, change, offCut]] of Object.entries(PINS)) {
     test.skipIf(!existsSync(join(BENCH, name, "job.json")))(

@@ -80,6 +80,8 @@ import {
 } from "../model/index.ts";
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import {
+  chipThinningFeedFactor,
+  DEFAULT_ADAPTIVE_FEED_UP_MAX,
   DEFAULT_TOOL_CRIB,
   defaultHolder,
   deriveFeedsSpeeds,
@@ -212,6 +214,12 @@ export interface ToolplanSettings {
    * rough/endmill layers and estPocket prices the morph. */
   adaptive_clearing?: boolean;
   adaptive_engagement_mm?: number | null;
+  /** Chip-thinning feed-up cap (v428chipthinning, ADc),
+   * resolved from toolplan.adaptive_feed_up_max. Absent =
+   * the x2 default in the generator/estimator; 1 = feed-up
+   * off. Materialized only when configured, so an
+   * unconfigured run's settings are unchanged. */
+  adaptive_feed_up_max?: number | null;
   /** Rest-machining corners (v428restcorners, REa),
    * resolved from toolplan.rest_machining /
    * rest_threshold_mm3. Materialized only when the config
@@ -359,6 +367,8 @@ export function toolplanSettings(
   if (cfg.adaptive_clearing !== false) st.adaptive_clearing = true;
   if (cfg.adaptive_clearing !== false && cfg.adaptive_engagement_mm !== undefined)
     st.adaptive_engagement_mm = cfg.adaptive_engagement_mm;
+  if (cfg.adaptive_clearing !== false && cfg.adaptive_feed_up_max !== undefined)
+    st.adaptive_feed_up_max = cfg.adaptive_feed_up_max;
   // Rest-machining corners (v428restcorners, REa; default
   // adjudicated v428restdefault, REb): tri-state.
   // Explicit true flies the REa rest pass. Explicit false
@@ -11876,7 +11886,24 @@ export function estPocket(
       engagement <= tool.dia_mm &&
       minWidthMm(layer.est) > 2 * (tool.dia_mm / 2 + Math.max(0, allowance) + engagement)
     ) {
-      return 1.1 * estPocket(
+      // Chip-thinning feed-up (v428chipthinning): morph
+      // segments after the entry ramp fly at feed x factor,
+      // so the morph price divides by the same derived
+      // factor (clamped by the named cap and, when machine
+      // limits are configured, by max_feed/tool feed). The
+      // ramp/wall-repeat share stays at base feed in the
+      // generator, so this slightly over-credits — the same
+      // approximation class as the 1.1 morph factor; flown
+      // motion (moves.ts) is exact per segment.
+      let feedUp = chipThinningFeedFactor(
+        engagement, tool.dia_mm,
+        st.adaptive_feed_up_max ?? DEFAULT_ADAPTIVE_FEED_UP_MAX,
+      );
+      if (st.machine_limits && tool.feed_mm_s > 0)
+        feedUp = Math.min(
+          feedUp, st.machine_limits.max_feed_mm_s / tool.feed_mm_s);
+      if (!(feedUp >= 1)) feedUp = 1;
+      return (1.1 / feedUp) * estPocket(
         layer, { ...tool, stepover_mm: engagement },
         { ...st, adaptive_clearing: false },
         area, allowance, overcutMm, siblings,
@@ -27578,6 +27605,12 @@ export function planTools(
                   clearing: "adaptive" as const,
                   ...(st.adaptive_engagement_mm != null
                     ? { adaptive_engagement_mm: st.adaptive_engagement_mm }
+                    : {}),
+                  ...(st.adaptive_feed_up_max != null
+                    ? { adaptive_feed_up_max: st.adaptive_feed_up_max }
+                    : {}),
+                  ...(st.machine_limits
+                    ? { adaptive_max_feed_mm_s: st.machine_limits.max_feed_mm_s }
                     : {}),
                 }
               : {}),
