@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -883,7 +883,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -2135,6 +2135,147 @@ export function adaptiveMorphPoints(
   return { points, turnPoints };
 }
 
+/** Corner-only rest runs (v428restcorneronly, REc): the
+ * runs of a rest finish wall contour whose disc cuts
+ * stock the rough tool's disc sweep did not cover —
+ * exact disc-coverage test against the rough wall-ring
+ * centre path (below). Along a straight wall the rest
+ * disc is a subset of the rough sweep (tangent), and
+ * only near a corner tighter than the rough radius, a
+ * step, or a notch slot the rough tool cannot enter
+ * does the disc reach uncovered stock — the wedge the
+ * rest pass exists to clear.
+ * Runs extend REST_CORNER_ENTRY_EXT_MM along the contour
+ * at both ends so entry/exit columns sit in cleared
+ * stock. Returns the runs as contour polylines, or null
+ * with a named reason when the whole contour must fly
+ * instead (rough contour underivable, no uncovered run
+ * derived, or corner runs costing more motion than the
+ * whole helical+planar contour — deep narrow pocket).
+ * The whole contour is always safe: it is the REa form. */
+function restCornerRuns(
+  contour: Seg[],
+  roughContours: Seg[][],
+  insideVoid: (q: Pt) => boolean,
+  roughR: number,
+  toolR: number,
+  depthMm: number,
+  feedMmS: number,
+  plungeMmS: number,
+): { runs: Pt[][]; runLenMm: number; contourLenMm: number } | { runs: null; reason: string } {
+  const contourLenMm = contourLength(contour);
+  if (roughContours.length === 0)
+    return { runs: null, reason: "rough contour underivable" };
+  const step = 0.25;
+  const pts: Pt[] = [];
+  for (const s of contour) {
+    const len = segLength(s);
+    const n = Math.max(1, Math.ceil(len / step));
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      if (s.kind === "line") {
+        pts.push({
+          x: s.p1.x + (s.p2.x - s.p1.x) * t,
+          y: s.p1.y + (s.p2.y - s.p1.y) * t,
+        });
+      } else {
+        const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+        const a = s.a0 + (s.ccw ? span : -span) * t;
+        pts.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+      }
+    }
+  }
+  if (pts.length < 4) return { runs: null, reason: "contour too short" };
+  // Rough contours are the rough tool's actual wall-ring
+  // centre path (pocketRings k=0 at roughR for outer
+  // loops): a single offsetLoop can self-intersect through
+  // a narrow notch finger and read as covered where the
+  // rough disc never entered (kookabus P01 slots: extra
+  // 320 mm3 left; offsetLoopAll's fast path returns that
+  // same single offset when its midpoints validate).
+  // Exact disc-coverage keep test: a rest centre point
+  // flies when some point of its disc inside the pocket
+  // void lies outside the rough disc sweep (distance to
+  // the rough centre path > roughR). The centre-distance
+  // form (dist > roughR-restR) missed wedges where the
+  // rough ring is clipped at a step/notch (kookabus P01:
+  // sim extra 320-334 mm3 left by both offset forms).
+  // Disc boundary sampled at 24 angles; along a straight
+  // wall the wall-side sample sits exactly roughR from
+  // the rough path (tangent, covered).
+  const roughLoops = roughContours.map((rc) => ({ segs: rc }) as Loop);
+  const distToRough = (q: Pt): number =>
+    Math.min(...roughLoops.map((rc) => distToLoopExact(q, rc)));
+  const keep = pts.map((p) => {
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * TAU;
+      const q = {
+        x: p.x + toolR * Math.cos(a),
+        y: p.y + toolR * Math.sin(a),
+      };
+      if (insideVoid(q) && distToRough(q) > roughR + 0.01) return true;
+    }
+    return false;
+  });
+  if (!keep.some(Boolean))
+    // Fully covered contour: a convex island contour (the
+    // rough disc reaches its corners tangent, no wedge) or
+    // a rounded loop. No run flies for this contour — that
+    // is the corner-only point, named by the caller.
+    return { runs: [], runLenMm: 0, contourLenMm };
+  if (keep.every(Boolean))
+    return { runs: null, reason: "whole contour uncovered" };
+  // Extend keep ranges by the entry extension along the
+  // contour (wrap-aware), then collect contiguous runs.
+  const extIdx = Math.max(1, Math.round(REST_CORNER_ENTRY_EXT_MM / step));
+  const ext = keep.slice();
+  for (let i = 0; i < pts.length; i++) {
+    if (!keep[i]) continue;
+    for (let k = 1; k <= extIdx; k++) {
+      ext[(i + k) % pts.length] = true;
+      ext[(i - k + pts.length) % pts.length] = true;
+    }
+  }
+  if (ext.every(Boolean))
+    return { runs: null, reason: "corner runs cover the whole contour" };
+  // Rotate to start at a non-extended point so runs do not
+  // wrap the array seam.
+  const start = ext.findIndex((v) => !v);
+  const runs: Pt[][] = [];
+  let run: Pt[] = [];
+  for (let k = 0; k < pts.length; k++) {
+    const i = (start + k) % pts.length;
+    if (ext[i]) run.push(pts[i]!);
+    else if (run.length) {
+      runs.push(run);
+      run = [];
+    }
+  }
+  if (run.length) runs.push(run);
+  const valid = runs.filter((r) => r.length >= 2);
+  if (valid.length === 0)
+    return { runs: null, reason: "no uncovered corner run derived" };
+  let runLenMm = 0;
+  for (const r of valid)
+    for (let i = 1; i < r.length; i++) runLenMm += dist(r[i - 1]!, r[i]!);
+  // Motion choice: corner runs (plunge per run + one
+  // planar pass) vs whole contour (helical + planar).
+  // The estimator caps at the whole-contour price, so the
+  // generator must not fly the pricier form.
+  if (feedMmS > 0 && plungeMmS > 0 && depthMm > 0) {
+    const cornerMotion =
+      valid.length * (depthMm / plungeMmS) + runLenMm / feedMmS;
+    const wholeMotion =
+      (Math.hypot(contourLenMm, depthMm) + contourLenMm) / feedMmS;
+    if (cornerMotion >= wholeMotion)
+      return {
+        runs: null,
+        reason: "whole contour cheaper than corner runs",
+      };
+  }
+  return { runs: valid, runLenMm, contourLenMm };
+}
+
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
@@ -2932,6 +3073,85 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     // already in the finish estimate (the diagonal term); the
     // final retract is charged there too.
     const finishLoopIndices: number[] = [];
+    // Corner-only rest (v428restcorneronly, REc): a finish
+    // entry carrying a rest record flies only the corner
+    // runs the rough disc sweep did not cover (restCornerRuns),
+    // entered by a plunge in the cleared column and flown
+    // once at the floor. A bogus rest record (rough radius
+    // at/below the rest radius, non-finite, missing) or an
+    // underivable/whole-cheaper corner form falls back to
+    // the whole wall contour, named in the entry note —
+    // never a silent substitution, never a gouge (the whole
+    // contour is the REa form). Non-rest finish entries are
+    // byte-identical to before.
+    const restRaw = (plan as { rest?: unknown }).rest;
+    const restRoughR =
+      restRaw !== null && typeof restRaw === "object"
+        ? (restRaw as { corner_radius_before_mm?: unknown })
+            .corner_radius_before_mm
+        : undefined;
+    const restCorner =
+      restRaw !== undefined && restRaw !== null
+        ? typeof restRoughR === "number" &&
+          Number.isFinite(restRoughR) &&
+          restRoughR > toolR
+          ? restRoughR
+          : null
+        : undefined;
+    if (restCorner === null)
+      entry.notes.push(
+        `rest corner-only fallback: bogus rest record (corner_radius_before_mm ${JSON.stringify(restRoughR)} vs rest tool radius ${toolR.toFixed(3)} mm) — whole wall contour flown`,
+      );
+    let restRunCount = 0;
+    let restRunLenMm = 0;
+    let restContourLenMm = 0;
+    let restCoveredCount = 0;
+    const flyFinishContour = (
+      contour: Seg[],
+      roughContours: Seg[][],
+      insideVoid: (q: Pt) => boolean,
+    ): void => {
+      if (typeof restCorner === "number") {
+        const res = restCornerRuns(
+          contour, roughContours, insideVoid, restCorner, toolR,
+          zTop - zBot, tool.feed_mm_s, tool.plunge_mm_s,
+        );
+        if (res.runs !== null) {
+          if (res.runs.length === 0) {
+            restCoveredCount += 1;
+            entry.notes.push(
+              "rest corner-only: contour already covered by rough sweep, no run flown",
+            );
+          }
+          restRunCount += res.runs.length;
+          restRunLenMm += res.runLenMm;
+          restContourLenMm += res.contourLenMm;
+          for (const run of res.runs) {
+            const start = run[0]!;
+            const at = lastXY(entry.moves);
+            if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+            entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+            // Plunge in the cleared column (entry extension
+            // sits in rough-swept stock) to the floor, then
+            // the corner run once at the floor.
+            entry.moves.push(mvFeed(start.x, start.y, zBot));
+            for (let i = 1; i < run.length; i++)
+              entry.moves.push(mvFeed(run[i]!.x, run[i]!.y, zBot));
+          }
+          return;
+        }
+        entry.notes.push(
+          `rest corner-only fallback: ${res.reason} — whole wall contour flown`,
+        );
+      }
+      const start = segStart(contour[0]);
+      const at = lastXY(entry.moves);
+      if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+      entry.moves.push(mvFeed(start.x, start.y, zTop));
+      entry.moves.push(...contourMoves(contour, zTop, zBot));
+      entry.moves.push(...contourMoves(contour, zBot, zBot));
+    };
     // Zero-depth finish (v426finishzerodepth): zLevels empty
     // means no wall exists — fly nothing, like the rough
     // levels and buildFacing. The entry still records the
@@ -2964,27 +3184,91 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       finishLoopIndices.push(oi);
       for (const item of contours) {
         const contour = item.segs!; // outermost = the wall contour
-        const start = segStart(contour[0]);
-        const at = lastXY(entry.moves);
-        if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
-        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-        entry.moves.push(mvFeed(start.x, start.y, zTop));
-        entry.moves.push(...contourMoves(contour, zTop, zBot));
-        entry.moves.push(...contourMoves(contour, zBot, zBot));
+        flyFinishContour(
+          contour,
+          typeof restCorner === "number"
+            ? (() => {
+                // The rough tool's flown wall-ring centre
+                // path: pocketRings k=0 at roughR, with the
+                // same ledge clipping buildPocket applies to
+                // a filled-notch rough entry — clipped
+                // stretches never swept their disc, and the
+                // stock beside them is rest work (kookabus
+                // P01 west slot mouth, extra 333.9 mm3).
+                const rough = pocketRings(
+                  rs.outer, restCorner, stepover,
+                  restCorner, restCorner, deeper,
+                );
+                const out: Seg[][] = [];
+                for (const item of rough.rings) {
+                  if (item.k !== 0) continue;
+                  const inputs = item.segs ? [item.segs] : item.runs;
+                  if (!rough.filled) {
+                    out.push(...inputs);
+                    continue;
+                  }
+                  for (const input of inputs) {
+                    for (const r of ringRuns(
+                      input, rs.outer.pts, rough.ledges, 2,
+                      restCorner, item.overcut === true,
+                    )) {
+                      if (
+                        ringLedgeGap(r, rough.ledges, restCorner) >=
+                        restCorner - 0.01
+                      ) {
+                        out.push(r);
+                        continue;
+                      }
+                      for (const r2 of ringRuns(
+                        r, rs.outer.pts, rough.ledges, 0.25,
+                        restCorner, item.overcut === true,
+                      )) {
+                        if (
+                          ringLedgeGap(r2, rough.ledges, restCorner) >=
+                          restCorner - 0.01
+                        )
+                          out.push(r2);
+                      }
+                    }
+                  }
+                }
+                return out;
+              })()
+            : [],
+          (q) =>
+            pointInLoop(q, rs.outer.pts) &&
+            rs.outer.islands.every((isl) => !pointInLoop(q, isl.pts)),
+        );
       }
       for (const isl of rs.outer.islands) {
         const ic = offsetLoop(cleanLoop(isl.loop), toolR);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `finish island contour at offset ${toolR.toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
-        const ns = segStart(rev[0]);
-        const atIsl = lastXY(entry.moves);
-        if (atIsl) entry.moves.push(mvRapid(atIsl.x, atIsl.y, clearanceZ));
-        entry.moves.push(mvRapid(ns.x, ns.y, clearanceZ));
-        entry.moves.push(mvFeed(ns.x, ns.y, zTop));
-        entry.moves.push(...contourMoves(rev, zTop, zBot));
-        entry.moves.push(...contourMoves(rev, zBot, zBot));
+        flyFinishContour(
+          rev,
+          typeof restCorner === "number"
+            ? offsetLoopAll(cleanLoop(isl.loop), restCorner).map((rc) =>
+                islandContour(rc, oi),
+              )
+            : [],
+          (q) =>
+            pointInLoop(q, rs.outer.pts) && !pointInLoop(q, isl.pts),
+        );
       }
     }
+    if (restRunCount > 0)
+      entry.notes.push(
+        `rest corner-only: ${restRunCount} corner run(s), ${restRunLenMm.toFixed(1)} mm of ${restContourLenMm.toFixed(1)} mm wall contour`,
+      );
+    // Every contour covered: the entry flies nothing, and
+    // the skip record is the honest account (an empty op
+    // with no recorded reason fails job validation).
+    if (entry.moves.length === 0 && restCoveredCount > 0 && levels.length)
+      entry.skipped.push({
+        loop: -1,
+        reason: "rest_contour_covered",
+        detail: `rest corner-only: all ${restCoveredCount} contour(s) already covered by the rough sweep (tool ${tool.id}); no corner run to fly`,
+      });
     {
       const at = lastXY(entry.moves);
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));

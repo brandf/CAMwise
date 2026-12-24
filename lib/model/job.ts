@@ -2617,6 +2617,15 @@ export interface PlanLayerTabs {
  * layer default that the per-loop grain rule overrides. */
 export type CutDirection = "climb" | "conventional";
 
+/** Rest corner-run entry/exit extension (v428restcorneronly,
+ * REc): a corner-only rest run extends this far along the
+ * wall contour past the uncovered corner zone at both ends,
+ * so the plunge/retract column sits in stock the rough
+ * tool's disc sweep already cleared. Shared by the planner
+ * estimator and the generator so priced and flown run
+ * lengths agree. */
+export const REST_CORNER_ENTRY_EXT_MM = 1.0;
+
 /** Rest-machining record on a rest finish layer
  * (v428restcorners, REa): the corner residual the planner
  * derived from the layer record (corner radius, depth,
@@ -2625,7 +2634,12 @@ export type CutDirection = "climb" | "conventional";
  * before and after the rest pass, against the named
  * threshold that emitted it. Present only on a rest pass
  * (toolplan.rest_machining on); absent keeps plans
- * byte-identical. */
+ * byte-identical. The generator flies the pass corner-only
+ * (v428restcorneronly, REc): only wall-contour runs the
+ * rough tool's disc sweep did not cover, derived from
+ * corner_radius_before_mm; a bogus record (rough radius at
+ * or below the rest tool radius, non-finite) falls back to
+ * the whole wall contour, named in the entry note. */
 export interface PlanLayerRest {
   residual_before_mm3: number;
   residual_after_mm3: number;

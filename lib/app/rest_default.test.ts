@@ -100,6 +100,23 @@
 // flag/report record and proves validation-4 + stages +
 // gcode gate + five-job pins exact.
 //
+// REc re-adjudication (v428restcorneronly, corner-only
+// contours + tool-grouped switches): rest-on Plan A now
+// machined 244.2/240 rest flown 3 grouped EM3.17 (total
+// 484.2, +44.3% vs off — the extra switch dominates —
+// but -9.8% vs the REb tool-shrink 536.6), eight_parts
+// 656.9/360 rest flown 2 (total 1016.9, +26.0% vs off,
+// -2.2% vs shrink; P07 still NOT FLOWN overcut 109.5
+// named), kookabus 5464.9/360 rest sec 177.3 -> 76.3
+// corner-only incl. notch-slot runs (total +1.3% vs off). Flown motion:
+// machined 218.1 -> 261.2, eight 708 -> 708.8, brep
+// pocket 305.1 -> 323.8 (was 365.2 whole-contour), sim
+// extra down everywhere rest flies, gouge 0. Flying by
+// default still costs +1.3..+44.3% total where it fires
+// — not bounded single-digit — so the absent-key
+// report-only default stands; explicit true now flies
+// the corner-only grouped form.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/rest_default.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import {
@@ -153,9 +170,10 @@ function replan(name: string, extra: Obj): Obj {
 const PINS: Record<string, [number, number, number, number, string[], string[], number]> = {
   container: [247.9, 120, 247.9, 120, ["EM3.17", "EM12.70"], ["EM3.17", "EM12.70"], 0],
   real_container_auto: [172.5, 240, 172.5, 240, ["EM6.35", "D2.25"], ["EM6.35", "D2.25"], 0],
-  machined: [215.7, 120, 416.6, 120, ["EM3.17", "EM9.53"], ["EM3.17", "EM4.76"], 0],
-  eight_parts: [687.3, 120, 919.5, 120, ["EM3.17", "EM6.35"], ["EM3.17", "EM4.76"], 0],
-  kookabus: [5387.8, 360, 5565.3, 360, ["EM9.53", "EM1.00", "EM1.59"], ["EM9.53", "EM1.00", "EM1.59"], 1],
+  // REc pins: corner-only + grouped switches (see header).
+  machined: [215.7, 120, 244.2, 240, ["EM3.17", "EM9.53"], ["EM9.53", "EM3.17"], 3],
+  eight_parts: [687.3, 120, 656.9, 360, ["EM3.17", "EM6.35"], ["EM3.17", "EM6.35", "EM4.76"], 2],
+  kookabus: [5387.8, 360, 5464.9, 360, ["EM9.53", "EM1.00", "EM1.59"], ["EM9.53", "EM1.00", "EM1.59"], 1],
 };
 
 describe(`rest default bench measurement (replan)${SKIP}`, () => {
@@ -457,7 +475,8 @@ export default function build() {
       expect(simAbsent.counts.failed_probes).toBe(0);
       expect(simOn.counts.failed_probes).toBe(0);
       expect(absent.job.toolpaths.motion_time_s).toBe(305.1);
-      expect(on.job.toolpaths.motion_time_s).toBe(365.2);
+      // REc corner-only: was 365.2 whole-contour.
+      expect(on.job.toolpaths.motion_time_s).toBe(323.8);
     },
     300_000,
   );

@@ -64,6 +64,7 @@ import type {
 } from "../geometry/index.ts";
 import {
   planTotalSeconds,
+  REST_CORNER_ENTRY_EXT_MM,
   type ChildOuterRecord,
   type LayerEstimate,
   type LayerOperation,
@@ -222,8 +223,13 @@ export interface ToolplanSettings {
    * residual worsens 48.7 -> 109.5), so the absent key
    * does NOT fly: it sets rest_report instead (below).
    * Explicit false carries no rest keys and plans are
-   * byte-identical to pre-REa conventional. Full table:
-   * lib/app/rest_default.test.ts. */
+   * byte-identical to pre-REa conventional. REc
+   * (v428restcorneronly) corner-only contours + grouped
+   * switches re-measured flying at +1.3..+44.3% total
+   * where it fires (machined/eight_parts now fly rest
+   * and beat tool shrink; the extra switch still
+   * dominates small jobs), so the report-only default
+   * stands. Full table: lib/app/rest_default.test.ts. */
   rest_machining?: boolean;
   /** Rest report (v428restdefault, REb): the absent-key
    * default. The planner measures every pocket's
@@ -21741,10 +21747,21 @@ export interface AssignedEntry {
  * Returns [ordered entries, warnings]. Re-homed from
  * classify.ts in V4.5 — the classifier uses it for the
  * no-plan ordering; the planner uses it for every plan. */
-export function orderEntries<T extends { layer: string; operation: string; depends_on?: string; depends_on_entry?: number | null }>(
+export function orderEntries<T extends { layer: string; operation: string; depends_on?: string; depends_on_entry?: number | null; rest?: unknown }>(
   entries: T[],
   toolKey: (e: T) => string,
   partOf?: (e: T) => string | undefined,
+  // Unlock-first pick (v428restcorneronly, REc), scoped by
+  // the planner to plans carrying a rest entry: when no
+  // tool is finishable and the current tool has no pooled
+  // work, prefer the pooled tool whose available entries
+  // unblock the most other tools' unplaced entries over
+  // the most-work/name pick — starting a rest tool's
+  // pockets before the roughs that unblock its rests
+  // splits that tool group and multiplies switches
+  // (eight_parts rest candidate 480 -> grouped). Absent =
+  // the original pick, byte-identical.
+  opts?: { unlockFirst?: boolean },
 ): [T[], string[]] {
   const n = entries.length;
   // v426drillmultiplier: exact-preserving complexity prune.
@@ -21781,7 +21798,19 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   const isProf: boolean[] = entries.map((e) => e.operation === "profile");
   const partArr: (string | undefined)[] = entries.map((e) => (partOf ? partOf(e) : undefined));
   const lastIdx = new Map<string, number>();
-  for (let i = 0; i < n; i++) lastIdx.set(entries[i]!.layer, i);
+  for (let i = 0; i < n; i++) {
+    // Rest entries (v428restcorneronly, REc) are not the
+    // layer-completion anchor: a child pocket depending on
+    // its parent pocket needs the parent cut, not the
+    // parent's corner rest — anchoring on the rest entry
+    // forced the child between rest blocks and multiplied
+    // switches (machined D9 after D5 rest). The anchor is
+    // the last non-rest entry of the layer; a layer with
+    // only rest entries (never planner-shaped) anchors on
+    // its last entry as before.
+    if (!entries[i]!.rest || !lastIdx.has(entries[i]!.layer))
+      lastIdx.set(entries[i]!.layer, i);
+  }
   const deps: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
   const warnings: string[] = [];
   // B16: facing first, as a hard dependency. A facing layer
@@ -21945,6 +21974,9 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   );
   let availNonprof = 0;
   let availProf = 0;
+  // Available non-profile indices per tool, maintained only
+  // for the unlock-first pick (absent opts: never read).
+  const availByTool = new Map<string, Set<number>>();
   const addAvail = (i: number): void => {
     const st = stateOf(tool[i]!);
     if (isProf[i]) {
@@ -21956,7 +21988,31 @@ export function orderEntries<T extends { layer: string; operation: string; depen
       st.pool += 1;
       availNonprof += 1;
       bumpPush(tool[i]!);
+      if (opts?.unlockFirst) {
+        const s = availByTool.get(tool[i]!);
+        if (s) s.add(i);
+        else availByTool.set(tool[i]!, new Set([i]));
+      }
     }
+  };
+  // Unlock score: unplaced other-tool entries depending on
+  // an available entry of this tool. Picking this tool's
+  // group first lets those entries join their own tool
+  // group instead of splitting it.
+  const unlockScore = (tk: string): number => {
+    const avail = availByTool.get(tk);
+    if (!avail || avail.size === 0) return 0;
+    let score = 0;
+    for (let j = 0; j < n; j++) {
+      if (placed[j] || tool[j] === tk) continue;
+      for (const d of deps[j]!) {
+        if (avail.has(d)) {
+          score += 1;
+          break;
+        }
+      }
+    }
+    return score;
   };
   for (let i = 0; i < n; i++) {
     if (indeg[i] === 0) addAvail(i);
@@ -21969,16 +22025,45 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     if (availNonprof === 0 && availProf === 0) break;
     let i: number;
     if (availNonprof > 0) {
-      const tk =
-        lastTool !== null && stateOf(lastTool).pool > 0
-          ? lastTool
-          : (peekChoice(finHeap, true) ?? peekChoice(maxHeap, false))!;
+      let tk: string;
+      if (lastTool !== null && stateOf(lastTool).pool > 0) {
+        tk = lastTool;
+      } else {
+        const fin = peekChoice(finHeap, true);
+        if (fin !== null) {
+          tk = fin;
+        } else if (opts?.unlockFirst) {
+          // Unlock-first (REc): among pooled tools, the one
+          // unblocking the most other-tool entries first;
+          // ties by pool size, then name. No unlocker =
+          // the original most-work pick.
+          let best: string | null = null;
+          let bestScore = 0;
+          for (const [cand, cst] of states) {
+            if (cst.pool <= 0) continue;
+            const score = unlockScore(cand);
+            if (
+              score > bestScore ||
+              (score === bestScore && score > 0 && best !== null &&
+                (cst.pool > stateOf(best).pool ||
+                  (cst.pool === stateOf(best).pool && cand < best)))
+            ) {
+              best = cand;
+              bestScore = score;
+            }
+          }
+          tk = best ?? peekChoice(maxHeap, false)!;
+        } else {
+          tk = peekChoice(maxHeap, false)!;
+        }
+      }
       const st = stateOf(tk);
       i = st.group.pop()!;
       st.pool -= 1;
       st.unplaced -= 1;
       availNonprof -= 1;
       bumpPush(tk);
+      availByTool.get(tk)?.delete(i);
     } else if (lastTool !== null && stateOf(lastTool).profGroup.size > 0) {
       i = stateOf(lastTool).profGroup.pop()!;
       availProf -= 1;
@@ -24981,6 +25066,143 @@ function restRecord(
   };
 }
 
+/** Corner-only rest seconds (v428restcorneronly, REc):
+ * the generator flies only the wall-contour runs the rough
+ * tool's disc sweep did not cover — per sharp corner a run
+ * of 2*(roughR-restR) along the contour (the uncovered
+ * centre zone, one roughR-restR leg per wall) plus the
+ * shared entry/exit extension at both ends, entered by a
+ * plunge in the cleared column and flown once at the
+ * floor. Analytic form mirrors cornerResidualMm3's
+ * four-corner model: 4 runs per outer loop and per island
+ * contour. Capped at the whole-contour finish price: the
+ * generator flies the whole contour instead where corner
+ * runs would cost more motion (deep narrow pocket, runs
+ * merging), so the rest pass never prices above the REa
+ * whole-contour form. Hostile tool/depth/radius inputs
+ * price the whole-contour form, never NaN. */
+export function estRestCornerSeconds(
+  layer: PlanInputLayer,
+  tool: PlanTool,
+  st: ToolplanSettings,
+  roughR: number,
+  siblings?: PlanInputLayer[],
+): number {
+  const whole = estFinish(layer, tool, st, siblings);
+  const restR = tool.dia_mm / 2.0;
+  const depth = depthMm(layer);
+  if (
+    !(roughR > restR) || !Number.isFinite(roughR) ||
+    !(depth > 0) || !(tool.feed_mm_s > 0) || !(tool.plunge_mm_s > 0)
+  ) return whole;
+  const loopsRaw = layer.est.loop_count;
+  const loops =
+    typeof loopsRaw === "number" && Number.isInteger(loopsRaw) && loopsRaw >= 1
+      ? loopsRaw
+      : 1;
+  const islands = Array.isArray(layer.est.islands)
+    ? layer.est.islands.length
+    : 0;
+  // Narrow-slot notches the rough tool cannot enter are
+  // uncovered along their whole centreline, not just at
+  // corners (kookabus P01 slots: two 61 mm runs the
+  // four-corner model missed, sim extra 320 mm3): one
+  // extra run per recorded notch, length orig_mm/2 (the
+  // notch record's out-and-back wall length).
+  const notches = Array.isArray(layer.est.notches)
+    ? layer.est.notches.filter(
+        (n) =>
+          n !== null && typeof n === "object" &&
+          typeof n.orig_mm === "number" &&
+          Number.isFinite(n.orig_mm) && n.orig_mm > 0,
+      )
+    : [];
+  const runs = 4 * (loops + islands) + notches.length;
+  const runLen = 2 * (roughR - restR) + 2 * REST_CORNER_ENTRY_EXT_MM;
+  const notchLen = notches.reduce((s, n) => s + n.orig_mm / 2, 0);
+  // Plunge is clearance-to-floor: depth plus the nominal
+  // 5 mm clearance gap above the pocket top.
+  const corner =
+    runs * ((depth + 5) / tool.plunge_mm_s) +
+    (runs * runLen + notchLen) / tool.feed_mm_s;
+  return Math.min(corner, whole);
+}
+
+/** Rest tool regrouping (v428restcorneronly, REc): a rest
+ * pass whose tool no other entry in the candidate flies
+ * adds a tool and its switches; where a tool the candidate
+ * already flies is smaller than the rough tool, clears the
+ * residual to/under threshold, fits the pocket, and is
+ * island-clip clean, the rest pass regroups onto the
+ * largest such tool — switch cost grouped across features
+ * sharing the rest tool (machined: EM4.76 rest regroups
+ * onto the EM3.17 the plan already flies, residual after
+ * 24.3 -> 10.8 on the D5 pocket). Bull-nose rest passes
+ * keep their fillet-matched tool. Pure function of the
+ * assigned entries; flag-off candidates carry no rest
+ * entries and are untouched. */
+function regroupRestTools(
+  assigned: AssignedEntry[],
+  st: ToolplanSettings,
+  layers: PlanInputLayer[],
+  estMemo: (key: string, compute: () => number) => number,
+  layerIndex: Map<PlanInputLayer, number>,
+): AssignedEntry[] {
+  if (!assigned.some((e) => e.rest)) return assigned;
+  const used = new Map<string, PlanTool>();
+  for (const e of assigned) {
+    if (!e.rest && e.tool.kind === "endmill") used.set(e.tool_id, e.tool);
+  }
+  if (used.size === 0) return assigned;
+  return assigned.map((e) => {
+    if (!e.rest || e.tool.kind !== "endmill" || used.has(e.tool_id)) return e;
+    const roughR = e.rest.corner_radius_before_mm;
+    const cornerR = e._L.est.corner_radius_mm ?? null;
+    if (
+      typeof cornerR !== "number" || !Number.isFinite(cornerR) || cornerR < 0
+    ) return e;
+    const depth = depthMm(e._L);
+    const mw = minWidthMm(e._L.est);
+    const candidates = [...used.values()]
+      .filter(
+        (t) =>
+          t.dia_mm < 2 * roughR &&
+          fits(t.dia_mm, mw) &&
+          cornerResidualMm3(t.dia_mm / 2.0, cornerR, depth) <=
+            e.rest!.threshold_mm3 &&
+          islandFinishClip(e._L, t.dia_mm, layers, t.stepover_mm) === null,
+      )
+      .sort((a, b) => b.dia_mm - a.dia_mm);
+    const tool = candidates[0];
+    if (!tool) return e;
+    const rec: PlanLayerRest = {
+      ...e.rest,
+      residual_after_mm3: pyRound(
+        cornerResidualMm3(tool.dia_mm / 2.0, cornerR, depth), 1,
+      ),
+      corner_radius_after_mm: pyRound(tool.dia_mm / 2.0, 2),
+    };
+    return {
+      ...e,
+      tool,
+      tool_id: tool.id,
+      rest: rec,
+      note:
+        e.note.replace(
+          /corners to R[0-9.]+ mm/,
+          `corners to R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm`,
+        ).replace(
+          /residual [0-9.]+ -> [0-9.]+ mm3/,
+          `residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3`,
+        ) + `; grouped on ${tool.id} already in plan`,
+      seconds: estMemo(
+        `restcorner|${layerIndex.get(e._L) ?? -1}|${tool.id}|${roughR}`,
+        () => estRestCornerSeconds(e._L, tool, st, roughR, layers),
+      ),
+    };
+  });
+}
+
 /** Rest report naming (v428restdefault, REb): the
  * absent-key default measures each pocket's FINAL-tool
  * corner residual (smallest tool radius on the layer,
@@ -26870,12 +27092,25 @@ export function planTools(
             });
             if (thirdDia !== undefined) {
               const bnSmall = makeBullNosePlanTool(thirdDia, filletRc, st);
+              // Rest record present (REc): the third pass
+              // flies corner-only like any rest pass and
+              // prices the corner runs; without the record
+              // (rest off, or residual under threshold) it
+              // flies the whole contour as before.
+              const thirdRest = restOn && residualBefore !== null &&
+                residualBefore > restThr;
               assigned.push({
                 ...entry(
                   bnSmall,
                   "finish",
-                  `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)`,
-                  estMemo(`finish|${li}|${bnSmall.id}`, () => estFinish(L, bnSmall, st, layers)),
+                  `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)` +
+                    (thirdRest ? ", corner-only rest" : ""),
+                  thirdRest
+                    ? estMemo(
+                        `restcorner|${li}|${bnSmall.id}|${tool.dia_mm / 2.0}`,
+                        () => estRestCornerSeconds(L, bnSmall, st, tool.dia_mm / 2.0, layers),
+                      )
+                    : estMemo(`finish|${li}|${bnSmall.id}`, () => estFinish(L, bnSmall, st, layers)),
                 ),
                 ...(restOn && residualBefore !== null &&
                     residualBefore > restThr
@@ -26900,8 +27135,8 @@ export function planTools(
                 ...entry(
                   bnRest,
                   "finish",
-                  `rest pass — plan corners to R${pyFormatFixed(restDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet), residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
-                  estMemo(`finish|${li}|${bnRest.id}`, () => estFinish(L, bnRest, st, layers)),
+                  `rest pass — plan corners to R${pyFormatFixed(restDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet), corner-only, residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
+                  estMemo(`restcorner|${li}|${bnRest.id}|${tool.dia_mm / 2.0}`, () => estRestCornerSeconds(L, bnRest, st, tool.dia_mm / 2.0, layers)),
                 ),
                 rest: rec,
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
@@ -27021,8 +27256,8 @@ export function planTools(
                         ...entry(
                           restTool,
                           "finish",
-                          `rest pass — corners to R${pyFormatFixed(chosenDia / 2.0, 2)} mm, residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
-                          estMemo(`finish|${li}|${restTool.id}`, () => estFinish(L, restTool, st, layers)),
+                          `rest pass — corners to R${pyFormatFixed(chosenDia / 2.0, 2)} mm, corner-only, residual ${pyFormatFixed(rec.residual_before_mm3, 1)} -> ${pyFormatFixed(rec.residual_after_mm3, 1)} mm3 (threshold ${pyFormatG(restThr, 6)} mm3)`,
+                          estMemo(`restcorner|${li}|${restTool.id}|${tool.dia_mm / 2.0}`, () => estRestCornerSeconds(L, restTool, st, tool.dia_mm / 2.0, layers)),
                         ),
                         rest: rec,
                         depends_on_entry: null, // set after the single pass lands
@@ -27202,6 +27437,15 @@ export function planTools(
       // or fails the candidate.) The error block below then names
       // the skipped layers as the cause.
       if (assigned.length === 0) continue;
+      // Rest tool regrouping (v428restcorneronly, REc):
+      // rest passes regroup onto tools the candidate
+      // already flies before variants/signatures, so the
+      // grouped form is the candidate that ranks.
+      const regrouped = regroupRestTools(assigned, st, layers, estMemo, layerIndex);
+      if (regrouped !== assigned) {
+        assigned.length = 0;
+        assigned.push(...regrouped);
+      }
       const assignSig = sigOf(assigned);
       const assignKey = `${emKey}|${assignSig}`;
       if (seenAssignSigs.has(assignKey)) continue;
@@ -27218,7 +27462,13 @@ export function planTools(
         if (maxCorner !== null && maxCorner !== undefined && !cornerGateOk(entries, maxCorner)) {
           continue;
         }
-        const [ordered, depWarnings] = orderEntries(entries, (e) => e.tool_id, (e) => e._L.part);
+        const [ordered, depWarnings] = orderEntries(
+          entries, (e) => e.tool_id, (e) => e._L.part,
+          // Unlock-first only where a rest entry can split
+          // its tool group (REc); other plans keep the
+          // original pick byte-identical.
+          entries.some((e) => e.rest) ? { unlockFirst: true } : undefined,
+        );
         // E3 (V4.24 slice 7): price the inter-entry travel of
         // this order, net of the nominal first-approach already
         // charged per entry — the estimator charges one nominal
