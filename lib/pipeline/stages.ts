@@ -90,6 +90,7 @@ import {
   checkMarginWeb,
   grainConstraintFlag,
   grainConstraintRecord,
+  carriedGrainByPart,
   resolvePartGrain,
   adjudicateNesting,
   clampMarginMm,
@@ -479,6 +480,7 @@ function partInfoFromManifest(
   rotZ: number,
   searchResult: PartInfo["orientation_search"],
   rawBb: BoundingBox,
+  grainAxis?: PartInfo["grain_axis"],
 ): PartInfo {
   const st = man.stock;
   return {
@@ -504,6 +506,7 @@ function partInfoFromManifest(
     holes: man.holes,
     layers: man.layers.map((L) => L.layer),
     ...(searchResult !== undefined ? { orientation_search: searchResult } : {}),
+    ...(grainAxis !== undefined ? { grain_axis: grainAxis } : {}),
     pocket_count: man.pocket_count,
     // Second-side census (v428bottomcensus), conditional.
     ...(man.bottom_features ? { bottom_features: man.bottom_features } : {}),
@@ -637,7 +640,47 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
     /** B8: the search's "no orientation fits" reason, or
      * null when the part was not excluded at search time. */
     excludedReason: null as string | null,
+    /** The resolved part_grain axis (v428grainorient), or
+     * null when unconstrained / no auto search. */
+    grainAxis: null as "x" | "y" | null,
   }));
+  if (autoMode && config.part_grain !== undefined) {
+    // Grain constraint in the search (v428grainorient):
+    // resolve patterns against the PRE-search identity —
+    // classify name/label, entry label when given — because
+    // final part numbers are footprint-area order after the
+    // search and do not exist yet (and the constraint
+    // itself can move them). The axis rides the item
+    // through the renumber onto PartInfo.grain_axis, and
+    // layout packs that same part grain-held. Unmatched /
+    // mixed-axis / sheet-conflict patterns refuse here by
+    // the same names layout used. Explicit-entry parts are
+    // resolved too (their axis carries; only their search
+    // is skipped, as before).
+    const identities = items.map((it, idx) => {
+      const entry = partEntries[idx] ?? {};
+      return entry.label !== undefined
+        ? {
+            name: `P${String(idx + 1).padStart(2, "0")}_${entry.label}`,
+            label: entry.label,
+          }
+        : { name: it.part.name, label: it.part.label };
+    });
+    let grainByIdentity: Map<string, "x" | "y">;
+    try {
+      grainByIdentity = resolvePartGrain(
+        config.part_grain, identities, config.grain_direction,
+      );
+    } catch (e) {
+      if (e instanceof PackError) {
+        throw new CamwiseError("fit_error", e.message, 1);
+      }
+      throw e;
+    }
+    items.forEach((it, idx) => {
+      it.grainAxis = grainByIdentity.get(identities[idx]!.name) ?? null;
+    });
+  }
   if (autoMode) {
     for (let idx = 0; idx < items.length; idx++) {
       // Cancellation lands per part (V4.10 slice C) — the
@@ -648,7 +691,7 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
       const explicit =
         "flip_x" in entry || "flip_y" in entry || "rotate_z_deg" in entry || entry.auto === false;
       if (explicit) continue;
-      const res = await searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle, signal: ctx.signal });
+      const res = await searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle, signal: ctx.signal, partGrain: items[idx]!.grainAxis });
       if (res.error !== null) {
         // B8: no orientation fits this material — exclude
         // the part (named, with the reason) and keep the
@@ -763,7 +806,7 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
     const searchResult =
       it.search !== null ? toOrientationSearchResult(it.search) : undefined;
     newParts.push(
-      partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult, bb),
+      partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult, bb, it.grainAxis ?? undefined),
     );
     for (const L of man.layers) {
       // Orient seam (v426producerstatsseams): rest spread shares
@@ -1029,14 +1072,21 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // config part_grain patterns against the parts before
   // packing. Unmatched/conflicting patterns refuse by name
   // here, before any placement is written; an empty map is
-  // the unconstrained layout, byte-identical.
+  // the unconstrained layout, byte-identical. When orient
+  // carried resolved axes on the parts (v428grainorient,
+  // auto search: patterns resolved against the pre-search
+  // identity), the carried set is the constrained set —
+  // re-resolving against final names would constrain a
+  // second, renumbered part.
   let grainByPart: Map<string, "x" | "y">;
   try {
-    grainByPart = resolvePartGrain(
-      config.part_grain,
-      job.parts.map((p) => ({ name: p.name, label: p.label })),
-      config.grain_direction,
-    );
+    grainByPart =
+      carriedGrainByPart(job.parts, config.grain_direction) ??
+      resolvePartGrain(
+        config.part_grain,
+        job.parts.map((p) => ({ name: p.name, label: p.label })),
+        config.grain_direction,
+      );
   } catch (e) {
     if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
     throw e;

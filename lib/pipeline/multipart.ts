@@ -304,6 +304,9 @@ interface PreparedPart {
   solid: ShapeHandle;
   search: OrientationSearch | null;
   autoSearch: OrientationSearchResult | null;
+  /** The resolved part_grain axis (v428grainorient), or
+   * null when unconstrained / no auto search. */
+  grainAxis: "x" | "y" | null;
   footprint: [number, number];
   /** Oriented-frame bbox min — the footprint frame origin
    * the nesting polygon is measured from. */
@@ -555,20 +558,51 @@ export async function runMultiPart(
   // part is classified, and the footprint sort below uses the
   // CHOSEN orientation's footprint. Explicit parts.json
   // entries skip the search for that part.
-  const items: { solid: ShapeHandle; search: OrientationSearch | null }[] = sortedSolids.map(
-    (s) => ({ solid: s, search: null }),
-  );
+  const items: {
+    solid: ShapeHandle;
+    search: OrientationSearch | null;
+    grainAxis: "x" | "y" | null;
+  }[] = sortedSolids.map((s) => ({ solid: s, search: null, grainAxis: null }));
+  if (autoMode && config.part_grain !== undefined) {
+    // Grain constraint in the search (v428grainorient):
+    // resolve patterns against the PRE-search identity
+    // (bbox-min order position, entry label when given) —
+    // final numbers are footprint-area order after the
+    // search. The axis rides the item through the renumber
+    // so the part oriented grain-legal is the part packed
+    // grain-held; unmatched/conflicting patterns refuse
+    // here by the same names layout used.
+    const identities = items.map((_, idx) => {
+      const label =
+        partEntries[idx]?.label ?? `P${String(idx + 1).padStart(2, "0")}`;
+      return { name: `P${String(idx + 1).padStart(2, "0")}_${label}`, label };
+    });
+    let grainByIdentity: Map<string, "x" | "y">;
+    try {
+      grainByIdentity = resolvePartGrain(
+        config.part_grain, identities, config.grain_direction,
+      );
+    } catch (e) {
+      if (e instanceof PackError) {
+        throw new CamwiseError("fit_error", e.message, 1);
+      }
+      throw e;
+    }
+    items.forEach((it, idx) => {
+      it.grainAxis = grainByIdentity.get(identities[idx]!.name) ?? null;
+    });
+  }
   if (autoMode) {
     for (let idx = 0; idx < items.length; idx++) {
       const entry = partEntries[idx] ?? {};
       const explicit =
         "flip_x" in entry || "flip_y" in entry || "rotate_z_deg" in entry || entry.auto === false;
       if (explicit) continue;
-      const res = await searchOrientations(kernel, items[idx]!.solid, { config, material, oracle });
+      const res = await searchOrientations(kernel, items[idx]!.solid, { config, material, oracle, partGrain: items[idx]!.grainAxis });
       if (res.error !== null) {
         throw new CamwiseError("fit_error", `[part ${idx + 1}] orientation search: ${res.error}`, 1);
       }
-      items[idx] = { solid: items[idx]!.solid, search: res };
+      items[idx] = { solid: items[idx]!.solid, search: res, grainAxis: items[idx]!.grainAxis };
     }
   }
   if (autoMode && partEntries.length === 0) {
@@ -640,6 +674,7 @@ export async function runMultiPart(
       solid,
       search: item.search,
       autoSearch,
+      grainAxis: item.grainAxis,
       footprint: [fw, fd],
       bboxMin: [bb.xmin, bb.ymin],
       height,
@@ -767,17 +802,25 @@ export async function runMultiPart(
   // behaviour, so the regressions do not move.
   // Grain constraint (v428grainconstraint): resolve patterns
   // against the prepared parts; refusals named, empty map =
-  // unconstrained byte-identical.
+  // unconstrained byte-identical. When the auto search
+  // carried resolved axes (v428grainorient), the carried
+  // set is the constrained set — re-resolving against final
+  // names would constrain a second, renumbered part.
   let grainByPart: Map<string, "x" | "y">;
-  try {
-    grainByPart = resolvePartGrain(
-      config.part_grain,
-      prepared.map((p) => ({ name: p.prefix, label: p.label })),
-      config.grain_direction,
-    );
-  } catch (e) {
-    if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
-    throw e;
+  const carried = prepared.filter((p) => p.grainAxis !== null);
+  if (carried.length > 0) {
+    grainByPart = new Map(carried.map((p) => [p.prefix, p.grainAxis!]));
+  } else {
+    try {
+      grainByPart = resolvePartGrain(
+        config.part_grain,
+        prepared.map((p) => ({ name: p.prefix, label: p.label })),
+        config.grain_direction,
+      );
+    } catch (e) {
+      if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+      throw e;
+    }
   }
   let grainRecord: GrainConstraintRecord | null = null;
   let nestingRecord: NestingRecord | null = null;
@@ -1215,6 +1258,7 @@ export async function runMultiPart(
       // Second-side census (v428bottomcensus), conditional.
       ...(man.bottom_features ? { bottom_features: man.bottom_features } : {}),
       ...(p.autoSearch !== null ? { orientation_search: p.autoSearch } : {}),
+      ...(p.grainAxis !== null ? { grain_axis: p.grainAxis } : {}),
     };
     partsOut.push(pOut);
     // Merge the DXF entities, renaming layers (the ezdxf

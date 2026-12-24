@@ -295,6 +295,17 @@ export interface PartInfo {
   /** Present only once the orientation search has run (V4.5);
    * absent when the part was classified as-is. */
   orientation_search?: OrientationSearchResult;
+  /** The part's resolved part_grain axis, carried from the
+   * orient stage (v428grainorient): patterns resolve
+   * against the pre-search identity (classify name/label,
+   * entry label) because final part numbers are
+   * footprint-area order after the search, and the axis
+   * rides through that renumber so the part oriented
+   * grain-legal is the part layout packs grain-held.
+   * Present only on constrained parts of an auto-search
+   * job; absent otherwise (layout then resolves patterns
+   * against final names, the pre-existing behaviour). */
+  grain_axis?: GrainDirection;
   pack_rotate_z_deg: number;
   pocket_count: number;
   /** The second-side census (v428bottomcensus): present only

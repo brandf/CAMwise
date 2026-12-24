@@ -173,7 +173,7 @@ async function search(opts: Obj): Promise<Obj> {
   const res = await teardown.track(
     searchOrientations(kernel, plate(), {
       config: CONFIG, oracle, ...opts,
-    } as never),
+    }),
   );
   const job = res.error === null ? toOrientationSearchResult(res) : null;
   if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
@@ -319,7 +319,15 @@ describe("grain orient plan movement (eight_parts)", () => {
       expect([0, 180]).toContain(placed.rotate_z_deg);
       expect(placed.w_mm).toBe(8);
       expect(placed.d_mm).toBe(40);
-      expect(typeof rec.delta_area_mm2).toBe("number");
+      // Measured M2: constrained required area vs the
+      // unconstrained shelf counterfactual of the same
+      // rects. Base named -7621.362 for a constraint that
+      // attached to the final-P01 square while the plate
+      // shipped cross-grain; the legal orientation's
+      // named delta is -3851.867 (-10.006%).
+      expect(name).toBe("P08_P08");
+      expect(rec.delta_area_mm2).toBeCloseTo(-3851.867, 2);
+      expect(rec.delta_pct).toBeCloseTo(-10.006, 2);
     },
     300_000,
   );

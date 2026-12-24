@@ -40,8 +40,11 @@
 // Absent config: byte-identical layout, no record, no flag.
 //
 // E2E LEG (Brandon Dec 23): bench eight_parts planned on
-// 330x280x30 grain-x stock with P04 (the 80x20 rail)
-// constrained grain x — unconstrained the packer rotates
+// 330x280x30 grain-x stock with P04 (the 80x20 rail's
+// classify identity; final P06_P06 after the footprint
+// renumber — v428grainorient resolves the pattern
+// pre-search and carries the axis through) constrained
+// grain x — unconstrained the packer rotates
 // parts 90 cross-grain to fit rows (pinned at pack
 // level above; end-to-end that rotation already dies on
 // base in the job<->manifest cross-check — stages layout
@@ -352,30 +355,47 @@ describe("grain constraint e2e (eight_parts -> plan -> toolpaths -> sim)", () =>
       const held = await run("e2e-held", {
         ...base, part_grain: { P04: "x" },
       });
-      const heldP04 = held.job.layout.find(
-        (p: Obj) => p.name === "P04_P04",
+      // v428grainorient identity re-pin: P04 is the 80x20
+      // rail's classify identity; final numbers are
+      // footprint-area order after the search, so the rail
+      // lands as P06_P06. On base, layout resolved the
+      // pattern against final names and constrained the
+      // final-P04 50x40 plate instead (delta -2402.819
+      // pinned the plate); the search now resolves the
+      // pattern pre-renumber, prunes the rail's cross-grain
+      // orientations by name, and layout packs the same
+      // rail grain-held.
+      const heldRail = held.job.layout.find(
+        (p: Obj) => p.name === "P06_P06",
       );
-      // Grain-x axis preserved: 0/180 only (v428nestdefault
-      // default nesting rotates P04 180 in this layout —
-      // same grain axis, never cross-grain 90/270).
-      expect([0, 180]).toContain(heldP04.rotate_z_deg);
-      expect(heldP04.grain).toBe("x");
+      expect([0, 180]).toContain(heldRail.rotate_z_deg);
+      expect(heldRail.grain).toBe("x");
+      expect(heldRail.w_mm).toBe(80);
+      expect(heldRail.d_mm).toBe(20);
       const heldPart = held.job.parts.find(
-        (p: Obj) => p.name === "P04_P04",
+        (p: Obj) => p.name === "P06_P06",
       );
-      expect(heldP04.w_mm).toBe(heldPart.footprint_mm[0]);
-      expect(heldP04.d_mm).toBe(heldPart.footprint_mm[1]);
+      expect(heldPart.grain_axis).toBe("x");
+      expect(heldPart.orientation_search.best).toBe("+Z");
+      expect(
+        heldPart.orientation_search.ranked[0].grain_minutes,
+      ).toBe(-12);
+      const pruned = Object.fromEntries(
+        heldPart.orientation_search.pruned.map(
+          (p: Obj) => [p.orientation, p.reason],
+        ),
+      );
+      expect(pruned["+X"]).toContain("cross-grain");
+      expect(pruned["-X"]).toContain("cross-grain");
       const rec = held.job.grain_constraint;
       expect(rec).toBeDefined();
       expect(rec.axis).toBe("x");
-      // v428nestdefault re-pin: delta was +7789.66 (+20.2%)
-      // shelf-vs-shelf; the default nesting adjudication
-      // (yield 45.57 vs shelf 35.55%, P04 held 0/180) makes
-      // the constrained nested area 36169.501 vs the
-      // unconstrained shelf counterfactual 38572.32, so the
-      // named delta is now -2402.819 (-6.229%) — grain
-      // holding no longer costs yield on this job.
-      expect(rec.delta_area_mm2).toBeCloseTo(-2402.819, 2);
+      expect(rec.parts).toEqual([{ name: "P06_P06", grain: "x" }]);
+      // Measured v428grainorient: constrained required
+      // area 35620.89 vs unconstrained shelf
+      // counterfactual 38572.32, delta -2951.43 (-7.652%)
+      // — grain holding the rail costs no yield here.
+      expect(rec.delta_area_mm2).toBeCloseTo(-2951.43, 2);
       expect(
         held.job.flags.some((f: string) =>
           f.startsWith("GRAIN CONSTRAINT"),
@@ -384,7 +404,7 @@ describe("grain constraint e2e (eight_parts -> plan -> toolpaths -> sim)", () =>
       expect(held.job.config_snapshot.part_grain).toEqual({ P04: "x" });
       const report = readFileSync(join(held.out, "report.md"), "utf-8");
       expect(report).toContain("Grain constraint");
-      expect(report).toContain("P04_P04");
+      expect(report).toContain("P06_P06");
 
       const sim = simVerifyEnvelope(held.out) as Obj;
       console.log(

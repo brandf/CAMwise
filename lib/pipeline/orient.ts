@@ -577,6 +577,57 @@ export function grainTermMinutes(
   return pyRound(sign * GRAIN_MINUTES_PER_MM * longLen, 2);
 }
 
+/** Why an orientation is grain-illegal for a part_grain-
+ * constrained part (v428grainorient), or null when it is
+ * legal. The legality model is grainTermMinutes': the
+ * footprint's long axis is the grain axis, so an
+ * orientation whose long axis runs across the constraint
+ * axis is cross-grain and excluded — never ranked, never
+ * silently rotated into legality later (layout holds pack
+ * rotation 0/180 for a constrained part, so the oriented
+ * frame IS the placed grain frame). A square footprint
+ * has no long axis and is legal on either axis. A
+ * footprint that fits the material only in the rotated
+ * spin is likewise excluded: the 90-degree pack rotation
+ * that would fit it is exactly the cross-grain rotation
+ * the constraint forbids. The reason names the constraint
+ * so the orientation record shows why the orientation is
+ * absent from the ranked list. */
+export function grainPruneReason(
+  footprint: [number, number],
+  material: MaterialSpec | null,
+  axis: "x" | "y",
+): string | null {
+  const [fx, fy] = footprint;
+  const longLen = Math.max(fx, fy);
+  const shortLen = Math.min(fx, fy);
+  if (longLen - shortLen >= GRAIN_SQUARE_TOL_MM) {
+    const longAxis = fx >= fy ? "x" : "y";
+    if (longAxis !== axis) {
+      return (
+        `grain constraint grain ${axis}: footprint ${fmt(fx)} x ${fmt(fy)} mm ` +
+        `long axis ${longAxis} runs cross-grain — orientation excluded, ` +
+        `never silently rotated cross-grain`
+      );
+    }
+  }
+  const tol = 0.05;
+  if (
+    material !== null &&
+    (fx > material.x + tol || fy > material.y + tol) &&
+    fx <= material.y + tol &&
+    fy <= material.x + tol
+  ) {
+    return (
+      `grain constraint grain ${axis}: footprint ${fmt(fx)} x ${fmt(fy)} mm ` +
+      `fits material ${fmt(material.x)} x ${fmt(material.y)} mm only ` +
+      `rotated 90 degrees cross-grain — pack rotation held 0/180, ` +
+      `orientation excluded`
+    );
+  }
+  return null;
+}
+
 /** Score one orientation's classifier output (the
  * PartManifest). The cut time comes from a real tool plan
  * run in-process on these layers (toolplan.planTools); the
@@ -584,10 +635,17 @@ export function grainTermMinutes(
  * holes with no toolpath, which is what makes an orientation
  * double-sided. The grain term (V4.21b, grainTermMinutes)
  * prices the grain alignment alongside the cut time: it is
- * 0 when no grain direction is recorded. */
+ * 0 when no grain direction is recorded. For a part_grain-
+ * constrained part (v428grainorient) the term is scored
+ * against the constraint axis, so the record carries
+ * grain_minutes even when no sheet grain is recorded;
+ * cross-grain orientations never reach scoring (pruned by
+ * grainPruneReason), so the term is a credit among the
+ * legal orientations. */
 export function scoreManifest(
   man: PartManifest,
   config: ResolvedConfig,
+  partGrain?: "x" | "y" | null,
 ): { score: number; breakdown: ScoreBreakdown } {
   const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib);
   const penalties = config.orientation_penalties;
@@ -618,7 +676,11 @@ export function scoreManifest(
   // The grain term (V4.21b): alongside cut time, from the
   // resolved config's recorded grain — 0 when no grain is
   // recorded, so a no-grain job scores exactly as before.
-  breakdown.grain_minutes = grainTermMinutes(stock, config.grain_direction);
+  // A constrained part scores against its constraint axis
+  // (v428grainorient).
+  breakdown.grain_minutes = grainTermMinutes(
+    stock, partGrain ?? config.grain_direction,
+  );
   score += breakdown.grain_minutes;
   if (breakdown.no_plan) score += penalties.no_plan;
   const nHole = (man.flags ?? []).filter((f) => f.startsWith("HOLE NOT FROM TOP")).length;
@@ -693,6 +755,12 @@ export interface SearchOptions {
   config: ResolvedConfig;
   material?: MaterialSpec | null;
   oracle: SearchOracle;
+  /** The part's resolved part_grain axis (v428grainorient),
+   * or null/absent when unconstrained. Cross-grain
+   * orientations are pruned by name (grainPruneReason) and
+   * the grain term scores against this axis; absent, the
+   * search is byte-identical to the unconstrained search. */
+  partGrain?: "x" | "y" | null;
   /** Cancellation for the server's in-process runs (V4.10
    * slice C): checked per orientation below — each one is a
    * full classification of the rotated solid. Absent on the
@@ -700,15 +768,21 @@ export interface SearchOptions {
   signal?: AbortSignal | null;
 }
 
-/** Try all 6 orientations of one solid, prune by material,
- * classify + score the survivors. The temp STEPs and
- * classifier outputs are deleted when the search returns;
- * only the summaries survive. If material prunes every
- * orientation, best is null and error names the part's
- * smallest height / footprint. The ranked list is sorted
- * best-first by (score, flags, orientation index); if +Z
- * scores within orientation_tie_minutes of the best, +Z
- * wins (do not rotate a part pointlessly). */
+/** Try all 6 orientations of one solid, prune by material
+ * (and, for a part_grain-constrained part, by grain
+ * legality — v428grainorient), classify + score the
+ * survivors. The temp STEPs and classifier outputs are
+ * deleted when the search returns; only the summaries
+ * survive. If material prunes every orientation, best is
+ * null and error names the part's smallest height /
+ * footprint. If grain prunes every material-feasible
+ * orientation, the search refuses grain_constraint_conflict
+ * by name — the part fits only cross-grain, and returning
+ * a cross-grain best (or a silent B8 exclusion) would ship
+ * or drop it against the named constraint. The ranked list
+ * is sorted best-first by (score, flags, orientation
+ * index); if +Z scores within orientation_tie_minutes of
+ * the best, +Z wins (do not rotate a part pointlessly). */
 export async function searchOrientations(
   kernel: Kernel,
   solid: ShapeHandle,
@@ -716,6 +790,14 @@ export async function searchOrientations(
 ): Promise<OrientationSearch> {
   const config = opts.config;
   const material = opts.material ?? null;
+  const partGrain = opts.partGrain ?? null;
+  if (partGrain !== null && partGrain !== "x" && partGrain !== "y") {
+    throw new CamwiseError(
+      "fit_error",
+      `part_grain_invalid: part grain axis must be "x" or "y", got ${JSON.stringify(partGrain)}`,
+      1,
+    );
+  }
   const tie = config.orientation_tie_minutes;
   const ranked: OrientationEntry[] = [];
   const pruned: PrunedOrientation[] = [];
@@ -724,6 +806,10 @@ export async function searchOrientations(
   // search never releases it; every other entry is a fresh
   // handle the search releases except the best (below).
   const rotatedSolids: (ShapeHandle | null)[] = [];
+  // True when grain pruned an orientation the material
+  // would have allowed — the grain constraint, not the
+  // sheet size, is then what makes the part infeasible.
+  let grainDecisive = false;
   const tmp = mkdtempSync(join(tmpdir(), "orient_search_"));
   let best: OrientationEntry | null = null;
   let bestSolid: ShapeHandle | null = null;
@@ -742,7 +828,20 @@ export async function searchOrientations(
       const bb = solidBoundingBox(kernel, rotated);
       const height = bb.zmax - bb.zmin;
       const footprint: [number, number] = [bb.xmax - bb.xmin, bb.ymax - bb.ymin];
-      const reason = pruneReason(bb, material);
+      const materialReason = pruneReason(bb, material);
+      const grainReason =
+        partGrain !== null
+          ? grainPruneReason(footprint, material, partGrain)
+          : null;
+      if (grainReason !== null && materialReason === null) {
+        grainDecisive = true;
+      }
+      // The grain reason wins the record when both apply:
+      // for a constrained part, why it cannot orient
+      // cross-grain is the named exclusion the record
+      // carries (the height/footprint numbers ride along
+      // in the pruned entry either way).
+      const reason = grainReason ?? materialReason;
       if (reason !== null) {
         pruned.push({
           orientation: orientation.label,
@@ -756,7 +855,7 @@ export async function searchOrientations(
       writeFileSync(stepPath, kernel.exportStep(rotated));
       const outDir = jobDirFromPath(join(tmp, `orient_${idx}_out`));
       const man = await opts.oracle(stepPath, outDir);
-      const { score, breakdown } = scoreManifest(man, config);
+      const { score, breakdown } = scoreManifest(man, config, partGrain);
       ranked.push({
         orientation: orientation.label,
         applied,
@@ -774,6 +873,18 @@ export async function searchOrientations(
         pockets_not_from_top: breakdown.pockets_not_from_top,
         post: breakdown.post,
       });
+    }
+    if (ranked.length === 0 && partGrain !== null && grainDecisive) {
+      throw new CamwiseError(
+        "fit_error",
+        `grain_constraint_conflict: no grain-legal orientation for grain ` +
+          `${partGrain} — every material-feasible orientation runs ` +
+          `cross-grain or fits only rotated 90 degrees cross-grain; ` +
+          `refusing rather than orienting cross-grain or silently ` +
+          `rotating it in layout; pruned: ` +
+          pruned.map((p) => `${p.orientation} (${p.reason})`).join("; "),
+        1,
+      );
     }
     if (ranked.length === 0) {
       const bb = solidBoundingBox(kernel, solid);

@@ -1107,6 +1107,56 @@ export function resolvePartGrain(
   return out;
 }
 
+/** The grain axes carried on the parts themselves
+ * (v428grainorient): orient resolved part_grain patterns
+ * against the pre-search identity and recorded the axis
+ * on each constrained part (PartInfo.grain_axis), because
+ * final part numbers are footprint-area order after the
+ * search. When any part carries an axis, that carried set
+ * IS the constrained set — layout must not re-resolve the
+ * patterns against final names, or a renumbered job would
+ * constrain a second, different part at pack time than
+ * the one oriented grain-legal. Returns null when no part
+ * carries an axis (non-auto / standalone layout: resolve
+ * patterns against final names, unchanged). A hostile
+ * carried value refuses part_grain_invalid; carried axes
+ * naming both directions, or running against the sheet
+ * grain, refuse grain_constraint_conflict — the same
+ * names resolvePartGrain uses, so a stored job re-laid-out
+ * under a changed sheet grain still refuses by name. */
+export function carriedGrainByPart(
+  parts: { name: string; grain_axis?: unknown }[],
+  sheetGrain: GrainDirection | null,
+): Map<string, GrainDirection> | null {
+  const carried = parts.filter((p) => p.grain_axis !== undefined);
+  if (carried.length === 0) return null;
+  const out = new Map<string, GrainDirection>();
+  for (const p of carried) {
+    if (p.grain_axis !== "x" && p.grain_axis !== "y") {
+      throw new PackError(
+        `part_grain_invalid: ${p.name} grain_axis must be "x" or "y", got ${JSON.stringify(p.grain_axis)}`,
+      );
+    }
+    out.set(p.name, p.grain_axis);
+  }
+  const axes = new Set(out.values());
+  if (axes.size > 1) {
+    throw new PackError(
+      `grain_constraint_conflict: constrained parts name both grain axes ` +
+        `(${[...out.entries()].map(([n, g]) => `${n} grain ${g}`).join(", ")}) — ` +
+        `one sheet has one grain; split the job or align the constraints`,
+    );
+  }
+  if (sheetGrain !== null && axes.size === 1 && !axes.has(sheetGrain)) {
+    throw new PackError(
+      `grain_constraint_conflict: part grain ${[...axes][0]} runs against the sheet ` +
+        `grain_direction ${sheetGrain} (${[...out.keys()].join(", ")}) — ` +
+        `the parts would cut cross-grain; fix grain_direction or the part_grain axis`,
+    );
+  }
+  return out;
+}
+
 /** The grain yield record (v428grainconstraint): required
  * usable area (parts + kerf bounding box, summed over
  * sheets) for the constrained pack vs the unconstrained
