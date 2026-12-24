@@ -34,6 +34,22 @@
 // and its validation carries no side-B note (byte-identical
 // surface).
 //
+// v428basepinadjudicate (M1 measurement on base e8855336):
+// the rect e2e leg fails sim_mismatch, global 318 gouge
+// columns worst 3 mm, side_b_sim residual pass (201 probes,
+// gouge/leftover 0), check-A probes 1874/0 failed. Gouge
+// columns sit at ~(85-87, 68.2-68.6) h=0 F=3: P02's
+// mirrored side-B profile tab strip (nesting default NEc/
+// NEd rotates P02 90 deg, layout x109.535 w40 d50, mirrored
+// top edge y68.175) superimposed in sheet coordinates with
+// P01's side-A through-drill disc (centre 86.175,66.175
+// r2.5, reaches y68.675). Different setups, different
+// physical points (mirror images) — check A must verdict
+// each setup in its own frame, never superimpose A cuts on
+// B expectations. The hostile leg below guards the fix
+// against blanket excuse: a same-setup (side-B) profile
+// shift still gouges by name.
+//
 // Run: bun test lib/app/side_b_sim_verify.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
@@ -134,7 +150,15 @@ describe("v428sidebsimverify side-B sim+verify (F2d)", () => {
   test("e2e two-sided: cross-flip sim verify clean, residual reported, both setups verified", async () => {
     const dir = await planGuidesToolpaths(twoSidedStep, "two");
     await cmdGcode(ctx(), { job_dir: dir, post: "masso-mm" });
+    // Cross-frame precondition (v428basepinadjudicate):
+    // nesting rotates P02 90 deg so its mirrored side-B tab
+    // strip overlaps P01's side-A through-drill disc in
+    // sheet coordinates — the verdict must still be clean.
+    const planned = readJob(dir);
+    expect(planned.nesting?.chosen).toBe("true_shape");
+    expect(planned.layout[1].rotate_z_deg).toBe(90);
     const body = simVerifyEnvelope(dir) as Obj;
+    expect(body.global.gouge_columns).toBe(0);
     expect(body.ok).toBe(true);
     expect(body.error).toBeNull();
     expect(body.verified).toBe(true);
@@ -282,6 +306,30 @@ describe("v428sidebsimverify side-B sim+verify (F2d)", () => {
     const after = readJob(dir);
     expect(after.sim?.toolpaths_sha256 ?? null).toBeNull();
     expect(body.sim.side_b_sim.failures[0].code).toBe("side_b_outline_degenerate");
+  }, 300_000);
+
+  test("hostile: same-setup side-B profile shift still gouges by name (no blanket cross-frame excuse)", async () => {
+    const dir = await planGuidesToolpaths(twoSidedStep, "bshift");
+    const job = readJob(dir);
+    // Shift P02's whole side-B profile program 2 mm in +x
+    // (side-B frame): the kerf now cuts inside the mirrored
+    // outline — a real same-setup gouge the per-setup
+    // verdict must keep naming sim_mismatch.
+    let shifted = 0;
+    for (const op of job.toolpaths.operations) {
+      if (op.side !== "B" || op.layer !== "P02_P02__PROFILE_THRU") continue;
+      for (const m of op.moves) { m.x += 2; shifted++; }
+    }
+    expect(shifted).toBeGreaterThan(0);
+    writeJob(dir, job);
+    const body = simVerifyEnvelope(dir) as Obj;
+    expect(body.ok).toBe(false);
+    expect(body.verified).not.toBe(true);
+    // Check-A gouge columns are the assertion; the named
+    // error may be the side-B code (stock_oopsie) which
+    // takes precedence in the envelope when both fail.
+    expect(body.global.gouge_columns).toBeGreaterThan(0);
+    expect(body.error).toMatch(/sim_mismatch|stock_oopsie/);
   }, 300_000);
 
   test("one-sided control: no side-B surface, verify unchanged", async () => {
