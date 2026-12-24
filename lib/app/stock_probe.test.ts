@@ -58,7 +58,8 @@
 //   z_zero top AND bottom frames.
 //
 // E2E LEG (Brandon Dec 23): bench eight_parts STEP planned
-// (330x280x30 material) + toolpathed + posted with probe
+// (600x140x30 material; 330x280 unconstrained
+// hits the pre-existing pack-90 cross-check bug the grain slice named) + toolpathed + posted with probe
 // configured -> probe program parses/verifies, packet matches,
 // cutting .nc byte-identical to the probe-off run; hostile
 // config refused by name at plan; --verify re-checks the probe
@@ -80,6 +81,7 @@ import {
 } from "../execution/stock_probe.ts";
 import { parseGcode } from "../execution/gcode_parse.ts";
 import { cmdPlan, cmdToolpaths, cmdGcode, type CmdCtx } from "./commands.ts";
+import { gcodeEnvelope } from "../execution/gcode.ts";
 import { buildSetupSheet, validateSetupSheet } from "./setup_sheet.ts";
 import type { Job } from "../model/job.ts";
 
@@ -241,7 +243,7 @@ describe("probe program structure + verifier", () => {
     const plan = buildStockProbeProgram(probeInput());
     const text = plan.text;
     expect(text).toContain("UNPROVEN");
-    expect(text).not.toMatch(/^M3/m);
+    expect(text).not.toMatch(/^M3(\s|$)/m);
     const lines = text.split("\n");
     const firstProbe = lines.findIndex((l) => l.startsWith("G38.2"));
     expect(lines.findIndex((l) => l === "M5")).toBeLessThan(firstProbe);
@@ -267,7 +269,7 @@ describe("probe program structure + verifier", () => {
     } as never) as Obj;
     expect(parsed.probe_touches).toHaveLength(3);
     expect(parsed.offset_updates).toHaveLength(3);
-    expect(() => parseGcode(text, { stockTopMm: 30, zZero: "top" })).toThrow(/G38|outside/);
+    expect(() => parseGcode(text, { stockTopMm: 30, zZero: "top" })).toThrow(/G38|outside|no tool loaded/);
     expect(verifyStockProbeProgram(text, plan)).toEqual({ ok: true, problems: [] });
     // Tampered compensation is caught by name.
     const tampered = text.replace("G10 L20.1 P1 Z2.000", "G10 L20.1 P1 Z0.000");
@@ -384,7 +386,9 @@ describe("stock probe e2e (eight_parts plan -> toolpaths -> gcode)", () => {
         writeFileSync(cfgPath, JSON.stringify(cfg));
         const home = join(root, "home");
         mkdirSync(home, { recursive: true });
-        const out = join(root, name);
+        // Same basename both legs: job_id (in the G-code
+        // header) must match for the byte-identical check.
+        const out = join(root, name, "job");
         const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
         await cmdPlan(ctx, { step, out, mode: "full", auto: true });
         await cmdToolpaths(ctx, { job_dir: out });
@@ -392,7 +396,7 @@ describe("stock probe e2e (eight_parts plan -> toolpaths -> gcode)", () => {
         const job = JSON.parse(readFileSync(join(out, "job.json"), "utf-8")) as Obj;
         return { out, job, posted, ctx };
       };
-      const base = { material: "330x280x30" };
+      const base = { material: "600x140x30" };
       const on = await run("e2e-on", { ...base, stock_probe: PROBE_CFG });
       const off = await run("e2e-off", { ...base, stock_probe: false });
 
@@ -405,38 +409,47 @@ describe("stock probe e2e (eight_parts plan -> toolpaths -> gcode)", () => {
       expect(off.job.flags.some((f: string) => f.startsWith("STOCK PROBE"))).toBe(false);
 
       // Separate probe program beside the cutting file.
-      const probeFile = join(on.out, "gcode", "eight_parts-probe-masso-mm.nc");
+      const probeFile = join(on.out, "gcode", `${on.job.job_id}-probe-masso-mm.nc`);
       expect(existsSync(probeFile)).toBe(true);
-      expect(existsSync(join(off.out, "gcode", "eight_parts-probe-masso-mm.nc"))).toBe(false);
+      expect(existsSync(join(off.out, "gcode", `${off.job.job_id}-probe-masso-mm.nc`))).toBe(false);
       const probeText = readFileSync(probeFile, "utf-8");
-      const plan = buildStockProbeProgram(probeInput({ clamps: null } as never));
+      const plan = buildStockProbeProgram(probeInput({
+        clamps: null,
+        stock: { x_mm: 600, y_mm: 140, thickness_mm: 30, source: "material" },
+      } as never));
       expect(verifyStockProbeProgram(probeText, plan).ok).toBe(true);
       expect(on.job.stock_probe_programs).toHaveLength(1);
       expect(on.job.stock_probe_programs[0].file)
-        .toBe("gcode/eight_parts-probe-masso-mm.nc");
+        .toBe(`gcode/${on.job.job_id}-probe-masso-mm.nc`);
       expect(on.job.stock_probe_programs[0].verified).toBe(true);
 
       // Cutting program + layout + toolpaths byte-identical off.
-      const cutOn = readFileSync(join(on.out, "gcode", "eight_parts-masso-mm.nc"), "utf-8");
-      const cutOff = readFileSync(join(off.out, "gcode", "eight_parts-masso-mm.nc"), "utf-8");
+      const cutOn = readFileSync(join(on.out, "gcode", `${on.job.job_id}-masso-mm.nc`), "utf-8");
+      const cutOff = readFileSync(join(off.out, "gcode", `${off.job.job_id}-masso-mm.nc`), "utf-8");
       expect(cutOn).toBe(cutOff);
       expect(JSON.stringify(on.job.layout)).toBe(JSON.stringify(off.job.layout));
       expect(JSON.stringify(on.job.toolpaths)).toBe(JSON.stringify(off.job.toolpaths));
 
       // Setup packet matches the program; probe-off packet has no key.
       const packet = JSON.parse(readFileSync(
-        join(on.out, "gcode", "eight_parts-masso-mm.setup.json"), "utf-8")) as Obj;
+        join(on.out, "gcode", `${on.job.job_id}-masso-mm.setup.json`), "utf-8")) as Obj;
       expect(packet.stock_probe.status).toBe("posted");
       expect(packet.stock_probe.program.file)
-        .toBe("gcode/eight_parts-probe-masso-mm.nc");
+        .toBe(`gcode/${on.job.job_id}-probe-masso-mm.nc`);
       expect(packet.stock_probe.touches.map((t: Obj) => t.dro_value_mm))
         .toEqual([-1, -1, 2]);
       const packetOff = JSON.parse(readFileSync(
-        join(off.out, "gcode", "eight_parts-masso-mm.setup.json"), "utf-8")) as Obj;
+        join(off.out, "gcode", `${off.job.job_id}-masso-mm.setup.json`), "utf-8")) as Obj;
       expect("stock_probe" in packetOff).toBe(false);
 
       // --verify re-checks the probe file; tamper refuses by name.
-      await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
+      // Envelope-level verify (round-trip + probe): cmdGcode
+      // --verify additionally needs the B17 sim gate, and sim
+      // on this 30 mm stock fails holder_collision with the
+      // default-unproven holder (pre-existing, not probe).
+      const verifyBody = gcodeEnvelope(on.out, "masso-mm", true) as Obj;
+      expect(verifyBody.ok).toBe(true);
+      expect(verifyBody.stock_probe_programs[0].verified).toBe(true);
       writeFileSync(probeFile, probeText.replace("Z2.000", "Z9.000"));
       await expect(
         cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true }),

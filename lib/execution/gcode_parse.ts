@@ -31,12 +31,23 @@
 // (G73/G81/G82/G83 — the posts never emit them; a file that
 // uses them is outside this parser), cutter compensation
 // (G41/G42 — the posts never emit it), G43/G49 (Masso does not
-// support G43), dwells (G4), probing (G38.x), subprograms,
+// support G43), dwells (G4), subprograms,
 // G28/G30/G53 machine-coordinate moves, G92 offsets, G68
 // rotation, feed-per-revolution (G95), inverse time (G93).
 // A post that needs any of these extends this parser first and
 // documents the new coverage here — the parser is the gate, and
 // the gate only opens as far as it is tested (ts/gcode.test.ts).
+//
+// PROBE PROGRAMS (v428stockprobe): with opts.probeProgram the
+// parser additionally covers the stock-zero probe cycle —
+// G38.2 probing moves (recorded in probe_touches, position
+// advances to the target as the missed-probe bound), G10
+// L20.1 P1 axis offset updates (recorded in offset_updates),
+// M0 pauses (pauses), M3 lines (spindle_on_lines, so the
+// verifier can refuse a spinning probe), and motion with no
+// tool change (the probe/plate is in the spindle, toolId
+// "stock-probe"). Without the opt, G38.2/G10/L/P words refuse
+// exactly as before — a cutting file gains no new coverage.
 //
 // No I/O, no DOM, no Node/Bun APIs.
 
@@ -67,6 +78,22 @@ export type ParsedGcode = {
   stockTopMm: number;
   moves: ParsedMove[];
   tools: string[];
+  /** Probe-program mode only (v428stockprobe): G38.2 touches
+   * in order — axis, target in machine/work mm (the axis
+   * word converted to mm), feed mm/min, source line. */
+  probe_touches?: {
+    axis: "x" | "y" | "z";
+    target_mm: number;
+    feed_mm_min: number | null;
+    line: number;
+  }[];
+  /** Probe-program mode only: G10 L20.1 P1 offset updates —
+   * axis, DRO value written (mm), source line. */
+  offset_updates?: { axis: "x" | "y" | "z"; value_mm: number; line: number }[];
+  /** Probe-program mode only: M0 pause line numbers. */
+  pauses?: number[];
+  /** Probe-program mode only: M3 spindle-on line numbers. */
+  spindle_on_lines?: number[];
 };
 
 export class GcodeParseError extends Error {
@@ -81,7 +108,15 @@ const MM_PER_INCH = 25.4;
 
 export function parseGcode(
   text: string,
-  opts: { stockTopMm: number; zZero?: ZZero; toolByNumber?: Map<number, string> },
+  opts: {
+    stockTopMm: number;
+    zZero?: ZZero;
+    toolByNumber?: Map<number, string>;
+    /** Stock-zero probe program (v428stockprobe): cover
+     * G38.2/G10 L20.1 and tool-less motion. Default off —
+     * cutting files refuse probing words as before. */
+    probeProgram?: boolean;
+  },
 ): ParsedGcode {
   const { stockTopMm } = opts;
   if (!(Number.isFinite(stockTopMm) && stockTopMm > 0)) {
@@ -118,6 +153,12 @@ export function parseGcode(
   let pendingToolId: string | null = null;
   const moves: ParsedMove[] = [];
   const tools: string[] = [];
+  const probeProgram = opts.probeProgram === true;
+  const probeTouches: NonNullable<ParsedGcode["probe_touches"]> = [];
+  const offsetUpdates: NonNullable<ParsedGcode["offset_updates"]> = [];
+  const pauses: number[] = [];
+  const spindleOnLines: number[] = [];
+  if (probeProgram) currentTool = "stock-probe";
 
   const fail = (code: string, lineNo: number, message: string): never => {
     throw new GcodeParseError(code, `line ${lineNo}: ${message}`);
@@ -164,7 +205,7 @@ export function parseGcode(
     let g: number | null = null;
     let m: number | null = null;
     let tNum: number | null = null;
-    const axes: { x?: number; y?: number; z?: number; i?: number; j?: number; f?: number; s?: number } = {};
+    const axes: { x?: number; y?: number; z?: number; i?: number; j?: number; f?: number; s?: number; l?: number; p?: number } = {};
     for (const w of words) {
       const letter = w[0]?.toUpperCase();
       const num = Number(w.slice(1));
@@ -190,6 +231,16 @@ export function parseGcode(
         case "J": axes.j = num; break;
         case "F": axes.f = num; break;
         case "S": axes.s = num; break;
+        case "L":
+        case "P":
+          // G10 L20.1 P1 words — probe programs only; a
+          // cutting file carrying them is outside coverage.
+          if (!probeProgram) {
+            fail("gcode_parse_unsupported", lineNo, `address word ${letter} is outside the parser's coverage (see ts/gcode_parse.ts)`);
+          }
+          if (letter === "L") axes.l = num;
+          else axes.p = num;
+          break;
         default:
           fail("gcode_parse_unsupported", lineNo, `address word ${letter} is outside the parser's coverage (see ts/gcode_parse.ts)`);
       }
@@ -208,6 +259,20 @@ export function parseGcode(
         case 40: case 54: case 55: case 56: case 57: case 58: case 59:
         case 80: case 90: case 94:
           break; // setup words the posts emit; no state to keep
+        case 38.2:
+          // Probing move (v428stockprobe) — probe programs
+          // only; in a cutting file G38.2 stays refused.
+          if (!probeProgram) {
+            fail("gcode_parse_unsupported", lineNo, "G38.2 probing is outside the parser's coverage for cutting files (probe programs parse with probeProgram)");
+          }
+          modalMotion = "feed"; modalCw = null;
+          break;
+        case 10:
+          // G10 L20.1 P1 offset update — probe programs only.
+          if (!probeProgram) {
+            fail("gcode_parse_unsupported", lineNo, "G10 work-offset writes are outside the parser's coverage for cutting files (probe programs parse with probeProgram)");
+          }
+          break;
         case 91:
           fail("gcode_parse_unsupported", lineNo, "G91 incremental positioning is refused — the posts emit absolute (G90) only");
         case 18: case 19:
@@ -221,6 +286,7 @@ export function parseGcode(
     if (m !== null) {
       switch (m) {
         case 0: case 1:
+          if (probeProgram && m === 0) pauses.push(lineNo);
           // Program pause (the GRBL manual-change stop): the
           // pending tool-change comment names the new tool.
           if (pendingToolId !== null) {
@@ -230,6 +296,7 @@ export function parseGcode(
           }
           break;
         case 3: case 5: case 9: case 30:
+          if (probeProgram && m === 3) spindleOnLines.push(lineNo);
           break; // spindle on/off, coolant off, end — no motion
         case 6: {
           // Tool change: T<n> M6 (same line or T on its own line
@@ -259,9 +326,35 @@ export function parseGcode(
       if (id !== null) pendingToolId = id;
     }
 
+    // --- G10 L20.1 P1 offset update (probe programs) ---
+    if (g === 10) {
+      if (units === null) {
+        fail("gcode_parse_error", lineNo, "G10 offset update before any units word (G20/G21)");
+      }
+      if (axes.l !== 20.1 || axes.p !== 1) {
+        fail(
+          "gcode_parse_unsupported", lineNo,
+          `G10 L${axes.l} P${axes.p} is outside the probe parser's coverage (only G10 L20.1 P1, the G54 Working-DRO write)`,
+        );
+      }
+      const f = unitFactor();
+      let recorded = 0;
+      for (const axis of ["x", "y", "z"] as const) {
+        const v = axes[axis];
+        if (v !== undefined) {
+          offsetUpdates.push({ axis, value_mm: v * f, line: lineNo });
+          recorded++;
+        }
+      }
+      if (recorded === 0) {
+        fail("gcode_parse_error", lineNo, "G10 L20.1 P1 with no axis word writes no offset");
+      }
+      continue;
+    }
+
     // --- Motion: explicit G word, or modal (bare XYZ line) ---
     const hasAxis = axes.x !== undefined || axes.y !== undefined || axes.z !== undefined;
-    if (g === 0 || g === 1 || g === 2 || g === 3 || (g === null && m === null && hasAxis)) {
+    if (g === 0 || g === 1 || g === 2 || g === 3 || g === 38.2 || (g === null && m === null && hasAxis)) {
       if (units === null) {
         fail("gcode_parse_error", lineNo, "motion before any units word (G20/G21) — the file must state its units first");
       }
@@ -276,6 +369,21 @@ export function parseGcode(
       const ny = axes.y !== undefined ? axes.y * f : pos.y;
       const nz = axes.z !== undefined ? axes.z * f : pos.z;
       if (axes.f !== undefined) modalFeedMmMin = axes.f * f;
+      if (g === 38.2) {
+        // One axis per probing move (the cycle probes x, y, z
+        // separately so each trip compensates one DRO axis).
+        const named = (["x", "y", "z"] as const).filter((a) => axes[a] !== undefined);
+        if (named.length !== 1) {
+          fail("gcode_parse_error", lineNo, `G38.2 probe move must name exactly one axis, got ${named.join("/") || "none"}`);
+        }
+        const axis = named[0]!;
+        probeTouches.push({
+          axis,
+          target_mm: axes[axis]! * f,
+          feed_mm_min: modalFeedMmMin,
+          line: lineNo,
+        });
+      }
       if (nx === null || ny === null || nz === null) {
         // An axis is still unknown. The only move the posts emit
         // with an unknown axis is the opening Z-only rapid to
@@ -338,5 +446,15 @@ export function parseGcode(
   if (moves.length === 0) {
     throw new GcodeParseError("gcode_parse_error", "file contains no motion — nothing to verify");
   }
-  return { units: units ?? "mm", stockTopMm, moves, tools };
+  return {
+    units: units ?? "mm", stockTopMm, moves, tools,
+    ...(probeProgram
+      ? {
+          probe_touches: probeTouches,
+          offset_updates: offsetUpdates,
+          pauses,
+          spindle_on_lines: spindleOnLines,
+        }
+      : {}),
+  };
 }

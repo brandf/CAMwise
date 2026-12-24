@@ -1411,7 +1411,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   refuseStoredInvalidToolpaths(jobDir);
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
-  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified"]);
+  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified", "stock_probe_unverified"]);
   // F1 slice (b): one entry per sheet on a multi-sheet job;
   // single-sheet is the one-element list, unchanged. A fresh
   // post replaces every entry for the post (including a stale
@@ -1443,6 +1443,33 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
     (o) => !(isObj(o) && (newFiles.has(o["file"]) || replacedFiles.has(o["file"] as string))),
   );
   for (const e of sheetEntries) outputs.push({ file: e["file"], sha256: e["sha256"] });
+  // Stock-zero probe programs (v428stockprobe): recorded
+  // beside the cutting entries, replaced per post like them;
+  // a re-post with the probe config removed clears the stale
+  // record instead of leaving a verified stamp for a cycle
+  // the job no longer configures.
+  const probeEntries: Obj[] = (
+    Array.isArray(body["stock_probe_programs"])
+      ? (body["stock_probe_programs"] as Obj[]).filter(isObj)
+      : []
+  ).map((e) => ({ ...e, generated_at: nowIso() }));
+  const replacedProbeFiles = new Set(
+    (Array.isArray(job["stock_probe_programs"]) ? (job["stock_probe_programs"] as Obj[]) : [])
+      .filter((e) => isObj(e) && e["post_id"] === entry["post_id"])
+      .map((e) => e["file"])
+      .filter((f): f is string => typeof f === "string"),
+  );
+  let probePrograms = (
+    Array.isArray(job["stock_probe_programs"]) ? (job["stock_probe_programs"] as Obj[]) : []
+  ).filter((e) => !(isObj(e) && e["post_id"] === entry["post_id"]));
+  probePrograms.push(...probeEntries);
+  if (probePrograms.length > 0) job["stock_probe_programs"] = probePrograms;
+  else delete job["stock_probe_programs"];
+  const probeFiles = new Set(probeEntries.map((e) => e["file"]));
+  outputs = outputs.filter(
+    (o) => !(isObj(o) && (probeFiles.has(o["file"]) || replacedProbeFiles.has(o["file"] as string))),
+  );
+  for (const e of probeEntries) outputs.push({ file: e["file"], sha256: e["sha256"] });
   job["outputs"] = outputs;
   const profile = job["machine_profile"];
   if (isObj(profile)) profile["post_processor"] = entry["post_id"];
@@ -1464,8 +1491,14 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
   const verified =
-    sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true);
+    sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true) &&
+    probeEntries.every((e) => e["verified"] === true);
   const lines = gcodeHumanLines(jobDir, entry, roundtrip, posted, verified);
+  for (const e of probeEntries) {
+    lines.push(
+      `  stock probe: ${e["file"]} — ${e["verified"] === true ? "verified (parse + offset math; UNPROVEN on machine — dry-run first)" : "UNVERIFIED — do not run"}`,
+    );
+  }
   for (const s of setupSheets) {
     lines.push(`  setup sheet: ${s.file} + ${s.markdown_file}`);
   }
@@ -1489,6 +1522,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
         roundtrip,
         posted,
         setup_sheets: setupSheets,
+        ...(probeEntries.length > 0 ? { stock_probe_programs: probeEntries } : {}),
       },
       human: lines.join("\n"),
     };
@@ -1498,7 +1532,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   // error below is the only stdout object.
   if (!ctx.json) console.log(lines.join("\n"));
   throw new CamwiseError(
-    "gcode_unverified",
+    (typeof body["error"] === "string" ? body["error"] : "gcode_unverified") as CamwiseError["errorName"],
     typeof body["message"] === "string"
       ? body["message"]
       : `posted G-code through ${entry["post_id"]} does NOT round-trip — the entry is recorded unverified in job.json + manifest.json; the file is for inspection only, never ready to run`,

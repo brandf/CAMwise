@@ -200,3 +200,29 @@ why step 4 runs before any material is cut. It also does not
 prove the workholding: the guides' verdict on this job is
 UNPROVEN, so the air cut is the only check that the sheet stays
 put.
+
+## Stock-zero probe program (v428stockprobe) — UNPROVEN, not run
+
+When a job configures `stock_probe` (opt-in; absent/false posts
+nothing extra), `camwise gcode` also writes a separate probe
+program beside the cutting file
+(`gcode/<job>-probe-masso-mm.nc`, per sheet on multi-sheet
+jobs). It zeroes G54 on the configured sheet corner/top with
+G38.2 touches (MASSO docs: the axis descends/moves until
+contact, then stops), spindle off throughout, an M0 confirm
+gate after every touch, and the compensated offset update
+(stylus radius on X/Y, plate thickness on Z) only after that
+gate — a missed touch means abort at the gate, never
+cycle-start past it.
+
+**Nothing about this cycle is proven on Brandon's machine.**
+The `g10_l20_1` offset-update form (write the Working DRO) is
+reported buggy on MASSO v5.13; the program header and setup
+packet label it UNPROVEN. First use is a dry run in its own
+right: record the old G54, test the probe trigger, run the
+cycle with a hand on Feed Hold, and verify the DRO reads the
+compensated value after the first touch before trusting the
+offset. `offset_update: "operator_dro"` avoids G10 entirely
+(the operator sets the DRO at each gate). Recovery from a
+partial update is restore-the-recorded-G54 or re-run the
+whole cycle — never cut on a half-probed zero.

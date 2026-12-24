@@ -14,6 +14,7 @@ import type { GrainConstraintRecord, NestingRecord, ThicknessOptions } from "../
 import {
   displayTools,
   inventoryState,
+  stockProbeFlag,
   toolpathsMotionLines,
 } from "./assemble.ts";
 
@@ -326,6 +327,19 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
     lines.push(
       ...grainConstraintLines(manifest["grain_constraint"] as GrainConstraintRecord),
     );
+  }
+  // Stock-zero probe (v428stockprobe): the configured cycle,
+  // same words as the flag/report — shown only when opted in.
+  if (manifest["stock_probe"]) {
+    lines.push(
+      stockProbeFlag(manifest["stock_probe"] as Parameters<typeof stockProbeFlag>[0]),
+    );
+    for (const p of asArr(manifest["stock_probe_programs"])) {
+      const prog = asObj(p);
+      lines.push(
+        `stock probe program: ${prog["file"]} (${prog["post_id"]}, ${prog["verified"] === true ? "verified" : "UNVERIFIED — do not run"})`,
+      );
+    }
   }
   // F11: the per-layer cut direction, in the same place — shown
   // only when the run configured one, so jobs without a

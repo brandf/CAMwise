@@ -51,6 +51,10 @@ import { roundTripVerify } from "./gcode_verify.ts";
 import { CamwiseError, throwIfCancelled, zZeroOf } from "../model/index.ts";
 import type { ZZero } from "../model/index.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
+import {
+  buildStockProbeProgram, verifyStockProbeProgram, StockProbeError,
+  type StockProbePlan,
+} from "./stock_probe.ts";
 
 class NamedError extends Error {
   code: string;
@@ -216,6 +220,78 @@ function sheetContexts(
   }));
 }
 
+/** Stock-zero probe plan for one sheet context
+ * (v428stockprobe), or null when the job carries no
+ * stock_probe config (probe-off: no program, outputs
+ * byte-identical). Stock/clamps come from the job state the
+ * cutting post already reads: per-sheet material on a
+ * multi-sheet job (the filtered context's suggested_material
+ * is that sheet's material), else material else suggested;
+ * clamps from workholding (null = guides not run, geometry
+ * unknown — the plan names the warning). Refusals are
+ * StockProbeError named codes, raised while planning every
+ * sheet BEFORE any file is written. */
+function stockProbePlanFor(
+  job: Record<string, unknown>,
+  ctx: SheetContext,
+  postId: string,
+  zZero: ZZero,
+  twoSided: boolean,
+): StockProbePlan | null {
+  const config = job.stock_probe;
+  if (config === undefined || config === null || config === false) return null;
+  const stockOf = (v: unknown) =>
+    isObj(v) && typeof v.x === "number" && typeof v.y === "number" &&
+    typeof v.thickness === "number"
+      ? { x_mm: v.x, y_mm: v.y, thickness_mm: v.thickness }
+      : null;
+  let stock: StockProbePlan["stock"] | null = null;
+  if (ctx.index !== null) {
+    const sheetStock = stockOf(ctx.job.suggested_material);
+    if (sheetStock) stock = { ...sheetStock, source: "sheet_material" };
+  } else {
+    const material = stockOf(job.material);
+    const suggested = stockOf(job.suggested_material);
+    if (material) stock = { ...material, source: "material" };
+    else if (suggested) stock = { ...suggested, source: "suggested_material" };
+  }
+  const wh = isObj(job.workholding) ? job.workholding : null;
+  let clamps: { clamp_id: string; x_mm: number; y_mm: number; footprint_mm: [number, number] }[] | null = null;
+  if (wh) {
+    const raw = Array.isArray(wh.sheets) && wh.sheets.length > 0
+      ? ((wh.sheets as Record<string, unknown>[])
+          .find((s) => s.index === ctx.index)?.workholding as Record<string, unknown> | undefined)?.clamps
+      : (wh.clamps as unknown[] | undefined)?.filter(
+          (c) => !isObj(c) || c.sheet === undefined || c.sheet === ctx.index,
+        );
+    clamps = (Array.isArray(raw) ? raw : [])
+      .filter(isObj)
+      .map((c) => ({
+        clamp_id: String(c.clamp_id ?? "?"),
+        x_mm: c.x_mm as number,
+        y_mm: c.y_mm as number,
+        footprint_mm: c.footprint_mm as [number, number],
+      }));
+  }
+  return buildStockProbeProgram({
+    jobId: typeof job.job_id === "string" ? job.job_id : "job",
+    sheetIndex: ctx.index,
+    postId,
+    config: config as never,
+    stock,
+    stockTopMm: ctx.stockTop,
+    zZero,
+    clamps,
+    twoSided,
+  });
+}
+
+function stockProbeFile(jobId: string, ctx: SheetContext, postId: string): string {
+  return ctx.index === null
+    ? `gcode/${jobId}-probe-${postId}.nc`
+    : `gcode/${jobId}-sheet${ctx.index + 1}-probe-${postId}.nc`;
+}
+
 /** Post (or re-verify) a job's G-code, in-process. Returns
  * the CLI envelope for either branch: {ok:true, ...} on a posted
  * + verified file, the {ok:false, error, message, ...} envelope
@@ -287,6 +363,15 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     const sheetLabel = (ctx: SheetContext) =>
       (ctx.index === null ? "" : `sheet ${ctx.index + 1} `) +
       (ctx.side === null ? "" : `side ${ctx.side} `);
+    // Stock-zero probe (v428stockprobe): plan every sheet's
+    // probe program up front — a named refusal (frame
+    // mismatch, touch outside stock, clamp collision, ...)
+    // writes no cutting file either. Probe-off jobs plan
+    // null and post byte-identical to before.
+    const twoSided = contexts.some((c) => c.side === "B");
+    const probePlans = contexts.map((ctx) =>
+      stockProbePlanFor(job!, ctx, post.id, zZero, twoSided),
+    );
 
     // --- V3.8 --verify: re-verify the recorded file(s), write nothing.
     if (verifyMode) {
@@ -362,6 +447,67 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           });
         }
       }
+      // Stock-zero probe re-verify (v428stockprobe): the
+      // recorded probe program must exist, match its sha, and
+      // still verify against the plan rebuilt from current
+      // job state — a tampered or stale probe file refuses by
+      // name, never silently stands as verified.
+      const probeResults: Record<string, unknown>[] = [];
+      contexts.forEach((ctx, i) => {
+        const plan = probePlans[i];
+        if (!plan) return;
+        const recordedPrograms = Array.isArray(job!.stock_probe_programs)
+          ? (job!.stock_probe_programs as Record<string, unknown>[])
+          : [];
+        const recorded = recordedPrograms.find(
+          (e) => isObj(e) && e.post_id === post.id &&
+            (ctx.index === null ? e.sheet === undefined : e.sheet === ctx.index),
+        );
+        if (!recorded || typeof recorded.file !== "string") {
+          failures.push({
+            error: "stock_probe_not_posted",
+            message: `stock_probe_not_posted: stock probe is configured but no probe program is recorded for post ${post.id}${multi ? ` ${sheetLabel(ctx).trim()}` : ""} — post it first (\`camwise gcode --post ${post.id}\`)`,
+          });
+          return;
+        }
+        const absFile = resolve(jobDir, recorded.file);
+        const absDir = resolve(jobDir);
+        if (absFile !== absDir && !absFile.startsWith(absDir + sep)) {
+          fail("job_invalid", `recorded stock probe file ${JSON.stringify(recorded.file)} escapes the job dir — not a verifiable entry`);
+        }
+        if (!existsSync(absFile)) {
+          failures.push({
+            error: "stock_probe_file_missing",
+            message: `stock_probe_file_missing: recorded stock probe program ${recorded.file} is missing from the job dir — the verified stamp cannot stand for a file that is not there`,
+          });
+          probeResults.push({ ...recorded, verified: false });
+          return;
+        }
+        const text = readFileSync(absFile, "utf-8");
+        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
+          failures.push({
+            error: "stock_probe_sha_mismatch",
+            message: `stock_probe_sha_mismatch: recorded stock probe program ${recorded.file} no longer matches its entry (on disk sha256 ${actualSha.slice(0, 12)}…, recorded ${String(recorded.sha256).slice(0, 12)}…) — the file was changed after posting; it is not the verified probe cycle`,
+          });
+          probeResults.push({ ...recorded, verified: false });
+          return;
+        }
+        const verdict = verifyStockProbeProgram(text, plan);
+        probeResults.push({
+          post_id: post.id,
+          ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          file: recorded.file,
+          sha256: actualSha,
+          verified: verdict.ok,
+        });
+        if (!verdict.ok) {
+          failures.push({
+            error: "stock_probe_unverified",
+            message: `stock_probe_unverified: recorded stock probe program ${recorded.file} does NOT verify against the current job stock/frame: ${verdict.problems.join("; ")} — re-post G-code to regenerate it; never run it as-is`,
+          });
+        }
+      });
       const gcodes = results.map(({ _roundtrip, _sha256, ...entry }) => entry);
       const roundtrips = results
         .map((r) => r._roundtrip as Record<string, unknown> | undefined)
@@ -375,6 +521,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           message: failures.map((f) => f.message).join("; "),
           gcode: first,
           gcodes,
+          ...(probeResults.length > 0 ? { stock_probe_programs: probeResults } : {}),
           ...(roundtrips.length > 0 ? { roundtrip } : {}),
           ...(typeof results[0]?._sha256 === "string"
             ? { sha256: results[0]._sha256 }
@@ -392,6 +539,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         verified: true,
         gcode: first,
         gcodes,
+        ...(probeResults.length > 0 ? { stock_probe_programs: probeResults } : {}),
         roundtrip,
       };
     }
@@ -412,7 +560,9 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     const postedMoves = { rapid: 0, feed: 0, arc: 0, total: 0 };
     const postedTools: unknown[] = [];
     const unverifiedSheets: string[] = [];
-    for (const ctx of contexts) {
+    const probePrograms: Record<string, unknown>[] = [];
+    const probeUnverified: string[] = [];
+    for (const [ctxIndex, ctx] of contexts.entries()) {
       const jobIn: JobIn = {
         job_id: typeof job!.job_id === "string" ? job!.job_id : undefined,
         toolpaths: { ...(tp as Record<string, unknown>), operations: ctx.operations } as JobIn["toolpaths"],
@@ -462,6 +612,29 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
             : `${roundtrip.mismatched} of ${roundtrip.columns} dexel columns still differ after the band test (largest mismatch cluster ${roundtrip.maxCluster} columns, max ${roundtrip.maxDiffMm} mm)`,
         );
       }
+      // Stock-zero probe program beside the cutting file
+      // (v428stockprobe): separate program, not a pre-program
+      // — zeroing is its own operator step with its own M0
+      // gates, and the cutting file stays byte-identical
+      // probe-on vs probe-off. Verified through the probe
+      // parser/verifier before the entry is recorded.
+      const probePlan = probePlans[ctxIndex];
+      if (probePlan) {
+        const probeFile = stockProbeFile(jobId, ctx, post.id);
+        writeFileSync(join(jobDir, probeFile), probePlan.text, "utf-8");
+        const probeSha = createHash("sha256").update(probePlan.text, "utf-8").digest("hex");
+        const verdict = verifyStockProbeProgram(probePlan.text, probePlan);
+        probePrograms.push({
+          post_id: post.id,
+          ...(ctx.index !== null ? { sheet: ctx.index } : {}),
+          file: probeFile,
+          sha256: probeSha,
+          verified: verdict.ok,
+        });
+        if (!verdict.ok) {
+          probeUnverified.push(`${probeFile}: ${verdict.problems.join("; ")}`);
+        }
+      }
     }
     const roundtrip = aggregateRoundtrips(roundtrips);
     const first = gcodes[0]!;
@@ -477,6 +650,21 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
             `(${first.file}) and the entry is recorded unverified; it is never ready to run`,
         gcode: first,
         gcodes,
+        ...(probePrograms.length > 0 ? { stock_probe_programs: probePrograms } : {}),
+        roundtrip,
+        posted,
+      };
+    }
+    if (probeUnverified.length > 0) {
+      return {
+        ok: false,
+        error: "stock_probe_unverified",
+        message:
+          `stock_probe_unverified: posted stock probe program does NOT verify: ${probeUnverified.join("; ")} — ` +
+          `the file is on disk for inspection and the entry is recorded unverified; it is never ready to run`,
+        gcode: first,
+        gcodes,
+        stock_probe_programs: probePrograms,
         roundtrip,
         posted,
       };
@@ -489,6 +677,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       verified: true,
       gcode: first,
       gcodes,
+      ...(probePrograms.length > 0 ? { stock_probe_programs: probePrograms } : {}),
       roundtrip,
       posted,
     };
@@ -496,7 +685,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     if (e instanceof CamwiseError) {
       return { ok: false, error: e.errorName, message: e.message };
     }
-    if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError) {
+    if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError || e instanceof StockProbeError) {
       const code = e.code;
       return {
         ok: false, error: code, message: e.message,

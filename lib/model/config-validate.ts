@@ -63,6 +63,7 @@ import type {
   Preferences,
   ResolvedConfig,
   RunConfig,
+  StockProbeConfig,
   ToolplanConfig,
   ZZero,
 } from "./config.ts";
@@ -774,6 +775,7 @@ const PREF_KEYS = new Set([
   "web_min_mm", "material", "grain_direction", "part_grain", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
+  "stock_probe",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -905,6 +907,110 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
     }
   }
   return out;
+}
+
+const STOCK_PROBE_KEYS = new Set([
+  "kind", "axes", "corner", "z_zero", "work_offset", "offset_update",
+  "feed_mm_min", "approach_mm", "search_mm", "retract_mm", "safe_z_mm",
+  "touch_inset_mm", "edge_touch_below_top_mm", "stylus_radius_mm",
+  "plate_thickness_mm", "z_touch_mm",
+]);
+const STOCK_PROBE_CORNERS = new Set([
+  "lower_left", "lower_right", "upper_left", "upper_right",
+]);
+
+/** Stock-zero probe config (v428stockprobe): false = off; an
+ * object opts in with EVERY probe dimension named — a missing
+ * or hostile dimension refuses by name (stock_probe_*), never
+ * a silent default for hardware nobody measured. Geometry
+ * against a specific job's stock/clamps is checked at post
+ * time (lib/execution/stock_probe.ts). Exported so the job
+ * validator and the post can re-check a stored record with
+ * the same rules. */
+export function validateStockProbeConfig(
+  value: unknown,
+  where: string,
+): StockProbeConfig | false {
+  if (value === false) return false;
+  if (!isObj(value)) {
+    configFail(
+      `${where}: stock_probe_invalid: 'stock_probe' must be false or an object naming the probe hardware, got ${JSON.stringify(value)}`,
+    );
+  }
+  checkKeys(value, STOCK_PROBE_KEYS, new Set(), `${where}: stock_probe`);
+  const fail = (code: string, detail: string): never =>
+    configFail(`${where}: ${code}: 'stock_probe.${detail}`);
+  const kind = value["kind"];
+  if (kind !== "stylus" && kind !== "touch_plate") {
+    fail("stock_probe_kind_invalid", `kind' must be "stylus" or "touch_plate", got ${JSON.stringify(kind)}`);
+  }
+  const axes = value["axes"];
+  if (
+    !Array.isArray(axes) || axes.length === 0 ||
+    !axes.every((a) => a === "x" || a === "y" || a === "z") ||
+    new Set(axes).size !== axes.length
+  ) {
+    fail("stock_probe_axes_invalid", `axes' must be a non-empty list drawn from "x"/"y"/"z" with no duplicates, got ${JSON.stringify(axes)}`);
+  }
+  const axisList = axes as ("x" | "y" | "z")[];
+  if (kind === "touch_plate" && axisList.some((a) => a !== "z")) {
+    fail(
+      "stock_probe_plate_xy_unsupported",
+      `kind' is "touch_plate" but axes ${JSON.stringify(axes)} probe x/y — a touch plate probes Z only in this model (plate-edge probing needs plate-edge dimensions); use kind "stylus" for corner touches`,
+    );
+  }
+  const corner = value["corner"];
+  if (typeof corner !== "string" || !STOCK_PROBE_CORNERS.has(corner)) {
+    fail("stock_probe_corner_invalid", `corner' must be one of ${[...STOCK_PROBE_CORNERS].join("/")}, got ${JSON.stringify(corner)}`);
+  }
+  const zZero = value["z_zero"];
+  if (zZero !== "top" && zZero !== "bottom") {
+    fail("stock_probe_z_zero_invalid", `z_zero' must be "top" or "bottom" (the frame the cycle is written for), got ${JSON.stringify(zZero)}`);
+  }
+  if (value["work_offset"] !== "G54") {
+    fail(
+      "stock_probe_work_offset_mismatch",
+      `work_offset' must be "G54" — the work offset the cutting post emits; probing ${JSON.stringify(value["work_offset"])} would zero an offset the cut never uses`,
+    );
+  }
+  const offsetUpdate = value["offset_update"];
+  if (offsetUpdate !== "g10_l20_1" && offsetUpdate !== "operator_dro") {
+    fail("stock_probe_offset_update_invalid", `offset_update' must be "g10_l20_1" or "operator_dro", got ${JSON.stringify(offsetUpdate)}`);
+  }
+  const num = (
+    key: string, code: string, min: number, exclusive: boolean, max: number,
+  ): number => {
+    const v = value[key];
+    if (!isNum(v) || (exclusive ? !(v > min) : !(v >= min)) || v > max) {
+      fail(code, `${key}' must be a number ${exclusive ? ">" : ">="} ${min} and <= ${max}, got ${JSON.stringify(v)} — probe dimensions are never defaulted`);
+    }
+    return v as number;
+  };
+  // Feed bound is the Masso post's published max feed
+  // (posts/masso.ts MASSO_LIMITS.maxFeedMmMin); the other caps
+  // are sanity bounds on named hardware dims, not defaults.
+  num("feed_mm_min", "stock_probe_feed_invalid", 0, true, 10160);
+  num("approach_mm", "stock_probe_approach_invalid", 0, true, 500);
+  num("search_mm", "stock_probe_search_invalid", 0, true, 500);
+  num("retract_mm", "stock_probe_retract_invalid", 0, true, 500);
+  num("safe_z_mm", "stock_probe_safe_z_invalid", 0, true, 500);
+  if (axisList.includes("x") || axisList.includes("y")) {
+    num("touch_inset_mm", "stock_probe_touch_inset_invalid", 0, true, 5000);
+    num("edge_touch_below_top_mm", "stock_probe_edge_touch_invalid", 0, true, 500);
+    num("stylus_radius_mm", "stock_probe_stylus_radius_invalid", 0, true, 25);
+  } else if (value["stylus_radius_mm"] !== undefined) {
+    num("stylus_radius_mm", "stock_probe_stylus_radius_invalid", 0, true, 25);
+  }
+  if (axisList.includes("z")) {
+    num("plate_thickness_mm", "stock_probe_plate_thickness_invalid", 0, false, 50);
+    const zt = value["z_touch_mm"];
+    if (!Array.isArray(zt) || zt.length !== 2 || !zt.every((v) => isNum(v))) {
+      fail("stock_probe_z_touch_invalid", `z_touch_mm' must be [x_mm, y_mm] on the stock top, got ${JSON.stringify(zt)}`);
+    }
+  } else if (value["plate_thickness_mm"] !== undefined) {
+    num("plate_thickness_mm", "stock_probe_plate_thickness_invalid", 0, false, 50);
+  }
+  return value as unknown as StockProbeConfig;
 }
 
 /** Validate a preferences-shaped dict (preferences.json, or a
@@ -1052,6 +1158,12 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         );
       }
       out[key] = value;
+    } else if (key === "stock_probe") {
+      // Stock-zero probe opt-in (v428stockprobe): false =
+      // off; an object names every probe dimension (see
+      // validateStockProbeConfig) — hostile/missing dims
+      // refuse by name, never defaulted hardware.
+      out[key] = validateStockProbeConfig(value, where);
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1241,6 +1353,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (typeof validated["two_sided"] === "boolean") config.two_sided = validated["two_sided"];
   if (typeof validated["true_shape_nesting"] === "boolean") {
     config.true_shape_nesting = validated["true_shape_nesting"];
+  }
+  if (validated["stock_probe"] !== undefined) {
+    config.stock_probe = validated["stock_probe"] as StockProbeConfig | false;
   }
   if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
@@ -1442,6 +1557,22 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   } else if (fileNesting === undefined && prefs?.true_shape_nesting === true) {
     base.true_shape_nesting = true;
   }
+  // Stock-zero probe (v428stockprobe): opt-in only — the
+  // config file wins over home preferences (an explicit
+  // false in the file turns a preferences probe off); absent
+  // in both, or false, carries no key (no probe program,
+  // byte-identical outputs). The shop's probe dims may live
+  // in preferences; a job may override or disable them.
+  const fileProbe = file?.stock_probe;
+  if (fileProbe !== undefined && fileProbe !== false) {
+    base.stock_probe = structuredClone(fileProbe);
+  } else if (
+    fileProbe === undefined &&
+    prefs?.stock_probe !== undefined &&
+    prefs.stock_probe !== false
+  ) {
+    base.stock_probe = structuredClone(prefs.stock_probe);
+  }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {
     base.vcarve_inlay = { ...fileInlay };
@@ -1506,5 +1637,31 @@ export function effectiveCutDirection(
 ): CutDirection | null {
   const c = configFile?.cut_direction;
   if (c === "climb" || c === "conventional") return c;
+  return null;
+}
+
+/** The effective stock-probe config from a --config file and
+ * home preferences (v428stockprobe, the same rule
+ * resolveConfig applies, exposed for the job snapshot): the
+ * file's object wins, an explicit false in the file turns a
+ * preferences probe off, else the preferences object; null
+ * when neither opts in — no default probe hardware. The
+ * snapshot contents are re-validated here because the
+ * snapshot path reads raw file JSON, not the validated
+ * RunConfig. */
+export function effectiveStockProbe(
+  configFile?: RunConfig | null,
+  preferences?: Preferences | null,
+): StockProbeConfig | null {
+  const fileProbe = (configFile as { stock_probe?: unknown } | null)?.stock_probe;
+  if (fileProbe !== undefined) {
+    const validated = validateStockProbeConfig(fileProbe, "config file");
+    return validated === false ? null : structuredClone(validated);
+  }
+  const prefProbe = (preferences as { stock_probe?: unknown } | null)?.stock_probe;
+  if (prefProbe !== undefined) {
+    const validated = validateStockProbeConfig(prefProbe, "home preferences");
+    return validated === false ? null : structuredClone(validated);
+  }
   return null;
 }

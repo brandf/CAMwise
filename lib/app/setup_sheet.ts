@@ -52,6 +52,10 @@ import {
   type Workholding,
 } from "../model/index.ts";
 import { buildFlipRegistration } from "../pipeline/index.ts";
+import {
+  buildStockProbeProgram, sharedStockTopMm, StockProbeError,
+  type StockProbeTouch,
+} from "../execution/index.ts";
 import { activitySummary, type ActivitySummary } from "./activity_log.ts";
 
 export const SETUP_SHEET_SCHEMA = "camwise.setup-sheet";
@@ -181,6 +185,35 @@ export interface SetupSheetPacket {
   /** Flip registration (v428flipreg, F2b): present only on a
    * two-sided job (bottom-features census); absent one-sided. */
   flip_registration?: FlipRegistration;
+  /** Stock-zero probe (v428stockprobe): present only when
+   * the job configures stock_probe — touch points, expected
+   * stock corner/top, compensation, recovery, and the posted
+   * program per sheet, matching the program bytes. Absent
+   * probe-off (packet byte-identical). Status refused names
+   * the post-time refusal instead of inventing touches. */
+  stock_probe?: {
+    status: "posted" | "not_posted" | "unverified" | "refused";
+    kind: string;
+    axes: string[];
+    corner: string;
+    z_zero: "top" | "bottom";
+    offset_update: string;
+    feed_mm_min: number;
+    /** First sheet's program/touches (the single-sheet
+     * shape); sheets[] carries every sheet. */
+    program: { file: string; post_id: string; sha256: string; verified: boolean } | null;
+    touches: StockProbeTouch[];
+    sheets: {
+      sheet: number;
+      stock: SetupStock | null;
+      program: { file: string; post_id: string; sha256: string; verified: boolean } | null;
+      touches: StockProbeTouch[];
+      warnings: string[];
+    }[];
+    warnings: string[];
+    recovery: string;
+    refusal?: string;
+  };
   /** MCP activity log summary/pointer (V5.11a): present only
    * when the job dir carries an activity.jsonl; absent for a
    * job no agent session has touched, so packets for
@@ -437,6 +470,109 @@ export function buildSetupSheet(
   const flipRegistration = job.flip_registration ?? buildFlipRegistration(job);
   const balanceVerdict = wh?.balance?.verdict ?? null;
 
+  // Stock-zero probe section (v428stockprobe): rebuilt from
+  // the same plan the post used, so packet touches match the
+  // program; a plan refusal is named, never papered over.
+  const stockProbeSection = ((): SetupSheetPacket["stock_probe"] => {
+    const cfg = job.stock_probe;
+    if (!cfg) return undefined;
+    const twoSided =
+      (job.toolpaths?.operations ?? []).some(
+        (o) => (o as { side?: string }).side === "B",
+      ) || (job.gcode ?? []).some((g) => g.side === "B");
+    const recovery =
+      "Record the old G54 offsets before running. If a touch misses or a later " +
+      "touch fails after an earlier axis updated, do not cut: restore the " +
+      "recorded G54 values (F4 offset table) or fix the cause and re-run the " +
+      "whole probe cycle from the start.";
+    const sheetSections: NonNullable<SetupSheetPacket["stock_probe"]>["sheets"] = [];
+    let refusal: string | undefined;
+    for (const sheet of sheets) {
+      const program = (job.stock_probe_programs ?? []).find(
+        (p) => (p.sheet ?? 0) === sheet.index,
+      ) ?? null;
+      const stockTop = sheetDefs.length > 1
+        ? (sheet.stock?.thickness_mm ?? null)
+        : sharedStockTopMm(job as unknown as Record<string, unknown>) ??
+          sheet.stock?.thickness_mm ?? null;
+      try {
+        if (stockTop === null) {
+          throw new StockProbeError(
+            "stock_probe_stock_unplanned",
+            "job records no stock top — touch points cannot be placed",
+          );
+        }
+        const plan = buildStockProbeProgram({
+          jobId: job.job_id,
+          sheetIndex: sheetDefs.length > 1 ? sheet.index : null,
+          postId: program?.post_id ?? "masso-mm",
+          config: cfg,
+          stock: sheet.stock
+            ? {
+                x_mm: sheet.stock.x_mm,
+                y_mm: sheet.stock.y_mm,
+                thickness_mm: sheet.stock.thickness_mm,
+                source: sheet.stock.source,
+              }
+            : null,
+          stockTopMm: stockTop,
+          zZero,
+          clamps: wh ? sheet.clamps : null,
+          twoSided,
+        });
+        sheetSections.push({
+          sheet: sheet.index,
+          stock: sheet.stock,
+          program: program
+            ? {
+                file: program.file, post_id: program.post_id,
+                sha256: program.sha256, verified: program.verified,
+              }
+            : null,
+          touches: plan.touches,
+          warnings: plan.warnings,
+        });
+      } catch (e) {
+        refusal = e instanceof StockProbeError
+          ? `${e.code}: ${e.message}`
+          : e instanceof Error ? e.message : String(e);
+        sheetSections.push({
+          sheet: sheet.index, stock: sheet.stock,
+          program: program
+            ? {
+                file: program.file, post_id: program.post_id,
+                sha256: program.sha256, verified: program.verified,
+              }
+            : null,
+          touches: [], warnings: [],
+        });
+      }
+    }
+    const first = sheetSections[0];
+    const status = refusal
+      ? "refused" as const
+      : sheetSections.every((s) => s.program?.verified)
+        ? "posted" as const
+        : sheetSections.some((s) => s.program)
+          ? "unverified" as const
+          : "not_posted" as const;
+    return {
+      status,
+      kind: cfg.kind,
+      axes: [...cfg.axes],
+      corner: cfg.corner,
+      z_zero: cfg.z_zero,
+      offset_update: cfg.offset_update,
+      feed_mm_min: cfg.feed_mm_min,
+      program: first?.program ?? null,
+      touches: first?.touches ?? [],
+      sheets: sheetSections,
+      warnings: [...new Set(sheetSections.flatMap((s) => s.warnings))],
+      recovery,
+      ...(refusal ? { refusal } : {}),
+    };
+  })();
+
   return {
     schema: SETUP_SHEET_SCHEMA,
     version: SETUP_SHEET_VERSION,
@@ -486,6 +622,7 @@ export function buildSetupSheet(
         : false,
     },
     ...(flipRegistration ? { flip_registration: flipRegistration } : {}),
+    ...(stockProbeSection ? { stock_probe: stockProbeSection } : {}),
     ...(activityLog ? { activity_log: activityLog } : {}),
     missing_stages: missing,
     preflight: {
@@ -526,6 +663,16 @@ export function validateSetupSheet(packet: unknown): string[] {
       !Array.isArray(p.flip_registration.sheets))
   ) {
     problems.push("flip_registration malformed");
+  }
+  if (
+    p.stock_probe !== undefined &&
+    (p.stock_probe === null ||
+      !["posted", "not_posted", "unverified", "refused"].includes(p.stock_probe.status) ||
+      !Array.isArray(p.stock_probe.touches) ||
+      !Array.isArray(p.stock_probe.sheets) ||
+      typeof p.stock_probe.recovery !== "string")
+  ) {
+    problems.push("stock_probe malformed");
   }
   if (
     p.activity_log !== undefined &&
@@ -662,6 +809,40 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
       }
       lines.push(`- Flip instruction: ${sheet.flip_instruction}`);
     }
+    lines.push("");
+  }
+  if (packet.stock_probe) {
+    const probe = packet.stock_probe;
+    lines.push("## Stock probe (zeroing)");
+    lines.push(
+      `- ${probe.kind} ${probe.axes.join("/")} at ${probe.corner.replace("_", "-")} corner, ` +
+        `z-zero ${probe.z_zero}, feed ${fmt(probe.feed_mm_min)} mm/min, offset update ${probe.offset_update}` +
+        (probe.offset_update === "g10_l20_1"
+          ? " (UNPROVEN on this machine — dry-run first)"
+          : " (operator sets DRO at each M0 gate)"),
+    );
+    lines.push(`- Status: ${probe.status}${probe.refusal ? ` — ${probe.refusal}` : ""}`);
+    for (const sheet of probe.sheets) {
+      if (probe.sheets.length > 1) lines.push(`- Sheet ${sheet.sheet + 1}:`);
+      if (sheet.stock) {
+        lines.push(
+          `  - Expected stock: ${fmt(sheet.stock.x_mm)} x ${fmt(sheet.stock.y_mm)} x ${fmt(sheet.stock.thickness_mm)} mm (${sheet.stock.source})`,
+        );
+      }
+      lines.push(
+        sheet.program
+          ? `  - Probe program: ${sheet.program.file} (${sheet.program.post_id}, ${sheet.program.verified ? "verified parse + offset math" : "UNVERIFIED — do not run"})`
+          : "  - Probe program: NOT POSTED — run `camwise gcode` first",
+      );
+      for (const t of sheet.touches) {
+        lines.push(
+          `  - ${t.axis.toUpperCase()} touch: surface ${fmt(t.surface_mm)} mm, approach centre (${fmt(t.approach_centre_mm[0])}, ${fmt(t.approach_centre_mm[1])}), ` +
+            `trip centre (${fmt(t.trip_centre_mm[0])}, ${fmt(t.trip_centre_mm[1])}), compensation ${fmt(t.compensation_mm)} mm, DRO at trip ${fmt(t.dro_value_mm)} mm`,
+        );
+      }
+      for (const w of sheet.warnings) lines.push(`  - WARNING: ${w}`);
+    }
+    lines.push(`- Recovery: ${probe.recovery}`);
     lines.push("");
   }
   lines.push("## Tools in order");

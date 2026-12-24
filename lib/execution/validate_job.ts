@@ -37,6 +37,7 @@ import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
+import { validateStockProbeConfig } from "../model/index.ts";
 
 const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
@@ -971,6 +972,46 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
     checks.push({ name: "job.cut_direction", ok: true });
   } else {
     checks.push({ name: "job.cut_direction", ok: false, detail: `cut_direction is ${JSON.stringify(cd)}, expected "climb" or "conventional"` });
+  }
+  // Stock-zero probe (v428stockprobe): absent reads as off
+  // everywhere, so only a present-but-hostile config fails —
+  // re-validated with the config rules, named stock_probe_*.
+  // Posted program records must carry the stamp shape.
+  {
+    const sp = (job as { stock_probe?: unknown }).stock_probe;
+    if (sp === undefined || sp === null) {
+      checks.push({ name: "job.stock_probe", ok: true });
+    } else {
+      try {
+        const validated = validateStockProbeConfig(sp, "job");
+        checks.push(
+          validated === false
+            ? { name: "job.stock_probe", ok: false, detail: "stock_probe is false on the job — the record is present only when opted in" }
+            : { name: "job.stock_probe", ok: true },
+        );
+      } catch (e) {
+        checks.push({
+          name: "job.stock_probe", ok: false,
+          detail: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+    const programs = (job as { stock_probe_programs?: unknown }).stock_probe_programs;
+    if (programs === undefined) {
+      checks.push({ name: "job.stock_probe_programs", ok: true });
+    } else if (
+      Array.isArray(programs) && programs.every((p) =>
+        isObj(p) && typeof p.file === "string" && typeof p.post_id === "string" &&
+        typeof p.sha256 === "string" && typeof p.verified === "boolean" &&
+        typeof p.generated_at === "string")
+    ) {
+      checks.push({ name: "job.stock_probe_programs", ok: true });
+    } else {
+      checks.push({
+        name: "job.stock_probe_programs", ok: false,
+        detail: "stock_probe_programs entries must carry file/post_id/sha256/verified/generated_at",
+      });
+    }
   }
   // Cut direction on the plan layers (F11): the planner emits
   // it from the resolved config, so a layer carrying anything

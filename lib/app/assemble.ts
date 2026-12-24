@@ -79,6 +79,7 @@ import {
   effectiveCutDirection,
   effectiveGrainDirection,
   effectivePartGrain,
+  effectiveStockProbe,
   effectiveZZero,
   loadClamps,
   loadMachine,
@@ -406,6 +407,15 @@ export function buildConfigSnapshot(
   // Per-part grain constraint (v428grainconstraint),
   // resolved the same way — recorded only when supplied.
   const partGrain = effectivePartGrain(configFile?.contents as RunConfig | null);
+  // Stock-zero probe (v428stockprobe): config file wins home
+  // preferences, explicit false off — recorded only when
+  // opted in, so other snapshots stay byte-identical. Raw
+  // contents are re-validated inside effectiveStockProbe: a
+  // hostile probe config refuses at plan time by name.
+  const stockProbe = effectiveStockProbe(
+    configFile?.contents as RunConfig | null,
+    prefsContents,
+  );
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
@@ -418,6 +428,7 @@ export function buildConfigSnapshot(
     ...(grainDirection !== null ? { grain_direction: grainDirection } : {}),
     ...(cutDirection !== null ? { cut_direction: cutDirection } : {}),
     ...(partGrain !== null ? { part_grain: partGrain } : {}),
+    ...(stockProbe !== null ? { stock_probe: stockProbe } : {}),
     cli_flags: {
       mode: flags.mode,
       only: flags.only || "",
@@ -509,6 +520,35 @@ export function annotateOwned(job: Record<string, unknown>, ownedIds: Set<string
     }
   }
   return total;
+}
+
+/** The STOCK PROBE flag/report line (v428stockprobe): the
+ * configured cycle in one line — kind, axes, corner, frame,
+ * compensation, offset-update method with its unproven
+ * label. Derived from the snapshot config only, so it is
+ * rerun-stable; absent config emits nothing anywhere. */
+export function stockProbeFlag(cfg: {
+  kind: string; axes: string[]; corner: string; z_zero: string;
+  offset_update: string; feed_mm_min: number;
+  stylus_radius_mm?: number; plate_thickness_mm?: number;
+}): string {
+  const compensation = [
+    ...(cfg.axes.some((a) => a !== "z")
+      ? [`stylus radius ${cfg.stylus_radius_mm} mm`]
+      : []),
+    ...(cfg.axes.includes("z")
+      ? [`plate ${cfg.plate_thickness_mm} mm`]
+      : []),
+  ].join(", ");
+  return (
+    `STOCK PROBE: ${cfg.kind} ${cfg.axes.join("/")} at ${cfg.corner.replace("_", "-")} corner, ` +
+    `z-zero ${cfg.z_zero}, feed ${cfg.feed_mm_min} mm/min, ${compensation}; ` +
+    `offset update ${cfg.offset_update}` +
+    (cfg.offset_update === "g10_l20_1"
+      ? " (UNPROVEN on this machine — dry-run the probe program before trusting G54)"
+      : " (operator sets DRO at each M0 gate)") +
+    `; probe program posts beside the cutting .nc at gcode time`
+  );
 }
 
 /** The inventory section appended to report.md during
@@ -713,6 +753,16 @@ export function assembleJob(
   if (input.configSnapshot.cut_direction !== undefined) {
     published["cut_direction"] = input.configSnapshot.cut_direction;
   }
+  // Stock-zero probe (v428stockprobe): job record + flag
+  // from the snapshot, only when opted in.
+  if (input.configSnapshot.stock_probe !== undefined) {
+    published["stock_probe"] = input.configSnapshot.stock_probe;
+    const flags = Array.isArray(published["flags"]) ? published["flags"] as string[] : [];
+    if (!flags.some((f) => f.startsWith("STOCK PROBE"))) {
+      flags.push(stockProbeFlag(input.configSnapshot.stock_probe));
+    }
+    published["flags"] = flags;
+  }
   published["workholding"] = null;
 
   const inputsDir = join(tmpdir, "inputs");
@@ -733,6 +783,13 @@ export function assembleJob(
     let text = readFileSync(reportPath, "utf-8");
     if (text !== "" && !text.endsWith("\n")) text += "\n";
     const section = inventoryReportLines(published, inventoryRecorded, toolsStatus);
+    if (input.configSnapshot.stock_probe !== undefined) {
+      section.push(
+        "", "## Stock probe (zeroing)", "",
+        `- ${stockProbeFlag(input.configSnapshot.stock_probe)}`,
+        "- Run the probe program before the cutting program; confirm every touch at its M0 gate. Record the old G54 first — recovery is restore-or-re-run (setup packet carries the touch points).",
+      );
+    }
     writeFileSync(reportPath, `${text}${section.join("\n")}\n`);
   }
   published["outputs"] = collectOutputs(tmpdir);
@@ -825,9 +882,17 @@ export function assembleSinglePart(
     ...(input.configSnapshot.cut_direction !== undefined
       ? { cut_direction: input.configSnapshot.cut_direction }
       : {}),
+    // Stock-zero probe (v428stockprobe): flat job carries it
+    // like the multi job, flag included, only when opted in.
+    ...(input.configSnapshot.stock_probe !== undefined
+      ? { stock_probe: input.configSnapshot.stock_probe }
+      : {}),
     material: job.material,
     layers: flatLayers,
-    flags: job.flags,
+    flags: input.configSnapshot.stock_probe !== undefined &&
+        !job.flags.some((f) => f.startsWith("STOCK PROBE"))
+      ? [...job.flags, stockProbeFlag(input.configSnapshot.stock_probe)]
+      : job.flags,
     // B15: the recorded orientation answer rides the flat job
     // like the multi job (emitted only when auto-orient was
     // ambiguous — a job without one is byte-identical to before).

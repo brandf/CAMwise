@@ -69,6 +69,62 @@ export interface InlayPairConfig {
   plug_stock_mm: number;
 }
 
+/** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
+ * configuration for the generated Masso probe program that
+ * zeroes G54 on the sheet corner/top. Every dimension is
+ * named by the human/agent — there are NO defaults for probe
+ * hardware: stylus_radius_mm / plate_thickness_mm / feed /
+ * approach / search / retract / safe height / touch points
+ * must all be stated for the axes probed, or validation
+ * refuses by name. kind "touch_plate" probes Z only (a plate
+ * edge needs plate-edge dims this model does not carry);
+ * kind "stylus" may probe any axes. corner names the sheet
+ * corner whose two edges the x/y touches find; z_zero is the
+ * frame the cycle is written for (a mismatch with the job's
+ * frame refuses at post time); work_offset must be "G54"
+ * (the offset the cutting post emits); offset_update names
+ * how the compensated DRO value is written after a confirmed
+ * touch — "g10_l20_1" (labelled UNPROVEN in the program: the
+ * L20.1 write-Working-DRO form is reported buggy on MASSO
+ * v5.13) or "operator_dro" (M0 prompt, operator sets the DRO
+ * by hand). Absent/false = no probe program, byte-identical
+ * outputs. */
+export interface StockProbeConfig {
+  kind: "stylus" | "touch_plate";
+  axes: ("x" | "y" | "z")[];
+  corner: "lower_left" | "lower_right" | "upper_left" | "upper_right";
+  z_zero: ZZero;
+  work_offset: "G54";
+  offset_update: "g10_l20_1" | "operator_dro";
+  /** Probing feed (G38.2 F word), mm/min. */
+  feed_mm_min: number;
+  /** Gap between stylus surface / probe tip and the expected
+   * surface where the probing move starts, mm. */
+  approach_mm: number;
+  /** Overtravel past the expected surface if no contact
+   * trips, mm — the missed-probe travel bound. */
+  search_mm: number;
+  /** Back-off distance after a confirmed touch, mm. */
+  retract_mm: number;
+  /** Safe retract height above the stock top, mm. */
+  safe_z_mm: number;
+  /** x/y axes: distance along each edge from the corner to
+   * the touch point, mm (keeps the stylus off the corner). */
+  touch_inset_mm?: number;
+  /** x/y axes: probe tip height below the stock top for the
+   * edge touches, mm (must stay above the bed). */
+  edge_touch_below_top_mm?: number;
+  /** x/y axes: stylus ball radius, mm — the XY compensation. */
+  stylus_radius_mm?: number;
+  /** z axis: touch-plate thickness on the stock top, mm
+   * (0 = stylus tip directly on the stock top) — the Z
+   * compensation. */
+  plate_thickness_mm?: number;
+  /** z axis: [x, y] of the Z touch on the stock top, mm in
+   * sheet coordinates. */
+  z_touch_mm?: [number, number];
+}
+
 /** A T-track slot: one straight slot along one bed axis. The
  * `at_*_mm` coordinate is the slot's fixed position; the
  * `from_*_mm` / `to_*_mm` pair is its run. A slot whose
@@ -174,6 +230,12 @@ export interface Preferences {
    * false = shelf/bbox packing byte-identical; true = polygon
    * nesting adjudicated against shelf (never silently worse). */
   true_shape_nesting?: boolean;
+  /** Stock-zero probe opt-in (v428stockprobe): absent/false
+   * = no probe program (byte-identical outputs); an object
+   * opts in with every probe dimension named. Home
+   * preferences may carry the shop's probe; the --config
+   * file wins, explicit false turns it off. */
+  stock_probe?: StockProbeConfig | false;
   /** The per-layer cut direction (F11): "climb" (the
    * generator's convention) or "conventional" (every loop
    * the other way round). Validated and carried for the
@@ -352,6 +414,9 @@ export interface RunConfig {
   /** True-shape nesting opt-in (v428trueshapenest), same
    * shape as Preferences.true_shape_nesting. */
   true_shape_nesting?: boolean;
+  /** Stock-zero probe opt-in (v428stockprobe), same shape
+   * as Preferences.stock_probe. */
+  stock_probe?: StockProbeConfig | false;
   /** The per-layer cut direction (F11) — "climb" |
    * "conventional", or null/absent when unconfigured (climb
    * by default, with no key emitted). User-supplied per job
@@ -473,6 +538,11 @@ export interface ResolvedConfig {
    * is shelf packing byte-identical, no nesting record. The
    * default stays OFF regardless of measured yield. */
   true_shape_nesting?: true;
+  /** Stock-zero probe (v428stockprobe): present only when
+   * the config file / preferences opt in with a parameter
+   * object — absent/false carries no key and no probe
+   * program is posted (byte-identical outputs). */
+  stock_probe?: StockProbeConfig;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /

@@ -25,7 +25,7 @@
 // and the posts render in the job's Z-zero frame
 // (docs-v3/z_zero.md).
 
-import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, ZZero } from "./config.ts";
+import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, StockProbeConfig, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
@@ -3072,6 +3072,23 @@ export interface Workholding {
 /** One posted G-code file and its verification stamp (V3.8).
  * verified:false means the file no longer replays the
  * toolpaths — the CLI refuses it (gcode_unverified). */
+/** One posted stock-zero probe program (v428stockprobe):
+ * the separate G38.2 cycle beside a sheet's cutting .nc.
+ * verified = the program parsed through the probe verifier
+ * and its touch/compensation/offset math cross-checked
+ * against the job stock + z_zero frame at post time — NOT a
+ * live-machine claim (the program header labels the Masso
+ * offset-update semantics unproven until dry-run). */
+export interface StockProbeProgramRecord {
+  /** Sheet index on a multi-sheet job; absent single-sheet. */
+  sheet?: number;
+  file: string;
+  generated_at: string;
+  post_id: string;
+  sha256: string;
+  verified: boolean;
+}
+
 export interface GcodeStamp {
   /** F1 slice (b): the sheet this file cuts (0-based, into
    * Job.sheets). Present only on a multi-sheet job — one
@@ -3366,6 +3383,11 @@ export interface ConfigSnapshot {
    * part_grain was supplied, so other snapshots are
    * byte-identical. */
   part_grain?: Record<string, PartGrain>;
+  /** Stock-zero probe config (v428stockprobe), resolved
+   * from the --config file else home preferences. ABSENT
+   * when no probe was configured, so other snapshots are
+   * byte-identical. */
+  stock_probe?: StockProbeConfig;
   cli_flags: Record<string, unknown>;
   config_file: { path: string; sha256: string; contents: unknown } | null;
   home: string | null;
@@ -3495,6 +3517,16 @@ export interface Job {
    * — plan()'s polygon-aware spacing re-check reads them,
    * since interlocked bboxes overlap. */
   nesting?: NestingRecord;
+  /** Stock-zero probe config (v428stockprobe): present only
+   * when the run opted in (config stock_probe) — absent is
+   * no probe program and byte-identical outputs. The post
+   * reads it at `camwise gcode` time; the snapshot carries
+   * the same value. */
+  stock_probe?: StockProbeConfig;
+  /** Posted probe programs (v428stockprobe), one per sheet,
+   * recorded by `camwise gcode` beside the cutting entries.
+   * ABSENT until a probe-configured job posts. */
+  stock_probe_programs?: StockProbeProgramRecord[];
   /** Null until layout() (V4.6) records the spacing it used. */
   spacing: Spacing | null;
   /** Null until layout() (V4.6) suggests the packed sheet. */
