@@ -60,13 +60,13 @@
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/inlay_plug_job.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  rmSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { runProgram } from "../design/run_program.ts";
 import {
-  cmdGcode, cmdPlan, cmdRerun, cmdToolpaths, type CmdCtx,
+  cmdGcode, cmdGuides, cmdPlan, cmdRerun, cmdToolpaths, type CmdCtx,
 } from "./commands.ts";
 import { splitInlayPlugJob } from "./inlay_plug_job.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
@@ -228,6 +228,46 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
         pChosen.tools.map((_: Obj, i: number) => i + 1),
       );
 
+      // Guides on the plug job (v428plugclampguide): clamps
+      // placed in the waste frame clear of the profile kerf
+      // before toolpaths exist, clearance asserted
+      // numerically against the plug outline.
+      const guidesHome = join(root, "home");
+      for (const f of ["machine.json", "clamps.json"]) {
+        copyFileSync(
+          join(REPO, "lib", "pipeline", "testdata", "guides-fixture", f),
+          join(guidesHome, f),
+        );
+      }
+      await cmdGuides(ctx, { job_dir: plugDir });
+      const guidedPlug = readJob(plugDir);
+      const plugClamps = guidedPlug.workholding.clamps as Obj[];
+      expect(plugClamps.length).toBeGreaterThanOrEqual(2);
+      const outline = male.est.bbox_mm as number[];
+      const profileTool = pChosen.tools.find(
+        (t: Obj) => t.kind === "endmill",
+      );
+      for (const clamp of plugClamps) {
+        const [w, d] = clamp.footprint_mm as number[];
+        const rx0 = clamp.x_mm - w! / 2;
+        const ry0 = clamp.y_mm - d! / 2;
+        const rx1 = clamp.x_mm + w! / 2;
+        const ry1 = clamp.y_mm + d! / 2;
+        const dx = Math.max(outline[0]! - rx1, rx0 - outline[2]!);
+        const dy = Math.max(outline[1]! - ry1, ry0 - outline[3]!);
+        const sep = dx > 0 || dy > 0
+          ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0))
+          : Math.max(dx, dy);
+        // Outside the plug, clear of kerf dia + 5 keep-out.
+        expect(sep).toBeGreaterThanOrEqual(
+          profileTool.dia_mm + 5 - 1e-9,
+        );
+      }
+      console.log(
+        `inlay plug e2e guides: clamps ${JSON.stringify(plugClamps.map((c) => [c.x_mm, c.y_mm]))} ` +
+          `outline ${JSON.stringify(outline)}`,
+      );
+
       // Both jobs: toolpaths -> gcode (own .nc + setup packet)
       // -> sim-verify clean on their own stock.
       for (const [name, dir] of [["female", femaleDir], ["plug", plugDir]] as const) {
@@ -260,6 +300,22 @@ describe("inlay plug job split e2e (sign -> female + plug jobs)", () => {
         expect(sim.global.gouge_columns).toBe(0);
         expect(sim.counts.failed_probes).toBe(0);
         expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
+        if (name === "plug") {
+          // Clamp check clean (v428plugclampguide): the
+          // guides-placed clamps clear the flown tool and
+          // holder cylinders, measured by sim verify.
+          expect(sim.clamp_collision.verdict).toBe("pass");
+          expect(sim.clamp_collision.collision_count).toBe(0);
+          expect(sim.clamp_collision.min_clearance_mm)
+            .toBeGreaterThan(0);
+          expect(sim.holder_collision.verdict).toBe("pass");
+          expect(sim.holder_collision.collision_count).toBe(0);
+          console.log(
+            `inlay plug e2e clamp check: tool min clearance ` +
+              `${sim.clamp_collision.min_clearance_mm} mm, holder ` +
+              `${sim.holder_collision.min_clearance_mm} mm`,
+          );
+        }
         // Neither split job excludes ops as separate-stock:
         // each simulates its own stock.
         expect(sim.inlay_pair_sim).toBeUndefined();

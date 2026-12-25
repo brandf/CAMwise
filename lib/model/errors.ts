@@ -175,6 +175,13 @@ export type CamwiseErrorName =
   // holder is the binding constraint), so no clamp can be
   // placed without sitting inside it
   | "guides_clamp_holder_collision"
+  // guides placement on an inlay plug blank
+  // (v428plugclampguide): no slot position places a clamp
+  // outside every plug outline clear of the profile kerf
+  // (tool + holder cylinders) — guides refuse rather than
+  // place a clamp on the plug or in its kerf, or offer
+  // place-by-hand over the released plug
+  | "guides_plug_clamp_collision"
   // tool crib (v428toolcrib): malformed home crib, and a
   // config override naming a tool in no crib
   | "tool_crib_invalid"

@@ -291,6 +291,87 @@ function segRectDist(seg: Chord, rect: readonly [number, number, number, number]
   return best;
 }
 
+/** Chain cut chords into closed outline loops
+ * (v428plugclampguide): greedy endpoint matching at
+ * 0.01 mm, either chord direction, multiple loops. Null
+ * when any chain does not close into a loop of 3+ points
+ * — the caller falls back to the layer's bbox rect, never
+ * a guessed outline. */
+function chainOutlineLoops(chords: readonly Chord[]): Pt[][] | null {
+  if (chords.length === 0) return null;
+  const near = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) <= 0.01;
+  const unused = new Set(chords.map((_, i) => i));
+  const loops: Pt[][] = [];
+  while (unused.size > 0) {
+    const first = unused.values().next().value as number;
+    unused.delete(first);
+    const loop: Pt[] = [chords[first]![0], chords[first]![1]];
+    let advanced = true;
+    while (advanced && !near(loop[loop.length - 1]!, loop[0]!)) {
+      advanced = false;
+      const end = loop[loop.length - 1]!;
+      for (const i of unused) {
+        const [a, b] = chords[i]!;
+        if (near(a, end)) loop.push(b);
+        else if (near(b, end)) loop.push(a);
+        else continue;
+        unused.delete(i);
+        advanced = true;
+        break;
+      }
+    }
+    if (!near(loop[loop.length - 1]!, loop[0]!)) return null;
+    const pts = loop.slice(0, -1).filter((p, i, arr) => {
+      const q = arr[(i + 1) % arr.length]!;
+      return Math.hypot(p.x - q.x, p.y - q.y) > 1e-9;
+    });
+    if (pts.length < 3) return null;
+    loops.push(pts);
+  }
+  return loops;
+}
+
+/** Point in a closed polygon, boundary counting as inside
+ * (a clamp rect touching the plug outline is on the plug). */
+function pointInPolygon(px: number, py: number, poly: readonly Pt[]): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (pointSegDist(px, py, a.x, a.y, b.x, b.y) <= 1e-9) return true;
+    if (
+      (a.y > py) !== (b.y > py) &&
+      px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x
+    ) {
+      hit = !hit;
+    }
+  }
+  return hit;
+}
+
+/** Rect vs filled polygon intersection: a rect corner in
+ * the polygon, a polygon vertex in the rect, or an edge
+ * crossing/touching the rect. The boundary-distance loop
+ * rule alone passes a rect fully inside a large outline —
+ * this is the filled test that rejects it. */
+function rectIntersectsPolygon(
+  rect: readonly [number, number, number, number],
+  poly: readonly Pt[],
+): boolean {
+  const corners: Pt[] = [
+    { x: rect[0], y: rect[1] }, { x: rect[2], y: rect[1] },
+    { x: rect[2], y: rect[3] }, { x: rect[0], y: rect[3] },
+  ];
+  if (corners.some((c) => pointInPolygon(c.x, c.y, poly))) return true;
+  if (poly.some((p) => pointInRect(p.x, p.y, rect))) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    if (segRectDist([a, b], rect) <= 1e-9) return true;
+  }
+  return false;
+}
+
 function pointRectDist(px: number, py: number, rect: readonly [number, number, number, number]): number {
   if (pointInRect(px, py, rect)) return 0.0;
   const dx = Math.max(rect[0] - px, 0.0, px - rect[2]);
@@ -2019,7 +2100,131 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   );
   const candidates = slotCandidates(slots, sheetW, sheetD, footprint, centroids);
 
-  function clears(rect: readonly [number, number, number, number]): boolean {
+  // Plug profile keep-out (v428plugclampguide): an inlay
+  // plug job flies a tabbed profile cut around each plug
+  // outline through the plug stock. The loop rule below is
+  // boundary distance only — a clamp rect fully INSIDE a
+  // large plug outline sits far from every outline segment
+  // and passes, yet it sits on the plug top over the male
+  // v-carve (not loop geometry) and holds the plug the
+  // profile releases; and the loop rule prices the tool
+  // kerf (full dia outward) but not the holder cylinder
+  // (centre one tool radius out, holder radius further)
+  // when a recorded short stickout lets the holder bottom
+  // reach the clamp-box top during the through cut.
+  // Guides-before-toolpaths is the normal order, so the
+  // flown check (COa/COc) has nothing to check yet. A plug
+  // outline is therefore a FILLED keep-out: the clamp rect
+  // must sit outside every plug outline, at least keep_out
+  // + max(kerf dia, tool radius + holder radius when the
+  // stamped holder reaches the box top) from the outline.
+  // No holder stamp: no holder term (dims never invented,
+  // the COc rule); a malformed stamp refuses by name via
+  // flownHolder, exactly as the flown check does. Keyed
+  // on plug profile layers only — female / inlay-off /
+  // normal jobs carry none and place byte-identically.
+  interface PlugKeepOut {
+    layer: string;
+    loops: Pt[][];
+    requiredMm: number;
+    holderReachMm: number;
+    bboxFallback: boolean;
+  }
+  const plugKeepOuts: PlugKeepOut[] = [];
+  {
+    const recorded = job.inlay_pair_job?.role === "plug"
+      ? new Set(job.inlay_pair_job.plug_profile_layers ?? [])
+      : new Set<string>();
+    const boxTop = clampBoxTopMm(job);
+    for (const entry of job.layers ?? []) {
+      if (entry.operation !== "profile") continue;
+      if (!recorded.has(entry.layer) && !entry.layer.endsWith("_PLUG_PROFILE")) {
+        continue;
+      }
+      const chords = cut.profile.get(entry.layer) ?? [];
+      let loops = chainOutlineLoops(chords);
+      let bboxFallback = false;
+      if (loops === null) {
+        const bbox = entry.est?.bbox_mm;
+        if (
+          Array.isArray(bbox) && bbox.length === 4 &&
+          bbox.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+          bbox[2]! > bbox[0]! && bbox[3]! > bbox[1]!
+        ) {
+          loops = [[
+            { x: bbox[0]!, y: bbox[1]! }, { x: bbox[2]!, y: bbox[1]! },
+            { x: bbox[2]!, y: bbox[3]! }, { x: bbox[0]!, y: bbox[3]! },
+          ]];
+          bboxFallback = true;
+        }
+      }
+      if (loops === null) {
+        throw new CamwiseError(
+          "guides_plug_clamp_collision",
+          `plug profile layer ${entry.layer} carries no closed outline in the job DXF ` +
+            "and no usable bbox — guides cannot prove a clamp clear of the plug " +
+            "profile kerf, and will not place one unchecked; re-plan the female " +
+            "job to regenerate the plug job, then re-run guides",
+        );
+      }
+      const planEntry = (guidePlan?.layers ?? []).find(
+        (l) => l.layer === entry.layer,
+      );
+      const tool = planEntry ? planTools.get(planEntry.tool_id) : undefined;
+      const dia = tool?.dia_mm && tool.dia_mm > 0 ? tool.dia_mm : dProfile;
+      let holderReachMm = 0;
+      if (planEntry) {
+        const holder = flownHolder(
+          planEntry.tool_id,
+          planTools as ReadonlyMap<string, { holder?: unknown }>,
+        );
+        if (holder !== null) {
+          const tipMin = typeof entry.floor_z === "number" &&
+              Number.isFinite(entry.floor_z)
+            ? entry.floor_z
+            : boxTop - (entry.depth_total ?? 0);
+          if (tipMin + holder.lengthMm <= boxTop + 1e-9) {
+            holderReachMm = dia / 2 + holder.diaMm / 2;
+          }
+        }
+      }
+      plugKeepOuts.push({
+        layer: entry.layer,
+        loops,
+        requiredMm: keepOut + Math.max(dia, holderReachMm),
+        holderReachMm,
+        bboxFallback,
+      });
+    }
+  }
+  /** The plug keep-out verdict for one clamp rect: the
+   * first plug outline it sits on/inside or within kerf/
+   * holder reach of, with the measured separation, or
+   * null when it clears every plug. */
+  function plugCollision(
+    rect: readonly [number, number, number, number],
+  ): { keepOut: PlugKeepOut; inside: boolean; sepMm: number } | null {
+    for (const ko of plugKeepOuts) {
+      for (const loop of ko.loops) {
+        if (rectIntersectsPolygon(rect, loop)) {
+          return { keepOut: ko, inside: true, sepMm: 0 };
+        }
+        let sep = Infinity;
+        for (let i = 0; i < loop.length; i++) {
+          sep = Math.min(
+            sep,
+            segRectDist([loop[i]!, loop[(i + 1) % loop.length]!], rect),
+          );
+        }
+        if (sep + 1e-9 < ko.requiredMm) {
+          return { keepOut: ko, inside: false, sepMm: sep };
+        }
+      }
+    }
+    return null;
+  }
+
+  function clearsLoops(rect: readonly [number, number, number, number]): boolean {
     for (const { seg } of profileSegs) {
       if (segRectDist(seg, rect) + 1e-9 < cProfile) return false;
     }
@@ -2032,12 +2237,45 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     return true;
   }
 
+  function clears(rect: readonly [number, number, number, number]): boolean {
+    if (!clearsLoops(rect)) return false;
+    if (plugKeepOuts.length > 0 && plugCollision(rect) !== null) return false;
+    return true;
+  }
+
   /** Origin keep-out for a candidate centre: the centre stays
    * at least r_origin from (0, 0) — applied alongside clears()
    * wherever candidates are filtered, so a position that clears
    * every cut but sits on the origin corner is never placed. */
   function clearsOrigin(x: number, y: number): boolean {
     return Math.hypot(x, y) + 1e-9 >= rOrigin;
+  }
+
+  // Plug candidates the filled keep-out forbids although
+  // the loop rules + origin pass (v428plugclampguide):
+  // counted once over every candidate, for the relocation
+  // note and the zero-placement refusal. Empty on any job
+  // without plug profile layers.
+  const plugState: {
+    rejectedEligible: number;
+    first: {
+      cand: Candidate;
+      hit: { keepOut: PlugKeepOut; inside: boolean; sepMm: number };
+    } | null;
+  } = { rejectedEligible: 0, first: null };
+  if (plugKeepOuts.length > 0) {
+    for (const cand of candidates) {
+      const rect: [number, number, number, number] = [
+        cand.x - cand.w / 2, cand.y - cand.d / 2,
+        cand.x + cand.w / 2, cand.y + cand.d / 2,
+      ];
+      const hit = plugCollision(rect);
+      if (hit === null) continue;
+      if (plugState.first === null) plugState.first = { cand, hit };
+      if (clearsLoops(rect) && clearsOrigin(cand.x, cand.y)) {
+        plugState.rejectedEligible++;
+      }
+    }
   }
 
   function edgeDist(cx: number, cy: number): number {
@@ -2259,6 +2497,43 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
           "enlarge the stock, move the parts or slots, or re-plan so a slot position clears the flown path, then re-run guides",
       );
     }
+  }
+  // No clear placement at all on a plug blank
+  // (v428plugclampguide): every slot candidate sits on a
+  // plug, inside its outline, or within the profile kerf /
+  // holder reach — or no candidate reaches the sheet at
+  // all. Refuse by name: the place-by-hand fallback would
+  // invite hand-placing a clamp over the kerf or on the
+  // plug the profile cut releases. (Non-plug jobs keep
+  // the place-by-hand recommendation above; the flown
+  // refusals keep precedence when toolpaths exist.)
+  if (placed.length === 0 && plugKeepOuts.length > 0) {
+    const first = plugState.first;
+    const required = Math.max(...plugKeepOuts.map((ko) => ko.requiredMm));
+    throw new CamwiseError(
+      "guides_plug_clamp_collision",
+      `no clamp position on any real T-track slot clears the plug profile kerf: ` +
+        `plug profile layer(s) ${plugKeepOuts.map((ko) => ko.layer).join(", ")} ` +
+        `release each plug from the plug stock, so a clamp must sit outside every ` +
+        `plug outline at least ${pyFormatFixed(required, 2)} mm from it ` +
+        `(${pyFormatG(keepOut, 6)} mm keep-out + profile kerf/holder reach), never ` +
+        `on a plug — ${candidates.length} candidate position(s) for ${clamp.id} on ` +
+        `the ${pyFormatG(sheetW, 6)}x${pyFormatG(sheetD, 6)} mm plug sheet, ` +
+        `${plugState.rejectedEligible} of them clear the cut loops but sit on/inside ` +
+        `a plug outline or within its kerf/holder reach` +
+        (first !== null
+          ? ` (first: (${pyFormatG(first.cand.x, 6)}, ${pyFormatG(first.cand.y, 6)}) ` +
+            (first.hit.inside
+              ? `sits on/inside ${first.hit.keepOut.layer}`
+              : `is ${pyFormatFixed(first.hit.sepMm, 2)} mm from ${first.hit.keepOut.layer}, ` +
+                `inside its ${pyFormatFixed(first.hit.keepOut.requiredMm, 2)} mm kerf/holder clearance`) +
+            `)`
+          : "") +
+        " — guides will not place a clamp on a plug or in its profile kerf, and " +
+        "place-by-hand over the released plug is not offered; enlarge the plug " +
+        "blank/waste frame (plan with a larger material), move the slots, or " +
+        "record a smaller clamp, then re-run guides on the plug job",
+    );
   }
   // Contact balance for the placed set (see the module
   // docstring, points 2 and 7). The verdict is proven only
@@ -2566,6 +2841,27 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   }
 
   const notes: string[] = [];
+  if (plugKeepOuts.length > 0 && plugState.rejectedEligible > 0 && plugState.first !== null) {
+    const { cand, hit } = plugState.first;
+    notes.push(
+      `Clamp placement avoids the plug profile kerf: ${plugState.rejectedEligible} candidate position(s) that clear the cut loops ` +
+        `sit on/inside a plug outline or within its kerf/holder reach and were rejected ` +
+        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) ` +
+        (hit.inside
+          ? `on/inside ${hit.keepOut.layer}`
+          : `${pyFormatFixed(hit.sepMm, 2)} mm from ${hit.keepOut.layer}, inside its ` +
+            `${pyFormatFixed(hit.keepOut.requiredMm, 2)} mm kerf/holder clearance`) +
+        `); placed clamps sit outside every plug outline, clear of the profile kerf` +
+        (plugKeepOuts.some((ko) => ko.holderReachMm > 0)
+          ? " and the holder cylinder reach"
+          : "") +
+        (plugKeepOuts.some((ko) => ko.bboxFallback)
+          ? ` (bbox outline fallback for ${plugKeepOuts.filter((ko) => ko.bboxFallback).map((ko) => ko.layer).join(", ")}: ` +
+            "the DXF outline does not chain into a closed loop, so its bbox is the keep-out)"
+          : "") +
+        ".",
+    );
+  }
   if (flown !== null && flownState.relocatedTool && flownState.firstToolCollider !== null) {
     const { cand, clearance } = flownState.firstToolCollider;
     const hit = clearance.toolCollider!;

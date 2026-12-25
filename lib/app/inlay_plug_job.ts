@@ -84,7 +84,14 @@
 // neighbouring plugs; a profile that cannot fit refuses
 // inlay_plug_job_plug_profile_oversize by name before any
 // swap. Female job and DXF are byte-identical to the
-// pre-profile split. A pair with toolpaths
+// pre-profile split. Clamp/guide placement on the plug
+// blank (v428plugclampguide): the plug job starts
+// unguided (female workholding and its clamp/holder
+// verdicts never ride in unchecked against the kerf),
+// and guides on the plug job treat each plug outline as
+// a filled keep-out — clamps in the waste frame clear of
+// the profile kerf (tool + holder cylinders), never on a
+// plug, or guides_plug_clamp_collision by name. A pair with toolpaths
 // already generated, or a shape the split cannot prove
 // (malformed sheet assignment, flip registration
 // refused/not-ready, a pair layer on side B,
@@ -1629,7 +1636,10 @@ export function splitInlayPlugJob(args: {
       `to regenerate the pair (this plug job does not rerun alone)`) +
     `; profile cut ${plugProfileNames.join(", ")} flies last with tabs through ` +
     `the full ${fmt(plugStock)} mm plug stock, releasing ${males.length === 1 ? "the plug" : "each plug"} ` +
-    `from the plug stock — sever the tabs by hand, no hand-sawing the plug out` +
+    `from the plug stock — sever the tabs by hand, no hand-sawing the plug out; ` +
+    `run guides on this plug job before toolpaths: clamps sit in the waste frame ` +
+    `clear of the profile kerf, never on a plug (guides refuse by name when no ` +
+    `slot position clears the kerf)` +
     sheetClause + flipClause;
   const keepFlags = ((job.flags ?? []) as string[]).filter(
     (f) => !/^(\[[^\]]+\] )?inlay_pair:/.test(f),
@@ -1756,6 +1766,17 @@ export function splitInlayPlugJob(args: {
     }
   }
   plugJob.z_top = plugStock;
+  // Clamp/guide state never rides into the plug job
+  // (v428plugclampguide): workholding placed for the
+  // female blank (and its clamp/holder collision verdicts)
+  // was never checked against the plug profile kerf, and
+  // a clamp over the kerf gets cut or holds the released
+  // plug. The plug job starts unguided on every shape —
+  // guides run on the plug job place clamps in the waste
+  // frame clear of the kerf, or refuse by name.
+  plugJob.workholding = null;
+  delete plugJob.clamp_collision;
+  delete plugJob.holder_collision;
   plugJob.holes = [];
   plugJob.pocket_count = males.length;
   plugJob.post_process = [];
