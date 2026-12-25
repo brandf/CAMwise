@@ -1704,6 +1704,69 @@ export function buildStockOverlay(
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
+    } else if (l.operation === "countersink") {
+      // Flown countersink (v428countersinkfly): the cone
+      // annulus above the design cone surface is void,
+      // else it reads as oopsie/extra. The void is each
+      // top circle's disc floored by the design surface
+      // zTop - (topR - r)/tan(semi) (loMap; inside the
+      // hole radius the extension reaches the apex, the
+      // drill void owns below). No record = no void: the
+      // cone then fails loudly instead of passing on a
+      // guessed surface.
+      const rec = l.countersink;
+      if (rec) {
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const topR = rec.top_dia_mm / 2;
+        const tanHalf = Math.tan((rec.included_angle_deg / 2) * (Math.PI / 180));
+        const centres = l.loops.map((loop) => {
+          const pts = loopPoints(loop);
+          let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+          for (const q of pts) {
+            xLo = Math.min(xLo, q.x); xHi = Math.max(xHi, q.x);
+            yLo = Math.min(yLo, q.y); yHi = Math.max(yHi, q.y);
+          }
+          return { x: (xLo + xHi) / 2, y: (yLo + yHi) / 2 };
+        });
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const c of centres) {
+          minX = Math.min(minX, c.x - topR); maxX = Math.max(maxX, c.x + topR);
+          minY = Math.min(minY, c.y - topR); maxY = Math.max(maxY, c.y + topR);
+        }
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            let best = Infinity;
+            for (const c of centres) {
+              const r = Math.hypot(cx - c.x, cy - c.y);
+              if (r <= topR) {
+                best = Math.min(best, l.z_top_mm - (topR - r) / tanHalf);
+              }
+            }
+            if (!Number.isFinite(best)) continue;
+            m[j * nx + i] = 1;
+            loMap[(j - vj0) * bboxW + (i - vi0)] = best;
+          }
+        }
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_top_mm - rec.apex_depth_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          loMap,
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
     }
     // Facing layers carry no solid: they remove stock above the
     // part top, which the solid already excludes.

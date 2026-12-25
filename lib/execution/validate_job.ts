@@ -39,7 +39,7 @@ import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 import { validateFlipProbeConfig, validateStockProbeConfig } from "../model/index.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer"] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer", "countersink"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
 // the validator must accept every reason the generator can emit,
 // or a job that hits one fails validation. "orphan_island",

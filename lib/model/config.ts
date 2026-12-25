@@ -87,6 +87,16 @@ export interface ChamferFlyConfig {
   angle_tolerance_deg?: number;
 }
 
+/** Modeled hole countersink fly (v428countersinkfly):
+ * sibling of chamfer with the same shape and the same
+ * V-bit selection rule — opt-in only, absent/false =
+ * prior classification byte-identical (countersink in
+ * the drill-press post-processing plan). fly=true asks
+ * the classifier to measure each modeled cone against
+ * its coaxial hole and fly it with a matching config/
+ * crib V-bit; with neither, countersink_not_flown. */
+export type CountersinkFlyConfig = ChamferFlyConfig;
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -342,6 +352,11 @@ export interface Preferences {
    * absent/false = prior classification byte-identical;
    * {fly:true} detects + flies with a config/crib V-bit. */
   chamfer?: ChamferFlyConfig | false;
+  /** Modeled hole countersink fly opt-in
+   * (v428countersinkfly): absent/false = prior
+   * classification byte-identical; {fly:true} detects +
+   * flies with a config/crib V-bit. */
+  countersink?: CountersinkFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -558,6 +573,10 @@ export interface RunConfig {
   /** Modeled edge chamfer fly opt-in (v428chamferdetect),
    * same shape as Preferences.chamfer. */
   chamfer?: ChamferFlyConfig | false;
+  /** Modeled hole countersink fly opt-in
+   * (v428countersinkfly), same shape as
+   * Preferences.countersink. */
+  countersink?: CountersinkFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -646,6 +665,11 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   chamfer_fly?: ChamferFlyConfig;
+  /** Modeled hole countersink fly (v428countersinkfly):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  countersink_fly?: CountersinkFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

@@ -5332,6 +5332,99 @@ export function buildChamfer(
   }];
 }
 
+/** Countersink pass (v428countersinkfly): one V-bit
+ * plunge per hole centre, axis on the hole axis, tip to
+ * the cone apex (apex_depth below the top face) so the
+ * bit cone lands exactly on the modeled cone. Runs
+ * after the drill (toolplan rank), so the tip travels
+ * in the drilled hole below the cone. Refuses by name
+ * when the est record is missing/hostile, the tool is
+ * not the est V-bit, the bit cannot reach the cone top
+ * radius, or centres do not match the top circles. */
+export function buildCountersink(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+): ToolpathEntry[] {
+  if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
+    fail("tool_not_vbit", `Countersink layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
+  }
+  assertToolMagnitude(tool, true);
+  const rec = layer.est?.countersink as unknown as {
+    hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
+    included_angle_deg?: unknown; apex_depth_mm?: unknown;
+  } | undefined;
+  const topDia = rec?.top_dia_mm;
+  const depth = rec?.depth_mm;
+  const apexDepth = rec?.apex_depth_mm;
+  const holeDia = rec?.hole_dia_mm;
+  if (
+    typeof topDia !== "number" || !Number.isFinite(topDia) || topDia <= 0 || topDia > 1000 ||
+    typeof depth !== "number" || !Number.isFinite(depth) || depth <= 0 || depth > 1000 ||
+    typeof apexDepth !== "number" || !Number.isFinite(apexDepth) || apexDepth < depth || apexDepth > 1000 ||
+    typeof holeDia !== "number" || !Number.isFinite(holeDia) || holeDia <= 0 || holeDia >= topDia
+  ) {
+    fail(
+      "countersink_record_missing",
+      `Countersink layer ${layer.layer} carries no usable est.countersink record (hole/top/depth/apex) — refusing to guess the cone geometry`,
+    );
+  }
+  const angle = tool.angle_deg;
+  if (
+    typeof layer.est?.vbit_angle_deg === "number" &&
+    Math.abs(layer.est!.vbit_angle_deg! - angle) > 0.01
+  ) {
+    fail(
+      "countersink_tool_mismatch",
+      `Countersink layer ${layer.layer} was classified for a ${layer.est!.vbit_angle_deg} deg V-bit, plan tool ${tool.id} is ${angle} deg`,
+    );
+  }
+  if (topDia / 2 > tool.dia_mm / 2 + 1e-9) {
+    fail(
+      "countersink_beyond_reach",
+      `Countersink layer ${layer.layer}: cone top dia ${topDia} mm needs bit radius ${(topDia / 2).toFixed(2)} mm, tool ${tool.id} dia ${tool.dia_mm} mm gives ${(tool.dia_mm / 2).toFixed(2)} mm`,
+    );
+  }
+  const centres = (layer.centres ?? [])
+    .map(([x, y]) => ({ x, y }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (!centres.length) {
+    fail("countersink_no_centres", `Countersink layer ${layer.layer} has no hole centres in job.json`);
+  }
+  if (loops.length && loops.length !== centres.length) {
+    fail(
+      "countersink_centres_mismatch",
+      `Countersink layer ${layer.layer} carries ${centres.length} centres but ${loops.length} top circles — refusing to guess which holes fly`,
+    );
+  }
+  const zTop = part.top_z - layer.start_depth;
+  const zTip = zTop - apexDepth;
+  const moves: Move[] = [];
+  for (const c of centres) {
+    moves.push(mvRapid(c.x, c.y, clearanceZ));
+    moves.push(mvFeed(c.x, c.y, zTip));
+    moves.push(mvRapid(c.x, c.y, clearanceZ));
+  }
+  return [{
+    operation: "countersink",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zTop),
+    z_bottom_mm: r3(zTip),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `countersink V-bit ${angle}° dia ${tool.dia_mm} mm; hole D${holeDia} cone top D${topDia} ` +
+      `depth ${depth} mm, tip plunged on the hole axis to the cone apex ${apexDepth} mm below the top face`,
+    ],
+  }];
+}
+
 /** V-carve pass generation (V4.16 slices A + B): one ToolpathEntry
  * per centerline chain run, plus flat-bottom clearing where the
  * outline is wider than the bit at full depth. The bit rapids to
@@ -7765,6 +7858,17 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           fail("chamfer_side_b_unsupported", `Chamfer layer ${jl.layer} is marked bottom/side-B — bottom-edge chamfers are not flown in this slice`);
         }
         made = buildChamfer(jl, pl, tool, part, clearanceZ, cutLoops);
+      }
+      else if (pl.operation === "countersink") {
+        // Top countersink flies from side A only; a stored
+        // bottom/B countersink layer is refused by name
+        // (the classifier never emits one — bottom
+        // countersinks are named countersink_not_flown,
+        // side-B work).
+        if (jl.side === "bottom" || pl.side === "B") {
+          fail("countersink_side_b_unsupported", `Countersink layer ${jl.layer} is marked bottom/side-B — bottom countersinks are not flown in this slice`);
+        }
+        made = buildCountersink(jl, pl, tool, part, clearanceZ, cutLoops);
       }
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);

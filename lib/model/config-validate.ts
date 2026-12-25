@@ -778,7 +778,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer",
+  "finish_constant_scallop_mm", "chamfer", "countersink",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -1241,42 +1241,45 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         );
       }
       out[key] = value;
-    } else if (key === "chamfer") {
-      // Modeled edge chamfer fly (v428chamferdetect):
-      // opt-in only. false = off; an object must name
-      // fly true/false, and a config V-bit names BOTH
-      // angle and diameter (a half-named bit is invented
-      // tool data) — hostile values refuse by name.
+    } else if (key === "chamfer" || key === "countersink") {
+      // Modeled edge chamfer fly (v428chamferdetect) and
+      // modeled hole countersink fly
+      // (v428countersinkfly), sibling keys with one
+      // validation rule: opt-in only. false = off; an
+      // object must name fly true/false, and a config
+      // V-bit names BOTH angle and diameter (a
+      // half-named bit is invented tool data) — hostile
+      // values refuse by name.
       if (value !== false) {
         if (!isObj(value)) {
           configFail(
-            `${where}: chamfer_invalid: 'chamfer' must be false or an object {fly, vbit_angle_deg?, vbit_dia_mm?, angle_tolerance_deg?}, got ${JSON.stringify(value)}`,
+            `${where}: ${key}_invalid: '${key}' must be false or an object {fly, vbit_angle_deg?, vbit_dia_mm?, angle_tolerance_deg?}, got ${JSON.stringify(value)}`,
           );
         }
-        checkKeys(value, CHAMFER_KEYS, new Set(["fly"]), `${where}: chamfer`);
+        checkKeys(value, CHAMFER_KEYS, new Set(["fly"]), `${where}: ${key}`);
         if (typeof value["fly"] !== "boolean") {
           configFail(
-            `${where}: chamfer_fly_invalid: 'chamfer.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+            `${where}: ${key}_fly_invalid: '${key}.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
           );
         }
         const hasAngle = "vbit_angle_deg" in value;
         const hasDia = "vbit_dia_mm" in value;
         if (hasAngle !== hasDia) {
           configFail(
-            `${where}: chamfer_vbit_incomplete: 'chamfer.vbit_angle_deg' and 'chamfer.vbit_dia_mm' must be named together (a half-named V-bit would invent tool data)`,
+            `${where}: ${key}_vbit_incomplete: '${key}.vbit_angle_deg' and '${key}.vbit_dia_mm' must be named together (a half-named V-bit would invent tool data)`,
           );
         }
         if (hasAngle) {
           const a = value["vbit_angle_deg"];
           if (!isNum(a) || a <= 0 || a >= 180) {
             configFail(
-              `${where}: chamfer_vbit_angle_invalid: 'chamfer.vbit_angle_deg' must be a number in (0, 180), got ${JSON.stringify(a)}`,
+              `${where}: ${key}_vbit_angle_invalid: '${key}.vbit_angle_deg' must be a number in (0, 180), got ${JSON.stringify(a)}`,
             );
           }
           const d = value["vbit_dia_mm"];
           if (!isNum(d) || d <= 0 || d > 1000) {
             configFail(
-              `${where}: chamfer_vbit_dia_invalid: 'chamfer.vbit_dia_mm' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
+              `${where}: ${key}_vbit_dia_invalid: '${key}.vbit_dia_mm' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
             );
           }
         }
@@ -1284,7 +1287,7 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
           const t = value["angle_tolerance_deg"];
           if (!isNum(t) || t < 0 || t > 45) {
             configFail(
-              `${where}: chamfer_angle_tolerance_invalid: 'chamfer.angle_tolerance_deg' must be a number in [0, 45], got ${JSON.stringify(t)}`,
+              `${where}: ${key}_angle_tolerance_invalid: '${key}.angle_tolerance_deg' must be a number in [0, 45], got ${JSON.stringify(t)}`,
             );
           }
         }
@@ -1496,6 +1499,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
   if (validated["chamfer"] !== undefined) {
     config.chamfer = validated["chamfer"] as RunConfig["chamfer"];
+  }
+  if (validated["countersink"] !== undefined) {
+    config.countersink = validated["countersink"] as RunConfig["countersink"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -1765,6 +1771,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.chamfer.fly
   ) {
     base.chamfer_fly = { ...prefs.chamfer };
+  }
+  // Modeled hole countersink fly (v428countersinkfly):
+  // same opt-in resolution as chamfer — config file
+  // wins over preferences, absent carries no key.
+  const fileCountersink = file?.countersink;
+  if (fileCountersink !== undefined) {
+    if (fileCountersink !== false && fileCountersink.fly) {
+      base.countersink_fly = { ...fileCountersink };
+    }
+  } else if (
+    prefs?.countersink !== undefined &&
+    prefs.countersink !== false &&
+    prefs.countersink.fly
+  ) {
+    base.countersink_fly = { ...prefs.countersink };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

@@ -138,6 +138,18 @@ export type JobLayerGeometry = {
    * Absent when the record is missing/hostile (the sim
    * then fails the layer by name, never guesses). */
   chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number };
+  /** Modeled hole countersink (v428countersinkfly): the
+   * validated est.countersink record on a countersink
+   * layer — hole/top dia, cone depth, included angle,
+   * apex depth. The layer loops are the cone top
+   * circles; z_top_mm is the part top and z_bottom_mm
+   * the cone bottom (floor_z). Absent when the record
+   * is missing/hostile (the sim then fails the layer
+   * by name, never guesses). */
+  countersink?: {
+    hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
+    included_angle_deg: number; apex_depth_mm: number;
+  };
 };
 
 export type LoadedJobGeometry = {
@@ -455,6 +467,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
       chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown };
+      countersink?: {
+        hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
+        included_angle_deg?: unknown; apex_depth_mm?: unknown;
+      };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
     // finite positive width/height bounded by the layer's
@@ -474,6 +490,33 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             width_mm: chRaw.width_mm,
             height_mm: chRaw.height_mm,
             tip_margin_mm: chRaw.tip_margin_mm,
+          }
+        : undefined;
+    // Countersink record plausibility
+    // (v428countersinkfly): finite positive hole<top,
+    // depth bounded by the layer z span, apex at/below
+    // the cone bottom — anything else is no record
+    // (sim fails by name).
+    const csRaw = est?.countersink;
+    const countersinkRec =
+      jl.operation === "countersink" &&
+      typeof csRaw?.hole_dia_mm === "number" && Number.isFinite(csRaw.hole_dia_mm) &&
+      csRaw.hole_dia_mm > 0 && csRaw.hole_dia_mm <= 1000 &&
+      typeof csRaw?.top_dia_mm === "number" && Number.isFinite(csRaw.top_dia_mm) &&
+      csRaw.top_dia_mm > csRaw.hole_dia_mm && csRaw.top_dia_mm <= 1000 &&
+      typeof csRaw?.depth_mm === "number" && Number.isFinite(csRaw.depth_mm) &&
+      csRaw.depth_mm > 0 && csRaw.depth_mm <= 1000 &&
+      typeof csRaw?.included_angle_deg === "number" && Number.isFinite(csRaw.included_angle_deg) &&
+      csRaw.included_angle_deg > 0 && csRaw.included_angle_deg < 180 &&
+      typeof csRaw?.apex_depth_mm === "number" && Number.isFinite(csRaw.apex_depth_mm) &&
+      csRaw.apex_depth_mm >= csRaw.depth_mm && csRaw.apex_depth_mm <= 1000 &&
+      csRaw.depth_mm <= zTop - floorZ + 0.01
+        ? {
+            hole_dia_mm: csRaw.hole_dia_mm,
+            top_dia_mm: csRaw.top_dia_mm,
+            depth_mm: csRaw.depth_mm,
+            included_angle_deg: csRaw.included_angle_deg,
+            apex_depth_mm: csRaw.apex_depth_mm,
           }
         : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
@@ -522,6 +565,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(inlayRole ? { inlay_role: inlayRole } : {}),
       ...(inlayPlug ? { inlay_plug: true } : {}),
       ...(chamferRec ? { chamfer: chamferRec } : {}),
+      ...(countersinkRec ? { countersink: countersinkRec } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

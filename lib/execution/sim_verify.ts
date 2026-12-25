@@ -603,6 +603,50 @@ export function fillChamfer(
   }
 }
 
+/** Fill a flown countersink into F
+ * (v428countersinkfly): for every column in the cone
+ * annulus (hole radius <= r <= top radius about the
+ * hole axis), F = min(F, design cone surface, V-bit
+ * groove surface). The design surface is
+ * zTop - (topR - r)/tan(semi) from the measured
+ * record; the groove is the bit cone plunged on axis
+ * to the apex, floor apexZ + r/tan(tool half) capped
+ * at zTop. Both derive from the layer's measured
+ * record + the plan tool, never from the moves, so a
+ * generator plunge-depth error still reads as
+ * gouge/uncut. Inside the hole radius the drill fill
+ * owns the column. */
+export function fillCountersink(
+  grid: DexelGrid, F: Float32Array, cx: number, cy: number,
+  holeDiaMm: number, topDiaMm: number, includedDeg: number,
+  apexDepthMm: number, toolAngleDeg: number, zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  const topR = topDiaMm / 2;
+  const holeR = holeDiaMm / 2;
+  const tanDesign = Math.tan((includedDeg / 2) * (Math.PI / 180));
+  const tanTool = Math.tan((toolAngleDeg / 2) * (Math.PI / 180));
+  if (!(tanDesign > 0) || !(tanTool > 0) || !(topR > holeR)) return;
+  const apexZ = zTopMm - apexDepthMm;
+  const [i0, i1] = colsInSpan(grid, cx - topR, cx + topR);
+  const [j0, j1] = rowsInSpan(grid, cy - topR, cy + topR);
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      if (i < 0 || i >= nx) continue;
+      const x = x0 + (i + 0.5) * pitch;
+      const r = Math.hypot(x - cx, y - cy);
+      if (r < holeR || r > topR) continue;
+      const design = zTopMm - (topR - r) / tanDesign;
+      const groove = Math.min(zTopMm, apexZ + r / tanTool);
+      const fl = Math.min(design, groove);
+      const idx = row + i;
+      if (fl < F[idx]) F[idx] = fl;
+    }
+  }
+}
+
 /** The x-interval of a toolpath segment's capsule (the segment
  * dilated by R) on the horizontal line y = cy, or null when the
  * capsule does not reach that row. The interval's endpoints are
@@ -1591,6 +1635,63 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             if (!res.probes) res.note = "no probe point fits (chamfer band too narrow for the probe lattice)";
+          }
+        } else if (op === "countersink") {
+          // Flown countersink (v428countersinkfly): the
+          // intended surface is the design cone annulus
+          // plus the V-bit groove (fillCountersink, from
+          // the measured record + plan tool — never the
+          // moves). Probes sit mid-annulus against the
+          // design surface. A missing record/tool fails
+          // by name rather than passing uncut.
+          const rec = jl.countersink;
+          const vbitEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "v-bit" && typeof t.angleDeg === "number";
+          });
+          const tool = vbitEntry ? tools.get(vbitEntry.tool_id) : undefined;
+          if (!rec) {
+            fail("countersink_record_missing", `countersink layer ${jl.layer} carries no usable est.countersink record`);
+          } else if (!vbitEntry || !tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
+            fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
+          } else {
+            const zTop = vbitEntry.z_top_mm;
+            const toolAngleDeg = tool.angleDeg;
+            const tanDesign = Math.tan((rec.included_angle_deg / 2) * (Math.PI / 180));
+            jl.loops.forEach((loop, li) => {
+              if (!loop.closed || skipped.has(li)) return;
+              const pts = loopPtsFineList[li]!;
+              let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+              for (const q of pts) {
+                xLo = Math.min(xLo, q.x); xHi = Math.max(xHi, q.x);
+                yLo = Math.min(yLo, q.y); yHi = Math.max(yHi, q.y);
+              }
+              const cx = (xLo + xHi) / 2;
+              const cy = (yLo + yHi) / 2;
+              fillCountersink(
+                grid, F, cx, cy,
+                rec.hole_dia_mm, rec.top_dia_mm, rec.included_angle_deg,
+                rec.apex_depth_mm, toolAngleDeg, zTop,
+              );
+              const holeR = rec.hole_dia_mm / 2;
+              const topR = rec.top_dia_mm / 2;
+              const rMid = (holeR + topR) / 2;
+              const expFloor = zTop - (topR - rMid) / tanDesign;
+              for (let k = 0; k < 8; k++) {
+                const a = (k * Math.PI) / 4;
+                const p = { x: cx + rMid * Math.cos(a), y: cy + rMid * Math.sin(a) };
+                const h = heightAt(grid, p.x, p.y);
+                res.probes++;
+                if (h > expFloor + tol) {
+                  res.failed++;
+                  if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+                  if (process.env.SIM_VERIFY_DEBUG) {
+                    console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                  }
+                }
+              }
+            });
+            if (!res.probes) res.note = "no probe point fits (countersink annulus too narrow)";
           }
         } else if (op === "profile") {
           // Through-cut slots are centred on the outline; outer

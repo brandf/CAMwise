@@ -331,7 +331,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink";
 
 /** One rib/boss island inside a pocket (V4.24 slice 8): the
  * V3 per-island record shape (step_to_vcarve.py, finding-6
@@ -2339,6 +2339,27 @@ export interface LayerEstimate {
     included_angle_deg: number;
     tip_margin_mm: number;
     contour_source: string;
+    tool_source: string;
+  };
+  /** Modeled hole countersink (v428countersinkfly):
+   * present only on a COUNTERSINK layer the opt-in
+   * classifier emitted. hole_dia_mm is the coaxial
+   * cylindrical hole, top_dia_mm the cone opening at
+   * the top face, depth_mm the cone's vertical span,
+   * included_angle_deg twice the cone semi-angle (the
+   * V-bit included angle that matches), apex_depth_mm
+   * how far below the top face the bit tip flies (the
+   * cone apex on the hole axis), tool_source where the
+   * bit data came from (config / tool crib — never
+   * invented). The layer loops are the cone top
+   * circles; centres are the hole axes. Absent on
+   * every other layer. */
+  countersink?: {
+    hole_dia_mm: number;
+    top_dia_mm: number;
+    depth_mm: number;
+    included_angle_deg: number;
+    apex_depth_mm: number;
     tool_source: string;
   };
   /** V-carve inlay pair (v428inlaypair): present only on the

@@ -144,7 +144,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, InlayPairConfig, ResolvedConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, InlayPairConfig, ResolvedConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -262,6 +262,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * chamfer in classifySolids. */
   chamferFly?: ChamferFlyConfig | null;
+  /** Modeled hole countersink fly (v428countersinkfly):
+   * the opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved from
+   * config countersink in classifySolids. */
+  countersinkFly?: CountersinkFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -9103,6 +9108,98 @@ async function classifySolid(
     topInner = [];
   }
 
+
+  // Shared V-bit selection (v428chamferdetect, reused by
+  // v428countersinkfly — one tool-selection rule, never
+  // forked): config-named bit first, else the tool crib;
+  // included angle within tolerance and bit radius
+  // reaching needRadius(angle). Tool data is never invented:
+  // no match returns the named not-flown remedy.
+  const selectVBit = (args: {
+    cfg: ChamferFlyConfig;
+    included: number;
+    needRadius: (angle: number) => number;
+    feature: string;
+    configKey: string;
+    reachPhrase: (angle: number) => string;
+  }): {
+    tool: { angle: number; dia: number; source: string } | null;
+    notFlown: string | null;
+  } => {
+    const angleTol = args.cfg.angle_tolerance_deg ?? 2;
+    const reach = (angle: number, dia: number): boolean =>
+      args.needRadius(angle) <= dia / 2 + 1e-9;
+    if (
+      typeof args.cfg.vbit_angle_deg === "number" &&
+      typeof args.cfg.vbit_dia_mm === "number"
+    ) {
+      const a = args.cfg.vbit_angle_deg;
+      const d = args.cfg.vbit_dia_mm;
+      if (Math.abs(a - args.included) > angleTol) {
+        return {
+          tool: null,
+          notFlown:
+            `config V-bit included angle ${pyFormatFixed(a, 1)} deg does not match the ` +
+            `measured ${pyFormatFixed(args.included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg — ` +
+            `name a ${pyFormatFixed(args.included, 0)} deg V-bit in config ${args.configKey}.vbit_angle_deg/vbit_dia_mm or the tool crib`,
+        };
+      }
+      if (!reach(a, d)) {
+        return {
+          tool: null,
+          notFlown:
+            `${args.feature} is wider than the config V-bit reach: ${args.reachPhrase(a)}, ` +
+            `bit dia ${fmt(d)} mm gives ${fmt(d / 2)} mm — name a larger-diameter V-bit`,
+        };
+      }
+      return { tool: { angle: a, dia: d, source: "config" }, notFlown: null };
+    }
+    const cribBits = (opts.toolCrib?.tools ?? []).filter(
+      (t) => t.kind === "v-bit" && typeof t.angle_deg === "number",
+    );
+    const matching = cribBits
+      .filter((t) => Math.abs(t.angle_deg! - args.included) <= angleTol)
+      .sort((x, y) => x.dia_mm - y.dia_mm);
+    const reaching = matching.find((t) => reach(t.angle_deg!, t.dia_mm));
+    if (reaching) {
+      return {
+        tool: {
+          angle: reaching.angle_deg!,
+          dia: reaching.dia_mm,
+          source: `tool crib ${reaching.id}`,
+        },
+        notFlown: null,
+      };
+    }
+    if (matching.length) {
+      const t = matching[matching.length - 1]!;
+      return {
+        tool: null,
+        notFlown:
+          `${args.feature} is wider than the crib V-bit reach: ${args.reachPhrase(t.angle_deg!)}, ` +
+          `largest matching crib bit ${t.id} dia ${fmt(t.dia_mm)} mm gives ${fmt(t.dia_mm / 2)} mm — ` +
+          `record a larger-diameter V-bit in the crib or name one in config`,
+      };
+    }
+    if (cribBits.length) {
+      return {
+        tool: null,
+        notFlown:
+          `no V-bit in the tool crib matches the measured included angle ` +
+          `${pyFormatFixed(args.included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg ` +
+          `(crib angles ${cribBits.map((t) => pyFormatFixed(t.angle_deg!, 0)).join("/")}) — ` +
+          `record a matching V-bit in the crib or name one in config ${args.configKey}.vbit_angle_deg/vbit_dia_mm`,
+      };
+    }
+    return {
+      tool: null,
+      notFlown:
+        `no V-bit named in config and none in the tool crib — name a ` +
+        `${pyFormatFixed(args.included, 0)} deg V-bit in config ${args.configKey}.vbit_angle_deg/vbit_dia_mm ` +
+        `or record one in the tool crib (tool data is never invented)`,
+    };
+  };
+
   // ---- modeled edge chamfer (v428chamferdetect): opt-in
   // only (config chamfer.fly=true; default off leaves every
   // flag/layer byte-identical). A straight top-edge chamfer
@@ -9274,68 +9371,18 @@ async function classifySolid(
           `face ${pyFormatFixed(faceAngle, 1)} deg from vertical, included angle ` +
           `${pyFormatFixed(included, 1)} deg, contour from the top face outer wire, ` +
           `profile corrected to the wall outline`;
-        // Tool selection: config-named bit first, else the
-        // crib. Never invented.
-        let tool: { angle: number; dia: number; source: string } | null = null;
-        let notFlown: string | null = null;
-        const reach = (angle: number, dia: number): boolean =>
-          (height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180) <=
-          dia / 2 + 1e-9;
-        if (
-          typeof flyCfg.vbit_angle_deg === "number" &&
-          typeof flyCfg.vbit_dia_mm === "number"
-        ) {
-          const a = flyCfg.vbit_angle_deg;
-          const d = flyCfg.vbit_dia_mm;
-          if (Math.abs(a - included) > angleTol) {
-            notFlown =
-              `config V-bit included angle ${pyFormatFixed(a, 1)} deg does not match the ` +
-              `measured ${pyFormatFixed(included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg — ` +
-              `name a ${pyFormatFixed(included, 0)} deg V-bit in config chamfer.vbit_angle_deg/vbit_dia_mm or the tool crib`;
-          } else if (!reach(a, d)) {
-            notFlown =
-              `chamfer is wider than the config V-bit reach: height ${fmt(height)} mm + tip margin ` +
-              `${fmt(tipMargin)} mm at ${pyFormatFixed(a, 1)} deg needs radius ` +
-              `${fmt((height + tipMargin) * Math.tan(((a / 2) * Math.PI) / 180))} mm, ` +
-              `bit dia ${fmt(d)} mm gives ${fmt(d / 2)} mm — name a larger-diameter V-bit`;
-          } else {
-            tool = { angle: a, dia: d, source: "config" };
-          }
-        } else {
-          const cribBits = (opts.toolCrib?.tools ?? []).filter(
-            (t) => t.kind === "v-bit" && typeof t.angle_deg === "number",
-          );
-          const matching = cribBits
-            .filter((t) => Math.abs(t.angle_deg! - included) <= angleTol)
-            .sort((x, y) => x.dia_mm - y.dia_mm);
-          const reaching = matching.find((t) => reach(t.angle_deg!, t.dia_mm));
-          if (reaching) {
-            tool = {
-              angle: reaching.angle_deg!,
-              dia: reaching.dia_mm,
-              source: `tool crib ${reaching.id}`,
-            };
-          } else if (matching.length) {
-            const t = matching[matching.length - 1]!;
-            notFlown =
-              `chamfer is wider than the crib V-bit reach: height ${fmt(height)} mm + tip margin ` +
-              `${fmt(tipMargin)} mm at ${pyFormatFixed(t.angle_deg!, 1)} deg needs radius ` +
-              `${fmt((height + tipMargin) * Math.tan(((t.angle_deg! / 2) * Math.PI) / 180))} mm, ` +
-              `largest matching crib bit ${t.id} dia ${fmt(t.dia_mm)} mm gives ${fmt(t.dia_mm / 2)} mm — ` +
-              `record a larger-diameter V-bit in the crib or name one in config`;
-          } else if (cribBits.length) {
-            notFlown =
-              `no V-bit in the tool crib matches the measured included angle ` +
-              `${pyFormatFixed(included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg ` +
-              `(crib angles ${cribBits.map((t) => pyFormatFixed(t.angle_deg!, 0)).join("/")}) — ` +
-              `record a matching V-bit in the crib or name one in config chamfer.vbit_angle_deg/vbit_dia_mm`;
-          } else {
-            notFlown =
-              `no V-bit named in config and none in the tool crib — name a ` +
-              `${pyFormatFixed(included, 0)} deg V-bit in config chamfer.vbit_angle_deg/vbit_dia_mm ` +
-              `or record one in the tool crib (tool data is never invented)`;
-          }
-        }
+        const { tool, notFlown } = selectVBit({
+          cfg: flyCfg,
+          included,
+          needRadius: (angle) =>
+            (height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180),
+          feature: "chamfer",
+          configKey: "chamfer",
+          reachPhrase: (angle) =>
+            `height ${fmt(height)} mm + tip margin ${fmt(tipMargin)} mm at ` +
+            `${pyFormatFixed(angle, 1)} deg needs radius ` +
+            `${fmt((height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180))} mm`,
+        });
         if (tool === null) {
           flags.push(
             `chamfer_not_flown: ${measured} — NOT FLOWN: ${notFlown}; ` +
@@ -9401,6 +9448,253 @@ async function classifySolid(
             `not a straight chamfer — a V-bit cannot fly a roundover`,
         );
       }
+    }
+  }
+
+  // ---- modeled hole countersink (v428countersinkfly):
+  // opt-in only (config countersink.fly=true; default off
+  // leaves every flag/layer byte-identical). A countersink
+  // is a vertical cone face opening on the top face,
+  // widening upward from a coaxial cylindrical hole: cone
+  // top dia from the face bbox, depth from its Z span,
+  // included angle twice the semi-angle, narrow dia =
+  // top dia - 2*depth*tan(semi) must meet the hole dia.
+  // It flies only with a config/crib V-bit matching the
+  // included angle within tolerance and reaching the cone
+  // top radius (the shared selectVBit rule); the bit
+  // plunges on the hole axis to the cone apex, after the
+  // drill and before the profile. Bottom countersink,
+  // no/mismatched/wider-than-reach tool: named
+  // countersink_not_flown, post entry stands. Flat
+  // counterbore/spotface, taper/reamer (no coaxial
+  // cylinder), clipped cone (edge/pocket overlap), cone
+  // not opening on the top face or not meeting the hole:
+  // countersink_ambiguous named, no layer guessed.
+  interface CountersinkDetection {
+    cx: number;
+    cy: number;
+    holeDiaMm: number;
+    topDiaMm: number;
+    depthMm: number;
+    includedDeg: number;
+    apexDepthMm: number;
+    toolAngleDeg: number;
+    toolDiaMm: number;
+    toolSource: string;
+    layerName: string;
+  }
+  const countersinkDetections: CountersinkDetection[] = [];
+  const countersinkFaces = new Set<FaceRec>();
+  if (opts.countersinkFly?.fly) {
+    const flyCfg = opts.countersinkFly;
+    const ambiguous = (why: string): void => {
+      flags.push(
+        `countersink_ambiguous: ${why}; no countersink layer proposed (named, not guessed; opt out with config countersink.fly=false)`,
+      );
+    };
+    const notFlownFlag = (measured: string, why: string): void => {
+      flags.push(
+        `countersink_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+          `the countersink stays in the post-processing plan`,
+      );
+    };
+    // Flat counterbore / spotface: a wider coaxial drill
+    // over a thru hole is already flown as drill layers —
+    // name it as not-a-cone so the opt-in census is
+    // complete, never propose a countersink for it.
+    const counterboreNamed = new Set<string>();
+    for (const w of holes) {
+      for (const h of holes) {
+        if (w === h || w.dia <= h.dia) continue;
+        if (Math.abs(w.cx - h.cx) >= 0.05 || Math.abs(w.cy - h.cy) >= 0.05) continue;
+        if (Math.abs(w.z1 - zmax) >= 0.05 || w.z0 <= zmin + 0.05) continue;
+        if (h.kind !== "thru") continue;
+        const key = `${fmt(h.cx)},${fmt(h.cy)}`;
+        if (counterboreNamed.has(key)) continue;
+        counterboreNamed.add(key);
+        ambiguous(
+          `flat counterbore/spotface D${fmt(w.dia)} depth ${fmt(zmax - w.z0)} mm over hole ` +
+            `D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) — a flat floor, not a countersink cone; ` +
+            `the counterbore drills as classified`,
+        );
+      }
+    }
+    for (const info of nonprismInfo) {
+      if (info.kind !== "taper") continue;
+      const cx = info.cx ?? info.face.center.x;
+      const cy = info.cy ?? info.face.center.y;
+      const z0 = info.z0 ?? info.face.bbox.zmin;
+      const z1 = info.z1 ?? info.face.bbox.zmax;
+      const semi = info.semiAngleDeg ?? 0;
+      const included = 2 * semi;
+      const depth = z1 - z0;
+      const fb = info.face.bbox;
+      const bw = fb.xmax - fb.xmin;
+      const bh = fb.ymax - fb.ymin;
+      const wideR = Math.max(bw, bh) / 2;
+      const tanHalf = Math.tan((semi * Math.PI) / 180);
+      const narrowDia = 2 * (wideR - depth * tanHalf);
+      const atTop = Math.abs(z1 - zmax) <= 0.06;
+      const atBottom = Math.abs(z0 - zmin) <= 0.06;
+      const axis = info.axis;
+      if (!axis || Math.abs(Math.abs(axis[2]!) - 1.0) > 1e-3) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) Z ${fmt(z0)}..${fmt(z1)} has a non-vertical axis — not a hole countersink a top-setup V-bit flies`,
+        );
+        continue;
+      }
+      const clipped =
+        Math.abs(bw - bh) > 0.1 ||
+        Math.abs((fb.xmin + fb.xmax) / 2 - cx) > 0.1 ||
+        Math.abs((fb.ymin + fb.ymax) / 2 - cy) > 0.1;
+      if (clipped) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) wide dia ${fmt(2 * wideR)} mm depth ${fmt(depth)} mm is clipped ` +
+            `(face bbox ${fmt(bw)}x${fmt(bh)} mm, not a full circle — overlapping edge/pocket or partial cone)`,
+        );
+        continue;
+      }
+      if (semi < 5 || semi > 85) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) semi-angle ${pyFormatFixed(semi, 1)} deg is a ledge/draft, not a countersink a V-bit flies`,
+        );
+        continue;
+      }
+      if (!(depth >= 0.2) || !(wideR - narrowDia / 2 >= 0.2)) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) depth ${fmt(depth)} mm is below the measurable 0.20 mm floor`,
+        );
+        continue;
+      }
+      const coaxial = holes.filter(
+        (h) => Math.abs(h.cx - cx) < 0.05 && Math.abs(h.cy - cy) < 0.05,
+      );
+      const hole = coaxial
+        .slice()
+        .sort((a, b) => Math.abs(a.dia - narrowDia) - Math.abs(b.dia - narrowDia))[0];
+      const measured =
+        `countersink at (${fmt(cx)},${fmt(cy)}): hole D${fmt(hole?.dia ?? narrowDia)}, ` +
+        `cone top D${fmt(2 * wideR)} depth ${fmt(depth)} mm, included angle ` +
+        `${pyFormatFixed(included, 1)} deg`;
+      if (atTop && atBottom) {
+        ambiguous(
+          `tapered hole at (${fmt(cx)},${fmt(cy)}): cone D${fmt(narrowDia)}..D${fmt(2 * wideR)} over the full ` +
+            `${fmt(thickness)} mm thickness with no cylindrical hole under it — a taper/reamer, not a countersink`,
+        );
+        continue;
+      }
+      if (atBottom && !atTop) {
+        if (hole && Math.abs(hole.dia - narrowDia) <= 0.15) {
+          notFlownFlag(
+            measured,
+            `bottom countersink opening on the bottom face — NOT FLOWN from the top setup: ` +
+              `a bottom countersink is side-B work (flip + registration) or drill-press post work`,
+          );
+        } else {
+          ambiguous(
+            `bottom cone at (${fmt(cx)},${fmt(cy)}) wide D${fmt(2 * wideR)} depth ${fmt(depth)} mm has no coaxial hole meeting its narrow dia D${fmt(narrowDia)}`,
+          );
+        }
+        continue;
+      }
+      if (!atTop) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) Z ${fmt(z0)}..${fmt(z1)} does not open on the top face ` +
+            `(pocket-floor/internal cone) — not flown from the top setup`,
+        );
+        continue;
+      }
+      if (!hole) {
+        ambiguous(
+          `tapered hole at (${fmt(cx)},${fmt(cy)}): cone top D${fmt(2 * wideR)} depth ${fmt(depth)} mm ` +
+            `included ${pyFormatFixed(included, 1)} deg has no coaxial cylindrical hole under it — a taper/reamer, not a countersink`,
+        );
+        continue;
+      }
+      if (Math.abs(hole.dia - narrowDia) > 0.15) {
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) narrow dia D${fmt(narrowDia)} does not meet the coaxial hole D${fmt(hole.dia)} — the cone/hole association is not measurable`,
+        );
+        continue;
+      }
+      if (
+        profilePoly.length &&
+        (!pointInPolygon(cx, cy, profilePoly) ||
+          distToPolyBoundary(cx, cy, profilePoly) < wideR - 0.05)
+      ) {
+        ambiguous(
+          `${measured} — the cone top circle crosses the profile outline (overlapping edge), so the full cone cannot fly`,
+        );
+        continue;
+      }
+      const pocketOverlap = pockets.some(
+        (pk) =>
+          !pk.suppressed &&
+          pk.poly.length &&
+          pk.z > z0 + 0.05 &&
+          pk.z < zmax - 0.05 &&
+          (pointInPolygon(cx, cy, pk.poly) ||
+            distToPolyBoundary(cx, cy, pk.poly) < wideR),
+      );
+      if (pocketOverlap) {
+        ambiguous(
+          `${measured} — the cone overlaps a pocket cut into its depth band, so the full cone cannot fly`,
+        );
+        continue;
+      }
+      const { tool, notFlown } = selectVBit({
+        cfg: flyCfg,
+        included,
+        needRadius: () => wideR,
+        feature: "countersink",
+        configKey: "countersink",
+        reachPhrase: (angle) =>
+          `cone top dia ${fmt(2 * wideR)} mm at ${pyFormatFixed(angle, 1)} deg ` +
+          `needs bit radius ${fmt(wideR)} mm`,
+      });
+      if (tool === null) {
+        notFlownFlag(measured, notFlown ?? "no matching V-bit");
+        continue;
+      }
+      const apexDepth = wideR / tanHalf;
+      const apexZ = zmax - apexDepth;
+      if (apexZ < zmin - 0.05) {
+        notFlownFlag(
+          measured,
+          `the V-bit tip apex Z ${fmt(apexZ)} would exit the bottom face Z ${fmt(zmin)} — ` +
+            `the cone is too deep for the part thickness`,
+        );
+        continue;
+      }
+      if (hole.z0 > apexZ + 0.05) {
+        notFlownFlag(
+          measured,
+          `the blind hole floor Z ${fmt(hole.z0)} sits above the cone apex Z ${fmt(apexZ)} — ` +
+            `the V-bit tip would gouge the hole floor; deepen the hole or countersink on the drill press`,
+        );
+        continue;
+      }
+      const layerName =
+        `COUNTERSINK_D${fmt(2 * wideR)}_H${fmt(hole.dia)}_A${pyFormatFixed(included, 0)}`;
+      countersinkDetections.push({
+        cx,
+        cy,
+        holeDiaMm: hole.dia,
+        topDiaMm: 2 * wideR,
+        depthMm: depth,
+        includedDeg: included,
+        apexDepthMm: apexDepth,
+        toolAngleDeg: tool.angle,
+        toolDiaMm: tool.dia,
+        toolSource: tool.source,
+        layerName,
+      });
+      countersinkFaces.add(info.face);
+      flags.push(
+        `countersink_detected: ${measured} — ${layerName} layer proposed with ` +
+          `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
+          `plunged on the hole axis after the drill (opt out with config countersink.fly=false)`,
+      );
     }
   }
 
@@ -9934,6 +10228,10 @@ async function classifySolid(
     // v428chamferdetect: a flown chamfer face is cut by
     // the CHAMFER layer — no post-process entry.
     if (chamferFaces.has(info0.face)) continue;
+    // v428countersinkfly: a flown countersink cone is
+    // cut by the COUNTERSINK layer — no drill-press
+    // post-process entry.
+    if (countersinkFaces.has(info0.face)) continue;
     let info = info0;
     const f = info.face;
     let kind: NonPrismInfo["kind"] = info.kind;
@@ -10362,7 +10660,7 @@ async function classifySolid(
       if (extra && extra.est) {
         const e0 = d.est;
         mergeLayerEstimate(e0, extra.est);
-        if (operation === "profile" || operation === "vcarve" || operation === "chamfer") {
+        if (operation === "profile" || operation === "vcarve" || operation === "chamfer" || operation === "countersink") {
           e0.loop_count = (e0.loop_count ?? 0) + 1;
         }
         if (operation === "pocket") {
@@ -11974,6 +12272,49 @@ async function classifySolid(
     );
   }
 
+
+  // Countersink layers (v428countersinkfly): top circles
+  // + hole-axis centres; the generator plunges the V-bit
+  // on each centre to the cone apex. Same-spec holes
+  // merge into one layer (centres append, est folds).
+  for (const det of countersinkDetections) {
+    const topR = det.topDiaMm / 2;
+    addLayer(
+      det.layerName,
+      "countersink",
+      0,
+      det.apexDepthMm,
+      [{ kind: "circle", c: { x: det.cx, y: det.cy }, r: topR }],
+      {
+        centre: [pyRound(det.cx, 3), pyRound(det.cy, 3)],
+        diameter: pyRound(det.topDiaMm, 3),
+        floor_z: pyRound(zmax - det.depthMm, 3),
+        depth_total: pyRound(det.apexDepthMm, 3),
+        est: {
+          area_mm2: Math.PI * topR * topR,
+          min_width_mm: pyRound(det.topDiaMm, 3),
+          depth_mm: pyRound(det.apexDepthMm, 3),
+          perimeter_mm: 2 * Math.PI * topR,
+          bbox_mm: [
+            pyRound(det.cx - topR, 3), pyRound(det.cy - topR, 3),
+            pyRound(det.cx + topR, 3), pyRound(det.cy + topR, 3),
+          ],
+          loop_count: 1,
+          vbit_angle_deg: det.toolAngleDeg,
+          vbit_dia_mm: pyRound(det.toolDiaMm, 3),
+          countersink: {
+            hole_dia_mm: pyRound(det.holeDiaMm, 3),
+            top_dia_mm: pyRound(det.topDiaMm, 3),
+            depth_mm: pyRound(det.depthMm, 3),
+            included_angle_deg: pyRound(det.includedDeg, 3),
+            apex_depth_mm: pyRound(det.apexDepthMm, 3),
+            tool_source: det.toolSource,
+          },
+        },
+      },
+    );
+  }
+
   // Through cuts (slots etc.).
   for (const tc of throughCuts) {
     const name = "THROUGH_CUT";
@@ -13204,6 +13545,7 @@ export async function classifySolids(
     finishBoundaryRaster: opts.finishBoundaryRaster ?? config.finish_boundary_raster ?? false,
     finishConstantScallopMm: opts.finishConstantScallopMm ?? config.finish_constant_scallop_mm ?? null,
     chamferFly: opts.chamferFly ?? config.chamfer_fly ?? null,
+    countersinkFly: opts.countersinkFly ?? config.countersink_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;
