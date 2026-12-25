@@ -227,7 +227,7 @@ describe("filled child island rings cap at the filled collapse", () => {
     // (82.680 / 62.360), d 7.745 > cap. Horiz 10.840.
     // (hypot(82.68,3)+82.68+62.36+2.54)/30 + 0.887 = 8.554.
     // Base 11.149.
-    expect(incr([wide()], tool, 0, 0.5)).toBeCloseTo(10.790, 3); // +forward-flat
+    expect(incr([wide()], tool, 0, 0.5)).toBeCloseTo(10.780, 3); // +forward-flat, contour at wallOff
   });
 
   test("smaller tool filling a narrower notch caps the same march", () => {

@@ -220,10 +220,10 @@ const child = (e: Record<string, unknown>) => (e.child_outers as Rec[])[0]!;
 
 describe("descriptor fields guard: island / child / notch records", () => {
   test("controls: legit annulus, safe hostile forms already fall back", () => {
-    expect(annPrice(() => {})).toBeCloseTo(31.476, 3);
+    expect(annPrice(() => {})).toBeCloseTo(31.169, 3) // contour at wallOff (v428estimatorisland);
     // Child shrink/collapse and island_count hostile: already
     // the Steiner / MRR fallback — pinned, must not move.
-    expect(annPrice((e) => { child(e).shrink = NaN; })).toBeCloseTo(31.675, 3);
+    expect(annPrice((e) => { child(e).shrink = NaN; })).toBeCloseTo(31.368, 3);
     expect(annPrice((e) => { e.island_count = NaN; })).toBeCloseTo(26.357, 3) /* stacked measured */;
   });
 

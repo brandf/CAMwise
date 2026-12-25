@@ -478,7 +478,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // pocket morph pricing; == stages pin).
       // v428nestmotion re-pin: 814.7 -> 812.5 (-2.2 nested
       // layout motion win above; == stages pin).
-      expect(plans[0]!.total_seconds).toBe(811.3); // v428chipthinning ADc feed-up 812.5 -> 811.3
+      expect(plans[0]!.total_seconds).toBe(811.0); // v428chipthinning 812.5 -> 811.3; v428estimatorisland island contour at wallOff 811.3 -> 811.0 (annulus contour -0.281 s)
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping

@@ -87,14 +87,14 @@ type Rec = Record<string, unknown>;
 const child = (e: Record<string, unknown>) => (e.child_outers as Rec[])[0]!;
 const ann = (mut: (e: Record<string, unknown>) => void) =>
   estPocket(annulus(mut), tool, st, null, 0.0, 0.66);
-const POCKET = 15.646, FINISH = 5.879, ANN = 31.476, MRR = 26.357;
+const POCKET = 15.646, FINISH = 5.879, ANN = 31.169 /* contour at wallOff (v428estimatorisland) */, MRR = 26.357;
 
 describe("nested consumer guard: child notch ledge", () => {
   test("controls: legit child notch fills, legit est ledge stands", () => {
     expect(ann(() => {})).toBeCloseTo(ANN, 3);
     expect(ann((e) => {
       child(e).notches = [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [34, 34, 38, 44] }];
-    })).toBeCloseTo(30.276, 3);
+    })).toBeCloseTo(29.969, 3);
     expect(estPocket(rect({
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }],
     }), tool, st)).toBeCloseTo(23.945, 3) /* d1880clip 2fe1ecca +2.323227, descriptor twin (chunk38) */;

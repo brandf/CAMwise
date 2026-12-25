@@ -167,7 +167,7 @@ describe("estPocketIsland ring clip: rect island is not its bbox circle (v426rin
 
   test("allowance 0.5 / overcut 0.5 move the keep zone (wallOff)", () => {
     expect(estPocket(layer(rectIsl(40, 40, 30, 20)), tool, st, null, 0.5, 0)).toBeCloseTo(52.921149, 6);
-    expect(estPocket(layer(rectIsl(40, 40, 30, 20)), tool, st, null, 0, 0.5)).toBeCloseTo(53.764261, 6);
+    expect(estPocket(layer(rectIsl(40, 40, 30, 20)), tool, st, null, 0, 0.5)).toBeCloseTo(53.541546, 6);
   });
 
   test("fresh record contour_factor at the 2pi cap still reads rect", () => {

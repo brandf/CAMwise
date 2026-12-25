@@ -185,7 +185,7 @@ describe("perim too large: no bbox cap separates comb from hostile (decision pin
 
   test("perim 10000 priced as today everywhere (decision pin, fresh pins)", () => {
     expect(filled({ ...ISL, perim_mm: 10000 })).toBeCloseTo(1446.354, 3);
-    expect(annulus({ ...A, perim_mm: 10000 })).toBeCloseTo(689.355, 3);
+    expect(annulus({ ...A, perim_mm: 10000 })).toBeCloseTo(689.048, 3);
     expect(finish({ ...F, perim_mm: 10000 })).toBeCloseTo(681.159, 3);
     expect(covered({ ...C_ISL, perim_mm: 10000 })).toBeCloseTo(669.707, 3);
   });

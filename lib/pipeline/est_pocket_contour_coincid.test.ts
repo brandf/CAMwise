@@ -216,11 +216,14 @@ describe("contour coincidence: coincident island contour flies flat once", () =>
     expect(est(annulus(25, 16.1))).toBeCloseTo(22.862, 3);
   });
   test("coincidence via overcut / allowance alone", () => {
-    // Overcut moves only the ring: wallOff 2.165, contourOff 3.175, w5.34.
-    expect(flown([arcLoop(25), arcLoop(19.66)], 1).t).toBeCloseTo(15.009, 3);
-    expect(est(annulus(25, 19.66), 1)).toBeCloseTo(15.209, 2); // was 20.652
-    expect(flown([arcLoop(25), arcLoop(19.659)], 1).t).toBeCloseTo(20.452, 3);
-    expect(est(annulus(25, 19.659), 1)).toBeCloseTo(20.652, 3);
+    // Overcut moves ring and contour together (contour at
+    // wallOff since v428v25test16sim): wallOff 2.165,
+    // w = 2*wallOff = 4.33, Ri20.67 — same flown/est as
+    // the old ring-only form (v428estimatorisland).
+    expect(flown([arcLoop(25), arcLoop(20.67)], 1).t).toBeCloseTo(15.009, 3);
+    expect(est(annulus(25, 20.67), 1)).toBeCloseTo(15.209, 2);
+    expect(flown([arcLoop(25), arcLoop(20.669)], 1).t).toBeCloseTo(20.452, 3);
+    expect(est(annulus(25, 20.669), 1)).toBeCloseTo(20.652, 3);
     // Allowance 1: wallOff = contourOff = 4.175, w8.35.
     expect(flown([arcLoop(25), arcLoop(16.65)], 0, 1).t).toBeCloseTo(13.746, 3);
     expect(est(annulus(25, 16.65), 0, 1)).toBeCloseTo(13.946, 2); // was 18.969

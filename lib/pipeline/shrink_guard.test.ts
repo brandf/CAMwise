@@ -313,19 +313,19 @@ describe("shrink guard: island branch", () => {
   const price = (o: number, c: number) => estPocket(annulus(o, c), tool, st, null, 0, 0.66);
 
   test("control: legit annulus keeps its price 30.216", () => {
-    expect(price(6.431, 6.431)).toBeCloseTo(30.216, 3);
+    expect(price(6.431, 6.431)).toBeCloseTo(29.909, 3); // contour at wallOff
   });
 
   test("degenerate outer shrink prices the Steiner outer set 30.241", () => {
-    expect(price(DEGEN, 6.431)).toBeCloseTo(30.241, 3);
+    expect(price(DEGEN, 6.431)).toBeCloseTo(29.934, 3);
   });
 
   test("degenerate child shrink prices the Steiner child set 30.415", () => {
-    expect(price(6.431, DEGEN)).toBeCloseTo(30.415, 3);
+    expect(price(6.431, DEGEN)).toBeCloseTo(30.108, 3);
   });
 
   test("degenerate outer+child prices both Steiner 30.440", () => {
-    expect(price(DEGEN, DEGEN)).toBeCloseTo(30.440, 3);
+    expect(price(DEGEN, DEGEN)).toBeCloseTo(30.133, 3);
   });
 });
 
@@ -645,8 +645,8 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
       },
     });
     const price = (o: number, c: number) => estPocket(annulus(o, c), em635, stA, null, 0, 0.66);
-    expect(price(LARGE, 6.431)).toBeCloseTo(30.241, 3);
-    expect(price(6.431, LARGE)).toBeCloseTo(30.415, 3);
+    expect(price(LARGE, 6.431)).toBeCloseTo(29.934, 3);
+    expect(price(6.431, LARGE)).toBeCloseTo(30.108, 3);
   });
 
   test("control: estFinish/estProfile large shrink already Steiner", () => {

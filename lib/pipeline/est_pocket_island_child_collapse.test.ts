@@ -223,7 +223,7 @@ describe("estPocketIsland: child rings cap at collapse_mm", () => {
     // puts wallOff at 2.665: ring 0 forms (30.680), ring 1
     // at d 5.205 vanishes. (hypot(30.68,3)+30.68)/30 + 0.5
     // + 0.16 + horiz 20.84/50 = 3.127. Base +3.642.
-    expect(incr([rect(20, 6, 3.026)], tool, 0, 0.5)).toBeCloseTo(3.127, 3);
+    expect(incr([rect(20, 6, 3.026)], tool, 0, 0.5)).toBeCloseTo(3.117, 3);
   });
 
   test("collapse is tool-relative: rect 20x6 forms under EM3.175", () => {

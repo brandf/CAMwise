@@ -165,7 +165,7 @@ describe("estPocketIsland rectangular outer (v426islandouterrect)", () => {
 
   test("allowance 0.5 / overcut 0.5 move wallOff (83.361 / 93.702)", () => {
     expect(estPocket(layer(80, 60, C15), tool, st, null, 0.5, 0)).toBeCloseTo(83.360914, 6);
-    expect(estPocket(layer(80, 60, C15), tool, st, null, 0, 0.5)).toBeCloseTo(93.701652, 6);
+    expect(estPocket(layer(80, 60, C15), tool, st, null, 0, 0.5)).toBeCloseTo(93.477954, 6);
   });
 
   test("CW winding flies CCW / NE corner start prices its run order (84.865 / 84.350)", () => {

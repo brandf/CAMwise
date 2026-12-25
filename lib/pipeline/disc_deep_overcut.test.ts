@@ -29,6 +29,17 @@
 // re-clip drops inner runs, flown 65.661 rect form —
 // filed residual, not priced here).
 //
+// v428estimatorisland re-pin: island contours now price
+// at wallOff (generator form since v428v25test16sim), so
+// the oc3.5 / oc3 / boundary / negative pins drop by the
+// contour delta (2 trav * F*(overcut+0.01)/feed + start
+// shift) and the flown anchors below are fresh buildPocket
+// moves (rapid 50 / plunge 10 / feed 30, arc-true): est
+// sits flown +0.2..0.6 as before (oc6 included: the
+// aggregate cap contour bound at max(0, genWallOff)
+// moves those pins too). No-overcut
+// controls byte-identical.
+//
 // Run: bun test lib/pipeline/disc_deep_overcut.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -131,12 +142,12 @@ describe("disc island deep overcut (v426discdeepovercut)", () => {
   // Flown-anchored: post-fix pins sit flown +0.2..0.6
   // (nominal approach + contour Steiner residual).
   const deep: [string, () => PlanInputLayer, number, number, number][] = [
-    ["rect/C15 oc3.5", () => rectLayer(islC15), 3.5, 88.61, 88.856029],
-    ["rect/C15 oc6", () => rectLayer(islC15), 6, 99.02, 99.602871],
-    ["circ/C15 oc3.5", circLayer, 3.5, 90.298, 90.499922],
-    ["circ/C15 oc6", circLayer, 6, 99.745, 99.94621],
-    ["rect/R30 oc3.5", () => rectLayer(islR30), 3.5, 89.991, 90.572588],
-    ["rect/R30 oc6", () => rectLayer(islR30), 6, 100.402, 101.31943],
+    ["rect/C15 oc3.5", () => rectLayer(islC15), 3.5, 87.07, 87.31612],
+    ["rect/C15 oc6", () => rectLayer(islC15), 6, 96.383, 96.9663],
+    ["circ/C15 oc3.5", circLayer, 3.5, 88.758, 88.959771],
+    ["circ/C15 oc6", circLayer, 6, 97.108, 97.309196],
+    ["rect/R30 oc3.5", () => rectLayer(islR30), 3.5, 88.455, 89.032565],
+    ["rect/R30 oc6", () => rectLayer(islR30), 6, 97.479, 98.682605],
   ];
   for (const [name, mk, oc, flown, pin] of deep) {
     test(`${name}: rings fly whole, no island clip (flown ${flown})`, () => {
@@ -148,15 +159,15 @@ describe("disc island deep overcut (v426discdeepovercut)", () => {
 
   test("controls wallOff > 0.01 byte-identical to base", () => {
     expect(est(rectLayer(islC15), 0)).toBeCloseTo(84.864907, 6);
-    expect(est(rectLayer(islC15), 3)).toBeCloseTo(98.815224, 6);
+    expect(est(rectLayer(islC15), 3)).toBeCloseTo(97.496014, 6); // contour at wallOff 0.165 (v428estimatorisland)
     expect(est(circLayer(), 0)).toBeCloseTo(64.263813, 6);
-    expect(est(circLayer(), 3)).toBeCloseTo(77.755935, 6);
+    expect(est(circLayer(), 3)).toBeCloseTo(76.50757, 6); // contour at wallOff 0.165
     expect(est(rectLayer(islR30), 0)).toBeCloseTo(81.664678, 6);
   });
 
   test("boundary oc3.155 (wallOff = 0.01) keeps base model", () => {
-    expect(est(rectLayer(islC15), 3.155)).toBeCloseTo(104.786684, 6);
-    expect(est(circLayer(), 3.155)).toBeCloseTo(78.109917, 6);
+    expect(est(rectLayer(islC15), 3.155)).toBeCloseTo(103.398301, 6); // contour at wallOff 0.01
+    expect(est(circLayer(), 3.155)).toBeCloseTo(76.805942, 6); // contour at wallOff 0.01
   });
 
   test("hostile overcut: NaN refused to 0 (hostile-param guard), huge finite, negative base", () => {
@@ -164,7 +175,7 @@ describe("disc island deep overcut (v426discdeepovercut)", () => {
     // on non-finite overcut (wallOff NaN flies 0 rings).
     expect(est(rectLayer(islC15), NaN)).toBe(0);
     expect(Number.isFinite(est(rectLayer(islC15), 1e6))).toBe(true);
-    expect(est(rectLayer(islC15), -1)).toBeCloseTo(86.693418, 6);
+    expect(est(rectLayer(islC15), -1)).toBeCloseTo(87.131927, 6); // contour at wallOff 4.175, longer
   });
 
   test("cross-shift: repeat + interleaved control identical", () => {

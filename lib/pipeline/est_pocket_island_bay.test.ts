@@ -160,7 +160,7 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
       expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
     }
     expect(estPocket(layer(C15), tool, st, null, 0.5, 0)).toBeCloseTo(179.49202121506264, 6);
-    expect(estPocket(layer(C15), tool, st, null, 0, 0.5)).toBeCloseTo(170.50025598887933, 6);
+    expect(estPocket(layer(C15), tool, st, null, 0, 0.5)).toBeCloseTo(170.283833, 6);
   });
 
   test("classifier pocketBayOuter: exact form only", () => {

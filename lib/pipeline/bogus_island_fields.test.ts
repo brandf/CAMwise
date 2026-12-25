@@ -140,7 +140,7 @@ describe("bogus island fields: filled branch", () => {
 
 describe("bogus island fields: island branch", () => {
   test("honest record priced as today", () => {
-    expect(annulus(A)).toBeCloseTo(30.216, 3);
+    expect(annulus(A)).toBeCloseTo(29.909, 3); // contour at wallOff (v428estimatorisland; was 30.216 at toolR+allowance)
   });
   test("start far outside bbox / tiny perim: MRR fallback", () => {
     // v426fallthroughentries composition: the generic

@@ -332,9 +332,9 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // v428adaptivedefault: cutting 209.3 -> 214.7 (+5.4 pocket morph pricing).
     // v428nestmotion: cutting 214.7 -> 212.5 (-2.2 nested
     // layout motion win above).
-    expectClose(a.cutting_seconds, 211.3, 1e-6); // ADc feed-up 212.5 -> 211.3
+    expectClose(a.cutting_seconds, 211.0, 1e-6); // ADc feed-up 212.5 -> 211.3; island contour at wallOff -> 211.0 (v428estimatorisland)
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 811.3, 1e-6); // 211.3 + 600
+    expectClose(a.cutting_seconds + a.change_seconds, 811.0, 1e-6); // 211.0 + 600
     // 812.5 s = 13.5 min, which displays as 13.5 min.
     expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
   }, 120_000);

@@ -170,8 +170,8 @@ describe("estPocketIsland contour: same factor form", () => {
   test("factor island: 30.034 s, not Steiner 30.216", () => {
     // Contour 132.858 -> 130.133; feed delta
     // ((Ls+hypot(Ls,1.5)) - (Lf+hypot(Lf,1.5)))/30 = 0.182.
-    expect(price()).toBeCloseTo(30.216, 3);
-    expect(price({ contour_factor: 5.425 })).toBeCloseTo(30.034, 3);
+    expect(price()).toBeCloseTo(29.909, 3); // contour at wallOff (v428estimatorisland)
+    expect(price({ contour_factor: 5.425 })).toBeCloseTo(29.766, 3);
   });
 
   test("vanished island contour: entry dropped, price falls", () => {

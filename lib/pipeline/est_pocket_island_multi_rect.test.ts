@@ -157,7 +157,7 @@ describe("estPocketIsland multi-island rectangular outer (v426multiislandrectout
 
   test("allowance 0.5 / overcut 0.5 move wallOff (115.384 / 121.408)", () => {
     expect(estPocket(twoC10(), tool, st, null, 0.5, 0)).toBeCloseTo(115.384274, 6);
-    expect(estPocket(twoC10(), tool, st, null, 0, 0.5)).toBeCloseTo(121.407566, 6);
+    expect(estPocket(twoC10(), tool, st, null, 0, 0.5)).toBeCloseTo(120.990566, 6);
   });
 
   test("CW winding prices its run order (flown 116.145)", () => {

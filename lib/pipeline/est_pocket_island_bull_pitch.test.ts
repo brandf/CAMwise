@@ -132,7 +132,7 @@ describe("island set pitch = generator pitch (floorR cap)", () => {
 
   test("allowance and overcut move wallOff, pitch stays floorR", () => {
     expect(est(bull2, {}, 0.5, 0)).toBeCloseTo(69.475295903, 6);
-    expect(est(bull2, {}, 0, 0.5)).toBeCloseTo(82.976799221, 6);
+    expect(est(bull2, {}, 0, 0.5)).toBeCloseTo(82.763787, 6);
   });
 
   test("multi-level: pitch applies on every level (depth 8, 3 passes)", () => {

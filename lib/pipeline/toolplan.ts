@@ -3392,7 +3392,13 @@ function islandContourLen(
       exact += r >= d - 0.05 ? 2 * (d - r) : (2 - Math.PI / 2) * d;
     }
   }
-  return Number.isFinite(exact) && exact > 0 ? exact : steiner;
+  // d <= 0 (deep/hostile overcut, v428estimatorisland): the
+  // inward Steiner/factor form above; once the length
+  // collapses offsetLoop(island, d) is null and the
+  // generator skips the contour — null, never a negative
+  // price. d > 0 with a plausible perim never reaches this.
+  if (!(exact > 0)) return null;
+  return Number.isFinite(exact) ? exact : steiner > 0 ? steiner : null;
 }
 
 /** Provable island area from its record, or null when the
@@ -3823,17 +3829,17 @@ function estPocketFilled(
   // ring count/lengths and the island clip clearance
   // (wallOff - 0.01) read it here as the else/island
   // branches do; overcut 0 is byte-identical. The ledge
-  // clip (toolR - 0.01) and island contours
-  // (toolR + allowance) stay overcut-blind — the generator
-  // clips/contours at those offsets regardless. Non-finite
+  // clip (toolR - 0.01) stays overcut-blind; island
+  // contours fly at genWallOff since v428v25test16sim and
+  // price there (v428estimatorisland). Non-finite
   // overcut reads as 0 in this branch (the entry guard
   // pricing it 0 is ringcounthostiletool's, composing
   // upstream); negative reads raw, as the else branch.
   const overcut = Number.isFinite(overcutMm) ? overcutMm : 0.0;
-  // wallOff stays the island-contour offset (toolR +
-  // allowance, overcut-blind); rings/clip read genWallOff
-  // below (cohort composition: filledlocusvanish locus +
-  // filledovercut clip clearance).
+  // wallOff is the no-overcut base (toolR + allowance);
+  // rings/clip/contours read genWallOff below (cohort
+  // composition: filledlocusvanish locus + filledovercut
+  // clip clearance + estimatorisland contour offset).
   const wallOff = toolR + allowance;
   const genWallOffRaw = wallOff - overcut - (overcut > 0 ? 0.01 : 0);
   const nPasses = passes(depth, stepdown);
@@ -4024,7 +4030,7 @@ function estPocketFilled(
       // horizontal here either — all-or-nothing, as below.
       if (!validIslands.every((isl) => islandEntryConsistent(isl))) return 0;
       const contours = validIslands.flatMap((isl) => {
-        const contourLen = islandContourLen(isl, wallOff);
+        const contourLen = islandContourLen(isl, genWallOffRaw);
         return contourLen === null ? [] : [{ isl, contourLen }];
       });
       if (contours.length === 0) return 0;
@@ -4035,8 +4041,8 @@ function estPocketFilled(
       for (const { isl, contourLen } of contours) {
         cutPerLevel += contourLen;
         const start: [number, number] = [
-          isl.start_mm[0] + wallOff * isl.outward_mm[0],
-          isl.start_mm[1] + wallOff * isl.outward_mm[1],
+          isl.start_mm[0] + genWallOffRaw * isl.outward_mm[0],
+          isl.start_mm[1] + genWallOffRaw * isl.outward_mm[1],
         ];
         if (prevStart !== null) {
           // Later contours re-enter full: ramp excess,
@@ -4815,8 +4821,8 @@ function estPocketFilled(
   // Ring inset is the generator's wall offset: overcut
   // moves rings outward (genWallOff), so a locus covered
   // at wallOff can fly at overcut (filledlocusvanish
-  // control: overcut 2, flown 21.100). Island contour /
-  // contour stays at wallOff; clip keep at genWallOff.
+  // control: overcut 2, flown 21.100). Island contours
+  // price at genWallOff too (v428estimatorisland).
   const genWallOff = Math.max(0, genWallOffRaw);
   let rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - genWallOff) / pitch - 1e-9)));
   // Ring count (v426ringcollapsecnt at the bull pitch,
@@ -4983,16 +4989,17 @@ function estPocketFilled(
   // re-entered run per island per level — cut ramp + flat
   // here, entry plunge + retract via totalRuns below,
   // horizontals in the sequence terms below.
-  // islandContourLen: perim + F*(toolR + allowance) less
-  // the kink excess in window, Steiner without the fields;
-  // null (vanished contour) prices no run and no start.
+  // islandContourLen at genWallOff (the flown contour
+  // offset, v428estimatorisland): perim + F*genWallOff
+  // less the kink excess in window, Steiner without the
+  // fields; null (vanished contour) prices no run/start.
   const islandContours = islands.flatMap((isl) => {
-    const contourLen = islandContourLen(isl, toolR + allowance);
+    const contourLen = islandContourLen(isl, genWallOffRaw);
     return contourLen === null ? [] : [{ isl, contourLen }];
   });
   const islandStarts: [number, number][] = islandContours.map(({ isl }) => [
-    isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
-    isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
+    isl.start_mm[0] + genWallOffRaw * isl.outward_mm[0],
+    isl.start_mm[1] + genWallOffRaw * isl.outward_mm[1],
   ]);
   for (const { contourLen } of islandContours) {
     cutLenPerLevel += Math.hypot(contourLen, rampDrop) + contourLen;
@@ -7151,11 +7158,11 @@ function estPocketIsland(
     // generator — that form stays a byte-identical
     // residual, never priced re-entered.
     const contourStarts: [number, number][] = [
-      [isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
-       isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1]],
+      [isl.start_mm[0] + wallOff * isl.outward_mm[0],
+       isl.start_mm[1] + wallOff * isl.outward_mm[1]],
       ...kids.map((kid): [number, number] => [
-        kid.sx + ((toolR + allowance) * (kid.sx - kid.cx)) / kid.r,
-        kid.sy + ((toolR + allowance) * (kid.sy - kid.cy)) / kid.r,
+        kid.sx + (wallOff * (kid.sx - kid.cx)) / kid.r,
+        kid.sy + (wallOff * (kid.sy - kid.cy)) / kid.r,
       ]),
     ];
     for (let i = 0; i < contourStarts.length; i++) {
@@ -8553,7 +8560,9 @@ function estPocketIsland(
     // Forward chord (kookgougeislandchord exception, now
     // priceable with the outline in the record —
     // islandchordprice reopen condition): when the island
-    // contour vanishes at toolR + allowance and the chord
+    // contour vanishes at wallOff (the flown offset,
+    // v428estimatorisland; the chord clearance below stays
+    // toolR + allowance, the generator's gate form) and the chord
     // from the run end to its second vertex keeps clip
     // clearance from the outline, the generator flattens
     // forward: flat = chord + len - firstSeg, ending at the
@@ -8563,7 +8572,7 @@ function estPocketIsland(
     // dense-sample second vertex: boundary chords sit at
     // exactly need by construction (run endpoints are keep-
     // boundary crossings) and the generator forwards them.
-    const contourVanished = islandContourLen(isl, toolR + allowance) === null;
+    const contourVanished = islandContourLen(isl, wallOff) === null;
     const runs = merged.map(([s0, s1]) => {
       const entry = windingCcw ? s0 : s1;
       const exit = windingCcw ? s1 : s0;
@@ -9520,11 +9529,11 @@ function estPocketIsland(
         end: set.rescueBound.start,
       });
       for (const island of set.islands) {
-        const contourLen = islandContourLen(island, toolR + allowance);
+        const contourLen = islandContourLen(island, wallOff);
         if (contourLen === null) continue;
         const cStart = {
-          x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
-          y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+          x: island.start_mm[0] + wallOff * island.outward_mm[0],
+          y: island.start_mm[1] + wallOff * island.outward_mm[1],
         };
         entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
       }
@@ -9550,11 +9559,11 @@ function estPocketIsland(
       }
       if (set.filledRuns.length > 0) {
         for (const island of set.islands) {
-          const contourLen = islandContourLen(island, toolR + allowance);
+          const contourLen = islandContourLen(island, wallOff);
           if (contourLen === null) continue;
           const cStart = {
-            x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
-            y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+            x: island.start_mm[0] + wallOff * island.outward_mm[0],
+            y: island.start_mm[1] + wallOff * island.outward_mm[1],
           };
           entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
         }
@@ -9812,8 +9821,8 @@ function estPocketIsland(
     // whole when pocketRings returns no rings (rect 80x6 /
     // island R2: flown 0, contour alone priced 3.032).
     if ((set.rect || set.bay) && firstItem && !parityClipUnion) continue;
-    // This set's island contours (outward offset toolR +
-    // allowance, CW): re-entered from clearance, ramp +
+    // This set's island contours (outward offset wallOff,
+    // CW): re-entered from clearance, ramp +
     // flat (2x) at every level — unless the contour start
     // is where the tool already sits. The generator's gate
     // is dist(cur, contourStart) > 0.001: at the contour-
@@ -9832,16 +9841,15 @@ function estPocketIsland(
     // entry (the stacked islandchannelexempt phantom)
     // keeps the re-entered price here, never flat-once.
     // The contour length is islandContourLen (perim +
-    // F*(toolR + allowance), null when the notch pinch
-    // vanishes it — the generator skips it whole, no
-    // entry); its start is the island start +
-    // (toolR + allowance)*outward.
+    // F*wallOff, null when the notch pinch vanishes it —
+    // the generator skips it whole, no entry); its start
+    // is the island start + wallOff*outward.
     for (const island of set.islands) {
-      const contourLen = islandContourLen(island, toolR + allowance);
+      const contourLen = islandContourLen(island, wallOff);
       if (contourLen === null) continue; // vanished: no contour, no entry
       const cStart = {
-        x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
-        y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+        x: island.start_mm[0] + wallOff * island.outward_mm[0],
+        y: island.start_mm[1] + wallOff * island.outward_mm[1],
       };
       // Flipped tangent child contour chained onto the
       // island contour (v426childwallgapclip): both circle
@@ -9863,20 +9871,24 @@ function estPocketIsland(
     }
   }
   // Parity child contours, record order after the island
-  // contour: outward offset toolR + allowance, re-entered
-  // ramp + flat per level, length perim + 2*pi*d (the
-  // proven-circle Steiner form islandContourLen prices).
+  // contour: outward offset wallOff, re-entered ramp +
+  // flat per level, length perim + 2*pi*wallOff (the
+  // proven-circle Steiner form islandContourLen prices);
+  // a collapsed length (deep/hostile overcut) is the
+  // vanished contour — no entry.
   if (parityClipUnion) {
     for (const c of childOuters) {
       const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
       const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
       const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
+      const cLen = c.perimeter_mm + 2 * Math.PI * wallOff;
+      if (!(cLen > 0)) continue;
       const cStart = {
-        x: c.start_mm[0] + ((toolR + allowance) * (c.start_mm[0] - ccx)) / cr,
-        y: c.start_mm[1] + ((toolR + allowance) * (c.start_mm[1] - ccy)) / cr,
+        x: c.start_mm[0] + (wallOff * (c.start_mm[0] - ccx)) / cr,
+        y: c.start_mm[1] + (wallOff * (c.start_mm[1] - ccy)) / cr,
       };
       entries.push({
-        firstLen: c.perimeter_mm + 2 * Math.PI * (toolR + allowance),
+        firstLen: cLen,
         firstKind: "reentered",
         chain: [],
         start: cStart,
@@ -12868,8 +12880,9 @@ export function estPocket(
       // level — one run set per ring per loop, each island
       // splitting at most one loop's ring, plus the island
       // contours). Island contours add 2x their Steiner
-      // lengths (perim + 2*pi*(toolR+allowance), the
-      // islandContourLen bound); island records must be
+      // lengths (perim + 2*pi*max(0, genWallOff), the
+      // islandContourLen bound at the flown offset);
+      // island records must be
       // complete and exact-shape (rect perim == 2(w+h) or
       // circle perim == pi*w, the island branch's shape
       // proof) so the contour provably flies and the
@@ -12912,7 +12925,7 @@ export function estPocket(
             islandsOk = false;
             break;
           }
-          contourSum += isl.perim_mm + 2 * Math.PI * Math.max(0, toolR + allowance);
+          contourSum += isl.perim_mm + 2 * Math.PI * Math.max(0, genWallOff);
         }
       }
       if (
@@ -12989,7 +13002,7 @@ export function estPocket(
   // absent/mismatched/bogus records price nothing,
   // byte-identical to before. A contour that vanishes at
   // its flown offset (islandContourLen null at
-  // toolR + allowance, the generator's island_too_small
+  // genWallOff, the generator's island_too_small
   // skip) prices no entry, and an island bbox outside a
   // plausible outer bbox is refuted (a real island lies
   // inside its pocket; absent outer bbox refutes nothing).
@@ -13024,7 +13037,7 @@ export function estPocket(
       (isl) =>
         plausibleIslandRecord(isl) &&
         islandEntryConsistent(isl) &&
-        islandContourLen(isl, toolR + allowance) !== null &&
+        islandContourLen(isl, genWallOff) !== null &&
         (!plausibleBbox(bbox) ||
           (isl.bbox_mm[0] >= bbox[0] - 0.01 &&
             isl.bbox_mm[1] >= bbox[1] - 0.01 &&

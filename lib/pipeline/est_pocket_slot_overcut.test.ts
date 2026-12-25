@@ -183,8 +183,8 @@ describe("estPocket slot branch overcut (v426slotovercut)", () => {
       islands: [{ perim_mm: 6 * Math.PI, bbox_mm: [37, 5, 43, 11], start_mm: [43, 8], outward_mm: [1, 0] }],
     };
     expect(est(80, 16, 3, 0, 0, isl)).toBeCloseTo(25.381585, 6);
-    expect(est(80, 16, 3, 0, 0.66, isl)).toBeCloseTo(36.353891, 6);
-    expect(est(80, 16, 3, 0, 1.0, isl)).toBeCloseTo(36.890344, 6);
+    expect(est(80, 16, 3, 0, 0.66, isl)).toBeCloseTo(36.060319, 6);
+    expect(est(80, 16, 3, 0, 1.0, isl)).toBeCloseTo(36.447878, 6);
   });
 
   test("hostile overcut >> toolR: finite, ring count capped, MRR still bounds cut", () => {

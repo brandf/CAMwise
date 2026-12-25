@@ -145,7 +145,7 @@ describe("hostile tool params: controls (legit prices unmoved)", () => {
     expect(price(elseRect(20, 15.49), flat, 0, 0.5)).toBeCloseTo(5.271421203796903, 9) /* stacked measured */;
     // One-ring degenerate floor (ringcollapsecnt §4.2): untouched.
     expect(price(elseRect(20, 6.35))).toBeCloseTo(2.6854780172128656, 9);
-    expect(price(annulus(), flat, 0, 0.66)).toBeCloseTo(31.476, 3);
+    expect(price(annulus(), flat, 0, 0.66)).toBeCloseTo(31.169, 3);
   });
 });
 
@@ -156,7 +156,7 @@ describe("hostile stepover: generator fallback dia*0.4, cap 10000", () => {
         expect(price(layer(), { ...flat, stepover_mm: v })).toBeCloseTo(base, 9);
       }
     }
-    expect(price(annulus(), { ...flat, stepover_mm: NaN }, 0, 0.66)).toBeCloseTo(31.476, 3);
+    expect(price(annulus(), { ...flat, stepover_mm: NaN }, 0, 0.66)).toBeCloseTo(31.169, 3);
   });
 
   test("Inf/huge price the capped one-ring form, finite", () => {
@@ -212,7 +212,7 @@ describe("hostile allowance: generator form (>0 else 0), cap 10000", () => {
     // loops (not in-test on base, same guard line).
     expect(price(elseRect(), flat, -Infinity)).toBeCloseTo(5.067550232735645 /* stacked measured */, 9);
     expect(price(slotLayer(), flat, -Infinity)).toBeCloseTo(8.501308676356832, 9);
-    expect(price(annulus(), flat, NaN, 0.66)).toBeCloseTo(31.476, 3);
+    expect(price(annulus(), flat, NaN, 0.66)).toBeCloseTo(31.169, 3);
   });
 
   test("Inf/huge clamp to 10000: else/slot 0, filled degenerate floor", () => {

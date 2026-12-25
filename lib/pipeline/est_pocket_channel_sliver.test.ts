@@ -192,8 +192,11 @@ describe("channel sliver band: exact tangency flies the closed ring", () => {
     expect(est(annulus(40, 25), 0, 4.33)).toBeCloseTo(28.749, 3); // was 14.476 contour-only
     const fo = flown([arcLoop(40), arcLoop(25)], -4.33, 0);
     expect(fo.skipped).toEqual([]);
-    expect(fo.t).toBeCloseTo(26.823, 2); // was 34.484
-    expect(est(annulus(40, 25), -4.33)).toBeCloseTo(27.021, 3); // was 12.663
+    // Contour at wallOff (v428estimatorisland): negative
+    // overcut moves it with the ring, flown/est now read
+    // the allowance form's numbers.
+    expect(fo.t).toBeCloseTo(28.549, 2);
+    expect(est(annulus(40, 25), -4.33)).toBeCloseTo(28.749, 3);
   });
   test("one micron inside still flies nothing (hostile edge)", () => {
     const f = flown([arcLoop(25), arcLoop(18.661)]);
