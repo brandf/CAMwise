@@ -11,6 +11,9 @@
  *   GET /test-job-prep.html  -> served from server/test-job-prep.html
  *   GET /view3d-probe.html   -> served from server/view3d-probe.html
  *                               (V3.3 render probe, SwiftShader WebGL)
+ *   GET /view3d-probe-expectations.js
+ *                            -> served from server/ (the probe's
+ *                               job-derived expectations)
  *   GET /webgpu-sim-probe.html -> served from server/webgpu-sim-probe.html
  *                               (V3.5 GPU sim probe, WebGPU compute)
  *   GET /real_container.step -> served from test/real_container.step
@@ -65,6 +68,15 @@ const server = Bun.serve({
       console.log(`[proxy ${stamp}] serve view3d-probe.html from disk`);
       return new Response(Bun.file(join(SERVER_DIR, "view3d-probe.html")), {
         headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    // View3d probe expectations (test-only — same treatment):
+    // the probe page derives its checks from the job via this
+    // module instead of pinning the job's numbers.
+    if (req.method === "GET" && url.pathname === "/view3d-probe-expectations.js") {
+      console.log(`[proxy ${stamp}] serve view3d-probe-expectations.js from disk`);
+      return new Response(Bun.file(join(SERVER_DIR, "view3d-probe-expectations.js")), {
+        headers: { "content-type": "text/javascript; charset=utf-8" },
       });
     }
     // WebGPU sim probe (V3.5, test-only — same treatment).

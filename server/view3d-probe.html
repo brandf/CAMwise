@@ -8,6 +8,7 @@
   draws. Served by server/test-e2e-proxy.ts, driven by
   server/run-view3d-probe.ts. Not part of the app. -->
 <script src="/public/vendor/view3d.js"></script>
+<script src="/view3d-probe-expectations.js"></script>
 <style>body{font-family:system-ui,sans-serif;max-width:900px;margin:1em auto;padding:0 1em}</style>
 </head>
 <body>
@@ -35,10 +36,24 @@
   if (!jobId) { check('job param present', false, 'no ?job='); finish(); return; }
   fetch('/api/jobs/' + encodeURIComponent(jobId)).then(function (r) { return r.json(); }).then(function (body) {
     var job = body.job;
-    check('job loads with toolpaths (217 moves)',
-      !!job && !!job.toolpaths && job.toolpaths.stats.moves === 217,
-      'moves=' + (job && job.toolpaths && job.toolpaths.stats.moves));
-    check('bundle loaded', !!window.MldxfView3d, '');
+    // Expectations are derived from this job (and the WebGPU
+    // adapter's storage-buffer limit for the backend) by
+    // view3d-probe-expectations.js — never pinned numbers: the
+    // job's move/layer counts, B7 stock top, plan total, and
+    // seek heights all move as the planner evolves, and a pin
+    // rots into a false failure (v428view3dpagerefresh).
+    var adapterProbe = (navigator.gpu && navigator.gpu.requestAdapter)
+      ? navigator.gpu.requestAdapter().then(function (a) {
+          return a && a.limits ? a.limits.maxStorageBuffersPerShaderStage : null;
+        }).catch(function () { return null; })
+      : Promise.resolve(null);
+    return adapterProbe.then(function (adapterMaxStorageBuffers) {
+    var exp = window.View3dProbeExpectations.deriveView3dProbeExpectations(
+      job || {}, adapterMaxStorageBuffers);
+    check('job loads with toolpaths (' + exp.moves + ' moves, stats agree)',
+      !!job && !!job.toolpaths && exp.moves > 0 && exp.statsMoves === exp.moves,
+      'moves=' + exp.moves + ' statsMoves=' + exp.statsMoves);
+    check('bundle loaded', !!window.MldxfView3d && !!window.View3dProbeExpectations, '');
     if (!job || !job.toolpaths || !window.MldxfView3d) { finish(); return; }
     var mount = document.getElementById('mount');
     var api = window.MldxfView3d.mount(mount, {
@@ -64,20 +79,24 @@
       var timer = setInterval(function () {
         waitedMs += 250;
         var info = api.sceneInfo();
-        if ((info.layerObjects === 8 && info.layers === 8) || waitedMs >= 10000) {
+        if ((info.layerObjects === exp.layers && info.layers === exp.layers) || waitedMs >= 10000) {
           clearInterval(timer);
-          check('layer planes: 8 layers, 8 plane objects',
-            info.layerObjects === 8 && info.layers === 8,
+          check('layer planes: ' + exp.layers + ' layers, ' + exp.layers + ' plane objects',
+            info.layerObjects === exp.layers && info.layers === exp.layers,
             JSON.stringify(info));
+          check('scene moves/operations match the job (' + exp.moves + '/' + exp.operations + ')',
+            info.moves === exp.moves && info.operations === exp.operations,
+            JSON.stringify({ moves: info.moves, operations: info.operations }));
           check('scene has the path objects (box, grid, rapids, feeds, progress, tool)',
             info.sceneObjects >= 15, 'sceneObjects=' + info.sceneObjects);
           check('playback scrub seeks by move index (timeline + state)',
             (function () {
               var scrub = mount.querySelector('[data-role="view3d-scrub"]');
-              scrub.value = '100';
+              scrub.value = String(exp.scrubIndex);
               scrub.dispatchEvent(new Event('input', { bubbles: true }));
               var tl = mount.querySelector('[data-role="view3d-timeline"]').textContent;
-              return api.playback.state.index === 100 && tl.indexOf('Move 101/217') !== -1;
+              return api.playback.state.index === exp.scrubIndex &&
+                tl.indexOf('Move ' + (exp.scrubIndex + 1) + '/' + exp.moves) !== -1;
             })(), 'index=' + api.playback.state.index);
           check('layer toggle flips the plane state',
             (function () {
@@ -93,8 +112,8 @@
           // Clamp boxes (Nov 25, 2026): the boxes must sit at
           // exactly the positions the guides wrote into the job's
           // own workholding (footprint already oriented, bed to
-          // stock top 10 — the Nov 27, 2026 B1 fix made the stock
-          // top the 10 mm board, not the 9.5 mm tallest part). The probe reads the job's clamps, so
+          // the B7 stock top derived from the job: tallest CUT
+          // part, suggested thickness never sets the board). The probe reads the job's clamps, so
           // it tests rendering fidelity, not the guides'
           // placement policy — the origin keep-out moved the
           // fixture from (15,6)+(144,75) to (135,6)+(15,84) on
@@ -102,19 +121,19 @@
           // to (145,6)+(15,84); the boxes followed, which is the
           // correct behaviour. The toggle hides them; a second mount
           // with the workholding stripped draws none.
-          check('clamp boxes: 2 boxes at the guides positions in the job',
+          check('clamp boxes: boxes at the guides positions in the job, bed to derived stock top ' + exp.stockTopMm,
             (function () {
               var expected = (job.workholding && (job.workholding.clamps || job.workholding.positions)) || [];
               var cs = api.sceneInfo().clamps || [];
-              if (expected.length !== 2 || cs.length !== 2) return false;
-              for (var i = 0; i < 2; i++) {
+              if (!expected.length || cs.length !== expected.length) return false;
+              for (var i = 0; i < expected.length; i++) {
                 var e = expected[i];
                 if (cs[i].x !== e.x_mm || cs[i].y !== e.y_mm ||
                     cs[i].w !== e.footprint_mm[0] || cs[i].d !== e.footprint_mm[1] ||
-                    cs[i].z0 !== 0 || cs[i].z1 !== 10) return false;
+                    cs[i].z0 !== 0 || cs[i].z1 !== exp.stockTopMm) return false;
               }
               return true;
-            })(), JSON.stringify({ jobClamps: job.workholding && job.workholding.clamps, boxes: api.sceneInfo().clamps }));
+            })(), JSON.stringify({ jobClamps: job.workholding && job.workholding.clamps, boxes: api.sceneInfo().clamps, stockTopMm: exp.stockTopMm }));
           check('clamp toggle flips the clamp boxes',
             (function () {
               var t0 = mount.querySelector('[data-role="view3d-clamp-toggle"]');
@@ -154,9 +173,7 @@
             (function () {
               var tl = mount.querySelector('[data-role="view3d-timeline"]').textContent;
               return tl.indexOf('cutting time') !== -1 &&
-                tl.indexOf('plan total 7:35.6 incl. 2 tool changes') !== -1;
-              // 7:35.6 = 455.6 s, the Nov 26, 2026 V3.14 leftovers
-              // Plan A total (was 7:44.9 = 464.9 s).
+                !!exp.planTotalLabel && tl.indexOf(exp.planTotalLabel) !== -1;
             })(), (mount.querySelector('[data-role="view3d-timeline"]') || {}).textContent);
           // Origin marker (Nov 25, 2026 — homing): the crosshair
           // sits at machine zero (0, 0), and the camera fit
@@ -184,7 +201,7 @@
             (function () {
               var info = api.sceneInfo();
               var zz = (job.z_zero === 'bottom') ? 'bottom' : 'top';
-              var topMm = Math.max.apply(null, job.parts.map(function (p) { return p.z_top; }));
+              var topMm = exp.stockTopMm;
               var wantTopZ = (zz === 'bottom') ? topMm : 0;
               var note = mount.querySelector('[data-role="view3d-origin-note"]').textContent;
               var noteOk = note.indexOf(zz === 'bottom' ? 'Z-zero is the stock bottom' : 'Z-zero is the stock top') !== -1;
@@ -227,7 +244,7 @@
           // V3.4 sim: click Simulate, wait for the stock mesh AND
           // the background CPU seek build (the GPU headline sim
           // finishes first at ~27 s; "seek ready" lands only once
-          // the background build of all 217 moves completes, so
+          // the background build of all the job's moves completes, so
           // the bound is 120 s, not 30 s), and check the layer
           // toggles still work with it shown.
           (function () {
@@ -290,11 +307,11 @@
                 }
                 var gpuTl = mount.querySelector('[data-role="view3d-timeline"]');
                 if (gpuTl && gpuTl.textContent.indexOf('frontier ') !== -1) gpuProgTimelineFrontier = true;
-                if (!gpuProgHoldTried && gpuProg.frontierMove > 0 && gpuProg.frontierMove < 217) {
+                if (!gpuProgHoldTried && gpuProg.frontierMove > 0 && gpuProg.frontierMove < exp.finalMove) {
                   gpuProgHoldTried = true;
                   var gpuScrub = mount.querySelector('[data-role="view3d-scrub"]');
                   var gpuFrontierAtTry = gpuProg.frontierMove;
-                  gpuScrub.value = '217';
+                  gpuScrub.value = String(exp.finalMove);
                   gpuScrub.dispatchEvent(new Event('input', { bubbles: true }));
                   // Held: the scrubber snaps back to the
                   // frontier and the playhead sits there —
@@ -302,6 +319,11 @@
                   var gpuHeldProg = api.sceneInfo().prog;
                   gpuProgHoldOk = gpuScrub.value === String(gpuFrontierAtTry) &&
                     !!gpuHeldProg && gpuHeldProg.playheadMove === gpuFrontierAtTry;
+                  // Held at the frontier while playing IS the
+                  // parked state, synchronously — record it here
+                  // rather than hoping a 250 ms poll catches it
+                  // between blocking sim slices.
+                  if (gpuHeldProg && gpuHeldProg.waitingAtFrontier) gpuProgSawParked = true;
                 }
               }
               if ((info.sim && info.seekReady) || simWaited >= 120000) {
@@ -328,15 +350,13 @@
                   })(), 'no layer toggle found');
                 // V3.5 seek: scrubbing seeks the STOCK, not just the
                 // tool — the shown stock at move 0 is uncut (min
-                // height = stock top 10), at move 217 it is the
-                // final stock (min height 0.5 — the Nov 27, 2026 B1
-                // fix: profiles cut the full part height from the
-                // stock top and stop at the part bottom, so the
-                // 0.5 mm of board below the 9.5 mm Bottom part is
-                // never cut), and at move 100 it is between. The
-                // headline sim ran on the GPU backend (WebGPU
-                // enabled); the seek data behind these checks is
-                // the background CPU build.
+                // height = the derived B7 stock top), at the final
+                // move it is the final stock (min height = the
+                // cutting moves' own min z), and at the derived
+                // mid move it is between. The headline backend is
+                // the one the adapter can actually run (gpu only
+                // at/above the v2 storage-buffer minimum; below
+                // it the honest labelled CPU fallback).
                 (function () {
                   var scrub = mount.querySelector('[data-role="view3d-scrub"]');
                   function scrubTo(n) {
@@ -345,23 +365,44 @@
                     return api.sceneInfo();
                   }
                   var i0 = scrubTo(0);
-                  check('seek to move 0 shows uncut stock (min height = stock top 10)',
-                    i0.seekReady === true && i0.stockMove === 0 && i0.stockMinHeight === 10,
+                  check('seek to move 0 shows uncut stock (min height = derived stock top ' + exp.stockTopMm + ')',
+                    i0.seekReady === true && i0.stockMove === 0 &&
+                      Math.abs(i0.stockMinHeight - exp.stockTopMm) < 0.001,
                     JSON.stringify({ seekReady: i0.seekReady, stockMove: i0.stockMove, stockMinHeight: i0.stockMinHeight }));
-                  var i100 = scrubTo(100);
-                  check('seek to move 100 shows partially cut stock',
-                    i100.stockMove === 100 && i100.stockMinHeight > 0 && i100.stockMinHeight < 10,
-                    JSON.stringify({ stockMove: i100.stockMove, stockMinHeight: i100.stockMinHeight }));
-                  var i217 = scrubTo(217);
-                  check('seek to move 217 shows the final stock (min height 0.5)',
-                    i217.stockMove === 217 && i217.stockMinHeight === 0.5,
-                    JSON.stringify({ stockMove: i217.stockMove, stockMinHeight: i217.stockMinHeight }));
-                  check('sim backend is labelled GPU (WebGPU enabled in this browser)',
-                    i217.backend === 'gpu',
-                    JSON.stringify({ backend: i217.backend }));
-                  check('seek is ready and the sim records its chunks',
-                    i217.seekReady === true && !!i217.sim && i217.sim.chunks > 0,
-                    JSON.stringify(i217.sim));
+                  var iMid = scrubTo(exp.midMove);
+                  check('seek to derived mid move ' + exp.midMove + ' shows partially cut stock',
+                    iMid.stockMove === exp.midMove &&
+                      iMid.stockMinHeight > exp.finalMinHeightMm &&
+                      iMid.stockMinHeight < exp.stockTopMm,
+                    JSON.stringify({ stockMove: iMid.stockMove, stockMinHeight: iMid.stockMinHeight }));
+                  var iFinal = scrubTo(exp.finalMove);
+                  check('seek to final move ' + exp.finalMove + ' shows the final stock (min height ' + exp.finalMinHeightMm + ')',
+                    iFinal.stockMove === exp.finalMove &&
+                      Math.abs(iFinal.stockMinHeight - exp.finalMinHeightMm) < 0.001,
+                    JSON.stringify({ stockMove: iFinal.stockMove, stockMinHeight: iFinal.stockMinHeight }));
+                  check('sim backend is the adapter-derived ' + exp.expectedBackend + ', labelled as such',
+                    (function () {
+                      if (iFinal.backend !== exp.expectedBackend) return false;
+                      var detailsEl = mount.querySelector('[data-role="view3d-sim-details"]');
+                      var details = detailsEl ? detailsEl.textContent : '';
+                      if (exp.expectedBackend === 'gpu') {
+                        return details.indexOf('GPU backend') !== -1;
+                      }
+                      // CPU here must be the named fallback, never
+                      // a silent downgrade: the details name why
+                      // WebGPU could not run the v2 pipeline.
+                      return details.indexOf('Simulated on CPU') !== -1 &&
+                        (details.indexOf('gpu_adapter_storage_buffers_below_min') !== -1 ||
+                         details.indexOf('no adapter') !== -1 ||
+                         details.indexOf('WebGPU unavailable') !== -1);
+                    })(),
+                    JSON.stringify({ backend: iFinal.backend, expectedBackend: exp.expectedBackend }));
+                  check('seek is ready and the sim records its slices/entries (16 B/entry delta log)',
+                    iFinal.seekReady === true && !!iFinal.sim &&
+                      iFinal.sim.slices > 0 && iFinal.sim.entries > 0 &&
+                      iFinal.sim.bytes > iFinal.sim.entries * 15 &&
+                      iFinal.sim.bytes < iFinal.sim.entries * 17,
+                    JSON.stringify(iFinal.sim));
                   // V4.22 follow-up — GPU progressive playback:
                   // the six observations recorded while the GPU
                   // sim was still computing (above). Emitted only
@@ -369,7 +410,7 @@
                   // run completed on the GPU backend — otherwise
                   // this environment never ran the GPU path and
                   // there is nothing to assert.
-                  if (gpuProgSeen && i217.backend === 'gpu') {
+                  if (gpuProgSeen && iFinal.backend === 'gpu') {
                     check('progressive (GPU): play started before the sim completed (playhead advanced while incomplete)',
                       gpuPlayClicked && gpuProgSawPlaying,
                       JSON.stringify({ playClicked: gpuPlayClicked, sawPlaying: gpuProgSawPlaying }));
@@ -380,7 +421,7 @@
                       gpuProgSawParked,
                       'never saw waitingAtFrontier');
                     check('progressive (GPU): the stock showed cut material before completion',
-                      gpuProgSawStockCut && gpuProgMinStockHeight !== null && gpuProgMinStockHeight < 10,
+                      gpuProgSawStockCut && gpuProgMinStockHeight !== null && gpuProgMinStockHeight < exp.stockTopMm,
                       JSON.stringify({ sawStockCut: gpuProgSawStockCut, minHeight: gpuProgMinStockHeight }));
                     check('progressive (GPU): the timeline named the frontier live',
                       gpuProgTimelineFrontier,
@@ -467,11 +508,11 @@
                       }
                       var tl = mount.querySelector('[data-role="view3d-timeline"]');
                       if (tl && tl.textContent.indexOf('frontier ') !== -1) progTimelineFrontier = true;
-                      if (!progHoldTried && prog.frontierMove > 0 && prog.frontierMove < 217) {
+                      if (!progHoldTried && prog.frontierMove > 0 && prog.frontierMove < exp.finalMove) {
                         progHoldTried = true;
                         var scrub = mount.querySelector('[data-role="view3d-scrub"]');
                         var frontierAtTry = prog.frontierMove;
-                        scrub.value = '217';
+                        scrub.value = String(exp.finalMove);
                         scrub.dispatchEvent(new Event('input', { bubbles: true }));
                         // Held: the scrubber snaps back to the
                         // frontier and the playhead sits there —
@@ -479,6 +520,13 @@
                         var heldProg = api.sceneInfo().prog;
                         progHoldOk = scrub.value === String(frontierAtTry) &&
                           !!heldProg && heldProg.playheadMove === frontierAtTry;
+                        // Held at the frontier while playing IS
+                        // the parked state, synchronously — record
+                        // it here rather than hoping a 250 ms poll
+                        // catches it between blocking sim slices
+                        // (the current CPU sim's slices block
+                        // ~0.4 s each; the poll never saw it).
+                        if (heldProg && heldProg.waitingAtFrontier) progSawParked = true;
                       }
                     }
                     if ((info.sim && info.seekReady && info.backend === "cpu") || fbWaited >= 120000) {
@@ -493,7 +541,7 @@
                         progSawParked,
                         'never saw waitingAtFrontier');
                       check('progressive: the stock showed cut material before completion',
-                        progSawStockCut && progMinStockHeight !== null && progMinStockHeight < 10,
+                        progSawStockCut && progMinStockHeight !== null && progMinStockHeight < exp.stockTopMm,
                         JSON.stringify({ sawStockCut: progSawStockCut, minHeight: progMinStockHeight }));
                       check('progressive: the timeline named the frontier live',
                         progTimelineFrontier,
@@ -522,11 +570,12 @@
                       check('GPU fallback: seeked final stock is still the final stock',
                         (function () {
                           var scrub = mount.querySelector('[data-role="view3d-scrub"]');
-                          scrub.value = "217";
+                          scrub.value = String(exp.finalMove);
                           scrub.dispatchEvent(new Event('input', { bubbles: true }));
                           var i = api.sceneInfo();
-                          return i.stockMove === 217 && i.stockMinHeight === 0.5;
-                        })(), '');
+                          return i.stockMove === exp.finalMove &&
+                            Math.abs(i.stockMinHeight - exp.finalMinHeightMm) < 0.001;
+                        })(), JSON.stringify({ finalMove: exp.finalMove, finalMinHeightMm: exp.finalMinHeightMm }));
                       finish();
                     }
                   }, 250);
@@ -571,6 +620,7 @@
       afterPixels(function () { check('canvas pixels drawn', false, 'data URL did not decode'); });
     };
     img.src = dataUrl;
+    });
   }).catch(function (e) {
     check('job fetch', false, String(e && e.message || e));
     finish();

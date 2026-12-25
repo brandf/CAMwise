@@ -2,7 +2,7 @@
 /**
  * Render probe for the V3.3 3D view (test-only).
  *
- * Mounts the real view against the real 8-layer container job in
+ * Mounts the real view against the real container job in
  * headless Chromium with SwiftShader WebGL + WebGPU
  * (--enable-unsafe-webgpu --use-angle=swiftshader; the E2E
  * driver's --disable-gpu flags have NO WebGL, so the E2E driver
@@ -13,7 +13,9 @@
  * runSim has no CPU fallback — the sim fails (diagnosed
  * Nov 24, 2026; the flag set is the one ts/sim_gpu.ts documents
  * as the probe driver's flags). Asserts the canvas pixels are
- * non-blank, the 8 layer planes mount, and playback scrub works.
+ * non-blank, the job's layer planes mount, and playback scrub
+ * works. Page expectations are derived from the planned job
+ * (server/view3d-probe-expectations.js), never pinned numbers.
  *
  * Flow: scratch MLDXF_HOME -> `camwise init` -> CLI plan of
  * test/real_container.step --auto -> `camwise toolpaths` (v3 job) ->

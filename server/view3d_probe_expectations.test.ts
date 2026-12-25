@@ -26,7 +26,7 @@
 //      fallback ran; expecting gpu here fails a correct label
 //   9. sim.chunks field         -> stale field (simInfo now
 //      slices/entries/bytes; measured slices 8, entries
-//      3494899, bytes 55918736 = entries x 16)
+//      3494899, bytes 55918736 ~16 B/entry)
 //  10. progressive waitingAtFrontier never observed -> probe
 //      observation race (250 ms poll vs ~0.4 s blocking CPU
 //      slices at 32x); the driver state itself is unit-proven
@@ -62,6 +62,7 @@ const REPO = join(SERVER, "..");
 
 type Expectations = {
   moves: number;
+  statsMoves: number | null;
   operations: number;
   layers: number;
   stockTopMm: number;
