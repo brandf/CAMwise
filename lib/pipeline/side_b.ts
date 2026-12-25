@@ -54,6 +54,7 @@
 import { fmt as classifyFmt } from "../geometry/index.ts";
 import {
   bottomFeatureAlreadyCutLayer,
+  roundoverGrooveReachMm,
   cavityResidualAreaMm2,
   isRectangularBottomPocket,
   isThroughBottomFeature,
@@ -641,7 +642,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else {
         const rec = l.est.roundover!;
         edgeHeight = rec.radius_mm;
-        extent = rec.ball_dia_mm;
+        // Groove extent beyond the wall: ball dia, or
+        // form placement reach minus R (radius-bit).
+        extent = (roundoverGrooveReachMm(rec as never) ?? rec.radius_mm) -
+          rec.radius_mm;
         if (bb) {
           hole = sheet.registration_holes.find((h) => {
             const wall: [number, number, number, number] = [
@@ -657,7 +661,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       if (hole) {
         strip.push({
           l,
-          why: `the ${kind === "roundover" ? "ball" : "V-bit"} groove reaches ` +
+          why: `the ${kind === "roundover"
+            ? (l.est.roundover?.route === "radius-bit" ? "radius-bit" : "ball")
+            : "V-bit"} groove reaches ` +
             `${fmt(extent)} mm beyond the wall outline and registration ` +
             `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
             `D${fmt(hole.diameter_mm)} sits inside that reach — the ` +

@@ -116,6 +116,22 @@ export interface RoundoverFlyConfig {
   ball_dia_mm?: number;
   scallop_mm?: number;
   radius_tolerance_mm?: number;
+  /** Recorded radius/roundover form bit
+   * (v428radiusbitroute): form radius + MAJOR diameter,
+   * named together or neither (a half-named bit invents
+   * tool data); dia must exceed 2*radius. When the bit
+   * radius matches the measured roundover within
+   * radius_tolerance_mm the single-pass form route is
+   * priced against the ball-nose scallop route and the
+   * faster/cleaner chosen and named; a crib radius-bit
+   * is the other recorded source. */
+  radius_bit_radius_mm?: number;
+  radius_bit_dia_mm?: number;
+  /** Explicit route preference: honoured and named
+   * when that route is available; unavailable falls
+   * back to the other route, decomposed. Absent =
+   * priced choice. */
+  prefer?: "radius-bit" | "ball-nose";
 }
 
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in

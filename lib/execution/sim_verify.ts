@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, throwIfCancelled } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -712,10 +712,16 @@ export function fillRoundover(
   grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
   radiusMm: number, ballDiaMm: number, passes: number, zTopMm: number,
   inside = false,
+  radiusBit?: { radius_mm: number; dia_mm: number },
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
-  if (!(radiusMm > 0) || !(ballDiaMm > 0) || passes < 2) return;
-  const bandMm = radiusMm + ballDiaMm;
+  if (!(radiusMm > 0)) return;
+  if (!radiusBit && (!(ballDiaMm > 0) || passes < 2)) return;
+  const bandMm = radiusBit
+    ? (roundoverGrooveReachMm({
+        radius_mm: radiusMm, route: "radius-bit", radius_bit: radiusBit,
+      }) ?? radiusMm)
+    : radiusMm + ballDiaMm;
   const index = simLoopIndex(loop.segs, bandMm);
   let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
   for (const p of finePts) {
@@ -745,7 +751,11 @@ export function fillRoundover(
       const delta = pitch * 0.75;
       const surface = (ss: number): number => ss <= radiusMm
         ? zTopMm - radiusMm + Math.sqrt(Math.max(0, radiusMm * radiusMm - ss * ss))
-        : roundoverBallEnvelopeMm(ss, radiusMm, ballDiaMm, passes, zTopMm);
+        : radiusBit
+          ? roundoverRadiusBitEnvelopeMm(
+              ss, radiusMm, radiusBit.radius_mm, radiusBit.dia_mm, zTopMm,
+            )
+          : roundoverBallEnvelopeMm(ss, radiusMm, ballDiaMm, passes, zTopMm);
       const fl = Math.min(surface(Math.max(0, d - delta)), surface(d + delta));
       if (!Number.isFinite(fl)) continue;
       const idx = row + i;
@@ -1927,24 +1937,36 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // arc; scallop-high sim within tol passes,
           // uncut band fails. Missing record/tool named.
           const rec = jl.roundover;
-          const ballEntry = entries.find((e) => {
+          const isBit = rec?.route === "radius-bit";
+          const toolEntry = entries.find((e) => {
             const t = tools.get(e.tool_id);
-            return !!t && t.kind === "ball-nose";
+            return !!t && t.kind === (isBit ? "radius-bit" : "ball-nose");
           });
-          const tool = ballEntry ? tools.get(ballEntry.tool_id) : undefined;
+          const tool = toolEntry ? tools.get(toolEntry.tool_id) : undefined;
+          const toolMatches = !!tool && (isBit
+            ? Math.abs(tool.diameterMm - rec!.radius_bit!.dia_mm) <= 0.01 &&
+              Math.abs((tool.formRadiusMm ?? -1) - rec!.radius_bit!.radius_mm) <= 0.01
+            : Math.abs(tool.diameterMm - (rec!.ball_dia_mm ?? -1)) <= 0.01);
           if (!rec) {
             fail("roundover_record_missing", `roundover layer ${jl.layer} carries no usable est.roundover record`);
-          } else if (!ballEntry || !tool || tool.kind !== "ball-nose") {
-            fail("tool_unknown", `layer ${jl.layer} uses a tool with no ball-nose profile`);
+          } else if (!toolEntry || !tool || !toolMatches) {
+            fail(
+              "roundover_tool_mismatch",
+              `layer ${jl.layer} roundover record names ${isBit
+                ? `a radius-bit R${rec.radius_bit!.radius_mm} mm dia ${rec.radius_bit!.dia_mm} mm`
+                : `a ball-nose dia ${rec.ball_dia_mm} mm`} but its toolpaths use ` +
+                `${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — ` +
+                `the verifier checks the recorded tool, never a guessed one`,
+            );
           } else {
-            const zTop = ballEntry.z_top_mm;
+            const zTop = toolEntry.z_top_mm;
             const internal = rec.edge === "pocket_top" || rec.edge === "hole";
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillRoundover(
                 grid, F, loop, loopPtsFineList[li]!,
-                rec.radius_mm, rec.ball_dia_mm, rec.passes, zTop,
-                internal,
+                rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
+                internal, isBit ? rec.radius_bit : undefined,
               );
             });
             const cand: { p: Pt; floor: number }[] = [];
@@ -1975,7 +1997,14 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     ?? distToLoopExact(p, jl.loops[li]!);
                   if (d < dMin) dMin = d;
                 }
-                if (dMin < 0.25 * rec.radius_mm || dMin > 0.75 * rec.radius_mm) continue;
+                // Mid-band probes both routes; the form
+                // route also probes toward the tangent
+                // lines (0.1R..0.9R) — its single pass
+                // must meet both tangents, no scallop
+                // allowance to hide behind.
+                const probeLo = isBit ? 0.1 : 0.25;
+                const probeHi = isBit ? 0.9 : 0.75;
+                if (dMin < probeLo * rec.radius_mm || dMin > probeHi * rec.radius_mm) continue;
                 // Internal miter locus cannot reach the
                 // corner sphere fully (round join would
                 // gouge the top face); corner residual is
@@ -1984,7 +2013,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   loop.segs.some((sg) =>
                     sg.kind === "line" &&
                     Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
-                      rec.radius_mm + rec.ball_dia_mm / 2))) continue;
+                      rec.radius_mm + (rec.ball_dia_mm ?? 0) / 2))) continue;
                 const expFloor = zTop - rec.radius_mm +
                   Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
                 cand.push({ p, floor: expFloor });

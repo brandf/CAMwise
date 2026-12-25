@@ -114,7 +114,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -977,7 +977,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
@@ -1512,6 +1512,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
     dia_mm: tool.dia_mm,
     corner_radius_mm: tool.corner_radius_mm ?? null,
     angle_deg: tool.angle_deg ?? null,
+    radius_mm: tool.radius_mm ?? null,
     neck_dia_mm: tool.neck_dia_mm ?? null,
     head_dia_mm: tool.head_dia_mm ?? null,
     head_height_mm: tool.head_height_mm ?? null,
@@ -1520,7 +1521,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
   // Keyed on the plan kind, not the profile kind: bull-nose
   // rc == R normalises to a ball-nose profile but flies per
   // the bullfacingclamp decision pin above.
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -1553,7 +1554,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
  * separate deliberate slice. */
 function refuseWrongOpPocketProfile(tool: JobTool, op: "pocket" | "profile"): void {
   toolProfile(tool);
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "radius-bit") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -1567,6 +1568,7 @@ export function toolProfile(tool: JobTool): ToolProfile {
     dia_mm: tool.dia_mm,
     corner_radius_mm: tool.corner_radius_mm ?? null,
     angle_deg: tool.angle_deg ?? null,
+    radius_mm: tool.radius_mm ?? null,
   });
 }
 
@@ -5655,38 +5657,42 @@ export function buildCountersink(
 
 /** Roundover pass (v428roundoverfly top,
  * v428bottomedgesideb bottom,
- * v428pocketholeroundover pocket-top/hole-edge):
- * ball-nose contour levels on the arc centre locus.
- * The layer contour is the roundover edge-face
- * outline (outer) or opening contour (internal); at
- * angle phi the ball centre sits (R+rb) sin(phi)
- * outside it — inward from the opening for an
- * internal edge (round joins, so the centre locus is
- * tangent to sphere corners) — with tip
- * zTop-R+(R+rb)cos(phi)-rb. Endpoints are tangent to
- * the edge face and wall. A bottom roundover flies
- * the same passes in the flipped frame (dispatch
- * mirrors the moves). Refuses by name on a non-ball
+ * v428pocketholeroundover pocket-top/hole-edge,
+ * v428radiusbitroute form route): ball-nose contour
+ * levels on the arc centre locus, or one radius-bit
+ * contour pass at the placed axis offset (outer/bottom
+ * only; internal edges are ball-only). The layer
+ * contour is the roundover edge-face outline (outer)
+ * or opening contour (internal); ball pass phi sits
+ * (R+rb) sin(phi) outside it — inward from the opening
+ * for an internal edge (miter joins, so the sphere
+ * never dips below the top face outside the opening) —
+ * with tip zTop-R+(R+rb)cos(phi)-rb; the form pass sits
+ * at the placement axis offset (round joins) with tip
+ * at the placement depth. A bottom roundover flies the
+ * same passes in the flipped frame (dispatch mirrors
+ * the moves). Refuses by name on a wrong-kind/mismatched
  * tool, missing/hostile/mismatched record (internal
- * records must carry measured depth/clearance),
- * non-single contour, a bottom radius reaching the
- * tab band, an internal groove reaching the pocket
- * floor / hole bottom, the opposite wall, or the
- * tab band, or an offset that cannot form (concave
- * contour tighter than the centre locus). */
+ * records must carry measured depth/clearance; a radius
+ * bit whose radius differs from measured R beyond the
+ * recorded tolerance never flies), non-single contour,
+ * a bottom radius reaching the tab band, an internal
+ * groove reaching the pocket floor / hole bottom, the
+ * opposite wall, or the tab band, neighbour/clamp
+ * inside an outer/bottom route's groove reach, or an
+ * offset that cannot form. */
 export function buildRoundover(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[],
-  ctx?: { tabThicknessMm?: number; partThicknessMm?: number },
+  ctx?: ChamferCollisionCtx,
 ): ToolpathEntry[] {
-  if (tool.kind !== "ball-nose") {
-    fail("tool_not_ballnose", `Roundover layer ${layer.layer} needs a ball-nose tool (got kind ${tool.kind}) — a V-bit cannot fly a radius`);
-  }
   assertToolMagnitude(tool, true);
   const rec = layer.est?.roundover as unknown as {
     radius_mm?: unknown; ball_dia_mm?: unknown; scallop_mm?: unknown;
     passes?: unknown; stepover_mm?: unknown; edge?: unknown;
     depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
+    route?: unknown; radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
+    radius_tolerance_mm?: unknown;
   } | undefined;
   if (
     rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
@@ -5697,13 +5703,165 @@ export function buildRoundover(
       `Roundover layer ${layer.layer} carries a hostile est.roundover.edge ${JSON.stringify(rec.edge)} — refusing to guess which setup flies it`,
     );
   }
+  if (rec?.route !== undefined && rec.route !== "ball-nose" && rec.route !== "radius-bit") {
+    fail(
+      "roundover_record_missing",
+      `Roundover layer ${layer.layer} carries a hostile est.roundover.route ${JSON.stringify(rec.route)} — refusing to guess which route flies it`,
+    );
+  }
   const radius = rec?.radius_mm;
+  if (
+    typeof radius !== "number" || !Number.isFinite(radius) || radius <= 0 || radius > 1000 ||
+    loops.length !== 1 || !loops[0]!.closed
+  ) {
+    if (typeof radius === "number" && Number.isFinite(radius) && radius > 0 && radius <= 1000) {
+      fail(
+        "roundover_contour_ambiguous",
+        `Roundover layer ${layer.layer} carries ${loops.length} contour(s) — exactly one closed edge contour flies`,
+      );
+    }
+    fail(
+      "roundover_record_missing",
+      `Roundover layer ${layer.layer} carries no usable est.roundover record (radius/route/tool/passes) — refusing to guess the roundover geometry`,
+    );
+  }
+  // Bottom roundover tab band: the arc stands R above
+  // the bottom face at the wall; R reaching the tab
+  // bridge thickness severs the tabs before the
+  // side-B profile (either route).
+  if (
+    rec?.edge === "bottom" &&
+    typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
+    radius >= ctx.tabThicknessMm - 1e-9
+  ) {
+    fail(
+      "roundover_tab_collision",
+      `Bottom roundover layer ${layer.layer}: radius ${radius.toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band — flying it before the side-B profile would sever the tabs; shrink the roundover or round over on the router table`,
+    );
+  }
+  // Neighbour/clamp groove collisions at the route's
+  // reach (ball R+dia, form placement reach): a
+  // neighbour outline or clamp footprint inside that
+  // reach would be cut — refuse by name.
+  const grooveReach = roundoverGrooveReachMm(rec as never);
+  const internalEdge = rec?.edge === "pocket_top" || rec?.edge === "hole";
+  if (!internalEdge && grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
+    const contour = loops[0]!;
+    const routeWord = rec?.route === "radius-bit" ? "radius-bit" : "ball";
+    const remedy = rec?.route === "radius-bit"
+      ? "move the parts apart, use a smaller radius bit or the ball-nose route, or round over on the router table"
+      : "move the parts apart, use a smaller ball, or round over on the router table";
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => distToLoopExact(pt, contour) < grooveReach - 1e-9)) {
+        fail("roundover_neighbour_collision", `Roundover layer ${layer.layer}: the ${routeWord} groove reaches ${grooveReach.toFixed(2)} mm from the edge contour and neighbour part ${ko.name} stands inside that reach — ${remedy}`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      let hit = false;
+      for (let fx = -c.w / 2; fx <= c.w / 2 + 1e-9 && !hit; fx += Math.max(1, c.w / 8)) {
+        for (let fy = -c.d / 2; fy <= c.d / 2 + 1e-9 && !hit; fy += Math.max(1, c.d / 8)) {
+          if (distToLoopExact({ x: c.x + fx, y: c.y + fy }, contour) < grooveReach - 1e-9) hit = true;
+        }
+      }
+      if (hit) {
+        fail("roundover_clamp_collision", `Roundover layer ${layer.layer}: the ${routeWord} groove reaches ${grooveReach.toFixed(2)} mm from the edge contour and clamp ${c.id} at (${c.x},${c.y}) stands inside that reach — move the clamp in guides, ${rec?.route === "radius-bit" ? "use a smaller radius bit or the ball-nose route" : "use a smaller ball"}, or round over on the router table`);
+      }
+    }
+  }
+  const zTop = part.top_z - layer.start_depth;
+  const contourPass = (
+    offset: number, zTip: number, label: string,
+    join: "round" | "miter" = "round",
+  ): Move[] => {
+    const segs = Math.abs(offset) <= 1e-9
+      ? loops[0]!.segs
+      : offsetLoop(loops[0]!, offset, { join });
+    if (!segs || !segs.length) {
+      fail(
+        "roundover_offset_failed",
+        `Roundover layer ${layer.layer}: ${label} offset ${Math.abs(offset).toFixed(2)} mm does not form a closed path (concave contour tighter than the axis locus?) — use a smaller tool or round over on the router table`,
+      );
+    }
+    const start = segStart(segs[0]!);
+    const moves: Move[] = [mvRapid(start.x, start.y, clearanceZ), mvFeed(start.x, start.y, zTip)];
+    moves.push(...contourMoves(segs, zTip, zTip));
+    const end = lastXY(moves) ?? start;
+    if (Math.hypot(end.x - start.x, end.y - start.y) > 1e-9) {
+      moves.push(mvFeed(start.x, start.y, zTip));
+    }
+    moves.push(mvRapid(start.x, start.y, clearanceZ));
+    return moves;
+  };
+  if (rec?.route === "radius-bit") {
+    if (internalEdge) {
+      fail(
+        "roundover_record_mismatch",
+        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — internal pocket-top/hole roundovers fly ball-nose only; re-plan from the STEP`,
+      );
+    }
+    if (tool.kind !== "radius-bit" || typeof tool.radius_mm !== "number") {
+      fail("tool_not_radiusbit", `Roundover layer ${layer.layer} is a radius-bit route and needs a radius-bit tool with radius_mm (got kind ${tool.kind}) — a V-bit or ball-nose cannot fly the form route`);
+    }
+    const bitR = rec.radius_bit?.radius_mm;
+    const bitDia = rec.radius_bit?.dia_mm;
+    const tol = rec.radius_tolerance_mm;
+    if (
+      typeof bitR !== "number" || !Number.isFinite(bitR) || bitR <= 0 || bitR > 1000 ||
+      typeof bitDia !== "number" || !Number.isFinite(bitDia) || bitDia <= 2 * bitR ||
+      typeof tol !== "number" || !Number.isFinite(tol) || tol < 0 || tol > 5 ||
+      rec.passes !== 1
+    ) {
+      fail(
+        "roundover_record_missing",
+        `Roundover layer ${layer.layer} carries no usable radius-bit record (radius_bit radius/dia, radius_tolerance_mm, passes 1) — refusing to guess the form geometry`,
+      );
+    }
+    if (Math.abs(bitR - radius) > tol + 1e-9) {
+      fail(
+        "roundover_record_mismatch",
+        `Roundover layer ${layer.layer} record pairs measured R${radius} mm with a radius-bit R${bitR} mm, ` +
+          `outside the recorded ${tol} mm tolerance — refusing to fly a mismatched form bit`,
+      );
+    }
+    if (Math.abs(bitDia - tool.dia_mm) > 0.01 || Math.abs(bitR - tool.radius_mm) > 0.01) {
+      fail(
+        "roundover_tool_mismatch",
+        `Roundover layer ${layer.layer} was classified for a radius-bit R${bitR} mm dia ${bitDia} mm, plan tool ${tool.id} is R${tool.radius_mm} mm dia ${tool.dia_mm} mm`,
+      );
+    }
+    const place = roundoverRadiusBitPlacement(radius, bitR, bitDia)!;
+    const zTip = zTop - place.tipDepthMm;
+    const moves = contourPass(place.axisOffsetMm, zTip, "radius-bit axis");
+    return [{
+      operation: "roundover",
+      layer: layer.layer,
+      tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s,
+      plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "finish", stepdown_index: null },
+      z_mm: null,
+      z_top_mm: r3(zTop),
+      z_bottom_mm: r3(zTip),
+      tabs: null,
+      moves,
+      skipped: [],
+      notes: [
+        `roundover R${radius} mm radius-bit R${bitR} mm dia ${bitDia} mm; 1 contour pass at axis offset ` +
+        `${place.axisOffsetMm.toFixed(2)} mm, tip ${place.tipDepthMm.toFixed(2)} mm below the edge face, ` +
+        `before the profile; groove reaches ${(place.reachMm - radius).toFixed(2)} mm beyond the wall and ` +
+        `removes corner-ledge material in the waste band (decomposed in sim extra/envelope); no scallop residual`,
+      ],
+    }];
+  }
+  if (tool.kind !== "ball-nose") {
+    fail("tool_not_ballnose", `Roundover layer ${layer.layer} needs a ball-nose tool (got kind ${tool.kind}) — a V-bit cannot fly a radius`);
+  }
   const ballDia = rec?.ball_dia_mm;
   const scallop = rec?.scallop_mm;
   const passes = rec?.passes;
   const stepover = rec?.stepover_mm;
   if (
-    typeof radius !== "number" || !Number.isFinite(radius) || radius <= 0 || radius > 1000 ||
     typeof ballDia !== "number" || !Number.isFinite(ballDia) || ballDia <= 0 || ballDia > 1000 ||
     typeof scallop !== "number" || !Number.isFinite(scallop) || scallop < 0.001 || scallop > 0.5 ||
     typeof passes !== "number" || !Number.isInteger(passes) || passes < 2 || passes > 721 ||
@@ -5725,26 +5883,6 @@ export function buildRoundover(
     fail(
       "roundover_record_mismatch",
       `Roundover layer ${layer.layer} record prices ${passes} passes but R${radius} mm / ball ${ballDia} mm / scallop ${scallop} mm prices ${priced?.passes ?? "none"} — refusing to guess which is intended`,
-    );
-  }
-  if (loops.length !== 1 || !loops[0]!.closed) {
-    fail(
-      "roundover_contour_ambiguous",
-      `Roundover layer ${layer.layer} carries ${loops.length} contour(s) — exactly one closed edge contour flies`,
-    );
-  }
-  // Bottom roundover tab band: the arc stands R above
-  // the bottom face at the wall; R reaching the tab
-  // bridge thickness severs the tabs before the
-  // side-B profile.
-  if (
-    rec?.edge === "bottom" &&
-    typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
-    radius >= ctx.tabThicknessMm - 1e-9
-  ) {
-    fail(
-      "roundover_tab_collision",
-      `Bottom roundover layer ${layer.layer}: radius ${radius.toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band — flying it before the side-B profile would sever the tabs; shrink the roundover or round over on the router table`,
     );
   }
   const rb = ballDia / 2;
@@ -5789,7 +5927,6 @@ export function buildRoundover(
       );
     }
   }
-  const zTop = part.top_z - layer.start_depth;
   const moves: Move[] = [];
   for (let i = 0; i < passes; i++) {
     const phi = (i / (passes - 1)) * (Math.PI / 2);
@@ -5801,25 +5938,11 @@ export function buildRoundover(
     // sphere dips below the top face outside the
     // opening (gouge). The miter corner leaves a
     // decomposed corner-sphere residual instead.
-    const segs = offset <= 1e-9
-      ? loops[0]!.segs
-      : offsetLoop(loops[0]!, internal ? -offset : offset,
-          { join: internal ? "miter" : "round" });
-    if (!segs || !segs.length) {
-      fail(
-        "roundover_offset_failed",
-        `Roundover layer ${layer.layer}: pass ${i + 1}/${passes} centre-locus offset ${offset.toFixed(2)} mm does not form a closed path (concave contour tighter than R+ball radius?) — use a smaller ball or round over on the router table`,
-      );
-    }
-    const start = segStart(segs[0]!);
-    moves.push(mvRapid(start.x, start.y, clearanceZ));
-    moves.push(mvFeed(start.x, start.y, zTip));
-    moves.push(...contourMoves(segs, zTip, zTip));
-    const end = lastXY(moves) ?? start;
-    if (Math.hypot(end.x - start.x, end.y - start.y) > 1e-9) {
-      moves.push(mvFeed(start.x, start.y, zTip));
-    }
-    moves.push(mvRapid(start.x, start.y, clearanceZ));
+    moves.push(...contourPass(
+      internal ? -offset : offset, zTip,
+      `pass ${i + 1}/${passes} centre-locus`,
+      internal ? "miter" : "round",
+    ));
   }
   return [{
     operation: "roundover",
@@ -8113,14 +8236,15 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // expanded by R, groove reach ball dia beyond.
           const rec = other.est?.roundover as unknown as {
             radius_mm?: unknown; ball_dia_mm?: unknown;
+            route?: unknown; radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
           } | undefined;
           const bb = other.est?.bbox_mm as unknown as number[] | undefined;
+          const reach = roundoverGrooveReachMm(rec as never);
           if (
             typeof rec?.radius_mm === "number" && Number.isFinite(rec.radius_mm) && rec.radius_mm > 0 &&
-            typeof rec?.ball_dia_mm === "number" && Number.isFinite(rec.ball_dia_mm) && rec.ball_dia_mm > 0 &&
+            reach !== null &&
             bb && bb.length === 4
           ) {
-            const reach = rec.radius_mm + rec.ball_dia_mm;
             out.push({
               layer: other.layer,
               capZ: part.top_z - jl.cut_depth +
@@ -8145,16 +8269,18 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // expanded by R, groove reach 2rb beyond it.
           const rec = other.est?.roundover as unknown as {
             radius_mm?: unknown; ball_dia_mm?: unknown;
+            route?: unknown; radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
           } | undefined;
           const bb = other.est?.bbox_mm as unknown as number[] | undefined;
+          const reach = roundoverGrooveReachMm(rec as never);
+          const tipDepth = roundoverTipDepthMm(rec as never);
           if (
             typeof rec?.radius_mm === "number" && Number.isFinite(rec.radius_mm) && rec.radius_mm > 0 &&
-            typeof rec?.ball_dia_mm === "number" && Number.isFinite(rec.ball_dia_mm) && rec.ball_dia_mm > 0 &&
+            reach !== null && tipDepth !== null &&
             bb && bb.length === 4
           ) {
-            const reach = rec.radius_mm + rec.ball_dia_mm;
             const floorZ = part.top_z - jl.cut_depth;
-            const tipZ = otherTop - other.start_depth - rec.radius_mm - rec.ball_dia_mm / 2;
+            const tipZ = otherTop - other.start_depth - tipDepth;
             out.push({
               layer: other.layer,
               capZ: floorZ + Math.max(0, Math.min(tabThickMm, tipZ - floorZ)),
@@ -8471,59 +8597,45 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (edge !== "bottom" && pl.side === "B") {
           fail("roundover_side_b_unsupported", `Top-edge roundover layer ${jl.layer} is marked side-B — a top roundover flies from side A only`);
         }
-        // Hostile collisions: the ball groove reaches
-        // R+2rb from the edge contour; a neighbour part
-        // outline or clamp footprint inside that reach
-        // would be cut — refuse by name. Side-A contour
+        // Hostile collisions: the route groove reaches
+        // R+ball dia (ball) or the form placement reach
+        // (radius-bit) from the edge contour; a
+        // neighbour part outline or clamp footprint
+        // inside that reach would be cut — buildRoundover
+        // refuses by name from this ctx. Side-A contour
         // frame against placed clamps, as the chamfer
         // dispatch: flipped groove vs mirrored re-clamp
         // is the same isometry.
-        
-        const contour = cutLoops[0];
-        if (
-          contour &&
-          typeof rec?.radius_mm === "number" && Number.isFinite(rec.radius_mm) &&
-          typeof rec?.ball_dia_mm === "number" && Number.isFinite(rec.ball_dia_mm)
-        ) {
-          const reach = rec.radius_mm + rec.ball_dia_mm;
-          for (const ko of keepOuts) {
-            if (ko.name === jl.part) continue;
-            const hit = ko.loops.some((lp) =>
-              lp.pts.some((pt) => distToLoopExact(pt, contour) < reach - 1e-9),
-            );
-            if (hit) {
-              fail("roundover_neighbour_collision", `Roundover layer ${jl.layer}: the ball groove reaches ${reach.toFixed(2)} mm from the edge contour and neighbour part ${ko.name} stands inside that reach — move the parts apart, use a smaller ball, or round over on the router table`);
-            }
-          }
-          const wh = (job.workholding ?? null) as {
-            clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
-          } | null;
-          for (const c of wh?.clamps ?? []) {
-            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") continue;
-            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) continue;
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const roundCollisionCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts
+            .filter((ko) => ko.name !== jl.part)
+            .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
             const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
-            const cw = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
-            const cd = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
-            const [cx0, cy0] = [c.x_mm, c.y_mm];
-            let hit = false;
-            for (let fx = -cw / 2; fx <= cw / 2 + 1e-9 && !hit; fx += Math.max(1, cw / 8)) {
-              for (let fy = -cd / 2; fy <= cd / 2 + 1e-9 && !hit; fy += Math.max(1, cd / 8)) {
-                if (distToLoopExact({ x: cx0 + fx, y: cy0 + fy }, contour) < reach - 1e-9) hit = true;
-              }
-            }
-            if (hit) {
-              fail("roundover_clamp_collision", `Roundover layer ${jl.layer}: the ball groove reaches ${reach.toFixed(2)} mm from the edge contour and clamp ${String(c.clamp_id ?? "?")} at (${c.x_mm},${c.y_mm}) stands inside that reach — move the clamp in guides, use a smaller ball, or round over on the router table`);
-            }
-          }
-        }
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
         const profilePlan = planLayers.find((q) => {
           const ql = layerByName.get(q.layer);
           return q.operation === "profile" && q.tabs &&
             (ql?.part ?? null) === (jl.part ?? null);
         });
-        const roundCtx = profilePlan?.tabs
-          ? { tabThicknessMm: profilePlan.tabs.thickness_mm, partThicknessMm: thickness }
-          : undefined;
+        const roundCtx: ChamferCollisionCtx = {
+          ...roundCollisionCtx,
+          ...(profilePlan?.tabs
+            ? {
+                tabThicknessMm: profilePlan.tabs.thickness_mm,
+                partThicknessMm: thickness,
+              }
+            : {}),
+        };
         if (edge === "bottom") {
           if (!sheet) {
             fail("roundover_bottom_no_flip", `Bottom-edge roundover layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or round over on the router table`);

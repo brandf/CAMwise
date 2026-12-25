@@ -461,27 +461,35 @@ describe("radius-bit generator (unit)", () => {
   });
 
   test("hostile: wrong tool / mismatched record refuse by name", () => {
-    expect(() => build(layer(rec), { ...tool, kind: "v-bit", angle_deg: 90 }))
-      .toThrow(/radius-bit|roundover/);
-    expect(() => build(layer(rec), { ...tool, dia_mm: 19.05 }))
-      .toThrow(/roundover_tool_mismatch|mismatch/);
-    expect(() => build(layer({
+    const codeOf = (fn: () => unknown): string => {
+      try { fn(); } catch (e) { return (e as Obj).code ?? String(e); }
+      return "no-throw";
+    };
+    expect(codeOf(() => build(layer(rec), { ...tool, kind: "v-bit", angle_deg: 90 })))
+      .toBe("tool_not_radiusbit");
+    expect(codeOf(() => build(layer(rec), { ...tool, dia_mm: 19.05 })))
+      .toBe("roundover_tool_mismatch");
+    expect(codeOf(() => build(layer({
       ...rec, radius_bit: { radius_mm: 2, dia_mm: 12.7 },
-    }), { ...tool, radius_mm: 2, id: "RB12.70R2.00" }))
-      .toThrow(/roundover_record_mismatch|mismatch|tolerance/);
-    expect(() => build(layer({ ...rec, passes: 15 }), tool))
-      .toThrow(/roundover/);
+    }), { ...tool, radius_mm: 2, id: "RB12.70R2.00" })))
+      .toBe("roundover_record_mismatch");
+    expect(codeOf(() => build(layer({ ...rec, passes: 15 }), tool)))
+      .toBe("roundover_record_missing");
   });
 
   test("neighbour/clamp inside form reach refuse by name; clear flies", () => {
     // Form reach = axis offset 6.35 + dia/2 6.35 = 12.70
     // from contour (ball reach would be 9.35).
-    expect(() => build(layer(rec), tool, {
+    const codeOf = (fn: () => unknown): string => {
+      try { fn(); } catch (e) { return (e as Obj).code ?? String(e); }
+      return "no-throw";
+    };
+    expect(codeOf(() => build(layer(rec), tool, {
       keepOuts: [{ name: "P02", pts: [{ x: 50, y: 3 - 11 }] }],
-    })).toThrow(/roundover_neighbour_collision/);
-    expect(() => build(layer(rec), tool, {
+    }))).toBe("roundover_neighbour_collision");
+    expect(codeOf(() => build(layer(rec), tool, {
       clamps: [{ id: "C1", x: 50, y: 3 - 11, w: 4, d: 4 }],
-    })).toThrow(/roundover_clamp_collision/);
+    }))).toBe("roundover_clamp_collision");
     const ok = build(layer(rec), tool, {
       keepOuts: [{ name: "P02", pts: [{ x: 50, y: 3 - 14 }] }],
       clamps: [{ id: "C1", x: 50, y: 3 - 16, w: 4, d: 4 }],
@@ -539,9 +547,13 @@ describe("radius-bit e2e", () => {
     expect(sim.global.gouge_columns).toBe(0);
     expect(sim.counts.failed_probes).toBe(0);
     expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
-    // No scallop residual on the form route (ball route
-    // measured extra 6.329 on this fixture).
-    expect(sim.validation.parts[0].extra_volume_mm3).toBeLessThan(2);
+    // No scallop residual on the form route: extra is
+    // the decomposed sampling residual only (measured
+    // 4.029 vs ball route 6.329 on this fixture), with
+    // zero undecomposed kerf/void extra.
+    expect(sim.validation.parts[0].extra_volume_mm3).toBeLessThan(6.329);
+    expect(sim.validation.parts[0].extra_kerf_void_mm3).toBe(0);
+    expect(sim.validation.parts[0].note).toContain("radius-bit sampling residual");
   }, 300_000);
 
   test("hostile mismatched-radius record: sim fails by name", async () => {

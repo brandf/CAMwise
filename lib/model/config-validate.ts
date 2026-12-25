@@ -783,7 +783,7 @@ const PREF_KEYS = new Set([
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
 const CHAMFER_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg"]);
-const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm"]);
+const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
 
@@ -1307,7 +1307,7 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       if (value !== false) {
         if (!isObj(value)) {
           configFail(
-            `${where}: roundover_invalid: 'roundover' must be false or an object {fly, ball_dia_mm?, scallop_mm?, radius_tolerance_mm?}, got ${JSON.stringify(value)}`,
+            `${where}: roundover_invalid: 'roundover' must be false or an object {fly, ball_dia_mm?, scallop_mm?, radius_tolerance_mm?, radius_bit_radius_mm?, radius_bit_dia_mm?, prefer?}, got ${JSON.stringify(value)}`,
           );
         }
         checkKeys(value, ROUNDOVER_KEYS, new Set(["fly"]), `${where}: roundover`);
@@ -1331,6 +1331,34 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
               `${where}: roundover_scallop_invalid: 'roundover.scallop_mm' must be a scallop target in [0.001, 0.5] mm, got ${JSON.stringify(t)}`,
             );
           }
+        }
+        const hasBitR = "radius_bit_radius_mm" in value;
+        const hasBitD = "radius_bit_dia_mm" in value;
+        if (hasBitR !== hasBitD) {
+          configFail(
+            `${where}: roundover_radius_bit_incomplete: 'roundover.radius_bit_radius_mm' and ` +
+              `'roundover.radius_bit_dia_mm' must be named together (a half-named radius bit would invent tool data)`,
+          );
+        }
+        if (hasBitR) {
+          const br = value["radius_bit_radius_mm"];
+          const bd = value["radius_bit_dia_mm"];
+          if (!isNum(br) || br <= 0 || br > 1000) {
+            configFail(
+              `${where}: roundover_radius_bit_radius_invalid: 'roundover.radius_bit_radius_mm' must be a number in (0, 1000], got ${JSON.stringify(br)}`,
+            );
+          }
+          if (!isNum(bd) || bd <= 0 || bd > 1000 || (bd as number) <= 2 * (br as number)) {
+            configFail(
+              `${where}: roundover_radius_bit_dia_invalid: 'roundover.radius_bit_dia_mm' must be a major diameter in (2*radius_bit_radius_mm, 1000] ` +
+                `(a positive minor/bearing diameter must remain), got ${JSON.stringify(bd)} for radius ${JSON.stringify(br)}`,
+            );
+          }
+        }
+        if ("prefer" in value && value["prefer"] !== "radius-bit" && value["prefer"] !== "ball-nose") {
+          configFail(
+            `${where}: roundover_prefer_invalid: 'roundover.prefer' must be "radius-bit" or "ball-nose", got ${JSON.stringify(value["prefer"])}`,
+          );
         }
         if ("radius_tolerance_mm" in value) {
           const t = value["radius_tolerance_mm"];

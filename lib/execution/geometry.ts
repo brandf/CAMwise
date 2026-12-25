@@ -177,11 +177,14 @@ export type JobLayerGeometry = {
    * missing/hostile (sim fails by name, never
    * guesses). */
   roundover?: {
-    radius_mm: number; ball_dia_mm: number;
+    radius_mm: number; ball_dia_mm?: number;
     scallop_mm: number; passes: number;
     edge?: "top" | "bottom" | "pocket_top" | "hole";
     depth_mm?: number; clearance_mm?: number;
     through?: boolean;
+    route?: "ball-nose" | "radius-bit";
+    radius_bit?: { radius_mm: number; dia_mm: number };
+    radius_tolerance_mm?: number;
   };
 };
 
@@ -516,6 +519,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
         depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
+        route?: unknown;
+        radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
+        radius_tolerance_mm?: unknown;
       };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
@@ -610,56 +616,94 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
           }
         : undefined;
     // Roundover record plausibility
-    // (v428roundoverfly): radius bounded by layer z
-    // span (z_top to wall tangent = R), recorded ball,
-    // scallop target range, priced pass count — else
-    // no record (sim fails by name). Internal edges
-    // (v428pocketholeroundover) must also carry a
-    // measured depth past the wall tangent with the
-    // groove clearing the floor (unless thru) and a
-    // clearance wider than the ball — a hostile
-    // internal record is no record.
+    // (v428roundoverfly, v428radiusbitroute,
+    // v428pocketholeroundover): radius bounded by layer
+    // z span (z_top to wall tangent = R); ball route
+    // needs the recorded ball, scallop range and priced
+    // pass count; radius-bit route (outer/bottom only)
+    // needs the recorded bit (dia > 2*radius), passes 1,
+    // and a bit radius matching measured R within the
+    // recorded tolerance; internal pocket-top/hole
+    // edges are ball-only and must also carry measured
+    // depth past the wall tangent with the groove
+    // clearing the floor (unless thru) and clearance
+    // wider than the ball. Anything else is no record
+    // (sim fails by name, verifier never weakened).
     const roRaw = est?.roundover;
     const roInternal = roRaw?.edge === "pocket_top" || roRaw?.edge === "hole";
-    const roundoverRec =
+    const roRadiusOk =
       jl.operation === "roundover" &&
       typeof roRaw?.radius_mm === "number" && Number.isFinite(roRaw.radius_mm) &&
       roRaw.radius_mm > 0 && roRaw.radius_mm <= 1000 &&
-      roRaw.radius_mm <= zTop - floorZ + 0.01 &&
+      roRaw.radius_mm <= zTop - floorZ + 0.01;
+    const roBallOk =
+      (roRaw?.route === undefined || roRaw?.route === "ball-nose") &&
       typeof roRaw?.ball_dia_mm === "number" && Number.isFinite(roRaw.ball_dia_mm) &&
       roRaw.ball_dia_mm > 0 && roRaw.ball_dia_mm <= 1000 &&
       typeof roRaw?.scallop_mm === "number" && Number.isFinite(roRaw.scallop_mm) &&
       roRaw.scallop_mm >= 0.001 && roRaw.scallop_mm <= 0.5 &&
       typeof roRaw?.passes === "number" && Number.isInteger(roRaw.passes) &&
-      roRaw.passes >= 2 && roRaw.passes <= 721 &&
-      (roRaw.edge === undefined || roRaw.edge === "top" ||
-        roRaw.edge === "bottom" || roInternal) &&
-      (!roInternal || (
-        typeof roRaw.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
-        roRaw.depth_mm > roRaw.radius_mm && roRaw.depth_mm <= 1000 &&
-        typeof roRaw.clearance_mm === "number" && Number.isFinite(roRaw.clearance_mm) &&
-        roRaw.clearance_mm > roRaw.ball_dia_mm && roRaw.clearance_mm <= 1000 &&
-        (roRaw.through === true ||
-          (roRaw.through === undefined &&
-            roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9))
-      ))
-        ? {
-            radius_mm: roRaw.radius_mm,
-            ball_dia_mm: roRaw.ball_dia_mm,
-            scallop_mm: roRaw.scallop_mm,
-            passes: roRaw.passes,
-            ...(roRaw.edge === "bottom" || roRaw.edge === "top" || roInternal
-              ? { edge: roRaw.edge as "bottom" | "top" | "pocket_top" | "hole" }
-              : {}),
-            ...(roInternal
-              ? {
-                  depth_mm: roRaw.depth_mm as number,
-                  clearance_mm: roRaw.clearance_mm as number,
-                  ...(roRaw.through === true ? { through: true } : {}),
-                }
-              : {}),
-          }
-        : undefined;
+      roRaw.passes >= 2 && roRaw.passes <= 721;
+    const roBit = roRaw?.radius_bit;
+    const roBitOk =
+      !roInternal &&
+      roRaw?.route === "radius-bit" &&
+      typeof roBit?.radius_mm === "number" && Number.isFinite(roBit.radius_mm) &&
+      roBit.radius_mm > 0 && roBit.radius_mm <= 1000 &&
+      typeof roBit?.dia_mm === "number" && Number.isFinite(roBit.dia_mm) &&
+      roBit.dia_mm > 2 * roBit.radius_mm && roBit.dia_mm <= 1000 &&
+      typeof roRaw?.radius_tolerance_mm === "number" &&
+      Number.isFinite(roRaw.radius_tolerance_mm) &&
+      roRaw.radius_tolerance_mm >= 0 && roRaw.radius_tolerance_mm <= 5 &&
+      typeof roRaw?.radius_mm === "number" &&
+      Math.abs(roBit.radius_mm - roRaw.radius_mm) <=
+        roRaw.radius_tolerance_mm + 1e-9 &&
+      roRaw?.passes === 1;
+    const roEdgeOk =
+      roRaw?.edge === undefined || roRaw.edge === "top" ||
+      roRaw.edge === "bottom" || roInternal;
+    const roInternalOk = !roInternal || (
+      typeof roRaw?.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
+      typeof roRaw?.radius_mm === "number" &&
+      roRaw.depth_mm > roRaw.radius_mm && roRaw.depth_mm <= 1000 &&
+      typeof roRaw?.clearance_mm === "number" && Number.isFinite(roRaw.clearance_mm) &&
+      typeof roRaw?.ball_dia_mm === "number" &&
+      roRaw.clearance_mm > roRaw.ball_dia_mm && roRaw.clearance_mm <= 1000 &&
+      (roRaw.through === true ||
+        (roRaw.through === undefined &&
+          roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9))
+    );
+    const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && (roBallOk || roBitOk)
+      ? {
+          radius_mm: roRaw!.radius_mm as number,
+          ...(roBitOk
+            ? {
+                route: "radius-bit" as const,
+                radius_bit: {
+                  radius_mm: roBit!.radius_mm as number,
+                  dia_mm: roBit!.dia_mm as number,
+                },
+                radius_tolerance_mm: roRaw!.radius_tolerance_mm as number,
+                scallop_mm: 0,
+                passes: 1,
+              }
+            : {
+                ball_dia_mm: roRaw!.ball_dia_mm as number,
+                scallop_mm: roRaw!.scallop_mm as number,
+                passes: roRaw!.passes as number,
+              }),
+          ...(roRaw!.edge === "bottom" || roRaw!.edge === "top" || roInternal
+            ? { edge: roRaw!.edge as "bottom" | "top" | "pocket_top" | "hole" }
+            : {}),
+          ...(roInternal
+            ? {
+                depth_mm: roRaw!.depth_mm as number,
+                clearance_mm: roRaw!.clearance_mm as number,
+                ...(roRaw!.through === true ? { through: true } : {}),
+              }
+            : {}),
+        }
+      : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
     const inlayPlug =
       pairJob?.role === "plug" && est?.inlay_pair?.role === "male";

@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -1916,7 +1916,9 @@ export function buildStockOverlay(
       if (rec) {
         const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
         const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
-        const bandMm = rec.radius_mm + rec.ball_dia_mm;
+        const isBit = rec.route === "radius-bit";
+        const bandMm = roundoverGrooveReachMm(rec as never) ?? rec.radius_mm;
+        const tipDepth = roundoverTipDepthMm(rec as never) ?? rec.radius_mm;
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const pts of loopPtsByLi) {
           for (const q of pts) {
@@ -1930,7 +1932,7 @@ export function buildStockOverlay(
         const bboxW = vi1 - vi0 + 1;
         const bottomVoid =
           rec.edge === "bottom" &&
-          l.z_top_mm <= rec.radius_mm + rec.ball_dia_mm / 2 + 0.01;
+          l.z_top_mm <= tipDepth + 0.01;
         const internalVoid =
           rec.edge === "pocket_top" || rec.edge === "hole";
         const m = new Uint8Array(nx * ny);
@@ -1971,24 +1973,30 @@ export function buildStockOverlay(
             // over +/-0.75 pitch, else sampled columns
             // at the wall tangent read as oopsie.
             const delta = pitchMm * 0.75;
+            const envelope = (ss: number, zTop: number): number => isBit
+              ? roundoverRadiusBitEnvelopeMm(
+                  ss, rec.radius_mm,
+                  rec.radius_bit!.radius_mm, rec.radius_bit!.dia_mm, zTop,
+                )
+              : roundoverBallEnvelopeMm(
+                  ss, rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
+                );
             const surface = (ss: number): number => {
               if (bottomVoid) {
-                // Ceiling = (R+rb) - flipped-frame floor.
-                const flippedTop = rec.radius_mm + rec.ball_dia_mm / 2;
+                // Ceiling = tipDepth - flipped-frame floor
+                // (flipped face plane at tipDepth: ball
+                // R+rb, radius-bit placement tip depth).
+                const flippedTop = tipDepth;
                 const floor = ss <= rec.radius_mm
-                  ? rec.ball_dia_mm / 2 +
+                  ? flippedTop - rec.radius_mm +
                     Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
-                  : roundoverBallEnvelopeMm(
-                      ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, flippedTop,
-                    );
+                  : envelope(ss, flippedTop);
                 return flippedTop - floor;
               }
               return ss <= rec.radius_mm
                 ? l.z_top_mm - rec.radius_mm +
                   Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
-                : roundoverBallEnvelopeMm(
-                    ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, l.z_top_mm,
-                  );
+                : envelope(ss, l.z_top_mm);
             };
             const sLo = surface(Math.max(0, dMin - delta));
             const sHi = surface(dMin + delta);
@@ -2013,7 +2021,7 @@ export function buildStockOverlay(
                 loop.segs.some((sg) =>
                   sg.kind === "line" &&
                   Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
-                    rec.radius_mm + rec.ball_dia_mm))
+                    rec.radius_mm + (rec.ball_dia_mm ?? 0)))
                 ? rec.radius_mm
                 : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
@@ -2024,7 +2032,7 @@ export function buildStockOverlay(
         voids.push({
           mask: cropMask(m, nx, bbox),
           bbox,
-          loMm: bottomVoid ? 0 : l.z_top_mm - rec.radius_mm - rec.ball_dia_mm / 2,
+          loMm: bottomVoid ? 0 : l.z_top_mm - tipDepth,
           hiMm: l.z_top_mm,
           layer: l.layer,
           part: p,
@@ -2034,6 +2042,8 @@ export function buildStockOverlay(
           expectedExtraAt,
           expectedExtraLabel: internalVoid
             ? "roundover scallop/corner residual"
+            : isBit
+              ? "roundover radius-bit sampling residual"
             : "roundover scallop/sampling residual",
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);

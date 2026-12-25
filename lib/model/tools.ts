@@ -37,7 +37,7 @@
 // inconsistency) and T-slot heightAt misuse (programming error).
 import { CamwiseError } from "./errors.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -49,6 +49,9 @@ export interface ToolProfile {
   angleDeg: number | null;
   /** Bull-nose corner radius in mm (bull-nose only). */
   cornerRadiusMm: number | null;
+  /** Radius-bit form radius in mm (radius-bit only,
+   * v428radiusbitroute). */
+  formRadiusMm?: number | null;
   /** T-slot only: neck radius (the shank / slot width), mm. */
   neckRadiusMm?: number | null;
   /** T-slot only: head radius (the wide cutter), mm. */
@@ -73,7 +76,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -108,6 +111,8 @@ export interface PlanToolEntry {
   flute?: FluteDirection | null;
   /** Ball-nose / bull-nose: present when the inventory records it. */
   corner_radius_mm?: number | null;
+  /** Radius-bit form radius (v428radiusbitroute). */
+  radius_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */
   angle_deg?: number | null;
   /** T-slot: neck diameter (the slot width), mm. */
@@ -151,6 +156,8 @@ export interface ToolEntry {
   flute?: FluteDirection | null;
   /** Ball-nose / bull-nose corner radius, when the inventory records it. */
   corner_radius_mm?: number | null;
+  /** Radius-bit form radius, when the inventory records it. */
+  radius_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */
   angle_deg?: number | null;
 }
@@ -338,6 +345,56 @@ export function makeBullNose(diameterMm: number, cornerRadiusMm: number): ToolPr
   };
 }
 
+/** Radius / roundover form bit (v428radiusbitroute): a
+ * concave quarter-round flute. dia_mm is the MAJOR
+ * diameter (flute top); radius_mm the form radius Rb;
+ * the minor (bearing) radius is dia/2 - Rb and must be
+ * positive — a bit with dia <= 2*Rb has no minor
+ * diameter and refuses by name. The tip plane is the
+ * flute bottom (wall tangent): heightAt(r) is 0 inside
+ * the minor radius (the bearing disc — waste-side
+ * groove floor in the dexel model), then the concave
+ * arc sqrt(Rb^2 - (Rmax - r)^2) rising to Rb at the
+ * rim Rmax = dia/2. radiusAt(z) inverts it on the
+ * flute band; above the flute it reads the major
+ * radius (the envelope max — the shank/holder
+ * collision is carried by the holder dims). */
+export function makeRadiusBit(diameterMm: number, radiusMm: number): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const Rmax = d / 2;
+  if (
+    typeof radiusMm !== "number" || !Number.isFinite(radiusMm) ||
+    radiusMm <= 0 || radiusMm >= Rmax
+  ) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `radius-bit form radius must be in (0, ${Rmax}) mm for a ${d} mm major diameter ` +
+        `(dia must exceed 2*radius so a minor/bearing diameter exists; got radius ${radiusMm} mm)`,
+    );
+  }
+  const Rb = radiusMm;
+  const rMin = Rmax - Rb;
+  return {
+    kind: "radius-bit",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    formRadiusMm: Rb,
+    radiusMm: Rmax,
+    radiusAt(z: number): number {
+      if (z <= 0) return rMin;
+      if (z >= Rb) return Rmax;
+      return Rmax - Math.sqrt(Rb * Rb - z * z);
+    },
+    heightAt(r: number): number {
+      if (r <= rMin) return 0;
+      if (r >= Rmax) return Rb;
+      const dr = Rmax - r;
+      return Math.sqrt(Math.max(0, Rb * Rb - dr * dr));
+    },
+  };
+}
+
 /** T-slot cutter (re-entrant — V4_SIM_SPEC.md §3.5): a narrow
  * neck (the slot width) below a wider head. The head cuts a
  * channel wider than the neck slot, leaving a roof above it — so
@@ -519,6 +576,12 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a bull-nose with no corner_radius_mm recorded`);
       }
       return makeBullNose(dia, tool.corner_radius_mm);
+    }
+    case "radius-bit": {
+      if (typeof tool.radius_mm !== "number") {
+        throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a radius-bit with no radius_mm recorded`);
+      }
+      return makeRadiusBit(dia, tool.radius_mm);
     }
     case "t-slot": {
       if (typeof tool.neck_dia_mm !== "number" || typeof tool.head_dia_mm !== "number"

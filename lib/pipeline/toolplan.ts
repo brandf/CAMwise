@@ -65,6 +65,7 @@ import type {
 import {
   planTotalSeconds,
   REST_CORNER_ENTRY_EXT_MM,
+  roundoverRadiusBitPlacement,
   type ChildOuterRecord,
   type LayerEstimate,
   type LayerOperation,
@@ -1018,6 +1019,43 @@ export function makeBullNosePlanTool(diaMm: number, cornerRadiusMm: number, st: 
     dia_mm: pyRound(diaMm, 4),
     corner_radius_mm: pyRound(cornerRadiusMm, 3),
     name: `Bull-Nose ${diaName} R${pyFormatFixed(cornerRadiusMm, 2)}`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** Radius / roundover form bit plan tool
+ * (v428radiusbitroute): id RB<dia>R<radius> mirroring
+ * the crib id, feeds via cribRates (recorded crib feeds
+ * win), stepover the conventional 40% for the record
+ * (the generator flies one placed contour pass, no
+ * stepover). Throws unless dia exceeds 2*radius. */
+export function makeRadiusBitPlanTool(
+  radiusMm: number, diaMm: number, st: ToolplanSettings,
+): PlanTool {
+  if (
+    typeof radiusMm !== "number" || !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    typeof diaMm !== "number" || !Number.isFinite(diaMm) || diaMm <= 2 * radiusMm
+  ) {
+    throw new Error(
+      `radius-bit dia must exceed 2*radius (got dia ${diaMm} mm, radius ${radiusMm} mm)`,
+    );
+  }
+  const id = `RB${pyFormatFixed(diaMm, 2)}R${pyFormatFixed(radiusMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
+  return {
+    id,
+    kind: "radius-bit",
+    dia_mm: pyRound(diaMm, 4),
+    radius_mm: pyRound(radiusMm, 3),
+    name: `Radius Bit R${pyFormatFixed(radiusMm, 2)} ${pyFormatFixed(diaMm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -21903,7 +21941,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -26587,6 +26625,21 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   const perim = L.est.perimeter_mm ?? 0;
   const rec = L.est.roundover;
   const R = rec?.radius_mm ?? 0;
+  if (rec?.route === "radius-bit" && rec.radius_bit) {
+    // One placed form pass: perimeter grown by the axis
+    // offset (Steiner), tip at the placement depth.
+    const place = roundoverRadiusBitPlacement(
+      R, rec.radius_bit.radius_mm, rec.radius_bit.dia_mm,
+    );
+    const offset = place?.axisOffsetMm ?? tool.dia_mm / 2;
+    const tipDepth = place?.tipDepthMm ?? R;
+    const gap = clearanceGapMm(L, st);
+    return (
+      (perim + 2 * Math.PI * offset) / feed +
+      (gap + tipDepth) / plunge +
+      (gap + tipDepth) / 50
+    );
+  }
   const rb = (rec?.ball_dia_mm ?? tool.dia_mm) / 2;
   const passes = Math.max(1, Math.trunc(rec?.passes ?? 1));
   const meanOffset = ((R + rb) * 2) / Math.PI;
@@ -26963,13 +27016,24 @@ export function planTools(
   for (const L of layers) {
     if (L.operation !== "roundover") continue;
     const rec = L.est.roundover;
-    if (
-      !rec ||
-      typeof rec.radius_mm !== "number" || !Number.isFinite(rec.radius_mm) || !(rec.radius_mm > 0) ||
-      typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm) || !(rec.ball_dia_mm > 0) ||
-      typeof rec.passes !== "number" || !Number.isFinite(rec.passes) || rec.passes < 1
-    ) {
-      return { plans: [], error: `roundover layer ${L.layer} names no usable roundover record (est.roundover radius/ball/passes) — the measured radius and recorded ball are part of the design` };
+    const radiusOk = rec &&
+      typeof rec.radius_mm === "number" && Number.isFinite(rec.radius_mm) && rec.radius_mm > 0 &&
+      typeof rec.passes === "number" && Number.isFinite(rec.passes) && rec.passes >= 1;
+    const routeOk = rec?.route === "radius-bit"
+      ? rec.edge !== "pocket_top" && rec.edge !== "hole" &&
+        !!rec.radius_bit &&
+        typeof rec.radius_bit.radius_mm === "number" &&
+        Number.isFinite(rec.radius_bit.radius_mm) && rec.radius_bit.radius_mm > 0 &&
+        typeof rec.radius_bit.dia_mm === "number" &&
+        Number.isFinite(rec.radius_bit.dia_mm) &&
+        rec.radius_bit.dia_mm > 2 * rec.radius_bit.radius_mm &&
+        rec.passes === 1
+      : rec?.route === undefined || rec?.route === "ball-nose"
+        ? typeof rec?.ball_dia_mm === "number" &&
+          Number.isFinite(rec.ball_dia_mm) && rec.ball_dia_mm > 0
+        : false;
+    if (!radiusOk || !routeOk) {
+      return { plans: [], error: `roundover layer ${L.layer} names no usable roundover record (est.roundover radius/ball-or-radius-bit/passes) — the measured radius and recorded tool are part of the design` };
     }
   }
 
@@ -27777,20 +27841,46 @@ export function planTools(
             estMemo(`countersink|${li}|${tool.id}`, () => estCountersink(L, tool, st)),
           ));
         } else if (op === "roundover") {
-          // The ball comes from the layer's est
+          // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
           // never a planner guess), like the chamfer
           // branch: every candidate carries the same
-          // ball-nose for the layer. Rank 1.8: after
-          // pockets/drill/countersink, before the
-          // profile separates the part.
-          const tool = makeBallNosePlanTool(e.roundover!.ball_dia_mm, st);
-          assigned.push(entry(
-            tool,
-            "ball-nose",
-            `roundover R${pyFormatFixed(e.roundover!.radius_mm, 2)} ball-nose dia ${pyFormatFixed(e.roundover!.ball_dia_mm, 2)} mm, ${e.roundover!.passes} passes at scallop ${pyFormatFixed(e.roundover!.scallop_mm, 3)} mm`,
-            estMemo(`roundover|${li}|${tool.id}`, () => estRoundover(L, tool, st)),
-          ));
+          // ball-nose or radius-bit for the layer, with
+          // the priced route choice named in the detail.
+          // Rank 1.8: after pockets/drill/countersink,
+          // before the profile separates the part.
+          const rec = e.roundover!;
+          const choice = rec.route_choice;
+          const choiceNote = choice
+            ? `; route choice: radius-bit 1 pass` +
+              (choice.radius_bit_est_seconds !== undefined
+                ? ` est ${pyFormatFixed(choice.radius_bit_est_seconds, 1)} s` : "") +
+              (choice.ball_passes !== undefined
+                ? ` vs ball-nose ${choice.ball_passes} passes` +
+                  (choice.ball_est_seconds !== undefined
+                    ? ` est ${pyFormatFixed(choice.ball_est_seconds, 1)} s` : "")
+                : "") +
+              (choice.prefer ? `, preference ${choice.prefer} honoured` : "")
+            : "";
+          if (rec.route === "radius-bit") {
+            const tool = makeRadiusBitPlanTool(
+              rec.radius_bit!.radius_mm, rec.radius_bit!.dia_mm, st,
+            );
+            assigned.push(entry(
+              tool,
+              "radius-bit",
+              `roundover R${pyFormatFixed(rec.radius_mm, 2)} radius-bit R${pyFormatFixed(rec.radius_bit!.radius_mm, 2)} dia ${pyFormatFixed(rec.radius_bit!.dia_mm, 2)} mm, 1 contour pass${choiceNote}`,
+              estMemo(`roundover|${li}|${tool.id}`, () => estRoundover(L, tool, st)),
+            ));
+          } else {
+            const tool = makeBallNosePlanTool(rec.ball_dia_mm!, st);
+            assigned.push(entry(
+              tool,
+              "ball-nose",
+              `roundover R${pyFormatFixed(rec.radius_mm, 2)} ball-nose dia ${pyFormatFixed(rec.ball_dia_mm!, 2)} mm, ${rec.passes} passes at scallop ${pyFormatFixed(rec.scallop_mm, 3)} mm${choiceNote}`,
+              estMemo(`roundover|${li}|${tool.id}`, () => estRoundover(L, tool, st)),
+            ));
+          }
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose
           // is NOT part of the enumerated endmill sets (it never

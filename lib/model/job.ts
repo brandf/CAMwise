@@ -401,6 +401,135 @@ export function roundoverBallEnvelopeMm(
   return Math.min(zTopMm, best);
 }
 
+/** Roundover radius-bit placement (v428radiusbitroute):
+ * one contour pass of a recorded form bit (form radius
+ * Rb, major dia D, minor radius D/2-Rb) against a
+ * measured roundover radius R. The bit arc centre sits
+ * at (axisOffset - D/2, tipDepth below the edge face)
+ * in (s outside contour, depth) coordinates; the
+ * design arc centre is (0, R). Placement shifts the
+ * bit centre out+up by `shiftMm` per axis so a
+ * within-tolerance bit never gouges: Rb <= R needs
+ * shift >= R-Rb (endpoint tangents exact, mid-arc
+ * residual (sqrt2-1)(R-Rb)); Rb > R shifts in/down by
+ * (Rb-R)/sqrt2 (mid-arc exact, endpoint residual
+ * (1-1/sqrt2)(Rb-R)). Exact match: axis offset D/2,
+ * tip R below the face, arc coincident. reachMm is
+ * the groove reach from the contour (axis offset +
+ * major radius). Null on unusable geometry (dia must
+ * exceed 2*Rb). One rule for classifier, estimator,
+ * generator and sim — never forked. */
+export function roundoverRadiusBitPlacement(
+  radiusMm: number,
+  bitRadiusMm: number,
+  bitDiaMm: number,
+): {
+  axisOffsetMm: number;
+  tipDepthMm: number;
+  shiftMm: number;
+  reachMm: number;
+  minorRadiusMm: number;
+} | null {
+  if (
+    !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    !Number.isFinite(bitRadiusMm) || bitRadiusMm <= 0 ||
+    !Number.isFinite(bitDiaMm) || bitDiaMm <= 2 * bitRadiusMm
+  ) return null;
+  const diff = radiusMm - bitRadiusMm;
+  const shiftMm = diff >= 0 ? diff : diff / Math.SQRT2;
+  const axisOffsetMm = bitDiaMm / 2 + shiftMm;
+  return {
+    axisOffsetMm,
+    tipDepthMm: radiusMm - shiftMm,
+    shiftMm,
+    reachMm: axisOffsetMm + bitDiaMm / 2,
+    minorRadiusMm: bitDiaMm / 2 - bitRadiusMm,
+  };
+}
+
+/** Roundover radius-bit envelope (v428radiusbitroute):
+ * lowest form-tool surface at plan distance s outside
+ * the edge contour over the single placed pass, capped
+ * at zTop. Infinity where the pass does not reach.
+ * In-band (s <= R) this is the cut surface the sim
+ * checks against the design arc (residual >= 0 by the
+ * placement rule); beyond the wall it is the groove /
+ * ledge removal surface. One rule for sim intended
+ * floor and void — never forked. */
+export function roundoverRadiusBitEnvelopeMm(
+  sMm: number,
+  radiusMm: number,
+  bitRadiusMm: number,
+  bitDiaMm: number,
+  zTopMm: number,
+): number {
+  const place = roundoverRadiusBitPlacement(radiusMm, bitRadiusMm, bitDiaMm);
+  if (!place || !Number.isFinite(sMm) || sMm < 0 || !Number.isFinite(zTopMm)) {
+    return Infinity;
+  }
+  const rMax = bitDiaMm / 2;
+  const r = Math.abs(place.axisOffsetMm - sMm);
+  if (r > rMax) return Infinity;
+  const h = r <= place.minorRadiusMm
+    ? 0
+    : Math.sqrt(Math.max(0, bitRadiusMm * bitRadiusMm - (rMax - r) * (rMax - r)));
+  return Math.min(zTopMm, zTopMm - place.tipDepthMm + h);
+}
+
+/** Groove reach from the edge contour for a roundover
+ * record (either route): ball R + ball dia; radius-bit
+ * placement reach. Null on a hostile record. Shared by
+ * generator neighbour/clamp, side-B synthesis and tab
+ * caps so the reach rule is never forked. */
+export function roundoverGrooveReachMm(rec: {
+  radius_mm?: unknown;
+  ball_dia_mm?: unknown;
+  route?: unknown;
+  radius_bit?: { radius_mm?: unknown; dia_mm?: unknown } | null;
+} | null | undefined): number | null {
+  if (!rec || typeof rec.radius_mm !== "number" || !Number.isFinite(rec.radius_mm)) {
+    return null;
+  }
+  if (rec.route === "radius-bit") {
+    const rb = rec.radius_bit;
+    if (!rb || typeof rb.radius_mm !== "number" || typeof rb.dia_mm !== "number") {
+      return null;
+    }
+    return roundoverRadiusBitPlacement(rec.radius_mm, rb.radius_mm, rb.dia_mm)
+      ?.reachMm ?? null;
+  }
+  if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
+    return null;
+  }
+  return rec.radius_mm + rec.ball_dia_mm;
+}
+
+/** Tip depth below the edge face for a roundover
+ * record (either route): ball R + ball radius;
+ * radius-bit placement tip depth. Null hostile. */
+export function roundoverTipDepthMm(rec: {
+  radius_mm?: unknown;
+  ball_dia_mm?: unknown;
+  route?: unknown;
+  radius_bit?: { radius_mm?: unknown; dia_mm?: unknown } | null;
+} | null | undefined): number | null {
+  if (!rec || typeof rec.radius_mm !== "number" || !Number.isFinite(rec.radius_mm)) {
+    return null;
+  }
+  if (rec.route === "radius-bit") {
+    const rb = rec.radius_bit;
+    if (!rb || typeof rb.radius_mm !== "number" || typeof rb.dia_mm !== "number") {
+      return null;
+    }
+    return roundoverRadiusBitPlacement(rec.radius_mm, rb.radius_mm, rb.dia_mm)
+      ?.tipDepthMm ?? null;
+  }
+  if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
+    return null;
+  }
+  return rec.radius_mm + rec.ball_dia_mm / 2;
+}
+
 /** One rib/boss island inside a pocket (V4.24 slice 8): the
  * V3 per-island record shape (step_to_vcarve.py, finding-6
  * (i)). `bbox_mm` locates the island for the ring-clip test;
@@ -2488,7 +2617,9 @@ export interface LayerEstimate {
    * Absent on every other layer. */
   roundover?: {
     radius_mm: number;
-    ball_dia_mm: number;
+    /** Ball route only (absent on the radius-bit route,
+     * v428radiusbitroute). */
+    ball_dia_mm?: number;
     scallop_mm: number;
     passes: number;
     stepover_mm: number;
@@ -2498,6 +2629,29 @@ export interface LayerEstimate {
     depth_mm?: number;
     clearance_mm?: number;
     through?: boolean;
+    /** Route flown; absent = "ball-nose" (pre-slice
+     * records). "radius-bit" = one form-tool contour
+     * pass (passes 1, scallop/stepover 0) with the
+     * recorded bit below. */
+    route?: "ball-nose" | "radius-bit";
+    /** Recorded radius bit (radius-bit route): form
+     * radius + major diameter from config / tool crib,
+     * never invented. */
+    radius_bit?: { radius_mm: number; dia_mm: number };
+    /** Match tolerance the bit was selected under
+     * (radius-bit route; the generator/sim refuse a
+     * record whose bit radius differs from radius_mm
+     * by more). */
+    radius_tolerance_mm?: number;
+    /** Priced route comparison (present when both
+     * routes were priced or a preference was named):
+     * cutting-length/feed estimates in seconds. */
+    route_choice?: {
+      ball_passes?: number;
+      ball_est_seconds?: number;
+      radius_bit_est_seconds?: number;
+      prefer?: "radius-bit" | "ball-nose";
+    };
   };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config
@@ -2929,7 +3083,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3014,7 +3168,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3023,6 +3177,8 @@ export interface PlanTool {
   flute?: FluteDirection | null;
   angle_deg?: number | null;
   corner_radius_mm?: number | null;
+  /** Radius-bit form radius (v428radiusbitroute). */
+  radius_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

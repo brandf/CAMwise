@@ -101,6 +101,10 @@ export const GPU_PROFILE_BULL = 3;
 /** Re-entrant tools (T-slot): the kernel reads the cross-section
  * (§4.6), not a profile table — kind 4 (V4.20, new). */
 export const GPU_PROFILE_TSLOT = 4;
+/** Radius-bit form tool (v428radiusbitroute): param is
+ * the form radius Rb; h(r) = 0 inside the minor radius
+ * (R-Rb), then sqrt(Rb^2-(R-r)^2). */
+export const GPU_PROFILE_RADIUS_BIT = 5;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -108,6 +112,7 @@ export function gpuProfileKind(profile: ToolProfile): number {
     case "ball-nose": return GPU_PROFILE_BALL;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
+    case "radius-bit": return GPU_PROFILE_RADIUS_BIT;
     default: throw new Error(`unknown tool profile kind ${JSON.stringify((profile as { kind: unknown }).kind)}`);
   }
 }
@@ -122,6 +127,12 @@ export function gpuProfileParam(profile: ToolProfile): number {
   if (profile.kind === "bull-nose") {
     if (profile.cornerRadiusMm === null) throw new Error("bull-nose profile has no corner radius");
     return profile.cornerRadiusMm;
+  }
+  if (profile.kind === "radius-bit") {
+    if (profile.formRadiusMm === null || profile.formRadiusMm === undefined) {
+      throw new Error("radius-bit profile has no form radius");
+    }
+    return profile.formRadiusMm;
   }
   return 0;
 }
@@ -178,6 +189,13 @@ fn heightAt(kind: u32, param: f32, radius: f32, r: f32) -> f32 {
   if (kind == 2u) { // V-bit: r / tan(theta/2)
     if (r <= 0.0) { return 0.0; }
     return r / param;
+  }
+  if (kind == 5u) { // radius-bit: flat inside minor radius, concave arc to rim
+    let rb = param;
+    if (r <= radius - rb) { return 0.0; }
+    if (r >= radius) { return rb; }
+    let dr = radius - r;
+    return sqrt(max(0.0, rb * rb - dr * dr));
   }
   // bull-nose: flat to R - rc, then the torus fillet.
   let rc = param;
