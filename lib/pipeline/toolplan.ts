@@ -26512,11 +26512,19 @@ export function estChamfer(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   const depth = height + margin;
   const gap = clearanceGapMm(L, st);
   // Pocket-rim ring (v428circularchamfer): the axis path
-  // shrinks by the offset instead of growing.
-  const axisPerim = Math.max(
-    0,
-    perim + (ch?.ring === "pocket" ? -2 : 2) * Math.PI * axisOffset,
-  );
+  // shrinks by the offset instead of growing. Partial
+  // span (v428partialarcchamfer): perimeter_mm is the
+  // measured span length; a straight axis flies that
+  // length, an arc axis grows by sweep x offset.
+  const axisPerim = ch?.partial
+    ? perim +
+      (ch.partial.kind === "arc"
+        ? ((ch.partial.sweep_deg ?? 0) * Math.PI / 180) * axisOffset
+        : 0)
+    : Math.max(
+        0,
+        perim + (ch?.ring === "pocket" ? -2 : 2) * Math.PI * axisOffset,
+      );
   return (
     axisPerim / feed +
     (gap + depth) / plunge +

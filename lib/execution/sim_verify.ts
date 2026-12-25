@@ -75,9 +75,9 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
-import type { Pt, Seg, Loop } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
 import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, throwIfCancelled } from "../model/index.ts";
@@ -605,6 +605,46 @@ export function fillChamfer(
       }
       const groove = Math.min(zTopMm, zTip + Math.abs(d - axisOffset) / tanHalf);
       const fl = Math.min(design, groove);
+      const idx = row + i;
+      if (fl < F[idx]) F[idx] = fl;
+    }
+  }
+}
+
+
+/** Fill a flown partial chamfer span into F
+ * (v428partialarcchamfer): design surface only inside
+ * the measured span band, groove surface from the
+ * feathered axis over exactly that span — both from
+ * the span record + plan tool, never the moves, so an
+ * over-extended generator span still reads as gouge on
+ * the sharp remainder. Outside the span band the sharp
+ * edge stands at the top plane. */
+export function fillPartialChamfer(
+  grid: DexelGrid, F: Float32Array, loop: Loop,
+  geom: PartialChamferGeom, span: PartialChamferSpan, zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  const axisPts = partialAxisPoints(span, geom, loop, zTopMm);
+  const reach = partialGrooveReachMm(geom);
+  let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+  for (const p of axisPts) {
+    xLo = Math.min(xLo, p.x); xHi = Math.max(xHi, p.x);
+    yLo = Math.min(yLo, p.y); yHi = Math.max(yHi, p.y);
+  }
+  const [i0, i1] = colsInSpan(grid, xLo - reach, xHi + reach);
+  const [j0, j1] = rowsInSpan(grid, yLo - reach, yHi + reach);
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      if (i < 0 || i >= nx) continue;
+      const x = x0 + (i + 0.5) * pitch;
+      const p = { x, y };
+      if (partialSpanDistanceMm(span, geom, p) > reach) continue;
+      const design = partialDesignFloorMm(span, geom, zTopMm, p);
+      const groove = partialGrooveFloorMm(span, geom, loop, zTopMm, p, axisPts);
+      const fl = Math.min(design ?? Infinity, groove);
       const idx = row + i;
       if (fl < F[idx]) F[idx] = fl;
     }
@@ -1628,6 +1668,124 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           } else {
             const zTop = vbitEntry.z_top_mm;
             const chamferAngleDeg = tool.angleDeg;
+            if (rec.partial) {
+              // Partial span (v428partialarcchamfer): fill
+              // + probes from the measured span record.
+              // Probes inside the span expect the design
+              // surface, at the endpoints the feathered
+              // groove floor, and on the sharp remainder
+              // the untouched top plane.
+              const geom: PartialChamferGeom = {
+                widthMm: rec.width_mm, heightMm: rec.height_mm,
+                tipMarginMm: rec.tip_margin_mm, angleDeg: chamferAngleDeg,
+                ...(rec.centre_mm ? { centreMm: rec.centre_mm } : {}),
+                ...(rec.contour_radius_mm !== undefined
+                  ? { contourRadiusMm: rec.contour_radius_mm }
+                  : {}),
+                ...(rec.wall_radius_mm !== undefined
+                  ? { wallRadiusMm: rec.wall_radius_mm }
+                  : {}),
+              };
+              const span = rec.partial;
+              const loop = jl.loops.find((l, li) => l.closed && !skipped.has(li));
+              if (!loop) {
+                fail("chamfer_record_missing", `partial chamfer layer ${jl.layer} carries no closed contour loop`);
+              } else {
+                fillPartialChamfer(grid, F, loop, geom, span, zTop);
+                const axisPts = partialAxisPoints(span, geom, loop, zTop);
+                const probes: { p: Pt; floor: number }[] = [];
+                const midBand = (f: number): Pt => {
+                  if (span.kind === "straight") {
+                    const [e1, e2] = span.endpoints_mm;
+                    const [nx2, ny2] = span.normal_mm!;
+                    return {
+                      x: e1[0] + (e2[0] - e1[0]) * f + nx2 * (rec.width_mm / 2),
+                      y: e1[1] + (e2[1] - e1[1]) * f + ny2 * (rec.width_mm / 2),
+                    };
+                  }
+                  const [cx, cy] = rec.centre_mm!;
+                  const ang = (span.start_angle_deg! +
+                    (span.ccw ? 1 : -1) * span.sweep_deg! * f) * (Math.PI / 180);
+                  const r = rec.contour_radius_mm! + rec.width_mm / 2;
+                  return { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) };
+                };
+                for (const f of [0.25, 0.5, 0.75]) {
+                  const p = midBand(f);
+                  const design = partialDesignFloorMm(span, geom, zTop, p);
+                  if (design !== null) probes.push({ p, floor: design });
+                }
+                // Endpoint probes sit just inside the span:
+                // the exact endpoint column is the
+                // termination boundary (waste beyond a flat,
+                // step face at a step), not design material.
+                for (const f of span.kind === "arc" ? [0.02, 0.98] : [0, 1]) {
+                  const p = midBand(f);
+                  probes.push({
+                    p,
+                    floor: partialGrooveFloorMm(span, geom, loop, zTop, p, axisPts),
+                  });
+                }
+                // Sharp remainder: top-face points just
+                // beyond each termination, inside the
+                // contour — the chamfer op must not have
+                // cut them.
+                if (span.kind === "straight") {
+                  const [e1, e2] = span.endpoints_mm;
+                  const [nx2, ny2] = span.normal_mm!;
+                  const L = span.span_length_mm;
+                  const ux = (e2[0] - e1[0]) / L;
+                  const uy = (e2[1] - e1[1]) / L;
+                  const back = partialGrooveReachMm(geom);
+                  probes.push({
+                    p: {
+                      x: e1[0] - ux * back - nx2 * (rec.width_mm / 2 + 1),
+                      y: e1[1] - uy * back - ny2 * (rec.width_mm / 2 + 1),
+                    },
+                    floor: zTop,
+                  });
+                  probes.push({
+                    p: {
+                      x: e2[0] + ux * back - nx2 * (rec.width_mm / 2 + 1),
+                      y: e2[1] + uy * back - ny2 * (rec.width_mm / 2 + 1),
+                    },
+                    floor: zTop,
+                  });
+                } else {
+                  const [cx, cy] = rec.centre_mm!;
+                  const [e1, e2] = span.endpoints_mm;
+                  // Chord midpoint pulled toward the centre:
+                  // flat-face top material the arc op must
+                  // not have cut.
+                  const mx = (e1[0] + e2[0]) / 2;
+                  const my = (e1[1] + e2[1]) / 2;
+                  const pull = 0.15;
+                  probes.push({
+                    p: { x: mx + (cx - mx) * pull, y: my + (cy - my) * pull },
+                    floor: zTop,
+                  });
+                }
+                for (const { p, floor: expFloor } of probes) {
+                  const h = heightAt(grid, p.x, p.y);
+                  res.probes++;
+                  // Sharp-remainder probes (floor = top
+                  // plane) fail on any cut below the top;
+                  // span probes fail on uncut stock above
+                  // the expected surface.
+                  const bad = expFloor >= zTop - 1e-9
+                    ? h < zTop - tol
+                    : h > expFloor + tol;
+                  if (bad) {
+                    res.failed++;
+                    const err = Math.abs(h - expFloor);
+                    if (err > res.worst_mm) res.worst_mm = err;
+                    if (process.env.SIM_VERIFY_DEBUG) {
+                      console.error(`[debug] failed partial probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                    }
+                  }
+                }
+                if (!res.probes) res.note = "no partial span probe point fits";
+              }
+            } else {
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillChamfer(
@@ -1697,6 +1855,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             if (!res.probes) res.note = "no probe point fits (chamfer band too narrow for the probe lattice)";
+            }
           }
         } else if (op === "countersink") {
           // Flown countersink (v428countersinkfly): the

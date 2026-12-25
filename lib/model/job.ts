@@ -29,7 +29,7 @@ import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, 
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
-import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
+import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PartialChamferSpan, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -2424,6 +2424,16 @@ export interface LayerEstimate {
     centre_mm?: [number, number];
     contour_radius_mm?: number;
     wall_radius_mm?: number;
+    /** Partial span only (v428partialarcchamfer): the
+     * measured chamfered portion of the edge — straight
+     * segment endpoints + outward normal, or arc
+     * endpoints + start/end/sweep angles — with the
+     * termination kind per endpoint. The layer contour
+     * is the full top contour; the generator flies the
+     * V-bit axis over exactly this span with feathered
+     * entry/exit, never extended past the endpoints.
+     * Absent on a full-edge/full-ring chamfer. */
+    partial?: PartialChamferSpan;
   };
   /** Modeled hole countersink (v428countersinkfly):
    * present only on a COUNTERSINK layer the opt-in

@@ -106,6 +106,8 @@ import {
   type FinishSurface,
   solidBoundingBox,
   vcarveFlatStats,
+  partialMinSpanMm,
+  type PartialChamferSpan,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
@@ -9256,6 +9258,11 @@ async function classifySolid(
     cy?: number;
     contourRadiusMm?: number;
     wallRadiusMm?: number;
+    // Partial span only (v428partialarcchamfer): the
+    // measured chamfered portion of the edge; the layer
+    // contour stays the full top contour and the
+    // generator flies exactly this span.
+    partial?: PartialChamferSpan;
   }
   const chamferDetections: ChamferDetection[] = [];
   const chamferFaces = new Set<FaceRec>();
@@ -9286,6 +9293,276 @@ async function classifySolid(
       flags.push(
         `chamfer_ambiguous: ${why}; no chamfer layer proposed (named, not guessed; opt out with config chamfer.fly=false)`,
       );
+    };
+    // Partial straight span (v428partialarcchamfer): one
+    // slanted planar face whose edge-face contour segment
+    // is only part of the contour — the chamfer stops at
+    // a step/corner and the remainder is a true sharp
+    // edge. Measured from the face wire (span endpoints,
+    // outward normal from the face normal), cross-checked
+    // like measureEdge (width = height*tan(angle), face
+    // area over the span, centre offset, wall outline =
+    // contour with only the span segment expanded by the
+    // width, sharp span unchanged). Top spans fly opt-in
+    // with a matching recorded V-bit; bottom spans are
+    // named not-flown side-B work; a span too short for
+    // tool entry, or one that does not measure cleanly,
+    // is ambiguous by name — never extended, never
+    // guessed. Returns true when it dispositioned the
+    // edge (flag pushed either way).
+    const measurePartialStraight = (
+      edge: "top" | "bottom",
+      edgeSlanted: typeof slanted,
+      edgeSegs: ClassSeg[],
+      edgePoly: Pt[],
+      height: number,
+      width: number,
+      faceAngle: number,
+    ): boolean => {
+      if (edgeSlanted.length !== 1) return false;
+      const info = edgeSlanted[0]!;
+      const nxy = Math.hypot(info.face.normal.x, info.face.normal.y);
+      if (!(nxy > 0.1)) return false;
+      const normal: Pt = {
+        x: info.face.normal.x / nxy,
+        y: info.face.normal.y / nxy,
+      };
+      // The span segment: the face-wire line segment
+      // farthest inward (against the outward normal) —
+      // the segment the chamfer shares with the edge face.
+      const faceSegs = wireSegments(kernel, info.face.outer)
+        .filter((sg): sg is Extract<ClassSeg, { kind: "line" }> => sg.kind === "line");
+      if (faceSegs.length < 3) return false;
+      let spanSeg = faceSegs[0]!;
+      let spanDot = Infinity;
+      for (const sg of faceSegs) {
+        const mx = (sg.p1.x + sg.p2.x) / 2;
+        const my = (sg.p1.y + sg.p2.y) / 2;
+        const d = mx * normal.x + my * normal.y;
+        if (d < spanDot) {
+          spanDot = d;
+          spanSeg = sg;
+        }
+      }
+      const spanLen = Math.hypot(spanSeg.p2.x - spanSeg.p1.x, spanSeg.p2.y - spanSeg.p1.y);
+      const included = 2 * faceAngle;
+      const tipMargin = Math.min(0.25, (thickness - height) / 2);
+      const measured =
+        `partial ${edge}-edge chamfer span (${fmt(spanSeg.p1.x)},${fmt(spanSeg.p1.y)})-` +
+        `(${fmt(spanSeg.p2.x)},${fmt(spanSeg.p2.y)}), length ${fmt(spanLen)} mm, ` +
+        `${fmt(width)} mm wide x ${fmt(height)} mm tall, face ` +
+        `${pyFormatFixed(faceAngle, 1)} deg from vertical, included angle ` +
+        `${pyFormatFixed(included, 1)} deg`;
+      const minSpan = partialMinSpanMm({
+        widthMm: width, heightMm: height, tipMarginMm: tipMargin,
+        angleDeg: included,
+      });
+      if (spanLen < minSpan) {
+        ambiguous(
+          `${measured} — span too short for V-bit entry/exit ` +
+            `(feather zones need ${fmt(minSpan)} mm); the partial chamfer stays in the post-processing plan`,
+        );
+        return true;
+      }
+      // The span must be a segment of the edge contour.
+      const nearPt = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) <= 0.15;
+      const contourIdx = edgeSegs.findIndex(
+        (sg) =>
+          sg.kind === "line" &&
+          ((nearPt(sg.p1, spanSeg.p1) && nearPt(sg.p2, spanSeg.p2)) ||
+            (nearPt(sg.p1, spanSeg.p2) && nearPt(sg.p2, spanSeg.p1))),
+      );
+      if (contourIdx < 0) {
+        ambiguous(
+          `${measured} — the span segment is not part of the ${edge} contour, ` +
+            `so its terminations cannot be measured cleanly`,
+        );
+        return true;
+      }
+      const contourSeg = edgeSegs[contourIdx] as Extract<ClassSeg, { kind: "line" }>;
+      const e1 = contourSeg.p1;
+      const e2 = contourSeg.p2;
+      // Face-area coverage over the span + centre offset.
+      const slant = Math.hypot(width, height);
+      const expectArea = spanLen * slant;
+      if (info.face.area < 0.7 * expectArea || info.face.area > 1.45 * expectArea) {
+        ambiguous(
+          `${measured} — chamfer face area ${pyFormatFixed(info.face.area, 0)} mm2 does not cover ` +
+            `the span (length x slant ${pyFormatFixed(expectArea, 0)} mm2)`,
+        );
+        return true;
+      }
+      const ux = (e2.x - e1.x) / spanLen;
+      const uy = (e2.y - e1.y) / spanLen;
+      const ct = Math.max(0, Math.min(spanLen,
+        (info.face.center.x - e1.x) * ux + (info.face.center.y - e1.y) * uy));
+      const centreOff = Math.hypot(
+        info.face.center.x - (e1.x + ux * ct),
+        info.face.center.y - (e1.y + uy * ct),
+      );
+      if (Math.abs(centreOff - width / 2) > Math.max(0.35, 0.3 * width)) {
+        ambiguous(
+          `${measured} — the slanted face centre does not sit half a chamfer width outside the span`,
+        );
+        return true;
+      }
+      // Termination kind per endpoint from the adjacent
+      // contour segment: a short segment back to the sharp
+      // edge is a step; a long outer edge is a corner.
+      const termKind = (sg: ClassSeg | undefined): string => {
+        if (!sg) return "step";
+        if (sg.kind === "arc" || sg.kind === "circle") return "arc";
+        if (sg.kind === "poly") return "blend";
+        const len = Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+        return len <= width + 0.3 ? "step" : "corner";
+      };
+      const nSegs = edgeSegs.length;
+      const termination: [string, string] = [
+        termKind(edgeSegs[(contourIdx - 1 + nSegs) % nSegs]),
+        termKind(edgeSegs[(contourIdx + 1) % nSegs]),
+      ];
+      if (termination.includes("blend")) {
+        ambiguous(
+          `${measured} — the span terminates in a blend/spline contour segment, not a clean step or corner`,
+        );
+        return true;
+      }
+      // Wall outline: contour with only the span segment
+      // expanded by the width; sharp span unchanged.
+      const movePt = (q: Pt): Pt =>
+        nearPt(q, e1) || nearPt(q, e2)
+          ? { x: q.x + normal.x * width, y: q.y + normal.y * width }
+          : q;
+      const wallSegs: ClassSeg[] = [];
+      for (const sg of edgeSegs) {
+        if (sg.kind === "line") {
+          const p1 = movePt(sg.p1);
+          const p2 = movePt(sg.p2);
+          if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 1e-6) continue;
+          wallSegs.push({ kind: "line", p1, p2 });
+        } else {
+          wallSegs.push(sg);
+        }
+      }
+      const wb = segsBbox(wallSegs);
+      const bbArr = [bb.xmin, bb.ymin, bb.xmax, bb.ymax];
+      const wallErr = Math.max(...wb.map((v, i) => Math.abs(v - bbArr[i]!)));
+      // The wall outline must not escape the solid; a
+      // boss-top span's wall sits inside the plate bbox.
+      const escapes = wb[0] < bbArr[0]! - 0.15 || wb[1] < bbArr[1]! - 0.15 ||
+        wb[2] > bbArr[2]! + 0.15 || wb[3] > bbArr[3]! + 0.15;
+      if (escapes) {
+        ambiguous(
+          `${measured} — the span expanded by the chamfer width escapes the wall footprint by ${fmt(wallErr)} mm`,
+        );
+        return true;
+      }
+      const partial: PartialChamferSpan = {
+        kind: "straight",
+        span_length_mm: pyRound(spanLen, 3),
+        endpoints_mm: [
+          [pyRound(e1.x, 3) + 0, pyRound(e1.y, 3) + 0],
+          [pyRound(e2.x, 3) + 0, pyRound(e2.y, 3) + 0],
+        ],
+        normal_mm: [pyRound(normal.x, 6) + 0, pyRound(normal.y, 6) + 0],
+        termination,
+      };
+      const termText = `termination ${termination[0]}/${termination[1]}, sharp remainder uncut by the chamfer op`;
+      if (edge === "bottom") {
+        flags.push(
+          `chamfer_not_flown: ${measured}, ${termText} — NOT FLOWN from the top setup: ` +
+            `a partial bottom chamfer is side-B work (flip + registration) or router-table post work; ` +
+            `the chamfer stays in the post-processing plan`,
+        );
+        return true;
+      }
+      // Profile at the wall outline over the chamfered
+      // span only when the profile is this outline (a
+      // boss-top span leaves the plate profile standing).
+      const profBb = profilePoly.length
+        ? [
+            Math.min(...profilePoly.map((q) => q.x)),
+            Math.min(...profilePoly.map((q) => q.y)),
+            Math.max(...profilePoly.map((q) => q.x)),
+            Math.max(...profilePoly.map((q) => q.y)),
+          ]
+        : null;
+      const profileIsWall = profBb !== null &&
+        wb.every((v, i) => Math.abs(v - profBb[i]!) <= 0.6);
+      if (profileIsWall) {
+        const r3p = (q: Pt): Pt => ({ x: pyRound(q.x, 3) + 0, y: pyRound(q.y, 3) + 0 });
+        profileSegs = wallSegs.map((sg) =>
+          sg.kind === "line"
+            ? { kind: "line" as const, p1: r3p(sg.p1), p2: r3p(sg.p2) }
+            : sg,
+        );
+        profilePoly = wallSegs.flatMap((sg) =>
+          sg.kind === "line"
+            ? [r3p(sg.p1)]
+            : sg.kind === "arc"
+              ? Array.from({ length: 32 }, (_, i) => {
+                  // ClassSeg arc angles are degrees.
+                  const a = (sg.a0 + (pyMod(sg.a1 - sg.a0, 360) * i) / 32) * (Math.PI / 180);
+                  return r3p({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+                })
+              : [],
+        );
+        profileSource =
+          `wall outline (top contour with the partial chamfer span expanded by ${fmt(width)} mm, sharp span unchanged)`;
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (
+            flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
+            flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
+            flags[i]!.startsWith("VERTICAL WALLS EXTEND")
+          ) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const { tool, notFlown } = selectVBit({
+        cfg: flyCfg,
+        included,
+        needRadius: (angle) =>
+          (height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180),
+        feature: "partial chamfer",
+        configKey: "chamfer",
+        reachPhrase: (angle) =>
+          `height ${fmt(height)} mm + tip margin ${fmt(tipMargin)} mm at ` +
+          `${pyFormatFixed(angle, 1)} deg needs radius ` +
+          `${fmt((height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180))} mm`,
+      });
+      if (tool === null) {
+        flags.push(
+          `chamfer_not_flown: ${measured}, ${termText} — NOT FLOWN: ${notFlown}; ` +
+            `the chamfer stays in the post-processing plan`,
+        );
+        return true;
+      }
+      const layerName = `CHAMFER_PARTIAL_W${fmt(width)}_H${fmt(height)}`;
+      chamferDetections.push({
+        edge,
+        segs: edgeSegs,
+        poly: edgePoly,
+        widthMm: width,
+        heightMm: height,
+        faceAngleDeg: faceAngle,
+        includedDeg: included,
+        tipMarginMm: tipMargin,
+        toolAngleDeg: tool.angle,
+        toolDiaMm: tool.dia,
+        toolSource: tool.source,
+        layerName,
+        partial,
+      });
+      chamferFaces.add(info.face);
+      flags.push(
+        `chamfer_detected: ${measured}, ${termText} — ${layerName} layer proposed with ` +
+          `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
+          `axis over exactly the measured span with feathered entry/exit at the terminations, ` +
+          `profile at the wall outline over the span and sharp elsewhere ` +
+          `(opt out with config chamfer.fly=false)`,
+      );
+      return true;
     };
     // One edge's measurement (v428chamfersideb decomposed
     // the top rule): top and bottom share every check —
@@ -9322,6 +9599,11 @@ async function classifySolid(
       let edgeSegs: ClassSeg[] = [];
       let edgePoly: Pt[] = [];
       let wall: { segs: ClassSeg[]; poly: Pt[] } | null = null;
+      // Full-ring failure modes a partial span can still
+      // measure (v428partialarcchamfer); non-uniform /
+      // ledge / floor failures never reach the partial
+      // path — they stay ambiguous by name.
+      let partialEligible = false;
       if (why === null) {
         edgeSegs = wireSegments(kernel, edgeFaces[0]!.outer);
         edgePoly = wireSamplePoints(kernel, edgeFaces[0]!.outer);
@@ -9332,12 +9614,14 @@ async function classifySolid(
         } else {
           wall = expandPocketOutline(edgeSegs, edgePoly, width);
           if (wall === null) {
+            partialEligible = true;
             why = `${edge} contour expanded by the chamfer width ${fmt(width)} mm does not form a wall outline`;
           } else {
             const wb = segsBbox(wall.segs);
             const bbArr = [bb.xmin, bb.ymin, bb.xmax, bb.ymax];
             const err = Math.max(...wb.map((v, i) => Math.abs(v - bbArr[i]!)));
             if (err > 0.15) {
+              partialEligible = true;
               why =
                 `${edge} contour expanded by the chamfer width ${fmt(width)} mm misses the wall footprint ` +
                 `by ${fmt(err)} mm (partial-edge chamfer or another feature moves the outline)`;
@@ -9354,6 +9638,7 @@ async function classifySolid(
         const expectArea = segsPerimeter(edgeSegs) * slant;
         const faceArea = edgeSlanted.reduce((a, i) => a + i.face.area, 0);
         if (!(expectArea > 0) || faceArea < 0.75 * expectArea || faceArea > 1.35 * expectArea) {
+          partialEligible = true;
           why =
             `chamfer face area ${pyFormatFixed(faceArea, 0)} mm2 does not ring the ${edge} contour ` +
             `(perimeter x slant ${pyFormatFixed(expectArea, 0)} mm2) — partial-edge chamfer`;
@@ -9371,6 +9656,12 @@ async function classifySolid(
         }
       }
       if (why !== null || wall === null) {
+        if (
+          partialEligible &&
+          measurePartialStraight(edge, edgeSlanted, edgeSegs, edgePoly, height, width, faceAngle)
+        ) {
+          return;
+        }
         ambiguous(why ?? `${edge}-edge chamfer contour is not measurable`);
         return;
       }
@@ -9557,10 +9848,307 @@ async function classifySolid(
         Math.abs((fb.xmin + fb.xmax) / 2 - cx) > 0.1 ||
         Math.abs((fb.ymin + fb.ymax) / 2 - cy) > 0.1;
       if (clipped) {
+        // Partial arc span (v428partialarcchamfer): a
+        // clipped cone whose arc endpoints, sweep, and
+        // coaxial partial wall band measure cleanly flies
+        // over exactly the measured arc; pocket-rim /
+        // bottom / countersink-owned / ledge / short
+        // partial arcs are named, never guessed.
         claim();
-        ambiguous(
+        const clippedWhy =
           `circular chamfer cone at (${fmt(cx)},${fmt(cy)}) wide R${fmt(wideR)} height ${fmt(height)} mm is a clipped/partial arc ` +
-            `(face bbox ${fmt(bw)}x${fmt(bh)} mm, not a full ring) — a partial ring is not flown`,
+          `(face bbox ${fmt(bw)}x${fmt(bh)} mm, not a full ring)`;
+        if (semi < 5 || semi > 85) {
+          ambiguous(
+            `${clippedWhy} — semi-angle ${pyFormatFixed(semi, 1)} deg is a ledge/draft termination, not a chamfer a V-bit flies`,
+          );
+          continue;
+        }
+        if (!(height >= 0.2) || !(width >= 0.2)) {
+          ambiguous(
+            `${clippedWhy} — width ${fmt(width)} mm x height ${fmt(height)} mm is below the measurable 0.20 mm floor`,
+          );
+          continue;
+        }
+        if (atBottom && !atTop) {
+          flags.push(
+            `chamfer_not_flown: partial bottom circular chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
+              `width ${fmt(width)} mm x height ${fmt(height)} mm — NOT FLOWN from the top setup: ` +
+              `a partial bottom arc is side-B work (flip + registration) or router-table post work; ` +
+              `the chamfer stays in the post-processing plan`,
+          );
+          continue;
+        }
+        if (!atTop) {
+          ambiguous(
+            `${clippedWhy} — it does not open on the top face (pocket-floor/internal cone), not flown from the top setup`,
+          );
+          continue;
+        }
+        // Radii + sweep from the cone face wire arcs.
+        const faceSegs = wireSegments(kernel, info.face.outer);
+        const arcSegs = faceSegs.filter(
+          (sg): sg is Extract<ClassSeg, { kind: "arc" }> =>
+            sg.kind === "arc" &&
+            Math.abs(sg.c.x - cx) <= 0.15 && Math.abs(sg.c.y - cy) <= 0.15,
+        );
+        const radii = arcSegs.map((sg) => sg.r).sort((a, b) => a - b);
+        const rMin = radii[0] ?? NaN;
+        const rMax = radii[radii.length - 1] ?? NaN;
+        if (
+          arcSegs.length < 2 || !(rMin > 0.2) ||
+          Math.abs(rMax - rMin - width) > 0.15
+        ) {
+          ambiguous(
+            `${clippedWhy} — its face wire does not measure as a two-radius arc span, so the endpoints cannot be terminated cleanly`,
+          );
+          continue;
+        }
+        const includedArc = 2 * semi;
+        const holeArc = holes.find(
+          (h) =>
+            Math.abs(h.cx - cx) < 0.05 && Math.abs(h.cy - cy) < 0.05 &&
+            Math.abs(h.dia - 2 * rMin) <= 0.3,
+        );
+        if (holeArc) {
+          if (!opts.countersinkFly?.fly) {
+            flags.push(
+              `chamfer_not_flown: partial cone arc at (${fmt(cx)},${fmt(cy)}) over hole D${fmt(holeArc.dia)} is a partial countersink — ` +
+                `countersink-owned, never flown as a partial chamfer arc; enable config countersink.fly or countersink on the drill press`,
+            );
+          } else {
+            circularClaimedFaces.delete(info.face);
+          }
+          continue;
+        }
+        const wallSpanBelow = (r: number) =>
+          Math.max(0, ...[...cylGroups.values()]
+            .filter((g) =>
+              Math.abs(g.cx - cx) < 0.05 && Math.abs(g.cy - cy) < 0.05 &&
+              Math.abs(g.r - r) <= 0.15 && Math.abs(g.z1 - z0) <= 0.06 &&
+              g.z0 < z0 - 0.05)
+            .map((g) => g.span));
+        const outerWallSpan = wallSpanBelow(rMax);
+        const innerWallSpan = wallSpanBelow(rMin);
+        const isOuter = outerWallSpan >= 1 && innerWallSpan < 1;
+        const isPocket = innerWallSpan >= 1 && outerWallSpan < 1;
+        if (!isOuter && !isPocket) {
+          ambiguous(
+            `${clippedWhy} — no single coaxial partial wall band below it (outer span ${pyFormatFixed(outerWallSpan, 2)} rad, inner span ${pyFormatFixed(innerWallSpan, 2)} rad), a tapered/draft wall, not a partial chamfer arc`,
+          );
+          continue;
+        }
+        if (isPocket) {
+          ambiguous(
+            `${clippedWhy} — a partial circular pocket-rim arc is not flown in this slice (the pocket outline, not the top contour, carries its span); chamfer the pocket rim by hand router`,
+          );
+          continue;
+        }
+        const contourR = rMin;
+        const wallR = rMax;
+        // The kernel may split the cone arc into several
+        // wire segments: aggregate the contour-radius
+        // pieces (sweep sums, chain endpoints are the
+        // span endpoints).
+        const contourPieces = arcSegs.filter(
+          (sg) => Math.abs(sg.r - contourR) <= 0.05,
+        );
+        // ClassSeg arc angles are degrees, a0 -> a1 CCW.
+        const sweepDegTotal = contourPieces.reduce(
+          (a, sg) => a + pyMod(sg.a1 - sg.a0, 360), 0,
+        );
+        const sweepRad = (sweepDegTotal * Math.PI) / 180;
+        const angEq = (a: number, b: number) => {
+          let d = Math.abs(pyMod(a - b, 360));
+          if (d > 180) d = 360 - d;
+          return d <= 0.5;
+        };
+        const startPiece = contourPieces.find(
+          (sg) => !contourPieces.some((o) => o !== sg && angEq(o.a1, sg.a0)),
+        ) ?? contourPieces[0]!;
+        const endPiece = contourPieces.find(
+          (sg) => !contourPieces.some((o) => o !== sg && angEq(o.a0, sg.a1)),
+        ) ?? contourPieces[contourPieces.length - 1]!;
+        const contourArc = {
+          a0: startPiece.a0,
+          a1: endPiece.a1,
+        };
+        const sweepDeg = sweepDegTotal;
+        const e1: Pt = {
+          x: cx + contourR * Math.cos((contourArc.a0 * Math.PI) / 180),
+          y: cy + contourR * Math.sin((contourArc.a0 * Math.PI) / 180),
+        };
+        const e2: Pt = {
+          x: cx + contourR * Math.cos((contourArc.a1 * Math.PI) / 180),
+          y: cy + contourR * Math.sin((contourArc.a1 * Math.PI) / 180),
+        };
+        const spanLen = contourR * sweepRad;
+        const hasFlat = faceSegs.some((sg) => sg.kind === "line") ||
+          Math.abs(e1.x - e2.x) <= 0.15 || Math.abs(e1.y - e2.y) <= 0.15;
+        const termination: [string, string] = hasFlat
+          ? ["flat", "flat"]
+          : ["arc", "arc"];
+        const measuredArc =
+          `partial circular outer chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
+          `contour R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
+          `sweep ${pyFormatFixed(sweepDeg, 1)} deg, span length ${fmt(spanLen)} mm, ` +
+          `endpoints (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}), ` +
+          `termination ${termination[0]}/${termination[1]}, sharp remainder uncut by the chamfer op, ` +
+          `face ${pyFormatFixed(semi, 1)} deg from vertical, included angle ${pyFormatFixed(includedArc, 1)} deg`;
+        const tipMarginArc = Math.min(0.25, (thickness - height) / 2);
+        const minSpanArc = partialMinSpanMm({
+          widthMm: width, heightMm: height, tipMarginMm: tipMarginArc,
+          angleDeg: includedArc,
+        });
+        if (spanLen < minSpanArc) {
+          ambiguous(
+            `${measuredArc} — span too short for V-bit entry/exit (feather zones need ${fmt(minSpanArc)} mm)`,
+          );
+          continue;
+        }
+        // Wall band must cover the arc (its sweep is a
+        // little smaller: same chord, larger radius).
+        if (outerWallSpan < sweepRad - 0.35) {
+          ambiguous(
+            `${measuredArc} — the partial wall band spans ${pyFormatFixed(outerWallSpan, 2)} rad, less than the cone arc ${pyFormatFixed(sweepRad, 2)} rad, so the span is not terminated cleanly`,
+          );
+          continue;
+        }
+        const slantArc = Math.hypot(width, height);
+        const expectAreaArc = sweepRad * ((contourR + wallR) / 2) * slantArc;
+        if (info.face.area < 0.8 * expectAreaArc || info.face.area > 1.2 * expectAreaArc) {
+          ambiguous(
+            `${measuredArc} — cone face area ${pyFormatFixed(info.face.area, 0)} mm2 does not cover the arc span (expected ${pyFormatFixed(expectAreaArc, 0)} mm2)`,
+          );
+          continue;
+        }
+        // Contour loop = contour arc + terminating chord;
+        // wall outline = wall arc + its chord. Profile
+        // corrected only when the profile is this outline
+        // (a boss arc leaves the plate profile standing).
+        const contourSegs: ClassSeg[] = [
+          { kind: "arc", c: { x: cx, y: cy }, r: contourR, a0: contourArc.a0, a1: contourArc.a1 },
+          { kind: "line", p1: e2, p2: e1 },
+        ];
+        const contourPoly: Pt[] = Array.from({ length: 129 }, (_, i) => {
+          const a = (contourArc.a0 + (sweepDeg * i) / 128) * (Math.PI / 180);
+          return { x: cx + contourR * Math.cos(a), y: cy + contourR * Math.sin(a) };
+        });
+        const chordMid: Pt = { x: (e1.x + e2.x) / 2, y: (e1.y + e2.y) / 2 };
+        const chordLen = Math.hypot(e2.x - e1.x, e2.y - e1.y);
+        const chordDir: Pt = chordLen > 1e-9
+          ? { x: (e2.x - e1.x) / chordLen, y: (e2.y - e1.y) / chordLen }
+          : { x: 0, y: 1 };
+        const chordDist = Math.abs(
+          (cx - chordMid.x) * chordDir.y - (cy - chordMid.y) * chordDir.x,
+        );
+        const halfWall = Math.sqrt(Math.max(0, wallR * wallR - chordDist * chordDist));
+        const wallCand: Pt[] = [
+          { x: chordMid.x + chordDir.x * halfWall, y: chordMid.y + chordDir.y * halfWall },
+          { x: chordMid.x - chordDir.x * halfWall, y: chordMid.y - chordDir.y * halfWall },
+        ];
+        const wallE1 = Math.hypot(wallCand[0]!.x - e1.x, wallCand[0]!.y - e1.y) <=
+            Math.hypot(wallCand[1]!.x - e1.x, wallCand[1]!.y - e1.y)
+          ? wallCand[0]!
+          : wallCand[1]!;
+        const wallE2 = wallE1 === wallCand[0] ? wallCand[1]! : wallCand[0]!;
+        const wallA0 = (Math.atan2(wallE1.y - cy, wallE1.x - cx) * 180) / Math.PI;
+        const wallA1 = (Math.atan2(wallE2.y - cy, wallE2.x - cx) * 180) / Math.PI;
+        const wallSegs: ClassSeg[] = [
+          { kind: "arc", c: { x: cx, y: cy }, r: wallR, a0: wallA0, a1: wallA1 },
+          { kind: "line", p1: wallE2, p2: wallE1 },
+        ];
+        const wbArc = segsBbox(wallSegs);
+        const profBbArc = profilePoly.length
+          ? [
+              Math.min(...profilePoly.map((q) => q.x)),
+              Math.min(...profilePoly.map((q) => q.y)),
+              Math.max(...profilePoly.map((q) => q.x)),
+              Math.max(...profilePoly.map((q) => q.y)),
+            ]
+          : null;
+        if (profBbArc && wbArc.every((v, i) => Math.abs(v - profBbArc[i]!) <= 0.6)) {
+          const wallSweep = pyMod(wallA1 - wallA0, 360);
+          profileSegs = wallSegs;
+          profilePoly = Array.from({ length: 129 }, (_, i) => {
+            const a = (wallA0 + (wallSweep * i) / 128) * (Math.PI / 180);
+            return { x: cx + wallR * Math.cos(a), y: cy + wallR * Math.sin(a) };
+          });
+          profileSource =
+            `wall outline (partial circular chamfer arc wall R${fmt(wallR)} at (${fmt(cx)},${fmt(cy)}))`;
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (
+              flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
+              flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
+              flags[i]!.startsWith("VERTICAL WALLS EXTEND")
+            ) {
+              flags.splice(i, 1);
+            }
+          }
+        }
+        const { tool, notFlown } = selectVBit({
+          cfg: flyCfg,
+          included: includedArc,
+          needRadius: (angle) =>
+            (height + tipMarginArc) * Math.tan(((angle / 2) * Math.PI) / 180),
+          feature: "partial circular chamfer arc",
+          configKey: "chamfer",
+          reachPhrase: (angle) =>
+            `height ${fmt(height)} mm + tip margin ${fmt(tipMarginArc)} mm at ` +
+            `${pyFormatFixed(angle, 1)} deg needs radius ` +
+            `${fmt((height + tipMarginArc) * Math.tan(((angle / 2) * Math.PI) / 180))} mm`,
+        });
+        if (tool === null) {
+          flags.push(
+            `chamfer_not_flown: ${measuredArc} — NOT FLOWN: ${notFlown}; ` +
+              `the chamfer stays in the post-processing plan`,
+          );
+          continue;
+        }
+        let layerName = `CHAMFER_PARTIAL_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
+        if (chamferDetections.some((d) => d.layerName === layerName)) {
+          layerName += `_X${fmt(cx)}_Y${fmt(cy)}`;
+        }
+        const partial: PartialChamferSpan = {
+          kind: "arc",
+          span_length_mm: pyRound(spanLen, 3),
+          endpoints_mm: [
+            [pyRound(e1.x, 3) + 0, pyRound(e1.y, 3) + 0],
+            [pyRound(e2.x, 3) + 0, pyRound(e2.y, 3) + 0],
+          ],
+          termination,
+          start_angle_deg: pyRound(((contourArc.a0 % 360) + 360) % 360, 3),
+          end_angle_deg: pyRound(((contourArc.a1 % 360) + 360) % 360, 3),
+          sweep_deg: pyRound(sweepDeg, 3),
+          ccw: true,
+        };
+        chamferDetections.push({
+          edge: "top",
+          segs: contourSegs,
+          poly: contourPoly,
+          widthMm: width,
+          heightMm: height,
+          faceAngleDeg: semi,
+          includedDeg: includedArc,
+          tipMarginMm: tipMarginArc,
+          toolAngleDeg: tool.angle,
+          toolDiaMm: tool.dia,
+          toolSource: tool.source,
+          layerName,
+          ring: "outer",
+          cx,
+          cy,
+          contourRadiusMm: contourR,
+          wallRadiusMm: wallR,
+          partial,
+        });
+        chamferFaces.add(info.face);
+        flags.push(
+          `chamfer_detected: ${measuredArc} — ${layerName} layer proposed with ` +
+            `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
+            `axis over exactly the measured arc with feathered entry/exit at the terminations, ` +
+            `profile at the wall outline over the span and sharp elsewhere ` +
+            `(opt out with config chamfer.fly=false)`,
         );
         continue;
       }
@@ -13042,7 +13630,11 @@ async function classifySolid(
           area_mm2: Math.abs(polyArea(det.poly)),
           min_width_mm: Math.min(ob[2] - ob[0], ob[3] - ob[1]),
           depth_mm: pyRound(det.heightMm + det.tipMarginMm, 3),
-          perimeter_mm: segsPerimeter(det.segs),
+          // Partial span: the flown axis length is the
+          // span, not the full contour perimeter.
+          perimeter_mm: det.partial
+            ? det.partial.span_length_mm
+            : segsPerimeter(det.segs),
           bbox_mm: ob,
           loop_count: 1,
           vbit_angle_deg: det.toolAngleDeg,
@@ -13053,9 +13645,11 @@ async function classifySolid(
             face_angle_from_vertical_deg: pyRound(det.faceAngleDeg, 3),
             included_angle_deg: pyRound(det.includedDeg, 3),
             tip_margin_mm: pyRound(det.tipMarginMm, 3),
-            contour_source: det.ring
-              ? `circular ${det.edge === "bottom" ? "bottom " : ""}${det.ring} chamfer ring cone face`
-              : `${det.edge} face outer wire`,
+            contour_source: det.partial
+              ? `partial ${det.partial.kind} chamfer span measured from the solid`
+              : det.ring
+                ? `circular ${det.edge === "bottom" ? "bottom " : ""}${det.ring} chamfer ring cone face`
+                : `${det.edge} face outer wire`,
             edge: det.edge,
             tool_source: det.toolSource,
             ...(det.ring
@@ -13066,6 +13660,7 @@ async function classifySolid(
                   wall_radius_mm: pyRound(det.wallRadiusMm!, 3),
                 }
               : {}),
+            ...(det.partial ? { partial: det.partial } : {}),
           },
         },
       },

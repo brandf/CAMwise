@@ -278,18 +278,25 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(flag!.toLowerCase()).toMatch(/reach|radius|diameter|dia/);
   }, 60_000);
 
-  test("taper wall / fillet ring / partial arc: ambiguous named, no layer guessed", async () => {
+  test("taper wall / fillet ring ambiguous; partial arc flies (v428partialarcchamfer)", async () => {
     const taper = await classify("taperdisc", FLY90);
     expect(chamferLayers(taper.man).length).toBe(0);
     expect(flagWith(taper.man, "chamfer_ambiguous")!.toLowerCase()).toContain("taper");
     const fillet = await classify("filletdisc", FLY90);
     expect(chamferLayers(fillet.man).length).toBe(0);
     expect(flagWith(fillet.man, "chamfer_ambiguous")!.toLowerCase()).toContain("fillet");
+    // v428partialarcchamfer supersedes the ambiguous
+    // naming: a clipped arc whose span measures cleanly
+    // flies over exactly that span (full leg in
+    // partial_arc_chamfer.test.ts).
     const partial = await classify("partial", FLY90);
-    expect(chamferLayers(partial.man).length).toBe(0);
-    const flag = flagWith(partial.man, "chamfer_ambiguous");
+    const pch = chamferLayers(partial.man);
+    expect(pch.length).toBe(1);
+    expect(pch[0]!.layer).toContain("CHAMFER_PARTIAL_RING");
+    expect(pch[0]!.est.chamfer_edge.partial.kind).toBe("arc");
+    const flag = flagWith(partial.man, "chamfer_detected");
     expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toMatch(/partial|clipped|arc/);
+    expect(flag!.toLowerCase()).toMatch(/partial/);
   }, 60_000);
 
   // v428bottomedgesideb: a bottom ring now emits a

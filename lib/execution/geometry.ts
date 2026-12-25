@@ -49,8 +49,8 @@ import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Loop, FinishSurface } from "../geometry/index.ts";
-import { validateFinishBoundary, validateFinishConstantScallop } from "../geometry/index.ts";
+import type { Loop, FinishSurface, PartialChamferSpan } from "../geometry/index.ts";
+import { validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
@@ -138,7 +138,20 @@ export type JobLayerGeometry = {
    * chamfer meets and z_bottom_mm the tip plane.
    * Absent when the record is missing/hostile (the sim
    * then fails the layer by name, never guesses). */
-  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number; edge?: "top" | "bottom"; ring?: "outer" | "pocket" };
+  chamfer?: {
+    width_mm: number; height_mm: number; tip_margin_mm: number;
+    edge?: "top" | "bottom"; ring?: "outer" | "pocket";
+    // Partial span (v428partialarcchamfer): validated
+    // measured span + ring centre/radii for an arc span.
+    // A present-but-hostile partial record makes the
+    // whole chamfer record absent (sim fails by name),
+    // never a full-chamfer fallback.
+    partial?: PartialChamferSpan;
+    centre_mm?: [number, number];
+    contour_radius_mm?: number;
+    wall_radius_mm?: number;
+    included_angle_deg?: number;
+  };
   /** Modeled hole countersink (v428countersinkfly): the
    * validated est.countersink record on a countersink
    * layer — hole/top dia, cone depth, included angle,
@@ -487,7 +500,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const est = (jl.est ?? null) as {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
-      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; edge?: unknown; ring?: unknown };
+      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; edge?: unknown; ring?: unknown; partial?: unknown; centre_mm?: unknown; contour_radius_mm?: unknown; wall_radius_mm?: unknown; included_angle_deg?: unknown };
       countersink?: {
         hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
@@ -502,6 +515,28 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // own z span (+ margin), margin bounded — anything
     // else is no record (sim fails by name).
     const chRaw = est?.chamfer_edge;
+    const chCentre = Array.isArray(chRaw?.centre_mm) && chRaw.centre_mm.length === 2 &&
+        chRaw.centre_mm.every((v) => typeof v === "number" && Number.isFinite(v))
+      ? (chRaw.centre_mm as [number, number])
+      : undefined;
+    const chPartial = chRaw?.partial !== undefined &&
+        typeof chRaw.width_mm === "number" && typeof chRaw.height_mm === "number" &&
+        typeof chRaw.tip_margin_mm === "number" &&
+        typeof chRaw.included_angle_deg === "number" &&
+        Number.isFinite(chRaw.included_angle_deg) &&
+        chRaw.included_angle_deg > 0 && chRaw.included_angle_deg < 180
+      ? validatePartialSpan(chRaw.partial, {
+          widthMm: chRaw.width_mm, heightMm: chRaw.height_mm,
+          tipMarginMm: chRaw.tip_margin_mm, angleDeg: chRaw.included_angle_deg,
+          ...(chCentre ? { centreMm: chCentre } : {}),
+          ...(typeof chRaw.contour_radius_mm === "number"
+            ? { contourRadiusMm: chRaw.contour_radius_mm }
+            : {}),
+          ...(typeof chRaw.wall_radius_mm === "number"
+            ? { wallRadiusMm: chRaw.wall_radius_mm }
+            : {}),
+        })
+      : null;
     const chamferRec =
       jl.operation === "chamfer" &&
       typeof chRaw?.width_mm === "number" && Number.isFinite(chRaw.width_mm) &&
@@ -510,7 +545,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       chRaw.height_mm > 0 && chRaw.height_mm <= 1000 &&
       typeof chRaw?.tip_margin_mm === "number" && Number.isFinite(chRaw.tip_margin_mm) &&
       chRaw.tip_margin_mm >= 0 && chRaw.tip_margin_mm <= 100 &&
-      chRaw.height_mm <= zTop - floorZ + 0.01
+      chRaw.height_mm <= zTop - floorZ + 0.01 &&
+      (chRaw.partial === undefined ||
+        (chPartial !== null && "span" in chPartial &&
+          (chPartial.span.kind !== "arc" || chRaw.ring === "outer")))
         ? {
             width_mm: chRaw.width_mm,
             height_mm: chRaw.height_mm,
@@ -520,6 +558,19 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
               : {}),
             ...(chRaw.ring === "outer" || chRaw.ring === "pocket"
               ? { ring: chRaw.ring as "outer" | "pocket" }
+              : {}),
+            ...(chPartial !== null && "span" in chPartial
+              ? {
+                  partial: chPartial.span,
+                  ...(chCentre ? { centre_mm: chCentre } : {}),
+                  ...(typeof chRaw.contour_radius_mm === "number"
+                    ? { contour_radius_mm: chRaw.contour_radius_mm }
+                    : {}),
+                  ...(typeof chRaw.wall_radius_mm === "number"
+                    ? { wall_radius_mm: chRaw.wall_radius_mm }
+                    : {}),
+                  included_angle_deg: chRaw.included_angle_deg as number,
+                }
               : {}),
           }
         : undefined;

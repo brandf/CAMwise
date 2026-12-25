@@ -60,8 +60,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import { roundoverBallEnvelopeMm } from "../model/index.ts";
-import type { Loop, Pt, Seg } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact } from "../geometry/index.ts";
+import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -1678,7 +1678,75 @@ export function buildStockOverlay(
       // (loMap). No record = no void: the wedge then fails
       // loudly instead of passing on a guessed surface.
       const rec = l.chamfer;
-      if (rec) {
+      if (rec?.partial) {
+        // Partial span (v428partialarcchamfer): the void
+        // is only the measured span band, floored by the
+        // design chamfer surface; the entry/exit feather
+        // residual (groove floor above design at reflex
+        // terminations) is expected-extra, decomposed and
+        // counted, not FAIL. The sharp remainder carries
+        // no void — cutting it reads as oopsie.
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const loop = l.loops.find((lp, li) => lp.closed && !skipped.has(li));
+        if (loop) {
+          const geom: PartialChamferGeom = {
+            widthMm: rec.width_mm, heightMm: rec.height_mm,
+            tipMarginMm: rec.tip_margin_mm,
+            angleDeg: rec.included_angle_deg ?? 90,
+            ...(rec.centre_mm ? { centreMm: rec.centre_mm } : {}),
+            ...(rec.contour_radius_mm !== undefined
+              ? { contourRadiusMm: rec.contour_radius_mm }
+              : {}),
+            ...(rec.wall_radius_mm !== undefined
+              ? { wallRadiusMm: rec.wall_radius_mm }
+              : {}),
+          };
+          const span = rec.partial;
+          const axisPts = partialAxisPoints(span, geom, loop, l.z_top_mm);
+          const reach = partialGrooveReachMm(geom);
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          for (const q of axisPts) {
+            minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+            minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+          }
+          const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - reach - pitchMm, maxX + reach + pitchMm);
+          const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - reach - pitchMm, maxY + reach + pitchMm);
+          const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+          const bboxW = vi1 - vi0 + 1;
+          const m = new Uint8Array(nx * ny);
+          const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+          const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
+          for (let j = vj0; j <= vj1; j++) {
+            const cy = y0 + (j + 0.5) * pitchMm;
+            for (let i = vi0; i <= vi1; i++) {
+              const cx = x0 + (i + 0.5) * pitchMm;
+              const p = { x: cx, y: cy };
+              const design = partialDesignFloorMm(span, geom, l.z_top_mm, p);
+              if (design === null) continue;
+              m[j * nx + i] = 1;
+              loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+              const groove = partialGrooveFloorMm(
+                span, geom, loop, l.z_top_mm, p, axisPts,
+              );
+              expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
+                Math.max(0, groove - design) + pitchMm;
+            }
+          }
+          voids.push({
+            mask: cropMask(m, nx, bbox),
+            bbox,
+            loMm: l.z_top_mm - rec.height_mm,
+            hiMm: l.z_top_mm,
+            layer: l.layer,
+            part: p,
+            skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+            loMap,
+            expectedExtraAt,
+            expectedExtraLabel: "partial chamfer entry/exit feather residual",
+          });
+          markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+        }
+      } else if (rec) {
         const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
         const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;

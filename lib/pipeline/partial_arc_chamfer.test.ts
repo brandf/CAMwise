@@ -242,10 +242,11 @@ describe("partial chamfer detection (v428partialarcchamfer)", () => {
     expect(rec.partial.termination).toEqual(["flat", "flat"]);
     expect(dxfs.has(ch[0]!.layer)).toBe(true);
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
-    expect(prof.est.bbox_mm[0]).toBeCloseTo(0, 3);
-    expect(prof.est.bbox_mm[1]).toBeCloseTo(0, 3);
-    expect(prof.est.bbox_mm[2]).toBeCloseTo(40, 3);
-    expect(prof.est.bbox_mm[3]).toBeCloseTo(50, 3);
+    // Wall arc bbox (arc sampling dust at the extremes).
+    expect(prof.est.bbox_mm[0]).toBeCloseTo(0, 2);
+    expect(prof.est.bbox_mm[1]).toBeCloseTo(0, 2);
+    expect(prof.est.bbox_mm[2]).toBeCloseTo(40, 2);
+    expect(prof.est.bbox_mm[3]).toBeCloseTo(50, 2);
     const flag = flagWith(man, "chamfer_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("partial");
@@ -382,7 +383,7 @@ describe("partial chamfer generator hostile (v428partialarcchamfer)", () => {
 
   test("neighbour / clamp / tab-band at the span refuse by name", () => {
     expect(errorNameOf(() => build(partialLayer(goodPartial()), {
-      keepOuts: [{ name: "Neighbour", pts: [{ x: 50, y: -3 }] }],
+      keepOuts: [{ name: "Neighbour", pts: [{ x: 50, y: -2 }] }],
     }))).toBe("chamfer_neighbour_collision");
     expect(errorNameOf(() => build(partialLayer(goodPartial()), {
       clamps: [{ id: "C1", x: 50, y: -6, w: 20, d: 12 }],

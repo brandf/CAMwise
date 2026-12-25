@@ -101,9 +101,10 @@ import {
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
+  validatePartialSpan, partialAxisPoints, partialSpanDistanceMm,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths, finishBoundarySummary, finishConstantScallopSummary, validateFinishBoundary, validateFinishConstantScallop, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
-import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
 
 // F13 step-boundary overcut: the geometry core lives in
 // lib/geometry/step_overcut.ts (shared with the planner's manifest
@@ -5260,7 +5261,7 @@ export function buildChamfer(
     fail("tool_not_vbit", `Chamfer layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
   }
   assertToolMagnitude(tool, true);
-  const rec = layer.est?.chamfer_edge as unknown as { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; ring?: unknown; contour_radius_mm?: unknown; edge?: unknown } | undefined;
+  const rec = layer.est?.chamfer_edge as unknown as { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; ring?: unknown; contour_radius_mm?: unknown; wall_radius_mm?: unknown; centre_mm?: unknown; partial?: unknown; edge?: unknown } | undefined;
   if (rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom") {
     fail(
       "chamfer_record_missing",
@@ -5331,6 +5332,81 @@ export function buildChamfer(
       );
     }
   }
+  // Partial span (v428partialarcchamfer): the record
+  // carries the measured chamfered portion of the edge;
+  // the axis flies exactly that span, feathered at the
+  // terminations, never extended past the endpoints. A
+  // hostile/inconsistent span record, endpoints off the
+  // layer contour, or an inward normal refuses by name.
+  let partialSpan: PartialChamferSpan | null = null;
+  let partialGeom: PartialChamferGeom | null = null;
+  if (rec?.partial !== undefined) {
+    const centre = Array.isArray(rec.centre_mm) && rec.centre_mm.length === 2 &&
+        rec.centre_mm.every((v) => typeof v === "number" && Number.isFinite(v))
+      ? (rec.centre_mm as [number, number])
+      : undefined;
+    partialGeom = {
+      widthMm: width, heightMm: height, tipMarginMm: margin,
+      angleDeg: angle,
+      ...(centre ? { centreMm: centre } : {}),
+      ...(typeof rec.contour_radius_mm === "number"
+        ? { contourRadiusMm: rec.contour_radius_mm }
+        : {}),
+      ...(typeof rec.wall_radius_mm === "number"
+        ? { wallRadiusMm: rec.wall_radius_mm }
+        : {}),
+    };
+    const checked = validatePartialSpan(rec.partial, partialGeom);
+    if ("error" in checked) {
+      fail(
+        "chamfer_partial_span_mismatch",
+        `Chamfer layer ${layer.layer}: ${checked.error} — refusing to fly a guessed partial span; re-plan from the STEP`,
+      );
+    }
+    partialSpan = checked.span;
+    if (partialSpan.kind === "arc" && ring !== "outer") {
+      fail(
+        "chamfer_partial_span_mismatch",
+        `Chamfer layer ${layer.layer}: a partial arc span flies only as an outer ring (ring=${JSON.stringify(ring)}) — refusing to guess the chamfer geometry`,
+      );
+    }
+    const contour = loops[0]!;
+    for (const [i, e] of partialSpan.endpoints_mm.entries()) {
+      const d = distToLoopExact({ x: e[0], y: e[1] }, contour);
+      if (d > 0.2) {
+        fail(
+          "chamfer_partial_span_mismatch",
+          `Chamfer layer ${layer.layer}: partial span endpoint ${i} (${e[0]},${e[1]}) sits ${d.toFixed(2)} mm off the layer contour — the span is over-extended or stale; re-plan from the STEP`,
+        );
+      }
+    }
+    if (partialSpan.kind === "straight") {
+      const [e1, e2] = partialSpan.endpoints_mm;
+      const [nx, ny] = partialSpan.normal_mm!;
+      const mid = { x: (e1[0] + e2[0]) / 2, y: (e1[1] + e2[1]) / 2 };
+      const contourPts = loopPoints(contour);
+      const outPt = { x: mid.x + nx * (width / 2), y: mid.y + ny * (width / 2) };
+      const inPt = { x: mid.x - nx * (width / 2), y: mid.y - ny * (width / 2) };
+      if (pointInLoop(outPt, contourPts) || !pointInLoop(inPt, contourPts)) {
+        fail(
+          "chamfer_partial_span_mismatch",
+          `Chamfer layer ${layer.layer}: partial span normal (${nx},${ny}) does not point out of the contour — the V-bit axis would fly into the part; refusing`,
+        );
+      }
+      // The span segment itself must lie on the contour,
+      // not just its endpoints (a chord across a corner
+      // would cut the sharp remainder).
+      for (const f of [0.25, 0.5, 0.75]) {
+        const q = { x: e1[0] + (e2[0] - e1[0]) * f, y: e1[1] + (e2[1] - e1[1]) * f };
+        if (distToLoopExact(q, contour) > 0.2) {
+          fail(
+            "chamfer_partial_span_mismatch",
+            `Chamfer layer ${layer.layer}: partial span segment leaves the layer contour — refusing to fly a guessed partial span; re-plan from the STEP`,
+          );
+        }
+      }
+    }
+  }
   // Groove collisions (v428circularchamfer, generalizing
   // the v428chamfersideb bottom checks to every chamfer):
   // the groove reaches axisOffset + cone radius at the
@@ -5344,7 +5420,12 @@ export function buildChamfer(
     const contour = loops[0]!;
     const contourPts = loopPoints(contour);
     const inGroove = (pt: Pt): boolean => {
-      if (distToLoopExact(pt, contour) >= grooveReach - 1e-9) return false;
+      // Partial span: only the span's groove can cut —
+      // a neighbour by the sharp remainder is safe.
+      const dReach = partialSpan && partialGeom
+        ? partialSpanDistanceMm(partialSpan, partialGeom, pt)
+        : distToLoopExact(pt, contour);
+      if (dReach >= grooveReach - 1e-9) return false;
       const inside = pointInLoop(pt, contourPts);
       return pocketRing ? inside : !inside;
     };
@@ -5366,14 +5447,14 @@ export function buildChamfer(
     }
   }
   if (
-    ring === "outer" && rec?.edge !== "bottom" &&
+    ((ring === "outer" && rec?.edge !== "bottom") || partialSpan !== null) &&
     typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
     typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
     height + margin >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
   ) {
     fail(
       "chamfer_tab_collision",
-      `Circular chamfer ring layer ${layer.layer}: groove tip depth ${(height + margin).toFixed(2)} mm reaches the profile tab band (part ${ctx.partThicknessMm} mm, tab bridge ${ctx.tabThicknessMm} mm) — the groove would sever the tabs; thin the tabs, shrink the chamfer, or chamfer on the router table`,
+      `${partialSpan ? "Partial chamfer" : "Circular chamfer ring"} layer ${layer.layer}: groove tip depth ${(height + margin).toFixed(2)} mm reaches the profile tab band (part ${ctx.partThicknessMm} mm, tab bridge ${ctx.tabThicknessMm} mm) — the groove would sever the tabs; thin the tabs, shrink the chamfer, or chamfer on the router table`,
     );
   }
   // Bottom chamfer tab band (v428bottomedgesideb): the
@@ -5390,6 +5471,48 @@ export function buildChamfer(
       `Bottom chamfer layer ${layer.layer}: chamfer height ${height.toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band — flying it before the side-B profile would sever the tabs; shrink the chamfer or chamfer on the router table`,
     );
   }
+  const zTop = part.top_z - layer.start_depth;
+  const zTip = zTop - height - margin;
+  if (partialSpan && partialGeom) {
+    // Partial span axis: exactly the measured span,
+    // tip feathered by the contour-distance cap at the
+    // terminations (partialAxisPoints) so the cone
+    // never gouges the sharp remainder or the
+    // terminating feature. Entry/exit are the feather
+    // itself — no plunge at full depth, no overrun.
+    const axisPts = partialAxisPoints(partialSpan, partialGeom, loops[0]!, zTop);
+    const first = axisPts[0]!;
+    const last = axisPts[axisPts.length - 1]!;
+    const moves: Move[] = [
+      mvRapid(first.x, first.y, clearanceZ),
+      ...axisPts.map((q) => mvFeed(q.x, q.y, q.z)),
+      mvRapid(last.x, last.y, clearanceZ),
+    ];
+    return [{
+      operation: "chamfer",
+      layer: layer.layer,
+      tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s,
+      plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "finish", stepdown_index: null },
+      z_mm: null,
+      z_top_mm: r3(zTop),
+      z_bottom_mm: r3(zTip),
+      tabs: null,
+      moves,
+      skipped: [],
+      notes: [
+        `partial chamfer V-bit ${angle}° dia ${tool.dia_mm} mm; width ${width} mm, height ${height} mm, ` +
+        `${partialSpan.kind} span ${partialSpan.span_length_mm} mm ` +
+        `(${partialSpan.endpoints_mm[0][0]},${partialSpan.endpoints_mm[0][1]})-` +
+        `(${partialSpan.endpoints_mm[1][0]},${partialSpan.endpoints_mm[1][1]}), ` +
+        `termination ${partialSpan.termination[0]}/${partialSpan.termination[1]}, ` +
+        `axis offset ${axisOffset.toFixed(2)} mm outward from the span contour, ` +
+        `tip ${margin} mm below the chamfer bottom mid-span, feathered entry/exit at the terminations`,
+      ],
+    }];
+  }
   // Miter joins: a round axis arc around a sharp corner
   // gouges the chamfer corner diagonal (the cone drops
   // below both face planes); the mitered axis corner keeps
@@ -5401,8 +5524,6 @@ export function buildChamfer(
       `Chamfer layer ${layer.layer}: top contour offset by ${axisOffset.toFixed(2)} mm does not form a closed axis path`,
     );
   }
-  const zTop = part.top_z - layer.start_depth;
-  const zTip = zTop - height - margin;
   const start = segStart(segs[0]!);
   const moves: Move[] = [
     mvRapid(start.x, start.y, clearanceZ),
