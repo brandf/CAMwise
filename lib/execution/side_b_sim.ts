@@ -79,7 +79,7 @@ import type {
   SideBSimResidual,
   ValidationSection,
 } from "../model/index.ts";
-import { offsetLoopAll } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, offsetLoopAll } from "../geometry/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import { flattenToolpaths } from "./moves.ts";
@@ -139,6 +139,34 @@ function mirrorLoopBack(loop: Loop, sheet: FlipSheetPlan): Loop {
     return { kind: "arc", c: mp(seg.c), r: seg.r, a0: ang(seg.a0), a1: ang(seg.a1), ccw: !seg.ccw };
   });
   return { layer: loop.layer, segs, closed: loop.closed };
+}
+
+/** Mirror a side-B chamfer record back to the side-A
+ * frame (v428bottompartialchamfer): the loader mirrored
+ * the partial span + ring centre into the flipped frame
+ * with the loops; the cross-flip overlay transforms the
+ * loops back, so the span record transforms back with
+ * them (the mirror is an involution) and the validator's
+ * bottom void keys on the side-A span. */
+function mirrorChamferBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["chamfer"] {
+  if (!l.chamfer?.partial) return l.chamfer;
+  return {
+    ...l.chamfer,
+    partial: mirrorPartialChamferSpan(
+      l.chamfer.partial,
+      sheet.frame.axis === "vertical",
+      (x, y) => mirrorPoint(sheet, x, y),
+    ),
+    ...(l.chamfer.centre_mm
+      ? {
+          centre_mm: mirrorPoint(
+            sheet, l.chamfer.centre_mm[0], l.chamfer.centre_mm[1],
+          ),
+        }
+      : {}),
+  };
 }
 
 function rectLoop(layer: string, fp: [number, number, number, number]): Loop {
@@ -652,6 +680,7 @@ function verifySideBSimFrame(
         transformedLayers.push({
           ...l,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
+          chamfer: mirrorChamferBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -659,10 +688,13 @@ function verifySideBSimFrame(
         // Deferred profile: footprint back in the original
         // frame; flipped band [thickness-part_top,
         // thickness] maps back to [0, part_top] (through,
-        // tabs at the part top band).
+        // tabs at the part top band). A bottom chamfer /
+        // roundover transforms the same way, its partial
+        // span record mirrored back with the loops.
         transformedLayers.push({
           ...l,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
+          chamfer: mirrorChamferBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

@@ -5449,7 +5449,11 @@ export function buildChamfer(
     }
   }
   if (
-    ((ring === "outer" && rec?.edge !== "bottom") || partialSpan !== null) &&
+    // Top form only: a bottom partial span's tab band
+    // is priced from the bottom face below
+    // (v428bottompartialchamfer) — a thick tab bridge
+    // standing above the bottom chamfer plane is safe.
+    ((ring === "outer" || partialSpan !== null) && rec?.edge !== "bottom") &&
     typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
     typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
     height + margin >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
@@ -8202,9 +8206,18 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // bridge is tabThick - height (the capZ form
           // prices exactly that remaining thickness).
           // Probes sit on the wall outline = chamfer
-          // contour bbox expanded by the width.
+          // contour bbox expanded by the width. A partial
+          // span (v428bottompartialchamfer) caps only
+          // probes within a width of the measured span —
+          // a tab on the sharp remainder keeps its full
+          // bridge; a hostile span record keeps the
+          // conservative bbox cap (the generator refuses
+          // the span by name before it can cut).
           const rec = other.est!.chamfer_edge as unknown as {
-            width_mm: number; height_mm: number;
+            width_mm: number; height_mm: number; tip_margin_mm?: number;
+            included_angle_deg?: number; partial?: unknown;
+            centre_mm?: [number, number];
+            contour_radius_mm?: number; wall_radius_mm?: number;
           };
           const bb = other.est!.bbox_mm as unknown as number[] | undefined;
           if (bb && bb.length === 4) {
@@ -8212,13 +8225,33 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
               bb[0]! - rec.width_mm, bb[1]! - rec.width_mm,
               bb[2]! + rec.width_mm, bb[3]! + rec.width_mm,
             ];
+            const geom: PartialChamferGeom = {
+              widthMm: rec.width_mm, heightMm: rec.height_mm,
+              tipMarginMm: rec.tip_margin_mm ?? 0,
+              angleDeg: other.est?.vbit_angle_deg ??
+                rec.included_angle_deg ?? 90,
+              ...(rec.centre_mm ? { centreMm: rec.centre_mm } : {}),
+              ...(rec.contour_radius_mm !== undefined
+                ? { contourRadiusMm: rec.contour_radius_mm }
+                : {}),
+              ...(rec.wall_radius_mm !== undefined
+                ? { wallRadiusMm: rec.wall_radius_mm }
+                : {}),
+            };
+            const checked = rec.partial !== undefined
+              ? validatePartialSpan(rec.partial, geom)
+              : null;
+            const span = checked && "span" in checked ? checked.span : null;
             out.push({
               layer: other.layer,
               capZ: part.top_z - jl.cut_depth +
                 Math.max(0, tabThickMm - rec.height_mm),
-              contains: (pt) =>
-                pt.x >= wall[0] - 0.01 && pt.x <= wall[2] + 0.01 &&
-                pt.y >= wall[1] - 0.01 && pt.y <= wall[3] + 0.01,
+              contains: span
+                ? (pt) => partialSpanDistanceMm(span, geom, pt) <=
+                    rec.width_mm + 0.01
+                : (pt) =>
+                    pt.x >= wall[0] - 0.01 && pt.x <= wall[2] + 0.01 &&
+                    pt.y >= wall[1] - 0.01 && pt.y <= wall[3] + 0.01,
             });
           }
         } else if (

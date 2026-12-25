@@ -9304,12 +9304,14 @@ async function classifySolid(
     // area over the span, centre offset, wall outline =
     // contour with only the span segment expanded by the
     // width, sharp span unchanged). Top spans fly opt-in
-    // with a matching recorded V-bit; bottom spans are
-    // named not-flown side-B work; a span too short for
-    // tool entry, or one that does not measure cleanly,
-    // is ambiguous by name — never extended, never
-    // guessed. Returns true when it dispositioned the
-    // edge (flag pushed either way).
+    // with a matching recorded V-bit; bottom spans emit
+    // a SIDE_B layer plan synthesis flies only in a
+    // ready flip setup (v428bottompartialchamfer), else
+    // strips + names chamfer_not_flown with the remedy;
+    // a span too short for tool entry, or one that does
+    // not measure cleanly, is ambiguous by name — never
+    // extended, never guessed. Returns true when it
+    // dispositioned the edge (flag pushed either way).
     const measurePartialStraight = (
       edge: "top" | "bottom",
       edgeSlanted: typeof slanted,
@@ -9468,14 +9470,6 @@ async function classifySolid(
         termination,
       };
       const termText = `termination ${termination[0]}/${termination[1]}, sharp remainder uncut by the chamfer op`;
-      if (edge === "bottom") {
-        flags.push(
-          `chamfer_not_flown: ${measured}, ${termText} — NOT FLOWN from the top setup: ` +
-            `a partial bottom chamfer is side-B work (flip + registration) or router-table post work; ` +
-            `the chamfer stays in the post-processing plan`,
-        );
-        return true;
-      }
       // Profile at the wall outline over the chamfered
       // span only when the profile is this outline (a
       // boss-top span leaves the plate profile standing).
@@ -9508,7 +9502,7 @@ async function classifySolid(
               : [],
         );
         profileSource =
-          `wall outline (top contour with the partial chamfer span expanded by ${fmt(width)} mm, sharp span unchanged)`;
+          `wall outline (${edge} contour with the partial chamfer span expanded by ${fmt(width)} mm, sharp span unchanged)`;
         for (let i = flags.length - 1; i >= 0; i--) {
           if (
             flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
@@ -9538,7 +9532,9 @@ async function classifySolid(
         );
         return true;
       }
-      const layerName = `CHAMFER_PARTIAL_W${fmt(width)}_H${fmt(height)}`;
+      const layerName = edge === "bottom"
+        ? `CHAMFER_PARTIAL_SIDE_B_W${fmt(width)}_H${fmt(height)}`
+        : `CHAMFER_PARTIAL_W${fmt(width)}_H${fmt(height)}`;
       chamferDetections.push({
         edge,
         segs: edgeSegs,
@@ -9559,8 +9555,12 @@ async function classifySolid(
         `chamfer_detected: ${measured}, ${termText} — ${layerName} layer proposed with ` +
           `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
           `axis over exactly the measured span with feathered entry/exit at the terminations, ` +
-          `profile at the wall outline over the span and sharp elsewhere ` +
-          `(opt out with config chamfer.fly=false)`,
+          `profile at the wall outline over the span and sharp elsewhere` +
+          (edge === "bottom"
+            ? `, to fly in the side-B setup before the side-B profile ` +
+              `(without a ready flip setup it is named not flown at plan)`
+            : "") +
+          ` (opt out with config chamfer.fly=false)`,
       );
       return true;
     };
@@ -9848,12 +9848,15 @@ async function classifySolid(
         Math.abs((fb.xmin + fb.xmax) / 2 - cx) > 0.1 ||
         Math.abs((fb.ymin + fb.ymax) / 2 - cy) > 0.1;
       if (clipped) {
-        // Partial arc span (v428partialarcchamfer): a
-        // clipped cone whose arc endpoints, sweep, and
-        // coaxial partial wall band measure cleanly flies
-        // over exactly the measured arc; pocket-rim /
-        // bottom / countersink-owned / ledge / short
-        // partial arcs are named, never guessed.
+        // Partial arc span (v428partialarcchamfer top,
+        // v428bottompartialchamfer bottom): a clipped
+        // cone whose arc endpoints, sweep, and coaxial
+        // partial wall band measure cleanly flies over
+        // exactly the measured arc — a bottom arc as a
+        // SIDE_B layer plan synthesis flies only in a
+        // ready flip setup; pocket-rim / countersink-
+        // owned / ledge / short partial arcs are named,
+        // never guessed.
         claim();
         const clippedWhy =
           `circular chamfer cone at (${fmt(cx)},${fmt(cy)}) wide R${fmt(wideR)} height ${fmt(height)} mm is a clipped/partial arc ` +
@@ -9870,18 +9873,17 @@ async function classifySolid(
           );
           continue;
         }
-        if (atBottom && !atTop) {
-          flags.push(
-            `chamfer_not_flown: partial bottom circular chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
-              `width ${fmt(width)} mm x height ${fmt(height)} mm — NOT FLOWN from the top setup: ` +
-              `a partial bottom arc is side-B work (flip + registration) or router-table post work; ` +
-              `the chamfer stays in the post-processing plan`,
+        const arcEdge: "top" | "bottom" =
+          atBottom && !atTop ? "bottom" : "top";
+        if (atTop && atBottom) {
+          ambiguous(
+            `${clippedWhy} — it spans the full thickness (no vertical wall band), a tapered/draft wall, not a partial chamfer arc`,
           );
           continue;
         }
-        if (!atTop) {
+        if (!atTop && !atBottom) {
           ambiguous(
-            `${clippedWhy} — it does not open on the top face (pocket-floor/internal cone), not flown from the top setup`,
+            `${clippedWhy} — it opens on neither the top nor the bottom face (pocket-floor/internal cone), not flown from either setup`,
           );
           continue;
         }
@@ -9913,7 +9915,7 @@ async function classifySolid(
         if (holeArc) {
           if (!opts.countersinkFly?.fly) {
             flags.push(
-              `chamfer_not_flown: partial cone arc at (${fmt(cx)},${fmt(cy)}) over hole D${fmt(holeArc.dia)} is a partial countersink — ` +
+              `chamfer_not_flown: partial ${arcEdge === "bottom" ? "bottom " : ""}cone arc at (${fmt(cx)},${fmt(cy)}) over hole D${fmt(holeArc.dia)} is a partial countersink — ` +
                 `countersink-owned, never flown as a partial chamfer arc; enable config countersink.fly or countersink on the drill press`,
             );
           } else {
@@ -9921,26 +9923,30 @@ async function classifySolid(
           }
           continue;
         }
-        const wallSpanBelow = (r: number) =>
+        // Wall band beside the cone: below a top cone,
+        // above a bottom cone (v428bottompartialchamfer).
+        const wallSpanBeside = (r: number) =>
           Math.max(0, ...[...cylGroups.values()]
             .filter((g) =>
               Math.abs(g.cx - cx) < 0.05 && Math.abs(g.cy - cy) < 0.05 &&
-              Math.abs(g.r - r) <= 0.15 && Math.abs(g.z1 - z0) <= 0.06 &&
-              g.z0 < z0 - 0.05)
+              Math.abs(g.r - r) <= 0.15 &&
+              (arcEdge === "bottom"
+                ? Math.abs(g.z0 - z1) <= 0.06 && g.z1 > z1 + 0.05
+                : Math.abs(g.z1 - z0) <= 0.06 && g.z0 < z0 - 0.05))
             .map((g) => g.span));
-        const outerWallSpan = wallSpanBelow(rMax);
-        const innerWallSpan = wallSpanBelow(rMin);
+        const outerWallSpan = wallSpanBeside(rMax);
+        const innerWallSpan = wallSpanBeside(rMin);
         const isOuter = outerWallSpan >= 1 && innerWallSpan < 1;
         const isPocket = innerWallSpan >= 1 && outerWallSpan < 1;
         if (!isOuter && !isPocket) {
           ambiguous(
-            `${clippedWhy} — no single coaxial partial wall band below it (outer span ${pyFormatFixed(outerWallSpan, 2)} rad, inner span ${pyFormatFixed(innerWallSpan, 2)} rad), a tapered/draft wall, not a partial chamfer arc`,
+            `${clippedWhy} — no single coaxial partial wall band ${arcEdge === "bottom" ? "above" : "below"} it (outer span ${pyFormatFixed(outerWallSpan, 2)} rad, inner span ${pyFormatFixed(innerWallSpan, 2)} rad), a tapered/draft wall, not a partial chamfer arc`,
           );
           continue;
         }
         if (isPocket) {
           ambiguous(
-            `${clippedWhy} — a partial circular pocket-rim arc is not flown in this slice (the pocket outline, not the top contour, carries its span); chamfer the pocket rim by hand router`,
+            `${clippedWhy} — a partial circular ${arcEdge === "bottom" ? "bottom " : ""}pocket-rim arc is not flown in this slice (the pocket outline, not the ${arcEdge} contour, carries its span); chamfer the pocket rim by hand router`,
           );
           continue;
         }
@@ -9989,7 +9995,7 @@ async function classifySolid(
           ? ["flat", "flat"]
           : ["arc", "arc"];
         const measuredArc =
-          `partial circular outer chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
+          `partial circular ${arcEdge === "bottom" ? "bottom " : ""}outer chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
           `contour R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
           `sweep ${pyFormatFixed(sweepDeg, 1)} deg, span length ${fmt(spanLen)} mm, ` +
           `endpoints (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}), ` +
@@ -10075,7 +10081,7 @@ async function classifySolid(
             return { x: cx + wallR * Math.cos(a), y: cy + wallR * Math.sin(a) };
           });
           profileSource =
-            `wall outline (partial circular chamfer arc wall R${fmt(wallR)} at (${fmt(cx)},${fmt(cy)}))`;
+            `wall outline (partial circular ${arcEdge === "bottom" ? "bottom " : ""}chamfer arc wall R${fmt(wallR)} at (${fmt(cx)},${fmt(cy)}))`;
           for (let i = flags.length - 1; i >= 0; i--) {
             if (
               flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
@@ -10105,7 +10111,7 @@ async function classifySolid(
           );
           continue;
         }
-        let layerName = `CHAMFER_PARTIAL_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
+        let layerName = `CHAMFER_PARTIAL_RING${arcEdge === "bottom" ? "_SIDE_B" : ""}_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
         if (chamferDetections.some((d) => d.layerName === layerName)) {
           layerName += `_X${fmt(cx)}_Y${fmt(cy)}`;
         }
@@ -10123,7 +10129,7 @@ async function classifySolid(
           ccw: true,
         };
         chamferDetections.push({
-          edge: "top",
+          edge: arcEdge,
           segs: contourSegs,
           poly: contourPoly,
           widthMm: width,
@@ -10147,8 +10153,12 @@ async function classifySolid(
           `chamfer_detected: ${measuredArc} — ${layerName} layer proposed with ` +
             `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
             `axis over exactly the measured arc with feathered entry/exit at the terminations, ` +
-            `profile at the wall outline over the span and sharp elsewhere ` +
-            `(opt out with config chamfer.fly=false)`,
+            `profile at the wall outline over the span and sharp elsewhere` +
+            (arcEdge === "bottom"
+              ? `, to fly in the side-B setup before the side-B profile ` +
+                `(without a ready flip setup it is named not flown at plan)`
+              : "") +
+            ` (opt out with config chamfer.fly=false)`,
         );
         continue;
       }

@@ -50,7 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface, PartialChamferSpan } from "../geometry/index.ts";
-import { validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
@@ -551,7 +551,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             : {}),
         })
       : null;
-    const chamferRec =
+    let chamferRec =
       jl.operation === "chamfer" &&
       typeof chRaw?.width_mm === "number" && Number.isFinite(chRaw.width_mm) &&
       chRaw.width_mm > 0 && chRaw.width_mm <= 1000 &&
@@ -588,6 +588,58 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
               : {}),
           }
         : undefined;
+    // Bottom partial span on side B
+    // (v428bottompartialchamfer): the loops above were
+    // mirrored into the flipped frame, so the span
+    // record + ring centre mirror with them — the sim
+    // design/groove surfaces and probes then key on the
+    // same frame the moves cut in. Validation above ran
+    // on the stored (side-A) record; a wrongly-mirrored
+    // stored span stays wrong after this mirror and
+    // fails the sim probes/gouge checks by name.
+    if (chamferRec?.partial && side === "B" && sheetPlan) {
+      chamferRec = {
+        ...chamferRec,
+        partial: mirrorPartialChamferSpan(
+          chamferRec.partial,
+          sheetPlan.frame.axis === "vertical",
+          (x, y) => mirrorPoint(sheetPlan, x, y),
+        ),
+        ...(chamferRec.centre_mm
+          ? {
+              centre_mm: mirrorPoint(
+                sheetPlan, chamferRec.centre_mm[0], chamferRec.centre_mm[1],
+              ),
+            }
+          : {}),
+      };
+    }
+    // Span-on-contour (v428bottompartialchamfer hostile
+    // leg): an over-extended / wrongly-mirrored span
+    // record leaves the layer contour into the sharp
+    // remainder, where its feathered groove surface
+    // would excuse the uncut design band as residual.
+    // Drop the record — the sim fails
+    // chamfer_record_missing by name, mirroring the
+    // generator's chamfer_partial_span_mismatch refusal.
+    if (chamferRec?.partial) {
+      const contour = cutLoops.find((l) => l.closed);
+      if (contour && partialSpanContourError(chamferRec.partial, {
+        widthMm: chamferRec.width_mm,
+        heightMm: chamferRec.height_mm,
+        tipMarginMm: chamferRec.tip_margin_mm,
+        angleDeg: chamferRec.included_angle_deg ?? 90,
+        ...(chamferRec.centre_mm ? { centreMm: chamferRec.centre_mm } : {}),
+        ...(chamferRec.contour_radius_mm !== undefined
+          ? { contourRadiusMm: chamferRec.contour_radius_mm }
+          : {}),
+        ...(chamferRec.wall_radius_mm !== undefined
+          ? { wallRadiusMm: chamferRec.wall_radius_mm }
+          : {}),
+      }, contour)) {
+        chamferRec = undefined;
+      }
+    }
     // Countersink record plausibility
     // (v428countersinkfly): finite positive hole<top,
     // depth bounded by the layer z span, apex at/below

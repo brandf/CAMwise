@@ -51,7 +51,11 @@
 // over the reordered layer list. The generator's
 // motion_time_s remains the measured number.
 
-import { fmt as classifyFmt } from "../geometry/index.ts";
+import {
+  fmt as classifyFmt,
+  partialSpanDistanceMm,
+  validatePartialSpan,
+} from "../geometry/index.ts";
 import {
   bottomFeatureAlreadyCutLayer,
   roundoverGrooveReachMm,
@@ -438,8 +442,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         plan.change_seconds = r1(changes * plan.tool_change_seconds);
       }
       const kind = l.operation === "roundover" ? "roundover" : "chamfer";
+      const partial = kind === "chamfer" ? l.est?.chamfer_edge?.partial : undefined;
       flagOnce(
-        `${kind}_not_flown: [${l.part}] bottom-edge ${kind} layer ${l.layer} — ` +
+        `${kind}_not_flown: [${l.part}] bottom-edge ` +
+          (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
+          `layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
           `stock, or ${kind === "roundover" ? "round over" : "chamfer"} the ` +
@@ -601,6 +608,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       // the contour, wall at R, so ball dia beyond it.
       const bb = l.est.bbox_mm;
       let extent = 0;
+      let extentFrom = "the wall outline";
       let edgeHeight = 0;
       let hole: { x_mm: number; y_mm: number; diameter_mm: number } | undefined;
       if (kind === "chamfer") {
@@ -614,7 +622,46 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         extent =
           axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf -
           rec.width_mm;
-        if (bb && rec.ring === "pocket") {
+        if (rec.partial !== undefined) {
+          // Partial span (v428bottompartialchamfer):
+          // registration-hole reach is priced on the
+          // mirrored span groove, not the full edge — a
+          // hole by the sharp remainder is safe (the
+          // mirror is an isometry and the hole pair
+          // mirrors onto itself, so the side-A span
+          // distance is the flipped-frame distance). A
+          // hostile span record strips by name, never a
+          // guessed span.
+          const geom = {
+            widthMm: rec.width_mm, heightMm: rec.height_mm,
+            tipMarginMm: rec.tip_margin_mm, angleDeg: angle,
+            ...(rec.centre_mm ? { centreMm: rec.centre_mm } : {}),
+            ...(rec.contour_radius_mm !== undefined
+              ? { contourRadiusMm: rec.contour_radius_mm }
+              : {}),
+            ...(rec.wall_radius_mm !== undefined
+              ? { wallRadiusMm: rec.wall_radius_mm }
+              : {}),
+          };
+          const checked = validatePartialSpan(rec.partial, geom);
+          if ("error" in checked) {
+            strip.push({
+              l,
+              why: `the partial span record is hostile/inconsistent ` +
+                `(${checked.error}) — refusing to fly a guessed partial ` +
+                "span; re-plan from the STEP",
+            });
+            continue;
+          }
+          const span = checked.span;
+          const grooveReach =
+            axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf;
+          extent = grooveReach;
+          extentFrom = "the measured partial span";
+          hole = sheet.registration_holes.find((h) =>
+            partialSpanDistanceMm(span, geom, { x: h.x_mm, y: h.y_mm }) <
+              grooveReach + h.diameter_mm / 2 - 1e-9);
+        } else if (bb && rec.ring === "pocket") {
           const grooveIn =
             axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf;
           hole = sheet.registration_holes.find((h) => {
@@ -664,7 +711,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           why: `the ${kind === "roundover"
             ? (l.est.roundover?.route === "radius-bit" ? "radius-bit" : "ball")
             : "V-bit"} groove reaches ` +
-            `${fmt(extent)} mm beyond the wall outline and registration ` +
+            `${fmt(extent)} mm beyond ${extentFrom} and registration ` +
             `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
             `D${fmt(hole.diameter_mm)} sits inside that reach — the ` +
             `${kind} would cut into the dowel datum`,
@@ -692,7 +739,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       if (kind === "chamfer") {
         const rec = l.est.chamfer_edge!;
         flagOnce(
-          `[${l.part}] SIDE-B CHAMFER FLOWN: bottom-edge chamfer ` +
+          `[${l.part}] SIDE-B CHAMFER FLOWN: bottom-edge ` +
+            (rec.partial
+              ? `partial chamfer ${rec.partial.kind} span ` +
+                `${fmt(rec.partial.span_length_mm)} mm ` +
+                `(termination ${rec.partial.termination[0]}/` +
+                `${rec.partial.termination[1]}, sharp remainder uncut) `
+              : "chamfer ") +
             `${fmt(rec.width_mm)} mm wide x ${fmt(rec.height_mm)} mm tall flies ` +
             `as ${l.layer} in the flipped side-B frame before the side-B ` +
             "profile; the tab cap is priced against the chamfer slope",

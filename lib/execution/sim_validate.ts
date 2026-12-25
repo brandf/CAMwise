@@ -1685,7 +1685,17 @@ export function buildStockOverlay(
         // residual (groove floor above design at reflex
         // terminations) is expected-extra, decomposed and
         // counted, not FAIL. The sharp remainder carries
-        // no void — cutting it reads as oopsie.
+        // no void — cutting it reads as oopsie. A bottom
+        // partial span transformed back to the side-A
+        // frame (v428bottompartialchamfer, side_b_sim
+        // overlay) carries z_top = height+margin and the
+        // void is BELOW the design plane [0, plane]
+        // (hiMap), exactly the full bottom chamfer form
+        // below: plane = z_top - design, and the feather
+        // residual (groove ceiling below the plane) is
+        // groove - design in the same arithmetic. In the
+        // flipped frame (z_top = stock thickness) the top
+        // form applies.
         const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
         const loop = l.loops.find((lp, li) => lp.closed && !skipped.has(li));
         if (loop) {
@@ -1714,7 +1724,14 @@ export function buildStockOverlay(
           const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
           const bboxW = vi1 - vi0 + 1;
           const m = new Uint8Array(nx * ny);
-          const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+          const bottomVoid =
+            rec.edge === "bottom" &&
+            l.z_top_mm <= rec.height_mm + rec.tip_margin_mm + 0.01;
+          const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
+            .fill(bottomVoid ? 0 : l.z_top_mm);
+          const hiMap = bottomVoid
+            ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(0)
+            : undefined;
           const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
           for (let j = vj0; j <= vj1; j++) {
             const cy = y0 + (j + 0.5) * pitchMm;
@@ -1724,7 +1741,11 @@ export function buildStockOverlay(
               const design = partialDesignFloorMm(span, geom, l.z_top_mm, p);
               if (design === null) continue;
               m[j * nx + i] = 1;
-              loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+              if (bottomVoid) {
+                hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - design;
+              } else {
+                loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+              }
               const groove = partialGrooveFloorMm(
                 span, geom, loop, l.z_top_mm, p, axisPts,
               );
@@ -1735,12 +1756,13 @@ export function buildStockOverlay(
           voids.push({
             mask: cropMask(m, nx, bbox),
             bbox,
-            loMm: l.z_top_mm - rec.height_mm,
-            hiMm: l.z_top_mm,
+            loMm: bottomVoid ? 0 : l.z_top_mm - rec.height_mm,
+            hiMm: bottomVoid ? rec.height_mm : l.z_top_mm,
             layer: l.layer,
             part: p,
             skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
             loMap,
+            ...(hiMap ? { hiMap } : {}),
             expectedExtraAt,
             expectedExtraLabel: "partial chamfer entry/exit feather residual",
           });

@@ -189,6 +189,91 @@ export function validatePartialSpan(
   return { span };
 }
 
+/** Span-on-contour check: endpoints and interior span
+ * points must lie on the layer contour loop (the inset
+ * chamfer contour). An over-extended or wrongly-mirrored
+ * span record leaves the contour into the sharp
+ * remainder / opposite edge — its feathered groove
+ * surface would otherwise excuse the uncut design band
+ * as entry/exit residual, so the sim loader drops such
+ * a record (chamfer_record_missing by name) exactly as
+ * the generator refuses it
+ * (chamfer_partial_span_mismatch). Returns the named
+ * error or null. */
+export function partialSpanContourError(
+  span: PartialChamferSpan,
+  g: PartialChamferGeom,
+  contour: Loop,
+): string | null {
+  const pts: { x: number; y: number }[] = span.endpoints_mm.map(
+    ([x, y]) => ({ x, y }),
+  );
+  if (span.kind === "straight") {
+    const [e1, e2] = span.endpoints_mm;
+    for (const f of [0.25, 0.5, 0.75]) {
+      pts.push({
+        x: e1[0] + (e2[0] - e1[0]) * f,
+        y: e1[1] + (e2[1] - e1[1]) * f,
+      });
+    }
+  } else if (g.centreMm && g.contourRadiusMm) {
+    const [cx, cy] = g.centreMm;
+    for (const f of [0.25, 0.5, 0.75]) {
+      const ang = (span.start_angle_deg! +
+        (span.ccw ? 1 : -1) * span.sweep_deg! * f) * (Math.PI / 180);
+      pts.push({
+        x: cx + g.contourRadiusMm * Math.cos(ang),
+        y: cy + g.contourRadiusMm * Math.sin(ang),
+      });
+    }
+  }
+  for (const p of pts) {
+    const d = distToLoopExact(p, contour);
+    if (d > 0.2) {
+      return `partial span point (${p.x.toFixed(2)},${p.y.toFixed(2)}) sits ${d.toFixed(2)} mm off the layer contour — over-extended or wrongly-mirrored span record`;
+    }
+  }
+  return null;
+}
+
+/** Mirror a partial span through the flip datum
+ * (v428bottompartialchamfer): endpoints map through
+ * mp, the straight normal reflects across the flip
+ * axis, arc endpoint angles reflect (vertical flip
+ * theta -> 180-theta, horizontal theta -> -theta) and
+ * the sweep direction inverts. The mirror is an
+ * involution — the same helper maps a flipped-frame
+ * span back to the side-A frame. Termination order
+ * stays endpoint order. */
+export function mirrorPartialChamferSpan(
+  span: PartialChamferSpan,
+  vertical: boolean,
+  mp: (x: number, y: number) => [number, number],
+): PartialChamferSpan {
+  const norm360 = (a: number) => ((a % 360) + 360) % 360;
+  const out: PartialChamferSpan = {
+    ...span,
+    endpoints_mm: [
+      mp(span.endpoints_mm[0][0], span.endpoints_mm[0][1]),
+      mp(span.endpoints_mm[1][0], span.endpoints_mm[1][1]),
+    ],
+    termination: [span.termination[0], span.termination[1]],
+  };
+  if (span.normal_mm) {
+    const [nx, ny] = span.normal_mm;
+    out.normal_mm = vertical
+      ? [nx === 0 ? 0 : -nx, ny]
+      : [nx, ny === 0 ? 0 : -ny];
+  }
+  if (span.kind === "arc") {
+    const ang = (a: number) => norm360(vertical ? 180 - a : -a);
+    out.start_angle_deg = ang(span.start_angle_deg ?? 0);
+    out.end_angle_deg = ang(span.end_angle_deg ?? 0);
+    out.ccw = !(span.ccw ?? true);
+  }
+  return out;
+}
+
 /** Angle (deg, [0,360)) of a point about the arc centre,
  * and whether it lies within the swept span (tolDeg
  * slack at both ends). */
@@ -289,6 +374,18 @@ export function partialDesignFloorMm(
   return zTopMm - (dc * g.heightMm) / g.widthMm;
 }
 
+/** Axis-point spatial buckets for partialGrooveFloorMm,
+ * keyed by the axisPts array identity (callers reuse one
+ * array over a whole grid fill). Cell = reach, so the
+ * 3x3 neighbourhood holds every point the exact scan
+ * would not reject on |dx|/|dy| — the envelope minimum
+ * is identical, only the scan is pruned (a 261 deg arc
+ * carries ~262 axis points over ~1.4M grid columns). */
+const grooveBuckets = new WeakMap<
+  { x: number; y: number; z: number }[],
+  { reach: number; cells: Map<string, { x: number; y: number; z: number }[]> }
+>();
+
 /** V-bit groove floor at a column: the cone envelope
  * over the feathered axis points, capped at the top
  * plane. Derived from the span record + tool, never
@@ -305,14 +402,37 @@ export function partialGrooveFloorMm(
   const pts = axisPts ?? partialAxisPoints(span, g, contour, zTopMm);
   const reach = partialGrooveReachMm(g) + 1;
   let best = zTopMm;
-  for (const c of pts) {
+  const scan = (c: { x: number; y: number; z: number }) => {
     const dx = p.x - c.x;
-    if (dx > reach || dx < -reach) continue;
+    if (dx > reach || dx < -reach) return;
     const dy = p.y - c.y;
-    if (dy > reach || dy < -reach) continue;
+    if (dy > reach || dy < -reach) return;
     const fl = c.z + Math.hypot(dx, dy) / tanHalf;
     if (fl < best) best = fl;
+  };
+  if (axisPts && pts.length > 32) {
+    let bucket = grooveBuckets.get(axisPts);
+    if (!bucket || bucket.reach !== reach) {
+      const cells = new Map<string, { x: number; y: number; z: number }[]>();
+      for (const c of pts) {
+        const key = `${Math.floor(c.x / reach)},${Math.floor(c.y / reach)}`;
+        const cell = cells.get(key) ?? [];
+        cell.push(c);
+        cells.set(key, cell);
+      }
+      bucket = { reach, cells };
+      grooveBuckets.set(axisPts, bucket);
+    }
+    const ci = Math.floor(p.x / reach);
+    const cj = Math.floor(p.y / reach);
+    for (let i = ci - 1; i <= ci + 1; i++) {
+      for (let j = cj - 1; j <= cj + 1; j++) {
+        for (const c of bucket.cells.get(`${i},${j}`) ?? []) scan(c);
+      }
+    }
+    return best;
   }
+  for (const c of pts) scan(c);
   return best;
 }
 

@@ -284,15 +284,23 @@ describe("partial chamfer detection (v428partialarcchamfer)", () => {
     expect(f2!.toLowerCase()).toMatch(/non-uniform|ledge|angle/);
   }, 60_000);
 
-  test("bottom partial: NOT FLOWN named side-B, never flown from top, post stands", async () => {
+  // v428bottompartialchamfer supersedes the not-flown
+  // naming: a bottom partial span now emits a SIDE_B
+  // layer flown only in a ready flip setup (full leg in
+  // bottom_partial_chamfer.test.ts), never from the top.
+  test("bottom partial: SIDE_B layer proposed, never flown from top, post consumed", async () => {
     const { man } = await classify("bottomPartial", FLY90);
-    expect(chamferLayers(man).length).toBe(0);
-    const flag = flagWith(man, "chamfer_not_flown");
+    const ch = chamferLayers(man);
+    expect(ch.length).toBe(1);
+    expect(ch[0]!.layer).toContain("CHAMFER_PARTIAL_SIDE_B");
+    expect(ch[0]!.est.chamfer_edge.edge).toBe("bottom");
+    expect(ch[0]!.est.chamfer_edge.partial.kind).toBe("straight");
+    const flag = flagWith(man, "chamfer_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("partial");
     expect(flag!.toLowerCase()).toContain("bottom");
     expect(flag!.toLowerCase()).toContain("side-b");
-    expect(postChamfer(man)).toBe(true);
+    expect(postChamfer(man)).toBe(false);
   }, 60_000);
 
   test("full ring + plain controls unchanged under opt-in", async () => {

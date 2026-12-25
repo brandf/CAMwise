@@ -2176,6 +2176,63 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             return [pyRound(cx, 2), pyRound(cy, 2)] as [number, number];
           });
         }
+        // The chamfer record's absolute XY (ring centre,
+        // partial span endpoints) moves with the part
+        // (v428bottompartialchamfer; the top partial span
+        // carried the same latent seam): the generator
+        // validates span endpoints against the sheet-frame
+        // contour and the sim design surface keys on the
+        // span, so an untranslated record refuses / probes
+        // the wrong place on any placed part. The span
+        // normal is a direction (rotates, never
+        // translates); arc endpoint angles rotate by the
+        // pack rotation. Finite-pair only, like start_mm:
+        // a hostile stored record stands verbatim for the
+        // generator/sim to refuse by name. Re-rounded to
+        // the classifier's record precision (centre /
+        // endpoints / angles 3 dp, normal 6 dp), so a
+        // zero placement is byte-identical.
+        if (L.est.chamfer_edge !== undefined) {
+          const ch = L.est.chamfer_edge as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const next: Record<string, unknown> = { ...ch };
+          if (finitePair(ch.centre_mm)) {
+            const [cx, cy] = pt(ch.centre_mm[0], ch.centre_mm[1]);
+            next.centre_mm = [pyRound(cx, 3) + 0, pyRound(cy, 3) + 0];
+          }
+          const partial = ch.partial as Record<string, unknown> | undefined;
+          if (partial && typeof partial === "object") {
+            const np: Record<string, unknown> = { ...partial };
+            if (
+              Array.isArray(partial.endpoints_mm) &&
+              partial.endpoints_mm.length === 2 &&
+              partial.endpoints_mm.every(finitePair)
+            ) {
+              np.endpoints_mm = (partial.endpoints_mm as [number, number][]).map(
+                ([x, y]) => {
+                  const [mx, my] = pt(x, y);
+                  return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                },
+              );
+            }
+            if (finitePair(partial.normal_mm) && T !== null) {
+              const [nx, ny] = T.direction(partial.normal_mm[0], partial.normal_mm[1]);
+              np.normal_mm = [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0];
+            }
+            if (rot !== 0) {
+              for (const key of ["start_angle_deg", "end_angle_deg"] as const) {
+                const v = partial[key];
+                if (typeof v === "number" && Number.isFinite(v)) {
+                  np[key] = pyRound(((v + rot) % 360 + 360) % 360, 3) + 0;
+                }
+              }
+            }
+            next.partial = np;
+          }
+          L.est = { ...L.est, chamfer_edge: next as never };
+        }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
