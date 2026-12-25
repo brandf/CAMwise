@@ -1332,9 +1332,14 @@ const HOME_CLAMPS = {
     expect(byPart.get("P02_P02")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(byPart.get("P07_P07")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    // Pocket-corner wedge — pinned known residual (26.5 mm³).
-    expect(byPart.get("P03_P03")!.extra_kerf_void_mm3).toBeCloseTo(26.5, 0);
-    expect(byPart.get("P08_P08")!.extra_kerf_void_mm3).toBeCloseTo(26.5, 0);
+    // Pocket-corner wedge — pinned known residual. Shelf-layout
+    // value 26.52; v428simvalidateeight re-pin: the default
+    // nestdefault nested layout lands P03/P08 off the shelf grid
+    // and the counted wedge rasterizes to 26.32 / 26.37 at pitch
+    // 0.05 (shelf control restores 26.52 exact — decomposition in
+    // sim_validate_eight_pin.test.ts).
+    expect(byPart.get("P03_P03")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
+    expect(byPart.get("P08_P08")!.extra_kerf_void_mm3).toBeCloseTo(26.4, 0);
     expect(byPart.get("P07_P07")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
     // P05 passes clean on the fresh job. P01 no longer does —
     // windowweb M2 re-pin: the hole rule flags the stock the
@@ -1351,10 +1356,15 @@ const HOME_CLAMPS = {
     // generator hole-clearing pass (or a separated-slug
     // carve-out) is filed in the windowweb battery log §4, not
     // built here. P01 stays released (attach 0.0); the failure
-    // is the hole extra alone.
+    // is the hole extra alone. v428simvalidateeight re-pin:
+    // 2344.4 was the shelf-layout value (2344.417 measured); the
+    // default nestdefault nested layout (P01 x 191.77) counts
+    // 2343.788 — shelf control restores the old pin exact,
+    // adaptive/chip/side-B defaults exonerated (decomposition in
+    // sim_validate_eight_pin.test.ts). Slug residual stays red.
     expect(byPart.get("P01_P01")!.verdict).toBe("fail");
     expect(byPart.get("P01_P01")!.error).toBe("stock_extra");
-    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(2344.4, 0);
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(2343.8, 0);
     expect(byPart.get("P05_P05")!.verdict).toBe("pass");
     console.log(`eight_parts fresh (stock-triage): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)}`).join(", "));
   }, 900_000);
@@ -1474,7 +1484,7 @@ const HOME_CLAMPS = {
     // code both engines (battery v426wedgepin §0); no pin
     // moves — counted extra comparisons must name the grid
     // pitch. P06/P01 show the same split (41.69/2336.4 at
-    // pitch 0.1 vs 52.605/2344.4 here).
+    // pitch 0.1 vs 52.605/2344.4 shelf here (52.0/2343.8 nested, v428simvalidateeight)).
     expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
     expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
     // P04: not released (attachment 44.8 mm² — the wedge bridges
@@ -1483,12 +1493,16 @@ const HOME_CLAMPS = {
     expect(byPart.get("P04_P04")!.released).toBe(false);
     expect(byPart.get("P04_P04")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
     expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(24.9, 0);
-    // P06: kerf/voids 52.6 (windowweb M2 re-pin from 12.2 to
+    // P06: kerf/voids 52.0 (windowweb M2 re-pin from 12.2 to
     // 49.6; v426excuseasym band-bounded the tab excuse, so
-    // the above-band wedge inside tabAt counts: 52.605,
-    // exactly the slot_corner_wedge minimal case).
+    // the above-band wedge inside tabAt counts: 52.605 on the
+    // shelf layout, exactly the slot_corner_wedge minimal
+    // case; v428simvalidateeight re-pin: default nestdefault
+    // nested layout P06 x 269.48 counts 52.000, shelf control
+    // restores 52.605 exact — decomposition in
+    // sim_validate_eight_pin.test.ts).
     expect(byPart.get("P06_P06")!.error).toBe("stock_extra");
-    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(52.6, 0);
+    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(52.0, 0);
     // P07 passes clean on the fresh job (oopsie fixed by the
     // stock-triage cap, kerf was already 0).
     expect(byPart.get("P07_P07")!.verdict).toBe("pass");
