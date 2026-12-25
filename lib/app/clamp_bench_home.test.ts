@@ -373,7 +373,7 @@ const benchPresent = existsSync(join(BENCH_HOME, "machine.json")) &&
 
 describe("fresh kookabus bench-home guides (e2e, bench home copied in)", () => {
   test.skipIf(!benchPresent)(
-    "plan -> guides: no clamp inside the P02 facing/bottom cut area",
+    "plan -> guides: no clamp inside the P02 cut area; single clear clamp refuses under-clamped (v428loopkeepout)",
     () => {
       const dir = mkdtempSync(join(scratchRoot(), "fresh-"));
       const home = join(dir, "home");
@@ -390,14 +390,16 @@ const { cmdPlan, cmdGuides } = await import(join(REPO, "lib/app/commands.ts"));
 const ctx = { json: true, configPath: null, home: join(ROOT, "home"), signal: null };
 const jobDir = join(ROOT, "job");
 await cmdPlan(ctx, { step: join(REPO, "test/external/kookabus-03-enclosure.step"), out: jobDir, mode: "full" });
-await cmdGuides(ctx, { job_dir: jobDir });
+// v428loopkeepout: with the cut areas kept out, only
+// (465,6) clears every keep-out, so guides refuse the
+// under-clamped single-clamp plan by name instead of
+// emitting it (the cut-area candidates are counted in
+// the refusal decomposition).
+let refusal = null;
+try { await cmdGuides(ctx, { job_dir: jobDir }); }
+catch (e) { refusal = { name: String(e.errorName ?? e.name), message: String(e.message) }; }
 const job = JSON.parse(readFileSync(join(jobDir, "job.json"), "utf-8"));
-console.log(JSON.stringify({
-  layers: job.layers.length,
-  clamps: job.workholding.clamps.map((c) => [c.x_mm, c.y_mm]),
-  notes: job.workholding.notes,
-  recommendation: job.workholding.recommendation,
-}));
+console.log(JSON.stringify({ layers: job.layers.length, refusal }));
 `);
       const res = spawnSync(process.execPath, [child, REPO, dir], {
         encoding: "utf-8", timeout: 600_000,
@@ -407,9 +409,9 @@ console.log(JSON.stringify({
       expect(res.status).toBe(0);
       const out = JSON.parse((res.stdout ?? "").trim().split("\n").pop() ?? "{}") as Obj;
       expect(out.layers).toBe(48);
-      expect(out.clamps).not.toContainEqual([250, 84]);
-      expect(out.clamps.length).toBeGreaterThanOrEqual(1);
-      expect((out.notes as string[]).some((n) => n.includes("cut area"))).toBe(true);
+      expect(out.refusal?.name).toBe("guides_clamp_balance_insufficient");
+      expect(out.refusal?.message).toContain("(465, 6)");
+      expect(out.refusal?.message).toContain("cut area");
     },
     900_000,
   );

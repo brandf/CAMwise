@@ -192,15 +192,33 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
     }, 900_000);
   }
 
-  test("machined/kookabus/real_container_auto regenerated placements unchanged and clear", () => {
+  test("kookabus/real_container_auto regenerated placements unchanged and clear; machined single clamp refuses (v428loopkeepout)", () => {
     const machine = JSON.parse(
       readFileSync(join(BENCH_HOME, "machine.json"), "utf-8"),
     ) as Machine;
     const clamps = JSON.parse(
       readFileSync(join(BENCH_HOME, "clamps.json"), "utf-8"),
     ) as ClampsFile;
+    // v428loopkeepout decomposition: machined's stored
+    // placement is a single clamp (85,6) on a 120x80
+    // sheet that calls for >= 2 — regenerated guides now
+    // refuse it by name (guides_clamp_balance_
+    // insufficient) instead of re-emitting the
+    // under-clamped plan. kookabus / real_container_auto
+    // placements are unchanged and clear, as before.
+    if (benchPresent("machined")) {
+      const dir = join(BENCH, "machined");
+      const job = loadJob(dir);
+      const dxfName = readdirSync(dir).find((f) => f.endsWith(".dxf"))!;
+      let thrown: unknown = null;
+      try {
+        computeGuides(job as Job, readFileSync(join(dir, dxfName), "utf-8"), machine, clamps);
+      } catch (e) { thrown = e; }
+      expect(thrown).toBeInstanceOf(CamwiseError);
+      expect(String((thrown as CamwiseError).errorName))
+        .toBe("guides_clamp_balance_insufficient");
+    }
     const cases: [string, number][] = [
-      ["machined", 8.65],
       ["kookabus", 4.995],
       ["real_container_auto", 2.503],
     ];

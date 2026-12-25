@@ -27,8 +27,9 @@
 // NOT over-counted: the profile tool centre flies one
 // radius outside the outline, so the cylinder reaches
 // a full diameter past it); the best otherwise-clear
-// near miss is the x=144 slot at 13.525 mm, 1.000 mm
-// short. Holder excess is not binding (19.05/25.4
+// near miss is (175,6) in the P01/P02 gap at 13.42 mm,
+// 1.10 mm short (x=144 slot profile separation best
+// 13.525 mm is cut-area-blocked). Holder excess is not binding (19.05/25.4
 // holder bottom never reaches the 21.8 box top), the
 // filled cut-area term only removes the y=84 interior
 // candidates, and no candidate orientation/step change
@@ -189,9 +190,11 @@ describe("guides single-clamp balance refusal (kookabus shape)", () => {
     expect(String(err.errorName)).toBe("guides_clamp_balance_insufficient");
     // Binding constraint with real numbers: required
     // 14.53 = keep_out 5 + profile dia 9.525, best
-    // otherwise-clear near miss 13.53, remedy named.
+    // otherwise-clear near miss (465,6) at 13.27 (the
+    // fresh job's gap near miss at 13.42 differs; this
+    // this shape's P01 facing area), remedy named.
     expect(err.message).toContain("14.53");
-    expect(err.message).toContain("13.53");
+    expect(err.message).toContain("13.27");
     expect(err.message).toContain("keep-out");
     expect(err.message).toContain("clamp_margin");
     expect(err.message).toContain("test-tt-clamp");
@@ -286,6 +289,7 @@ console.log(JSON.stringify({
       const out = JSON.parse((res.stdout ?? "").trim().split("\n").pop() ?? "{}") as Obj;
       expect(out.refusal?.name).toBe("guides_clamp_balance_insufficient");
       expect(out.refusal?.message).toContain("14.53");
+      expect(out.refusal?.message).toContain("13.42");
       expect(out.margin).toBe(20);
       expect(out.clamps.length).toBeGreaterThanOrEqual(2);
       expect(out.verdict).not.toBe("insufficient");

@@ -2837,6 +2837,150 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         ", then re-run guides",
     );
   }
+  // Single-clamp balance refusal (v428loopkeepout): one
+  // clamp placed on a sheet that calls for at least two
+  // (minClamps) is necessarily balance-INSUFFICIENT — a
+  // single contact can never balance a moment — yet the
+  // placement was emitted as the plan with the verdict
+  // buried in the recommendation (fresh kookabus bench
+  // home: only (465,6) clears; bottom-margin candidates
+  // sit 12.525 mm from the profile outline, inside the
+  // keep_out 5 + profile dia 9.525 = 14.525 mm loop
+  // rule, though the flown cylinder clears them by
+  // +3.000 mm — inside the keep-out, so the pricing is
+  // not over-counted and must not be weakened into the
+  // flown path). Refuse by name with the binding
+  // constraint decomposed from the candidate set, so
+  // the remedy is a re-plan (clamp margin that fits
+  // footprint + keep-out, larger stock, moved slots,
+  // smaller clamp), not an under-clamped cut. Zero
+  // placement keeps the place-by-hand recommendation,
+  // a sheet calling for one clamp and every >= 2-clamp
+  // placement are unchanged.
+  if (placed.length === 1 && minClamps >= 2) {
+    const only = placed[0]!;
+    let cutAreaBlocked = 0;
+    let flownBlocked = 0;
+    let separationBlocked = 0;
+    let bestProfileNear: { cand: Candidate; sepMm: number } | null = null;
+    let bestPocketNear: { cand: Candidate; sepMm: number } | null = null;
+    for (const cand of candidates) {
+      if (cand === only) continue;
+      const rect: [number, number, number, number] = [
+        cand.x - cand.w / 2, cand.y - cand.d / 2,
+        cand.x + cand.w / 2, cand.y + cand.d / 2,
+      ];
+      let profileSep = Infinity;
+      for (const { seg } of profileSegs) {
+        profileSep = Math.min(profileSep, segRectDist(seg, rect));
+      }
+      let pocketSep = Infinity;
+      for (const { seg } of pocketSegs) {
+        pocketSep = Math.min(pocketSep, segRectDist(seg, rect));
+      }
+      const drillClear = cut.drills.every(
+        (drill) => pointRectDist(drill.x, drill.y, rect) + 1e-9 >= keepOut + drill.dia / 2.0,
+      );
+      const originClear = clearsOrigin(cand.x, cand.y);
+      const plugClear = plugKeepOuts.length === 0 || plugCollision(rect) === null;
+      const cutAreaClear = cutAreaKeepOuts.length === 0 || cutAreaCollision(rect) === null;
+      const loopClear = profileSep + 1e-9 >= cProfile &&
+        pocketSep + 1e-9 >= cPocket && drillClear && originClear;
+      if (loopClear && plugClear && !cutAreaClear) {
+        cutAreaBlocked++;
+        continue;
+      }
+      if (!drillClear || !originClear || !plugClear || !cutAreaClear) continue;
+      const flownResult = flownClearanceOf(cand);
+      const flownClear = flownResult === null || flownResult.clear;
+      if (loopClear) {
+        if (!flownClear) flownBlocked++;
+        else if (Math.hypot(cand.x - only.x, cand.y - only.y) < MIN_CLAMP_SEPARATION_MM) {
+          separationBlocked++;
+        }
+        continue;
+      }
+      if (!flownClear) continue;
+      if (profileSep + 1e-9 < cProfile && pocketSep + 1e-9 >= cPocket) {
+        if (bestProfileNear === null || profileSep > bestProfileNear.sepMm) {
+          bestProfileNear = { cand, sepMm: profileSep };
+        }
+      } else if (pocketSep + 1e-9 < cPocket && profileSep + 1e-9 >= cProfile) {
+        if (bestPocketNear === null || pocketSep > bestPocketNear.sepMm) {
+          bestPocketNear = { cand, sepMm: pocketSep };
+        }
+      }
+    }
+    const acrossMm = Math.min(fw, fd);
+    const neededMarginMm = acrossMm + keepOut;
+    const marginTxt = typeof margin === "number" && Number.isFinite(margin)
+      ? ` (this job's clamp_margin_mm is ${pyFormatG(margin, 6)})`
+      : "";
+    let bindingTxt: string;
+    if (bestProfileNear !== null) {
+      const { cand, sepMm } = bestProfileNear;
+      bindingTxt =
+        `binding constraint is the profile loop keep-out: a clamp rect must sit ` +
+        `${pyFormatFixed(cProfile, 2)} mm from a profile outline ` +
+        `(${pyFormatG(keepOut, 6)} mm keep-out + ${pyFormatG(dProfile, 6)} mm largest ` +
+        "profile tool diameter — the tool centre flies one radius outside the " +
+        "outline, so its cylinder reaches a full diameter past it); the best " +
+        `otherwise-clear candidate (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) ` +
+        `sits ${pyFormatFixed(sepMm, 2)} mm from the outline, ` +
+        `${pyFormatFixed(cProfile - sepMm, 2)} mm short` +
+        (dProfile > 0
+          ? ` (clearance beyond the flown cylinder would be ` +
+            `${pyFormatFixed(sepMm - dProfile, 2)} mm, inside the ` +
+            `${pyFormatG(keepOut, 6)} mm keep-out)`
+          : "");
+    } else if (bestPocketNear !== null) {
+      const { cand, sepMm } = bestPocketNear;
+      bindingTxt =
+        `binding constraint is the pocket loop keep-out: a clamp rect must sit ` +
+        `${pyFormatFixed(cPocket, 2)} mm from a pocket outline ` +
+        `(${pyFormatG(keepOut, 6)} mm keep-out); the best otherwise-clear ` +
+        `candidate (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) sits ` +
+        `${pyFormatFixed(sepMm, 2)} mm from the outline, ` +
+        `${pyFormatFixed(cPocket - sepMm, 2)} mm short`;
+    } else {
+      bindingTxt =
+        "no other candidate clears the loop keep-outs, the filled cut areas " +
+        "and the flown cylinders at a usable separation";
+    }
+    const blockedParts: string[] = [];
+    if (cutAreaBlocked > 0) {
+      blockedParts.push(
+        `${cutAreaBlocked} loop-clear candidate(s) sit inside a filled cut area`,
+      );
+    }
+    if (flownBlocked > 0) {
+      blockedParts.push(
+        `${flownBlocked} loop-clear candidate(s) overlap a flown tool/holder cylinder`,
+      );
+    }
+    if (separationBlocked > 0) {
+      blockedParts.push(
+        `${separationBlocked} otherwise-clear candidate(s) sit within the ` +
+        `${pyFormatG(MIN_CLAMP_SEPARATION_MM, 6)} mm clamp separation of the placed clamp`,
+      );
+    }
+    throw new CamwiseError(
+      "guides_clamp_balance_insufficient",
+      `only one clamp position on any real T-track slot clears every keep-out: ` +
+        `${clamp.id} at (${pyFormatG(only.x, 6)}, ${pyFormatG(only.y, 6)}) on the ` +
+        `${pyFormatG(sheetW, 6)}x${pyFormatG(sheetD, 6)} mm sheet, which calls for ` +
+        `at least ${minClamps} clamps — a single contact can never balance a ` +
+        `moment, so the contact balance is INSUFFICIENT and guides will not ` +
+        `emit an under-clamped plan; ${bindingTxt}` +
+        (blockedParts.length > 0 ? `; ${blockedParts.join("; ")}` : "") +
+        ` — re-plan with clamp_margin_mm at least ${pyFormatFixed(neededMarginMm, 2)} ` +
+        `(${pyFormatG(acrossMm, 6)} mm across-slot footprint + ` +
+        `${pyFormatG(keepOut, 6)} mm keep-out)${marginTxt} or a larger material, ` +
+        "move the parts or slots, or record a smaller clamp or alternative " +
+        "workholding, then re-run guides; the keep-out is not weakened into " +
+        "the flown toolpath to make a second clamp fit",
+    );
+  }
   // Contact balance for the placed set (see the module
   // docstring, points 2 and 7). The verdict is proven only
   // when the worst sampled cut is balanced with the safety

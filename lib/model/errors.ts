@@ -187,6 +187,14 @@ export type CamwiseErrorName =
   // inside a pocket/facing/bottom-pocket flown area, so
   // no clamp can be placed without sitting in the cut
   | "guides_clamp_cut_area_collision"
+  // guides single-clamp balance (v428loopkeepout): only
+  // one clamp position clears every keep-out on a sheet
+  // that calls for >= 2, so the contact balance is
+  // necessarily insufficient (a single contact can never
+  // balance a moment) — guides refuse with the binding
+  // keep-out term decomposed rather than emit a
+  // verified-clear but under-clamped plan
+  | "guides_clamp_balance_insufficient"
   // tool crib (v428toolcrib): malformed home crib, and a
   // config override naming a tool in no crib
   | "tool_crib_invalid"
