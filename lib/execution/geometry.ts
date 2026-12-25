@@ -138,7 +138,7 @@ export type JobLayerGeometry = {
    * chamfer meets and z_bottom_mm the tip plane.
    * Absent when the record is missing/hostile (the sim
    * then fails the layer by name, never guesses). */
-  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number; edge?: "top" | "bottom" };
+  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number; edge?: "top" | "bottom"; ring?: "outer" | "pocket" };
   /** Modeled hole countersink (v428countersinkfly): the
    * validated est.countersink record on a countersink
    * layer — hole/top dia, cone depth, included angle,
@@ -472,7 +472,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const est = (jl.est ?? null) as {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
-      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; edge?: unknown };
+      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; edge?: unknown; ring?: unknown };
       countersink?: {
         hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
@@ -498,6 +498,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             tip_margin_mm: chRaw.tip_margin_mm,
             ...(chRaw.edge === "bottom" || chRaw.edge === "top"
               ? { edge: chRaw.edge as "bottom" | "top" }
+              : {}),
+            ...(chRaw.ring === "outer" || chRaw.ring === "pocket"
+              ? { ring: chRaw.ring as "outer" | "pocket" }
               : {}),
           }
         : undefined;

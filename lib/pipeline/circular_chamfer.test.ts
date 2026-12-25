@@ -4,8 +4,9 @@
 // Verify-first on base v4 0aa04093 (probe, TMPDIR=
 // tmp-scratch, node_modules copied from boundaryraster
 // sibling, never bun install; raw-kernel fixtures below):
-// - disc (R50 wall to Z10, cone to R48 at Z12, width 2 /
-//   height 2, included 90): PROFILE_THRU bbox [0,0,100,100]
+// - disc (R25 wall to Z10, cone to R23 at Z12, width 2 /
+//   height 2, included 90; census probe at R50, fixtures
+//   shrunk for sim area): PROFILE_THRU bbox [0,0,50,50]
 //   (silhouette = wall radius, profile already correct),
 //   flags PROFILE OUTLINE DIFFERS + POST-PROCESS chamfer
 //   45 deg at face (50,50) decision_needed — with
@@ -16,11 +17,11 @@
 // - boss (120x80x6 plate, R30 boss wall Z6..10, cone to
 //   R28 at Z12): POCKET_D6 + PROFILE, post chamfer at
 //   pocket top edge; chamfer.fly changes nothing.
-// - pocket rim (100x60x12, pocket wall R20 Z6..10, cone
-//   to R22 at Z12): POCKET_D6 bbox [30,10,70,50] (wall
+// - pocket rim (70x50x12, pocket wall R15 Z6..10, cone
+//   to R17 at Z12): POCKET_D6 bbox [20,10,50,40] (wall
 //   radius) + PROFILE, post chamfer pocket top edge;
 //   chamfer.fly changes nothing; countersink.fly names
-//   it a tapered hole D44 (mis-owned).
+//   it a tapered hole (mis-owned).
 // - taper disc (cone R50->R47 full 12 mm): post tapered
 //   wall, no chamfer_ambiguous under chamfer.fly.
 // - fillet disc (R2 top roundover): chamfer_ambiguous
@@ -116,31 +117,31 @@ beforeAll(async () => {
   const solid = (s: ShapeHandle) => raw.getSubShapes(s, "solid")[0] as ShapeHandle;
   const fuse = (a: ShapeHandle, b: ShapeHandle) => solid(raw.fuse(a, b));
   const cut = (a: ShapeHandle, b: ShapeHandle) => solid(raw.cut(a, b));
-  const disc = () => fuse(cyl(50, 50, 0, 50, 10), cone(50, 50, 10, 50, 48, 2));
+  const disc = () => fuse(cyl(25, 25, 0, 25, 10), cone(25, 25, 10, 25, 23, 2));
   const variants: Record<string, () => ShapeHandle> = {
     disc,
     boss: () => fuse(box(0, 0, 0, 120, 80, 6),
       fuse(cyl(60, 40, 6, 30, 4), cone(60, 40, 10, 30, 28, 2))),
-    pocketrim: () => cut(cut(box(0, 0, 0, 100, 60, 12), cyl(50, 30, 6, 20, 4)),
-      cone(50, 30, 10, 20, 23, 3)),
-    taperdisc: () => cone(50, 50, 0, 50, 47, 12),
+    pocketrim: () => cut(cut(box(0, 0, 0, 70, 50, 12), cyl(35, 25, 6, 15, 4)),
+      cone(35, 25, 10, 15, 18, 3)),
+    taperdisc: () => cone(25, 25, 0, 25, 22, 12),
     filletdisc: () => {
-      const c = cyl(50, 50, 0, 50, 12);
+      const c = cyl(25, 25, 0, 25, 12);
       const edges = raw.getSubShapes(c, "edge").filter((e: ShapeHandle) => {
         const bb = raw.getBoundingBox(e);
         return Math.abs(bb.zmax - 12) < 0.01 && Math.abs(bb.zmin - 12) < 0.01;
       });
       return solid(raw.fillet(c, edges, 2));
     },
-    partial: () => cut(disc(), box(80, -10, -1, 120, 110, 13)),
-    wide: () => fuse(cyl(50, 50, 0, 50, 4), cone(50, 50, 4, 50, 42, 8)),
-    bottomdisc: () => fuse(cone(50, 50, 0, 48, 50, 2), cyl(50, 50, 2, 50, 10)),
-    bothdisc: () => fuse(cone(50, 50, 0, 48, 50, 2),
-      fuse(cyl(50, 50, 2, 50, 8), cone(50, 50, 10, 50, 48, 2))),
+    partial: () => cut(disc(), box(40, -10, -1, 80, 60, 13)),
+    wide: () => fuse(cyl(25, 25, 0, 25, 4), cone(25, 25, 4, 25, 17, 8)),
+    bottomdisc: () => fuse(cone(25, 25, 0, 23, 25, 2), cyl(25, 25, 2, 25, 10)),
+    bothdisc: () => fuse(cone(25, 25, 0, 23, 25, 2),
+      fuse(cyl(25, 25, 2, 25, 8), cone(25, 25, 10, 25, 23, 2))),
     csink: () => cut(cut(box(0, 0, 0, 100, 60, 12), cyl(50, 30, -1, 3, 14)),
       cone(50, 30, 9, 3, 7, 4)),
-    plaindisc: () => cyl(50, 50, 0, 50, 12),
-    pocketplain: () => cut(box(0, 0, 0, 100, 60, 12), cyl(50, 30, 6, 20, 7)),
+    plaindisc: () => cyl(25, 25, 0, 25, 12),
+    pocketplain: () => cut(box(0, 0, 0, 70, 50, 12), cyl(35, 25, 6, 15, 7)),
   };
   for (const [name, build] of Object.entries(variants)) {
     const step = join(root, `${name}.step`);
@@ -191,7 +192,7 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
   test("default off: disc base classification stands (no layer, no flag, post stands)", async () => {
     const { man } = await classify("disc");
     expect(layerNames(man)).toEqual(["PROFILE_THRU"]);
-    expect((man.layers[0]!.est as Obj).bbox_mm).toEqual([0, 0, 100, 100]);
+    expect((man.layers[0]!.est as Obj).bbox_mm).toEqual([0, 0, 50, 50]);
     expect(man.flags.some((f) => f.includes("chamfer_detected"))).toBe(false);
     expect(man.flags.some((f) => f.includes("chamfer_not_flown"))).toBe(false);
     expect(man.flags.some((f) => f.includes("chamfer_ambiguous"))).toBe(false);
@@ -204,20 +205,20 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(ch.length).toBe(1);
     expect(ch[0]!.layer).toContain("CHAMFER_RING");
     expect(ch[0]!.est.chamfer_edge.ring).toBe("outer");
-    expect(ch[0]!.est.chamfer_edge.centre_mm).toEqual([50, 50]);
-    expect(ch[0]!.est.chamfer_edge.contour_radius_mm).toBeCloseTo(48, 3);
-    expect(ch[0]!.est.chamfer_edge.wall_radius_mm).toBeCloseTo(50, 3);
+    expect(ch[0]!.est.chamfer_edge.centre_mm).toEqual([25, 25]);
+    expect(ch[0]!.est.chamfer_edge.contour_radius_mm).toBeCloseTo(23, 3);
+    expect(ch[0]!.est.chamfer_edge.wall_radius_mm).toBeCloseTo(25, 3);
     expect(ch[0]!.est.chamfer_edge.width_mm).toBeCloseTo(2, 3);
     expect(ch[0]!.est.chamfer_edge.height_mm).toBeCloseTo(2, 3);
     expect(ch[0]!.est.chamfer_edge.included_angle_deg).toBeCloseTo(90, 1);
-    expect(ch[0]!.est.bbox_mm).toEqual([2, 2, 98, 98]);
+    expect(ch[0]!.est.bbox_mm).toEqual([2, 2, 48, 48]);
     expect(dxfs.has(ch[0]!.layer)).toBe(true);
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
-    expect(prof.est.bbox_mm).toEqual([0, 0, 100, 100]);
+    expect(prof.est.bbox_mm).toEqual([0, 0, 50, 50]);
     const flag = flagWith(man, "chamfer_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("circular");
-    expect(flag).toContain("48.00");
+    expect(flag).toContain("23.00");
     expect(postChamfer(man)).toBe(false);
     expect(flagWith(man, "PROFILE OUTLINE DIFFERS")).toBeUndefined();
   }, 60_000);
@@ -241,12 +242,12 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(ch.length).toBe(1);
     expect(ch[0]!.layer).toContain("CHAMFER_POCKET_RING");
     expect(ch[0]!.est.chamfer_edge.ring).toBe("pocket");
-    expect(ch[0]!.est.chamfer_edge.centre_mm).toEqual([50, 30]);
-    expect(ch[0]!.est.chamfer_edge.contour_radius_mm).toBeCloseTo(22, 3);
-    expect(ch[0]!.est.chamfer_edge.wall_radius_mm).toBeCloseTo(20, 3);
+    expect(ch[0]!.est.chamfer_edge.centre_mm).toEqual([35, 25]);
+    expect(ch[0]!.est.chamfer_edge.contour_radius_mm).toBeCloseTo(17, 3);
+    expect(ch[0]!.est.chamfer_edge.wall_radius_mm).toBeCloseTo(15, 3);
     expect(ch[0]!.est.chamfer_edge.width_mm).toBeCloseTo(2, 3);
     const pocket = man.layers.find((l) => l.operation === "pocket") as Obj;
-    expect(pocket.est.bbox_mm).toEqual([30, 10, 70, 50]);
+    expect(pocket.est.bbox_mm).toEqual([20, 10, 50, 40]);
     expect(flagWith(man, "chamfer_detected")!.toLowerCase()).toContain("pocket");
     expect(postChamfer(man)).toBe(false);
   }, 60_000);
@@ -260,7 +261,7 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(flag!.toLowerCase()).toContain("circular");
     expect(postChamfer(man)).toBe(true);
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
-    expect(prof.est.bbox_mm).toEqual([0, 0, 100, 100]);
+    expect(prof.est.bbox_mm).toEqual([0, 0, 50, 50]);
   }, 60_000);
 
   test("angle mismatch + wider than reach: NOT FLOWN named", async () => {
@@ -306,7 +307,7 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(ch.length).toBe(1);
     expect(ch[0]!.est.chamfer_edge.ring).toBe("outer");
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
-    expect(prof.est.bbox_mm).toEqual([0, 0, 100, 100]);
+    expect(prof.est.bbox_mm).toEqual([0, 0, 50, 50]);
     expect(flagWith(man, "chamfer_not_flown")!.toLowerCase()).toContain("bottom");
   }, 60_000);
 
@@ -367,7 +368,7 @@ describe("circular chamfer generator hostile (v428circularchamfer)", () => {
   };
   const part: Obj = { name: "P", top_z: 12 };
   const build = (layer: Obj, r: number, ctx?: Obj) =>
-    (buildChamfer as Obj)(layer, {}, tool, part, 20, [circleLoop(r)], ctx);
+    (buildChamfer as unknown as (...args: unknown[]) => Obj[])(layer, {}, tool, part, 20, [circleLoop(r)], ctx);
 
   test("pocket rim axis offsets inward, outer ring outward", () => {
     const outer = build(ringLayer("outer", 48), 48);
@@ -379,13 +380,18 @@ describe("circular chamfer generator hostile (v428circularchamfer)", () => {
     expect(pocket[0].z_bottom_mm).toBeCloseTo(9.75, 3);
   });
 
+  const errorNameOf = (fn: () => unknown): string => {
+    try { fn(); } catch (e) { return ((e as Obj).code ?? (e as Obj).errorName) as string; }
+    throw new Error("expected a named refusal, build succeeded");
+  };
+
   test("neighbour / clamp inside groove reach refuse by name", () => {
-    expect(() => build(ringLayer("outer", 48), 48, {
+    expect(errorNameOf(() => build(ringLayer("outer", 48), 48, {
       keepOuts: [{ name: "Neighbour", pts: [{ x: 101, y: 50 }] }],
-    })).toThrow(/chamfer_neighbour_collision/);
-    expect(() => build(ringLayer("outer", 48), 48, {
+    }))).toBe("chamfer_neighbour_collision");
+    expect(errorNameOf(() => build(ringLayer("outer", 48), 48, {
       clamps: [{ id: "C1", x: 104, y: 50, w: 20, d: 12 }],
-    })).toThrow(/chamfer_clamp_collision/);
+    }))).toBe("chamfer_clamp_collision");
     // Clear neighbour/clamp fly.
     expect(build(ringLayer("outer", 48), 48, {
       keepOuts: [{ name: "Neighbour", pts: [{ x: 120, y: 50 }] }],
@@ -394,9 +400,9 @@ describe("circular chamfer generator hostile (v428circularchamfer)", () => {
   });
 
   test("groove reaching the tab band refuses by name", () => {
-    expect(() => build(ringLayer("outer", 48), 48, {
+    expect(errorNameOf(() => build(ringLayer("outer", 48), 48, {
       tabThicknessMm: 10, partThicknessMm: 12,
-    })).toThrow(/chamfer_tab_collision/);
+    }))).toBe("chamfer_tab_collision");
     expect(build(ringLayer("outer", 48), 48, {
       tabThicknessMm: 3, partThicknessMm: 12,
     }).length).toBe(1);

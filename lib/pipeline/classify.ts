@@ -9240,9 +9240,22 @@ async function classifySolid(
     toolDiaMm: number;
     toolSource: string;
     layerName: string;
+    // Circular ring only (v428circularchamfer): outer =
+    // disc/boss top ring (contour inside the wall),
+    // pocket = circular pocket rim (contour outside the
+    // pocket wall); absent on a straight edge chamfer.
+    ring?: "outer" | "pocket";
+    cx?: number;
+    cy?: number;
+    contourRadiusMm?: number;
+    wallRadiusMm?: number;
   }
   const chamferDetections: ChamferDetection[] = [];
   const chamferFaces = new Set<FaceRec>();
+  // Cone faces the circular-ring census claimed (flown,
+  // not-flown, ambiguous, countersink-owned): the
+  // countersink path never re-names or double-flies one.
+  const circularClaimedFaces = new Set<FaceRec>();
   if (opts.chamferFly?.fly) {
     const flyCfg = opts.chamferFly;
     const angleTol = flyCfg.angle_tolerance_deg ?? 2;
@@ -9468,6 +9481,288 @@ async function classifySolid(
         }
       }
     }
+
+    // ---- circular/top-ring chamfer (v428circularchamfer):
+    // a vertical cone face is a chamfer ring when a coaxial
+    // vertical cylinder wall band stands below it. Cone
+    // narrows upward + wall at the wide radius = outer
+    // disc/boss ring (contour = top circle, wall radius
+    // outside it); cone widens upward + wall at the narrow
+    // radius = circular pocket rim (contour = top opening,
+    // wall = pocket wall). A coaxial hole meeting the
+    // narrow dia is a countersink — owned by
+    // v428countersinkfly, never double-flown here. No wall
+    // band (full-height taper), clipped/partial arc,
+    // bottom ring, internal cone: named, never guessed.
+    // Same selectVBit rule and tip-margin form as the
+    // straight chamfer; the generator offsets the axis
+    // outward (outer) / inward (pocket) from the contour.
+    const cylGroups = new Map<string, { cx: number; cy: number; r: number; z0: number; z1: number; span: number }>();
+    for (const c of cylZ) {
+      const key = `${pyRound(c.cx, 2)},${pyRound(c.cy, 2)},${pyRound(c.r, 3)},${pyRound(c.z0, 3)},${pyRound(c.z1, 3)}`;
+      const g = cylGroups.get(key) ?? { cx: c.cx, cy: c.cy, r: c.r, z0: c.z0, z1: c.z1, span: 0 };
+      g.span += c.span;
+      cylGroups.set(key, g);
+    }
+    const wallBelow = (cx: number, cy: number, r: number, zTopWall: number) =>
+      [...cylGroups.values()].some(
+        (g) =>
+          Math.abs(g.cx - cx) < 0.05 && Math.abs(g.cy - cy) < 0.05 &&
+          Math.abs(g.r - r) <= 0.15 && Math.abs(g.z1 - zTopWall) <= 0.06 &&
+          g.z0 < zTopWall - 0.05 && g.span >= 5.5,
+      );
+    const wallAbove = (cx: number, cy: number, r: number, zBotWall: number) =>
+      [...cylGroups.values()].some(
+        (g) =>
+          Math.abs(g.cx - cx) < 0.05 && Math.abs(g.cy - cy) < 0.05 &&
+          Math.abs(g.r - r) <= 0.15 && Math.abs(g.z0 - zBotWall) <= 0.06 &&
+          g.z1 > zBotWall + 0.05 && g.span >= 5.5,
+      );
+    for (const info of nonprismInfo) {
+      if (info.kind !== "taper") continue;
+      const cx = info.cx ?? info.face.center.x;
+      const cy = info.cy ?? info.face.center.y;
+      const z0 = info.z0 ?? info.face.bbox.zmin;
+      const z1 = info.z1 ?? info.face.bbox.zmax;
+      const semi = Math.abs(info.semiAngleDeg ?? 0);
+      const height = z1 - z0;
+      const width = height * Math.tan((semi * Math.PI) / 180);
+      const fb = info.face.bbox;
+      const bw = fb.xmax - fb.xmin;
+      const bh = fb.ymax - fb.ymin;
+      const wideR = Math.max(bw, bh) / 2;
+      const narrowR = wideR - width;
+      const atTop = Math.abs(z1 - zmax) <= 0.06;
+      const atBottom = Math.abs(z0 - zmin) <= 0.06;
+      const claim = () => circularClaimedFaces.add(info.face);
+      if (!info.axis || Math.abs(Math.abs(info.axis[2]!) - 1.0) > 1e-3) {
+        claim();
+        ambiguous(
+          `cone at (${fmt(cx)},${fmt(cy)}) Z ${fmt(z0)}..${fmt(z1)} has a non-vertical axis — not a circular chamfer ring a top-setup V-bit flies`,
+        );
+        continue;
+      }
+      const clipped =
+        Math.abs(bw - bh) > 0.1 ||
+        Math.abs((fb.xmin + fb.xmax) / 2 - cx) > 0.1 ||
+        Math.abs((fb.ymin + fb.ymax) / 2 - cy) > 0.1;
+      if (clipped) {
+        claim();
+        ambiguous(
+          `circular chamfer cone at (${fmt(cx)},${fmt(cy)}) wide R${fmt(wideR)} height ${fmt(height)} mm is a clipped/partial arc ` +
+            `(face bbox ${fmt(bw)}x${fmt(bh)} mm, not a full ring) — a partial ring is not flown`,
+        );
+        continue;
+      }
+      if (semi < 5 || semi > 85) {
+        claim();
+        ambiguous(
+          `cone ring at (${fmt(cx)},${fmt(cy)}) semi-angle ${pyFormatFixed(semi, 1)} deg is a ledge/draft, not a chamfer a V-bit flies`,
+        );
+        continue;
+      }
+      if (!(height >= 0.2) || !(width >= 0.2) || !(narrowR > 0.2)) {
+        claim();
+        ambiguous(
+          `cone ring at (${fmt(cx)},${fmt(cy)}) width ${fmt(width)} mm x height ${fmt(height)} mm is below the measurable 0.20 mm floor`,
+        );
+        continue;
+      }
+      const included = 2 * semi;
+      const hole = holes.find(
+        (h) =>
+          Math.abs(h.cx - cx) < 0.05 && Math.abs(h.cy - cy) < 0.05 &&
+          Math.abs(h.dia - 2 * narrowR) <= 0.3,
+      );
+      if (atTop && atBottom) {
+        claim();
+        ambiguous(
+          `circular wall at (${fmt(cx)},${fmt(cy)}) is a full-height taper (cone R${fmt(narrowR)}..R${fmt(wideR)} over ` +
+            `${fmt(thickness)} mm, no vertical wall band) — a tapered/draft wall, not an edge chamfer ring`,
+        );
+        continue;
+      }
+      if (atBottom && !atTop) {
+        // A hole cone is countersink-owned: claim it only
+        // when the countersink path is off (we name it);
+        // when it is on, that path flies/names it.
+        if (!hole || !opts.countersinkFly?.fly) claim();
+        if (hole) {
+          if (!opts.countersinkFly?.fly) {
+            flags.push(
+              `chamfer_not_flown: bottom cone at (${fmt(cx)},${fmt(cy)}) over hole D${fmt(hole.dia)} is a bottom countersink — ` +
+                `countersink-owned, NOT FLOWN as a circular chamfer; enable config countersink.fly (it names the side-B remedy) or countersink on the drill press`,
+            );
+          }
+        } else if (wallAbove(cx, cy, wideR, z1) || wallAbove(cx, cy, narrowR, z1)) {
+          flags.push(
+            `chamfer_not_flown: circular bottom chamfer ring at centre (${fmt(cx)},${fmt(cy)}), ` +
+              `contour R${fmt(narrowR)}, wall R${fmt(wideR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
+              `included angle ${pyFormatFixed(included, 1)} deg — NOT FLOWN from the top setup: a bottom ring is ` +
+              `side-B work (flip + registration) or router-table post work; the chamfer stays in the post-processing plan`,
+          );
+        } else {
+          ambiguous(
+            `bottom cone at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} has no vertical wall band above it — a taper, not a bottom chamfer ring`,
+          );
+        }
+        continue;
+      }
+      if (!atTop) {
+        claim();
+        ambiguous(
+          `cone ring at (${fmt(cx)},${fmt(cy)}) Z ${fmt(z0)}..${fmt(z1)} does not open on the top face ` +
+            `(pocket-floor/internal cone) — not flown from the top setup`,
+        );
+        continue;
+      }
+      if (hole) {
+        if (!opts.countersinkFly?.fly) claim();
+        if (!opts.countersinkFly?.fly) {
+          flags.push(
+            `chamfer_not_flown: cone at (${fmt(cx)},${fmt(cy)}) top R${fmt(wideR)} over hole D${fmt(hole.dia)} is a hole countersink — ` +
+              `countersink-owned, never flown as a circular chamfer; enable config countersink.fly with a matching V-bit or countersink on the drill press`,
+          );
+        }
+        continue;
+      }
+      const outerWall = wallBelow(cx, cy, wideR, z0);
+      const innerWall = wallBelow(cx, cy, narrowR, z0);
+      if (outerWall === innerWall) {
+        claim();
+        ambiguous(
+          outerWall
+            ? `cone ring at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} has vertical walls at both radii — a groove/taper between walls, not an edge chamfer ring`
+            : `cone ring at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} height ${fmt(height)} mm has no vertical wall band below it — a tapered/draft wall, not an edge chamfer ring`,
+        );
+        continue;
+      }
+      claim();
+      const ring: "outer" | "pocket" = outerWall ? "outer" : "pocket";
+      const contourR = outerWall ? narrowR : wideR;
+      const wallR = outerWall ? wideR : narrowR;
+      // Profile/pocket outline at the wall radius whether
+      // flown or not: a disc profile already is the wall
+      // circle (silhouette); top+bottom rings leave the
+      // silhouette at the top circle — correct it to the
+      // wall. A boss/pocket profile is not this circle and
+      // stands. The stale silhouette flags are replaced by
+      // the ring flag when the profile is this disc.
+      if (ring === "outer") {
+        const profCircles = profileSegs.filter(
+          (sg) => sg.kind === "circle" || sg.kind === "arc",
+        );
+        const profIsDisc =
+          profileSegs.length > 0 &&
+          profCircles.length === profileSegs.length &&
+          profCircles.every(
+            (sg) =>
+              (sg.kind === "circle" || sg.kind === "arc") &&
+              Math.abs(sg.c.x - cx) < 0.1 && Math.abs(sg.c.y - cy) < 0.1 &&
+              sg.r >= contourR - 0.15 && sg.r <= wallR + 0.15,
+          );
+        if (profIsDisc) {
+          const profR = Math.max(
+            ...profCircles.map((sg) => (sg.kind === "circle" || sg.kind === "arc" ? sg.r : 0)),
+          );
+          if (profR < wallR - 0.05) {
+            profileSegs = [{ kind: "circle", c: { x: cx, y: cy }, r: wallR }];
+            profilePoly = Array.from({ length: 128 }, (_, i) => {
+              const a = (i / 128) * 2 * Math.PI;
+              return { x: cx + wallR * Math.cos(a), y: cy + wallR * Math.sin(a) };
+            });
+            profileSource =
+              `wall outline (circular chamfer ring wall R${fmt(wallR)} at (${fmt(cx)},${fmt(cy)}))`;
+          }
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (
+              flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
+              flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
+              flags[i]!.startsWith("VERTICAL WALLS EXTEND")
+            ) {
+              flags.splice(i, 1);
+            }
+          }
+        }
+      }
+      const pocketFloorZ = ring === "pocket"
+        ? pockets
+            .filter(
+              (pk) =>
+                !pk.suppressed && pk.z < z0 - 0.05 &&
+                pk.poly.length &&
+                Math.abs((Math.min(...pk.poly.map((q) => q.x)) + Math.max(...pk.poly.map((q) => q.x))) / 2 - cx) < 0.5 &&
+                Math.abs((Math.min(...pk.poly.map((q) => q.y)) + Math.max(...pk.poly.map((q) => q.y))) / 2 - cy) < 0.5,
+            )
+            .map((pk) => pk.z)
+            .sort((a, b) => b - a)[0]
+        : undefined;
+      const tipMargin = Math.min(
+        0.25,
+        (thickness - height) / 2,
+        pocketFloorZ !== undefined ? Math.max(0, (z0 - pocketFloorZ) / 2) : 0.25,
+      );
+      const measured =
+        `circular ${ring === "pocket" ? "pocket-rim" : "outer"} chamfer ring at centre (${fmt(cx)},${fmt(cy)}), ` +
+        `contour R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
+        `face ${pyFormatFixed(semi, 1)} deg from vertical, included angle ${pyFormatFixed(included, 1)} deg, ` +
+        `${ring === "pocket" ? "pocket outline" : "profile"} at the wall radius`;
+      const { tool, notFlown } = selectVBit({
+        cfg: flyCfg,
+        included,
+        needRadius: (angle) =>
+          (height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180),
+        feature: "circular chamfer ring",
+        configKey: "chamfer",
+        reachPhrase: (angle) =>
+          `height ${fmt(height)} mm + tip margin ${fmt(tipMargin)} mm at ` +
+          `${pyFormatFixed(angle, 1)} deg needs radius ` +
+          `${fmt((height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180))} mm`,
+      });
+      if (tool === null) {
+        flags.push(
+          `chamfer_not_flown: ${measured} — NOT FLOWN: ${notFlown}; ` +
+            `the chamfer stays in the post-processing plan`,
+        );
+        continue;
+      }
+      let layerName = ring === "pocket"
+        ? `CHAMFER_POCKET_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`
+        : `CHAMFER_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
+      if (chamferDetections.some((d) => d.layerName === layerName)) {
+        layerName += `_X${fmt(cx)}_Y${fmt(cy)}`;
+      }
+      chamferDetections.push({
+        edge: "top",
+        segs: [{ kind: "circle", c: { x: cx, y: cy }, r: contourR }],
+        poly: Array.from({ length: 128 }, (_, i) => {
+          const a = (i / 128) * 2 * Math.PI;
+          return { x: cx + contourR * Math.cos(a), y: cy + contourR * Math.sin(a) };
+        }),
+        widthMm: width,
+        heightMm: height,
+        faceAngleDeg: semi,
+        includedDeg: included,
+        tipMarginMm: tipMargin,
+        toolAngleDeg: tool.angle,
+        toolDiaMm: tool.dia,
+        toolSource: tool.source,
+        layerName,
+        ring,
+        cx,
+        cy,
+        contourRadiusMm: contourR,
+        wallRadiusMm: wallR,
+      });
+      chamferFaces.add(info.face);
+      flags.push(
+        `chamfer_detected: ${measured} — ${layerName} layer proposed with ` +
+          `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
+          `axis offset ${ring === "pocket" ? "inward" : "outward"} from the contour before the profile` +
+          (ring === "pocket" ? " and after the pocket" : "") +
+          ` (opt out with config chamfer.fly=false)`,
+      );
+    }
   }
 
   // ---- modeled hole countersink (v428countersinkfly):
@@ -9540,6 +9835,9 @@ async function classifySolid(
     }
     for (const info of nonprismInfo) {
       if (info.kind !== "taper") continue;
+      // v428circularchamfer: a cone the circular-ring
+      // census claimed is never re-named/double-flown here.
+      if (circularClaimedFaces.has(info.face)) continue;
       const cx = info.cx ?? info.face.center.x;
       const cy = info.cy ?? info.face.center.y;
       const z0 = info.z0 ?? info.face.bbox.zmin;
@@ -12285,9 +12583,19 @@ async function classifySolid(
             face_angle_from_vertical_deg: pyRound(det.faceAngleDeg, 3),
             included_angle_deg: pyRound(det.includedDeg, 3),
             tip_margin_mm: pyRound(det.tipMarginMm, 3),
-            contour_source: `${det.edge} face outer wire`,
+            contour_source: det.ring
+              ? `circular ${det.ring} chamfer ring cone face`
+              : `${det.edge} face outer wire`,
             edge: det.edge,
             tool_source: det.toolSource,
+            ...(det.ring
+              ? {
+                  ring: det.ring,
+                  centre_mm: [pyRound(det.cx!, 3), pyRound(det.cy!, 3)] as [number, number],
+                  contour_radius_mm: pyRound(det.contourRadiusMm!, 3),
+                  wall_radius_mm: pyRound(det.wallRadiusMm!, 3),
+                }
+              : {}),
           },
         },
       },

@@ -1688,7 +1688,7 @@ export function buildStockOverlay(
         // contour overstates the inset and the corner wedge
         // would stay solid (oopsie on the flown corner).
         const wallSegsByLi = l.loops.map((loop) =>
-          loop.closed ? offsetLoop(loop, rec.width_mm, { join: "miter" }) : null);
+          loop.closed ? offsetLoop(loop, rec.ring === "pocket" ? -rec.width_mm : rec.width_mm, { join: "miter" }) : null);
         const distIndex = wallSegsByLi.map((segs) =>
           segs ? simLoopIndex(segs, rec.width_mm) : null);
         for (let j = vj0; j <= vj1; j++) {
@@ -1703,7 +1703,9 @@ export function buildStockOverlay(
                 break;
               }
             }
-            if (inside) continue;
+            // Pocket rim: the void band is inside the
+            // top-opening contour (v428circularchamfer).
+            if (rec.ring === "pocket" ? !inside : inside) continue;
             const p = { x: cx, y: cy };
             let dMin = Infinity;
             for (let li = 0; li < l.loops.length; li++) {

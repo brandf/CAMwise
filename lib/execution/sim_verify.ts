@@ -551,7 +551,14 @@ export function fillChamfer(
   grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
   widthMm: number, heightMm: number, tipMarginMm: number,
   angleDeg: number, zTopMm: number,
+  ring?: "outer" | "pocket",
 ): void {
+  // Pocket rim (v428circularchamfer): the band is INSIDE
+  // the top-opening contour, the wall outline is the
+  // contour shrunk by the width, and the design/groove
+  // floors key on distance from the contour/wall exactly
+  // as the outer form — only the side flips.
+  const pocketRing = ring === "pocket";
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   const tanHalf = Math.tan((angleDeg / 2) * (Math.PI / 180));
   if (!(tanHalf > 0) || !(widthMm > 0) || !(heightMm > 0)) return;
@@ -564,7 +571,7 @@ export function fillChamfer(
   // convex corner the Euclidean distance to the top
   // contour overstates the inset, and a design floor from
   // it would excuse a real corner gouge.
-  const wallSegs = offsetLoop(loop, widthMm, { join: "miter" });
+  const wallSegs = offsetLoop(loop, pocketRing ? -widthMm : widthMm, { join: "miter" });
   const wallIndex = wallSegs ? simLoopIndex(wallSegs, widthMm) : null;
   const wallPts = wallSegs ? loopPoints({ ...loop, segs: wallSegs }) : null;
   let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
@@ -584,11 +591,12 @@ export function fillChamfer(
     for (let i = i0; i <= i1; i++) {
       if (i < 0 || i >= nx) continue;
       const x = x0 + (i + 0.5) * pitch;
-      if (insideCrossings(crossings, x)) continue;
+      if (pocketRing ? !insideCrossings(crossings, x) : insideCrossings(crossings, x)) continue;
       const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
       if (d > bandMm) continue;
       let design = Infinity;
-      if (wallSegs && wallCrossings && insideCrossings(wallCrossings, x)) {
+      if (wallSegs && wallCrossings &&
+          (pocketRing ? !insideCrossings(wallCrossings, x) : insideCrossings(wallCrossings, x))) {
         const dw = wallIndex?.capped({ x, y }, widthMm)
           ?? distToLoopExact({ x, y }, { ...loop, segs: wallSegs });
         if (dw <= widthMm) {
@@ -1571,7 +1579,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               fillChamfer(
                 grid, F, loop, loopPtsFineList[li]!,
                 rec.width_mm, rec.height_mm, rec.tip_margin_mm,
-                chamferAngleDeg, zTop,
+                chamferAngleDeg, zTop, rec.ring,
               );
             });
             const cand: { p: Pt; floor: number }[] = [];
@@ -1584,7 +1592,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             const exactIndex = jl.loops.map((loop) =>
               simLoopIndex(loop.segs, rec.width_mm));
             const wallSegsByLi = jl.loops.map((loop) =>
-              loop.closed ? offsetLoop(loop, rec.width_mm, { join: "miter" }) : null);
+              loop.closed ? offsetLoop(loop, rec.ring === "pocket" ? -rec.width_mm : rec.width_mm, { join: "miter" }) : null);
             for (let y = yLo - rec.width_mm + step / 2; y <= yHi + rec.width_mm; y += step) {
               const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
               for (let x = xLo - rec.width_mm + step / 2; x <= xHi + rec.width_mm; x += step) {
@@ -1596,7 +1604,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     break;
                   }
                 }
-                if (inside) continue;
+                if (rec.ring === "pocket" ? !inside : inside) continue;
                 let dMin = Infinity;
                 for (let li = 0; li < jl.loops.length; li++) {
                   if (!jl.loops[li]!.closed || skipped.has(li)) continue;

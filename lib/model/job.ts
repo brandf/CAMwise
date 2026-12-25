@@ -2344,6 +2344,18 @@ export interface LayerEstimate {
     contour_source: string;
     tool_source: string;
     edge?: "top" | "bottom";
+    /** Circular ring only (v428circularchamfer): "outer"
+     * = disc/boss top ring, layer contour is the top
+     * circle inside the wall radius, V-bit axis offsets
+     * outward; "pocket" = circular pocket rim, contour
+     * is the top opening outside the pocket wall radius,
+     * axis offsets inward. centre_mm is the ring axis;
+     * contour/wall radii are the measured cone radii.
+     * Absent on a straight edge chamfer. */
+    ring?: "outer" | "pocket";
+    centre_mm?: [number, number];
+    contour_radius_mm?: number;
+    wall_radius_mm?: number;
   };
   /** Modeled hole countersink (v428countersinkfly):
    * present only on a COUNTERSINK layer the opt-in

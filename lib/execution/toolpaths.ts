@@ -5236,15 +5236,30 @@ export function extendVCarveChainEnds(
  * record is missing/hostile, the tool is not the est
  * V-bit, the bit cannot reach, or the axis offset does
  * not form one closed loop. */
+export interface ChamferCollisionCtx {
+  /** Neighbour part outline points (own part excluded by
+   * the caller) in the contour's frame. */
+  keepOuts?: { name: string; pts: Pt[] }[];
+  /** Clamp footprints in the contour's frame (mirrored
+   * back for a bottom chamfer). */
+  clamps?: { id: string; x: number; y: number; w: number; d: number }[];
+  /** Profile tab bridge thickness + part thickness: an
+   * outer ring groove whose tip reaches the tab band
+   * would sever the tabs holding the part. */
+  tabThicknessMm?: number;
+  partThicknessMm?: number;
+}
+
 export function buildChamfer(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
 ): ToolpathEntry[] {
   if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
     fail("tool_not_vbit", `Chamfer layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
   }
   assertToolMagnitude(tool, true);
-  const rec = layer.est?.chamfer_edge as unknown as { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown } | undefined;
+  const rec = layer.est?.chamfer_edge as unknown as { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; ring?: unknown; contour_radius_mm?: unknown } | undefined;
   const width = rec?.width_mm;
   const height = rec?.height_mm;
   const margin = rec?.tip_margin_mm;
@@ -5283,11 +5298,82 @@ export function buildChamfer(
     );
   }
   const axisOffset = margin * tanHalf + Math.max(height * tanHalf, width);
+  // Circular ring (v428circularchamfer): an outer disc/
+  // boss ring offsets the axis outward like a straight
+  // top chamfer; a pocket rim offsets inward, the cone's
+  // outer surface landing on the rim cone. A hostile ring
+  // value, or an inward offset collapsing past the ring
+  // centre, refuses by name.
+  const ring = rec?.ring;
+  if (ring !== undefined && ring !== "outer" && ring !== "pocket") {
+    fail(
+      "chamfer_record_missing",
+      `Chamfer layer ${layer.layer} carries a hostile est.chamfer_edge.ring ${JSON.stringify(ring)} — refusing to guess the chamfer geometry`,
+    );
+  }
+  const pocketRing = ring === "pocket";
+  if (pocketRing) {
+    const contourR = typeof rec?.contour_radius_mm === "number" &&
+        Number.isFinite(rec.contour_radius_mm) && rec.contour_radius_mm > 0
+      ? rec.contour_radius_mm
+      : null;
+    if (contourR !== null && axisOffset >= contourR) {
+      fail(
+        "chamfer_ring_axis_collapse",
+        `Pocket-rim chamfer layer ${layer.layer}: axis offset ${axisOffset.toFixed(2)} mm inward reaches the ring centre (contour R${contourR} mm) — the V-bit groove would gouge the opposite pocket wall; shrink the chamfer or chamfer by hand`,
+      );
+    }
+  }
+  // Groove collisions (v428circularchamfer, generalizing
+  // the v428chamfersideb bottom checks to every chamfer):
+  // the groove reaches axisOffset + cone radius at the
+  // face plane from the contour, on the waste side
+  // (outside an outer/straight contour, inside a pocket
+  // rim). A neighbour outline or clamp footprint inside
+  // that reach would be cut; an outer ring groove whose
+  // tip reaches the profile tab band would sever the tabs.
+  const grooveReach = axisOffset + (height + margin) * tanHalf;
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    const contour = loops[0]!;
+    const contourPts = loopPoints(contour);
+    const inGroove = (pt: Pt): boolean => {
+      if (distToLoopExact(pt, contour) >= grooveReach - 1e-9) return false;
+      const inside = pointInLoop(pt, contourPts);
+      return pocketRing ? inside : !inside;
+    };
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some(inGroove)) {
+        fail("chamfer_neighbour_collision", `Chamfer layer ${layer.layer}: the V-bit groove reaches ${grooveReach.toFixed(2)} mm from the chamfer contour and neighbour part ${ko.name} stands inside that reach — move the parts apart, shrink the chamfer, or chamfer on the router table`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      let hit = false;
+      for (let fx = -c.w / 2; fx <= c.w / 2 + 1e-9 && !hit; fx += Math.max(1, c.w / 8)) {
+        for (let fy = -c.d / 2; fy <= c.d / 2 + 1e-9 && !hit; fy += Math.max(1, c.d / 8)) {
+          if (inGroove({ x: c.x + fx, y: c.y + fy })) hit = true;
+        }
+      }
+      if (hit) {
+        fail("chamfer_clamp_collision", `Chamfer layer ${layer.layer}: the V-bit groove reaches ${grooveReach.toFixed(2)} mm from the chamfer contour and clamp ${c.id} at (${c.x},${c.y}) stands inside that reach — move the clamp in guides or chamfer on the router table`);
+      }
+    }
+  }
+  if (
+    ring === "outer" &&
+    typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
+    typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
+    height + margin >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
+  ) {
+    fail(
+      "chamfer_tab_collision",
+      `Circular chamfer ring layer ${layer.layer}: groove tip depth ${(height + margin).toFixed(2)} mm reaches the profile tab band (part ${ctx.partThicknessMm} mm, tab bridge ${ctx.tabThicknessMm} mm) — the groove would sever the tabs; thin the tabs, shrink the chamfer, or chamfer on the router table`,
+    );
+  }
   // Miter joins: a round axis arc around a sharp corner
   // gouges the chamfer corner diagonal (the cone drops
   // below both face planes); the mitered axis corner keeps
   // the cone tangent to both planes.
-  const segs = offsetLoop(loops[0]!, axisOffset, { join: "miter" });
+  const segs = offsetLoop(loops[0]!, pocketRing ? -axisOffset : axisOffset, { join: "miter" });
   if (!segs || !segs.length) {
     fail(
       "chamfer_offset_failed",
@@ -5327,7 +5413,7 @@ export function buildChamfer(
     skipped: [],
     notes: [
       `chamfer V-bit ${angle}° dia ${tool.dia_mm} mm; width ${width} mm, height ${height} mm, ` +
-      `axis offset ${axisOffset.toFixed(2)} mm outward from the top contour, tip ${margin} mm below the chamfer bottom`,
+      `axis offset ${axisOffset.toFixed(2)} mm ${pocketRing ? "inward from the pocket-rim contour" : "outward from the top contour"}, tip ${margin} mm below the chamfer bottom`,
     ],
   }];
 }
@@ -7884,12 +7970,17 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       else if (pl.operation === "chamfer") {
         // Edge chamfer (v428chamferdetect top,
-        // v428chamfersideb bottom): a top chamfer flies
-        // side A only, a bottom chamfer flies side B only
-        // (mirrored through the flip datum, tip below the
-        // chamfer bottom in the flipped frame). Any other
-        // pairing is a stored/hand-edited job refusing by
-        // name — never a chamfer cut from the wrong setup.
+        // v428chamfersideb bottom, v428circularchamfer
+        // circular ring): a top chamfer flies side A only,
+        // a bottom chamfer flies side B only (mirrored
+        // through the flip datum, tip below the chamfer
+        // bottom in the flipped frame). Any other pairing
+        // is a stored/hand-edited job refusing by name —
+        // never a chamfer cut from the wrong setup.
+        // Neighbour/clamp groove collisions refuse in
+        // buildChamfer from the ctx below (clamps mirrored
+        // back into the side-A frame for a bottom chamfer);
+        // an outer ring also checks the profile tab band.
         const edge = (jl.est?.chamfer_edge as unknown as { edge?: string } | undefined)?.edge ?? "top";
         if (jl.side === "bottom") {
           fail("chamfer_side_b_unsupported", `Chamfer layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom chamfer carries its contour in the DXF and flies as a plan side-B layer; re-plan from the STEP`);
@@ -7900,61 +7991,30 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (edge !== "bottom" && pl.side === "B") {
           fail("chamfer_side_b_unsupported", `Top-edge chamfer layer ${jl.layer} is marked side-B — a top chamfer flies from side A only`);
         }
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const chamferCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts
+            .filter((ko) => ko.name !== jl.part)
+            .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            const [x, y] = edge === "bottom" && sheet
+              ? mirrorPoint(sheet, c.x_mm, c.y_mm)
+              : [c.x_mm, c.y_mm];
+            return [{ id: String(c.clamp_id ?? "?"), x, y, w, d }];
+          }),
+        };
         if (edge === "bottom") {
           if (!sheet) {
             fail("chamfer_bottom_no_flip", `Bottom-edge chamfer layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or chamfer on the router table`);
           }
-          // Hostile collisions in the side-A sheet frame
-          // (the groove mirrors with the contour): a
-          // neighbour part outline or a mirrored clamp
-          // footprint inside the groove's outer reach
-          // (axis offset + cone radius at the face plane,
-          // from the bottom contour) would be cut.
-          const rec = jl.est!.chamfer_edge as unknown as {
-            width_mm: number; height_mm: number; tip_margin_mm: number;
-            included_angle_deg: number;
-          };
-          const tanHalf = Math.tan(((tool.angle_deg ?? rec.included_angle_deg) / 2) * Math.PI / 180);
-          const reach = rec.tip_margin_mm * tanHalf +
-            Math.max(rec.height_mm * tanHalf, rec.width_mm) +
-            (rec.height_mm + rec.tip_margin_mm) * tanHalf;
-          const contour = cutLoops[0];
-          if (contour) {
-            for (const ko of keepOuts) {
-              if (ko.name === jl.part) continue;
-              const hit = ko.loops.some((lp) =>
-                lp.pts.some(
-                  (pt) => distToLoopExact(pt, contour) < reach - 1e-9,
-                ),
-              );
-              if (hit) {
-                fail("chamfer_neighbour_collision", `Bottom-edge chamfer layer ${jl.layer}: the V-bit groove reaches ${reach.toFixed(2)} mm from the bottom contour and neighbour part ${ko.name} stands inside that reach — move the parts apart, shrink the chamfer, or chamfer on the router table`);
-              }
-            }
-            const wh = (job.workholding ?? null) as {
-              clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
-            } | null;
-            for (const c of wh?.clamps ?? []) {
-              if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") continue;
-              if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) continue;
-              const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
-              const cw = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
-              const cd = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
-              // Re-clamp position after the flip, mirrored
-              // back into the side-A frame for the check.
-              const [mx, my] = mirrorPoint(sheet!, c.x_mm, c.y_mm);
-              let hit = false;
-              for (let fx = -cw / 2; fx <= cw / 2 + 1e-9 && !hit; fx += Math.max(1, cw / 8)) {
-                for (let fy = -cd / 2; fy <= cd / 2 + 1e-9 && !hit; fy += Math.max(1, cd / 8)) {
-                  if (distToLoopExact({ x: mx + fx, y: my + fy }, contour) < reach - 1e-9) hit = true;
-                }
-              }
-              if (hit) {
-                fail("chamfer_clamp_collision", `Bottom-edge chamfer layer ${jl.layer}: the V-bit groove reaches ${reach.toFixed(2)} mm from the bottom contour and mirrored clamp ${String(c.clamp_id ?? "?")} at (${mx},${my}) stands inside that reach — move the clamp in guides or chamfer on the router table`);
-              }
-            }
-          }
-          made = buildChamfer(jl, pl, tool, bPart, clearanceZ, cutLoops);
+          made = buildChamfer(jl, pl, tool, bPart, clearanceZ, cutLoops, chamferCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
@@ -7963,7 +8023,17 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             );
           }
         } else {
-          made = buildChamfer(jl, pl, tool, part, clearanceZ, cutLoops);
+          const profilePlan = planLayers.find((q) => {
+            const ql = layerByName.get(q.layer);
+            return q.operation === "profile" && q.tabs &&
+              (ql?.part ?? null) === (jl.part ?? null);
+          });
+          if (profilePlan?.tabs) {
+            chamferCtx.tabThicknessMm = profilePlan.tabs.thickness_mm;
+            chamferCtx.partThicknessMm =
+              layerByName.get(profilePlan.layer)?.cut_depth;
+          }
+          made = buildChamfer(jl, pl, tool, part, clearanceZ, cutLoops, chamferCtx);
         }
       }
       else if (pl.operation === "countersink") {

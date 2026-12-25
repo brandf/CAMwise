@@ -26511,8 +26511,14 @@ export function estChamfer(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   const axisOffset = margin * tanHalf + Math.max(height * tanHalf, width);
   const depth = height + margin;
   const gap = clearanceGapMm(L, st);
+  // Pocket-rim ring (v428circularchamfer): the axis path
+  // shrinks by the offset instead of growing.
+  const axisPerim = Math.max(
+    0,
+    perim + (ch?.ring === "pocket" ? -2 : 2) * Math.PI * axisOffset,
+  );
   return (
-    (perim + 2 * Math.PI * axisOffset) / feed +
+    axisPerim / feed +
     (gap + depth) / plunge +
     (gap + depth) / 50
   );
