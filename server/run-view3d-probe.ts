@@ -33,6 +33,7 @@
 import { join } from "node:path";
 import { $ } from "bun";
 import { launchChromeE2e, type ChromeE2e } from "./chrome-e2e";
+import { applyView3dParityFixture } from "./view3d-parity-fixture";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -111,12 +112,7 @@ async function main() {
   // from (15,6)+(144,75) to (135,6)+(15,84) on Nov 25, 2026; the
   // Nov 25 layout change moved it again to (145,6)+(15,84); the
   // V3.16 contact-balance greedy moved it to (70,6)+(125,84)).
-  const parityHome = join(
-    REPO, "..", "goals", "onshape-to-vcarve-2-5d-automation",
-    "hidden_files", "parity_2026-11-23", "home",
-  );
-  await $`cp ${join(parityHome, "machine.json")} ${join(HOME, "machine.json")}`.quiet();
-  await $`cp ${join(parityHome, "clamps.json")} ${join(HOME, "clamps.json")}`.quiet();
+  await applyView3dParityFixture(HOME, REPO);
   const guides = await $`bun camwise.ts guides ${jobDir} --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (guides.exitCode !== 0) {
