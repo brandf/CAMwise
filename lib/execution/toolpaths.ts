@@ -2282,6 +2282,173 @@ function restCornerRuns(
   return { runs: valid, runLenMm, contourLenMm };
 }
 
+/** Disc-safe centre keep (v428em1cavityrest): the tool
+ * centre stays inside the pocket void and at least
+ * toolR-0.01 from every boundary (outer wall + islands),
+ * so the disc never gouges wall or island. Island
+ * contours offset outward by wallOff fly unclipped today
+ * and cross the wall/other islands wherever the passage
+ * is narrower than the tool (kookabus cavity bulk
+ * EM9.53: centre 0.005 mm from the boundary, rib
+ * destroyed) — the rings are island-clipped
+ * (pocketRings), the contour pass was not. Clipping to
+ * disc-safe runs is byte-identical where the contour
+ * already is disc-safe (clipRing returns it whole). */
+function discSafeKeep(
+  outer: PocketGeom["outers"][number],
+  toolR: number,
+): (p: Pt) => boolean {
+  const thr = toolR - 0.01;
+  return (p: Pt): boolean =>
+    pointInLoop(p, outer.pts) &&
+    distToLoopExact(p, outer.loop) >= thr &&
+    outer.islands.every(
+      (isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= thr,
+    );
+}
+
+/** Clip a contour to its disc-safe runs (1 mm lattice,
+ * exact-sample verified, 0.25 mm re-clip — the
+ * pocketRings island pattern). Returns [contour] whole
+ * when already disc-safe. */
+function clipDiscSafe(
+  contour: Seg[],
+  outer: PocketGeom["outers"][number],
+  toolR: number,
+): Seg[][] {
+  if (!outer.islands.length) return [contour];
+  const keep = discSafeKeep(outer, toolR);
+  const verified = (run: Seg[]): boolean => {
+    for (const s of run) {
+      const len = segLength(s);
+      const n = Math.max(1, Math.ceil(len / 0.25));
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const p = s.kind === "line"
+          ? { x: s.p1.x + (s.p2.x - s.p1.x) * t, y: s.p1.y + (s.p2.y - s.p1.y) * t }
+          : {
+              x: s.c.x + s.r * Math.cos(s.a0 + (norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU) * (s.ccw ? t : -t)),
+              y: s.c.y + s.r * Math.sin(s.a0 + (norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU) * (s.ccw ? t : -t)),
+            };
+        if (!keep(p)) return false;
+      }
+    }
+    return true;
+  };
+  const out: Seg[][] = [];
+  for (const run of clipRing(contour, keep, 1)) {
+    if (run === contour || verified(run)) { out.push(run); continue; }
+    for (const r2 of clipRing(run, keep, 0.25)) {
+      if (verified(r2)) out.push(r2);
+    }
+  }
+  return out;
+}
+
+/** Cavity rest runs (v428em1cavityrest): the rest tool's
+ * ring/contour runs whose disc cuts stock the bulk
+ * tool's centre-path sweep did not cover — exact disc
+ * coverage against the bulk centre path (bulk rings at
+ * bulk stepover + disc-safe-clipped bulk island
+ * contours, the path the bulk entry flies), the
+ * restcorneronly keep test generalized from wall
+ * contour to clearing rings: a rest centre flies when
+ * some point of its disc inside the void lies farther
+ * than bulkR from every bulk centre segment. Along a
+ * straight wall the rest disc is a subset of the bulk
+ * sweep and the run drops; in a passage narrower than
+ * the bulk disc no bulk centre enters and the run
+ * stands. Returns runs + lengths for the entry note. */
+function cavityRestRuns(
+  outer: PocketGeom["outers"][number],
+  restItems: Seg[][],
+  bulkR: number,
+  bulkStepover: number,
+  toolR: number,
+): { runs: Seg[][]; runLenMm: number; totalLenMm: number } {
+  // Bulk centre path segments (arcs chorded at <=1 mm).
+  const bulkSegs: [number, number, number, number][] = [];
+  const addPath = (segs: Seg[]) => {
+    for (const s of segs) {
+      const all = segPoints(
+        s,
+        s.kind === "line"
+          ? 5
+          : Math.max(0.5, Math.min(10, (1 / Math.max(s.r, 0.1)) * (180 / Math.PI))),
+      );
+      for (let i = 0; i + 1 < all.length; i++) {
+        bulkSegs.push([all[i]!.x, all[i]!.y, all[i + 1]!.x, all[i + 1]!.y]);
+      }
+    }
+  };
+  const bulkRings = pocketRings(outer, bulkR, bulkStepover, bulkR);
+  for (const item of bulkRings.rings) {
+    if (item.segs) addPath(item.segs);
+    else for (const run of item.runs) addPath(run);
+  }
+  for (const isl of outer.islands) {
+    const ic = offsetLoop(cleanLoop(isl.loop), bulkR);
+    if (!ic) continue;
+    for (const run of clipDiscSafe(ic, outer, bulkR)) addPath(run);
+  }
+  // Bucket index: segments inserted into every cell their
+  // bbox expanded by bulkR+0.02 overlaps.
+  const cell = Math.max(bulkR + toolR, 2);
+  const buckets = new Map<string, [number, number, number, number][]>();
+  const reach = bulkR + 0.02;
+  for (const s of bulkSegs) {
+    const cx0 = Math.floor((Math.min(s[0], s[2]) - reach) / cell);
+    const cx1 = Math.floor((Math.max(s[0], s[2]) + reach) / cell);
+    const cy0 = Math.floor((Math.min(s[1], s[3]) - reach) / cell);
+    const cy1 = Math.floor((Math.max(s[1], s[3]) + reach) / cell);
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const k = `${cx},${cy}`;
+        let arr = buckets.get(k);
+        if (!arr) buckets.set(k, (arr = []));
+        arr.push(s);
+      }
+    }
+  }
+  const distToBulk = (q: Pt): number => {
+    const cand = buckets.get(
+      `${Math.floor(q.x / cell)},${Math.floor(q.y / cell)}`,
+    ) ?? [];
+    let d = Infinity;
+    for (const [ax, ay, bx, by] of cand) {
+      const dx = bx - ax, dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((q.x - ax) * dx + (q.y - ay) * dy) / l2))
+        : 0;
+      d = Math.min(d, Math.hypot(q.x - (ax + t * dx), q.y - (ay + t * dy)));
+      if (d <= bulkR) break;
+    }
+    return d;
+  };
+  const insideVoid = (q: Pt): boolean =>
+    pointInLoop(q, outer.pts) &&
+    outer.islands.every((isl) => !pointInLoop(q, isl.pts));
+  const keep = (p: Pt): boolean => {
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * TAU;
+      const q = { x: p.x + toolR * Math.cos(a), y: p.y + toolR * Math.sin(a) };
+      if (insideVoid(q) && distToBulk(q) > bulkR + 0.01) return true;
+    }
+    return false;
+  };
+  const runs: Seg[][] = [];
+  let runLenMm = 0, totalLenMm = 0;
+  for (const item of restItems) {
+    totalLenMm += contourLength(item);
+    for (const run of clipRing(item, keep, 1)) {
+      runs.push(run);
+      runLenMm += contourLength(run);
+    }
+  }
+  return { runs, runLenMm, totalLenMm };
+}
+
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
@@ -2324,6 +2491,29 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     fail("adaptive_clearing_invalid",
       `plan layer ${layer.layer} clearing ${JSON.stringify(clearingRaw)} is not a known clearing strategy (only "adaptive")`);
   const adaptive = clearingRaw === "adaptive" && !isFinish;
+  // Cavity bulk+rest (v428em1cavityrest): plan.cavity_rest
+  // on the rest entry flies only residual runs the bulk
+  // disc sweep did not cover (cavityRestRuns). A bogus
+  // record (bulk dia at/below the rest tool, non-finite
+  // dia/stepover) falls back to whole-pocket clearing,
+  // named in the entry note — the safe form. Adaptive
+  // morph never combines with a rest entry.
+  const cavityRestRaw = (plan as { cavity_rest?: unknown }).cavity_rest as
+    | { bulk_tool_id?: unknown; bulk_dia_mm?: unknown; bulk_stepover_mm?: unknown }
+    | undefined;
+  const cavityRestValid =
+    cavityRestRaw !== undefined &&
+    !isFinish &&
+    typeof cavityRestRaw.bulk_dia_mm === "number" &&
+    Number.isFinite(cavityRestRaw.bulk_dia_mm) &&
+    cavityRestRaw.bulk_dia_mm > tool.dia_mm &&
+    typeof cavityRestRaw.bulk_stepover_mm === "number" &&
+    Number.isFinite(cavityRestRaw.bulk_stepover_mm) &&
+    cavityRestRaw.bulk_stepover_mm > 0;
+  const cavityRestFallbackNote =
+    cavityRestRaw !== undefined && !cavityRestValid
+      ? `cavity rest fallback: bogus cavity_rest record (bulk_dia_mm ${JSON.stringify(cavityRestRaw.bulk_dia_mm)} vs rest tool dia ${tool.dia_mm} mm, bulk_stepover_mm ${JSON.stringify(cavityRestRaw.bulk_stepover_mm)}) — whole pocket cleared`
+      : null;
   const engagementMm = plan.adaptive_engagement_mm ?? stepover;
   if (adaptive && (!Number.isFinite(engagementMm) || engagementMm <= 0 || engagementMm > tool.dia_mm))
     fail("adaptive_engagement_invalid",
@@ -2518,7 +2708,9 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       const fallback = (reason: string) =>
         adaptiveNotes.push(
           `adaptive clearing fallback (conventional rings) loop ${oi}: ${reason}`);
-      if ((plan.floor_stock_mm ?? 0) > 0)
+      if (cavityRestValid)
+        fallback("cavity rest entry flies residual runs, not a morph spiral");
+      else if ((plan.floor_stock_mm ?? 0) > 0)
         fallback("floor stock for a bull-nose finish (wall ring stops above the floor)");
       else if (overcut > 0)
         fallback(`tool wider than the pocket (overcut ${r3(overcut)} mm/side, engagement unavoidable)`);
@@ -2577,6 +2769,47 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         }
       }
     }
+    // Island contours, disc-safe-clipped once (Z-independent,
+    // v428em1cavityrest): the outward offset contour crosses
+    // wall/other islands where the passage is narrower than
+    // the tool; clipped runs keep the disc off every
+    // boundary. Whole contour unchanged where already
+    // disc-safe; a deliberate overcut pocket keeps its
+    // declared overcut contour unclipped. Null = vanished
+    // offset (island_too_small, recorded per level).
+    const islandContours = o.islands.map((isl) => {
+      const ic = offsetLoop(cleanLoop(isl.loop), wallOff);
+      if (!ic) return null;
+      const rev = islandContour(ic, oi);
+      const contourRuns =
+        overcut > 0 ? [rev] : clipDiscSafe(rev, o, toolR);
+      return {
+        rev,
+        runs: contourRuns,
+        clipped: !(contourRuns.length === 1 && contourRuns[0] === rev),
+      };
+    });
+    // Cavity rest runs for this outer loop: rest rings (or
+    // filled-loop runs) + island contour runs, filtered to
+    // residual the bulk sweep did not cover.
+    let cavityRest: ReturnType<typeof cavityRestRuns> | null = null;
+    if (cavityRestValid && !adaptiveMorph) {
+      const restItems: Seg[][] = rough.filled
+        ? runs.map((r) => r.run)
+        : rough.rings.flatMap((item) =>
+            item.segs ? [item.segs] : item.runs,
+          );
+      for (const ic of islandContours) {
+        if (ic) restItems.push(...ic.runs);
+      }
+      cavityRest = cavityRestRuns(
+        o,
+        restItems,
+        (cavityRestRaw!.bulk_dia_mm as number) / 2,
+        cavityRestRaw!.bulk_stepover_mm as number,
+        toolR,
+      );
+    }
     return {
       outer: o,
       wallOff,
@@ -2586,6 +2819,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       runs,
       ledgeDropped,
       adaptiveMorph,
+      islandContours,
+      cavityRest,
     };
   });
   // F13: aggregate the fired step overcuts across this layer's
@@ -2695,6 +2930,23 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     );
   };
   const hasInnerRing = ringSets.some((rs) => rs.rough.rings.some((item) => item.k >= 1));
+  // Cavity rest / island-clip entry notes (v428em1cavityrest).
+  const cavityRestNote = cavityRestValid
+    ? (() => {
+        const runs = ringSets.reduce(
+          (s, rs) => s + (rs.cavityRest?.runs.length ?? 0), 0);
+        const runLen = ringSets.reduce(
+          (s, rs) => s + (rs.cavityRest?.runLenMm ?? 0), 0);
+        const totalLen = ringSets.reduce(
+          (s, rs) => s + (rs.cavityRest?.totalLenMm ?? 0), 0);
+        return `cavity rest: ${runs} residual run(s), ${runLen.toFixed(1)} mm of ${totalLen.toFixed(1)} mm ring/contour length — bulk ${String(cavityRestRaw!.bulk_tool_id ?? "")} disc sweep covered the rest, exact disc-coverage keep test`;
+      })()
+    : null;
+  const clippedContours = ringSets.reduce(
+    (s, rs) => s + rs.islandContours.filter((ic) => ic?.clipped).length, 0);
+  const islandClipNote = clippedContours > 0 && !isFinish
+    ? `island contour disc-safe clip: ${clippedContours} island contour(s) clipped to runs keeping the disc off wall/islands (passage narrower than tool ${tool.id})`
+    : null;
   const levelDescs: { levelZ: number; li: number; innerOnly: boolean; bottomZ: number }[] =
     levels.map((levelZ, li) => ({ levelZ, li, innerOnly: false, bottomZ: zBot }));
   if (floorStock > 0 && hasInnerRing && levels.length > 0) {
@@ -2707,7 +2959,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
-      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote, ...adaptiveNotes].filter((n): n is string => n !== null) : [],
+      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote, cavityRestFallbackNote, cavityRestNote, islandClipNote, ...adaptiveNotes].filter((n): n is string => n !== null) : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
@@ -2724,6 +2976,34 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       const oi = geom.outers.indexOf(rs.outer);
       const rings = rs.rough.rings;
       if (!rings.length) continue;
+      if (rs.cavityRest) {
+        // Cavity rest entry (v428em1cavityrest): only the
+        // residual runs fly, each entered from clearance
+        // with a ramp + backward flat (the island-clipped
+        // run form — a forward chord could cross the
+        // island/wall the run was clipped to avoid). The
+        // ramp column at a run start sits in stock the
+        // previous rest level cleared (same runs every
+        // level) or, first level, ramps down the residual
+        // run itself, never a straight plunge.
+        if (!rs.cavityRest.runs.length) {
+          entry.skipped.push({
+            loop: oi, reason: "rest_contour_covered",
+            detail: `cavity rest: bulk disc sweep already covers this loop (tool ${tool.id}); no residual run to fly`,
+          });
+        }
+        for (const run of rs.cavityRest.runs) {
+          const start = segStart(run[0]);
+          if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+          entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
+          entry.moves.push(mvFeed(start.x, start.y, entryZ));
+          entry.moves.push(...contourMoves(run, entryZ, levelZ));
+          entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
+          cur = start;
+        }
+        continue;
+      }
       if (rs.adaptiveMorph) {
         // Adaptive morph spiral (v428adaptiveclear): ramp down
         // over the first two turns (wall ring + first morph
@@ -2861,11 +3141,20 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // Floor level: the feed chord itself must keep the
               // island fillet clearance, else re-enter below.
               (!innerOnly || !rs.outer.islands.length ||
-                ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + floorStock) >= toolR + floorStock - 0.01)) {
+                ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + floorStock) >= toolR + floorStock - 0.01) &&
+              // Disc-safe chord (v428em1cavityrest): the link
+              // feed between rings must keep the disc off
+              // islands and wall, else re-enter from clearance.
+              // A deliberate overcut pocket keeps its declared
+              // overcut link.
+              ((plan.overcut_mm_per_side ?? 0) > 0 || !rs.outer.islands.length ||
+                (ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR) >= toolR - 0.01 &&
+                  chordBoundaryGap(cur, start, rs.outer.loop) >= toolR - 0.01))) {
               entry.moves.push(mvFeed(start.x, start.y, levelZ)); // feed between rings at depth
               entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               cur = start;
-            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur) {
+            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur &&
+              (dist(cur, start) <= 0.001 || innerOnly)) {
               entry.moves.push(...contourMoves(itemSegs, levelZ, levelZ));
               cur = start;
             } else {
@@ -2953,29 +3242,36 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // fillet zone — v427bullnoseislandbase measured oopsie
         // 22.6 mm3, max depth 0.68, on the R2 island fixture).
         // The bull-nose finish contour shapes the island base.
-        for (const isl of innerOnly ? [] : rs.outer.islands) {
+        for (const ic of innerOnly ? [] : rs.islandContours) {
           // Island contour offset = the wall ring's wallOff
-          // (v428v25test16sim): with no overcut that is
-          // toolR + allowance exactly as before; in a B24
-          // overcut pocket it is toolR + allowance - overcut
-          // - 0.01, so the disc overcuts the island by the
-          // declared amount instead of sitting tangent to it
-          // and pushing a second overcut past the opposite
-          // wall (container annulus: disc r24.32 vs declared
-          // r23.66, 37,572 false-or-real gouge columns once
-          // the profile deferred to side B).
-          const ic = offsetLoop(cleanLoop(isl.loop), rs.wallOff);
+          // (v428v25test16sim B24 overcut rule), precomputed
+          // disc-safe-clipped (v428em1cavityrest): a contour
+          // crossing wall/islands where the passage is
+          // narrower than the tool flies only its disc-safe
+          // runs, ramp + backward flat per run; whole
+          // contour byte-identical where already disc-safe.
           if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${rs.wallOff.toFixed(3)} mm vanished` }); continue; }
-          const rev = islandContour(ic, oi);
-          const ns = segStart(rev[0]);
-          if (cur && dist(cur, ns) > 0.001) {
-            const entryZ = enterRingFromClearance(ns, true);
-            entry.moves.push(...contourMoves(rev, entryZ, levelZ));
-            entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+          if (!ic.clipped) {
+            const rev = ic.rev;
+            const ns = segStart(rev[0]);
+            if (cur && dist(cur, ns) > 0.001) {
+              const entryZ = enterRingFromClearance(ns, true);
+              entry.moves.push(...contourMoves(rev, entryZ, levelZ));
+              entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+            } else {
+              entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+            }
+            cur = ns;
           } else {
-            entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+            for (const run of ic.runs) {
+              const start = segStart(run[0]);
+              const entryZ = enterRingFromClearance(start, true);
+              entry.moves.push(...contourMoves(run, entryZ, levelZ));
+              entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
+              cur = start;
+            }
           }
-          cur = ns; lastWasRun = false;
+          lastWasRun = false;
         }
         continue;
       }
@@ -3085,24 +3381,28 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // branch: the island contour is the island's wall ring and
       // stops at the floor stock; the bull-nose finish shapes
       // the island-base fillet.
-      for (const isl of innerOnly ? [] : rs.outer.islands) {
-        // Island contour offset = wallOff, as in the unfilled
-        // branch (v428v25test16sim B24 overcut rule).
-        const ic = offsetLoop(cleanLoop(isl.loop), rs.wallOff);
+      for (const ic of innerOnly ? [] : rs.islandContours) {
+        // Island contour offset = wallOff, disc-safe-clipped
+        // precomputed, as in the unfilled branch
+        // (v428em1cavityrest).
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${rs.wallOff.toFixed(3)} mm vanished` }); continue; }
-        const rev = islandContour(ic, oi);
-        const ns = segStart(rev[0]);
-        if (cur && dist(cur, ns) > 0.001) {
-          entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
-          entry.moves.push(mvRapid(ns.x, ns.y, clearanceZ));
-          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
-          entry.moves.push(mvFeed(ns.x, ns.y, entryZ));
-          entry.moves.push(...contourMoves(rev, entryZ, levelZ));
-          entry.moves.push(...contourMoves(rev, levelZ, levelZ));
-        } else {
-          entry.moves.push(...contourMoves(rev, levelZ, levelZ));
-        }
-        cur = ns;
+        const enterRun = (run: Seg[]) => {
+          const ns = segStart(run[0]);
+          if (cur && dist(cur, ns) > 0.001) {
+            entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+            entry.moves.push(mvRapid(ns.x, ns.y, clearanceZ));
+            const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
+            entry.moves.push(mvFeed(ns.x, ns.y, entryZ));
+            entry.moves.push(...contourMoves(run, entryZ, levelZ));
+            entry.moves.push(...contourMoves(
+              ic.clipped ? reverseContour(run) : run, levelZ, levelZ));
+          } else {
+            entry.moves.push(...contourMoves(run, levelZ, levelZ));
+          }
+          cur = ns;
+        };
+        if (!ic.clipped) enterRun(ic.rev);
+        else for (const run of ic.runs) enterRun(run);
       }
     }
     if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));

@@ -2687,6 +2687,30 @@ export interface PlanLayerRest {
   corner_radius_after_mm: number;
 }
 
+/** Cavity bulk+rest record (v428em1cavityrest): present
+ * only on the rest entry of a split island cavity (side-B
+ * synthesis) — a bulk tool sized to the inscribed width
+ * clears the interior first (kind "rough", same layer,
+ * ordered before), this entry's clearance-sized tool
+ * flies only the residual runs the bulk disc sweep did
+ * not cover. The generator derives the bulk centre path
+ * from bulk_dia_mm/bulk_stepover_mm and keeps rest runs
+ * by exact disc coverage; a bogus record (bulk dia at or
+ * below the rest tool, non-finite) falls back to the
+ * whole-pocket clearing, named in the entry note — the
+ * safe form, never a silent partial cut. residual_area_mm2
+ * is the planner's grid erosion/dilation estimate that
+ * priced the split; clearance_mm/inscribed_mm are the
+ * census measurements that forced the small tool. */
+export interface PlanLayerCavityRest {
+  bulk_tool_id: string;
+  bulk_dia_mm: number;
+  bulk_stepover_mm: number;
+  residual_area_mm2: number;
+  clearance_mm: number;
+  inscribed_mm: number;
+}
+
 /** A rest region the planner derived but did not fly
  * (v428restcorners): named on the plan, never silent,
  * never gouged. Present with rest_machining on and an
@@ -2781,6 +2805,10 @@ export interface PlanLayer {
    * toolplan.rest_machining; absent = no rest pass,
    * byte-identical to before. */
   rest?: PlanLayerRest;
+  /** Cavity bulk+rest record (v428em1cavityrest): present
+   * only on the rest entry of a split island cavity;
+   * absent = single-tool pocket, byte-identical. */
+  cavity_rest?: PlanLayerCavityRest;
   tabs: PlanLayerTabs | null;
   note: string;
   /** Setup this layer flies in (v428sidebtoolpaths, F2c):

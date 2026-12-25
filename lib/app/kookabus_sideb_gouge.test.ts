@@ -191,9 +191,14 @@ describe("v428kookabussidebgouge fresh enclosure side-B gouge", () => {
     const tabOp = profileOps.find((o: Obj) => o.tabs);
     expect(tabOp).toBeDefined();
     expect(tabOp.moves.some((m: Obj) => m.t !== "rapid" && Math.abs(m.z - 13) < 0.01)).toBe(true);
-    // Cavity tool fits the boss-island clearance (boss to
-    // south cavity wall = 4 mm): never a disc that gouges
-    // the island, no island_too_small skip.
+    // Cavity rest tool fits the boss-island clearance
+    // (boss to south cavity wall = 4 mm): never a disc
+    // that gouges the island, no island_too_small skip.
+    // v428em1cavityrest: the cavity splits bulk+rest —
+    // a larger bulk tool may fly only as the rough entry
+    // of a cavity_rest split (disc-safe clipped island
+    // contours; sim pass below is the gouge proof), and
+    // the clearance-sized rest tool must still fly.
     const cavityOps = job.toolpaths.operations.filter(
       (o: Obj) => o.side === "B" && o.operation === "pocket" &&
         job.layers.find((l: Obj) => l.layer === o.layer)?.part === short.name &&
@@ -205,8 +210,20 @@ describe("v428kookabussidebgouge fresh enclosure side-B gouge", () => {
         .find((p: Obj) => p.id === job.tool_plan.chosen)
         .tools.map((t: Obj) => [t.id, t]),
     );
+    const chosenPlan = job.tool_plan.plans.find(
+      (p: Obj) => p.id === job.tool_plan.chosen);
+    const cavityDias = cavityOps.map(
+      (o: Obj) => (tools.get(o.tool_id) as Obj).dia_mm as number);
+    expect(Math.min(...cavityDias)).toBeLessThanOrEqual(4.001);
     for (const op of cavityOps) {
-      expect((tools.get(op.tool_id) as Obj).dia_mm).toBeLessThanOrEqual(4.001);
+      const dia = (tools.get(op.tool_id) as Obj).dia_mm as number;
+      if (dia > 4.001) {
+        const entries = chosenPlan.layers.filter(
+          (l: Obj) => l.layer === op.layer);
+        expect(entries.some(
+          (l: Obj) => l.kind === "rough" && l.tool_id === op.tool_id)).toBe(true);
+        expect(entries.some((l: Obj) => l.cavity_rest)).toBe(true);
+      }
       expect(JSON.stringify(op.skipped ?? [])).not.toContain("island_too_small");
     }
     // Full verdict: check A gouge 0, side-B pass, residual

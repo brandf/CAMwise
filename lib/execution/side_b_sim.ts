@@ -541,8 +541,20 @@ function verifySideBSimFrame(
 
   // ---- check B overlay in the side-A frame ----
   const toolRadiusForLayer = (layer: string): number => {
-    const op = ops.find((o) => o.layer === layer && o.moves?.length);
-    return op ? prep.tools.get(op.tool_id)?.radiusMm ?? 0 : 0;
+    // Reachable-floor fillet radius = the SMALLEST tool that
+    // flies the layer: a bulk+rest split (v428em1cavityrest)
+    // flies the bulk tool first and the rest tool reaches the
+    // sharp corner wedges the bulk disc cannot — filleting at
+    // the first (bulk) radius read the rest tool's correct
+    // corner clearing as stock_oopsie (measured 41.4 mm³ on
+    // the synthetic split enclosure, base single-tool clean).
+    let r = 0;
+    for (const o of ops) {
+      if (o.layer !== layer || !o.moves?.length) continue;
+      const tr = prep.tools.get(o.tool_id)?.radiusMm ?? 0;
+      if (tr > 0 && (r === 0 || tr < r)) r = tr;
+    }
+    return r;
   };
   const transformedLayers: JobLayerGeometry[] = [];
   for (const l of loaded.layers) {

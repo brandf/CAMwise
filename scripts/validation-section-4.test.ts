@@ -910,6 +910,13 @@ describe("VALIDATION.md §4 regressions", () => {
         ),
       ).toEqual([
         "FLIP_REGISTRATION_D6.00",
+        // v428em1cavityrest: EM3.17 bulk group (P02 cavity
+        // bulk + D10.12 now EM3.17 + drills) flies first.
+        "P02_P02__SIDE_B_POCKET_D10.12",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
+        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
         "P01_P01__SIDE_B_POCKET_D2.20",
         "P01_P01__SIDE_B_POCKET_D2.20_2",
         "P01_P01__SIDE_B_POCKET_D2.20_3",
@@ -931,11 +938,6 @@ describe("VALIDATION.md §4 regressions", () => {
         "P02_P02__SIDE_B_POCKET_D7.40_6",
         "P02_P02__SIDE_B_POCKET_D7.40_7",
         "P02_P02__SIDE_B_POCKET_D7.70",
-        "P02_P02__SIDE_B_POCKET_D10.12",
-        "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
-        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
-        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
-        "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
       ]);
       // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material
       // given); no SIDE-B POCKET NOT FLOWN (F2e flies all
@@ -959,7 +961,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(planA.tools.map((t: any) => t.id)).toEqual([
         "EM9.53", "EM0.50", "EM1.00", "EM4.76", "EM1.59", "EM3.17",
       ]);
-      expect(planA.tool_changes).toBe(8);
+      expect(planA.tool_changes).toBe(9); // v428em1cavityrest bulk group
       // Combined re-pin (rebase onto the entry-count tip cc25441):
       // entry-count moves Plan A 9680.1 -> 9643.0 (-37.1, D0.60
       // 9 entries/level instead of 11 contours; the D0.60 layer
@@ -1085,7 +1087,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // P03 D6.00 +6192.0, one fewer change -300;
       // cutting 108507.2 + changes 2400, == stages pin,
       // measured fresh CLI --mode full throwaway home).
-      expect(planA.total_seconds).toBe(110907.2);
+      // v428em1cavityrest re-pin: 110907.2 -> 33488.7
+      // (cavity bulk+rest split; decomposition at the
+      // stages pin, deltas add exactly).
+      expect(planA.total_seconds).toBe(33488.7);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

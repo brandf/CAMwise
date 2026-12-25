@@ -191,9 +191,13 @@ describe("classify prepass: fresh kookabus", () => {
     job = layout(ctx, job, {});
     job = plan(ctx, job, {});
     const chosen = job.tool_plan.plans.find((p) => p.id === job.tool_plan.chosen)!;
-    expect(chosen.cutting_seconds).toBeCloseTo(108507.2, 6);
-    expect(chosen.change_seconds).toBe(2400);
-    expect(chosen.layers.length).toBe(48);
+    // v428em1cavityrest: cavity bulk+rest split, cutting
+    // 108507.2 -> 30788.7, changes 2400 -> 2700, plan
+    // entries 48 -> 50 (two bulk entries; census layers
+    // still 48) — decomposition at the stages pin.
+    expect(chosen.cutting_seconds).toBeCloseTo(30788.7, 6);
+    expect(chosen.change_seconds).toBe(2700);
+    expect(chosen.layers.length).toBe(50);
     expect(job.parts.map((p) => p.stock.z_min)).toEqual([0, 0, 0]);
   }, 300_000);
 });

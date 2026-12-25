@@ -84,8 +84,8 @@ import { createKernelTeardown } from "../pipeline/kernel_teardown.ts";
 import { buildPocket } from "../execution/toolpaths.ts";
 import {
   bottomOutlineLoops, distToBottomOutline, pointInBottomOutline,
-  type BottomOutline,
 } from "../model/side_b.ts";
+import type { BottomOutline } from "../model/job.ts";
 import { cmdGcode, cmdGuides, cmdPlan, cmdToolpaths } from "./commands.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
 
@@ -323,25 +323,24 @@ describe("v428em1cavityrest synthetic enclosure e2e", () => {
       for (const c of cs) p = raw.getSubShapes(raw.fuse(p, c), "solid")[0];
       return p;
     };
-    // Enclosure 140x100x12, bottom cavity 120x84 ceiling
-    // z6, frame bars hanging to z3 (moat 6, bar 3.2),
-    // boss island z0..6 standing 1.2 off the south bar,
-    // top pocket. Cavity clearance 1.2 forces EM1.00
-    // whole-pocket today; bulk can clear the interior.
-    let part = cutAll(box(-70, -50, 0, 70, 50, 12), [
-      box(-60, -42, -1, 60, 42, 6),
+    // Enclosure 110x80x12, bottom cavity 94x64 ceiling
+    // z6, rib across the middle hanging to z3, boss island
+    // z0..6 standing 1.2 off the south wall, top pocket.
+    // Census splits the ceiling at the rib; the south face
+    // (boss island, clearance 1.2) forced EM1.00
+    // whole-pocket on base (20,007.2 s for that layer,
+    // side_b sim pass); bulk EM6.35 + rest EM1.00 split it.
+    let part = cutAll(box(-55, -40, 0, 55, 40, 12), [
+      box(-47, -32, -1, 47, 32, 6),
     ]);
     part = fuseAll(part, [
-      box(-50.8, -36, 3, 50.8, -32.8, 6),
-      box(-50.8, 32.8, 3, 50.8, 36, 6),
-      box(-54, -32.8, 3, -50.8, 32.8, 6),
-      box(50.8, -32.8, 3, 54, 32.8, 6),
-      box(-30, -31.6, 0, -24, -25.6, 6),
+      box(-47, -2, 3, 47, 2, 6),
+      box(-24, -30.8, 0, -18, -24.8, 6),
     ]);
-    part = cutAll(part, [box(-20, 10, 9, 20, 30, 13)]);
+    part = cutAll(part, [box(-16, 8, 9, 16, 24, 13)]);
     // Second plate: multi-part path censuses bottom
     // features + flip registration (single-part does not).
-    const plate = box(90, -50, 0, 150, 50, 12);
+    const plate = box(75, -40, 0, 135, 40, 12);
     step = join(root, "enclosure.step");
     writeFileSync(step, raw.exportStep(raw.makeCompound([part, plate])));
   }, 60_000);
@@ -352,13 +351,16 @@ describe("v428em1cavityrest synthetic enclosure e2e", () => {
   test("plan split -> guides -> toolpaths -> gcode verified -> sim gouge 0", async () => {
     const out = join(root, "enclosure-job");
     await teardown.track(
-      cmdPlan(ctx(), { step, out, material: "320x220x12" } as never));
+      cmdPlan(ctx(), { step, out, material: "240x140x12" } as never));
     let job = readJob(out);
     const chosen = job.tool_plan.plans.find(
       (p: Obj) => p.id === job.tool_plan.chosen);
-    // Census splits the ceiling into moat frame face +
-    // interior face (boss island, clearance 1.2): the
-    // interior face is the split cavity.
+    // Census splits the ceiling at the rib; the south face
+    // (boss island, clearance 1.2) is the split cavity.
+    // (Guides-fixture clamp overlaps the side-B work on this
+    // sheet — clamp_collision in the envelope, pre-existing
+    // fixture placement; the assertions below are gouge /
+    // side_b verdict / gcode verified.)
     const restEntry = chosen.layers.find((l: Obj) => l.cavity_rest);
     const cavity = restEntry
       ? chosen.layers.filter((l: Obj) => l.layer === restEntry.layer)

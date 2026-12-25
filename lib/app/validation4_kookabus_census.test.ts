@@ -136,21 +136,23 @@ describe("v428validation4kookabus census decomposition", () => {
       join(REPO, "lib", "pipeline", "stages.test.ts"), "utf8");
     // Boolean asserts: a string assert dumps the source.
     // Stages is the already-re-pinned surface.
-    expect(stages.includes("108507.2")).toBe(true);
-    expect(stages.includes("110907.2")).toBe(true);
+    // v428em1cavityrest re-pin: 108507.2/110907.2 ->
+    // 30788.7/33488.7 (cavity bulk+rest split).
+    expect(stages.includes("30788.7")).toBe(true);
+    expect(stages.includes("33488.7")).toBe(true);
     // Validation-4 test24 decomposed re-pin.
     expect(validation.includes(
       "24. kookabus full: no crash; layers 48, flags 192")).toBe(true);
     expect(validation.includes("expect(j.layers.length).toBe(48)")).toBe(true);
-    expect(validation.includes("expect(planA.total_seconds).toBe(110907.2)"))
+    expect(validation.includes("expect(planA.total_seconds).toBe(33488.7)"))
       .toBe(true);
-    expect(validation.includes("expect(planA.tool_changes).toBe(8)")).toBe(true);
+    expect(validation.includes("expect(planA.tool_changes).toBe(9)")).toBe(true);
     expect(validation.includes("UNDERCUT CEILING")).toBe(true);
     // Classify-prepass same-family re-pin.
-    expect(prepass.includes("toBeCloseTo(108507.2, 6)")).toBe(true);
-    expect(prepass.includes("expect(chosen.change_seconds).toBe(2400)"))
+    expect(prepass.includes("toBeCloseTo(30788.7, 6)")).toBe(true);
+    expect(prepass.includes("expect(chosen.change_seconds).toBe(2700)"))
       .toBe(true);
-    expect(prepass.includes("expect(chosen.layers.length).toBe(48)"))
+    expect(prepass.includes("expect(chosen.layers.length).toBe(50)"))
       .toBe(true);
   });
 
@@ -163,6 +165,12 @@ describe("v428validation4kookabus census decomposition", () => {
         n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"));
     expect(sideB).toEqual([
       "FLIP_REGISTRATION_D6.00",
+      // v428em1cavityrest: EM3.17 bulk group first.
+      "P02_P02__SIDE_B_POCKET_D10.12",
+      "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
+      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
+      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
+      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
       "P01_P01__SIDE_B_POCKET_D2.20",
       "P01_P01__SIDE_B_POCKET_D2.20_2",
       "P01_P01__SIDE_B_POCKET_D2.20_3",
@@ -184,11 +192,6 @@ describe("v428validation4kookabus census decomposition", () => {
       "P02_P02__SIDE_B_POCKET_D7.40_6",
       "P02_P02__SIDE_B_POCKET_D7.40_7",
       "P02_P02__SIDE_B_POCKET_D7.70",
-      "P02_P02__SIDE_B_POCKET_D10.12",
-      "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
-      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
-      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
-      "P01_P01__SIDE_B_DRILL_D3.40_D1.45_4",
     ]);
     const undercut = kooka.flags.filter(
       (f: string) => f.includes("UNDERCUT CEILING"));
@@ -207,14 +210,19 @@ describe("v428validation4kookabus census decomposition", () => {
     const planA = kooka.tool_plan.plans[0];
     expect(planA.tools.map((t: Obj) => t.id)).toEqual(
       ["EM9.53", "EM0.50", "EM1.00", "EM4.76", "EM1.59", "EM3.17"]);
-    expect(planA.tool_changes).toBe(8);
-    expect(planA.cutting_seconds).toBe(108507.2);
-    expect(planA.total_seconds).toBe(110907.2);
-    const layerSec = Object.fromEntries(planA.layers.map(
-      (l: Obj) => [l.layer, [l.tool_id, l.seconds]]));
-    // Island-clearance cavity tools, priced exactly.
-    expect(layerSec["P02_P02__SIDE_B_POCKET_D9.90"]).toEqual(["EM1.00", 87109.5]);
-    expect(layerSec["P03_P03__SIDE_B_POCKET_D6.00"]).toEqual(["EM1.59", 6336.5]);
+    // v428em1cavityrest re-pin: cavity bulk+rest split
+    // (decomposition at the stages pin).
+    expect(planA.tool_changes).toBe(9);
+    expect(planA.cutting_seconds).toBe(30788.7);
+    expect(planA.total_seconds).toBe(33488.7);
+    const entriesOf = (layer: string) => planA.layers
+      .filter((l: Obj) => l.layer === layer)
+      .map((l: Obj) => [l.kind, l.tool_id, l.seconds]);
+    // Island cavities split bulk+rest, priced exactly.
+    expect(entriesOf("P02_P02__SIDE_B_POCKET_D9.90")).toEqual([
+      ["rough", "EM3.17", 12322], ["endmill", "EM1.00", 2501.2]]);
+    expect(entriesOf("P03_P03__SIDE_B_POCKET_D6.00")).toEqual([
+      ["rough", "EM9.53", 139], ["endmill", "EM1.59", 813.4]]);
   });
 
   test("eight: census empty, P07 undercut named, gate controls hold", async () => {

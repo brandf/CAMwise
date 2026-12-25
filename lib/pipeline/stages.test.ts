@@ -573,7 +573,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 110907.2 s (side-B outline, undercut census)", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 33488.7 s (side-B outline, undercut census, cavity bulk+rest split)", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -689,8 +689,16 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // single-tool cavity price is the honest cost until
     // rest-machining splits rough/finish tools); changes
     // 2700 -> 2400 (EM9.53 side-B group gone).
-    expectClose(a.cutting_seconds, 108507.2, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 110907.2, 1e-6);
+    // v428em1cavityrest re-pin: island cavities split
+    // bulk+rest — P02 D9.90 EM3.17 bulk 12322 + EM1.00
+    // rest 2501.2 (was EM1.00 whole 87109.5, -72286.3),
+    // P03 D6.00 EM9.53 bulk 139 + EM1.59 rest 813.4 (was
+    // 6336.5, -5384.1), P02 D10.12 EM1.59 -> EM3.17
+    // (bulk tool now in plan) 158.8 -> 110.7 (-48.1);
+    // cutting 108507.2 -> 30788.7 (-77718.5 exact),
+    // changes 8 -> 9 (+300), total 110907.2 -> 33488.7.
+    expectClose(a.cutting_seconds, 30788.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 33488.7, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

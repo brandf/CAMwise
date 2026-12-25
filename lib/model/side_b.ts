@@ -541,3 +541,163 @@ export function bottomOutlineLoops(
   };
   return [loop(outline.outer, true), ...outline.inners.map((p) => loop(p, false))];
 }
+
+/** Cavity residual area estimate (v428em1cavityrest): the
+ * floor area a bulk disc of bulkDiaMm cannot cover —
+ * dilation(erosion(R), R) complement inside the outline,
+ * on a bounded grid (~120k cells, step 0.2-0.5 mm).
+ * Erosion threshold R-0.75*step and dilation R+0.5*step
+ * keep thin centreline channels (a 3.2 mm moat flown by
+ * EM3.17) from vanishing between grid points; the
+ * estimate ranks bulk candidates and prices the rest
+ * pass with a contour floor — flown residual is the
+ * generator's exact disc-coverage keep test, never this
+ * grid. Field cached per outline object (the validated
+ * outline is shared across candidate plans). */
+interface CavityField {
+  step: number;
+  nx: number;
+  ny: number;
+  inside: Uint8Array;
+  dist: Float32Array;
+}
+const cavityFields = new WeakMap<BottomOutline, CavityField>();
+
+function cavityField(
+  outline: BottomOutline,
+  fp: [number, number, number, number],
+): CavityField {
+  const hit = cavityFields.get(outline);
+  if (hit) return hit;
+  const [x1, y1, x2, y2] = fp;
+  const w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
+  const step = Math.max(0.2, Math.min(0.5, Math.sqrt((w * h) / 120000)));
+  const nx = Math.max(1, Math.ceil(w / step));
+  const ny = Math.max(1, Math.ceil(h / step));
+  const inside = new Uint8Array(nx * ny);
+  const polys = [outline.outer, ...outline.inners];
+  // Scanline fill: parity spans across outer+inners
+  // (inners disjoint and inside the outer — validated).
+  for (let j = 0; j < ny; j++) {
+    const yc = y1 + (j + 0.5) * step;
+    const xs: number[] = [];
+    for (const poly of polys) {
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, ay] = poly[i]!;
+        const [bx, by] = poly[(i + 1) % poly.length]!;
+        if ((ay <= yc && yc < by) || (by <= yc && yc < ay)) {
+          xs.push(ax + ((bx - ax) * (yc - ay)) / (by - ay));
+        }
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let s = 0; s + 1 < xs.length; s += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[s]! - x1) / step - 0.5));
+      const i1 = Math.min(nx - 1, Math.floor((xs[s + 1]! - x1) / step - 0.5));
+      for (let i = i0; i <= i1; i++) inside[j * nx + i] = 1;
+    }
+  }
+  // Distance to boundary, capped at 8 mm (largest bulk
+  // radius + tolerance), via segment buckets.
+  const CAP = 8;
+  const cell = CAP;
+  const buckets = new Map<string, [number, number, number, number][]>();
+  for (const poly of polys) {
+    for (let i = 0; i < poly.length; i++) {
+      const [ax, ay] = poly[i]!;
+      const [bx, by] = poly[(i + 1) % poly.length]!;
+      const seg: [number, number, number, number] = [ax, ay, bx, by];
+      const cx0 = Math.floor((Math.min(ax, bx) - CAP - x1) / cell);
+      const cx1 = Math.floor((Math.max(ax, bx) + CAP - x1) / cell);
+      const cy0 = Math.floor((Math.min(ay, by) - CAP - y1) / cell);
+      const cy1 = Math.floor((Math.max(ay, by) + CAP - y1) / cell);
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cy = cy0; cy <= cy1; cy++) {
+          const k = `${cx},${cy}`;
+          let arr = buckets.get(k);
+          if (!arr) buckets.set(k, (arr = []));
+          arr.push(seg);
+        }
+      }
+    }
+  }
+  const dist = new Float32Array(nx * ny).fill(CAP);
+  for (let j = 0; j < ny; j++) {
+    const yc = y1 + (j + 0.5) * step;
+    for (let i = 0; i < nx; i++) {
+      if (!inside[j * nx + i]) continue;
+      const xc = x1 + (i + 0.5) * step;
+      const cand = buckets.get(
+        `${Math.floor((xc - x1) / cell)},${Math.floor((yc - y1) / cell)}`,
+      ) ?? [];
+      let d2 = CAP * CAP;
+      for (const [ax, ay, bx, by] of cand) {
+        // Bbox precheck against the current best.
+        const d = Math.sqrt(d2);
+        if (xc < Math.min(ax, bx) - d || xc > Math.max(ax, bx) + d ||
+            yc < Math.min(ay, by) - d || yc > Math.max(ay, by) + d) continue;
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((xc - ax) * dx + (yc - ay) * dy) / l2))
+          : 0;
+        const ex = xc - (ax + t * dx), ey = yc - (ay + t * dy);
+        d2 = Math.min(d2, ex * ex + ey * ey);
+        if (d2 <= 0) break;
+      }
+      dist[j * nx + i] = Math.sqrt(d2);
+    }
+  }
+  const field = { step, nx, ny, inside, dist };
+  cavityFields.set(outline, field);
+  return field;
+}
+
+export function cavityResidualAreaMm2(
+  outline: BottomOutline,
+  fp: [number, number, number, number],
+  bulkDiaMm: number,
+): number {
+  const { step, nx, ny, inside, dist } = cavityField(outline, fp);
+  const R = bulkDiaMm / 2;
+  const dt = new Float32Array(nx * ny).fill(1e9);
+  for (let k = 0; k < nx * ny; k++) {
+    if (inside[k] && dist[k]! >= R - 0.75 * step) dt[k] = 0;
+  }
+  // Two-pass chamfer distance transform (forward mask,
+  // then backward mask — exact for the chamfer metric).
+  const diag = 1.4142 * step;
+  for (let j = 0; j < ny; j++) {
+    const row = j * nx;
+    for (let i = 0; i < nx; i++) {
+      const k = row + i;
+      let m = dt[k]!;
+      if (i > 0) m = Math.min(m, dt[k - 1]! + step);
+      if (j > 0) {
+        m = Math.min(m, dt[k - nx]! + step);
+        if (i > 0) m = Math.min(m, dt[k - nx - 1]! + diag);
+        if (i + 1 < nx) m = Math.min(m, dt[k - nx + 1]! + diag);
+      }
+      dt[k] = m;
+    }
+  }
+  for (let j = ny - 1; j >= 0; j--) {
+    const row = j * nx;
+    for (let i = nx - 1; i >= 0; i--) {
+      const k = row + i;
+      let m = dt[k]!;
+      if (i + 1 < nx) m = Math.min(m, dt[k + 1]! + step);
+      if (j + 1 < ny) {
+        m = Math.min(m, dt[k + nx]! + step);
+        if (i + 1 < nx) m = Math.min(m, dt[k + nx + 1]! + diag);
+        if (i > 0) m = Math.min(m, dt[k + nx - 1]! + diag);
+      }
+      dt[k] = m;
+    }
+  }
+  let resid = 0;
+  for (let k = 0; k < nx * ny; k++) {
+    if (inside[k] && dt[k]! > R + 0.5 * step) resid++;
+  }
+  return Math.round(resid * step * step * 10) / 10;
+}

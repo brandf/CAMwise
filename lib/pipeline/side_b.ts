@@ -37,6 +37,7 @@
 import { fmt as classifyFmt } from "../geometry/index.ts";
 import {
   bottomFeatureAlreadyCutLayer,
+  cavityResidualAreaMm2,
   isRectangularBottomPocket,
   isThroughBottomFeature,
   pointInBottomOutline,
@@ -188,6 +189,156 @@ function pocketSeconds(
   );
 }
 
+/** The tool ensureEndmill(plan, maxDia) would pick,
+ * priced without mutating the plan (candidate evaluation
+ * must not add tools the split then rejects): the plan's
+ * largest fitting endmill, unless a standard size is
+ * materially larger (>1.55x), in which case that standard
+ * size with rates cloned/scaled exactly as ensureEndmill
+ * clones them. Null when nothing fits. */
+function hypotheticalEndmill(plan: Plan, maxDia: number): PlanTool | null {
+  const fitting = plan.tools
+    .filter((t) => t.kind === "endmill" && t.dia_mm <= maxDia + 1e-9)
+    .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+  const dia = STANDARD_ENDMILLS.find((d) => d <= maxDia + 1e-9);
+  if (fitting && (dia === undefined || dia <= fitting.dia_mm * 1.55)) {
+    return fitting;
+  }
+  if (dia === undefined) return fitting ?? null;
+  const existing = plan.tools.find((t) => t.id === `EM${dia.toFixed(2)}`);
+  if (existing) return existing;
+  const ref = plan.tools
+    .filter((t) => t.kind === "endmill")
+    .sort(
+      (a, b) =>
+        Math.abs(Math.log(a.dia_mm / dia)) - Math.abs(Math.log(b.dia_mm / dia)),
+    )[0];
+  if (!ref) return fitting ?? null;
+  const scale = dia / ref.dia_mm;
+  return {
+    id: `EM${dia.toFixed(2)}`,
+    kind: "endmill",
+    dia_mm: dia,
+    name: `End Mill ${dia} mm (added for the side-B program)`,
+    feed_mm_s: r1(ref.feed_mm_s * scale),
+    plunge_mm_s: r1(ref.plunge_mm_s * scale),
+    spindle_rpm: ref.spindle_rpm,
+    stepdown_mm: Math.min(ref.stepdown_mm * scale, dia / 2),
+    stepover_mm: dia * 0.4,
+    tool_number: Math.max(0, ...plan.tools.map((t) => t.tool_number)) + 1,
+  };
+}
+
+interface CavitySplit {
+  bulk: PlanTool;
+  bulkSeconds: number;
+  restSeconds: number;
+  residualAreaMm2: number;
+}
+
+/** Cavity bulk+rest split (v428em1cavityrest): a material
+ * island cavity whose clearance forces a small tool over
+ * a large floor (kookabus P02: inscribed 65.7 mm,
+ * clearance 1.123 mm, EM1.00 whole pocket 87109.5 s)
+ * splits into a bulk tool sized to the inscribed width
+ * plus the clearance tool flying only the residual the
+ * bulk disc cannot cover. Gate: validated outline with
+ * inners, area >= 1000 mm2, inscribed >= 4x clearance,
+ * single-tool estimate >= 1800 s — small pockets are
+ * untouched. Bulk candidates are the distinct
+ * ensureEndmill picks at standard sizes <= inscribed;
+ * each is priced bulk (area-residual clearing) + rest
+ * (residual area at rest stepover, doubled traversal,
+ * half-perimeter contour floor so a near-zero grid
+ * residual never prices rest at ~0) + one tool change,
+ * against the single-tool price; split only on a
+ * material win (< 0.9x single). Default ON: the measured
+ * win is ~5-8x (adaptive/restdefault precedents — a
+ * default that multiplies runtime needs opt-in, one that
+ * divides it does not). Returns the split, or the named
+ * reason no split flies; null when the gate does not
+ * apply at all. */
+function cavitySplit(
+  plan: Plan,
+  f: BottomFeature,
+  validated: ValidatedBottomOutline,
+  restTool: PlanTool,
+  singleSeconds: number,
+): CavitySplit | { notFlown: string } | null {
+  const clearance = validated.island_clearance_mm;
+  const inscribed = validated.min_width_mm;
+  if (
+    !validated.outline.inners.length ||
+    clearance === null ||
+    validated.area_mm2 < 1000 ||
+    inscribed < 4 * clearance ||
+    singleSeconds < 1800
+  ) {
+    return null;
+  }
+  if (restTool.dia_mm > clearance + 1e-9) {
+    return {
+      notFlown:
+        `rest tool ${restTool.id} (${fmt(restTool.dia_mm)} mm) is wider than ` +
+        `the ${fmt(clearance)} mm island clearance — no clearance tool to ` +
+        "fly the residual",
+    };
+  }
+  const levels = (tool: PlanTool) =>
+    Math.max(1, Math.ceil(f.depth_mm / Math.max(tool.stepdown_mm, 0.1) - 1e-9));
+  const stepover = (tool: PlanTool) =>
+    tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
+  let best: (CavitySplit & { total: number }) | null = null;
+  const seen = new Set<string>();
+  for (const maxDia of STANDARD_ENDMILLS) {
+    if (maxDia > inscribed + 1e-9) continue;
+    const bulk = hypotheticalEndmill(plan, maxDia);
+    if (!bulk || seen.has(bulk.id)) continue;
+    seen.add(bulk.id);
+    if (bulk.dia_mm <= restTool.dia_mm * 1.4) continue;
+    const residual = cavityResidualAreaMm2(
+      validated.outline, f.footprint_mm, bulk.dia_mm,
+    );
+    const bulkSeconds = r1(
+      (levels(bulk) *
+        (Math.max(validated.area_mm2 - residual, 0) / stepover(bulk) +
+          validated.perimeter_mm)) /
+        Math.max(bulk.feed_mm_s, 0.1) +
+        f.depth_mm / Math.max(bulk.plunge_mm_s, 0.1),
+    );
+    const restSeconds = r1(
+      (levels(restTool) *
+        ((2 * residual) / stepover(restTool) +
+          0.5 * validated.perimeter_mm)) /
+        Math.max(restTool.feed_mm_s, 0.1) +
+        f.depth_mm / Math.max(restTool.plunge_mm_s, 0.1),
+    );
+    const total = bulkSeconds + restSeconds + plan.tool_change_seconds;
+    if (!best || total < best.total) {
+      best = {
+        bulk, bulkSeconds, restSeconds,
+        residualAreaMm2: residual, total,
+      };
+    }
+  }
+  if (!best) {
+    return {
+      notFlown:
+        `no bulk tool larger than ${fmt(restTool.dia_mm * 1.4)} mm fits the ` +
+        `${fmt(inscribed)} mm inscribed width`,
+    };
+  }
+  if (best.total >= 0.9 * singleSeconds) {
+    return {
+      notFlown:
+        `best split ${best.bulk.id} bulk + ${restTool.id} rest prices ` +
+        `${r1(best.total)} s (incl. tool change) against ${singleSeconds} s ` +
+        "single-tool — no material win",
+    };
+  }
+  return best;
+}
+
 function drillSeconds(
   tool: PlanTool,
   kind: "drill" | "bore",
@@ -227,6 +378,14 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // get named (the old 40-char prefix suppressed every
     // later SIDE-B POCKET NOT FLOWN on the same part).
     if (!job.flags.includes(flag)) {
+      job.flags.push(flag);
+    }
+  };
+  // Prefix dedup for per-plan evaluations of one feature
+  // (cavity split pricing differs per candidate plan; the
+  // first plan's named reason stands).
+  const flagOncePrefix = (prefix: string, flag: string) => {
+    if (!job.flags.some((f) => f.startsWith(prefix))) {
       job.flags.push(flag);
     }
   };
@@ -545,12 +704,85 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
         const tool = pickPocketTool(plan, minWidth);
         if (!tool) continue;
+        const singleSeconds = pocketSeconds(tool, f, x.validated);
+        // Cavity bulk+rest split (v428em1cavityrest): a
+        // material island cavity splits bulk (inscribed
+        // width) + rest (clearance tool, residual only);
+        // gated but no material win is named, never silent.
+        const split = x.validated
+          ? cavitySplit(plan, f, x.validated, tool, singleSeconds)
+          : null;
+        if (split && "notFlown" in split) {
+          const prefix =
+            `[${x.part}] CAVITY REST SPLIT NOT FLOWN: ${x.layerName}`;
+          flagOncePrefix(
+            prefix,
+            `${prefix} — island cavity area ${fmt(x.validated!.area_mm2)} mm2, ` +
+              `inscribed width ${fmt(x.validated!.min_width_mm)} mm, island ` +
+              `clearance ${fmt(x.validated!.island_clearance_mm ?? 0)} mm flies ` +
+              `single-tool ${tool.id} (${singleSeconds} s): ${split.notFlown}`,
+          );
+        }
+        if (split && !("notFlown" in split)) {
+          // Materialize the bulk tool (candidate evaluation
+          // priced it hypothetically, without mutating).
+          const bulk = ensureEndmill(plan, split.bulk.dia_mm) ?? split.bulk;
+          if (!plan.tools.some((t) => t.id === bulk.id)) plan.tools.push(bulk);
+          const v = x.validated!;
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "rough",
+            tool_id: bulk.id,
+            seconds: split.bulkSeconds,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `side-B cavity bulk clearing in the flipped frame, depth ` +
+              `${fmt(f.depth_mm)} from the former bottom face — bulk ` +
+              `${bulk.id} sized to the ${fmt(v.min_width_mm)} mm inscribed ` +
+              `width clears the interior; island contours clipped ` +
+              `disc-safe, the ${fmt(v.island_clearance_mm ?? 0)} mm ` +
+              `clearance passages are the ${tool.id} rest pass's`,
+            side: "B",
+          });
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: split.restSeconds,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            cavity_rest: {
+              bulk_tool_id: bulk.id,
+              bulk_dia_mm: bulk.dia_mm,
+              bulk_stepover_mm:
+                bulk.stepover_mm > 0 ? bulk.stepover_mm : bulk.dia_mm * 0.4,
+              residual_area_mm2: split.residualAreaMm2,
+              clearance_mm: v.island_clearance_mm ?? 0,
+              inscribed_mm: v.min_width_mm,
+            },
+            note:
+              `side-B cavity rest pass in the flipped frame, depth ` +
+              `${fmt(f.depth_mm)} — ${tool.id} sized to the ` +
+              `${fmt(v.island_clearance_mm ?? 0)} mm island clearance flies ` +
+              `only the residual runs the ${bulk.id} bulk disc sweep did ` +
+              `not cover (grid residual estimate ` +
+              `${fmt(split.residualAreaMm2)} mm2 of ${fmt(v.area_mm2)} mm2), ` +
+              "never the whole cavity",
+            side: "B",
+          });
+          continue;
+        }
         added.push({
           layer: x.layerName,
           operation: "pocket",
           kind: "endmill",
           tool_id: tool.id,
-          seconds: pocketSeconds(tool, f, x.validated),
+          seconds: singleSeconds,
           allowance_mm: 0,
           overcut_mm_per_side: 0,
           tabs: null,
@@ -632,7 +864,25 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         group.push(l);
         byTool.set(l.tool_id, group);
       }
-      for (const group of byTool.values()) bWork.push(...group);
+      const groups = [...byTool.values()];
+      // Cavity split precedence (v428em1cavityrest): the
+      // bulk group must precede its rest group — grouping
+      // by first appearance alone can fly the clearance
+      // tool's whole group (rest included) before the
+      // bulk tool first appears at the deep cavity.
+      for (const l of added.filter((x) => x.side === "B" && x.cavity_rest)) {
+        const restIdx = groups.findIndex((g) => g.includes(l));
+        const bulkIdx = groups.findIndex((g) =>
+          g.some(
+            (e) => e.layer === l.layer && e.kind === "rough" &&
+              e.tool_id === l.cavity_rest!.bulk_tool_id,
+          ));
+        if (bulkIdx > restIdx && restIdx >= 0) {
+          const [bulkGroup] = groups.splice(bulkIdx, 1);
+          groups.splice(restIdx, 0, bulkGroup!);
+        }
+      }
+      for (const group of groups) bWork.push(...group);
     }
     // Registration holes can drill any time on side A —
     // slot each beside the first side-A layer already
