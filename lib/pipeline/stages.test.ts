@@ -668,8 +668,17 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // changes 2400 -> 2700 (+1 EM1.00 side-B group),
     // total 13524.3 -> 19400.6. No SIDE-B POCKET NOT
     // FLOWN flags remain on the fresh plan.
-    expectClose(a.cutting_seconds, 16691.7, 1e-6); // ADc feed-up 16700.6 -> 16691.8; v428fullpassadjudicate flip thickness 22 -> 21.8 (B7) registration drill -0.1
-    expectClose(a.cutting_seconds + a.change_seconds, 19391.7, 1e-6); // ADc feed-up 19400.6 -> 19391.8; v428fullpassadjudicate -0.1 flip thickness
+    // v428kookabussidebgouge re-pin: undercut ceilings
+    // D15/D17.5/D21.2 no longer census as bottom pockets
+    // (not flown), and cavity tools now respect island
+    // clearance — P02 recess D9.90 EM9.53 -> EM1.00
+    // (clearance 1.12 mm), P03 recess D6.00 -> EM1.59.
+    // Cutting 16691.7 -> 108507.2 (+91815.5, dominated by
+    // the EM1.00 cavity clearing estimate 87109.5 s; the
+    // single-tool cavity price is the honest cost until
+    // rest-machining splits rough/finish tools).
+    expectClose(a.cutting_seconds, 108507.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 111207.2, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

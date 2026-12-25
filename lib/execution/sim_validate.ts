@@ -2309,8 +2309,20 @@ export function validateStock(
         let extra = 0;
         const tabLo = overlay.tabLoAt[col]! / 100, tabHi = overlay.tabHiAt[col]! / 100;
         const hasBand = overlay.tabAt[col] === 1 && tabHi > tabLo;
+        // Kerf waste ring above the part top: a short
+        // part's profile (either setup) cuts only the part
+        // band [0, part_top]; the sheet ring above it in
+        // the kerf band is waste sheet, not extra stock
+        // (deferred B profile, kookabus P02/P03 — the ring
+        // read as 13k mm3 extra on the synthetic leg).
+        const kerfPart = !part && overlay.kerfPartAt[col]
+          ? overlay.parts[overlay.kerfPartAt[col]! - 1]
+          : undefined;
+        const kerfTopLo = kerfPart && kerfPart.heightMm < topMm - tol
+          ? kerfPart.heightMm
+          : null;
         for (const m of sim) {
-          if (!hasBand) {
+          if (!hasBand && kerfTopLo === null) {
             let outside = m[1] - m[0];
             for (const s of solid) outside -= overlapLen(m, s);
             if (outside >= tol) extra += outside;
@@ -2329,7 +2341,8 @@ export function validateStock(
             }
           };
           for (const s of solid) subtract(s[0], s[1]);
-          subtract(tabLo, tabHi);
+          if (hasBand) subtract(tabLo, tabHi);
+          if (kerfTopLo !== null) subtract(kerfTopLo, topMm);
           let outside = 0;
           for (const [a, b] of runs) outside += b - a;
           if (outside >= tol) extra += outside;
@@ -2498,6 +2511,11 @@ export function validateStock(
         // kerf width, so it always includes the core.
         if (dp === 0 && !overlay.kerfCoreAt[d]) continue;
         if (!countAt(d)) continue;
+        // Waste ring at/above the part top (short part,
+        // profile cuts only the part band) is sheet, not
+        // an attachment bridge — a skin below the part
+        // top still traverses and escapes.
+        if (dp === 0 && loAt(d) >= H - tol) continue;
         if (!columnsOverlap(c, d)) continue;
         visited[d] = 1;
         sp = stackPush(sp, d);
@@ -2776,6 +2794,21 @@ export function validateStock(
     // The above-top extra is inside extraVol (it is sim length
     // outside the solid); subtract it so the remainder is the
     // kerf/void extra only.
+    if (process.env.SIM_VALIDATE_DEBUG && extraVol > 0) {
+      let x0d = Infinity, x1d = -Infinity, y0d = Infinity, y1d = -Infinity, cnt = 0;
+      const byFill = new Map<string, number>();
+      for (let col = 0; col < n; col++) {
+        if (extraCols[col] !== 1) continue;
+        cnt++;
+        const cx = overlay.x0 + ((col % nx) + 0.5) * pitchMm;
+        const cy = overlay.y0 + (((col / nx) | 0) + 0.5) * pitchMm;
+        x0d = Math.min(x0d, cx); x1d = Math.max(x1d, cx);
+        y0d = Math.min(y0d, cy); y1d = Math.max(y1d, cy);
+        const k = `${fillHi[col]!.toFixed(2)}/${extraLen[col]!.toFixed(2)}`;
+        byFill.set(k, (byFill.get(k) ?? 0) + 1);
+      }
+      console.error(`[debug] extra part ${part.name} cols ${cnt} bbox x${x0d.toFixed(1)}..${x1d.toFixed(1)} y${y0d.toFixed(1)}..${y1d.toFixed(1)} byFillHi/extra ${[...byFill.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).join(" ")}`);
+    }
     const extraRemaining = Math.max(0, extraVol - aboveVol - skippedVol);
     if (extraRemaining > 0) {
       failures.push("stock_extra");

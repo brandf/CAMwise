@@ -354,6 +354,43 @@ export interface ValidatedBottomOutline {
    * tool must fit — the bbox min dimension overstates it
    * for an L leg or a boss frame. */
   min_width_mm: number;
+  /** Narrowest passage around an island inner (inner to
+   * outer wall, inner to inner): the largest tool disc
+   * that can clear the floor without gouging an island.
+   * The inscribed width overstates it whenever a rib /
+   * boss stands near a wall (kookabus cavity EM9.53,
+   * island_too_small, rib destroyed). Null: no inners. */
+  island_clearance_mm: number | null;
+}
+
+function polygonDistance(p: OutlinePt[], q: OutlinePt[]): number {
+  let d = Infinity;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i]!, b = p[(i + 1) % p.length]!;
+    for (let j = 0; j < q.length; j++) {
+      const c = q[j]!, e = q[(j + 1) % q.length]!;
+      d = Math.min(
+        d,
+        distToSegment(a[0], a[1], c[0], c[1], e[0], e[1]),
+        distToSegment(b[0], b[1], c[0], c[1], e[0], e[1]),
+        distToSegment(c[0], c[1], a[0], a[1], b[0], b[1]),
+        distToSegment(e[0], e[1], a[0], a[1], b[0], b[1]),
+      );
+    }
+  }
+  return d;
+}
+
+function islandClearance(outline: BottomOutline): number | null {
+  if (!outline.inners.length) return null;
+  let d = Infinity;
+  for (let i = 0; i < outline.inners.length; i++) {
+    d = Math.min(d, polygonDistance(outline.inners[i]!, outline.outer));
+    for (let j = i + 1; j < outline.inners.length; j++) {
+      d = Math.min(d, polygonDistance(outline.inners[i]!, outline.inners[j]!));
+    }
+  }
+  return round3(d);
 }
 
 function inscribedWidth(outline: BottomOutline, fp: [number, number, number, number]): number {
@@ -458,6 +495,7 @@ export function validateBottomPocketOutline(
     area_mm2: round3(area),
     perimeter_mm: round3(bottomOutlinePerimeter(outline)),
     min_width_mm: inscribedWidth(outline, fp),
+    island_clearance_mm: islandClearance(outline),
   };
 }
 

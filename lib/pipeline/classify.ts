@@ -142,7 +142,7 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { writeJob, type JobDir } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
 import type { InlayPairConfig, ResolvedConfig, ToolplanConfig } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
@@ -8372,6 +8372,83 @@ async function classifySolid(
   // prefixes stay POCKET/HOLE NOT FROM TOP — orient scoring
   // counts them (orient.ts).
   const bottomFeatures: BottomFeature[] = [];
+  // Undercut ceiling vs bottom pocket (v428kookabus-
+  // sidebgouge): a -Z face is a second-side pocket floor
+  // only when its cavity opens to the bottom face — the
+  // column below sampled points on the face is void to
+  // zmin. A side-slot roof (kookabus P01 D15/D17.5/D21.2,
+  // P02 D7.7) has solid below it; censusing it as a
+  // bottom pocket flies side B through that solid. The
+  // column stack is read off the planar-Z faces covering
+  // each sample (-Z enters solid above it, +Z exits).
+  const faceOutlineCache = new Map<FaceRec, BottomOutline>();
+  const faceOutline = (face: FaceRec): BottomOutline => {
+    let o = faceOutlineCache.get(face);
+    if (!o) {
+      o = bottomFloorOutline(kernel, face);
+      faceOutlineCache.set(face, o);
+    }
+    return o;
+  };
+  const solidBelowCeiling = (face: FaceRec, z: number): boolean => {
+    const outline = faceOutline(face);
+    const fb = face.bbox;
+    const w = fb.xmax - fb.xmin, h = fb.ymax - fb.ymin;
+    const step = Math.min(2, Math.max(0.25, Math.sqrt((w * h) / 400)));
+    const samples: [number, number][] = [];
+    for (let x = fb.xmin + step / 2; x < fb.xmax; x += step) {
+      for (let y = fb.ymin + step / 2; y < fb.ymax; y += step) {
+        if (pointInBottomOutline(x, y, outline) &&
+            distToBottomOutline(x, y, outline) >= 0.2) {
+          samples.push([x, y]);
+        }
+      }
+    }
+    if (!samples.length) samples.push([face.center.x, face.center.y]);
+    // Mixed face (kookabus cavity ceiling spans a wall
+    // strip with solid below plus the cavity void, ~1%
+    // of samples; side-slot roof D17.5 reads 25%): a
+    // bottom pocket when nearly all sampled columns
+    // open to the bottom; an undercut ceiling when a
+    // material fraction stands over solid.
+    let solidSamples = 0;
+    for (const [x, y] of samples) {
+      const stack = planarZ
+        .filter(({ z: fz, face: g }) =>
+          fz < z - 0.05 &&
+          x >= g.bbox.xmin - 0.01 && x <= g.bbox.xmax + 0.01 &&
+          y >= g.bbox.ymin - 0.01 && y <= g.bbox.ymax + 0.01 &&
+          pointInBottomOutline(x, y, faceOutline(g)))
+        .sort((a, b) => a.z - b.z);
+      let solid = false;
+      let start = 0;
+      for (const { z: fz, face: g } of stack) {
+        if (g.normal.z < -0.5) {
+          if (!solid) { solid = true; start = fz; }
+        } else if (g.normal.z > 0.5 && solid) {
+          if (fz - start > 0.05) {
+            if (process.env.CLASSIFY_UNDERCUT_DEBUG) {
+              console.error(`[undercut] ceiling ${z} sample (${x.toFixed(2)},${y.toFixed(2)}) interval ${start}..${fz} stack ${stack.map((s) => `${s.z}:${s.face.normal.z}`).join(" ")}`);
+            }
+            solidSamples++;
+            solid = false;
+            break;
+          }
+          solid = false;
+        }
+      }
+      if (solid && z - start > 0.05) {
+        if (process.env.CLASSIFY_UNDERCUT_DEBUG) {
+          console.error(`[undercut] ceiling ${z} sample (${x.toFixed(2)},${y.toFixed(2)}) solid-to-ceiling from ${start} stack ${stack.map((s) => `${s.z}:${s.face.normal.z}`).join(" ")}`);
+        }
+        solidSamples++;
+      }
+    }
+    if (process.env.CLASSIFY_UNDERCUT_DEBUG) {
+      console.error(`[undercut] ceiling ${z} bbox ${fb.xmin.toFixed(1)},${fb.ymin.toFixed(1)}..${fb.xmax.toFixed(1)},${fb.ymax.toFixed(1)} solid ${solidSamples}/${samples.length}`);
+    }
+    return solidSamples * 20 > samples.length;
+  };
   for (const { z, faces: fs } of zLevels) {
     if (Math.abs(z - zmax) < 0.05 || Math.abs(z - zmin) < 0.05) continue;
     for (const f of fs) {
@@ -8387,6 +8464,12 @@ async function classifySolid(
       const nz = f.normal.z;
       if (nz < -0.5) {
         const fb = f.bbox;
+        if (solidBelowCeiling(f, z)) {
+          flags.push(
+            `POCKET NOT FROM TOP (UNDERCUT CEILING, solid below the face): footprint (${fmt(fb.xmin)},${fmt(fb.ymin)})..(${fmt(fb.xmax)},${fmt(fb.ymax)}) ${fmt(fb.xmax - fb.xmin)}x${fmt(fb.ymax - fb.ymin)} mm, ceiling Z ${fmt(z)} — the cavity does not open to the bottom face, so it is not second-side work and no toolpath is emitted for it in either setup; post-process / manual`,
+          );
+          continue;
+        }
         // Non-rectangular floor (area != bbox area, the
         // isRectangularBottomPocket proof): record the
         // outline so side B can clear the true shape

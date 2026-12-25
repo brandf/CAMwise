@@ -409,10 +409,12 @@ function validateToolpaths(
         const isVcarve = entry.operation === "vcarve";
         // Side-B synthetic layers (v428sidebtoolpaths) cut
         // from the flipped stock top (sheet thickness), as
-        // do registration holes; the deferred profile keeps
-        // the part-top model (its Z band is unchanged by
-        // the mirror).
+        // do registration holes and the deferred profile:
+        // its flipped band is [thickness-part_top,
+        // thickness], never side-A Z on a short part
+        // (v428kookabussidebgouge).
         const isSideBLayer = layerSides.get(entry.layer) === "bottom";
+        const isBProfile = entry.side === "B" && entry.operation === "profile";
         const isRegistration = entry.layer.startsWith("FLIP_REGISTRATION");
         if (partZ !== null || isSideBLayer || isRegistration) {
           // A facing layer's cut top is the stock top, not the
@@ -420,7 +422,7 @@ function validateToolpaths(
           // the part before any other cut of that part runs. When
           // the stock top cannot be determined there is no facing
           // expectation to check (topBase null skips the block).
-          const topBase = isFacing || isSideBLayer || isRegistration ? stockTopMm(job) : partZ;
+          const topBase = isFacing || isSideBLayer || isRegistration || isBProfile ? stockTopMm(job) : partZ;
           if (topBase !== null) {
             const expTop = isFacing ? topBase : isDrillBore ? topBase : topBase - start;
             if (!approx(entry.z_top_mm, expTop))

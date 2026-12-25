@@ -6635,21 +6635,38 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
  * lead-in keep-outs, tabs) and mirrored whole — arc centre
  * offsets flip sign on the mirror axis and the sweep sense
  * reverses, tab lifts land at the mirrored tab spots. */
-function mirrorMoves(entries: ToolpathEntry[], sheet: FlipSheetPlan): void {
+/** Mirror a deferred profile into the flipped frame.
+ * XY mirrors through the datum; Z shifts by
+ * thickness - part_top: the profile was built in the
+ * side-A band [0, part_top], and in the flipped frame
+ * the part occupies [thickness-part_top, thickness] —
+ * flying side-A Z on a part shorter than the stock
+ * plunges past the part, leaves no tab band in it, and
+ * a through slot never cuts it (kookabus P02/P03).
+ * Clearance rapids above part_top stay at clearance.
+ * Full-height part: offset 0, byte-identical. */
+function mirrorMoves(
+  entries: ToolpathEntry[], sheet: FlipSheetPlan,
+  zOffset: number, partTop: number,
+): void {
   for (const e of entries) {
+    e.z_top_mm = r3(e.z_top_mm + zOffset);
+    e.z_bottom_mm = r3(e.z_bottom_mm + zOffset);
+    if (e.z_mm !== null) e.z_mm = r3(e.z_mm + zOffset);
     e.moves = e.moves.map((m) => {
       const [x, y] = mirrorPoint(sheet, m.x, m.y);
+      const z = m.z <= partTop + 1e-9 ? r3(m.z + zOffset) : m.z;
       // Per-move feed (v428chipthinning) rides the mirror.
       const feed = m.t !== "rapid" && m.feed_mm_s !== undefined
         ? { feed_mm_s: m.feed_mm_s } : {};
       if (m.t === "arc") {
         return sheet.frame.axis === "vertical"
-          ? { t: "arc" as const, x, y, z: m.z, i: r3(-m.i), j: m.j, cw: !m.cw, ...feed }
-          : { t: "arc" as const, x, y, z: m.z, i: m.i, j: r3(-m.j), cw: !m.cw, ...feed };
+          ? { t: "arc" as const, x, y, z, i: r3(-m.i), j: m.j, cw: !m.cw, ...feed }
+          : { t: "arc" as const, x, y, z, i: m.i, j: r3(-m.j), cw: !m.cw, ...feed };
       }
       return m.t === "feed"
-        ? { t: "feed" as const, x, y, z: m.z, ...feed }
-        : { t: "rapid" as const, x, y, z: m.z };
+        ? { t: "feed" as const, x, y, z, ...feed }
+        : { t: "rapid" as const, x, y, z };
     });
   }
 }
@@ -7094,7 +7111,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (sideBMode === "two-sided" && pl.side === "B" && sheet) {
           // Profile-last on side B: mirror the whole
           // profile (tabs included) into the flipped frame.
-          mirrorMoves(made, sheet);
+          mirrorMoves(made, sheet, thickness - part.top_z, part.top_z);
           for (const e of made) {
             e.notes.push(
               "profile last on side B (mirrored into the flipped frame); tabs " +

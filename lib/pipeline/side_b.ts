@@ -532,9 +532,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       if (f.type === "pocket") {
         const [x1, y1, x2, y2] = f.footprint_mm;
         // Non-rectangular: size the tool to the inscribed
-        // width (L leg / boss frame), never the bbox.
+        // width (L leg / boss frame), never the bbox — and
+        // to the island clearance: a disc wider than the
+        // narrowest passage around a rib/boss island
+        // gouges the island it cannot fit beside
+        // (kookabus cavity EM9.53 destroyed the rib).
         const minWidth = x.validated
-          ? x.validated.min_width_mm
+          ? Math.min(
+              x.validated.min_width_mm,
+              x.validated.island_clearance_mm ?? Infinity,
+            )
           : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
         const tool = pickPocketTool(plan, minWidth);
         if (!tool) continue;

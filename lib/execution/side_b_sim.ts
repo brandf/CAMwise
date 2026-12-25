@@ -585,10 +585,14 @@ function verifySideBSimFrame(
         });
       } else {
         // Deferred profile: footprint back in the original
-        // frame; Z band unchanged (through, tabs at top).
+        // frame; flipped band [thickness-part_top,
+        // thickness] maps back to [0, part_top] (through,
+        // tabs at the part top band).
         transformedLayers.push({
           ...l,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
+          z_bottom_mm: round3(thickness - l.z_top_mm),
+          z_top_mm: round3(thickness - l.z_bottom_mm),
         });
       }
     } else if (
@@ -667,15 +671,20 @@ function verifySideBSimFrame(
     return {
       layer: o.layer, operation: o.operation, tool_id: o.tool_id,
       tabs: o.tabs ?? null, skipped: o.skipped ?? [],
-      // Tab band in the original frame is [thickness-tab,
-      // thickness]; shifting the tabbed moves up by that
-      // band base lets scanTabRuns find the lifted runs
-      // exactly as on a side-A profile.
-      z_bottom_mm: tabThick !== undefined ? round3(thickness - tabThick) : o.z_bottom_mm,
+      // Tab band in the original frame is the part-top
+      // band [part_top-tab, part_top] (part_top =
+      // thickness - op floor in the flipped frame);
+      // shifting the tabbed moves so the through floor
+      // lands on the band base lets scanTabRuns find the
+      // lifted runs exactly as on a side-A profile.
+      // Full-height part (op floor 0): the old shift.
+      z_bottom_mm: tabThick !== undefined
+        ? round3(thickness - o.z_bottom_mm - tabThick)
+        : o.z_bottom_mm,
       moves: (o.moves ?? []).map((m: Obj) => {
         const [x, y] = mirrorPoint(sheet, m.x, m.y);
         const z = tabThick !== undefined
-          ? round3(m.z + thickness - tabThick)
+          ? round3(m.z + thickness - 2 * o.z_bottom_mm - tabThick)
           : round3(thickness - m.z);
         if (m.t === "arc") {
           return sheet.frame.axis === "horizontal"
@@ -703,6 +712,64 @@ function verifySideBSimFrame(
     leftover_mm3: round3(validation.parts.reduce((s, p) => s + p.extra_kerf_void_mm3, 0)),
     worst_gouge_mm: 0,
     worst_leftover_mm: 0,
+  };
+  // A probe column void by design (through slot in the
+  // shell, top pocket floor at/below the ceiling, deeper
+  // bottom cavity) is not a gouge: another layer's void
+  // spans the ceiling at that point. The feature's own
+  // void tops out AT the ceiling, so a deep/shifted cut
+  // still names. Outer-profile layers are kerf, never an
+  // interior void; an inner profile contour (through
+  // slot, loop area well under the part footprint) is.
+  const loopArea = (loop: Loop): number => {
+    let a = 0;
+    for (const s of loop.segs) {
+      const p = s.kind === "line" ? s.p1 : { x: s.c.x + s.r * Math.cos(s.a0), y: s.c.y + s.r * Math.sin(s.a0) };
+      const q = s.kind === "line" ? s.p2 : { x: s.c.x + s.r * Math.cos(s.a1), y: s.c.y + s.r * Math.sin(s.a1) };
+      a += p.x * q.y - q.x * p.y;
+    }
+    return Math.abs(a) / 2;
+  };
+  const loopsContain = (loops: Loop[], x: number, y: number): boolean => {
+    let inside = false;
+    for (const loop of loops) {
+      for (const s of loop.segs) {
+        const pts: Pt[] = [];
+        if (s.kind === "line") pts.push(s.p1, s.p2);
+        else {
+          const steps = 16;
+          for (let i = 0; i <= steps; i++) {
+            const a = s.a0 + ((s.a1 - s.a0) * i) / steps;
+            pts.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+          }
+        }
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const a = pts[i]!, b = pts[i + 1]!;
+          if ((a.y > y) !== (b.y > y) &&
+              x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) {
+            inside = !inside;
+          }
+        }
+      }
+    }
+    return inside;
+  };
+  const spanningVoid = (
+    x: number, y: number, ceiling: number, ownLayer: string | null, part: string,
+  ): boolean => {
+    const partArea = (() => {
+      const p = parts.find((q) => q.name === part);
+      const fp = p?.footprint_mm;
+      return Array.isArray(fp) ? fp[0] * fp[1] : Infinity;
+    })();
+    for (const l of transformedLayers) {
+      if (l.layer === ownLayer) continue;
+      if (!(l.z_bottom_mm <= ceiling + tol && l.z_top_mm > ceiling + tol)) continue;
+      if (l.operation === "profile" &&
+          !l.loops.some((loop) => loopArea(loop) < partArea * 0.5)) continue;
+      if (loopsContain(l.loops, x, y)) return true;
+    }
+    return false;
   };
   const columnLo = (x: number, y: number): number | null => {
     const i = Math.floor((x - grid.x0) / grid.pitchMm);
@@ -748,7 +815,15 @@ function verifySideBSimFrame(
           if (!pointInBottomOutline(x, y, outline)) continue;
           const d = distToBottomOutline(x, y, outline);
           if (d > bestD) { bestD = d; best = [x, y]; }
-          if (d >= 1.5) points.push([x, y]);
+          // Probe clearance is the flown tool radius: a
+          // corner wedge closer than that to the outline
+          // is unreachable floor, not leftover (kookabus
+          // cavity corner, EM9.53).
+          const flown = flownLayerFor(part, f);
+          const clearance = Math.max(
+            1.5, flown ? toolRadiusForLayer(flown.layer) : 0,
+          );
+          if (d >= clearance) points.push([x, y]);
         }
       }
       if (!points.length && best) points.push(best);
@@ -764,11 +839,15 @@ function verifySideBSimFrame(
       if (!points.length) points.push([(x1 + x2) / 2, (y1 + y2) / 2]);
     }
     residual.features_checked++;
+    const ownLayer = flownLayerFor(part, f)?.layer ?? null;
     let worstGouge: { d: number; x: number; y: number } | null = null;
     let worstLeftover: { d: number; x: number; y: number } | null = null;
     for (const [x, y] of points) {
       residual.probes++;
       const lo = columnLo(x, y);
+      if (lo === null || lo > ceiling + tol) {
+        if (spanningVoid(x, y, ceiling, ownLayer, part)) continue;
+      }
       if (lo === null) {
         // No material at all where the solid keeps the web
         // above the ceiling — gouge through the feature.

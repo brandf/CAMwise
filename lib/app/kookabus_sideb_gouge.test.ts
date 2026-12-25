@@ -121,7 +121,7 @@ beforeAll(async () => {
     box(18, -18, 0, 26, -10, 6),
   ]);
   short = cutAll(short, [
-    box(-12, 12, 5, 12, 16, 11),
+    cyl(0, 14, 5, 6, 6),
     box(32, -10, 7, 41, 10, 8.5),
     box(-20, -14, 8, -4, -6, 11),
     cyl(-34, 24, 8, 2, 3),
@@ -206,7 +206,7 @@ describe("v428kookabussidebgouge fresh enclosure side-B gouge", () => {
         .tools.map((t: Obj) => [t.id, t]),
     );
     for (const op of cavityOps) {
-      expect(tools.get(op.tool_id).dia_mm).toBeLessThanOrEqual(4.001);
+      expect((tools.get(op.tool_id) as Obj).dia_mm).toBeLessThanOrEqual(4.001);
       expect(JSON.stringify(op.skipped ?? [])).not.toContain("island_too_small");
     }
     // Full verdict: check A gouge 0, side-B pass, residual

@@ -920,12 +920,24 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // unchanged (playback record); single-sheet one-sided
     // jobs take the identical path and envelope.
     type Setup = "A" | "B";
-    const setupOfLayer = (l: { side?: string }): Setup =>
-      l.side === "B" ? "B" : "A";
+    // A bottom layer whose plan carries no side tag still
+    // flies side B (every entry side B) — verdicting it
+    // in frame A probes the cavity floor against side-A
+    // heights (kookabus D9.90/D6.00 all probes failed).
+    const entrySidesByLayer = new Map<string, unknown[]>();
+    for (const op of tp.operations ?? []) {
+      if (!entrySidesByLayer.has(op.layer)) entrySidesByLayer.set(op.layer, []);
+      entrySidesByLayer.get(op.layer)!.push((op as { side?: unknown }).side);
+    }
+    const setupOfLayer = (l: { side?: string; layer?: string }): Setup => {
+      if (l.side === "B") return "B";
+      const es = l.layer ? entrySidesByLayer.get(l.layer) ?? [] : [];
+      return es.length && es.every((s) => s === "B") ? "B" : "A";
+    };
     const opSetup = (i: number): Setup =>
       (tp.operations[i] as { side?: unknown } | undefined)?.side === "B"
         ? "B" : "A";
-    const perSetup = loaded.layers.some((l) => l.side === "B")
+    const perSetup = loaded.layers.some((l) => setupOfLayer(l) === "B")
       && (tp.operations ?? []).some(
         (o) => (o as { side?: unknown }).side === "B");
     // Sheet assignment is canonical job.sheets[].parts (the
@@ -1075,6 +1087,13 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     }
     const skippedByLayer = new Map<string, Set<number>>();
     for (const s of tp.skipped ?? []) {
+      // island_too_small / island_clip_unresolved record a
+      // dropped island contour/run on a loop that IS cut —
+      // treating the outer as skipped leaves F at stock
+      // top over the whole pocket and reads the cut as
+      // gouge (kookabus cavity D9.90, 1.9M columns).
+      if (s.reason === "island_too_small" ||
+          s.reason === "island_clip_unresolved") continue;
       if (!skippedByLayer.has(s.layer)) skippedByLayer.set(s.layer, new Set());
       skippedByLayer.get(s.layer)!.add(s.loop);
     }
@@ -1196,7 +1215,21 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // faced region keeps F = stock top and the sim (cut to
           // the part top) fails the global no-gouge check there.
           const polys: Pt[][] = [];
-          const overcut = overcutByLayer.get(jl.layer) ?? 0;
+          // Facing centre path rides the outline, so the
+          // disc overhangs into waste by the tool radius;
+          // the intended floor covers that band too. With
+          // the profile deferred to side B no A-frame kerf
+          // covers it, and the band read as gouge at stock
+          // top (kookabus facing P02/P03, ~1.18M columns).
+          let rMax = 0;
+          for (const e of entries) {
+            const t = tools.get(e.tool_id);
+            if (t) rMax = Math.max(rMax, t.radiusMm);
+          }
+          const overcut = Math.max(
+            overcutByLayer.get(jl.layer) ?? 0,
+            op === "facing" ? rMax : 0,
+          );
           jl.loops.forEach((loop, li) => {
             if (!loop.closed || skipped.has(li)) return;
             if (overcut > 0) {

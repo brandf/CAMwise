@@ -370,12 +370,17 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // A facing layer cuts from the stock top down to the part top
     // (B16) — its cut top is stockTop, not the part top. Every
     // other layer cuts from the part top down.
+    // Deferred profile on side B: flipped-frame band
+    // [thickness-part_top, thickness] (the generator's
+    // mirrorMoves Z shift) — a short part's profile never
+    // flies at side-A Z in the flipped setup.
+    const isBProfile = side === "B" && jl.operation === "profile" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration
+      : isBottom || isRegistration || isBProfile
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration
+    const floorZ = isBottom || isRegistration || isBProfile
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
