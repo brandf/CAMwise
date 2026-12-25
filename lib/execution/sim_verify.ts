@@ -1491,8 +1491,16 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // non-tab segments cut the kerf to the floor on both sides
           // of it. So the tab mask is the tab atoms' capsules MINUS
           // the capsules of every move that dips below the tab height
-          // (this layer's own entries only — pockets and drills cut
-          // inside the part and cannot reach the profile kerf).
+          // — this layer's own entries AND every other same-frame
+          // layer's moves near a tab atom. A through-cut slot inside
+          // a pocket footprint has its kerf inside the part, so the
+          // pocket raster legitimately clears the tab band down to
+          // the pocket floor (kookabus P02: tab band 9.90..12.90,
+          // cavity floor 11.90, slots entirely inside the pocket
+          // footprint — no tab placement avoids it, the physical
+          // tab is flush with the cavity floor). Masking only this
+          // layer raised F to tabZ over pocket-cleared columns:
+          // 240 false gouge columns (v428tabbandplacement).
           // A two-sided probe at each atom's middle then checks the
           // tab EXISTS at the tab height: a one-sided probe (h <=
           // tabZ) passes when the tab is cut away to 0, which is
@@ -1503,14 +1511,8 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             const thick = bottom.tabs.thickness_mm;
             const tabZ = floor + thick;
             let tabSkipped = 0;
-            const cutBelowTab = new Uint8Array(grid.heights.length);
-            for (const e of entries) {
-              for (const m of movesOf(e)) {
-                if (m.t !== "rapid" && Math.min(m.start.z, m.end.z) < tabZ - 1e-9) {
-                  rasteriseCapsuleMask(grid, cutBelowTab, sampleMove(m, stepFor(m, pitch)), R);
-                }
-              }
-            }
+            let tabCapped = 0;
+            let tabCapMinAboveFloor = Infinity;
             // Maximal runs of level segments at tabZ in the bottom
             // entry = the tab atoms (the generator lifts one radius
             // outside each span, so an atom spans the plan span plus
@@ -1535,6 +1537,88 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             flush();
+            // Cut-below-tab mask: this layer's entries (whole
+            // kerf, as before) plus other same-frame layers'
+            // moves whose capsule can reach a tab atom (per-atom
+            // bbox filter, each op's own tool radius — scanning
+            // flat.moves once, never rasterising a whole pocket
+            // raster into the mask). The other-layer candidates
+            // are kept for the probe cap below.
+            const cutBelowTab = new Uint8Array(grid.heights.length);
+            for (const e of entries) {
+              for (const m of movesOf(e)) {
+                if (m.t !== "rapid" && Math.min(m.start.z, m.end.z) < tabZ - 1e-9) {
+                  rasteriseCapsuleMask(grid, cutBelowTab, sampleMove(m, stepFor(m, pitch)), R);
+                }
+              }
+            }
+            const atomBoxes = tabAtoms.map((atom) => {
+              let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+              for (const pt of atom) {
+                x0 = Math.min(x0, pt.x); x1 = Math.max(x1, pt.x);
+                y0 = Math.min(y0, pt.y); y1 = Math.max(y1, pt.y);
+              }
+              return { x0: x0 - R, x1: x1 + R, y0: y0 - R, y1: y1 + R };
+            });
+            const otherCandidates: { m: FlatMove; r: number }[] = [];
+            if (atomBoxes.length) {
+              const radiusByOp = new Map<number, number>();
+              const frameKeyByOp = new Map<number, string>();
+              for (const m of flat.moves) {
+                if (m.t === "rapid" || Math.min(m.start.z, m.end.z) >= tabZ - 1e-9) continue;
+                const op = tp.operations[m.opIndex];
+                if (!op || op.layer === jl.layer) continue;
+                if (perFrame) {
+                  let fk = frameKeyByOp.get(m.opIndex);
+                  if (fk === undefined) {
+                    fk = opFrame(m.opIndex).key;
+                    frameKeyByOp.set(m.opIndex, fk);
+                  }
+                  if (fk !== frame.key) continue;
+                }
+                let rc = radiusByOp.get(m.opIndex);
+                if (rc === undefined) {
+                  rc = tools.get(op.tool_id)?.radiusMm ?? R;
+                  radiusByOp.set(m.opIndex, rc);
+                }
+                const bx0 = (m.t === "arc" && m.center && m.radius != null
+                  ? m.center.x - m.radius : Math.min(m.start.x, m.end.x)) - rc;
+                const bx1 = (m.t === "arc" && m.center && m.radius != null
+                  ? m.center.x + m.radius : Math.max(m.start.x, m.end.x)) + rc;
+                const by0 = (m.t === "arc" && m.center && m.radius != null
+                  ? m.center.y - m.radius : Math.min(m.start.y, m.end.y)) - rc;
+                const by1 = (m.t === "arc" && m.center && m.radius != null
+                  ? m.center.y + m.radius : Math.max(m.start.y, m.end.y)) + rc;
+                if (!atomBoxes.some((b) => bx0 <= b.x1 && bx1 >= b.x0 && by0 <= b.y1 && by1 >= b.y0)) continue;
+                otherCandidates.push({ m, r: rc });
+                rasteriseCapsuleMask(grid, cutBelowTab, sampleMove(m, stepFor(m, pitch)), rc);
+              }
+            }
+            // Lowest other-layer cut height covering a point, or
+            // null when no other layer cuts below tabZ there.
+            const otherLayerCapAt = (mid: { x: number; y: number }): number | null => {
+              let cap: number | null = null;
+              for (const { m, r } of otherCandidates) {
+                if (mid.x < Math.min(m.start.x, m.end.x) - r - (m.radius ?? 0)
+                  || mid.x > Math.max(m.start.x, m.end.x) + r + (m.radius ?? 0)
+                  || mid.y < Math.min(m.start.y, m.end.y) - r - (m.radius ?? 0)
+                  || mid.y > Math.max(m.start.y, m.end.y) + r + (m.radius ?? 0)) continue;
+                const pts = sampleMove(m, stepFor(m, pitch));
+                for (let k = 0; k + 1 < pts.length; k++) {
+                  const a = pts[k]!, b = pts[k + 1]!;
+                  const dx = b.x - a.x, dy = b.y - a.y;
+                  const l2 = dx * dx + dy * dy;
+                  const t = l2 > 0
+                    ? Math.max(0, Math.min(1, ((mid.x - a.x) * dx + (mid.y - a.y) * dy) / l2))
+                    : 0;
+                  const d = Math.hypot(mid.x - (a.x + t * dx), mid.y - (a.y + t * dy));
+                  if (d > r) continue;
+                  const z = a.z + t * (b.z - a.z);
+                  if (cap === null || z < cap) cap = z;
+                }
+              }
+              return cap;
+            };
             for (const atom of tabAtoms) {
               for (let k = 0; k + 1 < atom.length; k++) {
                 // Raise F to the tab height tabZ=floor+thick, not
@@ -1593,18 +1677,34 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               if (total < minTabLen) continue;
               const h = heightAt(grid, mid.x, mid.y);
               res.probes++;
-              if (Math.abs(h - tabZ) > tol) {
+              // An overlapping other-layer cut (a pocket floor
+              // inside the tab band) caps the tab that can
+              // exist: expected height is that cap, named in
+              // the note — but only while the cap stays above
+              // the profile floor. A cap at/below the floor
+              // destroyed the tab and still fails at tabZ; a
+              // same-layer cutter never caps (otherCandidates
+              // excludes this layer), so a neighbour loop
+              // cutting its own tab still fails.
+              let expectedZ = tabZ;
+              const capZ = otherLayerCapAt(mid);
+              if (capZ !== null && capZ < tabZ - tol && capZ > floor + tol) {
+                expectedZ = capZ;
+                tabCapped++;
+                tabCapMinAboveFloor = Math.min(tabCapMinAboveFloor, capZ - floor);
+              }
+              if (Math.abs(h - expectedZ) > tol) {
                 res.failed++;
-                if (Math.abs(h - tabZ) > res.worst_mm) res.worst_mm = Math.abs(h - tabZ);
+                if (Math.abs(h - expectedZ) > res.worst_mm) res.worst_mm = Math.abs(h - expectedZ);
                 if (process.env.SIM_VERIFY_DEBUG) {
-                  console.error(`[debug] failed tab probe ${jl.layer}: atom ${tabAtoms.indexOf(atom)} mid=(${mid.x.toFixed(2)},${mid.y.toFixed(2)}) expected tabZ=${tabZ.toFixed(2)} sim h=${h.toFixed(2)} atomLen=${total.toFixed(2)}`);
+                  console.error(`[debug] failed tab probe ${jl.layer}: atom ${tabAtoms.indexOf(atom)} mid=(${mid.x.toFixed(2)},${mid.y.toFixed(2)}) expected tabZ=${expectedZ.toFixed(2)} sim h=${h.toFixed(2)} atomLen=${total.toFixed(2)}`);
                 }
               }
             }
             if (process.env.SIM_VERIFY_DEBUG) {
               console.error(`[debug] ${jl.layer}: tabAtoms=${tabAtoms.length} tabZ=${tabZ} R=${R}`);
             }
-            res.note = `${bottom.tabs.count} tab(s) of ${thick} mm on the bottom pass${tabSkipped ? `; ${tabSkipped} tab probe(s) outside the stock (part is the sheet), skipped` : ""}`;
+            res.note = `${bottom.tabs.count} tab(s) of ${thick} mm on the bottom pass${tabCapped ? `; ${tabCapped} tab probe(s) capped by an overlapping cut to ${tabCapMinAboveFloor.toFixed(2)} mm above the floor (tab flush with that cut's floor)` : ""}${tabSkipped ? `; ${tabSkipped} tab probe(s) outside the stock (part is the sheet), skipped` : ""}`;
           }
           // Probes: bottom-pass toolpath points (expected = the
           // move's Z there — floor, or the tab height over a tab).
