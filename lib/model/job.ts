@@ -2446,21 +2446,24 @@ export interface LayerEstimate {
     apex_depth_mm: number;
     tool_source: string;
   };
-  /** Modeled top outer-edge roundover
-   * (v428roundoverfly): present only on a ROUNDOVER
-   * layer the opt-in classifier emitted. radius_mm is
-   * the measured uniform fillet radius; ball_dia_mm
-   * the recorded ball-nose (config / tool crib — never
-   * invented); scallop_mm the named cusp target the
-   * pass count is priced from; passes the ball-nose
-   * contour levels on the arc centre locus (phi
-   * 0..90 deg, roundoverPassCount); stepover_mm the
-   * resulting arc step between passes; contour_source
-   * names where the layer contour came from (the top
-   * face outer wire); tool_source where the ball data
-   * came from. The layer contour is the roundover's
-   * TOP edge; the wall outline is that contour expanded
-   * by radius_mm. Absent on every other layer. */
+  /** Modeled outer-edge roundover (v428roundoverfly
+   * top, v428bottomedgesideb bottom): present only on a
+   * ROUNDOVER layer the opt-in classifier emitted.
+   * radius_mm is the measured uniform fillet radius;
+   * ball_dia_mm the recorded ball-nose (config / tool
+   * crib — never invented); scallop_mm the named cusp
+   * target the pass count is priced from; passes the
+   * ball-nose contour levels on the arc centre locus
+   * (phi 0..90 deg, roundoverPassCount); stepover_mm
+   * the resulting arc step between passes;
+   * contour_source names where the layer contour came
+   * from (the edge face's outer wire); tool_source
+   * where the ball data came from; edge names which
+   * edge ("bottom" flies only in the side-B setup;
+   * absent on pre-slice records = top). The layer
+   * contour is the roundover's edge-face outline; the
+   * wall outline is that contour expanded by
+   * radius_mm. Absent on every other layer. */
   roundover?: {
     radius_mm: number;
     ball_dia_mm: number;
@@ -2469,6 +2472,7 @@ export interface LayerEstimate {
     stepover_mm: number;
     contour_source: string;
     tool_source: string;
+    edge?: "top" | "bottom";
   };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config

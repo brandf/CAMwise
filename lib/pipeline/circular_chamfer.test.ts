@@ -292,23 +292,32 @@ describe("circular chamfer ring detection (v428circularchamfer)", () => {
     expect(flag!.toLowerCase()).toMatch(/partial|clipped|arc/);
   }, 60_000);
 
-  test("bottom ring: NOT FLOWN named side-B, never flown from top", async () => {
+  // v428bottomedgesideb: a bottom ring now emits a
+  // SIDE_B layer flown only in a ready flip setup
+  // (full leg in bottom_edge_side_b.test.ts).
+  test("bottom ring: SIDE_B layer proposed, never flown from top", async () => {
     const { man } = await classify("bottomdisc", FLY90);
-    expect(chamferLayers(man).length).toBe(0);
-    const flag = flagWith(man, "chamfer_not_flown");
-    expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toContain("bottom");
-    expect(postChamfer(man)).toBe(true);
-  }, 60_000);
-
-  test("top+bottom rings: top flies, profile corrected to wall radius, bottom named", async () => {
-    const { man } = await classify("bothdisc", FLY90);
     const ch = chamferLayers(man);
     expect(ch.length).toBe(1);
+    expect(ch[0]!.layer).toContain("SIDE_B");
+    expect(ch[0]!.est.chamfer_edge.edge).toBe("bottom");
     expect(ch[0]!.est.chamfer_edge.ring).toBe("outer");
+    const flag = flagWith(man, "chamfer_detected");
+    expect(flag).toBeDefined();
+    expect(flag!.toLowerCase()).toContain("bottom");
+    expect(flag!.toLowerCase()).toContain("side-b");
+    expect(postChamfer(man)).toBe(false);
+  }, 60_000);
+
+  test("top+bottom rings: both layers, profile corrected to wall radius", async () => {
+    const { man } = await classify("bothdisc", FLY90);
+    const ch = chamferLayers(man);
+    expect(ch.length).toBe(2);
+    expect(ch.some((c) => c.est.chamfer_edge.edge === "top")).toBe(true);
+    expect(ch.some((c) => c.est.chamfer_edge.edge === "bottom")).toBe(true);
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
     expect(prof.est.bbox_mm).toEqual([0, 0, 50, 50]);
-    expect(flagWith(man, "chamfer_not_flown")!.toLowerCase()).toContain("bottom");
+    expect(postChamfer(man)).toBe(false);
   }, 60_000);
 
   test("hole countersink is countersink-owned: never double-flown, named", async () => {

@@ -372,27 +372,34 @@ describe("roundover detection (v428roundoverfly)", () => {
     expect(flagWith(man, "roundover_detected")).toContain("crib");
   }, 60_000);
 
-  test("bottom roundover: NOT FLOWN named (side-B/router), post stands, ledge census consumed", async () => {
+  // v428bottomedgesideb: a bottom roundover now emits
+  // a SIDE_B layer flown only in a ready flip setup
+  // (full leg in bottom_edge_side_b.test.ts).
+  test("bottom roundover: SIDE_B layer proposed, post consumed, ledge census consumed", async () => {
     const { man } = await classify("bottomR3", FLY);
-    expect(roundLayer(man)).toBeUndefined();
-    const flag = flagWith(man, "roundover_not_flown");
+    const ro = roundLayer(man);
+    expect(ro).toBeDefined();
+    expect(ro!.layer).toContain("SIDE_B");
+    expect(ro!.est.roundover.edge).toBe("bottom");
+    const flag = flagWith(man, "roundover_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("bottom");
+    expect(flag!.toLowerCase()).toContain("side-b");
     expect(
       man.post_process.some((p) => p.location === "outer bottom edge"),
-    ).toBe(true);
+    ).toBe(false);
     // Corner-ledge patches are not second-side pockets.
     expect(
       man.flags.some((f) => f.includes("POCKET NOT FROM TOP")),
     ).toBe(false);
   }, 60_000);
 
-  test("top+bottom: top flies, bottom named not flown, profile corrected to wall", async () => {
+  test("top+bottom: both layers, profile corrected to wall", async () => {
     const { man } = await classify("bothR3", FLY);
-    expect(roundLayer(man)).toBeDefined();
-    const flag = flagWith(man, "roundover_not_flown");
-    expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toContain("bottom");
+    const ros = man.layers.filter((l) => l.operation === "roundover") as Obj[];
+    expect(ros.length).toBe(2);
+    expect(ros.some((c) => c.est.roundover.edge === "top")).toBe(true);
+    expect(ros.some((c) => c.est.roundover.edge === "bottom")).toBe(true);
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
     expect(prof.est.bbox_mm).toEqual([0, 0, 100, 60]);
     expect(layerNames(man)).not.toContain("POCKET_D3.00");
@@ -401,7 +408,7 @@ describe("roundover detection (v428roundoverfly)", () => {
     ).toBe(false);
     expect(
       man.post_process.some((p) => p.location === "outer bottom edge"),
-    ).toBe(true);
+    ).toBe(false);
   }, 60_000);
 
   test("pocket-top fillet: NOT FLOWN named by location, pocket stands", async () => {

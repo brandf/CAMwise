@@ -110,9 +110,10 @@ export interface OverlayVoid {
    * band cannot express. solidIntervalsAt uses loMap[col]
    * where present, else loMm. Absent on every non-vcarve void. */
   loMap?: Float32Array;
-  /** Bottom-chamfer only (v428chamfersideb): per-column
-   * void ceiling — the design chamfer surface in the
-   * side-A frame, void [0, surface]. Absent elsewhere. */
+  /** Bottom-edge only (v428chamfersideb chamfer,
+   * v428bottomedgesideb roundover): per-column void
+   * ceiling — the design surface in the side-A frame,
+   * void [0, surface]. Absent elsewhere. */
   hiMap?: Float32Array;
   /** Roundover only (v428roundoverfly): per-column
    * expected-extra thickness cap (cropped like loMap).
@@ -1828,12 +1829,17 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "roundover") {
-      // Flown roundover (v428roundoverfly): void outside
-      // top contour to groove reach R+2rb. Floor design
+      // Flown roundover (v428roundoverfly top,
+      // v428bottomedgesideb bottom): void outside the
+      // edge contour to groove reach R+2rb. Floor design
       // arc in-band (scallop residual reads extra), ball
       // envelope in waste/ledge band (corner-ledge
-      // removal is intended, not oopsie). No record = no
-      // void, fails loudly.
+      // removal is intended, not oopsie). A bottom
+      // roundover transformed back to the side-A frame
+      // (z_top = R+rb) voids BELOW the design arc
+      // ceiling [0, R-sqrt(R^2-s^2)] with the mirrored
+      // ball envelope in the waste band (hiMap). No
+      // record = no void, fails loudly.
       const rec = l.roundover;
       if (rec) {
         const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
@@ -1850,8 +1856,15 @@ export function buildStockOverlay(
         const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - bandMm - pitchMm, maxY + bandMm + pitchMm);
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.z_top_mm <= rec.radius_mm + rec.ball_dia_mm / 2 + 0.01;
         const m = new Uint8Array(nx * ny);
-        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
+          .fill(bottomVoid ? 0 : l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(0)
+          : undefined;
         const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
         const distIndex = l.loops.map((loop) =>
           loop.closed ? simLoopIndex(loop.segs, bandMm) : null);
@@ -1884,30 +1897,55 @@ export function buildStockOverlay(
             // over +/-0.75 pitch, else sampled columns
             // at the wall tangent read as oopsie.
             const delta = pitchMm * 0.75;
-            const surface = (ss: number): number => ss <= rec.radius_mm
-              ? l.z_top_mm - rec.radius_mm +
-                Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
-              : roundoverBallEnvelopeMm(
-                  ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, l.z_top_mm,
-                );
-            const lo = Math.min(
-              surface(Math.max(0, dMin - delta)), surface(dMin + delta));
-            if (!Number.isFinite(lo)) continue;
+            const surface = (ss: number): number => {
+              if (bottomVoid) {
+                // Ceiling = (R+rb) - flipped-frame floor.
+                const flippedTop = rec.radius_mm + rec.ball_dia_mm / 2;
+                const floor = ss <= rec.radius_mm
+                  ? rec.ball_dia_mm / 2 +
+                    Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
+                  : roundoverBallEnvelopeMm(
+                      ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, flippedTop,
+                    );
+                return flippedTop - floor;
+              }
+              return ss <= rec.radius_mm
+                ? l.z_top_mm - rec.radius_mm +
+                  Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
+                : roundoverBallEnvelopeMm(
+                    ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, l.z_top_mm,
+                  );
+            };
+            const sLo = surface(Math.max(0, dMin - delta));
+            const sHi = surface(dMin + delta);
+            if (!Number.isFinite(sLo) || !Number.isFinite(sHi)) continue;
             m[j * nx + i] = 1;
-            loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
-            expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
-              0, surface(Math.max(0, dMin - delta)) - lo + rec.scallop_mm);
+            if (bottomVoid) {
+              // Sampling allowance mirrored: ceiling is
+              // the surface maximum over +/-0.75 pitch;
+              // scallop/sampling residual below it is
+              // decomposed expected-extra, not FAIL.
+              hiMap![(j - vj0) * bboxW + (i - vi0)] = Math.max(sLo, sHi);
+              expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
+                Math.abs(sHi - sLo) + rec.scallop_mm;
+            } else {
+              const lo = Math.min(sLo, sHi);
+              loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
+              expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
+                0, sLo - lo + rec.scallop_mm);
+            }
           }
         }
         voids.push({
           mask: cropMask(m, nx, bbox),
           bbox,
-          loMm: l.z_top_mm - rec.radius_mm - rec.ball_dia_mm / 2,
+          loMm: bottomVoid ? 0 : l.z_top_mm - rec.radius_mm - rec.ball_dia_mm / 2,
           hiMm: l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           loMap,
+          ...(hiMap ? { hiMap } : {}),
           expectedExtraAt,
           expectedExtraLabel: "roundover scallop/sampling residual",
         });

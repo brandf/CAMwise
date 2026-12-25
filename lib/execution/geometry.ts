@@ -151,15 +151,17 @@ export type JobLayerGeometry = {
     hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
     included_angle_deg: number; apex_depth_mm: number;
   };
-  /** Modeled top outer-edge roundover
-   * (v428roundoverfly): validated est.roundover record
-   * on a roundover layer. Loops are the top contour;
-   * z_top_mm part top, z_bottom_mm roundover bottom
-   * (wall tangent, z_top-R). Absent when missing/hostile
+  /** Modeled outer-edge roundover (v428roundoverfly
+   * top, v428bottomedgesideb bottom): validated
+   * est.roundover record on a roundover layer. Loops
+   * are the edge contour (mirrored for a bottom
+   * roundover on side B); z_top_mm is the face plane
+   * the roundover meets. Absent when missing/hostile
    * (sim fails by name, never guesses). */
   roundover?: {
     radius_mm: number; ball_dia_mm: number;
     scallop_mm: number; passes: number;
+    edge?: "top" | "bottom";
   };
 };
 
@@ -415,12 +417,15 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // chamfer band is [thickness-height-margin, thickness]
     // and its DXF contour mirrors like the profile's.
     const isBChamfer = side === "B" && jl.operation === "chamfer" && !isBottom && !isRegistration;
+    // Bottom roundover on side B (v428bottomedgesideb):
+    // same flipped band form, [thickness-R-rb, thickness].
+    const isBRoundover = side === "B" && jl.operation === "roundover" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile || isBChamfer
+      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -489,7 +494,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       };
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
-        scallop_mm?: unknown; passes?: unknown;
+        scallop_mm?: unknown; passes?: unknown; edge?: unknown;
       };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
@@ -567,6 +572,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             ball_dia_mm: roRaw.ball_dia_mm,
             scallop_mm: roRaw.scallop_mm,
             passes: roRaw.passes,
+            ...(roRaw.edge === "bottom" || roRaw.edge === "top"
+              ? { edge: roRaw.edge as "bottom" | "top" }
+              : {}),
           }
         : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;

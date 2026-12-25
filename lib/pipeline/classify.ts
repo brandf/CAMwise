@@ -9489,21 +9489,24 @@ async function classifySolid(
       }
     }
 
-    // ---- circular/top-ring chamfer (v428circularchamfer):
-    // a vertical cone face is a chamfer ring when a coaxial
-    // vertical cylinder wall band stands below it. Cone
-    // narrows upward + wall at the wide radius = outer
-    // disc/boss ring (contour = top circle, wall radius
-    // outside it); cone widens upward + wall at the narrow
-    // radius = circular pocket rim (contour = top opening,
+    // ---- circular ring chamfer (v428circularchamfer top,
+    // v428bottomedgesideb bottom): a vertical cone face
+    // is a chamfer ring when a coaxial vertical cylinder
+    // wall band stands beside it (below a top cone,
+    // above a bottom cone). Wall at the wide radius =
+    // outer disc/boss ring (contour = edge-face circle,
+    // wall radius outside it); wall at the narrow radius
+    // = circular pocket rim (contour = edge opening,
     // wall = pocket wall). A coaxial hole meeting the
     // narrow dia is a countersink — owned by
-    // v428countersinkfly, never double-flown here. No wall
-    // band (full-height taper), clipped/partial arc,
-    // bottom ring, internal cone: named, never guessed.
-    // Same selectVBit rule and tip-margin form as the
-    // straight chamfer; the generator offsets the axis
-    // outward (outer) / inward (pocket) from the contour.
+    // v428countersinkfly, never double-flown here. No
+    // wall band (full-height taper), clipped/partial
+    // arc, internal cone: named, never guessed. A bottom
+    // ring emits a SIDE_B layer flown only in a ready
+    // flip setup. Same selectVBit rule and tip-margin
+    // form as the straight chamfer; the generator
+    // offsets the axis outward (outer) / inward
+    // (pocket) from the contour.
     const cylGroups = new Map<string, { cx: number; cy: number; r: number; z0: number; z1: number; span: number }>();
     for (const c of cylZ) {
       const key = `${pyRound(c.cx, 2)},${pyRound(c.cy, 2)},${pyRound(c.r, 3)},${pyRound(c.z0, 3)},${pyRound(c.z1, 3)}`;
@@ -9589,7 +9592,15 @@ async function classifySolid(
         );
         continue;
       }
-      if (atBottom && !atTop) {
+      // Bottom ring (v428bottomedgesideb): measured
+      // exactly like the top ring below (wall band ABOVE
+      // the cone instead of below it) and emitted as a
+      // SIDE_B layer plan synthesis flies only in a ready
+      // flip setup — never from side A. A hole cone stays
+      // countersink-owned, never double-flown.
+      const ringEdge: "top" | "bottom" =
+        atBottom && !atTop ? "bottom" : "top";
+      if (ringEdge === "bottom") {
         // A hole cone is countersink-owned: claim it only
         // when the countersink path is off (we name it);
         // when it is on, that path flies/names it.
@@ -9601,21 +9612,9 @@ async function classifySolid(
                 `countersink-owned, NOT FLOWN as a circular chamfer; enable config countersink.fly (it names the side-B remedy) or countersink on the drill press`,
             );
           }
-        } else if (wallAbove(cx, cy, wideR, z1) || wallAbove(cx, cy, narrowR, z1)) {
-          flags.push(
-            `chamfer_not_flown: circular bottom chamfer ring at centre (${fmt(cx)},${fmt(cy)}), ` +
-              `contour R${fmt(narrowR)}, wall R${fmt(wideR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
-              `included angle ${pyFormatFixed(included, 1)} deg — NOT FLOWN from the top setup: a bottom ring is ` +
-              `side-B work (flip + registration) or router-table post work; the chamfer stays in the post-processing plan`,
-          );
-        } else {
-          ambiguous(
-            `bottom cone at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} has no vertical wall band above it — a taper, not a bottom chamfer ring`,
-          );
+          continue;
         }
-        continue;
-      }
-      if (!atTop) {
+      } else if (!atTop) {
         claim();
         ambiguous(
           `cone ring at (${fmt(cx)},${fmt(cy)}) Z ${fmt(z0)}..${fmt(z1)} does not open on the top face ` +
@@ -9623,7 +9622,7 @@ async function classifySolid(
         );
         continue;
       }
-      if (hole) {
+      if (ringEdge === "top" && hole) {
         if (!opts.countersinkFly?.fly) claim();
         if (!opts.countersinkFly?.fly) {
           flags.push(
@@ -9633,14 +9632,18 @@ async function classifySolid(
         }
         continue;
       }
-      const outerWall = wallBelow(cx, cy, wideR, z0);
-      const innerWall = wallBelow(cx, cy, narrowR, z0);
+      const outerWall = ringEdge === "bottom"
+        ? wallAbove(cx, cy, wideR, z1)
+        : wallBelow(cx, cy, wideR, z0);
+      const innerWall = ringEdge === "bottom"
+        ? wallAbove(cx, cy, narrowR, z1)
+        : wallBelow(cx, cy, narrowR, z0);
       if (outerWall === innerWall) {
         claim();
         ambiguous(
           outerWall
             ? `cone ring at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} has vertical walls at both radii — a groove/taper between walls, not an edge chamfer ring`
-            : `cone ring at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} height ${fmt(height)} mm has no vertical wall band below it — a tapered/draft wall, not an edge chamfer ring`,
+            : `cone ring at (${fmt(cx)},${fmt(cy)}) R${fmt(narrowR)}..R${fmt(wideR)} height ${fmt(height)} mm has no vertical wall band ${ringEdge === "bottom" ? "above" : "below"} it — a tapered/draft wall, not an edge chamfer ring`,
         );
         continue;
       }
@@ -9692,7 +9695,7 @@ async function classifySolid(
           }
         }
       }
-      const pocketFloorZ = ring === "pocket"
+      const pocketFloorZ = ring === "pocket" && ringEdge === "top"
         ? pockets
             .filter(
               (pk) =>
@@ -9704,13 +9707,28 @@ async function classifySolid(
             .map((pk) => pk.z)
             .sort((a, b) => b - a)[0]
         : undefined;
+      // Bottom pocket rim: the tip flies toward the
+      // bottom pocket's ceiling — cap the margin by half
+      // the cone-top-to-ceiling gap, mirrored.
+      const pocketCeilingZ = ring === "pocket" && ringEdge === "bottom"
+        ? bottomFeatures
+            .filter(
+              (bf) =>
+                bf.type === "pocket" && bf.floor_z_mm > z1 + 0.05 &&
+                Math.abs((bf.footprint_mm[0] + bf.footprint_mm[2]) / 2 - cx) < 0.5 &&
+                Math.abs((bf.footprint_mm[1] + bf.footprint_mm[3]) / 2 - cy) < 0.5,
+            )
+            .map((bf) => bf.floor_z_mm)
+            .sort((a, b) => a - b)[0]
+        : undefined;
       const tipMargin = Math.min(
         0.25,
         (thickness - height) / 2,
         pocketFloorZ !== undefined ? Math.max(0, (z0 - pocketFloorZ) / 2) : 0.25,
+        pocketCeilingZ !== undefined ? Math.max(0, (pocketCeilingZ - z1) / 2) : 0.25,
       );
       const measured =
-        `circular ${ring === "pocket" ? "pocket-rim" : "outer"} chamfer ring at centre (${fmt(cx)},${fmt(cy)}), ` +
+        `circular ${ringEdge === "bottom" ? "bottom " : ""}${ring === "pocket" ? "pocket-rim" : "outer"} chamfer ring at centre (${fmt(cx)},${fmt(cy)}), ` +
         `contour R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
         `face ${pyFormatFixed(semi, 1)} deg from vertical, included angle ${pyFormatFixed(included, 1)} deg, ` +
         `${ring === "pocket" ? "pocket outline" : "profile"} at the wall radius`;
@@ -9734,13 +9752,13 @@ async function classifySolid(
         continue;
       }
       let layerName = ring === "pocket"
-        ? `CHAMFER_POCKET_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`
-        : `CHAMFER_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
+        ? `CHAMFER_POCKET_RING${ringEdge === "bottom" ? "_SIDE_B" : ""}_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`
+        : `CHAMFER_RING${ringEdge === "bottom" ? "_SIDE_B" : ""}_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
       if (chamferDetections.some((d) => d.layerName === layerName)) {
         layerName += `_X${fmt(cx)}_Y${fmt(cy)}`;
       }
       chamferDetections.push({
-        edge: "top",
+        edge: ringEdge,
         segs: [{ kind: "circle", c: { x: cx, y: cy }, r: contourR }],
         poly: Array.from({ length: 128 }, (_, i) => {
           const a = (i / 128) * 2 * Math.PI;
@@ -9765,8 +9783,12 @@ async function classifySolid(
       flags.push(
         `chamfer_detected: ${measured} — ${layerName} layer proposed with ` +
           `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
-          `axis offset ${ring === "pocket" ? "inward" : "outward"} from the contour before the profile` +
-          (ring === "pocket" ? " and after the pocket" : "") +
+          `axis offset ${ring === "pocket" ? "inward" : "outward"} from the contour ` +
+          (ringEdge === "bottom"
+            ? `to fly in the side-B setup before the side-B profile` +
+              (ring === "pocket" ? " and after the side-B pocket" : "") +
+              ` (without a ready flip setup it is named not flown at plan)`
+            : `before the profile` + (ring === "pocket" ? " and after the pocket" : "")) +
           ` (opt out with config chamfer.fly=false)`,
       );
     }
@@ -10353,34 +10375,38 @@ async function classifySolid(
     return { kind: "unknown" };
   };
 
-  // ---- modeled top outer-edge roundover
-  // (v428roundoverfly): opt-in only (config
-  // roundover.fly=true; default off leaves every
-  // flag/layer byte-identical). A uniform top outer-edge
-  // fillet is a ring of quarter-round faces at the top
-  // face — horizontal-cylinder faces on straight edges,
-  // torus faces on arc edges, sphere faces at sharp
-  // corners — sharing one radius R, z-band R, touching
-  // the solid bbox. Measured against the top face outer
-  // wire (the contour source): wall = contour expanded
-  // by R validated against the solid bbox, face-area
-  // coverage of the contour ring (perimeter x quarter
-  // arc), face centres inside the band. On detection
-  // the profile is corrected to the wall outline
-  // (top+bottom roundover leaves the silhouette inset
-  // R per side) and the rebate pocket the band
-  // masquerades as (corner-ledge floor patches at
-  // zmax-R) is suppressed — whether or not it flies.
-  // It flies only as ball-nose contour passes with a
-  // ball named in config or recorded in the tool crib
-  // (never invented, never a V-bit for a radius);
-  // otherwise roundover_not_flown names the remedy and
-  // the router-table post entry stands. Bottom /
-  // pocket-top / hole-edge fillets are named
-  // roundover_not_flown by location; non-uniform /
-  // partial / BSpline fillets roundover_ambiguous, no
-  // layer guessed.
+  // ---- modeled outer-edge roundover
+  // (v428roundoverfly top, v428bottomedgesideb bottom):
+  // opt-in only (config roundover.fly=true; default off
+  // leaves every flag/layer byte-identical). A uniform
+  // outer-edge fillet is a ring of quarter-round faces
+  // at the edge face — horizontal-cylinder faces on
+  // straight edges, torus faces on arc edges, sphere
+  // faces at sharp corners — sharing one radius R,
+  // z-band R, touching the solid bbox. Measured
+  // against the edge face outer wire (the contour
+  // source): wall = contour expanded by R validated
+  // against the solid bbox, face-area coverage of the
+  // contour ring (perimeter x quarter arc), face
+  // centres inside the band. On detection the profile
+  // is corrected to the wall outline (top+bottom
+  // roundover leaves the silhouette inset R per side),
+  // the top rebate pocket the band masquerades as
+  // (corner-ledge floor patches at zmax-R) is
+  // suppressed and bottom corner-ledge census pockets
+  // consumed — whether or not it flies. It flies only
+  // as ball-nose contour passes with a ball named in
+  // config or recorded in the tool crib (never
+  // invented, never a V-bit for a radius); otherwise
+  // roundover_not_flown names the remedy and the
+  // router-table post entry stands. A bottom roundover
+  // emits a ROUNDOVER_SIDE_B layer flown only in a
+  // ready flip setup. Pocket-top / hole-edge fillets
+  // are named roundover_not_flown by location;
+  // non-uniform / partial / BSpline fillets
+  // roundover_ambiguous, no layer guessed.
   interface RoundoverDetection {
+    edge: "top" | "bottom";
     segs: ClassSeg[];
     poly: Pt[];
     radiusMm: number;
@@ -10482,251 +10508,269 @@ async function classifySolid(
       return radii.reduce((a, b) => a + b, 0) / radii.length;
     };
 
-    // ---- top edge: measure, correct, fly or name
-    const top = collectEdge("top");
-    if (top.bspline.length && top.cands.length) {
-      ambiguous(
-        `top outer edge mixes circular fillet faces with ${top.bspline.length} BSpline/non-circular roundover face(s) ` +
-          `(measured R${fmt(top.bspline[0]!.radius)} mm) — the contour is not one circular arc family`,
-      );
-    } else if (top.bspline.length) {
-      ambiguous(
-        `top outer edge is a BSpline/non-circular roundover (measured R${fmt(top.bspline[0]!.radius)} mm, ` +
-          `${top.bspline.length} face(s)) — no circular contour to fly; router table or a 3D finish from an STL`,
-      );
-    } else if (top.cands.length) {
-      const R = uniformRadius(top.cands, "top");
-      if (R !== null) {
-        let why: string | null = null;
-        if (!(R >= 0.2)) {
-          why = `top outer-edge fillet R${fmt(R)} mm is below the measurable 0.20 mm floor`;
-        } else if (R >= thickness - 0.05) {
-          why =
-            `top outer-edge fillet R${fmt(R)} mm over ${fmt(thickness)} mm thickness leaves no vertical wall band ` +
-            `— a full-round/tapered edge, not a roundover a contour family flies`;
-        } else if (topFaces.length !== 1) {
-          why = `top face is ${topFaces.length} faces, so the roundover top contour is not one outer wire`;
+    // One edge's measurement (v428bottomedgesideb
+    // decomposed the top rule): top and bottom share
+    // every check — uniform radius, contour = the edge
+    // face's outer wire, wall = contour expanded by R
+    // validated against the solid bbox, face-area
+    // coverage, centre offset — so there is no second
+    // roundover rule to drift. A bottom roundover emits
+    // a ROUNDOVER_SIDE_B layer plan synthesis flies only
+    // in a ready flip setup, never from side A.
+    const measureRoundEdge = (
+      edge: "top" | "bottom",
+      collected: ReturnType<typeof collectEdge>,
+      edgeFaces: FaceRec[],
+    ): void => {
+      if (collected.bspline.length && collected.cands.length) {
+        ambiguous(
+          `${edge} outer edge mixes circular fillet faces with ${collected.bspline.length} BSpline/non-circular roundover face(s) ` +
+            `(measured R${fmt(collected.bspline[0]!.radius)} mm) — the contour is not one circular arc family`,
+        );
+      } else if (collected.bspline.length) {
+        if (edge === "bottom") {
+          notFlown(
+            `bottom outer-edge BSpline/non-circular roundover (measured R${fmt(collected.bspline[0]!.radius)} mm)`,
+            `a bottom roundover is side-B work (flip + registration) or router-table post work — ` +
+              `never flown from the top setup`,
+          );
+        } else {
+          ambiguous(
+            `${edge} outer edge is a BSpline/non-circular roundover (measured R${fmt(collected.bspline[0]!.radius)} mm, ` +
+              `${collected.bspline.length} face(s)) — no circular contour to fly; router table or a 3D finish from an STL`,
+          );
         }
-        let edgeSegs: ClassSeg[] = [];
-        let edgePoly: Pt[] = [];
-        let wall: { segs: ClassSeg[]; poly: Pt[] } | null = null;
-        if (why === null) {
-          edgeSegs = wireSegments(kernel, topFaces[0]!.outer);
-          edgePoly = wireSamplePoints(kernel, topFaces[0]!.outer);
-          if (!edgeSegs.length || edgePoly.length < 3) {
-            why = "top face outer wire does not sample to a contour";
-          } else if (edgeSegs.some((sg) => sg.kind === "poly")) {
-            why = "top contour carries spline/poly segments the roundover offset cannot fly (non-circular fillet)";
-          } else {
-            wall = expandPocketOutline(edgeSegs, edgePoly, R);
-            if (wall === null) {
-              why = `top contour expanded by the fillet radius R${fmt(R)} mm does not form a wall outline`;
-            } else {
-              const wb = segsBbox(wall.segs);
-              const bbArr = [bb.xmin, bb.ymin, bb.xmax, bb.ymax];
-              const err = Math.max(...wb.map((v, i) => Math.abs(v - bbArr[i]!)));
-              if (err > 0.15) {
-                why =
-                  `top contour expanded by R${fmt(R)} mm misses the wall footprint by ${fmt(err)} mm ` +
-                  `(partial-edge roundover or another feature moves the outline)`;
+      } else if (collected.cands.length) {
+        const R = uniformRadius(collected.cands, edge);
+        if (R !== null) {
+          // Bottom corner-ledge patches at zmin+R are not
+          // second-side pockets: consume their census
+          // entries/flags (small corner footprints only).
+          let ledgesConsumed = 0;
+          if (edge === "bottom") {
+            const ledges = bottomFeatures.filter(
+              (bf) =>
+                bf.type === "pocket" &&
+                Math.abs(bf.depth_mm - R) <= 0.06 &&
+                Math.abs(bf.floor_z_mm - (zmin + R)) <= 0.06 &&
+                bf.footprint_mm[2] - bf.footprint_mm[0] <= R + 0.1 &&
+                bf.footprint_mm[3] - bf.footprint_mm[1] <= R + 0.1,
+            );
+            for (const bf of ledges) {
+              const fp = bf.footprint_mm;
+              const prefix =
+                `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): ` +
+                `footprint (${fmt(fp[0])},${fmt(fp[1])})..(${fmt(fp[2])},${fmt(fp[3])})`;
+              for (let i = flags.length - 1; i >= 0; i--) {
+                if (flags[i]!.startsWith(prefix)) flags.splice(i, 1);
               }
+              bottomFeatures.splice(bottomFeatures.indexOf(bf), 1);
             }
+            ledgesConsumed = ledges.length;
           }
-        }
-        if (why === null) {
-          // Coverage: the fillet faces must ring the
-          // contour — area vs perimeter x quarter arc
-          // (corner spheres add a few percent); a
-          // partial-edge roundover reads far below.
-          const expectArea = segsPerimeter(edgeSegs) * ((Math.PI / 2) * R);
-          const faceArea = top.cands.reduce((a, c) => a + c.face.area, 0);
-          if (!(expectArea > 0) || faceArea < 0.7 * expectArea || faceArea > 1.4 * expectArea) {
+          let why: string | null = null;
+          if (!(R >= 0.2)) {
+            why = `${edge} outer-edge fillet R${fmt(R)} mm is below the measurable 0.20 mm floor`;
+          } else if (R >= thickness - 0.05) {
             why =
-              `fillet face area ${pyFormatFixed(faceArea, 0)} mm2 does not ring the top contour ` +
-              `(perimeter x quarter arc ${pyFormatFixed(expectArea, 0)} mm2) — partial-edge roundover`;
-          } else if (
-            // Bbox centre, not face.center: a sphere
-            // corner's UV-box centre point is not its
-            // patch centre. Distance to the exact contour
-            // segments, not the sampled poly (sampling
-            // drops the corner point and overstates the
-            // corner distance).
-            top.cands.some((c) => {
-              const cx = (c.face.bbox.xmin + c.face.bbox.xmax) / 2;
-              const cy = (c.face.bbox.ymin + c.face.bbox.ymax) / 2;
-              let best = Infinity;
-              for (const sg of edgeSegs) {
-                if (sg.kind === "line") {
-                  const dx = sg.p2.x - sg.p1.x;
-                  const dy = sg.p2.y - sg.p1.y;
-                  const l2 = dx * dx + dy * dy;
-                  const t = l2 === 0 ? 0 : Math.max(0, Math.min(1,
-                    ((cx - sg.p1.x) * dx + (cy - sg.p1.y) * dy) / l2));
-                  best = Math.min(best, Math.hypot(
-                    cx - (sg.p1.x + t * dx), cy - (sg.p1.y + t * dy)));
-                } else if (sg.kind === "arc" || sg.kind === "circle") {
-                  best = Math.min(best,
-                    Math.abs(Math.hypot(cx - sg.c.x, cy - sg.c.y) - sg.r));
+              `${edge} outer-edge fillet R${fmt(R)} mm over ${fmt(thickness)} mm thickness leaves no vertical wall band ` +
+              `— a full-round/tapered edge, not a roundover a contour family flies`;
+          } else if (edgeFaces.length !== 1) {
+            why = `${edge} face is ${edgeFaces.length} faces, so the roundover ${edge} contour is not one outer wire`;
+          }
+          let edgeSegs: ClassSeg[] = [];
+          let edgePoly: Pt[] = [];
+          let wall: { segs: ClassSeg[]; poly: Pt[] } | null = null;
+          if (why === null) {
+            edgeSegs = wireSegments(kernel, edgeFaces[0]!.outer);
+            edgePoly = wireSamplePoints(kernel, edgeFaces[0]!.outer);
+            if (!edgeSegs.length || edgePoly.length < 3) {
+              why = `${edge} face outer wire does not sample to a contour`;
+            } else if (edgeSegs.some((sg) => sg.kind === "poly")) {
+              why = `${edge} contour carries spline/poly segments the roundover offset cannot fly (non-circular fillet)`;
+            } else {
+              wall = expandPocketOutline(edgeSegs, edgePoly, R);
+              if (wall === null) {
+                why = `${edge} contour expanded by the fillet radius R${fmt(R)} mm does not form a wall outline`;
+              } else {
+                const wb = segsBbox(wall.segs);
+                const bbArr = [bb.xmin, bb.ymin, bb.xmax, bb.ymax];
+                const err = Math.max(...wb.map((v, i) => Math.abs(v - bbArr[i]!)));
+                if (err > 0.15) {
+                  why =
+                    `${edge} contour expanded by R${fmt(R)} mm misses the wall footprint by ${fmt(err)} mm ` +
+                    `(partial-edge roundover or another feature moves the outline)`;
                 }
               }
-              return best > R + 0.35;
-            })
-          ) {
-            why = "a fillet face centre does not sit inside the roundover band outside the top contour";
+            }
           }
-        }
-        if (why !== null || wall === null) {
-          ambiguous(why ?? "top outer-edge roundover contour is not measurable");
-        } else {
-          // Correct the profile to the wall outline
-          // either way; stale silhouette flags and the
-          // chamfer opt-in's fillet note are replaced by
-          // the roundover flag below.
-          const r3p = (q: Pt): Pt => ({ x: pyRound(q.x, 3) + 0, y: pyRound(q.y, 3) + 0 });
-          profileSegs = wall.segs.map((sg) =>
-            sg.kind === "line"
-              ? { kind: "line" as const, p1: r3p(sg.p1), p2: r3p(sg.p2) }
-              : sg.kind === "arc"
-                ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
-                : sg.kind === "circle"
-                  ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
-                  : sg,
-          );
-          profilePoly = wall.poly.map(r3p);
-          profileSource =
-            `wall outline (top face outer wire expanded by roundover radius R${fmt(R)} mm)`;
-          for (let i = flags.length - 1; i >= 0; i--) {
-            if (
-              flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
-              flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
-              flags[i]!.startsWith("VERTICAL WALLS EXTEND") ||
-              (flags[i]!.startsWith("chamfer_ambiguous:") &&
-                flags[i]!.includes("fillet/roundover"))
+          if (why === null) {
+            // Coverage: the fillet faces must ring the
+            // contour — area vs perimeter x quarter arc
+            // (corner spheres add a few percent); a
+            // partial-edge roundover reads far below.
+            const expectArea = segsPerimeter(edgeSegs) * ((Math.PI / 2) * R);
+            const faceArea = collected.cands.reduce((a, c) => a + c.face.area, 0);
+            if (!(expectArea > 0) || faceArea < 0.7 * expectArea || faceArea > 1.4 * expectArea) {
+              why =
+                `fillet face area ${pyFormatFixed(faceArea, 0)} mm2 does not ring the ${edge} contour ` +
+                `(perimeter x quarter arc ${pyFormatFixed(expectArea, 0)} mm2) — partial-edge roundover`;
+            } else if (
+              // Bbox centre, not face.center: a sphere
+              // corner's UV-box centre point is not its
+              // patch centre. Distance to the exact contour
+              // segments, not the sampled poly (sampling
+              // drops the corner point and overstates the
+              // corner distance).
+              collected.cands.some((c) => {
+                const cx = (c.face.bbox.xmin + c.face.bbox.xmax) / 2;
+                const cy = (c.face.bbox.ymin + c.face.bbox.ymax) / 2;
+                let best = Infinity;
+                for (const sg of edgeSegs) {
+                  if (sg.kind === "line") {
+                    const dx = sg.p2.x - sg.p1.x;
+                    const dy = sg.p2.y - sg.p1.y;
+                    const l2 = dx * dx + dy * dy;
+                    const t = l2 === 0 ? 0 : Math.max(0, Math.min(1,
+                      ((cx - sg.p1.x) * dx + (cy - sg.p1.y) * dy) / l2));
+                    best = Math.min(best, Math.hypot(
+                      cx - (sg.p1.x + t * dx), cy - (sg.p1.y + t * dy)));
+                  } else if (sg.kind === "arc" || sg.kind === "circle") {
+                    best = Math.min(best,
+                      Math.abs(Math.hypot(cx - sg.c.x, cy - sg.c.y) - sg.r));
+                  }
+                }
+                return best > R + 0.35;
+              })
             ) {
-              flags.splice(i, 1);
+              why = `a fillet face centre does not sit inside the roundover band outside the ${edge} contour`;
             }
           }
-          // Suppress the rebate pocket(s) the band
-          // masquerades as: floor patches at zmax-R
-          // whose centre lies outside the top contour
-          // (corner ledges), never a real pocket floor
-          // inside the contour.
-          let rebatePockets = 0;
-          for (const p of pockets) {
-            if (p.suppressed) continue;
-            if (Math.abs(p.z - (zmax - R)) > 0.06) continue;
-            if (pointInPolygon(p.face.center.x, p.face.center.y, edgePoly)) continue;
-            p.suppressed = true;
-            rebatePockets++;
-          }
-          const measured =
-            `top outer-edge roundover R${fmt(R)} mm (${top.cands.length} fillet face(s)), ` +
-            `contour from the top face outer wire, profile corrected to the wall outline` +
-            (rebatePockets
-              ? `, ${rebatePockets} rebate pocket floor patch(es) at the roundover band suppressed (corner ledges, not a pocket)`
-              : "");
-          // Ball selection: config-named first, else the
-          // smallest ball-nose recorded in the crib
-          // (least groove reach beyond the wall). Tool
-          // data is never invented.
-          let ball: { dia: number; source: string } | null = null;
-          if (typeof flyCfg.ball_dia_mm === "number") {
-            ball = { dia: flyCfg.ball_dia_mm, source: "config" };
+          if (why !== null || wall === null) {
+            ambiguous(why ?? `${edge} outer-edge roundover contour is not measurable`);
           } else {
-            const cribBalls = (opts.toolCrib?.tools ?? [])
-              .filter((t) => t.kind === "ball-nose")
-              .sort((x, y) => x.dia_mm - y.dia_mm);
-            if (cribBalls.length) {
-              ball = {
-                dia: cribBalls[0]!.dia_mm,
-                source: `tool crib ${cribBalls[0]!.id}`,
-              };
-            }
-          }
-          if (ball === null) {
-            notFlown(
-              measured,
-              `no ball-nose named in config and none in the tool crib — name one in config ` +
-                `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
-                `a V-bit cannot fly a radius)`,
+            // Correct the profile to the wall outline
+            // either way; stale silhouette flags and the
+            // chamfer opt-in's fillet note are replaced by
+            // the roundover flag below.
+            const r3p = (q: Pt): Pt => ({ x: pyRound(q.x, 3) + 0, y: pyRound(q.y, 3) + 0 });
+            profileSegs = wall.segs.map((sg) =>
+              sg.kind === "line"
+                ? { kind: "line" as const, p1: r3p(sg.p1), p2: r3p(sg.p2) }
+                : sg.kind === "arc"
+                  ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
+                  : sg.kind === "circle"
+                    ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
+                    : sg,
             );
-          } else {
-            const priced = roundoverPassCount(R, ball.dia, scallopMm);
-            if (priced === null || priced.passes > 361) {
+            profilePoly = wall.poly.map(r3p);
+            profileSource =
+              `wall outline (${edge} face outer wire expanded by roundover radius R${fmt(R)} mm)`;
+            for (let i = flags.length - 1; i >= 0; i--) {
+              if (
+                flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
+                flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
+                flags[i]!.startsWith("VERTICAL WALLS EXTEND") ||
+                (edge === "top" &&
+                  flags[i]!.startsWith("chamfer_ambiguous:") &&
+                  flags[i]!.includes("fillet/roundover"))
+              ) {
+                flags.splice(i, 1);
+              }
+            }
+            // Suppress the rebate pocket(s) the band
+            // masquerades as: floor patches at zmax-R
+            // whose centre lies outside the top contour
+            // (corner ledges), never a real pocket floor
+            // inside the contour.
+            let rebatePockets = 0;
+            for (const p of edge === "top" ? pockets : []) {
+              if (p.suppressed) continue;
+              if (Math.abs(p.z - (zmax - R)) > 0.06) continue;
+              if (pointInPolygon(p.face.center.x, p.face.center.y, edgePoly)) continue;
+              p.suppressed = true;
+              rebatePockets++;
+            }
+            const measured =
+              `${edge} outer-edge roundover R${fmt(R)} mm (${collected.cands.length} fillet face(s)), ` +
+              `contour from the ${edge} face outer wire, profile corrected to the wall outline` +
+              (rebatePockets
+                ? `, ${rebatePockets} rebate pocket floor patch(es) at the roundover band suppressed (corner ledges, not a pocket)`
+                : "") +
+              (ledgesConsumed
+                ? `, ${ledgesConsumed} corner-ledge census pocket(s) consumed (not second-side pockets)`
+                : "");
+            // Ball selection: config-named first, else the
+            // smallest ball-nose recorded in the crib
+            // (least groove reach beyond the wall). Tool
+            // data is never invented.
+            let ball: { dia: number; source: string } | null = null;
+            if (typeof flyCfg.ball_dia_mm === "number") {
+              ball = { dia: flyCfg.ball_dia_mm, source: "config" };
+            } else {
+              const cribBalls = (opts.toolCrib?.tools ?? [])
+                .filter((t) => t.kind === "ball-nose")
+                .sort((x, y) => x.dia_mm - y.dia_mm);
+              if (cribBalls.length) {
+                ball = {
+                  dia: cribBalls[0]!.dia_mm,
+                  source: `tool crib ${cribBalls[0]!.id}`,
+                };
+              }
+            }
+            if (ball === null) {
               notFlown(
                 measured,
-                `scallop target ${fmt(scallopMm)} mm prices ${priced?.passes ?? "an unusable number of"} passes ` +
-                  `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`,
+                `no ball-nose named in config and none in the tool crib — name one in config ` +
+                  `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
+                  `a V-bit cannot fly a radius)`,
               );
             } else {
-              const layerName = `ROUNDOVER_R${fmt(R)}`;
-              roundoverDetections.push({
-                segs: edgeSegs,
-                poly: edgePoly,
-                radiusMm: R,
-                ballDiaMm: ball.dia,
-                scallopMm,
-                passes: priced.passes,
-                stepoverMm: priced.stepoverMm,
-                toolSource: ball.source,
-                layerName,
-              });
-              for (const c of top.cands) roundoverFaces.add(c.face);
-              flags.push(
-                `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
-                  `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
-                  `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), before the profile; ` +
-                  `scallop residual and corner-ledge removal decomposed in sim extra/envelope ` +
-                  `(opt out with config roundover.fly=false)`,
-              );
+              const priced = roundoverPassCount(R, ball.dia, scallopMm);
+              if (priced === null || priced.passes > 361) {
+                notFlown(
+                  measured,
+                  `scallop target ${fmt(scallopMm)} mm prices ${priced?.passes ?? "an unusable number of"} passes ` +
+                    `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`,
+                );
+              } else {
+                const layerName = edge === "bottom"
+                  ? `ROUNDOVER_SIDE_B_R${fmt(R)}`
+                  : `ROUNDOVER_R${fmt(R)}`;
+                roundoverDetections.push({
+                  edge,
+                  segs: edgeSegs,
+                  poly: edgePoly,
+                  radiusMm: R,
+                  ballDiaMm: ball.dia,
+                  scallopMm,
+                  passes: priced.passes,
+                  stepoverMm: priced.stepoverMm,
+                  toolSource: ball.source,
+                  layerName,
+                });
+                for (const c of collected.cands) roundoverFaces.add(c.face);
+                flags.push(
+                  `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
+                    `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
+                    `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), ` +
+                    (edge === "bottom"
+                      ? `to fly in the side-B setup before the side-B profile ` +
+                        `(without a ready flip setup it is named not flown at plan); `
+                      : `before the profile; `) +
+                    `scallop residual and corner-ledge removal decomposed in sim extra/envelope ` +
+                    `(opt out with config roundover.fly=false)`,
+                );
+              }
             }
           }
         }
       }
-    }
-
-    // ---- bottom edge: named, never flown from top
+    };
+    const top = collectEdge("top");
+    measureRoundEdge("top", top, topFaces);
     const bottom = collectEdge("bottom");
-    if (bottom.cands.length) {
-      const R = uniformRadius(bottom.cands, "bottom");
-      if (R !== null) {
-        // Corner-ledge patches at zmin+R are not
-        // second-side pockets: consume their census
-        // entries/flags (small corner footprints only).
-        const ledges = bottomFeatures.filter(
-          (bf) =>
-            bf.type === "pocket" &&
-            Math.abs(bf.depth_mm - R) <= 0.06 &&
-            Math.abs(bf.floor_z_mm - (zmin + R)) <= 0.06 &&
-            bf.footprint_mm[2] - bf.footprint_mm[0] <= R + 0.1 &&
-            bf.footprint_mm[3] - bf.footprint_mm[1] <= R + 0.1,
-        );
-        for (const bf of ledges) {
-          const fp = bf.footprint_mm;
-          const prefix =
-            `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): ` +
-            `footprint (${fmt(fp[0])},${fmt(fp[1])})..(${fmt(fp[2])},${fmt(fp[3])})`;
-          for (let i = flags.length - 1; i >= 0; i--) {
-            if (flags[i]!.startsWith(prefix)) flags.splice(i, 1);
-          }
-          bottomFeatures.splice(bottomFeatures.indexOf(bf), 1);
-        }
-        notFlown(
-          `bottom outer-edge roundover R${fmt(R)} mm (${bottom.cands.length} fillet face(s))` +
-            (ledges.length
-              ? `, ${ledges.length} corner-ledge census pocket(s) consumed (not second-side pockets)`
-              : ""),
-          `a bottom roundover is side-B work (flip + registration) or router-table post work — ` +
-            `never flown from the top setup`,
-        );
-      }
-    } else if (bottom.bspline.length) {
-      notFlown(
-        `bottom outer-edge BSpline/non-circular roundover (measured R${fmt(bottom.bspline[0]!.radius)} mm)`,
-        `a bottom roundover is side-B work (flip + registration) or router-table post work — ` +
-          `never flown from the top setup`,
-      );
-    }
+    measureRoundEdge("bottom", bottom, bottomFaces);
 
     // ---- pocket-top / hole-edge fillets at the top
     // face: named by location, never flown as an outer
@@ -13010,7 +13054,7 @@ async function classifySolid(
             included_angle_deg: pyRound(det.includedDeg, 3),
             tip_margin_mm: pyRound(det.tipMarginMm, 3),
             contour_source: det.ring
-              ? `circular ${det.ring} chamfer ring cone face`
+              ? `circular ${det.edge === "bottom" ? "bottom " : ""}${det.ring} chamfer ring cone face`
               : `${det.edge} face outer wire`,
             edge: det.edge,
             tool_source: det.toolSource,
@@ -13071,14 +13115,16 @@ async function classifySolid(
     );
   }
 
-  // Roundover layers (v428roundoverfly): on the top
-  // contour; the generator flies ball-nose contour
-  // passes on the arc centre locus outward/down from
-  // it. The est carries the measured roundover record
-  // + the config/crib ball (never invented).
+  // Roundover layers (v428roundoverfly top,
+  // v428bottomedgesideb bottom): on the edge contour;
+  // the generator flies ball-nose contour passes on
+  // the arc centre locus outward/down from it (mirrored
+  // through the flip datum for a bottom roundover).
+  // The est carries the measured roundover record +
+  // the config/crib ball (never invented).
   // cut_depth/est depth is R + ball radius (the lowest
-  // pass tip flies that far below the top face);
-  // floor_z is the roundover bottom (wall tangent).
+  // pass tip flies that far below the edge face);
+  // floor_z is the roundover wall tangent.
   for (const det of roundoverDetections) {
     const ob = segsBbox(det.segs);
     addLayer(
@@ -13088,7 +13134,9 @@ async function classifySolid(
       det.radiusMm + det.ballDiaMm / 2,
       det.segs,
       {
-        floor_z: pyRound(zmax - det.radiusMm, 3),
+        floor_z: pyRound(
+          det.edge === "bottom" ? zmin + det.radiusMm : zmax - det.radiusMm, 3,
+        ),
         depth_total: pyRound(det.radiusMm + det.ballDiaMm / 2, 3),
         est: {
           area_mm2: Math.abs(polyArea(det.poly)),
@@ -13103,8 +13151,9 @@ async function classifySolid(
             scallop_mm: det.scallopMm,
             passes: det.passes,
             stepover_mm: pyRound(det.stepoverMm, 3),
-            contour_source: "top face outer wire",
+            contour_source: `${det.edge} face outer wire`,
             tool_source: det.toolSource,
+            edge: det.edge,
           },
         },
       },

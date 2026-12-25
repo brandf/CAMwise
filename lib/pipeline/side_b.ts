@@ -28,19 +28,22 @@
 // flagged and excluded (the generator refuses a
 // hand-edited one by name).
 //
-// Bottom-edge chamfer (v428chamfersideb): a classifier
-// CHAMFER_SIDE_B layer (est.chamfer_edge.edge = "bottom")
-// flies ONLY here, in a ready flip setup whose sheet
-// already carries flown side-B work — ranked after the
-// side-B pockets/drills, before the side-B profile, in
-// the mirrored frame. No flip setup / flip refused / no
-// flown side-B work on its sheet / a registration hole
-// inside the V-bit groove reach / a chamfer at least as
-// tall as the tab band: the layer is stripped from the
-// job and every candidate plan and chamfer_not_flown
-// names the reason + remedy — never flown from side A,
-// never silently dropped. A chamfer-only part does not
-// originate a flip setup by itself.
+// Bottom-edge finishing (v428chamfersideb straight
+// chamfer, v428bottomedgesideb circular ring +
+// roundover): a classifier bottom-edge layer
+// (est.chamfer_edge.edge / est.roundover.edge =
+// "bottom") flies ONLY here, in a ready flip setup
+// whose sheet already carries flown side-B work —
+// ranked after the side-B pockets/drills, before the
+// side-B profile, in the mirrored frame. No flip
+// setup / flip refused / no flown side-B work on its
+// sheet / a registration hole inside the groove reach
+// / an edge at least as tall as the tab band: the
+// layer is stripped from the job and every candidate
+// plan and chamfer_not_flown / roundover_not_flown
+// names the reason + remedy — never flown from side
+// A, never silently dropped. An edge-only part does
+// not originate a flip setup by itself.
 //
 // Seconds are a stated mechanistic estimate (levels x
 // clearing path / feed, helix/plunge for drills) added to
@@ -403,13 +406,17 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     }
   };
 
-  // Bottom chamfer disposition (v428chamfersideb): strip
-  // = remove from job + every candidate plan, reprice the
-  // plan totals, name chamfer_not_flown with the remedy.
-  const bottomChamfers = job.layers.filter(
-    (l) => l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom",
+  // Bottom-edge disposition (v428chamfersideb,
+  // v428bottomedgesideb): strip = remove from job +
+  // every candidate plan, reprice the plan totals, name
+  // *_not_flown with the remedy. One shared path for
+  // the straight/circular chamfer and the roundover.
+  const bottomEdgeLayers = job.layers.filter(
+    (l) =>
+      (l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom") ||
+      (l.operation === "roundover" && l.est?.roundover?.edge === "bottom"),
   );
-  const stripBottomChamfers = (
+  const stripBottomEdge = (
     targets: JobLayer[],
     reason: (l: JobLayer) => string,
   ): void => {
@@ -429,21 +436,22 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         plan.tool_changes = changes;
         plan.change_seconds = r1(changes * plan.tool_change_seconds);
       }
+      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
       flagOnce(
-        `chamfer_not_flown: [${l.part}] bottom-edge chamfer layer ${l.layer} — ` +
+        `${kind}_not_flown: [${l.part}] bottom-edge ${kind} layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
-          "stock, or chamfer the bottom outer edge on the router table " +
-          "after the CNC cut",
+          `stock, or ${kind === "roundover" ? "round over" : "chamfer"} the ` +
+          "bottom outer edge on the router table after the CNC cut",
       );
     }
   };
 
   if (censusParts.length === 0) {
-    stripBottomChamfers(
-      bottomChamfers,
-      () => "no flip setup exists (no bottom features are censused, so no " +
-        "side-B setup is planned) and a bottom chamfer never flies from side A",
+    stripBottomEdge(
+      bottomEdgeLayers,
+      (l) => "no flip setup exists (no bottom features are censused, so no " +
+        `side-B setup is planned) and a bottom ${l.operation} never flies from side A`,
     );
     return false;
   }
@@ -456,8 +464,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         `${flip ? "refused" : "absent (no layout placement)"} — no side-B program; ` +
         "the profile stays on side A and the bottom work is not cut",
     );
-    stripBottomChamfers(
-      bottomChamfers,
+    stripBottomEdge(
+      bottomEdgeLayers,
       () => `flip registration is ${flip ? "refused" : "absent"}, so there ` +
         "is no side-B setup to expose the bottom edge",
     );
@@ -546,10 +554,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     }
   }
   if (flown.length === 0) {
-    stripBottomChamfers(
-      bottomChamfers,
+    stripBottomEdge(
+      bottomEdgeLayers,
       () => "no bottom feature flies on side B, so no side-B program " +
-        "exists to carry the chamfer",
+        "exists to carry the bottom edge work",
     );
     if (alreadyCutCount + throughCount + notFlownCount === censusTotal) {
       flagOnce(
@@ -563,16 +571,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   }
   if (plans.length === 0) return false;
 
-  // Bottom chamfers fly only on a sheet with flown side-B
-  // work, clear of the registration holes' groove reach
-  // and shorter than the tab band they slope through.
-  const flownBottomChamfers: JobLayer[] = [];
+  // Bottom edge layers fly only on a sheet with flown
+  // side-B work, clear of the registration holes'
+  // groove reach and shorter than the tab band.
+  const flownBottomEdge: JobLayer[] = [];
   {
     const strip: { l: JobLayer; why: string }[] = [];
-    for (const l of bottomChamfers) {
+    for (const l of bottomEdgeLayers) {
       const sheetIdx = sheetOfPart(job, l.part);
       const sheet = readySheets.find((sh) => sh.sheet === sheetIdx);
-      const rec = l.est.chamfer_edge!;
+      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
       if (!sheet || !flownSheets.has(sheetIdx)) {
         strip.push({
           l,
@@ -581,20 +589,46 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         });
         continue;
       }
-      // Groove reach beyond the wall outline: axis offset
-      // from the bottom contour + cone radius at the face
-      // plane, minus the chamfer width (contour -> wall).
-      const angle = l.est.vbit_angle_deg ?? rec.included_angle_deg;
-      const tanHalf = Math.tan(((angle / 2) * Math.PI) / 180);
-      const axisOffset =
-        rec.tip_margin_mm * tanHalf +
-        Math.max(rec.height_mm * tanHalf, rec.width_mm);
-      const extent =
-        axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf -
-        rec.width_mm;
+      // Groove reach beyond the wall outline + edge
+      // height against the tab band, per kind. Chamfer:
+      // axis offset from the bottom contour + cone
+      // radius at the face plane, minus the chamfer
+      // width (contour -> wall); a pocket-rim ring's
+      // groove lies inside its contour, so the hole
+      // check keys on the contour bbox annulus instead.
+      // Roundover: ball groove reaches R + ball dia from
+      // the contour, wall at R, so ball dia beyond it.
       const bb = l.est.bbox_mm;
-      const hole = bb
-        ? sheet.registration_holes.find((h) => {
+      let extent = 0;
+      let edgeHeight = 0;
+      let hole: { x_mm: number; y_mm: number; diameter_mm: number } | undefined;
+      if (kind === "chamfer") {
+        const rec = l.est.chamfer_edge!;
+        edgeHeight = rec.height_mm;
+        const angle = l.est.vbit_angle_deg ?? rec.included_angle_deg;
+        const tanHalf = Math.tan(((angle / 2) * Math.PI) / 180);
+        const axisOffset =
+          rec.tip_margin_mm * tanHalf +
+          Math.max(rec.height_mm * tanHalf, rec.width_mm);
+        extent =
+          axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf -
+          rec.width_mm;
+        if (bb && rec.ring === "pocket") {
+          const grooveIn =
+            axisOffset + (rec.height_mm + rec.tip_margin_mm) * tanHalf;
+          hole = sheet.registration_holes.find((h) => {
+            const dx = Math.max(bb[0] - h.x_mm, 0, h.x_mm - bb[2]);
+            const dy = Math.max(bb[1] - h.y_mm, 0, h.y_mm - bb[3]);
+            const outside = Math.hypot(dx, dy);
+            const edgeDist = Math.min(
+              h.x_mm - bb[0], bb[2] - h.x_mm,
+              h.y_mm - bb[1], bb[3] - h.y_mm,
+            );
+            return outside < extent + h.diameter_mm / 2 - 1e-9 &&
+              edgeDist < grooveIn + h.diameter_mm / 2 - 1e-9;
+          });
+        } else if (bb) {
+          hole = sheet.registration_holes.find((h) => {
             const wall: [number, number, number, number] = [
               bb[0] - rec.width_mm, bb[1] - rec.width_mm,
               bb[2] + rec.width_mm, bb[3] + rec.width_mm,
@@ -602,15 +636,32 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             const dx = Math.max(wall[0] - h.x_mm, 0, h.x_mm - wall[2]);
             const dy = Math.max(wall[1] - h.y_mm, 0, h.y_mm - wall[3]);
             return Math.hypot(dx, dy) < extent + h.diameter_mm / 2 - 1e-9;
-          })
-        : undefined;
+          });
+        }
+      } else {
+        const rec = l.est.roundover!;
+        edgeHeight = rec.radius_mm;
+        extent = rec.ball_dia_mm;
+        if (bb) {
+          hole = sheet.registration_holes.find((h) => {
+            const wall: [number, number, number, number] = [
+              bb[0] - rec.radius_mm, bb[1] - rec.radius_mm,
+              bb[2] + rec.radius_mm, bb[3] + rec.radius_mm,
+            ];
+            const dx = Math.max(wall[0] - h.x_mm, 0, h.x_mm - wall[2]);
+            const dy = Math.max(wall[1] - h.y_mm, 0, h.y_mm - wall[3]);
+            return Math.hypot(dx, dy) < extent + h.diameter_mm / 2 - 1e-9;
+          });
+        }
+      }
       if (hole) {
         strip.push({
           l,
-          why: `the V-bit groove reaches ${fmt(extent)} mm beyond the wall ` +
-            `outline and registration hole at (${fmt(hole.x_mm)},` +
-            `${fmt(hole.y_mm)}) D${fmt(hole.diameter_mm)} sits inside that ` +
-            "reach — the chamfer would cut into the dowel datum",
+          why: `the ${kind === "roundover" ? "ball" : "V-bit"} groove reaches ` +
+            `${fmt(extent)} mm beyond the wall outline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that reach — the ` +
+            `${kind} would cut into the dowel datum`,
         });
         continue;
       }
@@ -621,24 +672,36 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             x.tabs !== null)
           .map((x) => x.tabs!.thickness_mm),
       );
-      if (tabThicks.length && rec.height_mm >= Math.min(...tabThicks) - 1e-9) {
+      if (tabThicks.length && edgeHeight >= Math.min(...tabThicks) - 1e-9) {
         strip.push({
           l,
-          why: `chamfer height ${fmt(rec.height_mm)} mm reaches the ` +
+          why: `${kind} ${kind === "roundover" ? "radius" : "height"} ` +
+            `${fmt(edgeHeight)} mm reaches the ` +
             `${fmt(Math.min(...tabThicks))} mm tab band — flying it before ` +
             "the side-B profile would sever the tabs holding the part",
         });
         continue;
       }
-      flownBottomChamfers.push(l);
-      flagOnce(
-        `[${l.part}] SIDE-B CHAMFER FLOWN: bottom-edge chamfer ` +
-          `${fmt(rec.width_mm)} mm wide x ${fmt(rec.height_mm)} mm tall flies ` +
-          `as ${l.layer} in the flipped side-B frame before the side-B ` +
-          "profile; the tab cap is priced against the chamfer slope",
-      );
+      flownBottomEdge.push(l);
+      if (kind === "chamfer") {
+        const rec = l.est.chamfer_edge!;
+        flagOnce(
+          `[${l.part}] SIDE-B CHAMFER FLOWN: bottom-edge chamfer ` +
+            `${fmt(rec.width_mm)} mm wide x ${fmt(rec.height_mm)} mm tall flies ` +
+            `as ${l.layer} in the flipped side-B frame before the side-B ` +
+            "profile; the tab cap is priced against the chamfer slope",
+        );
+      } else {
+        const rec = l.est.roundover!;
+        flagOnce(
+          `[${l.part}] SIDE-B ROUNDOVER FLOWN: bottom-edge roundover ` +
+            `R${fmt(rec.radius_mm)} mm flies as ${l.layer} in the flipped ` +
+            "side-B frame before the side-B profile; the tab cap is " +
+            "priced against the roundover arc",
+        );
+      }
     }
-    for (const { l, why } of strip) stripBottomChamfers([l], () => why);
+    for (const { l, why } of strip) stripBottomEdge([l], () => why);
   }
 
   // Flag consistency (v428validation4sidebpin): the
@@ -976,9 +1039,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // profiles on side B with tabs, other sheets' profiles
     // on side A after them (profile-last per sheet).
     const existing = plan.layers;
-    const bottomChamferNames = new Set(flownBottomChamfers.map((l) => l.layer));
+    const bottomEdgeNames = new Set(flownBottomEdge.map((l) => l.layer));
     const aWork = existing.filter(
-      (l) => l.operation !== "profile" && !bottomChamferNames.has(l.layer),
+      (l) => l.operation !== "profile" && !bottomEdgeNames.has(l.layer),
     );
     const profiles = existing.filter((l) => l.operation === "profile");
     for (const l of aWork) l.side = "A";
@@ -1033,15 +1096,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       }
       for (const group of groups) bWork.push(...group);
     }
-    // Bottom chamfers after the side-B pockets/drills,
-    // before the side-B profile separates the part.
+    // Bottom edge layers after the side-B pockets/
+    // drills, before the side-B profile separates it.
     for (const l of existing) {
-      if (!bottomChamferNames.has(l.layer)) continue;
+      if (!bottomEdgeNames.has(l.layer)) continue;
       l.side = "B";
-      if (!l.note.includes("side-B chamfer")) {
+      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
+      if (!l.note.includes(`side-B ${kind}`)) {
         l.note =
-          `${l.note ? `${l.note}; ` : ""}side-B chamfer: bottom-edge ` +
-          "chamfer flown in the flipped frame before the side-B profile";
+          `${l.note ? `${l.note}; ` : ""}side-B ${kind}: bottom-edge ` +
+          `${kind} flown in the flipped frame before the side-B profile`;
       }
       bWork.push(l);
     }

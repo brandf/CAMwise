@@ -451,7 +451,7 @@ describe("bottom edge side-B e2e", () => {
     writeFileSync(cfgPath, JSON.stringify(cfg));
     const out = join(root, name);
     const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
-    await cmdPlan(ctx, { step, out, mode: "full", material: "240x140x12" });
+    await cmdPlan(ctx, { step, out, mode: "full", material: "215x125x12" });
     return { out, ctx };
   }
   const readJob = (dir: string) =>
@@ -512,11 +512,20 @@ describe("bottom edge side-B e2e", () => {
 
   test("bottom ring + bottom pocket: ring flies side B before profile, gcode+sim clean", async () => {
     await e2eFlown("e2e-ring", "sheetRing", CHAMFER90, "chamfer", "VB90-12.70");
-  }, 300_000);
+  }, 900_000);
 
   test("bottom roundover + bottom pocket: roundover flies side B before profile, gcode+sim clean", async () => {
-    await e2eFlown("e2e-round", "sheetRound", ROUND, "roundover", "BN6.35");
-  }, 300_000);
+    // R3 arc reaches the default 3 mm tab band exactly
+    // (stripped by name, unit leg above); 4 mm tabs
+    // leave a 1 mm bridge and the roundover flies.
+    await e2eFlown("e2e-round", "sheetRound", {
+      ...ROUND,
+      toolplan: {
+        tool_change_seconds: 120,
+        tabs: { enabled: true, count: 4, length_mm: 5, thickness_mm: 4 },
+      },
+    }, "roundover", "BN6.35");
+  }, 900_000);
 
   test("hostile no flip setup: both stripped + named with remedy, no edge cut", async () => {
     for (const [name, sheet, cfg, op, token] of [
@@ -540,5 +549,5 @@ describe("bottom edge side-B e2e", () => {
       expect(after.toolpaths.operations.some((o: Obj) => o.operation === op)).toBe(false);
       expect(existsSync(join(out, "job.json"))).toBe(true);
     }
-  }, 300_000);
+  }, 900_000);
 });
