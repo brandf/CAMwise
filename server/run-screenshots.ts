@@ -78,18 +78,18 @@
  *      file needs to change.
  *
  * Usage: bun server/run-screenshots.ts [--out PATH] [--label V2|V3|V4]
- *        [--app-port N] [--debug-port N] [--keep-home] [--keep-pngs]
+ *        [--app-port N] [--keep-home] [--keep-pngs]
+ *        (Chrome via the shared launcher, ephemeral debug port;
+ *        a legacy --debug-port is accepted and ignored).
  * Exit code 0 when every step captured what it claims; non-zero
  * otherwise (no HTML is written on failure).
  */
 import { join } from "node:path";
 import { $ } from "bun";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { launchChromeE2e, type ChromeE2e } from "./chrome-e2e";
 
 const REPO = join(import.meta.dir, "..");
-const CHROME =
-  process.env.CHROME ??
-  `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`;
 const STEP_PATH = join(REPO, "test", "real_container.step");
 const DEFAULT_OUT = join(
   process.env.HOME!,
@@ -107,7 +107,6 @@ function arg(name: string, fallback: string): string {
 const OUT = arg("--out", DEFAULT_OUT);
 const LABEL = arg("--label", "V2");
 const APP_PORT = arg("--app-port", "3901");
-const DEBUG_PORT = Number(arg("--debug-port", "9225"));
 const KEEP_HOME = process.argv.includes("--keep-home");
 const KEEP_PNGS = process.argv.includes("--keep-pngs");
 // Unique per run (Nov 26, 2026): the server's retained-inputs index
@@ -122,9 +121,18 @@ const RUN_STAMP = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
 const HOME = join(process.env.HOME!, "workspace", `.mldxf-screenshots-home-${RUN_STAMP}`);
 const PNG_DIR = join(process.env.HOME!, "workspace", ".mldxf-screenshots-pngs");
 const PROFILE = join(process.env.HOME!, "workspace", `.mldxf-screenshots-chrome-profile-${RUN_STAMP}`);
+// Shared-launcher scratch (chrome log); Chrome's own TMPDIR is
+// picked short enough for sun_path even under a deep TMPDIR.
+const SCRATCH = join(
+  process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch"),
+  `run-screenshots-${process.pid}`,
+);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: any[]) => console.log("[screenshots]", ...a);
+if (process.argv.includes("--debug-port")) {
+  log("--debug-port ignored: shared launcher uses an ephemeral debug port");
+}
 
 function esc(s: string): string {
   return String(s ?? "")
@@ -689,44 +697,33 @@ async function main() {
     },
   );
 
-  let chrome: any = null;
+  let chrome: ChromeE2e | null = null;
   let ws: WebSocket | null = null;
   try {
     await waitForHttp(`http://127.0.0.1:${APP_PORT}/api/health`, 30000, "app server health");
     log("app server healthy");
 
-    // ---- headless Chromium via CDP (same pattern as v28-e2e.ts) ------
-    chrome = Bun.spawn(
-      [
-        CHROME,
-        "--headless=new",
-        `--remote-debugging-port=${DEBUG_PORT}`,
-        "--no-sandbox",
-        // SwiftShader WebGL + WebGPU (never --disable-gpu — that
-        // leaves this VM's Chromium with no WebGL and the 3D view
-        // falls back). --enable-unsafe-webgpu is load-bearing for
-        // the sim: without it requestAdapter() returns no adapter
-        // and the sim fails (see the header comment). Same flags
-        // as the view3d render probe (server/run-view3d-probe.ts).
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        `--user-data-dir=${PROFILE}`,
-        `http://127.0.0.1:${APP_PORT}/`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    let wsUrl = "";
-    for (let i = 0; i < 30 && !wsUrl; i++) {
-      await sleep(1000);
-      try {
-        const list = await (
-          await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)
-        ).json();
-        const page = (list as any[]).find((t: any) => t.type === "page");
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      } catch {}
-    }
-    if (!wsUrl) throw new Error("chrome did not expose a page target");
+    // ---- headless Chromium via CDP (shared launcher) -----------------
+    // SwiftShader WebGL + WebGPU (never --disable-gpu — that
+    // leaves this VM's Chromium with no WebGL and the 3D view
+    // falls back). --enable-unsafe-webgpu is load-bearing for
+    // the sim: without it requestAdapter() returns no adapter
+    // and the sim fails (see the header comment). Same flags
+    // as the view3d render probe (server/run-view3d-probe.ts);
+    // disableGpu: false keeps that exact flag set. Short
+    // Chrome TMPDIR or named refusal, ephemeral debug port,
+    // death raced + one retry, named exits with log tail
+    // (v428runlaunchers).
+    chrome = await launchChromeE2e({
+      name: "run_screenshots",
+      scratch: SCRATCH,
+      profileDir: PROFILE,
+      windowSize: null,
+      disableGpu: false,
+      extraFlags: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+      url: `http://127.0.0.1:${APP_PORT}/`,
+    });
+    const wsUrl = chrome.wsUrl;
     ws = new WebSocket(wsUrl);
     await new Promise<void>((resolve, reject) => {
       ws!.onopen = () => resolve();
@@ -919,12 +916,7 @@ async function main() {
     try {
       ws?.close();
     } catch {}
-    if (chrome) {
-      chrome.kill();
-      try {
-        await chrome.exited;
-      } catch {}
-    }
+    if (chrome) await chrome.kill();
     serverProc.kill();
     try {
       await serverProc.exited;

@@ -125,9 +125,7 @@ describe("run-* probe launchers (v428runlaunchers)", () => {
     // 63 -> socket 108 does NOT (NUL terminator).
     expect(mod.chromeTmpFits("/" + "a".repeat(61))).toBe(true);
     expect(mod.chromeTmpFits("/" + "a".repeat(62))).toBe(false);
-    expect(typeof (mod as any).pickChromeTmp).toBe("function");
-    const pickChromeTmp = (mod as any).pickChromeTmp as (
-      name: string, scratch: string, home?: string) => string;
+    const pickChromeTmp = mod.pickChromeTmp;
     const deepScratch = join(
       homedir(), "workspace", "tmp-scratch",
       "fullpass-29905b48-20261225", "tmp", "run-probe-scratch");
@@ -158,13 +156,11 @@ describe("run-* probe launchers (v428runlaunchers)", () => {
       name: "run_launchers",
       scratch: join(SCRATCH, "swiftshader"),
       // The exact shape the view3d/webgpu/screenshots probes
-      // migrate to (opts beyond name/scratch land in M2).
-      ...({
-        disableGpu: false,
-        url: "about:blank",
-        windowSize: null,
-        extraFlags: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
-      } as any),
+      // migrate to.
+      disableGpu: false,
+      url: "about:blank",
+      windowSize: null,
+      extraFlags: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
     });
     try {
       expect(chrome.debugPort).toBeGreaterThan(0);

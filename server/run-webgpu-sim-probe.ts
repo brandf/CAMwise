@@ -23,15 +23,15 @@
  * `WEBGPU DONE:` in the title -> print the probe's lines.
  *
  * Usage: bun server/run-webgpu-sim-probe.ts [--app-port N]
- *        [--proxy-port N] [--debug-port N] [--keep-home]
+ *        [--proxy-port N] [--keep-home]
+ *        (Chrome via the shared launcher, ephemeral debug port;
+ *        a legacy --debug-port is accepted and ignored).
  */
 import { join } from "node:path";
 import { $ } from "bun";
+import { launchChromeE2e, type ChromeE2e } from "./chrome-e2e";
 
 const REPO = join(import.meta.dir, "..");
-const CHROME =
-  process.env.CHROME ??
-  `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`;
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name);
@@ -39,13 +39,21 @@ function arg(name: string, fallback: string): string {
 }
 const APP_PORT = arg("--app-port", "3897");
 const PROXY_PORT = arg("--proxy-port", "3898");
-const DEBUG_PORT = Number(arg("--debug-port", "9224"));
 const KEEP_HOME = process.argv.includes("--keep-home");
 const HOME = join(process.env.HOME!, "workspace", ".mldxf-webgpu-probe-home");
 const PROFILE = join(process.env.HOME!, "workspace", "webgpu-probe-chrome-profile");
+// Shared-launcher scratch (chrome log); Chrome's own TMPDIR is
+// picked short enough for sun_path even under a deep TMPDIR.
+const SCRATCH = join(
+  process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch"),
+  `run-webgpu-sim-probe-${process.pid}`,
+);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log("[webgpu-probe]", ...a);
+if (process.argv.includes("--debug-port")) {
+  log("--debug-port ignored: shared launcher uses an ephemeral debug port");
+}
 
 async function waitForHttp(url: string, timeoutMs: number, what: string) {
   const deadline = Date.now() + timeoutMs;
@@ -113,7 +121,7 @@ async function main() {
     { cwd: REPO, stdout: "pipe", stderr: "pipe" },
   );
 
-  let chrome: ReturnType<typeof Bun.spawn> | null = null;
+  let chrome: ChromeE2e | null = null;
   let ws: WebSocket | null = null;
   let failures = 0;
   let verdict = "";
@@ -130,31 +138,22 @@ async function main() {
     // WebGPU via Dawn/SwiftShader behind --enable-unsafe-webgpu.
     // (On this VM navigator.gpu is absent under every flag set
     // tried — the probe then reports UNAVAILABLE, exit 0.)
-    chrome = Bun.spawn(
-      [
-        CHROME,
-        "--headless=new",
-        `--remote-debugging-port=${DEBUG_PORT}`,
-        "--no-sandbox",
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        `--user-data-dir=${PROFILE}`,
-        `http://127.0.0.1:${PROXY_PORT}/webgpu-sim-probe.html?job=${jobId}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    let wsUrl = "";
-    for (let i = 0; i < 30 && !wsUrl; i++) {
-      await sleep(1000);
-      try {
-        const list = await (
-          await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)
-        ).json();
-        const page = (list as unknown[]).find((t) => (t as { type?: string }).type === "page");
-        if (page) wsUrl = (page as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
-      } catch {}
-    }
-    if (!wsUrl) throw new Error("chrome did not expose a page target");
+    // Shared launcher (v428runlaunchers): short Chrome TMPDIR
+    // or named refusal, ephemeral debug port, death raced +
+    // one retry, named exits with log tail. disableGpu: false
+    // keeps the exact SwiftShader flag set — on a real-GPU
+    // machine --disable-gpu could kill the adapter this probe
+    // exists to measure.
+    chrome = await launchChromeE2e({
+      name: "run_webgpu_sim_probe",
+      scratch: SCRATCH,
+      profileDir: PROFILE,
+      windowSize: null,
+      disableGpu: false,
+      extraFlags: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+      url: `http://127.0.0.1:${PROXY_PORT}/webgpu-sim-probe.html?job=${jobId}`,
+    });
+    const wsUrl = chrome.wsUrl;
     ws = new WebSocket(wsUrl);
     await new Promise<void>((resolve, reject) => {
       ws!.onopen = () => resolve();
@@ -241,12 +240,7 @@ async function main() {
     try {
       ws?.close();
     } catch {}
-    if (chrome) {
-      chrome.kill();
-      try {
-        await chrome.exited;
-      } catch {}
-    }
+    if (chrome) await chrome.kill();
     proxyProc.kill();
     serverProc.kill();
     try {

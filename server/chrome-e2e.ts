@@ -1,6 +1,8 @@
 // server/chrome-e2e.ts — shared headless-Chromium launcher
 // for the server e2e legs + agent-scenarios
-// (v428chromee2eenv).
+// (v428chromee2eenv) and the manual run-* probe scripts
+// (v428runlaunchers: run-job-prep-e2e, run-screenshots,
+// run-view3d-probe, run-webgpu-sim-probe).
 //
 // Why this exists: every e2e file used to spawn Chrome
 // inheriting the operator TMPDIR, with stdout/stderr on
@@ -58,10 +60,13 @@ export function resolveChromePath(): string {
 }
 
 /** True when Chrome's singleton socket under `tmpdir` fits
- *  sun_path. */
+ *  sun_path. sun_path is 108 bytes INCLUDING the NUL, so the
+ *  socket path itself must be <=107 chars — exactly 108
+ *  still FATALs "Socket path too long" (v428runlaunchers
+ *  boundary measurement: 63-char TMPDIR, both attempts). */
 export function chromeTmpFits(tmpdir: string): boolean {
   const clean = tmpdir.replace(/\/+$/, "");
-  return clean.length + SINGLETON_SUFFIX_LEN <= SUN_PATH_MAX;
+  return clean.length + SINGLETON_SUFFIX_LEN < SUN_PATH_MAX;
 }
 
 export interface ChromeE2e {
@@ -84,6 +89,20 @@ export interface LaunchChromeE2eOpts {
   profileDir?: string;
   chromePath?: string;
   extraFlags?: string[];
+  /** Default true. Set false for the SwiftShader WebGL/WebGPU
+   *  probes (run-view3d-probe, run-webgpu-sim-probe,
+   *  run-screenshots): they pass --enable-unsafe-webgpu +
+   *  --use-angle=swiftshader via extraFlags and must not get
+   *  --disable-gpu, which can kill the WebGPU adapter on a
+   *  real-GPU machine even though SwiftShader WebGL survives
+   *  it on this VM. */
+  disableGpu?: boolean;
+  /** Initial page URL (default "about:blank"). The run-*
+   *  probes load their harness page directly, as before. */
+  url?: string;
+  /** --window-size value (default "1280,900"); null omits the
+   *  flag (the run-* probes ran with Chrome's default size). */
+  windowSize?: string | null;
   /** Per-attempt page-target budget (default 30000). */
   timeoutMs?: number;
   /** Attempts on process death (default 2: one retry). */
@@ -100,14 +119,18 @@ function logTail(logPath: string, maxChars = 2000): string {
 }
 
 /** Pick (and create) a TMPDIR for Chrome whose singleton
- *  socket fits sun_path. Unique per launch. */
-function pickChromeTmp(name: string, scratch: string): string {
+ *  socket fits sun_path. Unique per launch. Exported for the
+ *  run_launchers hostile leg (deep scratch + deep home must
+ *  refuse by name); `home` defaults to the real homedir. */
+export function pickChromeTmp(
+  name: string, scratch: string, home: string = homedir(),
+): string {
   launchCounter += 1;
   const tag = `ce-${process.pid}-${launchCounter}`;
   const candidates = [
     join(scratch, `chrome-tmp-${launchCounter}`),
-    join(homedir(), "workspace", "tmp-scratch", tag),
-    join(homedir(), `.camwise-${tag}`),
+    join(home, "workspace", "tmp-scratch", tag),
+    join(home, `.camwise-${tag}`),
   ];
   for (const dir of candidates) {
     if (!chromeTmpFits(dir)) continue;
@@ -117,7 +140,7 @@ function pickChromeTmp(name: string, scratch: string): string {
   throw new Error(
     `${name}_chrome_tmpdir_too_long: no Chrome TMPDIR candidate ` +
     `keeps $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket ` +
-    `within ${SUN_PATH_MAX} chars (tried: ${candidates.join(", ")}); ` +
+    `within ${SUN_PATH_MAX - 1} chars (tried: ${candidates.join(", ")}); ` +
     `use a shorter scratch/TMPDIR path`);
 }
 
@@ -146,7 +169,8 @@ export async function launchChromeE2e(
     const logFd = openSync(logPath, "a");
     const proc = Bun.spawn([
       chromePath, "--headless=new", "--remote-debugging-port=0",
-      "--no-sandbox", "--disable-gpu",
+      "--no-sandbox",
+      ...(opts.disableGpu === false ? [] : ["--disable-gpu"]),
       // /dev/shm is small on this VM generation; parallel
       // Chromes must not die on shared-memory exhaustion.
       "--disable-dev-shm-usage", "--no-first-run",
@@ -157,7 +181,10 @@ export async function launchChromeE2e(
       "--disable-renderer-backgrounding",
       ...(opts.extraFlags ?? []),
       `--user-data-dir=${profileDir}`,
-      "--window-size=1280,900", "about:blank",
+      ...(opts.windowSize === null
+        ? []
+        : [`--window-size=${opts.windowSize ?? "1280,900"}`]),
+      opts.url ?? "about:blank",
     ], {
       stdout: logFd, stderr: logFd,
       env: { ...process.env, TMPDIR: chromeTmp },

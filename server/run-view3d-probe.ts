@@ -26,15 +26,15 @@
  * the probe's PASS/FAIL lines -> exit code = fail count.
  *
  * Usage: bun server/run-view3d-probe.ts [--app-port N]
- *        [--proxy-port N] [--debug-port N] [--keep-home]
+ *        [--proxy-port N] [--keep-home]
+ *        (Chrome via the shared launcher, ephemeral debug port;
+ *        a legacy --debug-port is accepted and ignored).
  */
 import { join } from "node:path";
 import { $ } from "bun";
+import { launchChromeE2e, type ChromeE2e } from "./chrome-e2e";
 
 const REPO = join(import.meta.dir, "..");
-const CHROME =
-  process.env.CHROME ??
-  `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`;
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name);
@@ -42,13 +42,21 @@ function arg(name: string, fallback: string): string {
 }
 const APP_PORT = arg("--app-port", "3895");
 const PROXY_PORT = arg("--proxy-port", "3896");
-const DEBUG_PORT = Number(arg("--debug-port", "9223"));
 const KEEP_HOME = process.argv.includes("--keep-home");
 const HOME = join(process.env.HOME!, "workspace", ".mldxf-view3d-probe-home");
 const PROFILE = join(process.env.HOME!, "workspace", "view3d-probe-chrome-profile");
+// Shared-launcher scratch (chrome log); Chrome's own TMPDIR is
+// picked short enough for sun_path even under a deep TMPDIR.
+const SCRATCH = join(
+  process.env.TMPDIR ?? join(REPO, "..", "tmp-scratch"),
+  `run-view3d-probe-${process.pid}`,
+);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: any[]) => console.log("[view3d-probe]", ...a);
+if (process.argv.includes("--debug-port")) {
+  log("--debug-port ignored: shared launcher uses an ephemeral debug port");
+}
 
 async function waitForHttp(url: string, timeoutMs: number, what: string) {
   const deadline = Date.now() + timeoutMs;
@@ -127,7 +135,7 @@ async function main() {
     { cwd: REPO, stdout: "pipe", stderr: "pipe" },
   );
 
-  let chrome: any = null;
+  let chrome: ChromeE2e | null = null;
   let ws: WebSocket | null = null;
   let failures = 0;
   try {
@@ -148,31 +156,20 @@ async function main() {
     // but requestAdapter() returns no adapter and the sim fails
     // (see the header comment; the flag set is the one
     // ts/sim_gpu.ts documents as the probe driver's flags).
-    chrome = Bun.spawn(
-      [
-        CHROME,
-        "--headless=new",
-        `--remote-debugging-port=${DEBUG_PORT}`,
-        "--no-sandbox",
-        "--enable-unsafe-webgpu",
-        "--use-angle=swiftshader",
-        `--user-data-dir=${PROFILE}`,
-        `http://127.0.0.1:${PROXY_PORT}/view3d-probe.html?job=${jobId}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    let wsUrl = "";
-    for (let i = 0; i < 30 && !wsUrl; i++) {
-      await sleep(1000);
-      try {
-        const list = await (
-          await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)
-        ).json();
-        const page = (list as any[]).find((t: any) => t.type === "page");
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      } catch {}
-    }
-    if (!wsUrl) throw new Error("chrome did not expose a page target");
+    // Shared launcher (v428runlaunchers): short Chrome TMPDIR
+    // or named refusal, ephemeral debug port, death raced +
+    // one retry, named exits with log tail. disableGpu: false
+    // keeps the exact SwiftShader flag set above.
+    chrome = await launchChromeE2e({
+      name: "run_view3d_probe",
+      scratch: SCRATCH,
+      profileDir: PROFILE,
+      windowSize: null,
+      disableGpu: false,
+      extraFlags: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+      url: `http://127.0.0.1:${PROXY_PORT}/view3d-probe.html?job=${jobId}`,
+    });
+    const wsUrl = chrome.wsUrl;
     ws = new WebSocket(wsUrl);
     await new Promise<void>((resolve, reject) => {
       ws!.onopen = () => resolve();
@@ -256,12 +253,7 @@ async function main() {
     try {
       ws?.close();
     } catch {}
-    if (chrome) {
-      chrome.kill();
-      try {
-        await chrome.exited;
-      } catch {}
-    }
+    if (chrome) await chrome.kill();
     proxyProc.kill();
     serverProc.kill();
     try {
