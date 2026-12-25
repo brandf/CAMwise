@@ -109,8 +109,15 @@
     ]
   };
 
-  // Canned v1 job: no job_version, no outputs, tools carry no `owned`.
-  var CANNED_V1 = {
+  // Canned legacy job: no job_version, no config_snapshot, no
+  // outputs, tools carry no `owned`. Since the V4.14 cutover a
+  // missing job_version reads as 2 (the base model) and there
+  // is no read-only legacy view — a manifest-only pre-v2 dir is
+  // not loadable at all (job_invalid). What this shape still
+  // pins: no owned info, the no-config-snapshot cannot-re-run
+  // note, and toolpaths/guides offered while G-code stays
+  // gated on toolpaths existing.
+  var CANNED_LEGACY = {
     source_step: 'test/container.step',
     parts: [{ name: 'P01', footprint_mm: [46.0, 46.0], height_mm: 9.5 }],
     layers: [{ layer: 'POCKET_D1.50' }],
@@ -442,29 +449,41 @@
         return det.textContent.indexOf('a rib/boss rises above the floor') !== -1;
       })(), 'flag detail text not found after opening');
 
-    // Canned v1 job: no owned info, read-only note, no rerun.
-    window.MldxfJobPrep._state.job = CANNED_V1;
-    window.MldxfJobPrep._state.jobId = '20200102-000000-v1-container';
+    // Canned legacy job: no owned info, no-config-snapshot
+    // cannot-re-run note, no rerun — but not read-only: since
+    // V4.14 the toolpaths/guides sections are unconditional.
+    window.MldxfJobPrep._state.job = CANNED_LEGACY;
+    window.MldxfJobPrep._state.jobId = '20200102-000000-legacy-container';
     window.MldxfJobPrep.render(app);
     t = text();
-    check('v1 job shows plan without owned info',
+    check('legacy job shows plan without owned info',
       t.indexOf('Plan A (chosen') !== -1 && t.indexOf('✓ owned') === -1
       && t.indexOf('not in your inventory') === -1, t.slice(0, 800));
-    check('v1 job marked read-only', t.indexOf('v1 job — read-only') !== -1, '');
-    check('v1 job offers no rerun', t.indexOf('Rerun') === -1 && !document.querySelector('.jp-rerun'), '');
-    // V3.2: a v1 job has no toolpaths and gets no Generate button.
-    // Toolpaths live on the Preview stage now (round 12).
+    check('legacy job marked cannot re-run (no config snapshot)',
+      t.indexOf('This job has no config snapshot, so it cannot be re-run from here') !== -1
+      && t.indexOf('re-run camwise plan on the source STEP for a new job') !== -1
+      && t.indexOf('read-only') === -1, t.slice(0, 800));
+    check('legacy job offers no rerun', t.indexOf('Rerun') === -1 && !document.querySelector('.jp-rerun'), '');
+    // Toolpaths/guides live on the Preview stage now (round 12)
+    // and are offered for a snapshotless job exactly as for the
+    // canned v2 job above — generation reads the job on disk,
+    // only rerun needs the snapshot.
     showSub('preview');
     t = text();
-    check('v1 toolpaths honest — v1 job, no Generate button',
-      t.indexOf('No toolpaths for this job — it is a v1 job') !== -1
-      && !document.querySelector('[data-role="run-toolpaths"]'), t.slice(0, 2000));
-    // V3.6: a v1 job has no G-code and gets no Generate button.
-    // G-code lives on the Downloads stage now (round 12).
+    check('legacy toolpaths honest — none yet, Generate offered',
+      t.indexOf('No toolpaths yet for this job') !== -1
+      && !!document.querySelector('[data-role="run-toolpaths"]'), t.slice(0, 2000));
+    check('legacy workholding honest — no guides yet, offers Run guides',
+      t.indexOf('No guides yet for this job') !== -1
+      && t.indexOf('Run guides') !== -1, t.slice(0, 2000));
+    // G-code lives on the Downloads stage now (round 12) and
+    // stays gated on toolpaths existing: no Generate G-code
+    // button until they do.
     showSub('downloads');
     t = text();
-    check('v1 gcode honest — v1 job, no Generate G-code button',
-      t.indexOf('No G-code for this job — it is a v1 job') !== -1
+    check('legacy gcode honest — no toolpaths yet, no Generate G-code button',
+      t.indexOf('No G-code yet for this job') !== -1
+      && t.indexOf('Generate toolpaths first') !== -1
       && !document.querySelector('[data-role="run-gcode"]'), t.slice(0, 2000));
 
     // Canned v3 job (V3.2): summary, per-operation table, skipped
@@ -543,7 +562,7 @@
         return ok;
       })(), 'no inline gcode error');
 
-    // Round 6: a reopened v1 job still gets a run-log block — the
+    // Round 6: a reopened job still gets a run-log block — the
     // same record the result view shows for a run followed live.
     // (No progress lines were retained for the canned job, so the
     // block says so honestly instead of vanishing.) The run log
@@ -699,7 +718,7 @@
     window.MldxfJobPrep._state.runStarted = false;
     window.MldxfJobPrep._state.lastStepPath = '';
 
-    // openJob() with a stubbed fetch returning the v1 job.
+    // openJob() with a stubbed fetch returning the legacy job.
     var realFetch = window.fetch;
     window.fetch = function (url) {
       var isStatus = String(url).indexOf('/status') !== -1;
@@ -709,19 +728,21 @@
             return Promise.resolve({ ok: true, status: 'complete',
               progress: ['2 solid(s) in STEP', 'wrote real_container.dxf'], job: null });
           }
-          return Promise.resolve({ ok: true, job: CANNED_V1, status: 'complete', cancelled: false });
+          return Promise.resolve({ ok: true, job: CANNED_LEGACY, status: 'complete', cancelled: false });
         }
       });
     };
-    window.MldxfJobPrep.openJob('20200102-000000-v1-container');
+    window.MldxfJobPrep.openJob('20200102-000000-legacy-container');
     setTimeout(function () {
       window.fetch = realFetch;
       // openJob lands on the Preview stage (round 12); the drill
       // tool lives on the Plan stage, the run log on Setup.
       showSub('plan');
       var t2 = text();
-      check('openJob loads and shows a v1 job', t2.indexOf('v1 job — read-only') !== -1
-        && t2.indexOf('Drill 5.00 mm') !== -1, t2.slice(0, 400));
+      check('openJob loads and shows a legacy job (missing version reads as 2)',
+        t2.indexOf('This job has no config snapshot, so it cannot be re-run from here') !== -1
+        && t2.indexOf('Drill 5.00 mm') !== -1
+        && window.MldxfJobPrep._state.job.job_version === 2, t2.slice(0, 400));
       // The log lines sit inside a closed <details>, which
       // innerText omits — open it before reading the text.
       showSub('setup');
