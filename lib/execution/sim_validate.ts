@@ -109,6 +109,10 @@ export interface OverlayVoid {
    * band cannot express. solidIntervalsAt uses loMap[col]
    * where present, else loMm. Absent on every non-vcarve void. */
   loMap?: Float32Array;
+  /** Bottom-chamfer only (v428chamfersideb): per-column
+   * void ceiling — the design chamfer surface in the
+   * side-A frame, void [0, surface]. Absent elsewhere. */
+  hiMap?: Float32Array;
 }
 
 /** A void's mask at a grid column (cropped or full-grid). */
@@ -127,6 +131,17 @@ function voidMaskAt(v: OverlayVoid, col: number, nx: number, ny: number): number
  * z_top (vcarve) the full-grid form was filled with — but the
  * floor is only read where the mask is set, and the mask is
  * inside the bbox, so loMm is a safe outside value. */
+function voidHiAt(v: OverlayVoid, col: number, nx: number, ny: number): number {
+  const arr = v.hiMap;
+  if (!arr) return v.hiMm;
+  const b = v.bbox;
+  if (!b || arr.length === nx * ny) return arr[col] ?? v.hiMm;
+  const i = col % nx;
+  const j = (col / nx) | 0;
+  if (i < b.i0 || i > b.i1 || j < b.j0 || j > b.j1) return v.hiMm;
+  return arr[(j - b.j0) * (b.i1 - b.i0 + 1) + (i - b.i0)] ?? v.hiMm;
+}
+
 function voidLoAt(v: OverlayVoid, col: number, nx: number, ny: number): number {
   const arr = v.loAt ?? v.loMap;
   if (!arr) return v.loMm;
@@ -1653,7 +1668,20 @@ export function buildStockOverlay(
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
         const m = new Uint8Array(nx * ny);
-        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        // Bottom chamfer transformed back to the side-A
+        // frame (v428chamfersideb, side_b_sim overlay):
+        // z_top is height+margin, the void is BELOW the
+        // design surface [0, height - dw*height/width]
+        // (hiMap), not above it. In the flipped frame
+        // (z_top = stock thickness) the top form applies.
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.z_top_mm <= rec.height_mm + rec.tip_margin_mm + 0.01;
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
+          .fill(bottomVoid ? 0 : l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(0)
+          : undefined;
         // Mask/floor key on distance to the WALL outline
         // (top contour expanded by the width, mitered): at
         // a convex corner the Euclidean distance to the top
@@ -1688,19 +1716,25 @@ export function buildStockOverlay(
             }
             if (dMin > rec.width_mm) continue;
             m[j * nx + i] = 1;
-            loMap[(j - vj0) * bboxW + (i - vi0)] =
-              l.z_top_mm - rec.height_mm + (dMin * rec.height_mm) / rec.width_mm;
+            if (bottomVoid) {
+              hiMap![(j - vj0) * bboxW + (i - vi0)] =
+                rec.height_mm - (dMin * rec.height_mm) / rec.width_mm;
+            } else {
+              loMap[(j - vj0) * bboxW + (i - vi0)] =
+                l.z_top_mm - rec.height_mm + (dMin * rec.height_mm) / rec.width_mm;
+            }
           }
         }
         voids.push({
           mask: cropMask(m, nx, bbox),
           bbox,
-          loMm: l.z_top_mm - rec.height_mm,
-          hiMm: l.z_top_mm,
+          loMm: bottomVoid ? 0 : l.z_top_mm - rec.height_mm,
+          hiMm: bottomVoid ? rec.height_mm : l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           loMap,
+          ...(hiMap ? { hiMap } : {}),
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
@@ -2171,7 +2205,7 @@ function solidIntervalsAt(
     // V4.16); every other void is a flat [loMm, hiMm] band.
     // (A void carries at most one of the two.)
     const lo = voidLoAt(v, col, overlay.nx, overlay.ny);
-    list = subtractInterval(list, lo, v.hiMm);
+    list = subtractInterval(list, lo, voidHiAt(v, col, overlay.nx, overlay.ny));
     if (!list.length) break;
   }
   return list;

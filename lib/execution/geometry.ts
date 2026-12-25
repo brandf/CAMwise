@@ -133,11 +133,12 @@ export type JobLayerGeometry = {
   /** Modeled edge chamfer (v428chamferdetect): the
    * validated est.chamfer_edge record on a chamfer layer —
    * measured width/height + tip margin. The layer loops
-   * are the chamfer's top contour; z_top_mm is the part
-   * top and z_bottom_mm the chamfer bottom (floor_z).
+   * are the chamfer's edge contour (mirrored for a bottom
+   * chamfer on side B); z_top_mm is the face plane the
+   * chamfer meets and z_bottom_mm the tip plane.
    * Absent when the record is missing/hostile (the sim
    * then fails the layer by name, never guesses). */
-  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number };
+  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number; edge?: "top" | "bottom" };
   /** Modeled hole countersink (v428countersinkfly): the
    * validated est.countersink record on a countersink
    * layer — hole/top dia, cone depth, included angle,
@@ -399,12 +400,17 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // mirrorMoves Z shift) — a short part's profile never
     // flies at side-A Z in the flipped setup.
     const isBProfile = side === "B" && jl.operation === "profile" && !isBottom && !isRegistration;
+    // Bottom chamfer on side B (v428chamfersideb): the
+    // former bottom face is the flipped stock top, so the
+    // chamfer band is [thickness-height-margin, thickness]
+    // and its DXF contour mirrors like the profile's.
+    const isBChamfer = side === "B" && jl.operation === "chamfer" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile
+      : isBottom || isRegistration || isBProfile || isBChamfer
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -466,7 +472,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const est = (jl.est ?? null) as {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
-      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown };
+      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown; edge?: unknown };
       countersink?: {
         hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
@@ -490,6 +496,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             width_mm: chRaw.width_mm,
             height_mm: chRaw.height_mm,
             tip_margin_mm: chRaw.tip_margin_mm,
+            ...(chRaw.edge === "bottom" || chRaw.edge === "top"
+              ? { edge: chRaw.edge as "bottom" | "top" }
+              : {}),
           }
         : undefined;
     // Countersink record plausibility

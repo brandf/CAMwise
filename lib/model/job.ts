@@ -2327,7 +2327,10 @@ export interface LayerEstimate {
    * included angle that matches); tip_margin_mm is how
    * far below the chamfer bottom the bit tip flies;
    * contour_source names where the layer contour came
-   * from (the top face outer wire); tool_source names
+   * from (the edge face's outer wire); edge names which
+   * edge ("bottom" flies only in the side-B setup,
+   * v428chamfersideb; absent on pre-slice records = top);
+   * tool_source names
    * where the bit data came from (config / tool crib —
    * never invented). The layer contour is the chamfer's
    * TOP edge; the wall outline is that contour expanded
@@ -2340,6 +2343,7 @@ export interface LayerEstimate {
     tip_margin_mm: number;
     contour_source: string;
     tool_source: string;
+    edge?: "top" | "bottom";
   };
   /** Modeled hole countersink (v428countersinkfly):
    * present only on a COUNTERSINK layer the opt-in

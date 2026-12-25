@@ -40,8 +40,8 @@
 // (chamfer.vbit_angle_deg/vbit_dia_mm) or found in the tool
 // crib — included angle within tolerance (default 2 deg),
 // reach (height+tip margin)*tan(half) <= bit radius.
-// No matching tool / angle mismatch / wider than reach /
-// bottom-edge chamfer: chamfer_not_flown named with the
+// No matching tool / angle mismatch / wider than reach:
+// chamfer_not_flown named with the
 // remedy, post-processing entry stands, never invented
 // tool data. Fillet / taper / non-uniform chamfer:
 // chamfer_ambiguous named, no layer guessed. The generator
@@ -316,17 +316,26 @@ describe("chamfer detection (v428chamferdetect)", () => {
     expect(flag!.toLowerCase()).toMatch(/reach|radius|diameter|dia/);
   }, 60_000);
 
-  test("bottom-edge chamfer: NOT FLOWN (side-B), never flown from top", async () => {
+  test("bottom-edge chamfer: SIDE_B layer proposed, never flown from top", async () => {
+    // v428chamfersideb supersedes the classify-time
+    // refusal: the bottom chamfer measures like the top
+    // and proposes a CHAMFER_SIDE_B layer; plan synthesis
+    // flies it only in a ready flip setup, else strips it
+    // and names chamfer_not_flown (chamfer_side_b.test.ts).
     const { man } = await classify("bottom", FLY90);
-    expect(chamferLayer(man)).toBeUndefined();
-    const flag = flagWith(man, "chamfer_not_flown");
+    const ch = chamferLayer(man);
+    expect(ch).toBeDefined();
+    expect(ch!.layer).toContain("SIDE_B");
+    expect(ch!.est.chamfer_edge.edge).toBe("bottom");
+    const flag = flagWith(man, "chamfer_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("bottom");
+    expect(flag!.toLowerCase()).toContain("side-b");
     expect(
       man.post_process.some(
         (p) => p.feature === "chamfer" && p.location === "outer bottom edge",
       ),
-    ).toBe(true);
+    ).toBe(false);
   }, 60_000);
 
   test("fillet edge: ambiguous named, no layer guessed", async () => {

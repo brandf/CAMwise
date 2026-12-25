@@ -60,6 +60,7 @@ import {
   cmdGcode, cmdGuides, cmdPlan, cmdSim, cmdToolpaths, type CmdCtx,
 } from "../app/commands.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
+import { synthesizeSideB } from "./side_b.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const SCRATCH = join(REPO, "..", "tmp-scratch");
@@ -227,6 +228,18 @@ describe("bottom chamfer detection (v428chamfersideb)", () => {
     expect(man.post_process.some((p) => p.feature === "chamfer")).toBe(false);
   }, 60_000);
 
+  test("angle mismatch bottom: NOT FLOWN named with both angles", async () => {
+    const man = await classify("bottom", {
+      chamfer: { fly: true, vbit_angle_deg: 60, vbit_dia_mm: 12.7 },
+    });
+    expect(chamferLayers(man)).toEqual([]);
+    const flag = flagWith(man, "chamfer_not_flown");
+    expect(flag).toBeDefined();
+    expect(flag!.toLowerCase()).toContain("bottom");
+    expect(flag).toContain("90");
+    expect(flag).toContain("60");
+  }, 60_000);
+
   test("non-uniform bottom chamfer: ambiguous named, no layer guessed", async () => {
     const man = await classify("bottomNonuniform", FLY90);
     expect(chamferLayers(man)).toEqual([]);
@@ -279,6 +292,7 @@ describe("bottom chamfer side-B e2e", () => {
     expect(job.flags.some((f: string) =>
       f.includes("chamfer_not_flown") && f.toLowerCase().includes("bottom"))).toBe(false);
 
+    await cmdSim(ctx, { job_dir: out, verify: true });
     await cmdGcode(ctx, { job_dir: out, post: "masso-mm" });
     await cmdGcode(ctx, { job_dir: out, post: "masso-mm", verify: true });
     const gcodeFiles = readdirSync(join(out, "gcode"));
@@ -286,21 +300,20 @@ describe("bottom chamfer side-B e2e", () => {
     const sideA = gcodeFiles.find((f) => f.includes("side-a"));
     expect(sideA).toBeDefined();
     expect(sideB).toBeDefined();
-    expect(readFileSync(join(out, "gcode", sideB!), "utf-8")).toContain("CHAMFER");
-    expect(readFileSync(join(out, "gcode", sideA!), "utf-8")).not.toContain("CHAMFER_SIDE_B");
+    expect(readFileSync(join(out, "gcode", sideB!), "utf-8")).toContain("VB90-12.70");
+    expect(readFileSync(join(out, "gcode", sideA!), "utf-8")).not.toContain("VB90-12.70");
 
-    await cmdSim(ctx, { job_dir: out, verify: true });
     const sim = simVerifyEnvelope(out) as Obj;
     console.log(
       `chamfer side-B e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
-      `failed_probes ${sim.counts?.failed_probes} side_b ${sim.side_b_sim?.verdict} ` +
+      `failed_probes ${sim.counts?.failed_probes} side_b ${(sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict} ` +
       `extra ${sim.validation?.parts?.map((p: Obj) => p.extra_volume_mm3).join("/")} ` +
       `oopsie ${sim.validation?.parts?.map((p: Obj) => p.oopsie_volume_mm3).join("/")}`,
     );
     expect(sim.ok).toBe(true);
     expect(sim.global.gouge_columns).toBe(0);
     expect(sim.counts.failed_probes).toBe(0);
-    expect(sim.side_b_sim?.verdict).toBe("pass");
+    expect((sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict).toBe("pass");
   }, 300_000);
 
   test("hostile no flip setup: NOT FLOWN named with remedy, no chamfer cut", async () => {
@@ -323,4 +336,113 @@ describe("bottom chamfer side-B e2e", () => {
       (o: Obj) => o.operation === "chamfer")).toBe(false);
     expect(existsSync(join(out, "job.json"))).toBe(true);
   }, 300_000);
+});
+
+describe("bottom chamfer synthesis hostile (unit)", () => {
+  // Fabricated two-sided job: bottom pocket flies side B,
+  // bottom chamfer layer priced in the plan. Registration
+  // hole / tab band decide flown vs stripped+ named.
+  function synthetic(hole: [number, number], chamferH: number) {
+    const job: Obj = {
+      layers: [
+        {
+          layer: "P01__PROFILE_THRU", part: "P01", operation: "profile",
+          start_depth: 0, cut_depth: 12, segment_count: 4, est: {},
+        },
+        {
+          layer: `P01__CHAMFER_SIDE_B_W2.00_H${chamferH.toFixed(2)}`,
+          part: "P01", operation: "chamfer",
+          start_depth: 0, cut_depth: chamferH + 0.25, segment_count: 4,
+          est: {
+            bbox_mm: [22, 22, 118, 78],
+            vbit_angle_deg: 90, vbit_dia_mm: 12.7,
+            chamfer_edge: {
+              width_mm: 2, height_mm: chamferH,
+              face_angle_from_vertical_deg: 45,
+              included_angle_deg: 90, tip_margin_mm: 0.25,
+              contour_source: "bottom face outer wire",
+              tool_source: "config", edge: "bottom",
+            },
+          },
+        },
+      ],
+      parts: [{
+        name: "P01",
+        bottom_features: [{
+          type: "pocket", side: "bottom",
+          footprint_mm: [40, 35, 70, 55], depth_mm: 4,
+          floor_z_mm: 4, area_mm2: 600,
+        }],
+      }],
+      layout: [{ name: "P01", sheet: 0 }],
+      flags: [],
+      flip_registration: {
+        sheets: [{
+          sheet: 0, status: "ready", thickness_mm: 12,
+          registration_holes: [
+            { x_mm: hole[0], y_mm: hole[1], diameter_mm: 6 },
+            { x_mm: 220, y_mm: 120, diameter_mm: 6 },
+          ],
+        }],
+      },
+    };
+    const plan: Obj = {
+      tools: [{
+        id: "EM6.35", kind: "endmill", dia_mm: 6.35, name: "EM",
+        feed_mm_s: 20, plunge_mm_s: 5, spindle_rpm: 20000,
+        stepdown_mm: 3, stepover_mm: 2.54, tool_number: 1,
+      }, {
+        id: "VB90-12.70", kind: "v-bit", dia_mm: 12.7, angle_deg: 90,
+        name: "VB", feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+        stepdown_mm: 3, stepover_mm: 5, tool_number: 2,
+      }],
+      layers: [
+        {
+          layer: job.layers[1].layer, operation: "chamfer", kind: "v-bit",
+          tool_id: "VB90-12.70", seconds: 10, allowance_mm: 0,
+          overcut_mm_per_side: 0, tabs: null, note: "",
+        },
+        {
+          layer: "P01__PROFILE_THRU", operation: "profile", kind: "endmill",
+          tool_id: "EM6.35", seconds: 60, allowance_mm: 0,
+          overcut_mm_per_side: 0,
+          tabs: { count: 4, length_mm: 10, thickness_mm: 3 }, note: "",
+        },
+      ],
+      cutting_seconds: 70, tool_changes: 1, change_seconds: 300,
+      tool_change_seconds: 300,
+    };
+    return { job, plan };
+  }
+
+  test("registration hole inside groove reach: stripped + named", () => {
+    // Wall bbox [20,20,120,80]; hole (18,50) is 2 mm from
+    // the wall, groove extent 2.50 + pin radius 3 = 5.50.
+    const { job, plan } = synthetic([18, 50], 2);
+    synthesizeSideB(job as never, [plan as never]);
+    expect(job.layers.some((l: Obj) => l.operation === "chamfer")).toBe(false);
+    expect(plan.layers.some((l: Obj) => l.operation === "chamfer")).toBe(false);
+    const flag = job.flags.find((f: string) => f.includes("chamfer_not_flown"));
+    expect(flag).toBeDefined();
+    expect(flag).toContain("registration hole");
+    // Side-B pocket program still flies.
+    expect(plan.layers.some((l: Obj) => l.layer.includes("SIDE_B_POCKET"))).toBe(true);
+  });
+
+  test("chamfer taller than tab band: stripped + named; clear hole flies side B", () => {
+    const tall = synthetic([5, 5], 3.5);
+    synthesizeSideB(tall.job as never, [tall.plan as never]);
+    expect(tall.job.layers.some((l: Obj) => l.operation === "chamfer")).toBe(false);
+    expect(tall.job.flags.some((f: string) =>
+      f.includes("chamfer_not_flown") && f.includes("tab"))).toBe(true);
+
+    const ok = synthetic([5, 5], 2);
+    synthesizeSideB(ok.job as never, [ok.plan as never]);
+    const planCh = ok.plan.layers.find((l: Obj) => l.operation === "chamfer");
+    expect(planCh).toBeDefined();
+    expect(planCh.side).toBe("B");
+    const profIdx = ok.plan.layers.findIndex((l: Obj) => l.operation === "profile");
+    expect(ok.plan.layers.indexOf(planCh)).toBeLessThan(profIdx);
+    expect(ok.job.flags.some((f: string) => f.includes("SIDE-B CHAMFER FLOWN"))).toBe(true);
+  });
 });
