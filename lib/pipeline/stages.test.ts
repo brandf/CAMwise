@@ -676,9 +676,10 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // Cutting 16691.7 -> 108507.2 (+91815.5, dominated by
     // the EM1.00 cavity clearing estimate 87109.5 s; the
     // single-tool cavity price is the honest cost until
-    // rest-machining splits rough/finish tools).
+    // rest-machining splits rough/finish tools); changes
+    // 2700 -> 2400 (EM9.53 side-B group gone).
     expectClose(a.cutting_seconds, 108507.2, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 111207.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 110907.2, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
