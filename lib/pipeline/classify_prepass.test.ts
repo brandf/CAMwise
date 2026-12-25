@@ -156,7 +156,7 @@ describe("classify prepass: fresh kookabus", () => {
     const ctx = ctxFor("kookabus-prepass");
     const step = join(REPO, "test/external/kookabus-03-enclosure.step");
     const skeleton = await teardown.track(
-      classify(ctx, step, { classifyPrepass: true } as never),
+      classify(ctx, step, { classifyPrepass: true }),
     );
     // The light path classified nothing: no layers, no flags,
     // no per-part artifacts — only the match skeleton orient()
@@ -197,15 +197,20 @@ describe("classify prepass: container agreement with full classify", () => {
     const run = async (name: string, prepass: boolean) => {
       const ctx = ctxFor(name);
       let job = await teardown.track(
-        classify(ctx, step, prepass ? ({ classifyPrepass: true } as never) : {}),
+        classify(ctx, step, prepass ? { classifyPrepass: true } : {}),
       );
       job = await teardown.track(orient(ctx, job, {}));
       job = layout(ctx, job, {});
       job = plan(ctx, job, {});
       return { job, root: join(TMP, name) };
     };
-    const full = await run("container-full", false);
-    const light = await run("container-light", true);
+    // Same job dir for both runs (sequentially): per-part
+    // manifest source_step embeds the dir path, so different
+    // dirs would differ on provenance alone.
+    const full = await run("container-agree", false);
+    const fullArtifacts = partArtifacts(full.root);
+    rmSync(full.root, { recursive: true, force: true });
+    const light = await run("container-agree", true);
     // Everything orient/layout/plan derive is identical; the
     // discarded pre-pass classification left no trace.
     expect(light.job.parts).toEqual(full.job.parts);
@@ -215,8 +220,16 @@ describe("classify prepass: container agreement with full classify", () => {
     expect(light.job.tool_plan).toEqual(full.job.tool_plan);
     expect(light.job.suggested_material).toEqual(full.job.suggested_material);
     expect(light.job.spacing).toEqual(full.job.spacing);
-    expect(light.job.outputs).toEqual(full.job.outputs);
-    expect(partArtifacts(light.root)).toEqual(partArtifacts(full.root));
+    // Outputs equal except part-STEP hashes: kernel STEP
+    // export bytes differ run to run even on the same path
+    // (pre-existing nondeterminism, both paths write them via
+    // the same orient exportStep call).
+    const normOutputs = (job: typeof full.job) =>
+      job.outputs.map((o) =>
+        o.file.endsWith(".step") ? { file: o.file, sha256: "<step>" } : o,
+      );
+    expect(normOutputs(light.job)).toEqual(normOutputs(full.job));
+    expect(partArtifacts(light.root)).toEqual(fullArtifacts);
   }, 300_000);
 
   test("default classify() is still the full as-is classification", async () => {
@@ -237,7 +250,7 @@ describe("classify prepass: named errors preserved", () => {
     const ctx = ctxFor("missing-step");
     let name = "";
     try {
-      await classify(ctx, join(TMP, "nope.step"), { classifyPrepass: true } as never);
+      await classify(ctx, join(TMP, "nope.step"), { classifyPrepass: true });
     } catch (e) {
       name = String((e as { errorName?: unknown }).errorName ?? "");
     }

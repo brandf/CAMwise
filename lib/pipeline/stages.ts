@@ -32,12 +32,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
 import { decodeDxfBytes, pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
   compareRelPaths,
+  progress,
   throwIfCancelled,
   yieldToEventLoop,
   writeJob,
@@ -56,7 +57,7 @@ import {
   type RunConfig,
   type SheetLayout,
 } from "../model/index.ts";
-import { classifyStep, type PartManifest } from "./classify.ts";
+import { CAMWISE_VERSION, classifyStep, type PartManifest } from "./classify.ts";
 import {
   transformChildOuters,
   transformIslands,
@@ -199,7 +200,32 @@ export interface PipelineOptions {
     dias: Record<string, number | null>;
     source: string | null;
   };
+  /** Internal (v428kookabustoolpathscost): the caller orients
+   * immediately after classify(), so classify() emits only
+   * the skeleton orient() consumes (part names/labels/scene
+   * stock bboxes + job fields) instead of classifying every
+   * solid — orient() re-imports the STEP, matches parts by
+   * stock, and replaces parts/layers/flags and every per-part
+   * artifact with its bottom-aligned re-classification, so
+   * the pre-pass classification was discarded work (fresh
+   * kookabus: classify 53.8 s of a 188.7 s phase probe, one
+   * of three full classifications). Only runPlan/runCheck
+   * multi-part and runPipeline set this; standalone classify()
+   * stays the full as-is classification. A job from the light
+   * path must not be published without orient() — it carries
+   * no layers. */
+  classifyPrepass?: boolean;
 }
+
+/** Classify pre-pass counters (v428kookabustoolpathscost):
+ * how many classify() calls took the light skeleton path vs
+ * the full classification. Observable so the sharing legs are
+ * deterministic assertions, not timing guesses (the
+ * nestingPriceStats precedent). */
+export const classifyPrepassStats = {
+  light: 0,
+  full: 0,
+};
 
 /** Nesting adjudication cost counters (v428nestpricecost):
  * how many counterfactual layouts shared the outer
@@ -278,6 +304,8 @@ function planInputFingerprint(
  * part in the searched orientation, and the as-is check would
  * kill parts the search lays flat (Bartop P01/P02). */
 export async function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Promise<Job> {
+  if (opts.classifyPrepass) return classifyPrepass(ctx, stepPath, opts);
+  classifyPrepassStats.full++;
   return (
     await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, {
       mode: opts.mode,
@@ -290,6 +318,149 @@ export async function classify(ctx: StageContext, stepPath: string, opts: Pipeli
       bed: ctx.machine?.bed ?? null,
     })
   ).job;
+}
+
+/** The light classify pre-pass (v428kookabustoolpathscost):
+ * import the STEP, name the solids, and emit the job skeleton
+ * orient() consumes — part name/label/scene stock (the
+ * matchPartsByStock key, rounded 3 dp like the classifier's
+ * stock; the kernel bbox's ~1e-7 tolerance gap sits far
+ * inside the match's 1e-3 tolerance) plus the job fields
+ * classifySolids seeds. No solid is classified and no per-part
+ * artifact is written: orient() replaces parts/layers/flags
+ * and writes the artifacts from its own bottom-aligned
+ * classification. The named failures classifyStep raises
+ * before classifying are preserved verbatim (dead kernel,
+ * step_file_not_found, step_unreadable, no_solids, bad config
+ * material usage_error); a classification-internal failure
+ * now surfaces in orient()'s classification of the same solid
+ * instead of here. writeJob follows classifySolids' mode rule
+ * (full/manifest persist, dxf/check do not). */
+async function classifyPrepass(
+  ctx: StageContext,
+  stepPath: string,
+  opts: PipelineOptions,
+): Promise<Job> {
+  const kernel = ctx.kernel;
+  const config = ctx.config;
+  if (!kernel.isAlive()) {
+    throw new CamwiseError(
+      "internal_error",
+      `OCCT kernel deleted before classifying ${stepPath} — kernel object collected/disposed; create a fresh kernel and re-import`,
+      2,
+    );
+  }
+  let data: Buffer;
+  try {
+    data = readFileSync(stepPath);
+  } catch {
+    throw new CamwiseError("step_file_not_found", `STEP file not found: ${stepPath}`, 1);
+  }
+  const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  let shape: ShapeHandle;
+  try {
+    shape = kernel.importStep(bytes);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new CamwiseError("step_unreadable", `STEP import failed: ${msg}`, 1);
+  }
+  const solids = kernel.getSubShapes(shape, "solid");
+  if (!solids.length) {
+    throw new CamwiseError("no_solids", `no solids in STEP: ${stepPath}`, 1);
+  }
+  // classifySolids parses the config material before
+  // classifying; the light path keeps that refusal (and its
+  // position: after the STEP reads, before any output).
+  let material: MaterialSpec | null;
+  try {
+    material = config.material === null ? null : parseMaterial(config.material);
+  } catch (e) {
+    throw new CamwiseError("usage_error", e instanceof Error ? e.message : String(e), 1);
+  }
+  if (solids.length !== 1) {
+    progress(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
+  }
+  throwIfCancelled(ctx.signal);
+  const stem = basename(stepPath).replace(/\.step$/i, "");
+  const parts: PartInfo[] = solids.map((solid, i) => {
+    const name = solids.length === 1
+      ? stem
+      : `P${String(i + 1).padStart(2, "0")}_P${String(i + 1).padStart(2, "0")}`;
+    const bb = solidBoundingBox(kernel, solid);
+    const stock = {
+      x_min: pyRound(bb.xmin, 3),
+      y_min: pyRound(bb.ymin, 3),
+      x_max: pyRound(bb.xmax, 3),
+      y_max: pyRound(bb.ymax, 3),
+      z_min: pyRound(bb.zmin, 3),
+      z_max: pyRound(bb.zmax, 3),
+      thickness: pyRound(bb.zmax - bb.zmin, 3),
+    };
+    return {
+      name,
+      label: name.replace(/^P\d{2}_/, ""),
+      flip_x: false,
+      flip_y: false,
+      footprint_mm: [
+        pyRound(stock.x_max - stock.x_min, 3),
+        pyRound(stock.y_max - stock.y_min, 3),
+      ],
+      height_mm: stock.thickness,
+      holes: [],
+      layers: [],
+      pocket_count: 0,
+      profile_tool_dia_mm: 0,
+      rotate_z_deg: 0,
+      pack_rotate_z_deg: 0,
+      stock,
+      x_mm: stock.x_min,
+      y_mm: stock.y_min,
+      z_top: stock.z_max,
+    };
+  });
+  const job: Job = {
+    job_version: 2,
+    job_id: ctx.dir.jobId,
+    cli_version: CAMWISE_VERSION,
+    created_at: new Date().toISOString(),
+    source_step: stepPath,
+    source_step_sha256: sha256File(stepPath),
+    units: "mm",
+    clamp_margin_mm: config.clamp_margin_mm,
+    config_snapshot: null,
+    z_zero: config.z_zero,
+    ...(config.grain_direction !== null
+      ? { grain_direction: config.grain_direction }
+      : {}),
+    material,
+    parts,
+    layers: [],
+    layout: [],
+    spacing: null,
+    suggested_material: null,
+    tool_plan: { chosen: "", error: null, plans: [] },
+    toolpaths: null,
+    workholding: null,
+    gcode: [],
+    sim: null,
+    validation: null,
+    flags: [],
+    cut_order: ["drill", "pocket", "profile"],
+    inputs_embedded: false,
+    registration_pins: null,
+    usable_area_mm: null,
+    machine_profile: null,
+    outputs: [],
+  };
+  const mode = opts.mode ?? "full";
+  if (mode === "full" || mode === "manifest") {
+    // classifySolids' per-part mkdir creates the job dir; the
+    // light path writes no artifacts, so it creates it here.
+    mkdirSync(ctx.dir.root, { recursive: true });
+    writeJob(ctx.dir, job);
+  }
+  classifyPrepassStats.light++;
+  return job;
 }
 
 /** sha256 of a file's bytes (classify.ts has its own copy;
@@ -2821,7 +2992,9 @@ export async function runPipeline(
   stepPath: string,
   opts: PipelineOptions = {},
 ): Promise<Job> {
-  let job = await classify(ctx, stepPath, opts);
+  // orient() follows immediately: the light pre-pass skeleton
+  // is all classify() needs to emit (v428kookabustoolpathscost).
+  let job = await classify(ctx, stepPath, { ...opts, classifyPrepass: true });
   job = await orient(ctx, job, opts);
   job = layout(ctx, job, opts);
   job = plan(ctx, job, opts);

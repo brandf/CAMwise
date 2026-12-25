@@ -539,7 +539,11 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     // Multi-part: the full stages, then the conversion.
     // Cancellation lands between stages (V4.10 slice C) — the
     // stages themselves check per part / per orientation.
-    let job = await classify(ctx, pipelineStep, { mode });
+    // orient() follows immediately, so classify() takes the
+    // light pre-pass skeleton (v428kookabustoolpathscost):
+    // its full classification was discarded by orient()'s
+    // bottom-aligned re-classification.
+    let job = await classify(ctx, pipelineStep, { mode, classifyPrepass: true });
     throwIfCancelled(args.signal);
     job = await orient(ctx, job, {
       auto: args.auto,
@@ -695,7 +699,7 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
         },
       ]);
     }
-    let job = await classify(ctx, args.step, { mode: "check" });
+    let job = await classify(ctx, args.step, { mode: "check", classifyPrepass: true });
     job = await orient(ctx, job, {
       auto: args.auto,
       partsCfg,
