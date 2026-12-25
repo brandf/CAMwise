@@ -780,11 +780,24 @@ export function nearestProfile(
 // ---------------------------------------------------------------- contacts
 // (the balance model — Brandon, Nov 25, 2026)
 
+/** The clamp's rated hold-down force in N, or null when
+ * unrated. The recorded config key is `hold_force_n`
+ * (clamps.json / UI, config-validate CLAMP_KEYS); the
+ * legacy lib alias `hold_down_force_n` is still honoured
+ * for direct callers, recorded config wins
+ * (v428clampbalancewarn — guides previously read only
+ * the alias, so a recorded rating never reached the
+ * balance and rated-proven/insufficient were both
+ * unreachable through real config). */
+export function ratedHoldDownN(clamp: ClampEntry): number | null {
+  return clamp.hold_force_n ?? clamp.hold_down_force_n ?? null;
+}
+
 /** Local contacts for one placed clamp: what it actually
  * touches, as points with capacities. ``footprint`` is the
  * oriented (w, d) at the placed position.
  * - top_down: a hold-down contact at the centre (capacity =
- *   hold_down_force_n) and a friction contact at the same
+ *   ratedHoldDownN) and a friction contact at the same
  *   point (capacity = mu x hold-down, mu from the clamp or
  *   FRICTION_MU_DEFAULT; null when the hold-down is
  *   unrated). It serves no edge laterally.
@@ -848,7 +861,7 @@ export function contactsForClamp(
     return [{ kind: "pin", x: pyRound(x, 3), y: pyRound(y, 3), capacity_n: clamp.lateral_capacity_n ?? null }];
   }
   // top_down (default)
-  const hold = clamp.hold_down_force_n ?? null;
+  const hold = ratedHoldDownN(clamp);
   const mu = clamp.friction_mu ?? FRICTION_MU_DEFAULT;
   const fric = hold === null ? null : pyRound(mu * hold, 3);
   return [
@@ -2994,6 +3007,89 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   // edge premise — a one-sided layout is now warned about with
   // the balance numbers, not refused.)
   const balanceResult = balanceOf(placed);
+  // Rated-insufficient balance refusal
+  // (v428clampbalancewarn): >= 2 clamps placed, a rating
+  // recorded, and the balance is INSUFFICIENT — the
+  // known capacity falls short and no unknown rating
+  // could cover it (rated top-down clamps too weak for
+  // the worst cut even after the greedy loop exhausted
+  // the inventory / the clear slot candidates, or
+  // rated pin/edge-push clamps with no hold-down
+  // against the lift moment). Emitting the placement
+  // warn-only ships an under-clamped job as if verified;
+  // refuse by name with the binding constraint
+  // decomposed and the remedy, like the single-clamp
+  // case above. Unrated placements keep the warn path
+  // byte-identically (unproven, or insufficient by
+  // geometry alone — e.g. collinear plug clamps with
+  // zero tip lever, a reachable workflow this slice
+  // does not break), as do proven placements; zero
+  // placement keeps the place-by-hand recommendation
+  // and a single clamp on a small sheet is unchanged.
+  const clampType0 = clampContactType(clamp);
+  const ratingRecorded = clampType0 === "top_down"
+    ? ratedHoldDownN(clamp) !== null
+    : (clamp.lateral_capacity_n ?? null) !== null;
+  if (placed.length >= 2 && ratingRecorded &&
+      balanceResult.verdict === "insufficient") {
+    const ctype = clampType0;
+    const positions = placed
+      .map((c) => `(${pyFormatG(c.x, 6)}, ${pyFormatG(c.y, 6)})`)
+      .join("; ");
+    const exhausted = placed.length >= available
+      ? `the inventory is exhausted (${placed.length} of ${available} recorded)`
+      : `no further slot candidate clears every keep-out ` +
+        `(${placed.length} placed of ${available} recorded)`;
+    const wc0 = balanceResult.worstCut;
+    const worstTxt = wc0 !== null
+      ? `the worst sampled cut is ${pyFormatFixed(wc0.force_n, 2)} N at ` +
+        `(${pyFormatG(wc0.x_mm, 6)}, ${pyFormatG(wc0.y_mm, 6)}), ${wc0.layer}`
+      : "no sampled cut could be balanced";
+    let bindingTxt: string;
+    let remedyTxt: string;
+    if (ctype !== "top_down") {
+      const lat = clamp.lateral_capacity_n ?? null;
+      bindingTxt =
+        `binding constraint is the contact type: ${ctype} clamps provide ` +
+        "no hold-down, so the lift moment (cut force x stock height) is " +
+        "unresisted at every lateral rating" +
+        (lat !== null ? ` (recorded lateral_capacity_n ${pyFormatG(lat, 6)} N)` : "") +
+        `; ${worstTxt}`;
+      remedyTxt =
+        "record a top-down clamp (type top_down with its rated " +
+        "hold_force_n) or alternative hold-down workholding as the " +
+        "T-track clamp, or correct the recorded type if this clamp " +
+        "does hold the sheet down, then re-run guides";
+    } else {
+      const rated = ratedHoldDownN(clamp);
+      const reqMax0 = balanceResult.requiredHoldDownMaxN;
+      bindingTxt =
+        `binding constraint is the rated hold-down: ${clamp.id} is rated ` +
+        `${rated !== null ? `${pyFormatG(rated, 6)} N` : "unrated"} ` +
+        `(hold_force_n in clamps.json) and ${worstTxt}` +
+        (reqMax0 !== null
+          ? `, demanding up to ${pyFormatFixed(reqMax0, 2)} N of hold-down ` +
+            `at one clamp (safety factor ${pyFormatG(SAFETY_FACTOR, 6)}; ` +
+            "the placed set together still falls short)"
+          : "") +
+        "; the known capacity falls short and no unrated contact " +
+        "could cover it";
+      remedyTxt =
+        "use a stronger clamp or more clamps (record the true " +
+        "hold_force_n / count in clamps.json — ratings are never " +
+        "invented), give the clamps a longer moment arm (larger " +
+        "stock, moved parts or slots), re-plan a gentler cut, or " +
+        "record alternative workholding, then re-run guides";
+    }
+    throw new CamwiseError(
+      "guides_clamp_balance_insufficient",
+      `${placed.length} clamp(s) placed (${clamp.id} at ${positions}) on the ` +
+        `${pyFormatG(sheetW, 6)}x${pyFormatG(sheetD, 6)} mm sheet, but the ` +
+        `contact balance is INSUFFICIENT and guides will not emit an ` +
+        `under-clamped plan; ${exhausted}; ${bindingTxt} — ${remedyTxt}; ` +
+        "the keep-out is not weakened to make the balance pass",
+    );
+  }
   const balance: WorkholdingBalance = {
     verdict: balanceResult.verdict,
     worst_cut: balanceResult.worstCut,
@@ -3049,7 +3145,7 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         `(${pyFormatFixed(wc.force_n, 2)} N at (${pyFormatG(wc.x_mm, 6)}, ${pyFormatG(wc.y_mm, 6)}), ${wc.layer}) ` +
         "has nothing to lever against — add a second clamp on another slot, with a long moment arm between them.";
     } else if (wc !== null && reqMax !== null) {
-      const rated = clamp.hold_down_force_n ?? null;
+      const rated = ratedHoldDownN(clamp);
       const ratedTxt = rated !== null ? `rated ${pyFormatG(rated, 6)} N` : "unrated";
       balanceNote =
         "Contact balance: INSUFFICIENT — the worst cut " +
@@ -3133,7 +3229,7 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     const req = balancePerClamp[String(ci)] ?? {};
     const reqHold = req.required_hold_down_n ?? null;
     const reqLat = req.required_lateral_n ?? null;
-    const ratedHold = clamp.hold_down_force_n ?? null;
+    const ratedHold = ratedHoldDownN(clamp);
     const ratedLat = clamp.lateral_capacity_n ?? null;
     let fcStatus: "proven" | "unproven" | "insufficient";
     let fcNote: string;

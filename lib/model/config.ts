@@ -208,7 +208,16 @@ export interface ClampEntry {
   keep_out_mm: number;
   t_track: boolean;
   /** Rated hold-down force in N, from the clamp's spec or a
-   * measured pull test. Null/absent = unrated = unproven. */
+   * measured pull test — the clamps.json / UI key
+   * (`hold_force_n`, config-validate CLAMP_KEYS). Null/absent
+   * = unrated = unproven. */
+  hold_force_n?: number | null;
+  /** Legacy lib alias for `hold_force_n`
+   * (v428clampbalancewarn): guides honoured only this key
+   * while config recorded `hold_force_n`, so a recorded
+   * rating never reached the balance. Still honoured for
+   * direct library callers; the recorded `hold_force_n`
+   * wins when both are present. */
   hold_down_force_n?: number | null;
   /** Rated lateral capacity in N (pins, edge-push). Null/absent =
    * unrated. */

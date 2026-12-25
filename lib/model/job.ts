@@ -3157,8 +3157,10 @@ export interface WorkholdingAlternative {
 }
 
 /** The workholding section (guides output). Null balance fields
- * mean "not yet run". An unproven/insufficient placement warns
- * with the numbers; it never refuses the job. sheet_mm is the
+ * mean "not yet run". An unproven placement warns with the
+ * numbers; an insufficient placement with >= 2 clamps (or a
+ * single clamp on a wide sheet) refuses by name in guides
+ * and never reaches this section. sheet_mm is the
  * sheet the clamps sit on; sheet_origin_on_bed_mm records the
  * placement assumption (the sheet's lower-left corner at the
  * bed origin) — if the operator places the sheet elsewhere,

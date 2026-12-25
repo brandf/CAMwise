@@ -435,7 +435,7 @@ describe("contactsForClamp: one contact set per clamp type", () => {
   }
 
   test("top-down: hold-down plus friction (mu x hold-down)", () => {
-    const rated = clamp({ type: "top_down", hold_down_force_n: 100, friction_mu: 0.2 });
+    const rated = clamp({ type: "top_down", hold_force_n: 100, friction_mu: 0.2 });
     expect(contactsForClamp(rated, 80, 45, footprint, ...sheet)).toEqual([
       { kind: "hold_down", x: 80, y: 45, capacity_n: 100 },
       { kind: "friction", x: 80, y: 45, capacity_n: 20, mu: 0.2 },

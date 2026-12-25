@@ -375,13 +375,13 @@ export interface UiMachine extends Omit<Machine, "post_processor"> {
 
 /**
  * One entry in the home's clamps.json library, as the API returns
- * and accepts it. TWO wire/lib mismatches, both deliberate:
- * - the wire field is `hold_force_n`; the lib ClampEntry type
- *   calls it `hold_down_force_n`. The API validator's key list
- *   (config-validate.ts CLAMP_KEYS) is `hold_force_n`; renaming
- *   the wire field would make saves fail validation.
+ * and accepts it. One wire/lib mismatch, deliberate:
  * - the wire allows method "vise"; the lib ClampMethod union
  *   omits it.
+ * The rated hold-down field is `hold_force_n` on the wire and
+ * in the lib ClampEntry type (v428clampbalancewarn aligned
+ * the lib, which previously read only a `hold_down_force_n`
+ * alias config never recorded).
  */
 export interface UiClampEntry {
   id: string;

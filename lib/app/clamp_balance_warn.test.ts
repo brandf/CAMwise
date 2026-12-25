@@ -49,14 +49,24 @@
 //    single clamp on a small sheet unchanged, single
 //    clamp on a wide sheet already refuses by name.
 //
+// 5. Adjacent-suite census (M2): unrated top-down can
+//    also verdict INSUFFICIENT by geometry alone —
+//    collinear plug clamps (all on y=6 / y=84, zero tip
+//    lever about the clamp line) in
+//    inlay_plug_clamp_guide. Refusing those breaks a
+//    reachable plug workflow and is outside the rated
+//    scope; they keep the warn path (residual, named).
+//
 // Slice shape (M2): the recorded `hold_force_n` wins
 // (legacy lib key still honoured), and a final balance
-// verdict INSUFFICIENT with >= 2 clamps placed refuses
-// by name (guides_clamp_balance_insufficient) with the
-// binding constraint decomposed (placed/available,
-// rated vs required, worst cut, no-hold-down for
-// pin/edge) and the remedy (stronger/more clamps,
-// longer moment arm, top-down workholding, re-plan).
+// verdict INSUFFICIENT with >= 2 clamps placed and a
+// rating recorded refuses by name
+// (guides_clamp_balance_insufficient) with the binding
+// constraint decomposed (placed/available, rated vs
+// required, worst cut, no-hold-down for pin/edge) and
+// the remedy (stronger/more clamps, longer moment arm,
+// top-down workholding, re-plan). Unrated placements
+// (unproven or geometry-insufficient) warn unchanged.
 // Never weaken keep-out, never invent a rating.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test
@@ -157,6 +167,12 @@ describe("rated-insufficient balance refusal (guides fixture)", () => {
     const proven5 = guidesWith({ hold_force_n: 10, count: 6 });
     expect(proven5.clamps).toHaveLength(5);
     expect(proven5.balance.verdict).toBe("proven");
+
+    // Residual, named: unrated pin/edge still warns
+    // (insufficient, no rating recorded to refuse on).
+    const unratedPin = guidesWith({ type: "pin" });
+    expect(unratedPin.clamps.length).toBeGreaterThanOrEqual(2);
+    expect(unratedPin.balance.verdict).toBe("insufficient");
   });
 
   test("hostile zero-placement flown refusal unchanged", () => {
@@ -244,11 +260,12 @@ catch (e) { refusal = { name: String(e.errorName ?? e.name), message: String(e.m
 // Remedy the refusal names: a stronger clamp, rating recorded.
 await cmdGuides(ctx(strong), { job_dir: jobDir });
 await cmdToolpaths(ctx(strong), { job_dir: jobDir });
-// Guides again flown-aware, then post + verify + sim verify.
+// Guides again flown-aware, then post + sim verify (records
+// the toolpaths fingerprint) + G-code verify against it.
 await cmdGuides(ctx(strong), { job_dir: jobDir });
 await cmdGcode(ctx(strong), { job_dir: jobDir, post: "masso-mm" });
-await cmdGcode(ctx(strong), { job_dir: jobDir, post: "masso-mm", verify: true });
 await cmdSim(ctx(strong), { job_dir: jobDir, verify: true });
+await cmdGcode(ctx(strong), { job_dir: jobDir, post: "masso-mm", verify: true });
 const job = JSON.parse(readFileSync(join(jobDir, "job.json"), "utf-8"));
 console.log(JSON.stringify({
   refusal,
@@ -275,7 +292,7 @@ console.log(JSON.stringify({
       expect(out.rated).toEqual(out.clamps.map(() => 200));
       expect(out.gcodeVerified).toContain(true);
       expect(out.clampCollision).toBe(0);
-      expect(out.holderCollision === null || out.holderCollision === 0).toBe(true);
+      expect(out.holderCollision).toBe(0);
     },
     900_000,
   );
