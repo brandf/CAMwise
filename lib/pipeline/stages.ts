@@ -2182,7 +2182,8 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           // sheet frame; a legit shift is byte-identical.
           const exactBox =
             L.operation === "facing" || L.operation === "profile" ||
-              L.operation === "pocket" || L.operation === "finish";
+              L.operation === "pocket" || L.operation === "finish" ||
+              L.operation === "chamfer";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

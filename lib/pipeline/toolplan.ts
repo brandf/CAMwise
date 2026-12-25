@@ -21893,7 +21893,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -26487,6 +26487,37 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   return seconds;
 }
 
+/** Chamfer cutting-time estimate (v428chamferdetect):
+ * one V-bit contour pass on the axis path (top contour
+ * offset outward by tipMargin*tan(half) + max(height*
+ * tan(half), width) — the generator's offset), priced
+ * as the contour perimeter grown by the offset
+ * (Steiner 2*pi*offset; a mitered rectangle grows more,
+ * a constant across candidates either way) at the bit
+ * feed, plus one plunge to tip depth and the rapid back
+ * to clearance. Only called from the chamfer branch,
+ * with the pre-check's bit already validated. */
+export function estChamfer(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const perim = L.est.perimeter_mm ?? 0;
+  const ch = L.est.chamfer_edge;
+  const angle = L.est.vbit_angle_deg ?? 90;
+  const tanHalf = Math.tan(((angle / 2) * Math.PI) / 180);
+  const width = ch?.width_mm ?? 0;
+  const height = ch?.height_mm ?? L.est.depth_mm ?? 0;
+  const margin = ch?.tip_margin_mm ?? 0;
+  const axisOffset = margin * tanHalf + Math.max(height * tanHalf, width);
+  const depth = height + margin;
+  const gap = clearanceGapMm(L, st);
+  return (
+    (perim + 2 * Math.PI * axisOffset) / feed +
+    (gap + depth) / plunge +
+    (gap + depth) / 50
+  );
+}
+
 /** The pockets no standard endmill admits (B3, V4.25 corpus-b3):
  * too narrow to fit, and overcutting them would exceed the B24
  * limit — so they are SKIPPED, not refused. The admission test is
@@ -26827,11 +26858,11 @@ export function planTools(
   // is explicit (v426vbitinfinityprecheck): !(dia > 0) alone
   // admits dia = Infinity, which priced hMax = Infinity.
   for (const L of layers) {
-    if (L.operation !== "vcarve") continue;
+    if (L.operation !== "vcarve" && L.operation !== "chamfer") continue;
     const angle = L.est.vbit_angle_deg;
     const dia = L.est.vbit_dia_mm;
     if (typeof angle !== "number" || !Number.isFinite(angle) || !(angle > 0) || angle >= 180 || typeof dia !== "number" || !Number.isFinite(dia) || !(dia > 0)) {
-      return { plans: [], error: `vcarve layer ${L.layer} names no usable V-bit (est.vbit_angle_deg / est.vbit_dia_mm) — the bit angle and diameter are part of the engraving design` };
+      return { plans: [], error: `${L.operation} layer ${L.layer} names no usable V-bit (est.vbit_angle_deg / est.vbit_dia_mm) — the bit angle and diameter are part of the design` };
     }
   }
 
@@ -27612,6 +27643,18 @@ export function planTools(
             `V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
             estMemo(`vcarve|${li}|${tool.id}`, () => estVCarve(L, tool, st)),
           ));
+        } else if (op === "chamfer") {
+          // The bit comes from the layer's est (config/crib
+          // data the classifier recorded — never a planner
+          // guess), like the vcarve branch: every candidate
+          // carries the same V-bit for the layer.
+          const tool = makeVBitPlanTool(e.vbit_angle_deg!, e.vbit_dia_mm!, st);
+          assigned.push(entry(
+            tool,
+            "v-bit",
+            `chamfer V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
+            estMemo(`chamfer|${li}|${tool.id}`, () => estChamfer(L, tool, st)),
+          ));
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose
           // is NOT part of the enumerated endmill sets (it never
@@ -27894,7 +27937,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

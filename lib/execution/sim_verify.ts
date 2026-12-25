@@ -532,6 +532,77 @@ export function fillVCarve(
   }
 }
 
+/** Fill a flown edge chamfer into F (v428chamferdetect):
+ * for every column OUTSIDE the top contour, F = min(F,
+ * design chamfer surface, cone groove surface). The
+ * design surface is zTop - d*height/width for d <= width
+ * (d = distance outside the top contour); the groove is
+ * the V-bit cone the generator flies — axis offset
+ * tipMargin*tan(half) + max(height*tan(half), width)
+ * outside the contour, tip tipMargin below the chamfer
+ * bottom — so its floor at distance d is
+ * zTip + |d - axisOffset|/tan(half), capped at zTop.
+ * Both derive from the layer's measured record + the
+ * plan tool, never from the moves, so a generator offset
+ * error still reads as gouge/uncut. Inside the contour
+ * nothing is lowered: the cone's inner edge meets the
+ * contour at zTop. */
+export function fillChamfer(
+  grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
+  widthMm: number, heightMm: number, tipMarginMm: number,
+  angleDeg: number, zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  const tanHalf = Math.tan((angleDeg / 2) * (Math.PI / 180));
+  if (!(tanHalf > 0) || !(widthMm > 0) || !(heightMm > 0)) return;
+  const axisOffset = tipMarginMm * tanHalf + Math.max(heightMm * tanHalf, widthMm);
+  const zTip = zTopMm - heightMm - tipMarginMm;
+  const bandMm = axisOffset + (heightMm + tipMarginMm) * tanHalf;
+  const index = simLoopIndex(loop.segs, bandMm);
+  // Design surface keys on distance to the WALL outline
+  // (top contour expanded by the width, mitered): at a
+  // convex corner the Euclidean distance to the top
+  // contour overstates the inset, and a design floor from
+  // it would excuse a real corner gouge.
+  const wallSegs = offsetLoop(loop, widthMm, { join: "miter" });
+  const wallIndex = wallSegs ? simLoopIndex(wallSegs, widthMm) : null;
+  const wallPts = wallSegs ? loopPoints({ ...loop, segs: wallSegs }) : null;
+  let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+  for (const p of finePts) {
+    if (p.x < xLo) xLo = p.x;
+    if (p.x > xHi) xHi = p.x;
+    if (p.y < yLo) yLo = p.y;
+    if (p.y > yHi) yHi = p.y;
+  }
+  const [i0, i1] = colsInSpan(grid, xLo - bandMm, xHi + bandMm);
+  const [j0, j1] = rowsInSpan(grid, yLo - bandMm, yHi + bandMm);
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    const crossings = loopRowCrossings(finePts, y);
+    const wallCrossings = wallPts ? loopRowCrossings(wallPts, y) : null;
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      if (i < 0 || i >= nx) continue;
+      const x = x0 + (i + 0.5) * pitch;
+      if (insideCrossings(crossings, x)) continue;
+      const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
+      if (d > bandMm) continue;
+      let design = Infinity;
+      if (wallSegs && wallCrossings && insideCrossings(wallCrossings, x)) {
+        const dw = wallIndex?.capped({ x, y }, widthMm)
+          ?? distToLoopExact({ x, y }, { ...loop, segs: wallSegs });
+        if (dw <= widthMm) {
+          design = zTopMm - heightMm + (dw * heightMm) / widthMm;
+        }
+      }
+      const groove = Math.min(zTopMm, zTip + Math.abs(d - axisOffset) / tanHalf);
+      const fl = Math.min(design, groove);
+      const idx = row + i;
+      if (fl < F[idx]) F[idx] = fl;
+    }
+  }
+}
+
 /** The x-interval of a toolpath segment's capsule (the segment
  * dilated by R) on the horizontal line y = cy, or null when the
  * capsule does not reach that row. The interval's endpoints are
@@ -1428,6 +1499,98 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             if (!res.probes) res.note = "no probe point fits (groove too narrow for a 1 mm wall inset)";
+          }
+        } else if (op === "chamfer") {
+          // Flown edge chamfer (v428chamferdetect): the
+          // intended surface is the design chamfer plane
+          // outside the top contour plus the V-bit cone
+          // groove in the waste (fillChamfer, from the
+          // measured record + plan tool — never the moves).
+          // Probes sit mid-band outside the contour against
+          // the design surface. A missing record/tool fails
+          // by name rather than passing uncut.
+          const rec = jl.chamfer;
+          const vbitEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "v-bit" && typeof t.angleDeg === "number";
+          });
+          const tool = vbitEntry ? tools.get(vbitEntry.tool_id) : undefined;
+          if (!rec) {
+            fail("chamfer_record_missing", `chamfer layer ${jl.layer} carries no usable est.chamfer_edge record`);
+          } else if (!vbitEntry || !tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
+            fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
+          } else {
+            const zTop = vbitEntry.z_top_mm;
+            const chamferAngleDeg = tool.angleDeg;
+            jl.loops.forEach((loop, li) => {
+              if (!loop.closed || skipped.has(li)) return;
+              fillChamfer(
+                grid, F, loop, loopPtsFineList[li]!,
+                rec.width_mm, rec.height_mm, rec.tip_margin_mm,
+                chamferAngleDeg, zTop,
+              );
+            });
+            const cand: { p: Pt; floor: number }[] = [];
+            let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+            for (const poly of loopPtsFineList) for (const p of poly) {
+              if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
+              if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
+            }
+            const step = 0.5;
+            const exactIndex = jl.loops.map((loop) =>
+              simLoopIndex(loop.segs, rec.width_mm));
+            const wallSegsByLi = jl.loops.map((loop) =>
+              loop.closed ? offsetLoop(loop, rec.width_mm, { join: "miter" }) : null);
+            for (let y = yLo - rec.width_mm + step / 2; y <= yHi + rec.width_mm; y += step) {
+              const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
+              for (let x = xLo - rec.width_mm + step / 2; x <= xHi + rec.width_mm; x += step) {
+                const p = { x, y };
+                let inside = false;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (jl.loops[li]!.closed && !skipped.has(li) && insideCrossings(crossings[li]!, x)) {
+                    inside = true;
+                    break;
+                  }
+                }
+                if (inside) continue;
+                let dMin = Infinity;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (!jl.loops[li]!.closed || skipped.has(li)) continue;
+                  const d = exactIndex[li]?.capped(p, rec.width_mm)
+                    ?? distToLoopExact(p, jl.loops[li]!);
+                  if (d < dMin) dMin = d;
+                }
+                if (dMin < 0.25 * rec.width_mm || dMin > 0.75 * rec.width_mm) continue;
+                // Expected = design surface via wall distance
+                // (corner-correct; see fillChamfer).
+                let expFloor = zTop - (dMin * rec.height_mm) / rec.width_mm;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  const loop = jl.loops[li]!;
+                  if (!loop.closed || skipped.has(li)) continue;
+                  const wallSegs = wallSegsByLi[li];
+                  if (!wallSegs) continue;
+                  const dw = distToLoopExact(p, { ...loop, segs: wallSegs });
+                  if (dw <= rec.width_mm) {
+                    expFloor = zTop - rec.height_mm + (dw * rec.height_mm) / rec.width_mm;
+                  }
+                }
+                cand.push({ p, floor: expFloor });
+              }
+            }
+            const stride = Math.max(1, Math.ceil(cand.length / 2000));
+            for (let k = 0; k < cand.length; k += stride) {
+              const { p, floor: expFloor } = cand[k]!;
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > expFloor + tol) {
+                res.failed++;
+                if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            if (!res.probes) res.note = "no probe point fits (chamfer band too narrow for the probe lattice)";
           }
         } else if (op === "profile") {
           // Through-cut slots are centred on the outline; outer

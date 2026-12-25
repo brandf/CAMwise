@@ -326,7 +326,7 @@ function validateFieldValue(
       const ops = trimmed.split(",").map((op) => op.trim());
       // LayerOperation values (lib/model/job.ts).
       const known = [
-        "pocket", "profile", "drill", "bore", "finish", "facing", "vcarve",
+        "pocket", "profile", "drill", "bore", "finish", "facing", "vcarve", "chamfer",
       ];
       if (ops.some((op) => !known.includes(op))) {
         throw valueInvalid(

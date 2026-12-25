@@ -331,7 +331,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer";
 
 /** One rib/boss island inside a pocket (V4.24 slice 8): the
  * V3 per-island record shape (step_to_vcarve.py, finding-6
@@ -2318,6 +2318,29 @@ export interface LayerEstimate {
    * drill tool), never a default. */
   vbit_angle_deg?: number;
   vbit_dia_mm?: number;
+  /** Modeled edge chamfer (v428chamferdetect): present
+   * only on a CHAMFER layer the opt-in classifier emitted.
+   * width/height are the measured chamfer (horizontal
+   * inset from the wall / vertical drop from the top
+   * face); face_angle_from_vertical_deg is atan(width/
+   * height); included_angle_deg is twice that (the V-bit
+   * included angle that matches); tip_margin_mm is how
+   * far below the chamfer bottom the bit tip flies;
+   * contour_source names where the layer contour came
+   * from (the top face outer wire); tool_source names
+   * where the bit data came from (config / tool crib —
+   * never invented). The layer contour is the chamfer's
+   * TOP edge; the wall outline is that contour expanded
+   * by width_mm. Absent on every other layer. */
+  chamfer_edge?: {
+    width_mm: number;
+    height_mm: number;
+    face_angle_from_vertical_deg: number;
+    included_angle_deg: number;
+    tip_margin_mm: number;
+    contour_source: string;
+    tool_source: string;
+  };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config
    * vcarve.inlay produced. role names the side; the male is

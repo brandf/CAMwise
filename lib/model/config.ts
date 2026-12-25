@@ -69,6 +69,24 @@ export interface InlayPairConfig {
   plug_stock_mm: number;
 }
 
+/** Modeled edge chamfer fly (v428chamferdetect): opt-in
+ * only — absent/false = the prior classification
+ * byte-identical (chamfer in the post-processing plan).
+ * fly=true asks the classifier to detect a straight
+ * top-edge chamfer and fly it with a V-bit whose included
+ * angle matches the measured chamfer within
+ * angle_tolerance_deg (default 2). The bit is NEVER
+ * invented: name it here (vbit_angle_deg + vbit_dia_mm,
+ * together) or record it in the tool crib; with neither,
+ * the chamfer is named chamfer_not_flown and stays post
+ * work. */
+export interface ChamferFlyConfig {
+  fly: boolean;
+  vbit_angle_deg?: number;
+  vbit_dia_mm?: number;
+  angle_tolerance_deg?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -320,6 +338,10 @@ export interface Preferences {
      * layers with an inlay_pair flag. */
     inlay?: InlayPairConfig | false;
   };
+  /** Modeled edge chamfer fly opt-in (v428chamferdetect):
+   * absent/false = prior classification byte-identical;
+   * {fly:true} detects + flies with a config/crib V-bit. */
+  chamfer?: ChamferFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -533,6 +555,9 @@ export interface RunConfig {
      * shape as Preferences.vcarve.inlay. */
     inlay?: InlayPairConfig | false;
   };
+  /** Modeled edge chamfer fly opt-in (v428chamferdetect),
+   * same shape as Preferences.chamfer. */
+  chamfer?: ChamferFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -616,6 +641,11 @@ export interface ResolvedConfig {
    * object — absent/false carries no key and the plain
    * classification is byte-identical. */
   vcarve_inlay?: InlayPairConfig;
+  /** Modeled edge chamfer fly (v428chamferdetect): present
+   * only when config/preferences opt in with fly=true —
+   * absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  chamfer_fly?: ChamferFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

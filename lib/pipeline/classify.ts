@@ -144,7 +144,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { InlayPairConfig, ResolvedConfig, ToolplanConfig } from "../model/index.ts";
+import type { ChamferFlyConfig, InlayPairConfig, ResolvedConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -257,6 +257,16 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config
    * finish_constant_scallop_mm in classifySolids. */
   finishConstantScallopMm?: number | null;
+  /** Modeled edge chamfer fly (v428chamferdetect): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * chamfer in classifySolids. */
+  chamferFly?: ChamferFlyConfig | null;
+  /** The run's tool crib, for the chamfer V-bit search
+   * (a crib v-bit flies; no crib/config bit = named
+   * chamfer_not_flown, never invented). Null/absent =
+   * the default crib (endmills only, no V-bit). */
+  toolCrib?: ToolCrib | null;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -9093,6 +9103,307 @@ async function classifySolid(
     topInner = [];
   }
 
+  // ---- modeled edge chamfer (v428chamferdetect): opt-in
+  // only (config chamfer.fly=true; default off leaves every
+  // flag/layer byte-identical). A straight top-edge chamfer
+  // is a ring of slanted PLANAR faces sharing one height
+  // and one angle, meeting the top face along its outer
+  // wire (the contour source) and the vertical wall one
+  // width below/outside it. Measured width =
+  // height*tan(angle from vertical), cross-checked by
+  // expanding the top contour by the width onto the wall
+  // footprint (the solid bbox) and by chamfer face area
+  // coverage of the contour perimeter. On detection the
+  // profile is corrected to the wall outline — today the
+  // silhouette is the top outline and the part would be
+  // cut one chamfer width small per side — whether or not
+  // the chamfer flies. It flies only with a V-bit named in
+  // config or recorded in the tool crib whose included
+  // angle matches within tolerance and whose radius
+  // reaches (height + tip margin)*tan(half-angle);
+  // otherwise chamfer_not_flown names the missing
+  // tool/angle/reach and the post-processing entry stands.
+  // Fillet / full-height taper / non-uniform chamfer /
+  // bottom-edge chamfer are named, never guessed.
+  interface ChamferDetection {
+    segs: ClassSeg[];
+    poly: Pt[];
+    widthMm: number;
+    heightMm: number;
+    faceAngleDeg: number;
+    includedDeg: number;
+    tipMarginMm: number;
+    toolAngleDeg: number;
+    toolDiaMm: number;
+    toolSource: string;
+    layerName: string;
+  }
+  let chamferDetection: ChamferDetection | null = null;
+  const chamferFaces = new Set<FaceRec>();
+  if (opts.chamferFly?.fly) {
+    const flyCfg = opts.chamferFly;
+    const angleTol = flyCfg.angle_tolerance_deg ?? 2;
+    const slanted = nonprismInfo.filter((i) => i.kind === "chamfer");
+    const topSlanted = slanted.filter(
+      (i) =>
+        Math.abs(i.face.bbox.zmax - zmax) <= 0.06 &&
+        i.face.bbox.zmin > zmin + 0.05,
+    );
+    const bottomSlanted = slanted.filter(
+      (i) =>
+        Math.abs(i.face.bbox.zmin - zmin) <= 0.06 &&
+        i.face.bbox.zmax < zmax - 0.05,
+    );
+    const fullSlanted = slanted.filter(
+      (i) =>
+        Math.abs(i.face.bbox.zmax - zmax) <= 0.06 &&
+        Math.abs(i.face.bbox.zmin - zmin) <= 0.06,
+    );
+    const ambiguous = (why: string): void => {
+      flags.push(
+        `chamfer_ambiguous: ${why}; no chamfer layer proposed (named, not guessed; opt out with config chamfer.fly=false)`,
+      );
+    };
+    if (topSlanted.length) {
+      const heights = topSlanted.map((i) => i.face.bbox.zmax - i.face.bbox.zmin);
+      const height = heights.reduce((a, b) => a + b, 0) / heights.length;
+      // angleDeg is acos(|nz|): 0 = flat, 90 = vertical.
+      // The face angle from vertical is its complement.
+      const faceAngles = topSlanted.map((i) => 90 - (i.angleDeg ?? 90));
+      const faceAngle =
+        faceAngles.reduce((a, b) => a + b, 0) / faceAngles.length;
+      const width = height * Math.tan((faceAngle * Math.PI) / 180);
+      let why: string | null = null;
+      if (Math.max(...heights) - Math.min(...heights) > 0.1) {
+        why = `non-uniform chamfer heights ${heights.map((h) => fmt(h)).join("/")} mm on the top edge`;
+      } else if (Math.max(...faceAngles) - Math.min(...faceAngles) > 1.5) {
+        const named = [...new Set(faceAngles.map((a) => pyFormatFixed(a, 1)))].join("/");
+        why = `non-uniform chamfer face angles ${named} deg from vertical on the top edge`;
+      } else if (!(height >= 0.2) || !(width >= 0.2)) {
+        why = `top-edge chamfer ${fmt(width)} mm wide x ${fmt(height)} mm tall is below the measurable 0.20 mm floor`;
+      } else if (faceAngle < 5 || faceAngle > 85) {
+        why = `top-edge slanted face angle ${pyFormatFixed(faceAngle, 1)} deg from vertical is a ledge/draft, not a chamfer a V-bit flies`;
+      } else if (topFaces.length !== 1) {
+        why = `top face is ${topFaces.length} faces, so the chamfer top contour is not one outer wire`;
+      }
+      let topSegs: ClassSeg[] = [];
+      let topPoly: Pt[] = [];
+      let wall: { segs: ClassSeg[]; poly: Pt[] } | null = null;
+      if (why === null) {
+        topSegs = wireSegments(kernel, topFaces[0]!.outer);
+        topPoly = wireSamplePoints(kernel, topFaces[0]!.outer);
+        if (!topSegs.length || topPoly.length < 3) {
+          why = "top face outer wire does not sample to a contour";
+        } else if (topSegs.some((sg) => sg.kind === "poly")) {
+          why = "top contour carries spline/poly segments the chamfer offset cannot fly";
+        } else {
+          wall = expandPocketOutline(topSegs, topPoly, width);
+          if (wall === null) {
+            why = `top contour expanded by the chamfer width ${fmt(width)} mm does not form a wall outline`;
+          } else {
+            const wb = segsBbox(wall.segs);
+            const bbArr = [bb.xmin, bb.ymin, bb.xmax, bb.ymax];
+            const err = Math.max(...wb.map((v, i) => Math.abs(v - bbArr[i]!)));
+            if (err > 0.15) {
+              why =
+                `top contour expanded by the chamfer width ${fmt(width)} mm misses the wall footprint ` +
+                `by ${fmt(err)} mm (partial-edge chamfer or another feature moves the outline)`;
+            }
+          }
+        }
+      }
+      if (why === null) {
+        // Coverage: the chamfer faces must ring the contour.
+        // Face area vs contour perimeter x slant height
+        // (corner diagonals add a few percent); a partial
+        // chamfer reads far below.
+        const slant = Math.hypot(width, height);
+        const expectArea = segsPerimeter(topSegs) * slant;
+        const faceArea = topSlanted.reduce((a, i) => a + i.face.area, 0);
+        if (!(expectArea > 0) || faceArea < 0.75 * expectArea || faceArea > 1.35 * expectArea) {
+          why =
+            `chamfer face area ${pyFormatFixed(faceArea, 0)} mm2 does not ring the top contour ` +
+            `(perimeter x slant ${pyFormatFixed(expectArea, 0)} mm2) — partial-edge chamfer`;
+        } else {
+          // Each face centre sits about half a width outside
+          // the top contour.
+          const off = topSlanted.some(
+            (i) =>
+              Math.abs(distToPolyBoundary(i.face.center.x, i.face.center.y, topPoly) - width / 2) >
+              Math.max(0.35, 0.3 * width),
+          );
+          if (off) {
+            why = "a slanted top face centre does not sit half a chamfer width outside the top contour";
+          }
+        }
+      }
+      if (why !== null || wall === null) {
+        ambiguous(why ?? "top-edge chamfer contour is not measurable");
+      } else {
+        const included = 2 * faceAngle;
+        const tipMargin = Math.min(0.25, (thickness - height) / 2);
+        // Correct the profile to the wall outline either
+        // way; the stale silhouette flags are replaced by
+        // the chamfer flag below.
+        // Round the expanded outline to the 3 dp record
+        // precision (expansion float dust: 60.00000000000001).
+        const r3p = (q: Pt): Pt => ({ x: pyRound(q.x, 3) + 0, y: pyRound(q.y, 3) + 0 });
+        profileSegs = wall.segs.map((sg) =>
+          sg.kind === "line"
+            ? { kind: "line" as const, p1: r3p(sg.p1), p2: r3p(sg.p2) }
+            : sg.kind === "arc"
+              ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
+              : sg.kind === "circle"
+                ? { ...sg, c: r3p(sg.c), r: pyRound(sg.r, 3) }
+                : sg,
+        );
+        profilePoly = wall.poly.map(r3p);
+        profileSource =
+          `wall outline (top face outer wire expanded by chamfer width ${fmt(width)} mm)`;
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (
+            flags[i]!.startsWith("SILHOUETTE UNION HAS") ||
+            flags[i]!.startsWith("PROFILE OUTLINE DIFFERS") ||
+            flags[i]!.startsWith("VERTICAL WALLS EXTEND")
+          ) {
+            flags.splice(i, 1);
+          }
+        }
+        const measured =
+          `top-edge chamfer ${fmt(width)} mm wide x ${fmt(height)} mm tall, ` +
+          `face ${pyFormatFixed(faceAngle, 1)} deg from vertical, included angle ` +
+          `${pyFormatFixed(included, 1)} deg, contour from the top face outer wire, ` +
+          `profile corrected to the wall outline`;
+        // Tool selection: config-named bit first, else the
+        // crib. Never invented.
+        let tool: { angle: number; dia: number; source: string } | null = null;
+        let notFlown: string | null = null;
+        const reach = (angle: number, dia: number): boolean =>
+          (height + tipMargin) * Math.tan(((angle / 2) * Math.PI) / 180) <=
+          dia / 2 + 1e-9;
+        if (
+          typeof flyCfg.vbit_angle_deg === "number" &&
+          typeof flyCfg.vbit_dia_mm === "number"
+        ) {
+          const a = flyCfg.vbit_angle_deg;
+          const d = flyCfg.vbit_dia_mm;
+          if (Math.abs(a - included) > angleTol) {
+            notFlown =
+              `config V-bit included angle ${pyFormatFixed(a, 1)} deg does not match the ` +
+              `measured ${pyFormatFixed(included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg — ` +
+              `name a ${pyFormatFixed(included, 0)} deg V-bit in config chamfer.vbit_angle_deg/vbit_dia_mm or the tool crib`;
+          } else if (!reach(a, d)) {
+            notFlown =
+              `chamfer is wider than the config V-bit reach: height ${fmt(height)} mm + tip margin ` +
+              `${fmt(tipMargin)} mm at ${pyFormatFixed(a, 1)} deg needs radius ` +
+              `${fmt((height + tipMargin) * Math.tan(((a / 2) * Math.PI) / 180))} mm, ` +
+              `bit dia ${fmt(d)} mm gives ${fmt(d / 2)} mm — name a larger-diameter V-bit`;
+          } else {
+            tool = { angle: a, dia: d, source: "config" };
+          }
+        } else {
+          const cribBits = (opts.toolCrib?.tools ?? []).filter(
+            (t) => t.kind === "v-bit" && typeof t.angle_deg === "number",
+          );
+          const matching = cribBits
+            .filter((t) => Math.abs(t.angle_deg! - included) <= angleTol)
+            .sort((x, y) => x.dia_mm - y.dia_mm);
+          const reaching = matching.find((t) => reach(t.angle_deg!, t.dia_mm));
+          if (reaching) {
+            tool = {
+              angle: reaching.angle_deg!,
+              dia: reaching.dia_mm,
+              source: `tool crib ${reaching.id}`,
+            };
+          } else if (matching.length) {
+            const t = matching[matching.length - 1]!;
+            notFlown =
+              `chamfer is wider than the crib V-bit reach: height ${fmt(height)} mm + tip margin ` +
+              `${fmt(tipMargin)} mm at ${pyFormatFixed(t.angle_deg!, 1)} deg needs radius ` +
+              `${fmt((height + tipMargin) * Math.tan(((t.angle_deg! / 2) * Math.PI) / 180))} mm, ` +
+              `largest matching crib bit ${t.id} dia ${fmt(t.dia_mm)} mm gives ${fmt(t.dia_mm / 2)} mm — ` +
+              `record a larger-diameter V-bit in the crib or name one in config`;
+          } else if (cribBits.length) {
+            notFlown =
+              `no V-bit in the tool crib matches the measured included angle ` +
+              `${pyFormatFixed(included, 1)} deg within ${pyFormatFixed(angleTol, 1)} deg ` +
+              `(crib angles ${cribBits.map((t) => pyFormatFixed(t.angle_deg!, 0)).join("/")}) — ` +
+              `record a matching V-bit in the crib or name one in config chamfer.vbit_angle_deg/vbit_dia_mm`;
+          } else {
+            notFlown =
+              `no V-bit named in config and none in the tool crib — name a ` +
+              `${pyFormatFixed(included, 0)} deg V-bit in config chamfer.vbit_angle_deg/vbit_dia_mm ` +
+              `or record one in the tool crib (tool data is never invented)`;
+          }
+        }
+        if (tool === null) {
+          flags.push(
+            `chamfer_not_flown: ${measured} — NOT FLOWN: ${notFlown}; ` +
+              `the chamfer stays in the post-processing plan`,
+          );
+        } else {
+          const layerName = `CHAMFER_W${fmt(width)}_H${fmt(height)}`;
+          chamferDetection = {
+            segs: topSegs,
+            poly: topPoly,
+            widthMm: width,
+            heightMm: height,
+            faceAngleDeg: faceAngle,
+            includedDeg: included,
+            tipMarginMm: tipMargin,
+            toolAngleDeg: tool.angle,
+            toolDiaMm: tool.dia,
+            toolSource: tool.source,
+            layerName,
+          };
+          for (const i of topSlanted) chamferFaces.add(i.face);
+          flags.push(
+            `chamfer_detected: ${measured} — ${layerName} layer proposed with ` +
+              `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source} ` +
+              `(opt out with config chamfer.fly=false)`,
+          );
+        }
+      }
+    } else if (bottomSlanted.length) {
+      const h = Math.max(
+        ...bottomSlanted.map((i) => i.face.bbox.zmax - i.face.bbox.zmin),
+      );
+      flags.push(
+        `chamfer_not_flown: bottom-edge chamfer ${fmt(h)} mm tall — NOT FLOWN from the top setup: ` +
+          `a bottom chamfer is side-B work (flip + registration) or router-table post work; ` +
+          `it stays in the post-processing plan`,
+      );
+    } else if (fullSlanted.length) {
+      const a = 90 - (fullSlanted[0]!.angleDeg ?? 90);
+      ambiguous(
+        `outer wall is a full-height taper (${pyFormatFixed(a, 1)} deg from vertical over ` +
+          `${fmt(thickness)} mm, no vertical wall band) — a tapered/draft wall, not an edge chamfer`,
+      );
+    } else {
+      // A top outer-edge fillet/roundover: fillet faces
+      // reaching the top face and touching the solid bbox.
+      const topFillet = nonprismInfo.filter((i) => {
+        if (i.kind !== "fillet") return false;
+        const f = i.face;
+        if (Math.abs(f.bbox.zmax - zmax) > 0.06) return false;
+        if (f.bbox.zmin <= zmin + 0.05) return false;
+        return (
+          Math.abs(f.bbox.xmin - bb.xmin) < 0.06 ||
+          Math.abs(f.bbox.xmax - bb.xmax) < 0.06 ||
+          Math.abs(f.bbox.ymin - bb.ymin) < 0.06 ||
+          Math.abs(f.bbox.ymax - bb.ymax) < 0.06
+        );
+      });
+      if (topFillet.length) {
+        const r = topFillet[0]!.radius;
+        ambiguous(
+          `top outer edge is a fillet/roundover${typeof r === "number" ? ` R${fmt(r)} mm` : ""}, ` +
+            `not a straight chamfer — a V-bit cannot fly a roundover`,
+        );
+      }
+    }
+  }
+
   // ---- through-cut helpers (shared by top and bottom scans)
   const onHoleCircle = (x: number, y: number): boolean => {
     for (const h of holes) {
@@ -9620,6 +9931,9 @@ async function classifySolid(
     // v428vcarvedetect: a detected v-carve wall is cut by
     // the VCARVE layer — no post-process / finish entry.
     if (vcarveWallFaces.has(info0.face)) continue;
+    // v428chamferdetect: a flown chamfer face is cut by
+    // the CHAMFER layer — no post-process entry.
+    if (chamferFaces.has(info0.face)) continue;
     let info = info0;
     const f = info.face;
     let kind: NonPrismInfo["kind"] = info.kind;
@@ -10048,7 +10362,7 @@ async function classifySolid(
       if (extra && extra.est) {
         const e0 = d.est;
         mergeLayerEstimate(e0, extra.est);
-        if (operation === "profile" || operation === "vcarve") {
+        if (operation === "profile" || operation === "vcarve" || operation === "chamfer") {
           e0.loop_count = (e0.loop_count ?? 0) + 1;
         }
         if (operation === "pocket") {
@@ -11618,6 +11932,48 @@ async function classifySolid(
     }
   }
 
+  // Chamfer layer (v428chamferdetect): on the chamfer's
+  // TOP contour; the generator offsets the V-bit axis
+  // outward so the cone lands on the chamfer faces. The
+  // est carries the measured chamfer record + the
+  // config/crib bit (never invented). cut_depth/est depth
+  // is height + tip margin (the tip flies that far below
+  // the top face); floor_z is the chamfer bottom.
+  if (chamferDetection !== null) {
+    const det = chamferDetection;
+    const ob = segsBbox(det.segs);
+    addLayer(
+      det.layerName,
+      "chamfer",
+      0,
+      det.heightMm + det.tipMarginMm,
+      det.segs,
+      {
+        floor_z: pyRound(zmax - det.heightMm, 3),
+        depth_total: pyRound(det.heightMm + det.tipMarginMm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: Math.min(ob[2] - ob[0], ob[3] - ob[1]),
+          depth_mm: pyRound(det.heightMm + det.tipMarginMm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: ob,
+          loop_count: 1,
+          vbit_angle_deg: det.toolAngleDeg,
+          vbit_dia_mm: pyRound(det.toolDiaMm, 3),
+          chamfer_edge: {
+            width_mm: pyRound(det.widthMm, 3),
+            height_mm: pyRound(det.heightMm, 3),
+            face_angle_from_vertical_deg: pyRound(det.faceAngleDeg, 3),
+            included_angle_deg: pyRound(det.includedDeg, 3),
+            tip_margin_mm: pyRound(det.tipMarginMm, 3),
+            contour_source: "top face outer wire",
+            tool_source: det.toolSource,
+          },
+        },
+      },
+    );
+  }
+
   // Through cuts (slots etc.).
   for (const tc of throughCuts) {
     const name = "THROUGH_CUT";
@@ -12847,6 +13203,8 @@ export async function classifySolids(
     vcarveInlay: opts.vcarveInlay ?? config.vcarve_inlay ?? null,
     finishBoundaryRaster: opts.finishBoundaryRaster ?? config.finish_boundary_raster ?? false,
     finishConstantScallopMm: opts.finishConstantScallopMm ?? config.finish_constant_scallop_mm ?? null,
+    chamferFly: opts.chamferFly ?? config.chamfer_fly ?? null,
+    toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;
   try {

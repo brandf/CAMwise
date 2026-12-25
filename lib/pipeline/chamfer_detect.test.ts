@@ -74,7 +74,7 @@ import {
 import { validateToolCrib } from "../model/tool_crib.ts";
 import { runProgram } from "../design/run_program.ts";
 import {
-  cmdGcode, cmdPlan, cmdToolpaths, type CmdCtx,
+  cmdGcode, cmdSim, cmdPlan, cmdToolpaths, type CmdCtx,
 } from "../app/commands.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
 
@@ -227,8 +227,8 @@ describe("chamfer detection (v428chamferdetect)", () => {
     expect(ch!.est.bbox_mm).toEqual([2, 2, 98, 58]);
     expect(ch!.est.vbit_angle_deg).toBe(90);
     expect(ch!.est.vbit_dia_mm).toBeCloseTo(12.7, 3);
-    expect(ch!.est.chamfer.width_mm).toBeCloseTo(2, 3);
-    expect(ch!.est.chamfer.height_mm).toBeCloseTo(2, 3);
+    expect(ch!.est.chamfer_edge.width_mm).toBeCloseTo(2, 3);
+    expect(ch!.est.chamfer_edge.height_mm).toBeCloseTo(2, 3);
     expect(dxfs.has(ch!.layer)).toBe(true);
     // Profile corrected to the wall outline 100x60.
     const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
@@ -251,8 +251,8 @@ describe("chamfer detection (v428chamferdetect)", () => {
     });
     const ch = chamferLayer(on.man);
     expect(ch).toBeDefined();
-    expect(ch!.est.chamfer.width_mm).toBeCloseTo(1.732, 2);
-    expect(ch!.est.chamfer.height_mm).toBeCloseTo(3, 3);
+    expect(ch!.est.chamfer_edge.width_mm).toBeCloseTo(1.732, 2);
+    expect(ch!.est.chamfer_edge.height_mm).toBeCloseTo(3, 3);
     const off = await classify("chamfer60", FLY90);
     expect(chamferLayer(off.man)).toBeUndefined();
     expect(flagWith(off.man, "chamfer_not_flown")).toBeDefined();
@@ -400,6 +400,8 @@ describe("chamfer fly e2e (plate -> plan -> toolpaths -> gcode -> sim)", () => {
       expect(ops[chIdx]!.moves.length).toBeGreaterThan(0);
       expect(chIdx).toBeLessThan(profIdx);
 
+      await cmdSim(on.ctx, { job_dir: on.out, verify: true });
+      await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm" });
       await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
       const sim = simVerifyEnvelope(on.out) as Obj;
       console.log(

@@ -130,6 +130,14 @@ export type JobLayerGeometry = {
    * overlay void expansion) instead of reading it as gouge.
    * Absent on every other layer. */
   inlay_plug?: boolean;
+  /** Modeled edge chamfer (v428chamferdetect): the
+   * validated est.chamfer_edge record on a chamfer layer —
+   * measured width/height + tip margin. The layer loops
+   * are the chamfer's top contour; z_top_mm is the part
+   * top and z_bottom_mm the chamfer bottom (floor_z).
+   * Absent when the record is missing/hostile (the sim
+   * then fails the layer by name, never guesses). */
+  chamfer?: { width_mm: number; height_mm: number; tip_margin_mm: number };
 };
 
 export type LoadedJobGeometry = {
@@ -446,7 +454,28 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const est = (jl.est ?? null) as {
       floor_fillet_radius_mm?: unknown;
       inlay_pair?: { role?: unknown };
+      chamfer_edge?: { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown };
     } | null;
+    // Chamfer record plausibility (v428chamferdetect):
+    // finite positive width/height bounded by the layer's
+    // own z span (+ margin), margin bounded — anything
+    // else is no record (sim fails by name).
+    const chRaw = est?.chamfer_edge;
+    const chamferRec =
+      jl.operation === "chamfer" &&
+      typeof chRaw?.width_mm === "number" && Number.isFinite(chRaw.width_mm) &&
+      chRaw.width_mm > 0 && chRaw.width_mm <= 1000 &&
+      typeof chRaw?.height_mm === "number" && Number.isFinite(chRaw.height_mm) &&
+      chRaw.height_mm > 0 && chRaw.height_mm <= 1000 &&
+      typeof chRaw?.tip_margin_mm === "number" && Number.isFinite(chRaw.tip_margin_mm) &&
+      chRaw.tip_margin_mm >= 0 && chRaw.tip_margin_mm <= 100 &&
+      chRaw.height_mm <= zTop - floorZ + 0.01
+        ? {
+            width_mm: chRaw.width_mm,
+            height_mm: chRaw.height_mm,
+            tip_margin_mm: chRaw.tip_margin_mm,
+          }
+        : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
     const inlayPlug =
       pairJob?.role === "plug" && est?.inlay_pair?.role === "male";
@@ -492,6 +521,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(side ? { side } : {}),
       ...(inlayRole ? { inlay_role: inlayRole } : {}),
       ...(inlayPlug ? { inlay_plug: true } : {}),
+      ...(chamferRec ? { chamfer: chamferRec } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

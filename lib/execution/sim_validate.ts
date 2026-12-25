@@ -1628,6 +1628,82 @@ export function buildStockOverlay(
       // field doc) — scan the layer's bbox, expanded by one
       // column so the outside ring is included.
       markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+    } else if (l.operation === "chamfer") {
+      // Flown edge chamfer (v428chamferdetect): the solid
+      // footprint is the wall outline, so without this void
+      // the chamfer wedge above the design plane reads as
+      // oopsie/extra. The void is the band outside the top
+      // contour within the measured width, floored by the
+      // design chamfer surface zTop - d*height/width
+      // (loMap). No record = no void: the wedge then fails
+      // loudly instead of passing on a guessed surface.
+      const rec = l.chamfer;
+      if (rec) {
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const pts of loopPtsByLi) {
+          for (const q of pts) {
+            minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+            minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+          }
+        }
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - rec.width_mm - pitchMm, maxX + rec.width_mm + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - rec.width_mm - pitchMm, maxY + rec.width_mm + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        // Mask/floor key on distance to the WALL outline
+        // (top contour expanded by the width, mitered): at
+        // a convex corner the Euclidean distance to the top
+        // contour overstates the inset and the corner wedge
+        // would stay solid (oopsie on the flown corner).
+        const wallSegsByLi = l.loops.map((loop) =>
+          loop.closed ? offsetLoop(loop, rec.width_mm, { join: "miter" }) : null);
+        const distIndex = wallSegsByLi.map((segs) =>
+          segs ? simLoopIndex(segs, rec.width_mm) : null);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          const crossings = loopPtsByLi.map((pts) => polyRowCrossings(pts, cy));
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            let inside = false;
+            for (let li = 0; li < l.loops.length; li++) {
+              if (l.loops[li]!.closed && insideCrossings(crossings[li]!, cx)) {
+                inside = true;
+                break;
+              }
+            }
+            if (inside) continue;
+            const p = { x: cx, y: cy };
+            let dMin = Infinity;
+            for (let li = 0; li < l.loops.length; li++) {
+              const loop = l.loops[li]!;
+              const wallSegs = wallSegsByLi[li];
+              if (!loop.closed || !wallSegs) continue;
+              const d = distIndex[li]?.capped(p, rec.width_mm)
+                ?? distToLoopExact(p, { ...loop, segs: wallSegs });
+              if (d < dMin) dMin = d;
+            }
+            if (dMin > rec.width_mm) continue;
+            m[j * nx + i] = 1;
+            loMap[(j - vj0) * bboxW + (i - vi0)] =
+              l.z_top_mm - rec.height_mm + (dMin * rec.height_mm) / rec.width_mm;
+          }
+        }
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_top_mm - rec.height_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          loMap,
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
     }
     // Facing layers carry no solid: they remove stock above the
     // part top, which the solid already excludes.

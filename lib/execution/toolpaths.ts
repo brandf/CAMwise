@@ -5221,6 +5221,117 @@ export function extendVCarveChainEnds(
   });
 }
 
+/** Edge chamfer pass (v428chamferdetect): one V-bit
+ * contour pass around the chamfer's top contour. The bit
+ * axis flies offset OUTWARD from the top contour by
+ *   axisOffset = tipMargin*tan(half) + max(height*tan(half), width)
+ * with the tip tipMargin below the chamfer bottom, so
+ * the cone's inner edge meets the top contour at the top
+ * face and the wall outline at the chamfer bottom —
+ * tangent to the chamfer plane when the bit angle matches
+ * the measured chamfer, and never inside the part when
+ * the angle is off within the classifier's tolerance
+ * (the max() term shifts the axis out; the residual is a
+ * lip, never a gouge). Refuses by name when the est
+ * record is missing/hostile, the tool is not the est
+ * V-bit, the bit cannot reach, or the axis offset does
+ * not form one closed loop. */
+export function buildChamfer(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+): ToolpathEntry[] {
+  if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
+    fail("tool_not_vbit", `Chamfer layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
+  }
+  assertToolMagnitude(tool, true);
+  const rec = layer.est?.chamfer_edge as unknown as { width_mm?: unknown; height_mm?: unknown; tip_margin_mm?: unknown } | undefined;
+  const width = rec?.width_mm;
+  const height = rec?.height_mm;
+  const margin = rec?.tip_margin_mm;
+  if (
+    typeof width !== "number" || !Number.isFinite(width) || width <= 0 || width > 1000 ||
+    typeof height !== "number" || !Number.isFinite(height) || height <= 0 || height > 1000 ||
+    typeof margin !== "number" || !Number.isFinite(margin) || margin < 0 || margin > 100
+  ) {
+    fail(
+      "chamfer_record_missing",
+      `Chamfer layer ${layer.layer} carries no usable est.chamfer_edge record (width/height/tip_margin) — refusing to guess the chamfer geometry`,
+    );
+  }
+  const angle = tool.angle_deg;
+  if (
+    typeof layer.est?.vbit_angle_deg === "number" &&
+    Math.abs(layer.est!.vbit_angle_deg! - angle) > 0.01
+  ) {
+    fail(
+      "chamfer_tool_mismatch",
+      `Chamfer layer ${layer.layer} was classified for a ${layer.est!.vbit_angle_deg} deg V-bit, plan tool ${tool.id} is ${angle} deg`,
+    );
+  }
+  const tanHalf = Math.tan(((angle / 2) * Math.PI) / 180);
+  const reachR = (height + margin) * tanHalf;
+  if (reachR > tool.dia_mm / 2 + 1e-9) {
+    fail(
+      "chamfer_beyond_reach",
+      `Chamfer layer ${layer.layer}: height ${height} mm + tip margin ${margin} mm at ${angle} deg needs bit radius ${reachR.toFixed(2)} mm, tool ${tool.id} dia ${tool.dia_mm} mm gives ${(tool.dia_mm / 2).toFixed(2)} mm`,
+    );
+  }
+  if (loops.length !== 1) {
+    fail(
+      "chamfer_contour_ambiguous",
+      `Chamfer layer ${layer.layer} carries ${loops.length} contours — exactly one top contour flies`,
+    );
+  }
+  const axisOffset = margin * tanHalf + Math.max(height * tanHalf, width);
+  // Miter joins: a round axis arc around a sharp corner
+  // gouges the chamfer corner diagonal (the cone drops
+  // below both face planes); the mitered axis corner keeps
+  // the cone tangent to both planes.
+  const segs = offsetLoop(loops[0]!, axisOffset, { join: "miter" });
+  if (!segs || !segs.length) {
+    fail(
+      "chamfer_offset_failed",
+      `Chamfer layer ${layer.layer}: top contour offset by ${axisOffset.toFixed(2)} mm does not form a closed axis path`,
+    );
+  }
+  const zTop = part.top_z - layer.start_depth;
+  const zTip = zTop - height - margin;
+  const start = segStart(segs[0]!);
+  const moves: Move[] = [
+    mvRapid(start.x, start.y, clearanceZ),
+    mvFeed(start.x, start.y, zTip),
+    ...contourMoves(segs, zTip, zTip),
+  ];
+  const end = lastXY(moves) ?? start;
+  // Close the loop back to the start (contourMoves flies
+  // each segment to its end; the last end is the start on
+  // a closed contour, but fly the closing chord if the
+  // offset left a gap).
+  if (Math.hypot(end.x - start.x, end.y - start.y) > 1e-9) {
+    moves.push(mvFeed(start.x, start.y, zTip));
+  }
+  moves.push(mvRapid(start.x, start.y, clearanceZ));
+  return [{
+    operation: "chamfer",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zTop),
+    z_bottom_mm: r3(zTip),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `chamfer V-bit ${angle}° dia ${tool.dia_mm} mm; width ${width} mm, height ${height} mm, ` +
+      `axis offset ${axisOffset.toFixed(2)} mm outward from the top contour, tip ${margin} mm below the chamfer bottom`,
+    ],
+  }];
+}
+
 /** V-carve pass generation (V4.16 slices A + B): one ToolpathEntry
  * per centerline chain run, plus flat-bottom clearing where the
  * outline is wider than the bit at full depth. The bit rapids to
@@ -7644,6 +7755,16 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         }
         made = buildVCarve(jl, pl, tool, part, clearanceZ, cutLoops, flatTool ? { flatTool } : undefined);
+      }
+      else if (pl.operation === "chamfer") {
+        // Top-edge chamfer flies from side A only; a stored
+        // bottom/B chamfer layer is refused by name (the
+        // classifier never emits one — bottom chamfers are
+        // named chamfer_not_flown, side-B work).
+        if (jl.side === "bottom" || pl.side === "B") {
+          fail("chamfer_side_b_unsupported", `Chamfer layer ${jl.layer} is marked bottom/side-B — bottom-edge chamfers are not flown in this slice`);
+        }
+        made = buildChamfer(jl, pl, tool, part, clearanceZ, cutLoops);
       }
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
