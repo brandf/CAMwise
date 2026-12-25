@@ -41,6 +41,23 @@
 // verified:true requires this verdict "pass" (simGate in
 // toolpaths_hash.ts + the envelope's verified field).
 // One-sided jobs never enter here — byte-identical.
+//
+// Multi-sheet two-sided (v428sheetsidebsim): sheets share
+// per-sheet coordinates, so one merged cross-flip grid /
+// overlay / probe set superimposes them — measured on two
+// 60x40 plates at the same layout XY: differing bottom
+// pocket depths (ceiling Z2 vs Z6) false-gouged the clean
+// job (side_b_gouge 4 mm, 126 probes), and a sheet-2
+// pocket cut 1 mm shallow verified side_b pass (sheet 1's
+// identical pocket covered the leftover). When job.sheets
+// declares >1 sheet the whole cross-flip verdict runs per
+// sheet (canonical sheets[].parts assignment, layout
+// agreement, flip-registration layers by sheet suffix;
+// malformed assignment refuses sim_multi_sheet_unassigned,
+// never superimposed) and merges: per-sheet verdict /
+// failures / residual in the envelope, failure messages
+// naming their sheet + side B, validation parts in sheet
+// order. Single-sheet path is the identical core call.
 import {
   bottomFeatureAlreadyCutLayer,
   bottomOutlineLoops,
@@ -76,6 +93,15 @@ import type { ToolpathEntryIn } from "./sim_validate.ts";
 
 type Obj = Record<string, any>;
 
+/** Per-sheet cross-flip verdict (multi-sheet two-sided
+ * only; single-sheet carries no sheets section). */
+export interface SideBSimSheetResult {
+  sheet: number;
+  verdict: "pass" | "fail";
+  failures: SideBSimFailure[];
+  residual: SideBSimResidual;
+}
+
 export interface SideBSimResult {
   verdict: "pass" | "fail";
   reason: string;
@@ -83,6 +109,8 @@ export interface SideBSimResult {
   residual: SideBSimResidual;
   /** Real check-B section from the cross-flip stock. */
   validation: ValidationSection;
+  /** Per-sheet verdicts, multi-sheet two-sided only. */
+  sheets?: SideBSimSheetResult[];
 }
 
 /** Does this job carry second-side work the verified gate
@@ -204,11 +232,7 @@ function circleLoop(layer: string, cx: number, cy: number, r: number): Loop {
   };
 }
 
-/** Run the cross-flip sim + check B for a two-sided job.
- * `gridDims` is the envelope sim grid's frame (pitch/nx/ny
- * the overlay rasterises on); the cross-flip grid is built
- * fresh in that frame and simulated from the operations. */
-export function verifySideBSim(args: {
+type SideBSimArgs = {
   jobDir: string;
   job: Obj;
   loaded: LoadedJobGeometry;
@@ -216,8 +240,20 @@ export function verifySideBSim(args: {
   gridDims: { nx: number; ny: number; pitchMm: number };
   tol: number;
   signal?: AbortSignal | null;
-}): SideBSimResult {
-  const { jobDir, job, loaded, prep, gridDims, tol, signal } = args;
+};
+
+/** Run the cross-flip sim + check B for ONE sheet frame of
+ * a two-sided job. `gridDims` is the envelope sim grid's
+ * frame (pitch/nx/ny the overlay rasterises on); the
+ * cross-flip grid is built fresh in that frame and
+ * simulated from the operations. `sheetLabel` (multi-sheet
+ * only) prefixes every failure message with its sheet +
+ * setup so the attribution survives into the envelope and
+ * the validation note; absent, messages are unchanged. */
+function verifySideBSimFrame(
+  args: SideBSimArgs & { sheetLabel?: string | null },
+): SideBSimResult {
+  const { jobDir, job, loaded, prep, gridDims, tol, signal, sheetLabel } = args;
   const failures: SideBSimFailure[] = [];
   const fail = (
     code: string,
@@ -229,7 +265,7 @@ export function verifySideBSim(args: {
   ) => {
     failures.push({
       code,
-      message,
+      message: sheetLabel ? `${sheetLabel}: ${message}` : message,
       part,
       layer,
       x_mm: x === null ? null : round3(x),
@@ -512,6 +548,14 @@ export function verifySideBSim(args: {
   for (const l of loaded.layers) {
     if (l.layer.startsWith("FLIP_REGISTRATION")) continue; // scrap datum, not part solid
     const sheet = sheetForPart(l.part);
+    // Side-B layer with no ready datum: already named
+    // side_b_misregistered above; its loops live in the
+    // mirrored frame and cannot enter the side-A overlay
+    // untransformed (a bottom pocket's loaded loops are
+    // empty — the void is built from the footprint — and
+    // rasterising them crashed the overlay instead of
+    // naming the missing datum).
+    if (l.side === "B" && !sheet) continue;
     const jobLayer = layerByName.get(l.layer);
     if (l.side === "B" && sheet) {
       const thickness = sheet.thickness_mm ?? prep.stock.top_mm;
@@ -812,4 +856,204 @@ export function verifySideBSim(args: {
         `gouge ${residual.gouge_mm3} mm³, leftover ${residual.leftover_mm3} mm³)`
       : failures.map((f) => `${f.code}: ${f.message}`).join("; ");
   return { verdict, reason, failures, residual, validation };
+}
+
+/** Cross-flip sim + check B entry point. Single-sheet (or
+ * no sheets[] declared): the identical frame call above.
+ * Multi-sheet: the frame verdict runs per sheet on that
+ * sheet's parts/layers/operations/flip datum only — sheets
+ * share per-sheet coordinates and must never superimpose
+ * in one grid/overlay/probe set. Assignment is canonical
+ * job.sheets[].parts with layout agreement (the sim_verify
+ * check-A rule, mirrored); flip-registration layers/ops
+ * belong to the sheet their name declares. A malformed
+ * assignment refuses sim_multi_sheet_unassigned by name —
+ * never guessed, dropped, or merged into another sheet. */
+export function verifySideBSim(args: SideBSimArgs): SideBSimResult {
+  const { job, loaded, tol } = args;
+  const rawSheets: Obj[] = Array.isArray(job.sheets) ? job.sheets : [];
+  if (rawSheets.length <= 1) return verifySideBSimFrame(args);
+
+  const problems: string[] = [];
+  const sheetOfPart = new Map<string, number>();
+  const sheetIndexes: number[] = [];
+  for (const raw of rawSheets) {
+    if (typeof raw.index !== "number" || !Number.isInteger(raw.index)
+      || !Array.isArray(raw.parts)) {
+      problems.push("a sheets[] entry carries no integer index / parts list");
+      continue;
+    }
+    if (sheetIndexes.includes(raw.index)) {
+      problems.push(`sheet index ${raw.index} is declared twice`);
+      continue;
+    }
+    sheetIndexes.push(raw.index);
+    for (const name of raw.parts) {
+      if (typeof name !== "string") {
+        problems.push(`sheet ${raw.index + 1} lists a non-string part`);
+      } else if (sheetOfPart.has(name)) {
+        problems.push(
+          `part ${name} is assigned to both sheet ${sheetOfPart.get(name)! + 1} and sheet ${raw.index + 1}`);
+      } else {
+        sheetOfPart.set(name, raw.index);
+      }
+    }
+  }
+  sheetIndexes.sort((a, b) => a - b);
+  for (const entry of (Array.isArray(job.layout) ? job.layout : []) as Obj[]) {
+    if (typeof entry.name === "string" && typeof entry.sheet === "number"
+      && sheetOfPart.get(entry.name) !== entry.sheet) {
+      problems.push(
+        `layout places part ${entry.name} on sheet ${entry.sheet + 1} but sheets[] assigns it to ${sheetOfPart.has(entry.name) ? `sheet ${sheetOfPart.get(entry.name)! + 1}` : "no sheet"}`);
+    }
+  }
+  for (const p of (Array.isArray(job.parts) ? job.parts : []) as Obj[]) {
+    if (typeof p.name === "string" && !sheetOfPart.has(p.name)) {
+      problems.push(`part ${p.name} is assigned to no sheet`);
+    }
+  }
+  // A layer/operation's sheet: its part's assignment, or
+  // the flip-registration datum's declared sheet suffix.
+  const flipLayerSheet = (layer: string): number | null => {
+    const m = /^FLIP_REGISTRATION_SHEET(\d+)_/.exec(layer);
+    if (!m) return null;
+    const sheet = Number(m[1]) - 1;
+    return sheetIndexes.includes(sheet) ? sheet : null;
+  };
+  const sheetOfLayer = (layer: string, part: unknown): number | null =>
+    flipLayerSheet(layer)
+    ?? (typeof part === "string" ? sheetOfPart.get(part) ?? null : null);
+  const jobLayers: Obj[] = Array.isArray(job.layers) ? job.layers : [];
+  const jobLayerByName = new Map(jobLayers.map((l) => [String(l.layer), l]));
+  const loadedLayerByName = new Map(loaded.layers.map((l) => [l.layer, l]));
+  const sheetOfOp = (op: Obj): number | null => {
+    const layer = String(op.layer ?? "");
+    return sheetOfLayer(
+      layer,
+      jobLayerByName.get(layer)?.part ?? loadedLayerByName.get(layer)?.part);
+  };
+  for (const l of loaded.layers) {
+    if (sheetOfLayer(l.layer, l.part) === null) {
+      problems.push(
+        `layer ${l.layer} (part ${JSON.stringify(l.part)}) is assigned to no sheet`);
+    }
+  }
+  const ops: Obj[] = Array.isArray(job.toolpaths?.operations)
+    ? job.toolpaths.operations : [];
+  for (const op of ops) {
+    if (sheetOfOp(op) === null) {
+      problems.push(
+        `toolpath operation on layer ${JSON.stringify(op.layer)} is assigned to no sheet`);
+    }
+  }
+  if (problems.length > 0) {
+    const message =
+      `${problems[0]} on a ${rawSheets.length}-sheet job — cross-flip check B ` +
+      `will not guess its sheet, drop it, or merge it into another sheet's ` +
+      `verdict; re-plan the job`;
+    return {
+      verdict: "fail",
+      reason: `sim_multi_sheet_unassigned: ${message}`,
+      failures: [{
+        code: "sim_multi_sheet_unassigned", message,
+        part: null, layer: null, x_mm: null, y_mm: null,
+      }],
+      residual: {
+        features_checked: 0, probes: 0, failed_probes: 0,
+        gouge_mm3: 0, leftover_mm3: 0, worst_gouge_mm: 0, worst_leftover_mm: 0,
+      },
+      validation: {
+        ok: false, verdict: "fail", tolerance_mm: round3(tol), parts: [],
+      },
+      sheets: sheetIndexes.map((sheet) => ({
+        sheet, verdict: "fail" as const, failures: [],
+        residual: {
+          features_checked: 0, probes: 0, failed_probes: 0,
+          gouge_mm3: 0, leftover_mm3: 0, worst_gouge_mm: 0, worst_leftover_mm: 0,
+        },
+      })),
+    };
+  }
+
+  const perSheet = sheetIndexes.map((sheet) => {
+    const partsOnSheet = new Set(
+      [...sheetOfPart].filter(([, s]) => s === sheet).map(([n]) => n));
+    const subsetJob: Obj = {
+      ...job,
+      parts: ((Array.isArray(job.parts) ? job.parts : []) as Obj[])
+        .filter((p) => typeof p.name === "string" && partsOnSheet.has(p.name)),
+      layout: ((Array.isArray(job.layout) ? job.layout : []) as Obj[])
+        .filter((l) => typeof l.name === "string" && partsOnSheet.has(l.name)),
+      sheets: rawSheets.filter((s) => s.index === sheet),
+      layers: jobLayers.filter((l) => sheetOfLayer(String(l.layer), l.part) === sheet),
+      flip_registration: job.flip_registration
+        ? {
+            ...job.flip_registration,
+            sheets: (job.flip_registration.sheets ?? [])
+              .filter((s: Obj) => s.sheet === sheet),
+          }
+        : job.flip_registration,
+      toolpaths: {
+        ...job.toolpaths,
+        operations: ops.filter((op) => sheetOfOp(op) === sheet),
+      },
+    };
+    const result = verifySideBSimFrame({
+      ...args,
+      job: subsetJob,
+      loaded: {
+        ...loaded,
+        job: subsetJob,
+        layers: loaded.layers.filter(
+          (l) => sheetOfLayer(l.layer, l.part) === sheet),
+      },
+      sheetLabel: `sheet ${sheet + 1} side B`,
+    });
+    return { sheet, result };
+  });
+
+  const failures = perSheet.flatMap(({ result }) => result.failures);
+  const residual: SideBSimResidual = {
+    features_checked: perSheet.reduce((s, p) => s + p.result.residual.features_checked, 0),
+    probes: perSheet.reduce((s, p) => s + p.result.residual.probes, 0),
+    failed_probes: perSheet.reduce((s, p) => s + p.result.residual.failed_probes, 0),
+    gouge_mm3: round3(perSheet.reduce((s, p) => s + p.result.residual.gouge_mm3, 0)),
+    leftover_mm3: round3(perSheet.reduce((s, p) => s + p.result.residual.leftover_mm3, 0)),
+    worst_gouge_mm: Math.max(0, ...perSheet.map((p) => p.result.residual.worst_gouge_mm)),
+    worst_leftover_mm: Math.max(0, ...perSheet.map((p) => p.result.residual.worst_leftover_mm)),
+  };
+  const validationVerdict = perSheet.some((p) => p.result.validation.verdict === "fail")
+    ? "fail" as const
+    : perSheet.some((p) => p.result.validation.verdict === "expected_extra")
+      ? "expected_extra" as const
+      : "pass" as const;
+  const validation: ValidationSection = {
+    ok: validationVerdict !== "fail",
+    verdict: validationVerdict,
+    tolerance_mm: perSheet[0]!.result.validation.tolerance_mm,
+    parts: perSheet.flatMap((p) => p.result.validation.parts),
+  };
+  const verdict = failures.length === 0 && validationVerdict !== "fail"
+    ? "pass" as const : "fail" as const;
+  const reason = verdict === "pass"
+    ? `side-B setup verified across the flip on ${perSheet.length} sheets: ` +
+      `cross-flip check B per sheet, never superimposed (` +
+      perSheet.map(({ sheet, result }) =>
+        `sheet ${sheet + 1}: ${result.residual.features_checked} bottom feature(s), ` +
+        `${result.residual.probes} probes, gouge ${result.residual.gouge_mm3} mm³, ` +
+        `leftover ${result.residual.leftover_mm3} mm³`).join("; ") + `)`
+    : failures.map((f) => `${f.code}: ${f.message}`).join("; ");
+  return {
+    verdict,
+    reason,
+    failures,
+    residual,
+    validation,
+    sheets: perSheet.map(({ sheet, result }) => ({
+      sheet,
+      verdict: result.verdict,
+      failures: result.failures,
+      residual: result.residual,
+    })),
+  };
 }

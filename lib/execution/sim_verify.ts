@@ -1916,6 +1916,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           reason: sideB.reason,
           failures: sideB.failures,
           residual: sideB.residual,
+          // Per-sheet cross-flip verdicts (multi-sheet
+          // two-sided only; single-sheet byte-identical).
+          ...(sideB.sheets ? { sheets: sideB.sheets } : {}),
         }
       : null;
     const simSection = {
@@ -1955,11 +1958,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // Sections merge parts in sheet order, verdict ladder
     // fail > expected_extra > pass. A sheet with no ops
     // validates its uncut stock (never vanishes from the
-    // section). Residual: a multi-sheet two-sided job's
-    // cross-flip check B still superimposes sheets inside
-    // side_b_sim — check A verdicts per (setup, sheet)
-    // frame above; the cross-flip grid separation is its
-    // own slice.
+    // section). A multi-sheet two-sided job's cross-flip
+    // check B likewise runs per sheet inside side_b_sim
+    // (v428sheetsidebsim) — check A verdicts per (setup,
+    // sheet) frame above, check B per sheet across the
+    // flip, per-sheet side-B verdicts in the envelope.
     const validatePerSheet = () => {
       const sections = sheetIndexes.map((sheet) => {
         const partsOnSheet = new Set(

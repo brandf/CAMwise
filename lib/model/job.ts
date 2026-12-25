@@ -3378,6 +3378,16 @@ export interface SimSection {
     reason: string;
     failures?: SideBSimFailure[];
     residual?: SideBSimResidual;
+    /** Per-sheet cross-flip verdicts (v428sheetsidebsim):
+     * present only on a multi-sheet two-sided job — check B
+     * ran per sheet, never superimposed; absent (and the
+     * section byte-identical) on single-sheet jobs. */
+    sheets?: {
+      sheet: number;
+      verdict: "pass" | "fail";
+      failures: SideBSimFailure[];
+      residual: SideBSimResidual;
+    }[];
   };
   pitch_mm: number;
   pitch_coarse: boolean;

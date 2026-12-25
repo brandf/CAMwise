@@ -1,6 +1,6 @@
 // v428sheetsidebsim (multi-sheet two-sided cross-flip
 // check B separation, Round 6) — M1 measurement + failing
-// legs.
+// legs; M2 per-sheet cross-flip verdict in side_b_sim.
 //
 // Verify-first on base v4 5d10f58c (probe, TMPDIR=
 // tmp-scratch, node_modules copied from the boundaryraster
@@ -260,6 +260,10 @@ describe("v428sheetsidebsim multi-sheet cross-flip check B separation", () => {
     );
     writeJob(dir, job);
     hostile = simVerifyEnvelope(dir) as Obj;
+    console.log(
+      `sheetsideb hostile sheet2 datum gone: ok ${hostile.ok} error ${hostile.error} ` +
+        `side_b ${JSON.stringify(hostile.sim?.side_b_sim)} message ${hostile.message}`,
+    );
     expect(hostile.verified).not.toBe(true);
     expect(hostile.error).toBe("side_b_misregistered");
     expect(hostile.sim.side_b_sim.failures[0].message).toContain("sheet 2");

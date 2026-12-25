@@ -766,6 +766,32 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
         }
       }
     }
+    // Per-sheet cross-flip verdicts (v428sheetsidebsim):
+    // multi-sheet two-sided only, shape-checked like the
+    // aggregate so a malformed per-sheet verdict cannot
+    // ride into the verified gate.
+    if (sb.sheets !== undefined) {
+      if (!Array.isArray(sb.sheets)) { fail("sim.side_b_sim.sheets is expected an array"); return; }
+      for (let i = 0; i < sb.sheets.length; i++) {
+        const s = sb.sheets[i];
+        if (!isObj(s) || !Number.isInteger(s.sheet) || (s.sheet as number) < 0
+          || (s.verdict !== "pass" && s.verdict !== "fail")
+          || !Array.isArray(s.failures) || !isObj(s.residual)) {
+          fail(`sim.side_b_sim.sheets[${i}] is expected {sheet, verdict, failures, residual}`); return;
+        }
+        for (let j = 0; j < s.failures.length; j++) {
+          const f = s.failures[j];
+          if (!isObj(f) || typeof f.code !== "string" || !f.code || typeof f.message !== "string") {
+            fail(`sim.side_b_sim.sheets[${i}].failures[${j}] is expected {code, message, part, layer, x_mm, y_mm}`); return;
+          }
+        }
+        for (const k of ["features_checked", "probes", "failed_probes", "gouge_mm3", "leftover_mm3", "worst_gouge_mm", "worst_leftover_mm"] as const) {
+          if (!isFiniteNumber(s.residual[k]) || (s.residual[k] as number) < 0) {
+            fail(`sim.side_b_sim.sheets[${i}].residual.${k} is ${JSON.stringify(s.residual[k])}, expected a non-negative finite number`); return;
+          }
+        }
+      }
+    }
   }
   // V3.5: checkpoints is null (a pre-V3.5 sim section — still
   // valid, the job just has no seek state) or the checkpoint index

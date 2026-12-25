@@ -66,7 +66,7 @@ export type { SimGateReason, SimGateResult } from "./toolpaths_hash.ts";
 export { validateJobEnvelope, validateJob } from "./validate_job.ts";
 export { buildStockOverlay, validateStock, validateStockJob, validateStockWithEntries, validationEntriesFromOps, readPostPlan, postPlanNamesFacing } from "./sim_validate.ts";
 export { jobNeedsSideBVerify, verifySideBSim } from "./side_b_sim.ts";
-export type { SideBSimResult } from "./side_b_sim.ts";
+export type { SideBSimResult, SideBSimSheetResult } from "./side_b_sim.ts";
 export type { StockOverlay, OverlayVoid, OverlayPart, TabZone, PostPlanEntry, ToolpathEntryIn } from "./sim_validate.ts";
 export {
   fillDisc,
