@@ -42,6 +42,13 @@
 // Callers that orient immediately opt in: runPlan/runCheck
 // multi-part and runPipeline.
 //
+// v428validation4kookabus re-pin: kookabus Plan A
+// 16691.7/2700/51 -> 108507.2/2400/48 (undercut
+// ceilings D15/D17.5/D21.2 no longer censused/flown,
+// island-clearance cavity tools; decomposition in
+// lib/app/validation4_kookabus_census.test.ts, ==
+// stages + validation-4 test24 pins).
+//
 // Legs: kookabus prepass skeleton + orient/layout/plan Plan A
 // exact; container full-vs-prepass agreement (parts/layers/
 // flags/layout/tool_plan + per-part artifact bytes); default
@@ -184,9 +191,9 @@ describe("classify prepass: fresh kookabus", () => {
     job = layout(ctx, job, {});
     job = plan(ctx, job, {});
     const chosen = job.tool_plan.plans.find((p) => p.id === job.tool_plan.chosen)!;
-    expect(chosen.cutting_seconds).toBeCloseTo(16691.7, 6);
-    expect(chosen.change_seconds).toBe(2700);
-    expect(chosen.layers.length).toBe(51);
+    expect(chosen.cutting_seconds).toBeCloseTo(108507.2, 6);
+    expect(chosen.change_seconds).toBe(2400);
+    expect(chosen.layers.length).toBe(48);
     expect(job.parts.map((p) => p.stock.z_min)).toEqual([0, 0, 0]);
   }, 300_000);
 });

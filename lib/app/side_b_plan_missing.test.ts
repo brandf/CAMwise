@@ -1,49 +1,46 @@
-// v428sidebplanmissing (Round 5) — M1 measurement +
-// failing leg.
+// v428sidebplanmissing (Round 5) — side_b_plan_missing
+// gate; v428validation4kookabus census update.
 //
-// Verify-first on base v4 e4cc4c97 (probe, TMPDIR=
-// tmp-scratch, node_modules copied from the boundaryraster
-// sibling, never bun install): eight_parts default config
-// (cmdPlan test/eight_parts.step mode full, no config, no
-// --auto) plans 28 layers, census carries exactly one
-// bottom feature — P07_P07 pocket footprint
-// (269.48,67.06)..(279.48,71.06) depth 22.50 floor Z
-// 22.50, the ceiling face of P07's side slot (floor face
-// Z 7.50 normal +Z is the side-A P07_P07__POCKET_D22.50
-// layer, same footprint+depth) — flip registration ready,
-// synthesizeSideB adjudicates it already-cut-from-side-A
-// (flag "[P07_P07] SIDE-B FEATURE ALREADY CUT FROM SIDE
-// A: ... not double-cut on side B"), flown set empty, so
-// no side-B/registration plan layers. cmdToolpaths then
-// refuses side_b_plan_missing ("planned before side-B
-// synthesis — re-plan"), but re-planning reproduces the
-// identical job: the gate's not-flown exemption matches
-// only flags containing "SIDE-B" + "NOT FLOWN", and the
-// already-cut disposition flag carries neither phrase
-// pair. A default reachable job cannot generate
-// toolpaths. The gate is also global, not per-feature:
-// any one SIDE-B NOT FLOWN flag anywhere exempts every
-// census feature, so a stored job mixing a not-flown
-// feature with a flown-eligible feature missing its
-// side-B layers passes silently, omitting second-side
-// work (hostile leg below, RED on base).
+// Original verify-first (base v4 e4cc4c97): eight_parts
+// default config planned 28 layers with one census
+// feature — P07's side-slot ceiling censused as a
+// bottom pocket, adjudicated already-cut-from-side-A,
+// flown set empty — and cmdToolpaths refused
+// side_b_plan_missing forever (re-planning reproduced
+// the identical job); the gate was also global
+// flag-text, so any unrelated SIDE-B NOT FLOWN flag
+// exempted a flown-eligible feature missing its
+// side-B layers. Fix: per-feature structural
+// accounting (already-cut / through / not-flown
+// outline = accounted one-sided; flown-eligible with
+// no side-B layers refuses by name).
+//
+// v428kookabussidebgouge then stopped censusing
+// undercut ceilings at all: P07's ceiling (Z 22.50,
+// solid below) is now an UNDERCUT CEILING flag, the
+// eight census is EMPTY, no flip_registration, still
+// 28 layers, side-A P07_P07__POCKET_D22.50 stands —
+// so this leg was 0/3 on base v4 69030c5a (census
+// assertion, hostile TypeError, e2e side_b_sim
+// undefined; sim itself ok gouge 0). The gate is
+// unchanged and still needs both controls, now on
+// the injected pre-synthesis stored shape (census +
+// ready flip, no side-B layers): already-cut
+// footprint+depth matching the side-A pocket flies
+// one-sided; a real bottom pocket off that layer
+// refuses side_b_plan_missing by name, unrelated
+// not-flown flag or not. Decomposition controls in
+// lib/app/validation4_kookabus_census.test.ts.
 //
 // E2E LEG: eight_parts default plan -> guides ->
 // toolpaths -> gcode (verified) -> sim verify clean
-// (check A ok, gouge columns 0, failed probes 0,
-// side-B residual gouge 0 / failed probes 0 with the
-// already-cut feature accounted, never double-cut).
-// Measured residual, pre-existing and unrelated to the
-// gate: check-B validation fails stock_not_released
-// P01 (attachment 44.8 mm2) + stock_extra parts and
-// holder stock-top collisions 410 (30 mm stock vs
-// default stickout) on this default job — cmdSim
-// throws holder_collision; the leg pins check-A/side-B
-// cleanliness, not that verdict.
-// Hostile: census mutated to a flown-eligible feature
-// with no side-B layers still refuses side_b_plan_missing
-// by name, including when an unrelated SIDE-B NOT FLOWN
-// flag is present.
+// (check A ok, gouge columns 0, failed probes 0, no
+// side-B ops, no side_b_sim section — census empty,
+// never double-cut). Measured residual, pre-existing
+// and unrelated to the gate: check-B validation fails
+// stock_not_released P01 + stock_extra parts on this
+// default job; the leg pins check-A cleanliness, not
+// that verdict.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test
 //   lib/app/side_b_plan_missing.test.ts
@@ -101,7 +98,7 @@ afterAll(() => {
 });
 
 describe("v428sidebplanmissing eight_parts default", () => {
-  test("measurement: sole census feature already-cut, flip ready, no side-B layers", () => {
+  test("measurement: census empty, P07 undercut named, no side-B layers", () => {
     const plan = planned.tool_plan.plans.find(
       (p: Obj) => p.id === planned.tool_plan.chosen,
     );
@@ -111,47 +108,72 @@ describe("v428sidebplanmissing eight_parts default", () => {
         (l: Obj) => l.side === "B" || l.layer.startsWith("FLIP_REGISTRATION"),
       ),
     ).toBe(false);
-    const census = planned.parts.filter(
-      (p: Obj) => p.bottom_features?.length > 0,
-    );
-    expect(census).toHaveLength(1);
-    expect(census[0].name).toBe("P07_P07");
-    expect(census[0].bottom_features).toHaveLength(1);
-    const f = census[0].bottom_features[0];
-    expect(f.type).toBe("pocket");
-    expect(f.depth_mm).toBe(22.5);
-    expect(planned.flip_registration.status).toBe("ready");
-    expect(planned.flags.join("\n")).toContain(
-      "SIDE-B FEATURE ALREADY CUT FROM SIDE A",
-    );
-    // The side-A layer the census floor duplicates.
+    // The P07 side-slot ceiling is an undercut ceiling
+    // (solid below), not second-side work: census
+    // empty, no flip datum, named flag, side-A pocket
+    // layer stands with the ceiling footprint.
+    expect(
+      planned.parts.filter((p: Obj) => p.bottom_features?.length > 0),
+    ).toHaveLength(0);
+    expect(planned.flip_registration ?? null).toBeNull();
+    const undercut = planned.flags.filter(
+      (f: string) => f.includes("UNDERCUT CEILING"));
+    expect(undercut.length).toBe(1);
+    expect(undercut[0]).toContain("[P07_P07]");
+    expect(undercut[0]).toContain("ceiling Z 22.50");
     const layer = planned.layers.find(
       (l: Obj) => l.layer === "P07_P07__POCKET_D22.50",
     );
     expect(layer).toBeDefined();
-    expect(layer.est.bbox_mm).toEqual(f.footprint_mm);
-    expect(layer.cut_depth).toBe(f.depth_mm);
+    expect(layer.est.bbox_mm).toEqual([269.48, 67.06, 279.48, 71.06]);
+    expect(layer.cut_depth).toBe(22.5);
   });
 
-  test("hostile: flown-eligible census feature without side-B layers refuses by name", async () => {
+  // Gate controls on the pre-synthesis stored shape:
+  // injected census + ready flip, no side-B layers.
+  const inject = (footprint: number[]) => {
     const job = structuredClone(planned);
-    const f = job.parts.find((p: Obj) => p.name === "P07_P07")
-      .bottom_features[0];
-    // Move the footprint off the side-A layer: a real
-    // bottom pocket the plan never synthesised layers for.
-    f.footprint_mm = [269.48, 61.06, 279.48, 65.06];
+    const p07 = job.parts.find((p: Obj) => p.name === "P07_P07");
+    p07.bottom_features = [{
+      type: "pocket",
+      side: "bottom",
+      footprint_mm: footprint,
+      depth_mm: 22.5,
+      floor_z_mm: 22.5,
+      area_mm2: 40,
+    }];
+    job.flip_registration = {
+      status: "ready",
+      sheets: [{ sheet: 0, status: "ready", thickness_mm: 30 }],
+    };
+    return job;
+  };
+
+  test("already-cut control: census matching side-A pocket flies one-sided", async () => {
+    writeJob(inject([269.48, 67.06, 279.48, 71.06]));
+    await cmdToolpaths(ctx(), { job_dir: jobDir } as never);
+    const job = readJob();
+    expect(job.toolpaths.operations.length).toBeGreaterThan(0);
+    expect(
+      job.toolpaths.operations.some((o: Obj) => o.side === "B"),
+    ).toBe(false);
+    writeJob(structuredClone(planned));
+  }, 120_000);
+
+  test("hostile: flown-eligible census feature without side-B layers refuses by name", async () => {
+    // Footprint off the side-A layer: a real bottom
+    // pocket the plan never synthesised layers for.
+    const job = inject([269.48, 61.06, 279.48, 65.06]);
     writeJob(job);
     await expect(
       cmdToolpaths(ctx(), { job_dir: jobDir } as never),
     ).rejects.toMatchObject({ errorName: "side_b_plan_missing" });
 
-    // An unrelated not-flown flag must not exempt it
-    // (the base gate is global flag-text, RED here).
-    const job2 = structuredClone(job);
-    job2.flags.push(
+    // An unrelated not-flown flag must not exempt it.
+    job.flags.push(
       "[P01_P01] SIDE-B POCKET NOT FLOWN: unrelated feature",
     );
-    writeJob(job2);
+    writeJob(job);
     await expect(
       cmdToolpaths(ctx(), { job_dir: jobDir } as never),
     ).rejects.toMatchObject({ errorName: "side_b_plan_missing" });
@@ -186,12 +208,9 @@ describe("v428sidebplanmissing eight_parts default", () => {
     expect(sim.ok).toBe(true);
     expect(sim.global.gouge_columns).toBe(0);
     expect(sim.counts.failed_probes).toBe(0);
-    const sideB = sim.sim.side_b_sim;
-    expect(sideB.residual.gouge_mm3).toBe(0);
-    expect(sideB.residual.failed_probes).toBe(0);
-    expect(sideB.residual.features_checked).toBe(0);
-    expect(
-      sideB.failures.every((f: Obj) => !f.code.startsWith("side_b_")),
-    ).toBe(true);
+    // Census empty: no side-B sim section at all — the
+    // undercut ceiling is not second-side work and is
+    // never double-cut.
+    expect(sim.sim.side_b_sim).toBeUndefined();
   }, 600_000);
 });

@@ -92,9 +92,7 @@ export function isThroughBottomFeature(
 /** The side-A layer that already cuts this census feature,
  * if any (v428sidebplanmissing): a pocket/drill layer on
  * the same part whose footprint + depth match the census
- * record is that layer's floor censused from below
- * (eight_parts P07 side slot: ceiling face censused as a
- * bottom pocket, floor face flown as the side-A pocket) —
+ * record is that layer's floor censused from below —
  * side A already cuts it, never again on side B. A
  * non-rectangular census floor sharing a side-A layer's
  * bbox+depth is that layer only when the areas also agree

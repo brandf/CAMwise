@@ -111,6 +111,18 @@
 // D7.40_5 + recess D9.90), flags 195 -> 192 (3 NOT FLOWN
 // gone), changes 8 -> 9, Plan A 13524.3 -> 19400.6
 // (+5576.3 layer seconds + 300 change; == stages pin).
+// v428validation4kookabus re-pin: test 24 kookabus
+// 51 -> 48 layers — P01 SIDE_B_POCKET_D15.00/D17.50/
+// D21.20 were undercut ceilings (solid below) flown
+// through solid; v428kookabussidebgouge censuses them
+// as UNDERCUT CEILING flags instead (3 flags replace
+// the 3 flown-feature flags, flags stay 192), and
+// island-clearance sizing moves P02 recess D9.90
+// EM9.53 -> EM1.00 + P03 recess D6.00 -> EM1.59
+// (changes 9 -> 8). Plan A 19391.7 -> 110907.2
+// (+86386.1 +6192.0 -762.6 removed layers -300
+// change; == stages pin). Decomposition controls in
+// lib/app/validation4_kookabus_census.test.ts.
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -881,15 +893,17 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "24. kookabus full: no crash; layers 51, flags 192; plan exists; spacing from plan A",
+    "24. kookabus full: no crash; layers 48, flags 192; plan exists; spacing from plan A",
     () => {
       const r = plan("test/external/kookabus-03-enclosure.step", "kookabus_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(3);
-      // 21 + FLIP_REGISTRATION_D6.00 + 25 SIDE_B pockets
-      // (12 rectangular + 13 outline, F2e) + 4 SIDE_B drills.
-      expect(j.layers.length).toBe(51);
+      // 21 + FLIP_REGISTRATION_D6.00 + 22 SIDE_B pockets
+      // (12 rectangular + 13 outline, F2e, minus 3 P01
+      // undercut ceilings D15.00/D17.50/D21.20 no longer
+      // censused as bottom pockets) + 4 SIDE_B drills.
+      expect(j.layers.length).toBe(48);
       expect(
         layerNames(j).filter(
           (n) => n.startsWith("FLIP_REGISTRATION") || n.includes("__SIDE_B_"),
@@ -908,10 +922,8 @@ describe("VALIDATION.md §4 regressions", () => {
         "P03_P03__SIDE_B_POCKET_D8.60_2",
         "P03_P03__SIDE_B_POCKET_D8.60_3",
         "P03_P03__SIDE_B_POCKET_D8.60_4",
-        "P01_P01__SIDE_B_POCKET_D15.00",
-        "P01_P01__SIDE_B_POCKET_D17.50",
-        "P03_P03__SIDE_B_POCKET_D6.00",
         "P02_P02__SIDE_B_POCKET_D9.90",
+        "P03_P03__SIDE_B_POCKET_D6.00",
         "P02_P02__SIDE_B_POCKET_D7.40",
         "P02_P02__SIDE_B_POCKET_D7.40_2",
         "P02_P02__SIDE_B_POCKET_D7.40_3",
@@ -920,7 +932,6 @@ describe("VALIDATION.md §4 regressions", () => {
         "P02_P02__SIDE_B_POCKET_D7.40_7",
         "P02_P02__SIDE_B_POCKET_D7.70",
         "P02_P02__SIDE_B_POCKET_D10.12",
-        "P01_P01__SIDE_B_POCKET_D21.20",
         "P01_P01__SIDE_B_DRILL_D3.40_D1.45",
         "P01_P01__SIDE_B_DRILL_D3.40_D1.45_2",
         "P01_P01__SIDE_B_DRILL_D3.40_D1.45_3",
@@ -928,10 +939,17 @@ describe("VALIDATION.md §4 regressions", () => {
       ]);
       // 191 + THICKNESS OPTIONS (F3 7bfe7004, no material
       // given); no SIDE-B POCKET NOT FLOWN (F2e flies all
-      // 13 outline pockets).
+      // 13 outline pockets); the 3 undercut ceilings are
+      // UNDERCUT CEILING flags, exactly one per removed
+      // layer, so the count cannot hide a swap.
       expect(j.flags.length).toBe(192);
       expect(j.flags.filter((f: string) => f.startsWith("THICKNESS OPTIONS:")).length).toBe(1);
       expect(j.flags.filter((f: string) => f.includes("SIDE-B POCKET NOT FLOWN")).length).toBe(0);
+      const undercut = j.flags.filter((f: string) => f.includes("UNDERCUT CEILING"));
+      expect(undercut.length).toBe(3);
+      expect(undercut.join("\n")).toContain("ceiling Z 15.00");
+      expect(undercut.join("\n")).toContain("ceiling Z 17.50");
+      expect(undercut.join("\n")).toContain("ceiling Z 21.20");
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
       // Tool order is first-use order: the facing runs EM9.53
@@ -941,7 +959,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(planA.tools.map((t: any) => t.id)).toEqual([
         "EM9.53", "EM0.50", "EM1.00", "EM4.76", "EM1.59", "EM3.17",
       ]);
-      expect(planA.tool_changes).toBe(9);
+      expect(planA.tool_changes).toBe(8);
       // Combined re-pin (rebase onto the entry-count tip cc25441):
       // entry-count moves Plan A 9680.1 -> 9643.0 (-37.1, D0.60
       // 9 entries/level instead of 11 contours; the D0.60 layer
@@ -1061,7 +1079,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // EM1.00 + P02 recess D9.90 723.4; +300 one extra
       // tool change; == stages kookabus pin, measured
       // fresh CLI --mode full throwaway home).
-      expect(planA.total_seconds).toBe(19391.7); // v428chipthinning ADc feed-up 19400.6 -> 19391.8; v428fullpassadjudicate flip thickness 22 -> 21.8 registration drill -0.1
+      // v428validation4kookabus re-pin: 19391.7 ->
+      // 110907.2 (undercut layers removed -762.6 cutting,
+      // island-clearance cavity tools D9.90 +86386.1 /
+      // P03 D6.00 +6192.0, one fewer change -300;
+      // cutting 108507.2 + changes 2400, == stages pin,
+      // measured fresh CLI --mode full throwaway home).
+      expect(planA.total_seconds).toBe(110907.2);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

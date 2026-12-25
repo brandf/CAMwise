@@ -6829,11 +6829,12 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // (v428sidebplanmissing): a feature synthesis would not
     // fly (already cut from side A, through, non-rectangular
     // pocket with no validated outline) is accounted and
-    // the job is one-sided (eight_parts P07: sole census
-    // feature already-cut, flown set empty, no layers — the
-    // old global SIDE-B+NOT FLOWN flag-text exemption both
-    // refused that job forever and exempted a flown-eligible
-    // feature whenever any unrelated not-flown flag existed).
+    // the job is one-sided (the old global SIDE-B+NOT
+    // FLOWN flag-text exemption both refused an
+    // already-cut-only job forever and exempted a
+    // flown-eligible feature whenever any unrelated
+    // not-flown flag existed; undercut ceilings are no
+    // longer censused at all, v428kookabussidebgouge).
     // A flown-eligible feature with no side-B layers is a
     // pre-synthesis stored job: refuse, naming it.
     const censusParts = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
