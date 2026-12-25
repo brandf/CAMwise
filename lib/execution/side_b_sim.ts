@@ -165,28 +165,88 @@ function filletedRectLoop(
   fp: [number, number, number, number],
   radius: number,
 ): Loop {
+  return filletedRectLoopCorners(layer, fp, {
+    sw: radius, se: radius, ne: radius, nw: radius,
+  });
+}
+
+/** Filleted rect with a per-corner radius (0 = sharp
+ * corner). A sharp top pocket whose wall is shared with
+ * a deeper adjacent pocket flies its step-overcut ring
+ * with the centre ON the shared wall (F13), so the disc
+ * clears that side's corner wedges to the floor — the
+ * reachable void is sharp at those corners, filleted
+ * only where the centre stays a radius off the walls
+ * (v428stockoopsie: kookabus P01 D11.30 west wall shared
+ * with deeper D18.80; the uniform fillet read the
+ * cleared wedges as stock_oopsie 0.057 mm3). */
+function filletedRectLoopCorners(
+  layer: string,
+  fp: [number, number, number, number],
+  radii: { sw: number; se: number; ne: number; nw: number },
+): Loop {
   const [x1, y1, x2, y2] = fp;
-  const r = Math.min(radius, (x2 - x1) / 2, (y2 - y1) / 2);
-  if (!(r > 0.001)) return rectLoop(layer, fp);
+  const cap = Math.min((x2 - x1) / 2, (y2 - y1) / 2);
+  const r = {
+    sw: Math.min(radii.sw, cap), se: Math.min(radii.se, cap),
+    ne: Math.min(radii.ne, cap), nw: Math.min(radii.nw, cap),
+  };
+  if (!(Math.max(r.sw, r.se, r.ne, r.nw) > 0.001)) return rectLoop(layer, fp);
   const line = (ax: number, ay: number, bx: number, by: number): Seg =>
     ({ kind: "line", p1: { x: ax, y: ay }, p2: { x: bx, y: by } });
-  const arc = (cx: number, cy: number, a0: number, a1: number): Seg =>
-    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw: true });
+  const arc = (cx: number, cy: number, rad: number, a0: number, a1: number): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r: rad, a0, a1, ccw: true });
   const H = Math.PI / 2;
-  return {
-    layer,
-    closed: true,
-    segs: [
-      line(x1 + r, y1, x2 - r, y1),
-      arc(x2 - r, y1 + r, -H, 0),
-      line(x2, y1 + r, x2, y2 - r),
-      arc(x2 - r, y2 - r, 0, H),
-      line(x2 - r, y2, x1 + r, y2),
-      arc(x1 + r, y2 - r, H, Math.PI),
-      line(x1, y2 - r, x1, y1 + r),
-      arc(x1 + r, y1 + r, Math.PI, Math.PI + H),
-    ],
-  };
+  const segs: Seg[] = [line(x1 + r.sw, y1, x2 - r.se, y1)];
+  if (r.se > 0.001) segs.push(arc(x2 - r.se, y1 + r.se, r.se, -H, 0));
+  segs.push(line(x2, y1 + r.se, x2, y2 - r.ne));
+  if (r.ne > 0.001) segs.push(arc(x2 - r.ne, y2 - r.ne, r.ne, 0, H));
+  segs.push(line(x2 - r.ne, y2, x1 + r.nw, y2));
+  if (r.nw > 0.001) segs.push(arc(x1 + r.nw, y2 - r.nw, r.nw, H, Math.PI));
+  segs.push(line(x1, y2 - r.nw, x1, y1 + r.sw));
+  if (r.sw > 0.001) segs.push(arc(x1 + r.sw, y1 + r.sw, r.sw, Math.PI, Math.PI + H));
+  return { layer, closed: true, segs };
+}
+
+/** Which edges of a sharp rect pocket are shared with a
+ * deeper adjacent top pocket of the same part: a loop
+ * segment of the deeper pocket collinear with the edge
+ * and overlapping its span. The step-overcut ring rides
+ * exactly those walls centre-on-wall, so their corners
+ * are reachable sharp (see filletedRectLoopCorners). A
+ * neighbour that is not deeper shares no step: the ring
+ * stays a radius off and the fillet stands. */
+function sharedDeeperWallEdges(
+  layer: JobLayerGeometry,
+  fp: [number, number, number, number],
+  layers: JobLayerGeometry[],
+): { west: boolean; east: boolean; south: boolean; north: boolean } {
+  const [x1, y1, x2, y2] = fp;
+  const edges = { west: false, east: false, south: false, north: false };
+  const TOL = 0.001;
+  for (const other of layers) {
+    if (other.layer === layer.layer || other.part !== layer.part) continue;
+    if (other.operation !== "pocket" || other.side === "B") continue;
+    if (!(other.z_bottom_mm < layer.z_bottom_mm - TOL)) continue;
+    for (const loop of other.loops) {
+      for (const seg of loop.segs) {
+        if (seg.kind !== "line") continue;
+        const { p1, p2 } = seg;
+        const overlap = (a0: number, a1: number, b0: number, b1: number) =>
+          Math.min(Math.max(a0, a1), Math.max(b0, b1)) -
+          Math.max(Math.min(a0, a1), Math.min(b0, b1)) > TOL;
+        if (Math.abs(p1.x - x1) <= TOL && Math.abs(p2.x - x1) <= TOL &&
+            overlap(p1.y, p2.y, y1, y2)) edges.west = true;
+        if (Math.abs(p1.x - x2) <= TOL && Math.abs(p2.x - x2) <= TOL &&
+            overlap(p1.y, p2.y, y1, y2)) edges.east = true;
+        if (Math.abs(p1.y - y1) <= TOL && Math.abs(p2.y - y1) <= TOL &&
+            overlap(p1.x, p2.x, x1, x2)) edges.south = true;
+        if (Math.abs(p1.y - y2) <= TOL && Math.abs(p2.y - y2) <= TOL &&
+            overlap(p1.x, p2.x, x1, x2)) edges.north = true;
+      }
+    }
+  }
+  return edges;
 }
 
 /** Reachable floor void for a non-rectangular bottom
@@ -613,11 +673,15 @@ function verifySideBSimFrame(
       l.loops[0]!.segs.length === 4 &&
       l.loops[0]!.segs.every((s) => s.kind === "line")
     ) {
-      // Sharp-cornered top pocket (synthetic box): same
-      // reachable-floor fillet, so corner wedges the tool
-      // cannot clear do not read as leftover. Classifier
-      // pockets carry their design corner arcs and never
-      // take this branch.
+      // Sharp-cornered top pocket: same reachable-floor
+      // fillet, so corner wedges the tool cannot clear do
+      // not read as leftover. A classifier pocket can be
+      // sharp too (kookabus P01 D11.30 rect, corner radius
+      // 0) — and where its wall is shared with a deeper
+      // adjacent pocket, the step-overcut ring rides that
+      // wall centre-on-wall and clears its corner wedges,
+      // so those corners void sharp, not filleted
+      // (v428stockoopsie).
       const pts = l.loops[0]!.segs.map((s) => (s as { p1: Pt }).p1);
       const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
       const fp: [number, number, number, number] = [
@@ -626,9 +690,18 @@ function verifySideBSimFrame(
       const axisAligned = pts.every(
         (p) => (p.x === fp[0] || p.x === fp[2]) && (p.y === fp[1] || p.y === fp[3]),
       );
+      const shared = axisAligned
+        ? sharedDeeperWallEdges(l, fp, loaded.layers)
+        : { west: false, east: false, south: false, north: false };
+      const r = toolRadiusForLayer(l.layer);
       transformedLayers.push(
         axisAligned
-          ? { ...l, loops: [filletedRectLoop(l.layer, fp, toolRadiusForLayer(l.layer))] }
+          ? { ...l, loops: [filletedRectLoopCorners(l.layer, fp, {
+              sw: shared.west || shared.south ? 0 : r,
+              se: shared.east || shared.south ? 0 : r,
+              ne: shared.east || shared.north ? 0 : r,
+              nw: shared.west || shared.north ? 0 : r,
+            })] }
           : l,
       );
     } else {

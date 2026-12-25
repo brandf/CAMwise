@@ -205,7 +205,7 @@ describe("stock_oopsie shared-wall sharp pocket (kookabus P01)", () => {
 });
 
 /** The kookabus P02 shape at overlay level: part
- * [10,10]-[50,30] h10, through window [20,16]-[26,24],
+ * [10,10]-[50,30] h10, through window [20.03,16]-[26,24],
  * one column at (xColCentre, 20.025) cut through outside
  * the window (the overcut disc graze), everything else
  * exact. */
@@ -213,7 +213,7 @@ function overcutHole(overcut: number, xColCentre: number) {
   const nx = 1200, ny = 800, pitch = 0.05;
   const loaded: Obj = { job: {}, layers: [
     { layer: "P01__PROFILE", operation: "profile", part: "P01", z_bottom_mm: 0, z_top_mm: 10, loops: [rectLoop("P01__PROFILE", 10, 10, 50, 30)], floor_fillet_radius_mm: null },
-    { layer: "P01__THROUGH", operation: "profile", part: "P01", z_bottom_mm: 0, z_top_mm: 10, loops: [rectLoop("P01__THROUGH", 20, 16, 26, 24)], floor_fillet_radius_mm: null },
+    { layer: "P01__THROUGH", operation: "profile", part: "P01", z_bottom_mm: 0, z_top_mm: 10, loops: [rectLoop("P01__THROUGH", 20.03, 16, 26, 24)], floor_fillet_radius_mm: null },
   ] };
   const entries = [
     { layer: "P01__PROFILE", operation: "profile", tool_id: "EM2", tabs: null, skipped: [], moves: [] },
@@ -234,7 +234,7 @@ function overcutHole(overcut: number, xColCentre: number) {
     const cx = (i + 0.5) * pitch, cy = (j + 0.5) * pitch;
     let hi = 0;
     if (cx >= 10 && cx <= 50 && cy >= 10 && cy <= 30) hi = 10;
-    if (cx >= 20 && cx <= 26 && cy >= 16 && cy <= 24) hi = 0;
+    if (cx >= 20.03 && cx <= 26 && cy >= 16 && cy <= 24) hi = 0;
     if (Math.abs(cx - xColCentre) < 1e-9 && Math.abs(cy - 20.025) < 1e-9) hi = 0;
     setGridEndpointValue(grid, j * nx + i, 1, hi);
   }
@@ -243,21 +243,22 @@ function overcutHole(overcut: number, xColCentre: number) {
 
 describe("stock_oopsie declared-overcut profile hole (kookabus P02)", () => {
   test("graze column inside the declared overcut band's boundary ring is not oopsie", () => {
-    // Column centre 0.175 west of the window outline:
-    // 3 columns outside the design mask, inside the
-    // boundary ring of the overcut-expanded mask.
-    const p = overcutHole(0.069, 19.825);
+    // Column centre 0.105 west of the window outline
+    // (kookabus: 0.078): 3 columns outside the design
+    // mask edge, on the boundary ring of the
+    // overcut-expanded mask.
+    const p = overcutHole(0.069, 19.925);
     expect(p.oopsie_volume_mm3).toBe(0);
   });
 
   test("hostile: no declared overcut, same graze column oopsies by name", () => {
-    const p = overcutHole(0, 19.825);
+    const p = overcutHole(0, 19.925);
     expect(p.oopsie_volume_mm3).toBeGreaterThan(0);
     expect(p.error).toBe("stock_oopsie");
   });
 
   test("hostile: column cut well past the overcut band still oopsies by name", () => {
-    const p = overcutHole(0.069, 19.675);
+    const p = overcutHole(0.069, 19.775);
     expect(p.oopsie_volume_mm3).toBeGreaterThan(0);
     expect(p.error).toBe("stock_oopsie");
   });

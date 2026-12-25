@@ -1391,7 +1391,7 @@ export function buildStockOverlay(
   const kerfDiamByPart: number[] = parts.map(() => 0);
   // Profile masks, collected per part (the footprint is built
   // after the loop, once holes are known — see below).
-  const profileMasks: { part: number; layer: string; mask: Uint8Array; toolR: number }[] = [];
+  const profileMasks: { part: number; layer: string; mask: Uint8Array; toolR: number; loops: Loop[] }[] = [];
   const skippedByLayer = new Map<string, Set<number>>();
   for (const e of entries) {
     for (const s of e.skipped ?? []) {
@@ -1413,7 +1413,7 @@ export function buildStockOverlay(
       // of the same part is a through cutout — a hole, not solid).
       const entry = entries.find((e) => e.layer === l.layer && e.operation === "profile");
       const r = entry ? toolRadiusById.get(entry.tool_id) ?? 0 : 0;
-      profileMasks.push({ part: p, layer: l.layer, mask, toolR: r });
+      profileMasks.push({ part: p, layer: l.layer, mask, toolR: r, loops: l.loops });
     } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore") {
       const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
       // ONE void per layer, even-odd over ALL its loops. The old
@@ -1661,6 +1661,29 @@ export function buildStockOverlay(
       }
       if (bOnly) holeLayers.add(A.layer);
     }
+  }
+  // Declared overcut (B24) on a profile layer: the solid
+  // excludes the declared cut band exactly as a pocket
+  // void does — a through-cut hole expands by the overcut
+  // into the material, an outer profile shrinks by it.
+  // Without this the hole mask is the design outline and
+  // a column the overcut disc grazes just outside it
+  // reads stock_oopsie (v428stockoopsie: kookabus P02
+  // THROUGH_CUT overcut 0.069, web column 0.078 outside
+  // the outline cut by the disc, 3 columns past the mask
+  // edge — one beyond the boundary-excuse ring). Hole
+  // detection above stays on the design masks; a loop
+  // the offset degenerates keeps its design shape, so
+  // the job fails loudly, never silently.
+  for (const pm of profileMasks) {
+    const overcut = overcutByLayer.get(pm.layer) ?? 0;
+    if (!(overcut > 0)) continue;
+    const d = holeLayers.has(pm.layer) ? overcut : -overcut;
+    const polys = pm.loops.map((loop) => {
+      const shifted = offsetLoop(loop, d);
+      return shifted ? loopPoints({ segs: shifted }) : loopPoints(loop);
+    });
+    pm.mask = fillMask(polys, nx, ny, x0, y0, pitchMm);
   }
   for (const pm of profileMasks) {
     if (holeLayers.has(pm.layer)) continue;
