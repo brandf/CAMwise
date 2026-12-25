@@ -75,13 +75,10 @@ async function waitForHttp(url: string, timeoutMs: number, what: string) {
 async function main() {
   // Build the probe bundle (test artifact, never checked in).
   log("building the probe bundle");
-  const built = await buildWebgpuProbeBundle(
-    join(REPO, "server", "public", "vendor"),
-  );
-  if (!built.success) {
-    for (const l of built.logs) log("build log:", l.message);
-    throw new Error("probe bundle build failed");
-  }
+  // Named refusal on failure (webgpu_probe_bundle_build_failed
+  // with the bundler detail) — never the bare AggregateError
+  // this driver died with pre-v428webgpuprobebundle.
+  await buildWebgpuProbeBundle(join(REPO, "server", "public", "vendor"));
   log("probe bundle built");
 
   await $`rm -rf ${HOME}`.quiet();
@@ -206,14 +203,30 @@ async function main() {
     log("waiting for WEBGPU DONE (120 s bound) ...");
     const deadline = Date.now() + 120000;
     let title = "";
+    let pollErrors = 0;
     while (Date.now() < deadline) {
-      title = ((await evalJs(`document.title`)) as string) ?? "";
+      // A busy/hung page main thread must not kill the driver
+      // bare (measured v428webgpuprobebundle: invalid-pipeline
+      // hang -> CDP timeout -> driver death, no verdict). Poll
+      // errors are counted and the bound decides; the failure
+      // below names the page state.
+      try {
+        title = ((await evalJs(`document.title`)) as string) ?? "";
+      } catch (e) {
+        pollErrors += 1;
+        log(`poll error ${pollErrors}: ${(e as Error)?.message ?? e}`);
+      }
       if (title.startsWith("WEBGPU DONE:")) break;
       await sleep(1000);
     }
-    const output: string = ((await evalJs(
-      `document.getElementById('probe-output').textContent`,
-    )) as string) ?? "";
+    let output = "";
+    try {
+      output = ((await evalJs(
+        `document.getElementById('probe-output').textContent`,
+      )) as string) ?? "";
+    } catch (e) {
+      log(`FAIL webgpu_probe_output_unreadable: ${(e as Error)?.message ?? e}`);
+    }
     console.log("\n--- probe output ---");
     console.log(output);
     console.log("--- end probe output ---\n");
@@ -228,7 +241,11 @@ async function main() {
     }
     if (!title.startsWith("WEBGPU DONE:")) {
       failures += 1;
-      log("FAIL probe did not finish within 120 s; title:", JSON.stringify(title));
+      log(
+        `FAIL webgpu_probe_timeout: probe did not finish within 120 s ` +
+          `(poll errors: ${pollErrors}); title:`,
+        JSON.stringify(title),
+      );
     }
     if (verdict !== "PASS" && verdict !== "UNAVAILABLE") {
       failures += 1;

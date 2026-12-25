@@ -206,7 +206,21 @@ async function main(): Promise<void> {
     }
     finish(banded.maxCluster <= GPU_MAX_CLUSTER ? "PASS" : "FAIL");
   } catch (e) {
-    line("FAIL GPU sim threw :: " + (e instanceof Error ? e.message : String(e)));
+    const msg = e instanceof Error ? e.message : String(e);
+    // An adapter that exists but cannot run the v2 pipeline
+    // (storage-buffer limit below the shader's binding count —
+    // headless SwiftShader here: max 10, pipeline needs 11) is
+    // UNAVAILABLE, not FAIL: the measurement is deferred to a
+    // machine whose adapter clears the bar, CPU fallback
+    // honestly labelled. Named, never a hang on an invalid
+    // pipeline (v428webgpuprobebundle).
+    if (msg.includes("gpu_adapter_storage_buffers_below_min")) {
+      line("WebGPU: adapter present but insufficient :: " + msg);
+      line("PASS CPU backend ran (GPU measurement deferred to a machine with a sufficient adapter)");
+      finish("UNAVAILABLE");
+      return;
+    }
+    line("FAIL GPU sim threw :: " + msg);
     finish("FAIL");
   }
 }

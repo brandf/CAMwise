@@ -13,9 +13,14 @@
 // `acquireDawn` in docs-v4/spike-compute/probe-062.ts — that
 // probe exists only on the v4-compute branch, not in v4):
 //   1. Dynamically import the `webgpu` package. Dynamic, not
-//      static: the browser bundle never reaches this module, and a
-//      static import would load the native addon at module load
-//      time. The addon loads only when a Dawn device is actually
+//      static: a static import would load the native addon at
+//      module load time. (Browser bundles DO reach this module
+//      — sim_gpu.ts imports requestSimDevice from here — so
+//      every browser build keeps `webgpu` external:
+//      lib/app/view_build.ts for the view bundle,
+//      server/webgpu-probe-bundle.ts for the sim probe. The
+//      browser never calls acquireDawn.) The addon loads only
+//      when a Dawn device is actually
 //      acquired. The blocked postinstall (node
 //      build/postinstall.js) is NOT run — the prebuilt
 //      dist/linux-x64/dawn.node ships in the package and index.js
@@ -79,15 +84,22 @@ export type DawnHandle = {
  * function reads GPUBufferUsage / GPUMapMode off globalThis.
  * Exported: the computing check in acquireDawn uses it, and tests
  * use it as the negative control for a non-computing backend. */
-/** The v2 sweep pipeline's storage-buffer count (9 bindings:
- * planes, segments, binOffsets, binIndices, tableOffsets,
- * tables, chunkMeta, dispatchTiles, bailFlags — §6.2's staging
- * header, landing in Slice 6, will make it 10). The WebGPU
- * default maxStorageBuffersPerShaderStage is 8, so a device
- * created without this limit cannot create the pipeline — and
- * the failure surfaces as a cryptic pipeline-validation error,
- * not a named one. */
-export const GPU_V2_MIN_STORAGE_BUFFERS = 9;
+/** The v2 sweep pipeline's storage-buffer count (11 bindings:
+ * planes, segments, chunkMeta, binOffsets, binIndices,
+ * tableOffsets, tables, dispatchTiles, xsOffsets, xsData,
+ * staging — params is uniform, not counted; the leg in
+ * server/webgpu_probe_bundle.test.ts censuses
+ * GPU_SHADER_WGSL_V2 against this constant so it cannot drift
+ * stale again). The WebGPU default
+ * maxStorageBuffersPerShaderStage is 8, so a device created
+ * without this limit cannot create the pipeline — and the
+ * failure surfaces as a cryptic pipeline-validation error,
+ * not a named one. Measured v428webgpuprobebundle: this
+ * constant still said 9 (pre-xs/staging) while the shader
+ * grew to 11, so headless Chromium's SwiftShader adapter
+ * (max 10) passed the gate, created an invalid pipeline, and
+ * the sim hung instead of refusing by name. */
+export const GPU_V2_MIN_STORAGE_BUFFERS = 11;
 export const GPU_V2_WANT_STORAGE_BUFFERS = 16;
 
 /** Request a device with the storage-buffer limit the sim
@@ -99,10 +111,13 @@ export async function requestSimDevice(adapter: GPUAdapter): Promise<GPUDevice> 
   const max = adapter.limits.maxStorageBuffersPerShaderStage;
   if (max < GPU_V2_MIN_STORAGE_BUFFERS) {
     throw new Error(
-      `GPU adapter supports maxStorageBuffersPerShaderStage ${max}, below the ` +
-        `${GPU_V2_MIN_STORAGE_BUFFERS} the v2 sweep pipeline needs (9 storage buffers: ` +
-        `planes, segments, binOffsets, binIndices, tableOffsets, tables, chunkMeta, ` +
-        `dispatchTiles, bailFlags)`,
+      `gpu_adapter_storage_buffers_below_min: GPU adapter supports ` +
+        `maxStorageBuffersPerShaderStage ${max}, below the ` +
+        `${GPU_V2_MIN_STORAGE_BUFFERS} the v2 sweep pipeline needs ` +
+        `(${GPU_V2_MIN_STORAGE_BUFFERS} storage buffers: planes, segments, ` +
+        `chunkMeta, binOffsets, binIndices, tableOffsets, tables, ` +
+        `dispatchTiles, xsOffsets, xsData, staging) — the CPU backend ` +
+        `is the fallback`,
     );
   }
   return adapter.requestDevice({
