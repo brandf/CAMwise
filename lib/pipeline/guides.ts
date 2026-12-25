@@ -44,6 +44,7 @@ import {
   CamwiseError,
   checkClampMountable,
   clampContactType,
+  mirrorPoint,
   type ClampEntry,
   type ClampsFile,
   type FlipRegistration,
@@ -427,6 +428,12 @@ function slotTo(slot: MachineSlot): number {
 export interface CutGeometry {
   profile: Map<string, Chord[]>;
   pocket: Map<string, Chord[]>;
+  /** Facing outlines (v428clampbenchhome): read for the
+   * filled cut-area keep-out only — facing chords never
+   * enter the loop keep-out, ranking, or force samples,
+   * so a job whose placement already clears every cut
+   * area places byte-identically. */
+  facing: Map<string, Chord[]>;
   drills: DrillPoint[];
   ignored: number;
 }
@@ -479,10 +486,11 @@ function lwplPoints(pl: { pts: Pt[]; closed: boolean; bulges?: number[] }): Pt[]
  * keep-out, ranking, and moment samples see the arc the
  * generator cuts, not its chord. ``layerOperation`` maps layer
  * name to "profile" | "pocket" | "drill". */
-export function readCutGeometry(dxfText: string, layerOperation: Map<string, "profile" | "pocket" | "drill">): CutGeometry {
-  const perLayer: { profile: Map<string, Chord[]>; pocket: Map<string, Chord[]> } = {
+export function readCutGeometry(dxfText: string, layerOperation: Map<string, "profile" | "pocket" | "drill" | "facing">): CutGeometry {
+  const perLayer: { profile: Map<string, Chord[]>; pocket: Map<string, Chord[]>; facing: Map<string, Chord[]> } = {
     profile: new Map(),
     pocket: new Map(),
+    facing: new Map(),
   };
   const drills: DrillPoint[] = [];
   let ignored = 0;
@@ -524,7 +532,7 @@ export function readCutGeometry(dxfText: string, layerOperation: Map<string, "pr
       ignored += 1;
       continue;
     }
-    const targetOp = op === "profile" || op === "pocket" ? op : "pocket";
+    const targetOp = op === "profile" || op === "pocket" || op === "facing" ? op : "pocket";
     const map = perLayer[targetOp];
     if (!map.has(e.layer)) map.set(e.layer, []);
     const list = map.get(e.layer)!;
@@ -535,7 +543,7 @@ export function readCutGeometry(dxfText: string, layerOperation: Map<string, "pr
   if (pi !== pls.length) {
     throw new CamwiseError("internal_error", `parseLwpl entries left over: ${pls.length - pi}`, 2);
   }
-  return { profile: perLayer.profile, pocket: perLayer.pocket, drills, ignored };
+  return { profile: perLayer.profile, pocket: perLayer.pocket, facing: perLayer.facing, drills, ignored };
 }
 
 // ---------------------------------------------------------------- force model
@@ -1518,7 +1526,16 @@ function flownHolder(
  * end XY), arcs sample the true circle (helical Z interpolated)
  * at the sagitta-bounded step. Malformed toolpaths refuse by
  * name (job_invalid) — placing unchecked is how a clamp ends
- * up in the toolpath. */
+ * up in the toolpath. Side-B segments are mirrored back
+ * into the placed-clamp (side-A) frame
+ * (v428clampbenchhome): the operator re-clamps mirrored
+ * after the flip and sim verify checks side-B moves
+ * against the mirrored clamp boxes, so guides must model
+ * the same collision set — unmirrored, guides rejected
+ * sim-clear candidates and could bless sim-colliding
+ * ones. Mirroring the segment instead of the rect is the
+ * same isometry. No ready flip sheet: segments stay
+ * unmirrored, sim's fallback too. */
 export function flownSegments(job: Job): FlownSegment[] | null {
   const tp = job.toolpaths;
   if (tp === null || tp === undefined) return null;
@@ -1534,6 +1551,9 @@ export function flownSegments(job: Job): FlownSegment[] | null {
   const planTools = new Map<string, { dia_mm?: number; kind?: string; head_dia_mm?: unknown; holder?: unknown }>();
   for (const t of plan?.tools ?? []) planTools.set(t.id, t as { dia_mm?: number; kind?: string; head_dia_mm?: unknown; holder?: unknown });
   const segs: FlownSegment[] = [];
+  const flipSheet = (job.flip_registration?.sheets ?? []).find(
+    (sh) => sh.status === "ready" && sh.sheet_mm !== null,
+  ) ?? null;
   let prev: { x: number; y: number; z: number } | null = null;
   let moveIndex = -1;
   for (const op of tp.operations) {
@@ -1624,7 +1644,13 @@ export function flownSegments(job: Job): FlownSegment[] | null {
             if (aBelow) cb = cross;
             else ca = cross;
           }
-          segs.push({ ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y, ...seg });
+          if (op.side === "B" && flipSheet !== null) {
+            const [ax, ay] = mirrorPoint(flipSheet, ca.x, ca.y);
+            const [bx, by] = mirrorPoint(flipSheet, cb.x, cb.y);
+            segs.push({ ax, ay, bx, by, ...seg });
+          } else {
+            segs.push({ ax: ca.x, ay: ca.y, bx: cb.x, by: cb.y, ...seg });
+          }
         };
         emit(zTop, {
           radiusMm: radius + sagitta,
@@ -1851,6 +1877,18 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
             ),
           }
         : job.toolpaths,
+      // This sheet's flip plan only (v428clampbenchhome):
+      // bottom cut areas + the flown side-B mirror read it,
+      // and another sheet's frame must not reject this
+      // sheet's candidates.
+      flip_registration: job.flip_registration
+        ? {
+            ...job.flip_registration,
+            sheets: job.flip_registration.sheets.filter(
+              (sh) => sh.sheet === sheet.index,
+            ),
+          }
+        : job.flip_registration,
       workholding: null,
     };
     const workholding = computeGuidesSingleSheet(subJob, dxfText, machine, clamps);
@@ -1980,12 +2018,12 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     }
   }
 
-  const layerOperation = new Map<string, "profile" | "pocket" | "drill">();
+  const layerOperation = new Map<string, "profile" | "pocket" | "drill" | "facing">();
   const layerPart = new Map<string, string>();
   for (const entry of job.layers ?? []) {
     const name = entry.layer;
     const op = (entry.operation ?? "").toLowerCase();
-    if (name && (op === "profile" || op === "pocket" || op === "drill")) {
+    if (name && (op === "profile" || op === "pocket" || op === "drill" || op === "facing")) {
       layerOperation.set(name, op);
       layerPart.set(name, entry.part);
     }
@@ -1999,6 +2037,7 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         ["profile", "PROFILE"],
         ["pocket", "POCKET"],
         ["drill", "DRILL"],
+        ["facing", "FACING"],
       ] as const) {
         if (name.toUpperCase().includes(key)) {
           layerOperation.set(name, op);
@@ -2197,6 +2236,189 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
       });
     }
   }
+  // Filled cut-area keep-out (v428clampbenchhome): the
+  // loop rule above is boundary distance only, so a clamp
+  // rect fully inside a large pocket/facing outline passes
+  // it while sitting exactly where the raster flies —
+  // measured on fresh kookabus (bench home): guides before
+  // toolpaths placed (250,84) inside P02, sim then failed
+  // clamp_collision 23,264 overlaps (P02 facing EM9.53 +
+  // side-B pocket EM1.00 vs the mirrored clamp). Facing
+  // was excluded from guides' cut geometry and bottom
+  // features have no DXF cut layer, so neither area was
+  // even a boundary. Each pocket/facing outline and each
+  // bottom-feature footprint/outline is therefore a
+  // FILLED keep-out (the plug precedent): the clamp rect
+  // must sit outside the area by keep_out — the tool
+  // centre stays a radius inside the outline, so the
+  // cylinder edge reaches the outline and keep_out is the
+  // clearance from the cylinder — plus any recorded
+  // overcut past the outline and the holder excess
+  // (holder radius - tool radius) when the stamped
+  // holder bottom reaches the clamp-box top during that
+  // cut. Depth-0 layers fly nothing and keep out nothing.
+  // Bottom areas are read in the side-A frame: the
+  // operator re-clamps mirrored after the flip, so a
+  // placed rect clear of the side-A area is a mirrored
+  // rect clear of the side-B area (mirror is an isometry,
+  // the sim model). An outline that does not chain falls
+  // back to its bbox (named in the note); with no bbox
+  // either the area is named unproven in the notes and
+  // only the loop rule applies — never silently dropped.
+  interface CutAreaKeepOut {
+    layer: string;
+    loops: Pt[][];
+    requiredMm: number;
+    holderExcessMm: number;
+    bboxFallback: boolean;
+  }
+  const cutAreaKeepOuts: CutAreaKeepOut[] = [];
+  const cutAreaUnproven: string[] = [];
+  {
+    const boxTop = clampBoxTopMm(job);
+    const holderExcess = (
+      toolId: string | undefined, dia: number, tipMin: number,
+    ): number => {
+      if (toolId === undefined) return 0;
+      const holder = flownHolder(
+        toolId,
+        planTools as ReadonlyMap<string, { holder?: unknown }>,
+      );
+      if (holder === null) return 0;
+      if (tipMin + holder.lengthMm > boxTop + 1e-9) return 0;
+      return Math.max(0, holder.diaMm / 2 - dia / 2);
+    };
+    const bboxLoop = (
+      bbox: readonly number[] | null | undefined,
+    ): Pt[][] | null => {
+      if (
+        !Array.isArray(bbox) || bbox.length !== 4 ||
+        !bbox.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+        !(bbox[2]! > bbox[0]!) || !(bbox[3]! > bbox[1]!)
+      ) return null;
+      return [[
+        { x: bbox[0]!, y: bbox[1]! }, { x: bbox[2]!, y: bbox[1]! },
+        { x: bbox[2]!, y: bbox[3]! }, { x: bbox[0]!, y: bbox[3]! },
+      ]];
+    };
+    const planEntriesFor = (layer: string) =>
+      (guidePlan?.layers ?? []).filter((l) => l.layer === layer);
+    for (const entry of job.layers ?? []) {
+      const op = (entry.operation ?? "").toLowerCase();
+      if (op !== "pocket" && op !== "facing") continue;
+      if (!(entry.cut_depth > 0)) continue;
+      let loops: Pt[][] | null = null;
+      let bboxFallback = false;
+      if (entry.side === "bottom") {
+        // Synthetic side-B layer: footprint/outline in the
+        // side-A sheet frame, no DXF entities.
+        if (entry.outline_mm?.outer && entry.outline_mm.outer.length >= 3) {
+          loops = [entry.outline_mm.outer.map(([x, y]) => ({ x, y }))];
+        } else {
+          loops = bboxLoop(entry.footprint_mm);
+        }
+      } else {
+        const chords = (op === "facing" ? cut.facing : cut.pocket)
+          .get(entry.layer) ?? [];
+        loops = chainOutlineLoops(chords);
+        if (loops === null) {
+          loops = bboxLoop(entry.est?.bbox_mm);
+          bboxFallback = loops !== null;
+        }
+      }
+      if (loops === null) {
+        cutAreaUnproven.push(entry.layer);
+        continue;
+      }
+      // Required separation: keep_out + the worst overcut /
+      // holder excess over the plan entries cutting it.
+      let requiredMm = keepOut;
+      let holderExcessMm = 0;
+      const tipMin = typeof entry.floor_z === "number" &&
+          Number.isFinite(entry.floor_z)
+        ? entry.floor_z
+        : boxTop - entry.cut_depth;
+      for (const planEntry of planEntriesFor(entry.layer)) {
+        const tool = planTools.get(planEntry.tool_id);
+        const dia = tool?.dia_mm && tool.dia_mm > 0 ? tool.dia_mm : 0;
+        const overcut = typeof planEntry.overcut_mm_per_side === "number" &&
+            Number.isFinite(planEntry.overcut_mm_per_side)
+          ? Math.max(0, planEntry.overcut_mm_per_side) : 0;
+        const excess = holderExcess(planEntry.tool_id, dia, tipMin);
+        holderExcessMm = Math.max(holderExcessMm, excess);
+        requiredMm = Math.max(requiredMm, keepOut + overcut + excess);
+      }
+      cutAreaKeepOuts.push({
+        layer: entry.layer, loops, requiredMm, holderExcessMm, bboxFallback,
+      });
+    }
+    // Bottom features without synthetic side-B layers
+    // (pre-sidebtoolpaths stored job): the flip plan's
+    // side-A footprints/outlines are the same areas.
+    const hasSideBLayers = (job.layers ?? []).some((l) => l.side === "bottom");
+    if (!hasSideBLayers) {
+      const partNamesHere = new Set((job.parts ?? []).map((p) => p.name));
+      const sideBTools = (guidePlan?.layers ?? [])
+        .filter((l) => (l as { side?: string }).side === "B")
+        .map((l) => l.tool_id);
+      for (const sheet of job.flip_registration?.sheets ?? []) {
+        if (sheet.status !== "ready") continue;
+        for (const f of sheet.bottom_features) {
+          if (!partNamesHere.has(f.part) || !(f.depth_mm > 0)) continue;
+          let loops: Pt[][] | null = null;
+          if (f.side_a_outline_mm?.outer && f.side_a_outline_mm.outer.length >= 3) {
+            loops = [f.side_a_outline_mm.outer.map(([x, y]) => ({ x, y }))];
+          } else {
+            loops = bboxLoop(f.side_a_footprint_mm);
+          }
+          if (loops === null) continue;
+          let holderExcessMm = 0;
+          const toolIds = sideBTools.length > 0
+            ? sideBTools : [...planTools.keys()];
+          for (const toolId of toolIds) {
+            const tool = planTools.get(toolId);
+            const dia = tool?.dia_mm && tool.dia_mm > 0 ? tool.dia_mm : 0;
+            holderExcessMm = Math.max(
+              holderExcessMm,
+              holderExcess(toolId, dia, boxTop - f.depth_mm),
+            );
+          }
+          cutAreaKeepOuts.push({
+            layer: `${f.part} bottom ${f.type} (side B)`,
+            loops,
+            requiredMm: keepOut + holderExcessMm,
+            holderExcessMm,
+            bboxFallback: false,
+          });
+        }
+      }
+    }
+  }
+  /** The cut-area verdict for one clamp rect: the first
+   * filled area it sits on/inside or within the required
+   * separation of, or null when it clears every area. */
+  function cutAreaCollision(
+    rect: readonly [number, number, number, number],
+  ): { keepOut: CutAreaKeepOut; inside: boolean; sepMm: number } | null {
+    for (const ko of cutAreaKeepOuts) {
+      for (const loop of ko.loops) {
+        if (rectIntersectsPolygon(rect, loop)) {
+          return { keepOut: ko, inside: true, sepMm: 0 };
+        }
+        let sep = Infinity;
+        for (let i = 0; i < loop.length; i++) {
+          sep = Math.min(
+            sep,
+            segRectDist([loop[i]!, loop[(i + 1) % loop.length]!], rect),
+          );
+        }
+        if (sep + 1e-9 < ko.requiredMm) {
+          return { keepOut: ko, inside: false, sepMm: sep };
+        }
+      }
+    }
+    return null;
+  }
   /** The plug keep-out verdict for one clamp rect: the
    * first plug outline it sits on/inside or within kerf/
    * holder reach of, with the measured separation, or
@@ -2240,6 +2462,7 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
   function clears(rect: readonly [number, number, number, number]): boolean {
     if (!clearsLoops(rect)) return false;
     if (plugKeepOuts.length > 0 && plugCollision(rect) !== null) return false;
+    if (cutAreaKeepOuts.length > 0 && cutAreaCollision(rect) !== null) return false;
     return true;
   }
 
@@ -2274,6 +2497,34 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
       if (plugState.first === null) plugState.first = { cand, hit };
       if (clearsLoops(rect) && clearsOrigin(cand.x, cand.y)) {
         plugState.rejectedEligible++;
+      }
+    }
+  }
+
+  // Cut-area candidates the filled keep-out forbids
+  // although the loop rules + origin pass
+  // (v428clampbenchhome): counted once over every
+  // candidate, for the relocation note and the
+  // zero-placement refusal.
+  const cutAreaState: {
+    rejectedEligible: number;
+    first: {
+      cand: Candidate;
+      hit: { keepOut: CutAreaKeepOut; inside: boolean; sepMm: number };
+    } | null;
+  } = { rejectedEligible: 0, first: null };
+  if (cutAreaKeepOuts.length > 0) {
+    for (const cand of candidates) {
+      const rect: [number, number, number, number] = [
+        cand.x - cand.w / 2, cand.y - cand.d / 2,
+        cand.x + cand.w / 2, cand.y + cand.d / 2,
+      ];
+      const hit = cutAreaCollision(rect);
+      if (hit === null) continue;
+      if (cutAreaState.first === null) cutAreaState.first = { cand, hit };
+      if (clearsLoops(rect) && clearsOrigin(cand.x, cand.y) &&
+          (plugKeepOuts.length === 0 || plugCollision(rect) === null)) {
+        cutAreaState.rejectedEligible++;
       }
     }
   }
@@ -2403,7 +2654,21 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
     const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number; flownClear: boolean; flownResult: FlownClearance | null }[] = [];
     for (const cand of remaining) {
       const rect: [number, number, number, number] = [cand.x - cand.w / 2, cand.y - cand.d / 2, cand.x + cand.w / 2, cand.y + cand.d / 2];
-      if (!clears(rect) || !clearsOrigin(cand.x, cand.y)) continue;
+      if (!clears(rect) || !clearsOrigin(cand.x, cand.y)) {
+        // A cut-area-rejected candidate still gets its
+        // exact flown verdict recorded (v428clampbenchhome):
+        // when toolpaths exist and every candidate also
+        // overlaps a flown tool/holder cylinder, the exact
+        // flown refusal names the binding constraint, not
+        // the predictive cut-area one.
+        if (flown !== null && clearsOrigin(cand.x, cand.y) &&
+            clearsLoops(rect) &&
+            (plugKeepOuts.length === 0 || plugCollision(rect) === null) &&
+            cutAreaKeepOuts.length > 0 && cutAreaCollision(rect) !== null) {
+          flownClearanceOf(cand);
+        }
+        continue;
+      }
       const flownResult = flownClearanceOf(cand);
       if (placed.some((p) => Math.hypot(cand.x - p.x, cand.y - p.y) < MIN_CLAMP_SEPARATION_MM)) continue;
       const { dist: distOrNull, layer } = nearestProfile(cand, rankSegs);
@@ -2533,6 +2798,43 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
         "place-by-hand over the released plug is not offered; enlarge the plug " +
         "blank/waste frame (plan with a larger material), move the slots, or " +
         "record a smaller clamp, then re-run guides on the plug job",
+    );
+  }
+  // No clear placement at all because of the filled cut
+  // areas (v428clampbenchhome): candidates cleared the
+  // cut loops, every one sits inside a pocket/facing/
+  // bottom cut area or within its separation, and none
+  // could be placed. Refuse by name — the place-by-hand
+  // fallback would invite hand-placing a clamp where
+  // the raster flies. (Zero placed for loop reasons
+  // alone keeps the existing place-by-hand
+  // recommendation; flown/plug refusals keep precedence.)
+  if (placed.length === 0 && cutAreaState.rejectedEligible > 0 &&
+      cutAreaState.first !== null) {
+    const first = cutAreaState.first;
+    const holderNote = first.hit.keepOut.holderExcessMm > 0
+      ? ` (including ${pyFormatFixed(first.hit.keepOut.holderExcessMm, 2)} mm ` +
+        "holder excess: the stamped holder bottom reaches the clamp-box top " +
+        "during that cut)"
+      : "";
+    throw new CamwiseError(
+      "guides_clamp_cut_area_collision",
+      `no clamp position on any real T-track slot clears the filled cut areas: ` +
+        `${cutAreaState.rejectedEligible} candidate position(s) for ${clamp.id} that clear ` +
+        `the cut loops sit inside a pocket/facing/bottom cut area or within its ` +
+        `separation (first: (${pyFormatG(first.cand.x, 6)}, ${pyFormatG(first.cand.y, 6)}) ` +
+        (first.hit.inside
+          ? `sits on/inside ${first.hit.keepOut.layer}`
+          : `is ${pyFormatFixed(first.hit.sepMm, 2)} mm from ${first.hit.keepOut.layer}, ` +
+            `inside its ${pyFormatFixed(first.hit.keepOut.requiredMm, 2)} mm separation`) +
+        `)${holderNote} — guides will not place a clamp where the toolpath ` +
+        "raster flies, and place-by-hand inside the cut area is not offered; " +
+        "enlarge the stock/waste frame (plan with a larger material), move the " +
+        "parts or slots, record a smaller clamp" +
+        (first.hit.keepOut.holderExcessMm > 0
+          ? ", or record a longer holder stickout and re-plan"
+          : "") +
+        ", then re-run guides",
     );
   }
   // Contact balance for the placed set (see the module
@@ -2860,6 +3162,34 @@ function computeGuidesSingleSheet(job: Job, dxfText: string, machine: Machine, c
             "the DXF outline does not chain into a closed loop, so its bbox is the keep-out)"
           : "") +
         ".",
+    );
+  }
+  if (cutAreaState.rejectedEligible > 0 && cutAreaState.first !== null) {
+    const { cand, hit } = cutAreaState.first;
+    notes.push(
+      `Clamp placement avoids the filled cut areas: ${cutAreaState.rejectedEligible} candidate position(s) that clear the cut loops ` +
+        `sit inside a pocket/facing/bottom cut area or within its separation and were rejected ` +
+        `(first: (${pyFormatG(cand.x, 6)}, ${pyFormatG(cand.y, 6)}) ` +
+        (hit.inside
+          ? `sits on/inside ${hit.keepOut.layer}`
+          : `is ${pyFormatFixed(hit.sepMm, 2)} mm from ${hit.keepOut.layer}, inside its ` +
+            `${pyFormatFixed(hit.keepOut.requiredMm, 2)} mm separation`) +
+        `); placed clamps sit outside every pocket/facing/bottom cut area` +
+        (cutAreaKeepOuts.some((ko) => ko.holderExcessMm > 0)
+          ? ", clear of the holder cylinder excess where the stamped holder reaches the clamp-box top"
+          : "") +
+        (cutAreaKeepOuts.some((ko) => ko.bboxFallback)
+          ? ` (bbox outline fallback for ${cutAreaKeepOuts.filter((ko) => ko.bboxFallback).map((ko) => ko.layer).join(", ")}: ` +
+            "the DXF outline does not chain into a closed loop, so its bbox is the keep-out)"
+          : "") +
+        ".",
+    );
+  }
+  if (cutAreaUnproven.length > 0) {
+    notes.push(
+      `Cut-area keep-out unproven for ${cutAreaUnproven.join(", ")}: the DXF outline ` +
+        "does not chain into a closed loop and no bbox is recorded, so only the " +
+        "loop keep-out was applied there — verify the recommendation by hand.",
     );
   }
   if (flown !== null && flownState.relocatedTool && flownState.firstToolCollider !== null) {

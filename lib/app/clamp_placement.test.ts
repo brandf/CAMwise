@@ -118,18 +118,24 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
   // the contract (pass, positive clearance, positions moved).
   const cases: {
     name: string; storedMin: number; storedCollisions: number;
-    positions: [number, number][]; minClearance: number;
+    positions: [number, number][]; minClearance: number; notePrefix: string;
   }[] = [
     {
+      // v428clampbenchhome: the pocket-interior candidate
+      // is now rejected by the filled cut-area keep-out
+      // before the flown check, so the relocation note
+      // names the cut area; placement + clearance exact.
       name: "container", storedMin: -6.355, storedCollisions: 17,
       positions: [[235, 6], [30, 6]], minClearance: 5.136,
+      notePrefix: "Clamp placement avoids the filled cut areas:",
     },
     {
       name: "eight_parts", storedMin: -3.024, storedCollisions: 2,
       positions: [[395, 6], [10, 84], [144, 100], [280, 84]], minClearance: 5.705,
+      notePrefix: "Clamp placement avoids the flown toolpaths:",
     },
   ];
-  for (const { name, storedMin, storedCollisions, positions: expected, minClearance } of cases) {
+  for (const { name, storedMin, storedCollisions, positions: expected, minClearance, notePrefix } of cases) {
     test(`${name}: guides relocate the colliding clamp; sim verify clamp section passes`, async () => {
       if (!benchPresent(name)) {
         console.log(`bench ${name} job/home not present — skipping the clamp-placement e2e`);
@@ -154,7 +160,7 @@ describe("guides placement clears flown toolpaths (bench container + eight_parts
       expect(positions).toEqual(expected);
       expect(
         (job.workholding.notes as string[]).some((n) =>
-          n.startsWith("Clamp placement avoids the flown toolpaths:")),
+          n.startsWith(notePrefix)),
       ).toBe(true);
       const check = cylinderCheck(job);
       expect(check.verdict).toBe("pass");

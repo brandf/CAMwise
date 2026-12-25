@@ -182,6 +182,11 @@ export type CamwiseErrorName =
   // place a clamp on the plug or in its kerf, or offer
   // place-by-hand over the released plug
   | "guides_plug_clamp_collision"
+  // guides placement vs filled cut areas
+  // (v428clampbenchhome): every loop-clear candidate sits
+  // inside a pocket/facing/bottom-pocket flown area, so
+  // no clamp can be placed without sitting in the cut
+  | "guides_clamp_cut_area_collision"
   // tool crib (v428toolcrib): malformed home crib, and a
   // config override naming a tool in no crib
   | "tool_crib_invalid"
