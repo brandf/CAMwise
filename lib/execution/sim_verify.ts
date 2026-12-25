@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, throwIfCancelled } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -649,6 +649,60 @@ export function fillCountersink(
       const design = zTopMm - (topR - r) / tanDesign;
       const groove = Math.min(zTopMm, apexZ + r / tanTool);
       const fl = Math.min(design, groove);
+      const idx = row + i;
+      if (fl < F[idx]) F[idx] = fl;
+    }
+  }
+}
+
+/** Fill a flown roundover into F
+ * (v428roundoverfly): outside top contour, distance s.
+ * In-band s<=R intended floor is design arc
+ * zTop-R+sqrt(R^2-s^2) (exact straight cylinder and
+ * sphere corner by Euclidean distance to contour).
+ * Waste/ledge band R<s<=R+2rb intended floor is ball
+ * envelope (corner-ledge removal/groove), capped zTop.
+ * Derived from measured record, never moves. Inside
+ * contour untouched. */
+export function fillRoundover(
+  grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
+  radiusMm: number, ballDiaMm: number, passes: number, zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  if (!(radiusMm > 0) || !(ballDiaMm > 0) || passes < 2) return;
+  const bandMm = radiusMm + ballDiaMm;
+  const index = simLoopIndex(loop.segs, bandMm);
+  let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+  for (const p of finePts) {
+    xLo = Math.min(xLo, p.x); xHi = Math.max(xHi, p.x);
+    yLo = Math.min(yLo, p.y); yHi = Math.max(yHi, p.y);
+  }
+  const [i0, i1] = colsInSpan(grid, xLo - bandMm, xHi + bandMm);
+  const [j0, j1] = rowsInSpan(grid, yLo - bandMm, yHi + bandMm);
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    const crossings = loopRowCrossings(finePts, y);
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      if (i < 0 || i >= nx) continue;
+      const x = x0 + (i + 0.5) * pitch;
+      if (insideCrossings(crossings, x)) continue;
+      const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
+      if (d > bandMm) continue;
+      // Horizontal sampling allowance: design arc and
+      // ball envelope are near-vertical at s=R / groove
+      // reach, where a pitch/2 column offset + arc-chord
+      // sagitta (boundaryTol = 0.75 pitch, the global
+      // check's wall band) translates to a large vertical
+      // difference. Intended floor is the surface minimum
+      // over that horizontal band, else sampled columns
+      // at the wall tangent read as gouge.
+      const delta = pitch * 0.75;
+      const surface = (ss: number): number => ss <= radiusMm
+        ? zTopMm - radiusMm + Math.sqrt(Math.max(0, radiusMm * radiusMm - ss * ss))
+        : roundoverBallEnvelopeMm(ss, radiusMm, ballDiaMm, passes, zTopMm);
+      const fl = Math.min(surface(Math.max(0, d - delta)), surface(d + delta));
+      if (!Number.isFinite(fl)) continue;
       const idx = row + i;
       if (fl < F[idx]) F[idx] = fl;
     }
@@ -1700,6 +1754,81 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             });
             if (!res.probes) res.note = "no probe point fits (countersink annulus too narrow)";
+          }
+        } else if (op === "roundover") {
+          // Flown roundover (v428roundoverfly): intended
+          // surface design arc + ball groove/ledge
+          // envelope (fillRoundover from measured record,
+          // never moves). Probes mid-band against design
+          // arc; scallop-high sim within tol passes,
+          // uncut band fails. Missing record/tool named.
+          const rec = jl.roundover;
+          const ballEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "ball-nose";
+          });
+          const tool = ballEntry ? tools.get(ballEntry.tool_id) : undefined;
+          if (!rec) {
+            fail("roundover_record_missing", `roundover layer ${jl.layer} carries no usable est.roundover record`);
+          } else if (!ballEntry || !tool || tool.kind !== "ball-nose") {
+            fail("tool_unknown", `layer ${jl.layer} uses a tool with no ball-nose profile`);
+          } else {
+            const zTop = ballEntry.z_top_mm;
+            jl.loops.forEach((loop, li) => {
+              if (!loop.closed || skipped.has(li)) return;
+              fillRoundover(
+                grid, F, loop, loopPtsFineList[li]!,
+                rec.radius_mm, rec.ball_dia_mm, rec.passes, zTop,
+              );
+            });
+            const cand: { p: Pt; floor: number }[] = [];
+            let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+            for (const poly of loopPtsFineList) for (const p of poly) {
+              xLo = Math.min(xLo, p.x); xHi = Math.max(xHi, p.x);
+              yLo = Math.min(yLo, p.y); yHi = Math.max(yHi, p.y);
+            }
+            const step = 0.5;
+            const exactIndex = jl.loops.map((loop) =>
+              simLoopIndex(loop.segs, rec.radius_mm));
+            for (let y = yLo - rec.radius_mm + step / 2; y <= yHi + rec.radius_mm; y += step) {
+              const crossings = loopPtsFineList.map((poly) => loopRowCrossings(poly, y));
+              for (let x = xLo - rec.radius_mm + step / 2; x <= xHi + rec.radius_mm; x += step) {
+                const p = { x, y };
+                let inside = false;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (jl.loops[li]!.closed && !skipped.has(li) && insideCrossings(crossings[li]!, x)) {
+                    inside = true;
+                    break;
+                  }
+                }
+                if (inside) continue;
+                let dMin = Infinity;
+                for (let li = 0; li < jl.loops.length; li++) {
+                  if (!jl.loops[li]!.closed || skipped.has(li)) continue;
+                  const d = exactIndex[li]?.capped(p, rec.radius_mm)
+                    ?? distToLoopExact(p, jl.loops[li]!);
+                  if (d < dMin) dMin = d;
+                }
+                if (dMin < 0.25 * rec.radius_mm || dMin > 0.75 * rec.radius_mm) continue;
+                const expFloor = zTop - rec.radius_mm +
+                  Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
+                cand.push({ p, floor: expFloor });
+              }
+            }
+            const stride = Math.max(1, Math.ceil(cand.length / 2000));
+            for (let k = 0; k < cand.length; k += stride) {
+              const { p, floor: expFloor } = cand[k]!;
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > expFloor + tol) {
+                res.failed++;
+                if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            if (!res.probes) res.note = "no probe point fits (roundover band too narrow for the probe lattice)";
           }
         } else if (op === "profile") {
           // Through-cut slots are centred on the outline; outer

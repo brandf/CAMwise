@@ -97,6 +97,27 @@ export interface ChamferFlyConfig {
  * crib V-bit; with neither, countersink_not_flown. */
 export type CountersinkFlyConfig = ChamferFlyConfig;
 
+/** Modeled top outer-edge fillet/roundover fly
+ * (v428roundoverfly): opt-in only — absent/false = the
+ * prior classification byte-identical (roundover in the
+ * router-table post-processing plan). fly=true asks the
+ * classifier to measure a uniform top outer-edge fillet
+ * and fly it as ball-nose contour passes on the arc
+ * centre locus. The ball is NEVER invented: name it
+ * here (ball_dia_mm) or record a ball-nose in the tool
+ * crib; with neither, roundover_not_flown. scallop_mm
+ * names the cusp target the pass count is priced from
+ * (default 0.01, the finish scallop);
+ * radius_tolerance_mm names the uniformity tolerance
+ * across the fillet faces (default 0.05). A V-bit is
+ * never substituted for a radius. */
+export interface RoundoverFlyConfig {
+  fly: boolean;
+  ball_dia_mm?: number;
+  scallop_mm?: number;
+  radius_tolerance_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -357,6 +378,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} detects +
    * flies with a config/crib V-bit. */
   countersink?: CountersinkFlyConfig | false;
+  /** Modeled top outer-edge roundover fly opt-in
+   * (v428roundoverfly): absent/false = prior
+   * classification byte-identical; {fly:true} detects +
+   * flies with a config/crib ball-nose. */
+  roundover?: RoundoverFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -577,6 +603,10 @@ export interface RunConfig {
    * (v428countersinkfly), same shape as
    * Preferences.countersink. */
   countersink?: CountersinkFlyConfig | false;
+  /** Modeled top outer-edge roundover fly opt-in
+   * (v428roundoverfly), same shape as
+   * Preferences.roundover. */
+  roundover?: RoundoverFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -670,6 +700,12 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   countersink_fly?: CountersinkFlyConfig;
+  /** Modeled top outer-edge roundover fly
+   * (v428roundoverfly): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  roundover_fly?: RoundoverFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

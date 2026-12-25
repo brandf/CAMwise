@@ -59,6 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
+import { roundoverBallEnvelopeMm } from "../model/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -113,6 +114,16 @@ export interface OverlayVoid {
    * void ceiling — the design chamfer surface in the
    * side-A frame, void [0, surface]. Absent elsewhere. */
   hiMap?: Float32Array;
+  /** Roundover only (v428roundoverfly): per-column
+   * expected-extra thickness cap (cropped like loMap).
+   * The void floor is lowered by the horizontal
+   * sampling allowance (near-vertical arc), so sim
+   * material above it up to surface(s-delta)-floor+
+   * scallop is the decomposed scallop/sampling
+   * residual — expected-extra, counted, not FAIL.
+   * Above the cap it is genuine extra. */
+  expectedExtraAt?: Float32Array;
+  expectedExtraLabel?: string;
 }
 
 /** A void's mask at a grid column (cropped or full-grid). */
@@ -151,6 +162,19 @@ function voidLoAt(v: OverlayVoid, col: number, nx: number, ny: number): number {
   const j = (col / nx) | 0;
   if (i < b.i0 || i > b.i1 || j < b.j0 || j > b.j1) return v.loMm;
   return arr[(j - b.j0) * (b.i1 - b.i0 + 1) + (i - b.i0)] ?? v.loMm;
+}
+
+function voidExpectedExtraAt(
+  v: OverlayVoid, col: number, nx: number, ny: number,
+): number {
+  const arr = v.expectedExtraAt;
+  if (!arr) return 0;
+  const b = v.bbox;
+  if (!b || arr.length === nx * ny) return arr[col] ?? 0;
+  const i = col % nx;
+  const j = (col / nx) | 0;
+  if (i < b.i0 || i > b.i1 || j < b.j0 || j > b.j1) return 0;
+  return arr[(j - b.j0) * (b.i1 - b.i0 + 1) + (i - b.i0)] ?? 0;
 }
 
 /** Crop a full-grid mask to a bbox (row-major). */
@@ -1803,6 +1827,92 @@ export function buildStockOverlay(
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
+    } else if (l.operation === "roundover") {
+      // Flown roundover (v428roundoverfly): void outside
+      // top contour to groove reach R+2rb. Floor design
+      // arc in-band (scallop residual reads extra), ball
+      // envelope in waste/ledge band (corner-ledge
+      // removal is intended, not oopsie). No record = no
+      // void, fails loudly.
+      const rec = l.roundover;
+      if (rec) {
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
+        const bandMm = rec.radius_mm + rec.ball_dia_mm;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const pts of loopPtsByLi) {
+          for (const q of pts) {
+            minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+            minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+          }
+        }
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - bandMm - pitchMm, maxX + bandMm + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - bandMm - pitchMm, maxY + bandMm + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
+        const distIndex = l.loops.map((loop) =>
+          loop.closed ? simLoopIndex(loop.segs, bandMm) : null);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          const crossings = loopPtsByLi.map((pts) => polyRowCrossings(pts, cy));
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            let inside = false;
+            for (let li = 0; li < l.loops.length; li++) {
+              if (l.loops[li]!.closed && insideCrossings(crossings[li]!, cx)) {
+                inside = true;
+                break;
+              }
+            }
+            if (inside) continue;
+            const p = { x: cx, y: cy };
+            let dMin = Infinity;
+            for (let li = 0; li < l.loops.length; li++) {
+              const loop = l.loops[li]!;
+              if (!loop.closed) continue;
+              const d = distIndex[li]?.capped(p, bandMm)
+                ?? distToLoopExact(p, loop);
+              if (d < dMin) dMin = d;
+            }
+            if (dMin > bandMm) continue;
+            // Same horizontal sampling allowance as
+            // fillRoundover (near-vertical arc/envelope
+            // at s=R): void floor is the surface minimum
+            // over +/-0.75 pitch, else sampled columns
+            // at the wall tangent read as oopsie.
+            const delta = pitchMm * 0.75;
+            const surface = (ss: number): number => ss <= rec.radius_mm
+              ? l.z_top_mm - rec.radius_mm +
+                Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - ss * ss))
+              : roundoverBallEnvelopeMm(
+                  ss, rec.radius_mm, rec.ball_dia_mm, rec.passes, l.z_top_mm,
+                );
+            const lo = Math.min(
+              surface(Math.max(0, dMin - delta)), surface(dMin + delta));
+            if (!Number.isFinite(lo)) continue;
+            m[j * nx + i] = 1;
+            loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
+            expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
+              0, surface(Math.max(0, dMin - delta)) - lo + rec.scallop_mm);
+          }
+        }
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_top_mm - rec.radius_mm - rec.ball_dia_mm / 2,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          loMap,
+          expectedExtraAt,
+          expectedExtraLabel: "roundover scallop/sampling residual",
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
     }
     // Facing layers carry no solid: they remove stock above the
     // part top, which the solid already excludes.
@@ -2928,6 +3038,8 @@ export function validateStock(
     let extraVol = 0;
     let extraMax = 0;
     let skippedVol = 0;
+    let expectedExtraVol = 0;
+    let expectedExtraLabel: string | null = null;
     // Columns that contributed to extraVol (for the worst-cluster
     // location below — the extra verdict names no location
     // without it, mirroring oopsie_worst_cluster).
@@ -2982,6 +3094,16 @@ export function validateStock(
       if (inFootprint) {
         for (const v of voidsByPart[p] ?? []) {
           if (v.skipped && voidMaskAt(v, col, nx, ny)) { skippedVol += extraLen[col] * colArea; break; }
+          // Roundover residual: extra within the void's
+          // per-column scallop/sampling cap is expected.
+          if (
+            v.expectedExtraAt && voidMaskAt(v, col, nx, ny) &&
+            extraLen[col] <= voidExpectedExtraAt(v, col, nx, ny) + tol
+          ) {
+            expectedExtraVol += extraLen[col] * colArea;
+            expectedExtraLabel = v.expectedExtraLabel ?? "expected residual";
+            break;
+          }
         }
       }
       // Extra inside a skipped hole is expected, not a failure
@@ -3007,7 +3129,12 @@ export function validateStock(
       }
       console.error(`[debug] extra part ${part.name} cols ${cnt} bbox x${x0d.toFixed(1)}..${x1d.toFixed(1)} y${y0d.toFixed(1)}..${y1d.toFixed(1)} byFillHi/extra ${[...byFill.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).join(" ")}`);
     }
-    const extraRemaining = Math.max(0, extraVol - aboveVol - skippedVol);
+    const extraRemaining = Math.max(
+      0, extraVol - aboveVol - skippedVol - expectedExtraVol);
+    if (expectedExtraVol > 0) {
+      notes.push(
+        `extra ${expectedExtraVol.toFixed(1)} mm³ ${expectedExtraLabel} — decomposed, not a failure`);
+    }
     if (extraRemaining > 0) {
       failures.push("stock_extra");
       notes.push(`extra ${extraRemaining.toFixed(1)} mm³ in the kerf/voids (max thickness ${extraMax.toFixed(2)} mm)`);
@@ -3053,7 +3180,7 @@ export function validateStock(
 
     const verdict = failures.length > 0
       ? "fail"
-      : (skippedVol > 0 || (aboveVol > 0 && postPlanNamesFacing(part.name, postPlan)))
+      : (skippedVol > 0 || expectedExtraVol > 0 || (aboveVol > 0 && postPlanNamesFacing(part.name, postPlan)))
         ? "expected_extra"
         : "pass";
     if (verdict === "fail") worst = "fail";

@@ -151,6 +151,16 @@ export type JobLayerGeometry = {
     hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
     included_angle_deg: number; apex_depth_mm: number;
   };
+  /** Modeled top outer-edge roundover
+   * (v428roundoverfly): validated est.roundover record
+   * on a roundover layer. Loops are the top contour;
+   * z_top_mm part top, z_bottom_mm roundover bottom
+   * (wall tangent, z_top-R). Absent when missing/hostile
+   * (sim fails by name, never guesses). */
+  roundover?: {
+    radius_mm: number; ball_dia_mm: number;
+    scallop_mm: number; passes: number;
+  };
 };
 
 export type LoadedJobGeometry = {
@@ -477,6 +487,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
       };
+      roundover?: {
+        radius_mm?: unknown; ball_dia_mm?: unknown;
+        scallop_mm?: unknown; passes?: unknown;
+      };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
     // finite positive width/height bounded by the layer's
@@ -531,6 +545,30 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             apex_depth_mm: csRaw.apex_depth_mm,
           }
         : undefined;
+    // Roundover record plausibility
+    // (v428roundoverfly): radius bounded by layer z
+    // span (z_top to wall tangent = R), recorded ball,
+    // scallop target range, priced pass count — else
+    // no record (sim fails by name).
+    const roRaw = est?.roundover;
+    const roundoverRec =
+      jl.operation === "roundover" &&
+      typeof roRaw?.radius_mm === "number" && Number.isFinite(roRaw.radius_mm) &&
+      roRaw.radius_mm > 0 && roRaw.radius_mm <= 1000 &&
+      roRaw.radius_mm <= zTop - floorZ + 0.01 &&
+      typeof roRaw?.ball_dia_mm === "number" && Number.isFinite(roRaw.ball_dia_mm) &&
+      roRaw.ball_dia_mm > 0 && roRaw.ball_dia_mm <= 1000 &&
+      typeof roRaw?.scallop_mm === "number" && Number.isFinite(roRaw.scallop_mm) &&
+      roRaw.scallop_mm >= 0.001 && roRaw.scallop_mm <= 0.5 &&
+      typeof roRaw?.passes === "number" && Number.isInteger(roRaw.passes) &&
+      roRaw.passes >= 2 && roRaw.passes <= 721
+        ? {
+            radius_mm: roRaw.radius_mm,
+            ball_dia_mm: roRaw.ball_dia_mm,
+            scallop_mm: roRaw.scallop_mm,
+            passes: roRaw.passes,
+          }
+        : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
     const inlayPlug =
       pairJob?.role === "plug" && est?.inlay_pair?.role === "male";
@@ -578,6 +616,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(inlayPlug ? { inlay_plug: true } : {}),
       ...(chamferRec ? { chamfer: chamferRec } : {}),
       ...(countersinkRec ? { countersink: countersinkRec } : {}),
+      ...(roundoverRec ? { roundover: roundoverRec } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

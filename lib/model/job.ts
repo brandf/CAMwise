@@ -331,7 +331,75 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover";
+
+/** Roundover ball-nose pass count (v428roundoverfly):
+ * contour levels at equal phi steps on the arc centre
+ * locus, priced from the named scallop (cusp) target.
+ * Adjacent ball passes on a convex arc of radius R
+ * leave a cusp of step^2/8 * (1/rb + 1/R) (the ball
+ * curvature and the arc curvature add), so the arc
+ * step that meets the target is
+ * sqrt(8*scallop / (1/rb + 1/R)); intervals cover the
+ * quarter arc (pi/2 * R), passes = intervals + 1 (both
+ * tangent endpoints fly). One rule for classifier,
+ * estimator and generator — never forked. Returns
+ * null on unusable inputs. */
+export function roundoverPassCount(
+  radiusMm: number,
+  ballDiaMm: number,
+  scallopMm: number,
+): { passes: number; stepoverMm: number } | null {
+  const rb = ballDiaMm / 2;
+  if (
+    !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    !Number.isFinite(rb) || rb <= 0 ||
+    !Number.isFinite(scallopMm) || scallopMm <= 0
+  ) {
+    return null;
+  }
+  const step = Math.sqrt((8 * scallopMm) / (1 / rb + 1 / radiusMm));
+  const arc = (Math.PI / 2) * radiusMm;
+  const intervals = Math.max(1, Math.ceil(arc / step));
+  return { passes: intervals + 1, stepoverMm: arc / intervals };
+}
+
+/** Roundover ball envelope (v428roundoverfly): lowest
+ * ball surface at plan distance s outside the top
+ * contour, over the recorded contour passes on the arc
+ * centre locus, capped at zTop. Infinity where no pass
+ * reaches. One rule for sim intended-floor and void —
+ * never forked. Design surface for s<=R is
+ * zTop-R+sqrt(R^2-s^2); envelope sits scallop-high
+ * above it in-band and forms the groove/ledge removal
+ * surface for s>R. */
+export function roundoverBallEnvelopeMm(
+  sMm: number,
+  radiusMm: number,
+  ballDiaMm: number,
+  passes: number,
+  zTopMm: number,
+): number {
+  const rb = ballDiaMm / 2;
+  if (
+    !Number.isFinite(sMm) || sMm < 0 ||
+    !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    !Number.isFinite(rb) || rb <= 0 ||
+    !Number.isInteger(passes) || passes < 2 ||
+    !Number.isFinite(zTopMm)
+  ) return Infinity;
+  let best = Infinity;
+  for (let i = 0; i < passes; i++) {
+    const phi = (i / (passes - 1)) * (Math.PI / 2);
+    const sc = (radiusMm + rb) * Math.sin(phi);
+    const ds = sMm - sc;
+    if (Math.abs(ds) >= rb) continue;
+    const zc = zTopMm - radiusMm + (radiusMm + rb) * Math.cos(phi);
+    const z = zc - Math.sqrt(rb * rb - ds * ds);
+    if (z < best) best = z;
+  }
+  return Math.min(zTopMm, best);
+}
 
 /** One rib/boss island inside a pocket (V4.24 slice 8): the
  * V3 per-island record shape (step_to_vcarve.py, finding-6
@@ -2378,6 +2446,30 @@ export interface LayerEstimate {
     apex_depth_mm: number;
     tool_source: string;
   };
+  /** Modeled top outer-edge roundover
+   * (v428roundoverfly): present only on a ROUNDOVER
+   * layer the opt-in classifier emitted. radius_mm is
+   * the measured uniform fillet radius; ball_dia_mm
+   * the recorded ball-nose (config / tool crib — never
+   * invented); scallop_mm the named cusp target the
+   * pass count is priced from; passes the ball-nose
+   * contour levels on the arc centre locus (phi
+   * 0..90 deg, roundoverPassCount); stepover_mm the
+   * resulting arc step between passes; contour_source
+   * names where the layer contour came from (the top
+   * face outer wire); tool_source where the ball data
+   * came from. The layer contour is the roundover's
+   * TOP edge; the wall outline is that contour expanded
+   * by radius_mm. Absent on every other layer. */
+  roundover?: {
+    radius_mm: number;
+    ball_dia_mm: number;
+    scallop_mm: number;
+    passes: number;
+    stepover_mm: number;
+    contour_source: string;
+    tool_source: string;
+  };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config
    * vcarve.inlay produced. role names the side; the male is
@@ -2803,11 +2895,12 @@ export interface PlanRestNotFlown {
  * endmill, "rough" / "finish" for the two passes of a finish
  * variant (the finish layer re-runs the profile with the
  * smallest smaller endmill and a wall allowance), "v-bit" for
- * a V-carve engraving pass (V4.16). */
+ * a V-carve engraving pass (V4.16), "ball-nose" for a
+ * roundover contour-pass layer (v428roundoverfly). */
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose";
   tool_id: string;
   seconds: number;
   allowance_mm: number;

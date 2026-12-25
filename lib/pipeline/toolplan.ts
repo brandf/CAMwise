@@ -21893,7 +21893,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, countersink: 1.7, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, countersink: 1.7, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -21903,7 +21903,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -26546,6 +26546,37 @@ export function estCountersink(L: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   );
 }
 
+/** Roundover cutting-time estimate
+ * (v428roundoverfly): the recorded ball-nose contour
+ * passes on the arc centre locus — each pass priced as
+ * the top-contour perimeter grown by its centre offset
+ * (Steiner 2*pi*s, s averaged over phi 0..90 as
+ * (R+rb)*2/pi) at the ball feed, plus one plunge to
+ * the pass tip depth (averaged R+rb-(R+rb)*2/pi+rb)
+ * and the rapid back to clearance per pass. Pass count
+ * and scallop come from the layer record (the
+ * classifier priced them from the named target); only
+ * called from the roundover branch, with the
+ * pre-check's record already validated. */
+export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const perim = L.est.perimeter_mm ?? 0;
+  const rec = L.est.roundover;
+  const R = rec?.radius_mm ?? 0;
+  const rb = (rec?.ball_dia_mm ?? tool.dia_mm) / 2;
+  const passes = Math.max(1, Math.trunc(rec?.passes ?? 1));
+  const meanOffset = ((R + rb) * 2) / Math.PI;
+  const meanTipDepth = R + rb - meanOffset;
+  const gap = clearanceGapMm(L, st);
+  return (
+    passes * ((perim + 2 * Math.PI * meanOffset) / feed +
+      (gap + meanTipDepth) / plunge +
+      (gap + meanTipDepth) / 50)
+  );
+}
+
 /** The pockets no standard endmill admits (B3, V4.25 corpus-b3):
  * too narrow to fit, and overcutting them would exceed the B24
  * limit — so they are SKIPPED, not refused. The admission test is
@@ -26891,6 +26922,25 @@ export function planTools(
     const dia = L.est.vbit_dia_mm;
     if (typeof angle !== "number" || !Number.isFinite(angle) || !(angle > 0) || angle >= 180 || typeof dia !== "number" || !Number.isFinite(dia) || !(dia > 0)) {
       return { plans: [], error: `${L.operation} layer ${L.layer} names no usable V-bit (est.vbit_angle_deg / est.vbit_dia_mm) — the bit angle and diameter are part of the design` };
+    }
+  }
+
+  // Roundover layers (v428roundoverfly): the ball is
+  // part of the design — the layer's est carries the
+  // measured radius + recorded ball diameter + priced
+  // pass count. A roundover layer naming none is
+  // unplannable: refuse with a named reason, never a
+  // guessed ball (the generator throws the same way).
+  for (const L of layers) {
+    if (L.operation !== "roundover") continue;
+    const rec = L.est.roundover;
+    if (
+      !rec ||
+      typeof rec.radius_mm !== "number" || !Number.isFinite(rec.radius_mm) || !(rec.radius_mm > 0) ||
+      typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm) || !(rec.ball_dia_mm > 0) ||
+      typeof rec.passes !== "number" || !Number.isFinite(rec.passes) || rec.passes < 1
+    ) {
+      return { plans: [], error: `roundover layer ${L.layer} names no usable roundover record (est.roundover radius/ball/passes) — the measured radius and recorded ball are part of the design` };
     }
   }
 
@@ -27697,6 +27747,21 @@ export function planTools(
             `countersink V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
             estMemo(`countersink|${li}|${tool.id}`, () => estCountersink(L, tool, st)),
           ));
+        } else if (op === "roundover") {
+          // The ball comes from the layer's est
+          // (config/crib data the classifier recorded —
+          // never a planner guess), like the chamfer
+          // branch: every candidate carries the same
+          // ball-nose for the layer. Rank 1.8: after
+          // pockets/drill/countersink, before the
+          // profile separates the part.
+          const tool = makeBallNosePlanTool(e.roundover!.ball_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "ball-nose",
+            `roundover R${pyFormatFixed(e.roundover!.radius_mm, 2)} ball-nose dia ${pyFormatFixed(e.roundover!.ball_dia_mm, 2)} mm, ${e.roundover!.passes} passes at scallop ${pyFormatFixed(e.roundover!.scallop_mm, 3)} mm`,
+            estMemo(`roundover|${li}|${tool.id}`, () => estRoundover(L, tool, st)),
+          ));
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose
           // is NOT part of the enumerated endmill sets (it never
@@ -27979,7 +28044,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

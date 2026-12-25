@@ -778,11 +778,12 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
 const CHAMFER_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg"]);
+const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
 
@@ -1293,6 +1294,54 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "roundover") {
+      // Modeled top outer-edge roundover fly
+      // (v428roundoverfly): opt-in only, sibling of
+      // chamfer/countersink. false = off; an object must
+      // name fly true/false; ball_dia_mm (the recorded
+      // ball-nose, never invented), scallop_mm (the cusp
+      // target the pass count is priced from) and
+      // radius_tolerance_mm (fillet uniformity) are
+      // range-checked — hostile values refuse by name,
+      // never clamped into a cut not asked for.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: roundover_invalid: 'roundover' must be false or an object {fly, ball_dia_mm?, scallop_mm?, radius_tolerance_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, ROUNDOVER_KEYS, new Set(["fly"]), `${where}: roundover`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: roundover_fly_invalid: 'roundover.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("ball_dia_mm" in value) {
+          const d = value["ball_dia_mm"];
+          if (!isNum(d) || d <= 0 || d > 1000) {
+            configFail(
+              `${where}: roundover_ball_dia_invalid: 'roundover.ball_dia_mm' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
+            );
+          }
+        }
+        if ("scallop_mm" in value) {
+          const t = value["scallop_mm"];
+          if (!isNum(t) || t < 0.001 || t > 0.5) {
+            configFail(
+              `${where}: roundover_scallop_invalid: 'roundover.scallop_mm' must be a scallop target in [0.001, 0.5] mm, got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("radius_tolerance_mm" in value) {
+          const t = value["radius_tolerance_mm"];
+          if (!isNum(t) || t < 0 || t > 5) {
+            configFail(
+              `${where}: roundover_radius_tolerance_invalid: 'roundover.radius_tolerance_mm' must be a number in [0, 5], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1502,6 +1551,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["countersink"] !== undefined) {
     config.countersink = validated["countersink"] as RunConfig["countersink"];
+  }
+  if (validated["roundover"] !== undefined) {
+    config.roundover = validated["roundover"] as RunConfig["roundover"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -1786,6 +1838,22 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.countersink.fly
   ) {
     base.countersink_fly = { ...prefs.countersink };
+  }
+  // Modeled top outer-edge roundover fly
+  // (v428roundoverfly): same opt-in resolution as
+  // chamfer — config file wins over preferences, absent
+  // carries no key.
+  const fileRoundover = file?.roundover;
+  if (fileRoundover !== undefined) {
+    if (fileRoundover !== false && fileRoundover.fly) {
+      base.roundover_fly = { ...fileRoundover };
+    }
+  } else if (
+    prefs?.roundover !== undefined &&
+    prefs.roundover !== false &&
+    prefs.roundover.fly
+  ) {
+    base.roundover_fly = { ...prefs.roundover };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {
