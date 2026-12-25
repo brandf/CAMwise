@@ -20,7 +20,9 @@
  * `camwise guides` (clamp boxes need the guides step; the init
  * home's T-track is a placeholder, so guides refuse there — the
  * probe borrows the parity fixture's real machine + clamp
- * inventory, the same fixture the guides verification uses) ->
+ * inventory, in-repo in server/view3d-parity-fixture.ts since
+ * v428view3dparity — it used to cp from a goals-tree home the
+ * Dec 21 cleanup archived, dying pre-Chrome) ->
  * real server -> test proxy (serves view3d-probe.html) -> headless
  * Chromium via CDP -> wait for `VIEW3D DONE:` in the title -> print
  * the probe's PASS/FAIL lines -> exit code = fail count.
@@ -112,7 +114,7 @@ async function main() {
   // from (15,6)+(144,75) to (135,6)+(15,84) on Nov 25, 2026; the
   // Nov 25 layout change moved it again to (145,6)+(15,84); the
   // V3.16 contact-balance greedy moved it to (70,6)+(125,84)).
-  await applyView3dParityFixture(HOME, REPO);
+  await applyView3dParityFixture(HOME);
   const guides = await $`bun camwise.ts guides ${jobDir} --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (guides.exitCode !== 0) {

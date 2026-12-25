@@ -49,7 +49,7 @@ describe("view3d parity fixture (v428view3dparity)", () => {
     const home = join(SCRATCH, "home");
     mkdirSync(home, { recursive: true });
     try {
-      await applyView3dParityFixture(home, REPO);
+      await applyView3dParityFixture(home);
       const machine = JSON.parse(readFileSync(join(home, "machine.json"), "utf8"));
       expect(machine.t_track.placeholder).toBe(false);
       expect(machine.t_track.slot_width_mm).toBe(8.0);
@@ -83,7 +83,7 @@ describe("view3d parity fixture (v428view3dparity)", () => {
     try {
       let err: Error | null = null;
       try {
-        await applyView3dParityFixture(join(blocker, "home"), REPO);
+        await applyView3dParityFixture(join(blocker, "home"));
       } catch (e: any) {
         err = e;
       }
