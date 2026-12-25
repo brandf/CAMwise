@@ -44,7 +44,8 @@
 // between the through floor and tabZ -> sim gouge 0, tab
 // probes pass at the capped height, cap named in the
 // layer note. Hostile: pocket floor at the through floor
-// (tab destroyed) -> tab probes still fail.
+// (tab destroyed) -> planner refuses by name
+// (v428cappedtabplanner; originally tab probes failed).
 //
 // Run: bun test lib/execution/tab_band_pocket_cap.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -67,7 +68,7 @@ function lwpolyline(layer: string, pts: [number, number][]): string {
 
 type Obj = Record<string, any>;
 
-function buildJob(pocketDepth: number): string {
+function buildJob(pocketDepth: number): { dir: string; env: Obj } {
   const dir = mkdtempSync(join(SCRATCH, "job-"));
   DIRS.push(dir);
   const outer: [number, number][] = [[0, 0], [80, 0], [80, 60], [0, 60]];
@@ -106,19 +107,21 @@ function buildJob(pocketDepth: number): string {
   };
   writeFileSync(join(dir, "job.json"), JSON.stringify(job, null, 2));
   const env = toolpathsEnvelope(dir) as Obj;
-  expect(env.ok).toBe(true);
-  job["toolpaths"] = env.toolpaths;
-  const blob = JSON.stringify(job);
-  writeFileSync(join(dir, "job.json"), blob);
-  writeFileSync(join(dir, "manifest.json"), blob);
-  return dir;
+  if (env.ok) {
+    job["toolpaths"] = env.toolpaths;
+    const blob = JSON.stringify(job);
+    writeFileSync(join(dir, "job.json"), blob);
+    writeFileSync(join(dir, "manifest.json"), blob);
+  }
+  return { dir, env };
 }
 
 describe("tab band capped by overlapping pocket floor", () => {
   test("pocket floor between through floor and tabZ: gouge 0, tab probes pass capped", () => {
     // Pocket floor z=2, through floor 0, tabZ 3: the tab
     // that exists is 0..2, flush with the pocket floor.
-    const dir = buildJob(7);
+    const { dir, env } = buildJob(7);
+    expect(env.ok).toBe(true);
     const body = simVerifyEnvelope(dir) as Obj;
     const through = body.layers.find((l: Obj) => l.layer === "THROUGH_CUT");
     expect(body.global.gouge_columns).toBe(0);
@@ -128,11 +131,15 @@ describe("tab band capped by overlapping pocket floor", () => {
     expect(through.note).toContain("capped");
   }, 120_000);
 
-  test("hostile: pocket floor at the through floor destroys the tab, probes still fail", () => {
-    const dir = buildJob(9);
-    const body = simVerifyEnvelope(dir) as Obj;
-    const through = body.layers.find((l: Obj) => l.layer === "THROUGH_CUT");
-    expect(body.ok).not.toBe(true);
-    expect(through.failed).toBeGreaterThan(0);
+  test("hostile: pocket floor at the through floor destroys the tab — planner refuses by name", () => {
+    // v428cappedtabplanner supersedes the probe-failure
+    // expectation: generation itself refuses a destroyed
+    // tab (physical thickness 0) instead of emitting
+    // toolpaths the sim then fails.
+    const { env } = buildJob(9);
+    expect(env.ok).toBe(false);
+    expect(env.error).toBe("tab_destroyed_by_overlapping_cut");
+    expect(env.message).toContain("THROUGH_CUT");
+    expect(env.message).toContain("remedy");
   }, 120_000);
 });

@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -658,12 +658,51 @@ function tabSpans(total: number, count: number, length: number): [number, number
 // Shifting changes no lift/drop count, so no estimate moves; a
 // dropped tab leaves the estimator pricing one lift/drop pair
 // (~2*thickness/plunge) the generator no longer flies.
+//
+// Capped tabs (v428cappedtabplanner): a tab slot can lie on
+// material another cut already thinned — a top pocket /
+// through-cut / drill floor below tabZ, or a side-B bottom
+// pocket whose remaining web (part top - depth) is thinner
+// than the tab band (kookabus P02 THROUGH_CUT inside
+// SIDE_B_POCKET_D9.90: nominal 3 mm, physical web 2.00 mm).
+// The lift rides in cavity air; the tab that exists is
+// capped at the overlapping cut's floor. Placement therefore
+// also prices remaining material thickness at the tab probes
+// (centre ± length/4, the verifier's own sampling) against
+// every same-part cap surface: a capped even centre shifts
+// by the smallest offset to a full-thickness clear site; with
+// no full site it takes the thickest clear site in bound
+// (ties: smallest shift, + before -, deterministic) and the
+// caller flags it by name; a cap at/below the profile floor
+// (physical 0) is reported for refusal. Uncapped even
+// centres never move and no cap surface means the search is
+// exactly the pre-existing clear-only one (byte-identical).
+export type TabCapSurface = {
+  layer: string;
+  /** Tab-band top cap in generator Z: material above this
+   *  is already cut away where `contains` holds. */
+  capZ: number;
+  contains: (p: Pt) => boolean;
+};
+export type TabPlacementReport = {
+  centre: number;
+  evenCentre: number;
+  /** Physical thickness at the placed centre (mm). */
+  physical: number;
+  /** Physical thickness at the even centre (mm). */
+  evenPhysical: number;
+  /** Layer capping the placed centre, or the even centre
+   *  when relocation escaped the cap; null when uncapped. */
+  capLayer: string | null;
+  relocated: boolean;
+};
 function placedTabSpans(
   contours: { segs: Seg[]; perim: number }[],
   tabCounts: number[],
   length: number,
   toolR: number,
-): [number, number][][] {
+  cap: { zBot: number; thickness: number; surfaces: TabCapSurface[] } | null = null,
+): { spans: [number, number][][]; reports: TabPlacementReport[][] } {
   const step = Math.min(0.25, Math.max(0.02, toolR / 2));
   const samples = contours.map((c) => {
     const pts: Pt[] = [];
@@ -710,32 +749,81 @@ function placedTabSpans(
     }
     return true;
   };
-  return contours.map((c, ci) => {
+  const thick = cap?.thickness ?? 0;
+  const surfaces = cap
+    ? cap.surfaces.filter((s) => s.capZ < cap.zBot + thick - 1e-9)
+    : [];
+  const physicalAt = (ci: number, centre: number): { physical: number; capLayer: string | null } => {
+    if (!cap || !surfaces.length) return { physical: thick, capLayer: null };
+    let capMin = Infinity;
+    let capLayer: string | null = null;
+    for (const s of [centre - length / 4, centre, centre + length / 4]) {
+      const p = pointAtArc(contours[ci]!.segs, s);
+      for (const surf of surfaces) {
+        if (surf.capZ < capMin && surf.contains(p)) {
+          capMin = surf.capZ;
+          capLayer = surf.layer;
+        }
+      }
+    }
+    const physical = Math.max(0, Math.min(thick, capMin - cap.zBot));
+    return { physical, capLayer: physical < thick - 1e-9 ? capLayer : null };
+  };
+  const spansOut: [number, number][][] = [];
+  const reportsOut: TabPlacementReport[][] = [];
+  contours.forEach((c, ci) => {
     const count = tabCounts[ci] ?? 0;
     const spans = tabSpans(c.perim, count, length);
-    if (!spans.length) return spans;
+    if (!spans.length) { spansOut.push(spans); reportsOut.push([]); return; }
     const spacing = count > 0 ? c.perim / count : c.perim;
     const maxShift = Math.max(0, spacing / 2 - length / 2);
     const shiftStep = Math.max(0.25, length / 20);
     const out: [number, number][] = [];
+    const reports: TabPlacementReport[] = [];
     for (const [s0, s1] of spans) {
       const centre = (s0 + s1) / 2;
-      if (clear(ci, centre)) { out.push([s0, s1]); continue; }
-      let placed: [number, number] | null = null;
+      const even = physicalAt(ci, centre);
+      const evenClear = clear(ci, centre);
+      if (evenClear && even.physical >= thick - 1e-9) {
+        out.push([s0, s1]);
+        reports.push({ centre, evenCentre: centre, physical: even.physical, evenPhysical: even.physical, capLayer: null, relocated: false });
+        continue;
+      }
+      let placed: { centre: number; physical: number; capLayer: string | null } | null = null;
+      let best: { centre: number; physical: number; capLayer: string | null } | null = null;
       for (let k = 1; k * shiftStep <= maxShift + 1e-9 && !placed; k++) {
         for (const delta of [k * shiftStep, -k * shiftStep]) {
           const cand = centre + delta;
           if (cand < length / 2 || cand > c.perim - length / 2) continue;
-          if (clear(ci, cand)) {
-            placed = [cand - length / 2, cand + length / 2];
+          if (!clear(ci, cand)) continue;
+          const phys = physicalAt(ci, cand);
+          if (phys.physical >= thick - 1e-9) {
+            placed = { centre: cand, physical: phys.physical, capLayer: even.capLayer };
             break;
+          }
+          if (!best || phys.physical > best.physical + 1e-9) {
+            best = { centre: cand, physical: phys.physical, capLayer: phys.capLayer };
           }
         }
       }
-      if (placed) out.push(placed);
+      const chosen = placed
+        ?? (best && (!evenClear || best.physical > even.physical + 1e-9) ? best : null)
+        ?? (evenClear ? { centre, physical: even.physical, capLayer: even.capLayer } : null);
+      if (chosen) {
+        out.push([chosen.centre - length / 2, chosen.centre + length / 2]);
+        reports.push({
+          centre: chosen.centre, evenCentre: centre,
+          physical: chosen.physical, evenPhysical: even.physical,
+          capLayer: chosen.capLayer,
+          relocated: Math.abs(chosen.centre - centre) > 1e-9,
+        });
+      }
     }
-    return out.sort((a, b) => a[0] - b[0]);
+    const order = out.map((_, i) => i).sort((a, b) => out[a]![0] - out[b]![0]);
+    spansOut.push(order.map((i) => out[i]!));
+    reportsOut.push(order.map((i) => reports[i]!));
   });
+  return { spans: spansOut, reports: reportsOut };
 }
 // Extend each tab span by one tool radius on both sides, splitting
 // across the contour start when the extension wraps. The tool must
@@ -5916,7 +6004,7 @@ function distributeTabs(perims: number[], count: number, length: number): number
   return out;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null): ToolpathEntry[] {
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null, capSurfaces: TabCapSurface[] = []): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "profile");
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
@@ -6082,9 +6170,49 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // see placedTabSpans) — the one span set every consumer below
   // (positions record, bottom traversal, finish mapping) reads,
   // so the declared tabs are the tabs actually flown.
-  const placedSpans: [number, number][][] = useTabs
-    ? placedTabSpans(contours, tabCounts, plan.tabs!.length_mm, toolR)
-    : contours.map(() => []);
+  const placed = useTabs
+    ? placedTabSpans(contours, tabCounts, plan.tabs!.length_mm, toolR,
+        { zBot, thickness: tabThick, surfaces: capSurfaces })
+    : { spans: contours.map(() => [] as [number, number][]), reports: contours.map(() => [] as TabPlacementReport[]) };
+  const placedSpans: [number, number][][] = placed.spans;
+  // Capped-tab accounting (v428cappedtabplanner): a placed
+  // tab whose physical thickness is 0 does not exist — the
+  // slug/part is released mid-cut — so refuse by name; a
+  // thinner-than-nominal tab is flagged by name with the
+  // measured thickness and remedy; a cap-driven relocation
+  // to full-thickness material is noted. Notes ride the
+  // bottom (tabs) entry; uncapped jobs gain no note and no
+  // placement change.
+  const tabNotes: string[] = [];
+  if (useTabs) {
+    const reports = placed.reports.flat();
+    const destroyed = reports.filter((r) => r.physical <= 1e-9);
+    if (destroyed.length) {
+      const layers = [...new Set(destroyed.map((r) => r.capLayer ?? "?"))].join(", ");
+      fail("tab_destroyed_by_overlapping_cut",
+        `${layer.layer}: ${destroyed.length} tab(s) destroyed by overlapping cut ${layers} — ` +
+        `physical tab thickness 0 mm vs nominal ${tabThick} mm at every site within the tab spacing along the profile; ` +
+        `the tabbed piece would release mid-cut. remedy: shallow the overlapping cut, move the profile, ` +
+        `or disable tabs for this layer and hold the piece another way`);
+    }
+    const relocated = reports.filter((r) => r.relocated && r.evenPhysical < tabThick - 1e-9 && r.physical >= tabThick - 1e-9);
+    if (relocated.length) {
+      const layers = [...new Set(relocated.map((r) => r.capLayer ?? "?"))].join(", ");
+      const worst = Math.min(...relocated.map((r) => r.evenPhysical));
+      tabNotes.push(
+        `tab relocated: ${relocated.length} tab(s) on ${layer.layer} moved along the profile to full-thickness material ` +
+        `(even centre capped by ${layers} to ${worst.toFixed(2)} mm physical vs nominal ${tabThick} mm)`);
+    }
+    const capped = reports.filter((r) => r.physical < tabThick - 1e-9);
+    if (capped.length) {
+      const layers = [...new Set(capped.map((r) => r.capLayer ?? "?"))].join(", ");
+      const worst = Math.min(...capped.map((r) => r.physical));
+      tabNotes.push(
+        `capped tab: ${capped.length} tab(s) on ${layer.layer} physical thickness ${worst.toFixed(2)} mm vs nominal ${tabThick} mm ` +
+        `(capped by ${layers}; no full-thickness site within the tab spacing along the profile) — ` +
+        `remedy: lengthen or add tabs, shallow the overlapping cut, or accept the thinner tab explicitly`);
+    }
+  }
   const tabPositions: { loop: number; s_mm: number }[] = [];
   // Guarded: tabSpans reads plan.tabs.length_mm as an argument, so
   // the loop must not run when the plan carries no tabs at all —
@@ -6143,9 +6271,12 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // allowance_by_loop_mm is a pocket-outer-loop form; on a
       // profile entry it is ignored — noted, never silent
       // (v426allowancebyloopbogus). Geometry unchanged.
-      notes: li === 0 && plan.allowance_by_loop_mm !== undefined
-        ? [`allowance_by_loop_mm ignored on profile entry: scalar allowance ${allowance} mm`]
-        : [],
+      notes: [
+        ...(li === 0 && plan.allowance_by_loop_mm !== undefined
+          ? [`allowance_by_loop_mm ignored on profile entry: scalar allowance ${allowance} mm`]
+          : []),
+        ...(isBottom ? tabNotes : []),
+      ],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
       ...(roughRisks ? { tear_out_risks: roughRisks } : {}),
     };
@@ -7278,6 +7409,65 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       return out;
     };
+    // Capped-tab cap surfaces (v428cappedtabplanner): every
+    // OTHER flown same-part cut that can thin the material
+    // under a profile's tab slot, as a generator-Z cap on the
+    // tab band where the tab probe lies inside it. Top
+    // pocket / through-cut / drill floors cap at their floor;
+    // side-B bottom pockets/drills cap at the remaining web
+    // (part top - depth). Outer profiles (interior is part
+    // material), facing, vcarve and finish (sloped) never cap.
+    // A flip-refused bottom cut is not flown, so it cannot cap.
+    const flownLayers = new Set(planLayers.map((l) => l.layer));
+    const capLoopPts = new Map<string, { pts: Pt[]; x0: number; y0: number; x1: number; y1: number }[]>();
+    const capSurfacesFor = (jl: JobLayer, part: JobPart): TabCapSurface[] => {
+      const out: TabCapSurface[] = [];
+      for (const other of layers) {
+        if (other.layer === jl.layer || !flownLayers.has(other.layer)) continue;
+        if ((other.part ?? null) !== (jl.part ?? null)) continue;
+        if (other.layer.startsWith("FLIP_REGISTRATION") || other.layer.startsWith("GUIDE")) continue;
+        const otherTop = (other.part ? partByName.get(other.part)?.top_z : undefined) ?? part.top_z;
+        const bottom = other.side === "bottom";
+        if (bottom && sideBMode !== "two-sided") continue;
+        if (other.operation === "pocket" && bottom) {
+          const capZ = part.top_z - other.cut_depth;
+          const outline = other.outline_mm;
+          const fp = other.footprint_mm;
+          if (outline) {
+            out.push({ layer: other.layer, capZ, contains: (p) => pointInBottomOutline(p.x, p.y, outline) });
+          } else if (fp && fp.length === 4) {
+            out.push({ layer: other.layer, capZ, contains: (p) => p.x >= fp[0] && p.x <= fp[2] && p.y >= fp[1] && p.y <= fp[3] });
+          }
+        } else if ((other.operation === "drill" || other.operation === "bore") && other.centres?.length && other.diameter) {
+          const capZ = bottom ? part.top_z - other.cut_depth : otherTop - other.start_depth - other.cut_depth;
+          const r = other.diameter / 2;
+          const centres = other.centres;
+          out.push({ layer: other.layer, capZ, contains: (p) => centres.some(([x, y]) => Math.hypot(p.x - x, p.y - y) <= r) });
+        } else if (!bottom && (other.operation === "pocket" || (other.operation === "profile" && /THROUGH_CUT/.test(other.layer)))) {
+          const capZ = otherTop - other.start_depth - other.cut_depth;
+          if (!capLoopPts.has(other.layer)) {
+            capLoopPts.set(other.layer, (loopsByLayer.get(other.layer) ?? [])
+              .filter((l) => l.closed)
+              .map((l) => {
+                const pts = loopPoints(l);
+                return {
+                  pts,
+                  x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)),
+                  x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)),
+                };
+              }));
+          }
+          const loops = capLoopPts.get(other.layer)!;
+          if (loops.length) {
+            out.push({
+              layer: other.layer, capZ,
+              contains: (p) => loops.some((l) => p.x >= l.x0 && p.x <= l.x1 && p.y >= l.y0 && p.y <= l.y1 && pointInLoop(p, l.pts)),
+            });
+          }
+        }
+      }
+      return out;
+    };
     // F13: one entry per pocket layer (per pass) where a step
     // overcut fired; the section gains a step_overcut array only
     // when non-empty, so jobs without an overcut keep a
@@ -7417,7 +7607,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
       else if (pl.operation === "profile") {
-        made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain);
+        made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part));
         if (sideBMode === "two-sided" && pl.side === "B" && sheet) {
           // Profile-last on side B: mirror the whole
           // profile (tabs included) into the flipped frame.
