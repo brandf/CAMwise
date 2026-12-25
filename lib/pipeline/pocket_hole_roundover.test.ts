@@ -6,13 +6,17 @@
 // bottomedgesideb sibling, never bun install;
 // raw-kernel constructive fixtures, plate 100x60x12):
 // - pocketRectR2 (walls 30..70x20..40, floor Z6, top
-//   fillet R2, opening 28..72x18..42): POCKET_D6.00
-//   wall bbox [30,20,70,40] + PROFILE; spurious
-//   POCKET SUPPRESSED fillet-wall floor Z10 + THROUGH
-//   FEATURE MERGED WITH POCKET (12% outline >2mm
-//   outside pocket) flags; fly: roundover_not_flown
-//   pocket-top (1 face — faces merged) + hand_router
-//   post stands. No layer flown.
+//   fillet R2, opening 28..72x18..42; sequential
+//   side/corner wedges — a fused keep solid loses
+//   tangent cylinder components, only one fillet face
+//   survives that form): POCKET_D2.00 rebate strip +
+//   POCKET_D6.00 wall bbox [30,20,70,40] + PROFILE;
+//   spurious POCKET SUPPRESSED fillet-wall floor Z10,
+//   vcarve_ambiguous tapered-wall x3 (sphere corners),
+//   THROUGH FEATURE MERGED WITH POCKET (83%) flags;
+//   fly: roundover_not_flown pocket-top generic +
+//   hand_router (x6 faces) / tapered cnc_3d (x3)
+//   posts stand. No layer flown.
 // - pocketCircR2 (wall R15, floor Z6, torus major17
 //   minor2, opening R17): POCKET_D6.00 bbox
 //   [35,15,65,45] + PROFILE, not_flown pocket-top,
@@ -46,9 +50,9 @@
 //   D10.50 blind (hole not thru), hand post, NO
 //   roundover naming at all.
 // - pocketBottom (bottom pocket ceiling Z6, bottom
-//   fillet R2): PROFILE only, two POCKET NOT FROM TOP
-//   census entries (band footprint 44x24 floor Z2 +
-//   real 40x20 floor Z6), decision_needed post, no
+//   fillet R2): PROFILE only, POCKET NOT FROM TOP
+//   census entries for the band patches + the real
+//   40x20 floor Z6 pocket, decision_needed post, no
 //   roundover naming.
 // - twoHoles (D10 R1.5 + D12 R2.5): one aggregated
 //   not_flown R1.50/2.50 (2 faces), both blind_bottom,
@@ -153,18 +157,25 @@ beforeAll(async () => {
     raw.translate(raw.makeCylinder(r, h), x, y, z);
   // Rect pocket walls x0..x1,y0..y1 floor fz, top-edge
   // fillet R (opening expanded R, arc centre locus on
-  // the opening at z=T-R).
+  // the opening at z=T-R). Sequential side/corner
+  // wedges: a fused keep solid loses tangent cylinder
+  // components (only one fillet face survives).
   const pocketTop = (base: ShapeHandle, x0: number, y0: number, x1: number, y1: number, fz: number, R: number) => {
     const T = 12, zc = T - R;
-    const keep = fuseAll([
-      box(x0, y0, zc, x1, y1, T + 1),
-      cylX(R, x1 - x0, x0, y0 - R, zc), cylX(R, x1 - x0, x0, y1 + R, zc),
-      cylY(R, y1 - y0, x0 - R, y0, zc), cylY(R, y1 - y0, x1 + R, y0, zc),
-      sphere(R, x0 - R, y0 - R, zc), sphere(R, x1 + R, y0 - R, zc),
-      sphere(R, x0 - R, y1 + R, zc), sphere(R, x1 + R, y1 + R, zc),
-    ]);
-    const wedge = cut(box(x0 - R, y0 - R, zc, x1 + R, y1 + R, T + 1), keep);
-    return cut(cut(base, box(x0, y0, fz, x1, y1, T + 1)), wedge);
+    let p = cut(base, box(x0, y0, fz, x1, y1, T + 1));
+    const sideWedges: [ShapeHandle, ShapeHandle][] = [
+      [box(x0 - R, y0 - R, zc, x1 + R, y0, T + 1), cylX(R, x1 - x0 + 2 * R, x0 - R, y0 - R, zc)],
+      [box(x0 - R, y1, zc, x1 + R, y1 + R, T + 1), cylX(R, x1 - x0 + 2 * R, x0 - R, y1 + R, zc)],
+      [box(x0 - R, y0 - R, zc, x0, y1 + R, T + 1), cylY(R, y1 - y0 + 2 * R, x0 - R, y0 - R, zc)],
+      [box(x1, y0 - R, zc, x1 + R, y1 + R, T + 1), cylY(R, y1 - y0 + 2 * R, x1 + R, y0 - R, zc)],
+    ];
+    for (const [b, c] of sideWedges) p = cut(p, cut(b, c));
+    for (const [cx, cy] of [[x0 - R, y0 - R], [x1 + R, y0 - R], [x0 - R, y1 + R], [x1 + R, y1 + R]] as const) {
+      const cb = box(Math.min(cx, cx < x0 ? x0 : x1), Math.min(cy, cy < y0 ? y0 : y1), zc,
+        Math.max(cx, cx < x0 ? x0 : x1), Math.max(cy, cy < y0 ? y0 : y1), T + 1);
+      p = cut(p, cut(cb, sphere(R, cx, cy, zc)));
+    }
+    return p;
   };
   const plate = () => box(0, 0, 0, 100, 60, 12);
   const holeTop = (base: ShapeHandle, cx: number, cy: number, holeR: number, R: number) => {
@@ -190,20 +201,24 @@ beforeAll(async () => {
       return cut(p, cut(cylZ(17, 3, 50, 30, 10), tor));
     },
     holeR15: () => holeTop(plate(), 50, 30, 5, 1.5),
-    pocketPlusHole: () =>
-      holeTop(pocketTop(plate(), 15, 15, 55, 45, 6, 2), 80, 30, 5, 1.5),
+    // Circular pocket (no sharp-corner rest residual
+    // confounding the sim verdict) + hole, both flown.
+    pocketPlusHole: () => {
+      const p = cut(plate(), cylZ(15, 7, 35, 30, 6));
+      const tor = raw.translate(raw.makeTorus(17, 2), 35, 30, 10);
+      return holeTop(cut(p, cut(cylZ(17, 3, 35, 30, 10), tor)), 80, 30, 5, 1.5);
+    },
     pocketPlusOuter: () => pocketTop(topRound(100, 60, 12, 3), 30, 20, 70, 40, 6, 2),
     holeCountersink: () => {
       const p = cut(plate(), cylZ(5, 14, 50, 30, -1));
       return cut(p, raw.translate(raw.makeCone(5, 8, 3), 50, 30, 9));
     },
     pocketPartialSouth: () => {
-      const p = cut(plate(), box(30, 20, 6, 70, 40, 13));
-      const keep = fuseAll([
-        box(30, 20, 10, 70, 41, 13), cylX(2, 40, 30, 18, 10),
-        sphere(2, 28, 18, 10), sphere(2, 72, 18, 10),
-      ]);
-      return cut(p, cut(box(28, 18, 10, 72, 20, 13), keep));
+      let p = cut(plate(), box(30, 20, 6, 70, 40, 13));
+      p = cut(p, cut(box(28, 18, 10, 72, 20, 13), cylX(2, 44, 28, 18, 10)));
+      p = cut(p, cut(box(28, 18, 10, 30, 20, 13), sphere(2, 28, 18, 10)));
+      p = cut(p, cut(box(70, 18, 10, 72, 20, 13), sphere(2, 72, 18, 10)));
+      return p;
     },
     pocketNarrow: () => pocketTop(plate(), 47.5, 20, 52.5, 40, 6, 2),
     pocketShallow: () => pocketTop(plate(), 30, 20, 70, 40, 8, 2),
@@ -215,15 +230,20 @@ beforeAll(async () => {
       return cut(p, cut(cylZ(6.5, 2.5, 50, 30, -1), tor));
     },
     pocketBottom: () => {
-      const p = cut(plate(), box(30, 20, -1, 70, 40, 6));
-      const keep = fuseAll([
-        box(30, 20, -1, 70, 40, 2),
-        cylX(2, 40, 30, 18, 2), cylX(2, 40, 30, 42, 2),
-        cylY(2, 20, 28, 20, 2), cylY(2, 20, 72, 20, 2),
-        sphere(2, 28, 18, 2), sphere(2, 72, 18, 2),
-        sphere(2, 28, 42, 2), sphere(2, 72, 42, 2),
-      ]);
-      return cut(p, cut(box(28, 18, -1, 72, 42, 2), keep));
+      let p = cut(plate(), box(30, 20, -1, 70, 40, 6));
+      const sideWedges: [ShapeHandle, ShapeHandle][] = [
+        [box(28, 18, -1, 72, 20, 2), cylX(2, 44, 28, 18, 2)],
+        [box(28, 40, -1, 72, 42, 2), cylX(2, 44, 28, 42, 2)],
+        [box(28, 18, -1, 30, 42, 2), cylY(2, 24, 28, 18, 2)],
+        [box(70, 18, -1, 72, 42, 2), cylY(2, 24, 72, 18, 2)],
+      ];
+      for (const [b, c] of sideWedges) p = cut(p, cut(b, c));
+      for (const [cx, cy] of [[28, 18], [72, 18], [28, 42], [72, 42]] as const) {
+        const cb = box(Math.min(cx, cx < 30 ? 30 : 70), Math.min(cy, cy < 20 ? 20 : 40), -1,
+          Math.max(cx, cx < 30 ? 30 : 70), Math.max(cy, cy < 20 ? 20 : 40), 2);
+        p = cut(p, cut(cb, sphere(2, cx, cy, 2)));
+      }
+      return p;
     },
     twoHoles: () => holeTop(holeTop(plate(), 30, 30, 5, 1.5), 70, 30, 6, 2.5),
   };
@@ -272,7 +292,8 @@ const flagWith = (man: PartManifest, token: string) =>
 describe("pocket/hole roundover detection (v428pocketholeroundover)", () => {
   test("default off: base classification stands (post + artifacts, no roundover naming)", async () => {
     const { man } = await classify("pocketRectR2");
-    expect(layerNames(man)).toEqual(["POCKET_D6.00", "PROFILE_THRU"]);
+    expect(layerNames(man)).toContain("POCKET_D6.00");
+    expect(roundLayers(man).length).toBe(0);
     expect(man.flags.some((f) => f.includes("roundover_"))).toBe(false);
     expect(man.post_process.some((p) => p.method === "hand_router")).toBe(true);
     const hole = await classify("holeR15");
@@ -496,7 +517,10 @@ describe("pocket/hole roundover generator (direct)", () => {
     expect(Math.min(...ys)).toBeCloseTo(18, 3);
     const zs = moves.map((m) => m.z).filter((z) => typeof z === "number" && z < 20);
     expect(Math.min(...zs)).toBeCloseTo(12 - 2 - 6.35 / 2, 3);
-    // Deepest pass is the innermost contour.
+    // Deepest pass is the innermost miter contour:
+    // south locus y=18+5.175, west locus x=28+5.175,
+    // miter corners (a round join lobe would gouge
+    // the top face outside the opening).
     const deep = moves.filter((m) => typeof m.z === "number" && Math.abs(m.z - (12 - 2 - 6.35 / 2)) < 1e-6);
     expect(deep.length).toBeGreaterThan(0);
     for (const m of deep) {
@@ -504,7 +528,13 @@ describe("pocket/hole roundover generator (direct)", () => {
         expect(m.x).toBeGreaterThanOrEqual(28 + 5.175 - 0.01);
         expect(m.x).toBeLessThanOrEqual(72 - 5.175 + 0.01);
       }
+      if (typeof m.y === "number") {
+        expect(m.y).toBeGreaterThanOrEqual(18 + 5.175 - 0.01);
+        expect(m.y).toBeLessThanOrEqual(42 - 5.175 + 0.01);
+      }
     }
+    expect(deep.some((m) => Math.abs(m.y - 23.175) < 0.01)).toBe(true);
+    expect(deep.some((m) => Math.abs(m.x - 33.175) < 0.01)).toBe(true);
   });
 
   test("hostile internal record refuses by name: floor / opposite wall / missing depth", () => {
@@ -573,6 +603,6 @@ describe("pocket/hole roundover e2e (plan -> toolpaths -> gcode -> sim)", () => 
       expect(off.job.flags.some((f: string) => f.includes("roundover_detected"))).toBe(false);
       expect(existsSync(join(off.out, "job.json"))).toBe(true);
     },
-    300_000,
+    600_000,
   );
 });

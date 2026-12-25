@@ -206,17 +206,25 @@ beforeAll(async () => {
     },
     // Pocket top-edge fillet R2 (opening 28..72x18..42
     // at top, walls 30..70x20..40, floor Z6).
+    // Sequential side/corner wedges (a fused keep
+    // solid loses tangent cylinder components — only
+    // one fillet face survived the original form;
+    // v428pocketholeroundover).
     pocketTop: () => {
-      const keep = fuseAll([
-        box(30, 20, 10, 70, 40, 13),
-        cylX(2, 40, 30, 18, 10), cylX(2, 40, 30, 42, 10),
-        cylY(2, 20, 28, 20, 10), cylY(2, 20, 72, 20, 10),
-        sphere(2, 28, 18, 10), sphere(2, 72, 18, 10),
-        sphere(2, 28, 42, 10), sphere(2, 72, 42, 10),
-      ]);
-      const wedge = cut(box(28, 18, 10, 72, 42, 13), keep);
-      const p = cut(box(0, 0, 0, 100, 60, 12), box(30, 20, 6, 70, 40, 13));
-      return cut(p, wedge);
+      let p = cut(box(0, 0, 0, 100, 60, 12), box(30, 20, 6, 70, 40, 13));
+      const sides: [ShapeHandle, ShapeHandle][] = [
+        [box(28, 18, 10, 72, 20, 13), cylX(2, 44, 28, 18, 10)],
+        [box(28, 40, 10, 72, 42, 13), cylX(2, 44, 28, 42, 10)],
+        [box(28, 18, 10, 30, 42, 13), cylY(2, 24, 28, 18, 10)],
+        [box(70, 18, 10, 72, 42, 13), cylY(2, 24, 72, 18, 10)],
+      ];
+      for (const [b, c] of sides) p = cut(p, cut(b, c));
+      for (const [cx, cy] of [[28, 18], [72, 18], [28, 42], [72, 42]] as const) {
+        const cb = box(Math.min(cx, cx < 30 ? 30 : 70), Math.min(cy, cy < 20 ? 20 : 40), 10,
+          Math.max(cx, cx < 30 ? 30 : 70), Math.max(cy, cy < 20 ? 20 : 40), 13);
+        p = cut(p, cut(cb, sphere(2, cx, cy, 10)));
+      }
+      return p;
     },
     // Hole top-edge fillet R2 (D10 hole, torus major 7
     // minor 2 at z=10, opening D14 at top).
@@ -411,21 +419,27 @@ describe("roundover detection (v428roundoverfly)", () => {
     ).toBe(false);
   }, 60_000);
 
-  test("pocket-top fillet: NOT FLOWN named by location, pocket stands", async () => {
+  // v428pocketholeroundover: pocket-top / hole-edge
+  // rings now fly opt-in (full leg in
+  // pocket_hole_roundover.test.ts).
+  test("pocket-top fillet: flown as ROUNDOVER_POCKET, pocket stands", async () => {
     const { man } = await classify("pocketTop", FLY);
-    expect(roundLayer(man)).toBeUndefined();
-    const flag = flagWith(man, "roundover_not_flown");
-    expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toContain("pocket");
+    const ro = roundLayer(man);
+    expect(ro).toBeDefined();
+    expect(ro!.layer).toContain("ROUNDOVER_POCKET");
+    expect(ro!.est.roundover.edge).toBe("pocket_top");
+    expect(flagWith(man, "roundover_detected")!.toLowerCase()).toContain("pocket");
     expect(layerNames(man)).toContain("POCKET_D6.00");
   }, 60_000);
 
-  test("hole-edge fillet: NOT FLOWN named by location", async () => {
+  test("hole-edge fillet: flown as ROUNDOVER_HOLE, drill thru", async () => {
     const { man } = await classify("holeTop", FLY);
-    expect(roundLayer(man)).toBeUndefined();
-    const flag = flagWith(man, "roundover_not_flown");
-    expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toContain("hole");
+    const ro = roundLayer(man);
+    expect(ro).toBeDefined();
+    expect(ro!.layer).toContain("ROUNDOVER_HOLE");
+    expect(ro!.est.roundover.edge).toBe("hole");
+    expect(flagWith(man, "roundover_detected")!.toLowerCase()).toContain("hole");
+    expect(layerNames(man)).toContain("DRILL_D10.00_THRU");
   }, 60_000);
 
   test("partial-edge roundover: ambiguous named, no layer guessed", async () => {

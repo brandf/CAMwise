@@ -164,17 +164,24 @@ export type JobLayerGeometry = {
     hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
     included_angle_deg: number; apex_depth_mm: number;
   };
-  /** Modeled outer-edge roundover (v428roundoverfly
-   * top, v428bottomedgesideb bottom): validated
-   * est.roundover record on a roundover layer. Loops
-   * are the edge contour (mirrored for a bottom
-   * roundover on side B); z_top_mm is the face plane
-   * the roundover meets. Absent when missing/hostile
-   * (sim fails by name, never guesses). */
+  /** Modeled edge roundover (v428roundoverfly top,
+   * v428bottomedgesideb bottom,
+   * v428pocketholeroundover pocket-top/hole-edge):
+   * validated est.roundover record on a roundover
+   * layer. Loops are the edge contour (mirrored for a
+   * bottom roundover on side B; the opening contour
+   * for an internal edge, design arc inside it);
+   * z_top_mm is the face plane the roundover meets.
+   * Internal records carry measured depth/clearance
+   * (+ through for a thru hole). Absent when
+   * missing/hostile (sim fails by name, never
+   * guesses). */
   roundover?: {
     radius_mm: number; ball_dia_mm: number;
     scallop_mm: number; passes: number;
-    edge?: "top" | "bottom";
+    edge?: "top" | "bottom" | "pocket_top" | "hole";
+    depth_mm?: number; clearance_mm?: number;
+    through?: boolean;
   };
 };
 
@@ -508,6 +515,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
+        depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
       };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
@@ -605,8 +613,14 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // (v428roundoverfly): radius bounded by layer z
     // span (z_top to wall tangent = R), recorded ball,
     // scallop target range, priced pass count — else
-    // no record (sim fails by name).
+    // no record (sim fails by name). Internal edges
+    // (v428pocketholeroundover) must also carry a
+    // measured depth past the wall tangent with the
+    // groove clearing the floor (unless thru) and a
+    // clearance wider than the ball — a hostile
+    // internal record is no record.
     const roRaw = est?.roundover;
+    const roInternal = roRaw?.edge === "pocket_top" || roRaw?.edge === "hole";
     const roundoverRec =
       jl.operation === "roundover" &&
       typeof roRaw?.radius_mm === "number" && Number.isFinite(roRaw.radius_mm) &&
@@ -617,14 +631,32 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       typeof roRaw?.scallop_mm === "number" && Number.isFinite(roRaw.scallop_mm) &&
       roRaw.scallop_mm >= 0.001 && roRaw.scallop_mm <= 0.5 &&
       typeof roRaw?.passes === "number" && Number.isInteger(roRaw.passes) &&
-      roRaw.passes >= 2 && roRaw.passes <= 721
+      roRaw.passes >= 2 && roRaw.passes <= 721 &&
+      (roRaw.edge === undefined || roRaw.edge === "top" ||
+        roRaw.edge === "bottom" || roInternal) &&
+      (!roInternal || (
+        typeof roRaw.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
+        roRaw.depth_mm > roRaw.radius_mm && roRaw.depth_mm <= 1000 &&
+        typeof roRaw.clearance_mm === "number" && Number.isFinite(roRaw.clearance_mm) &&
+        roRaw.clearance_mm > roRaw.ball_dia_mm && roRaw.clearance_mm <= 1000 &&
+        (roRaw.through === true ||
+          (roRaw.through === undefined &&
+            roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9))
+      ))
         ? {
             radius_mm: roRaw.radius_mm,
             ball_dia_mm: roRaw.ball_dia_mm,
             scallop_mm: roRaw.scallop_mm,
             passes: roRaw.passes,
-            ...(roRaw.edge === "bottom" || roRaw.edge === "top"
-              ? { edge: roRaw.edge as "bottom" | "top" }
+            ...(roRaw.edge === "bottom" || roRaw.edge === "top" || roInternal
+              ? { edge: roRaw.edge as "bottom" | "top" | "pocket_top" | "hole" }
+              : {}),
+            ...(roInternal
+              ? {
+                  depth_mm: roRaw.depth_mm as number,
+                  clearance_mm: roRaw.clearance_mm as number,
+                  ...(roRaw.through === true ? { through: true } : {}),
+                }
               : {}),
           }
         : undefined;

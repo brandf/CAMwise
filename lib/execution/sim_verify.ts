@@ -696,17 +696,22 @@ export function fillCountersink(
 }
 
 /** Fill a flown roundover into F
- * (v428roundoverfly): outside top contour, distance s.
- * In-band s<=R intended floor is design arc
+ * (v428roundoverfly outer, v428pocketholeroundover
+ * internal): on the wall side of the contour,
+ * distance s — outside the top contour for an outer
+ * edge, inside the opening for a pocket-top/hole
+ * edge. In-band s<=R intended floor is design arc
  * zTop-R+sqrt(R^2-s^2) (exact straight cylinder and
  * sphere corner by Euclidean distance to contour).
  * Waste/ledge band R<s<=R+2rb intended floor is ball
- * envelope (corner-ledge removal/groove), capped zTop.
- * Derived from measured record, never moves. Inside
- * contour untouched. */
+ * envelope (corner-ledge removal / groove in the
+ * pocket/hole air), capped zTop. Derived from
+ * measured record, never moves. The other side of
+ * the contour is untouched. */
 export function fillRoundover(
   grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
   radiusMm: number, ballDiaMm: number, passes: number, zTopMm: number,
+  inside = false,
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   if (!(radiusMm > 0) || !(ballDiaMm > 0) || passes < 2) return;
@@ -726,7 +731,7 @@ export function fillRoundover(
     for (let i = i0; i <= i1; i++) {
       if (i < 0 || i >= nx) continue;
       const x = x0 + (i + 0.5) * pitch;
-      if (insideCrossings(crossings, x)) continue;
+      if (insideCrossings(crossings, x) !== inside) continue;
       const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
       if (d > bandMm) continue;
       // Horizontal sampling allowance: design arc and
@@ -1933,11 +1938,13 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             fail("tool_unknown", `layer ${jl.layer} uses a tool with no ball-nose profile`);
           } else {
             const zTop = ballEntry.z_top_mm;
+            const internal = rec.edge === "pocket_top" || rec.edge === "hole";
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillRoundover(
                 grid, F, loop, loopPtsFineList[li]!,
                 rec.radius_mm, rec.ball_dia_mm, rec.passes, zTop,
+                internal,
               );
             });
             const cand: { p: Pt; floor: number }[] = [];
@@ -1960,7 +1967,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     break;
                   }
                 }
-                if (inside) continue;
+                if (inside !== internal) continue;
                 let dMin = Infinity;
                 for (let li = 0; li < jl.loops.length; li++) {
                   if (!jl.loops[li]!.closed || skipped.has(li)) continue;
@@ -1969,6 +1976,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   if (d < dMin) dMin = d;
                 }
                 if (dMin < 0.25 * rec.radius_mm || dMin > 0.75 * rec.radius_mm) continue;
+                // Internal miter locus cannot reach the
+                // corner sphere fully (round join would
+                // gouge the top face); corner residual is
+                // decomposed extra, not a probe failure.
+                if (internal && jl.loops.some((loop) =>
+                  loop.segs.some((sg) =>
+                    sg.kind === "line" &&
+                    Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
+                      rec.radius_mm + rec.ball_dia_mm / 2))) continue;
                 const expFloor = zTop - rec.radius_mm +
                   Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
                 cand.push({ p, floor: expFloor });

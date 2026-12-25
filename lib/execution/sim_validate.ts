@@ -1898,8 +1898,12 @@ export function buildStockOverlay(
       }
     } else if (l.operation === "roundover") {
       // Flown roundover (v428roundoverfly top,
-      // v428bottomedgesideb bottom): void outside the
-      // edge contour to groove reach R+2rb. Floor design
+      // v428bottomedgesideb bottom,
+      // v428pocketholeroundover pocket-top/hole-edge):
+      // void on the wall side of the edge contour to
+      // groove reach R+2rb (inside the opening for an
+      // internal edge, where it unions with the
+      // pocket/drill void). Floor design
       // arc in-band (scallop residual reads extra), ball
       // envelope in waste/ledge band (corner-ledge
       // removal is intended, not oopsie). A bottom
@@ -1927,6 +1931,8 @@ export function buildStockOverlay(
         const bottomVoid =
           rec.edge === "bottom" &&
           l.z_top_mm <= rec.radius_mm + rec.ball_dia_mm / 2 + 0.01;
+        const internalVoid =
+          rec.edge === "pocket_top" || rec.edge === "hole";
         const m = new Uint8Array(nx * ny);
         const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
           .fill(bottomVoid ? 0 : l.z_top_mm);
@@ -1948,7 +1954,7 @@ export function buildStockOverlay(
                 break;
               }
             }
-            if (inside) continue;
+            if (inside !== internalVoid) continue;
             const p = { x: cx, y: cy };
             let dMin = Infinity;
             for (let li = 0; li < l.loops.length; li++) {
@@ -1999,8 +2005,19 @@ export function buildStockOverlay(
             } else {
               const lo = Math.min(sLo, sHi);
               loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
+              // Internal miter locus leaves a corner-
+              // sphere residual (bounded by R) near sharp
+              // opening corners — decomposed expected
+              // extra, like the scallop residual.
+              const cornerResidual = internalVoid && l.loops.some((loop) =>
+                loop.segs.some((sg) =>
+                  sg.kind === "line" &&
+                  Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
+                    rec.radius_mm + rec.ball_dia_mm))
+                ? rec.radius_mm
+                : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
-                0, sLo - lo + rec.scallop_mm);
+                0, sLo - lo + rec.scallop_mm) + cornerResidual;
             }
           }
         }
@@ -2015,7 +2032,9 @@ export function buildStockOverlay(
           loMap,
           ...(hiMap ? { hiMap } : {}),
           expectedExtraAt,
-          expectedExtraLabel: "roundover scallop/sampling residual",
+          expectedExtraLabel: internalVoid
+            ? "roundover scallop/corner residual"
+            : "roundover scallop/sampling residual",
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

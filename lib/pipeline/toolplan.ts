@@ -22075,6 +22075,20 @@ export function orderEntries<T extends { layer: string; operation: string; depen
       const f = facingIdx.get(partArr[i]);
       if (f !== undefined && f !== i) deps[i]!.add(f);
     }
+    // Internal roundover (v428pocketholeroundover): the
+    // ball passes fly in the pocket/hole air, so the
+    // pocket/drill machining of the same part is a hard
+    // dependency — rank 1.8 alone does not stop tool
+    // grouping pulling the unique ball tool first.
+    const roEdge = (e as { est?: { roundover?: { edge?: string } } }).est?.roundover?.edge ??
+      (e as { _L?: { est?: { roundover?: { edge?: string } } } })._L?.est?.roundover?.edge;
+    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole")) {
+      for (let j = 0; j < n; j++) {
+        if (j === i || partArr[j] !== partArr[i]) continue;
+        const op = entries[j]!.operation;
+        if (op === "pocket" || op === "drill" || op === "bore") deps[i]!.add(j);
+      }
+    }
   }
   const indeg = deps.map((s) => s.size);
   const dependents: number[][] = Array.from({ length: n }, () => []);
@@ -26578,8 +26592,15 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   const meanOffset = ((R + rb) * 2) / Math.PI;
   const meanTipDepth = R + rb - meanOffset;
   const gap = clearanceGapMm(L, st);
+  // Internal edge (v428pocketholeroundover): passes
+  // offset inward from the opening, so the centre
+  // locus perimeter shrinks by the Steiner term
+  // instead of growing (floored at a point pass).
+  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole";
+  const meanPerim = Math.max(
+    0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
   return (
-    passes * ((perim + 2 * Math.PI * meanOffset) / feed +
+    passes * (meanPerim / feed +
       (gap + meanTipDepth) / plunge +
       (gap + meanTipDepth) / 50)
   );

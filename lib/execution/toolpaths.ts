@@ -5654,24 +5654,30 @@ export function buildCountersink(
 }
 
 /** Roundover pass (v428roundoverfly top,
- * v428bottomedgesideb bottom): ball-nose contour
- * levels on the arc centre locus. The layer contour is
- * the roundover edge-face outline; at angle phi the
- * ball centre sits (R+rb) sin(phi) outside it (round
- * joins, so the centre locus is tangent to sphere
- * corners) with tip zTop-R+(R+rb)cos(phi)-rb.
- * Endpoints are tangent to the edge face and wall. A
- * bottom roundover flies the same passes in the
- * flipped frame (dispatch mirrors the moves). Refuses
- * by name on a non-ball tool, missing/hostile/
- * mismatched record, non-single contour, a bottom
- * radius reaching the tab band, or an offset that
- * cannot form (concave contour tighter than the
- * centre locus). */
+ * v428bottomedgesideb bottom,
+ * v428pocketholeroundover pocket-top/hole-edge):
+ * ball-nose contour levels on the arc centre locus.
+ * The layer contour is the roundover edge-face
+ * outline (outer) or opening contour (internal); at
+ * angle phi the ball centre sits (R+rb) sin(phi)
+ * outside it — inward from the opening for an
+ * internal edge (round joins, so the centre locus is
+ * tangent to sphere corners) — with tip
+ * zTop-R+(R+rb)cos(phi)-rb. Endpoints are tangent to
+ * the edge face and wall. A bottom roundover flies
+ * the same passes in the flipped frame (dispatch
+ * mirrors the moves). Refuses by name on a non-ball
+ * tool, missing/hostile/mismatched record (internal
+ * records must carry measured depth/clearance),
+ * non-single contour, a bottom radius reaching the
+ * tab band, an internal groove reaching the pocket
+ * floor / hole bottom, the opposite wall, or the
+ * tab band, or an offset that cannot form (concave
+ * contour tighter than the centre locus). */
 export function buildRoundover(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[],
-  ctx?: { tabThicknessMm?: number },
+  ctx?: { tabThicknessMm?: number; partThicknessMm?: number },
 ): ToolpathEntry[] {
   if (tool.kind !== "ball-nose") {
     fail("tool_not_ballnose", `Roundover layer ${layer.layer} needs a ball-nose tool (got kind ${tool.kind}) — a V-bit cannot fly a radius`);
@@ -5680,8 +5686,12 @@ export function buildRoundover(
   const rec = layer.est?.roundover as unknown as {
     radius_mm?: unknown; ball_dia_mm?: unknown; scallop_mm?: unknown;
     passes?: unknown; stepover_mm?: unknown; edge?: unknown;
+    depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
   } | undefined;
-  if (rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom") {
+  if (
+    rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
+    rec.edge !== "pocket_top" && rec.edge !== "hole"
+  ) {
     fail(
       "roundover_record_missing",
       `Roundover layer ${layer.layer} carries a hostile est.roundover.edge ${JSON.stringify(rec.edge)} — refusing to guess which setup flies it`,
@@ -5738,15 +5748,63 @@ export function buildRoundover(
     );
   }
   const rb = ballDia / 2;
+  // Internal edge (pocket-top/hole): the record must
+  // carry the measured depth + clearance the groove
+  // checks price from — a hostile record naming
+  // neither refuses by name, never a guessed groove.
+  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole";
+  if (internal) {
+    const depth = rec?.depth_mm;
+    const clearance = rec?.clearance_mm;
+    if (
+      typeof depth !== "number" || !Number.isFinite(depth) || depth <= radius || depth > 1000 ||
+      typeof clearance !== "number" || !Number.isFinite(clearance) || clearance <= 0 || clearance > 1000 ||
+      (rec?.through !== undefined && rec.through !== true)
+    ) {
+      fail(
+        "roundover_record_missing",
+        `Roundover layer ${layer.layer} is an internal ${rec?.edge} edge but carries no usable measured depth/clearance record — refusing to guess the groove geometry; re-plan from the STEP`,
+      );
+    }
+    if (rec?.through !== true && depth < radius + rb - 1e-9) {
+      fail(
+        "roundover_groove_collision",
+        `Roundover layer ${layer.layer}: the ball groove reaches the ${rec?.edge === "hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or round over by hand`,
+      );
+    }
+    if (clearance <= ballDia + 1e-9) {
+      fail(
+        "roundover_groove_collision",
+        `Roundover layer ${layer.layer}: the ball groove reaches the opposite wall (interior clearance ${clearance.toFixed(2)} mm <= ball dia ${ballDia.toFixed(2)} mm) — use a smaller ball or round over by hand`,
+      );
+    }
+    if (
+      typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
+      typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
+      radius + rb >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
+    ) {
+      fail(
+        "roundover_tab_collision",
+        `Roundover layer ${layer.layer}: groove tip depth ${(radius + rb).toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band of a ${ctx.partThicknessMm} mm part — flying it before the profile would sever the tabs; shrink the roundover or round over by hand`,
+      );
+    }
+  }
   const zTop = part.top_z - layer.start_depth;
   const moves: Move[] = [];
   for (let i = 0; i < passes; i++) {
     const phi = (i / (passes - 1)) * (Math.PI / 2);
     const offset = (radius + rb) * Math.sin(phi);
     const zTip = zTop - radius + (radius + rb) * Math.cos(phi) - rb;
+    // Internal passes join miter, not round: a round
+    // join lobe at a sharp opening corner flies the
+    // ball centre to the opening edge lines, where the
+    // sphere dips below the top face outside the
+    // opening (gouge). The miter corner leaves a
+    // decomposed corner-sphere residual instead.
     const segs = offset <= 1e-9
       ? loops[0]!.segs
-      : offsetLoop(loops[0]!, offset, { join: "round" });
+      : offsetLoop(loops[0]!, internal ? -offset : offset,
+          { join: internal ? "miter" : "round" });
     if (!segs || !segs.length) {
       fail(
         "roundover_offset_failed",
@@ -5779,8 +5837,12 @@ export function buildRoundover(
     skipped: [],
     notes: [
       `roundover R${radius} mm ball-nose dia ${ballDia} mm; ${passes} contour passes at scallop target ${scallop} mm ` +
-      `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; groove reaches ${(2 * rb).toFixed(2)} mm ` +
-      `beyond the wall and removes corner-ledge material in the waste band (decomposed in sim extra/envelope)`,
+      `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; ` +
+      (internal
+        ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
+          `from the wall into the ${rec?.edge === "hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
+        : `groove reaches ${(2 * rb).toFixed(2)} mm ` +
+          `beyond the wall and removes corner-ledge material in the waste band (decomposed in sim extra/envelope)`),
     ],
   }];
 }
@@ -8070,7 +8132,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         } else if (
           !bottom && other.operation === "roundover" &&
-          (other.est?.roundover as unknown as { edge?: string } | undefined)?.edge !== "bottom" &&
+          ((other.est?.roundover as unknown as { edge?: string } | undefined)?.edge === undefined ||
+            (other.est?.roundover as unknown as { edge?: string } | undefined)?.edge === "top") &&
           tabThickMm > 0
         ) {
           // Roundover groove (v428roundoverfly): the
@@ -8459,7 +8522,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             (ql?.part ?? null) === (jl.part ?? null);
         });
         const roundCtx = profilePlan?.tabs
-          ? { tabThicknessMm: profilePlan.tabs.thickness_mm }
+          ? { tabThicknessMm: profilePlan.tabs.thickness_mm, partThicknessMm: thickness }
           : undefined;
         if (edge === "bottom") {
           if (!sheet) {

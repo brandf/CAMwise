@@ -2456,24 +2456,36 @@ export interface LayerEstimate {
     apex_depth_mm: number;
     tool_source: string;
   };
-  /** Modeled outer-edge roundover (v428roundoverfly
-   * top, v428bottomedgesideb bottom): present only on a
-   * ROUNDOVER layer the opt-in classifier emitted.
-   * radius_mm is the measured uniform fillet radius;
-   * ball_dia_mm the recorded ball-nose (config / tool
-   * crib — never invented); scallop_mm the named cusp
-   * target the pass count is priced from; passes the
-   * ball-nose contour levels on the arc centre locus
-   * (phi 0..90 deg, roundoverPassCount); stepover_mm
-   * the resulting arc step between passes;
-   * contour_source names where the layer contour came
-   * from (the edge face's outer wire); tool_source
-   * where the ball data came from; edge names which
-   * edge ("bottom" flies only in the side-B setup;
+  /** Modeled edge roundover (v428roundoverfly top
+   * outer, v428bottomedgesideb bottom outer,
+   * v428pocketholeroundover pocket-top/hole-edge):
+   * present only on a ROUNDOVER layer the opt-in
+   * classifier emitted. radius_mm is the measured
+   * uniform fillet radius; ball_dia_mm the recorded
+   * ball-nose (config / tool crib — never invented);
+   * scallop_mm the named cusp target the pass count
+   * is priced from; passes the ball-nose contour
+   * levels on the arc centre locus (phi 0..90 deg,
+   * roundoverPassCount); stepover_mm the resulting
+   * arc step between passes; contour_source names
+   * where the layer contour came from (the edge
+   * face's outer wire, or the top face inner wire
+   * opening for an internal edge); tool_source where
+   * the ball data came from; edge names which edge
+   * ("bottom" flies only in the side-B setup;
+   * "pocket_top"/"hole" are internal top edges whose
+   * passes offset inward from the opening contour;
    * absent on pre-slice records = top). The layer
-   * contour is the roundover's edge-face outline; the
-   * wall outline is that contour expanded by
-   * radius_mm. Absent on every other layer. */
+   * contour is the roundover's edge-face outline;
+   * the wall outline is that contour expanded by
+   * radius_mm (outer) or shrunk by radius_mm
+   * (internal). Internal only: depth_mm is the
+   * measured pocket/hole depth from the top face
+   * (the groove floor check), clearance_mm the
+   * measured interior width / hole diameter (the
+   * opposite-wall groove check), through marks a
+   * thru hole (no floor for the groove to reach).
+   * Absent on every other layer. */
   roundover?: {
     radius_mm: number;
     ball_dia_mm: number;
@@ -2482,7 +2494,10 @@ export interface LayerEstimate {
     stepover_mm: number;
     contour_source: string;
     tool_source: string;
-    edge?: "top" | "bottom";
+    edge?: "top" | "bottom" | "pocket_top" | "hole";
+    depth_mm?: number;
+    clearance_mm?: number;
+    through?: boolean;
   };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config
