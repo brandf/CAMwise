@@ -125,9 +125,11 @@ import {
   type SheetPacking,
 } from "./layout.ts";
 import {
+  applyRequiredHolderStickout,
   choosePlan,
   facingStockTopMm,
   fixFacingLayers,
+  holderStickoutFlags,
   planJobLayers,
   planProfileTools,
   planTools,
@@ -2754,10 +2756,27 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   // profile last on side B with tabs. One-sided jobs are
   // untouched (byte-identical plans).
   synthesizeSideB(job, toolPlan.plans);
+  // Required holder stickout (v428holder410regen), again
+  // after side-B synthesis so its added tools/layers are
+  // covered too (idempotent over planJobLayers' pass);
+  // the chosen plan's notes flag by name below.
+  const holderStickout = applyRequiredHolderStickout(
+    toolPlan.plans,
+    job.layers,
+    job.parts,
+    facingStockTopMm(
+      job.material !== null ? job.material.thickness : null,
+      job.layers,
+      job.parts,
+    ),
+  );
   let chosen: ReturnType<typeof choosePlan> = null;
   if (toolPlan.plans.length > 0) {
     const chosenPlan = choosePlan(toolPlan.plans, planId)!;
     chosen = chosenPlan;
+    for (const flag of holderStickoutFlags(holderStickout, chosenPlan.id)) {
+      if (!job.flags.includes(flag)) job.flags.push(flag);
+    }
     const order = new Map(chosenPlan.layers.map((e, idx) => [e.layer, idx]));
     job.layers.sort((a, b) => (order.get(a.layer) ?? 99) - (order.get(b.layer) ?? 99));
     job.tool_plan = { plans: toolPlan.plans, error: toolPlan.error, chosen: chosenPlan.id };

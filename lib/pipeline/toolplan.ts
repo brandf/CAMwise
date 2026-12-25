@@ -82,6 +82,7 @@ import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteD
 import {
   chipThinningFeedFactor,
   DEFAULT_ADAPTIVE_FEED_UP_MAX,
+  DEFAULT_HOLDER_LENGTH_MM,
   DEFAULT_TOOL_CRIB,
   defaultHolder,
   deriveFeedsSpeeds,
@@ -568,6 +569,184 @@ function holderFor(
     }
   }
   return holder;
+}
+
+/** Holder-face clearance above the stock top the required
+ * stickout targets (v428holder410regen), mm. */
+export const HOLDER_STICKOUT_CLEARANCE_MM = 2.0;
+
+/** One tool whose stickout the job's deepest cut governs
+ * (v428holder410regen): "required" = the labelled
+ * default-unproven stickout was raised to the required
+ * setup value; "insufficient" = a recorded stickout stands
+ * below the deepest cut depth and will strike. */
+export interface HolderStickoutNote {
+  planId: string;
+  toolId: string;
+  action: "required" | "insufficient";
+  /** Deepest tip depth below the stock top, mm. */
+  depthBelowStockTopMm: number;
+  stockTopMm: number;
+  /** depth + HOLDER_STICKOUT_CLEARANCE_MM. */
+  requiredMm: number;
+  /** Stickout stamped on the tool after adjustment. */
+  stampedMm: number;
+  source: string;
+}
+
+export interface HolderStickoutLayer {
+  layer: string;
+  part?: string;
+  start_depth?: number;
+  cut_depth?: number;
+  floor_z?: number;
+  side?: string;
+}
+
+/** Required holder stickout per plan tool
+ * (v428holder410regen): a holder whose stickout is shorter
+ * than the deepest cut below the stock top strikes the
+ * stock top on every deep move — measured on the
+ * eight_parts regen, 410 stock-top collisions under the
+ * default-unproven 25.4 mm stickout on 30 mm stock (tip
+ * z=0, holder face at 25.4). Stickout is an operator setup
+ * dimension, so when its source is the labelled
+ * default-unproven assumption the plan stamps the stickout
+ * the job requires (deepest depth below stock top +
+ * clearance) as the setup instruction, source label
+ * unchanged, and the caller flags it by name
+ * (holderStickoutFlags). A recorded stickout (crib /
+ * config / config-override) is never silently overridden:
+ * it stands, an "insufficient" note is returned when it is
+ * below the deepest depth, and sim verify keeps naming
+ * holder_collision. Shallow jobs (required <= the default)
+ * are byte-identical. A tool with no holder stamp (added
+ * by side-B synthesis) takes the labelled default first,
+ * exactly as planTools stamps it. Idempotent: a second
+ * pass over adjusted plans returns the same notes and
+ * changes nothing. Depth per layer: side-B layers measure
+ * start+cut from the flipped face; a floor_z layer
+ * measures stockTop - floor_z; otherwise the tip is
+ * part z_top - start - cut (capped at the stock bottom,
+ * the generator never flies below it). */
+export function applyRequiredHolderStickout(
+  plans: Plan[],
+  layers: readonly HolderStickoutLayer[],
+  parts: readonly { name: string; z_top: number }[],
+  stockTopMm: number,
+): HolderStickoutNote[] {
+  const notes: HolderStickoutNote[] = [];
+  if (!(stockTopMm > 0) || !Number.isFinite(stockTopMm)) return notes;
+  const layerByName = new Map<string, HolderStickoutLayer>();
+  for (const l of layers) {
+    if (!layerByName.has(l.layer)) layerByName.set(l.layer, l);
+  }
+  const partZTop = new Map(parts.map((p) => [p.name, p.z_top]));
+  const depthBelow = (
+    entry: PlanLayer,
+  ): number => {
+    const l = layerByName.get(entry.layer);
+    if (!l) return 0;
+    const start = Number.isFinite(l.start_depth) ? l.start_depth! : 0;
+    const cut = Number.isFinite(l.cut_depth) ? l.cut_depth! : 0;
+    let depth: number;
+    if (entry.side === "B" || l.side === "bottom") {
+      depth = start + cut;
+    } else if (typeof l.floor_z === "number" && Number.isFinite(l.floor_z)) {
+      depth = stockTopMm - l.floor_z;
+    } else {
+      const top = (l.part !== undefined ? partZTop.get(l.part) : undefined)
+        ?? stockTopMm;
+      depth = stockTopMm - Math.max(0, top - start - cut);
+    }
+    return Math.min(stockTopMm, Math.max(0, depth));
+  };
+  for (const plan of plans) {
+    const deepest = new Map<string, number>();
+    for (const entry of plan.layers) {
+      const d = depthBelow(entry);
+      if (d > (deepest.get(entry.tool_id) ?? 0)) {
+        deepest.set(entry.tool_id, d);
+      }
+    }
+    for (const tool of plan.tools) {
+      const depth = deepest.get(tool.id) ?? 0;
+      if (!(depth > 0)) continue;
+      if (!tool.holder) tool.holder = defaultHolder(tool.dia_mm);
+      const required = pyRound(depth + HOLDER_STICKOUT_CLEARANCE_MM, 3);
+      const source = tool.holder.sources.length_mm;
+      if (source === "default-unproven") {
+        if (required <= DEFAULT_HOLDER_LENGTH_MM) continue;
+        if (tool.holder.length_mm < required) {
+          tool.holder.length_mm = required;
+        }
+        notes.push({
+          planId: plan.id,
+          toolId: tool.id,
+          action: "required",
+          depthBelowStockTopMm: pyRound(depth, 3),
+          stockTopMm: pyRound(stockTopMm, 3),
+          requiredMm: required,
+          stampedMm: tool.holder.length_mm,
+          source,
+        });
+      } else if (tool.holder.length_mm < depth - 1e-9) {
+        notes.push({
+          planId: plan.id,
+          toolId: tool.id,
+          action: "insufficient",
+          depthBelowStockTopMm: pyRound(depth, 3),
+          stockTopMm: pyRound(stockTopMm, 3),
+          requiredMm: required,
+          stampedMm: tool.holder.length_mm,
+          source,
+        });
+      }
+    }
+  }
+  return notes;
+}
+
+/** The job flags naming a plan's holder-stickout notes
+ * (v428holder410regen): one REQUIRED flag (the setup
+ * instruction the stamped default-unproven stickout
+ * carries) and/or one INSUFFICIENT flag (recorded stickout
+ * below the deepest cut — sim will name
+ * holder_collision). Empty when the plan needs neither. */
+export function holderStickoutFlags(
+  notes: readonly HolderStickoutNote[],
+  planId: string,
+): string[] {
+  const mine = notes.filter((n) => n.planId === planId);
+  const flags: string[] = [];
+  const required = mine.filter((n) => n.action === "required");
+  if (required.length > 0) {
+    const first = required[0]!;
+    flags.push(
+      "HOLDER STICKOUT REQUIRED: " +
+        required.map((n) => `${n.toolId} >= ${fmt(n.requiredMm)} mm`).join(", ") +
+        ` (deepest cut ${fmt(first.depthBelowStockTopMm)} mm below stock top ` +
+        `${fmt(first.stockTopMm)} mm + ${fmt(HOLDER_STICKOUT_CLEARANCE_MM)} mm ` +
+        `clearance; the default-unproven ${fmt(DEFAULT_HOLDER_LENGTH_MM)} mm ` +
+        "stickout would strike the stock top — set the stickout per tool at " +
+        "setup and record the real holder in the tool crib or toolplan.holder)",
+    );
+  }
+  const insufficient = mine.filter((n) => n.action === "insufficient");
+  if (insufficient.length > 0) {
+    const first = insufficient[0]!;
+    flags.push(
+      "HOLDER STICKOUT INSUFFICIENT: " +
+        insufficient
+          .map((n) => `${n.toolId} recorded stickout ${fmt(n.stampedMm)} mm (${n.source})`)
+          .join(", ") +
+        ` < deepest cut ${fmt(first.depthBelowStockTopMm)} mm below stock top ` +
+        `${fmt(first.stockTopMm)} mm — the holder will strike the stock top ` +
+        "(sim names holder_collision); record a stickout >= " +
+        `${fmt(first.requiredMm)} mm in the tool crib or toolplan.holder and re-plan`,
+    );
+  }
+  return flags;
 }
 
 /** The rates every make* shares, crib-aware (v428toolcrib)
@@ -27881,6 +28060,10 @@ export interface PlanJobLayersResult {
    * (multipart's manifest writer needs it for the zero-depth
    * facing skips). */
   mergedStockMm: number;
+  /** Holder-stickout notes from applyRequiredHolderStickout
+   * over the final plans (v428holder410regen); the caller
+   * flags the chosen plan's notes by name. */
+  holderStickout: HolderStickoutNote[];
 }
 
 /** Caller-measured inputs that replace the derivation
@@ -27984,12 +28167,20 @@ export function planJobLayers(
         // the profile lead-in (v426outlinethread).
         planTools(layers, settings, partMinDims, partZTops, profileCaps, { placed: true })
       : { plans: [], error: "no layers" };
+  // Required holder stickout (v428holder410regen): stamp
+  // the default-unproven stickout the deepest cut requires
+  // so a thick-stock regen does not fail sim verify on an
+  // assumption; recorded stickouts stand, noted.
+  const holderStickout = applyRequiredHolderStickout(
+    toolPlan.plans, layers, parts, mergedStockMm,
+  );
   return {
     plans: toolPlan.plans,
     error: toolPlan.error,
     profileCaps,
     facingFix,
     mergedStockMm,
+    holderStickout,
   };
 }
 

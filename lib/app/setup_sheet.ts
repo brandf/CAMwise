@@ -40,6 +40,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  DEFAULT_HOLDER_LENGTH_MM,
   planTotalSeconds,
   zZeroOf,
   type FlipRegistration,
@@ -1050,7 +1051,15 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
       : "";
     const holder = t.holder
       ? `; holder dia ${fmt(t.holder.dia_mm)} mm, stickout ${fmt(t.holder.length_mm)} mm ` +
-        `(dia=${t.holder.sources.dia_mm}, length=${t.holder.sources.length_mm})`
+        `(dia=${t.holder.sources.dia_mm}, length=${t.holder.sources.length_mm})` +
+        // Required stickout (v428holder410regen): a
+        // default-unproven length above the labelled default
+        // is the setup instruction the deepest cut requires,
+        // not an assumption — say so where the operator sets it.
+        (t.holder.sources.length_mm === "default-unproven" &&
+          t.holder.length_mm > DEFAULT_HOLDER_LENGTH_MM
+          ? " — REQUIRED stickout for this job's deepest cut, set it at setup"
+          : "")
       : "";
     lines.push(
       `${t.sequence}. T${t.tool_number} ${t.tool_id} ${t.name} (${t.kind}, dia ${fmt(t.dia_mm)} mm) — ` +

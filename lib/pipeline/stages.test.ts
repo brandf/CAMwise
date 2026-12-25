@@ -537,9 +537,20 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
     expect(
       job.flags.filter((f) => f.startsWith("TRUE-SHAPE NESTING:")).length,
     ).toBe(1);
+    // v428holder410regen: the job-level required-stickout
+    // flag (30 mm stock, deepest tip z=0, default-unproven
+    // stickout raised to 32) is unprefixed like the
+    // nesting/thickness flags; exactly one, naming both tools.
+    const stickout = job.flags.filter(
+      (f) => f.startsWith("HOLDER STICKOUT REQUIRED:"),
+    );
+    expect(stickout.length).toBe(1);
+    expect(stickout[0]).toContain("EM6.35 >= 32.00 mm");
+    expect(stickout[0]).toContain("EM3.17 >= 32.00 mm");
     for (const f of job.flags) {
       if (f.startsWith("THICKNESS OPTIONS:")) continue;
       if (f.startsWith("TRUE-SHAPE NESTING:")) continue;
+      if (f.startsWith("HOLDER STICKOUT REQUIRED:")) continue;
       // v428fullpassadjudicate: job-level side-B disposition
       // (every censused feature already cut / through /
       // not flown, no program required) is unprefixed like

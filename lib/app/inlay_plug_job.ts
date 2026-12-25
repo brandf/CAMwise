@@ -112,7 +112,8 @@ import {
   extractEntities, writeDxf, type DxfEntity,
 } from "../geometry/index.ts";
 import {
-  adjudicateNesting, choosePlan, formatToolPlanReport,
+  adjudicateNesting, applyRequiredHolderStickout, choosePlan,
+  formatToolPlanReport, holderStickoutFlags,
   manifestTxt, packNested, PackError, planTools, polygonArea,
   TOOLPLAN_DEFAULTS, type NestPolygon, type NestRect,
   type PlanInputLayer, type ToolplanSettings,
@@ -1840,9 +1841,21 @@ export function splitInlayPlugJob(args: {
         `with a guessed tool plan`,
     );
   }
+  // Required holder stickout (v428holder410regen): the
+  // plug re-plan bypasses planJobLayers, so apply the same
+  // stamping against the plug stock here.
+  const plugHolderStickout = applyRequiredHolderStickout(
+    replanned.plans,
+    plugJob.layers as never,
+    (plugJob.parts ?? []) as never,
+    plugStock,
+  );
   const plugChosen = choosePlan(
     replanned.plans, job.tool_plan?.chosen ?? null,
   )!;
+  for (const flag of holderStickoutFlags(plugHolderStickout, plugChosen.id)) {
+    if (!plugJob.flags.includes(flag)) plugJob.flags.push(flag);
+  }
   plugJob.tool_plan = {
     chosen: plugChosen.id,
     error: null,
