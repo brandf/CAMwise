@@ -30,6 +30,7 @@
 import { join } from "node:path";
 import { $ } from "bun";
 import { launchChromeE2e, type ChromeE2e } from "./chrome-e2e";
+import { buildWebgpuProbeBundle } from "./webgpu-probe-bundle";
 
 const REPO = join(import.meta.dir, "..");
 
@@ -74,12 +75,9 @@ async function waitForHttp(url: string, timeoutMs: number, what: string) {
 async function main() {
   // Build the probe bundle (test artifact, never checked in).
   log("building the probe bundle");
-  const built = await Bun.build({
-    entrypoints: [join(REPO, "server", "webgpu-sim-probe-entry.ts")],
-    outdir: join(REPO, "server", "public", "vendor"),
-    naming: "webgpu-sim-probe.js",
-    target: "browser",
-  });
+  const built = await buildWebgpuProbeBundle(
+    join(REPO, "server", "public", "vendor"),
+  );
   if (!built.success) {
     for (const l of built.logs) log("build log:", l.message);
     throw new Error("probe bundle build failed");
