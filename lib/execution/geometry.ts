@@ -337,11 +337,15 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   // Pinned by geometry_b19.test.ts +
   // geometry_verify_close.test.ts.
   appendLwplSegs(byLayer, parseLwpl(dxfText));
-  // Assemble loops per layer (the same assembly the generator
-  // applies, so the planes show the same outlines the toolpaths
-  // were cut from).
+  // Assemble loops per job layer only (the same assembly the
+  // generator applies, so the planes show the same outlines the
+  // toolpaths were cut from). Guide layers are never cut and
+  // their overlapping outlines can hang assembly
+  // (v428kookabuschecka).
   const loopsByLayer = new Map<string, Loop[]>();
+  const jobLayerNames = new Set(layers.map((l) => String(l.layer)));
   for (const [name, segs] of byLayer) {
+    if (!jobLayerNames.has(name)) continue;
     loopsByLayer.set(name, assemble(segs));
   }
   const outLayers: JobLayerGeometry[] = [];

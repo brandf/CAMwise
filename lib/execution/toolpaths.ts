@@ -6643,7 +6643,11 @@ function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
  * flying side-A Z on a part shorter than the stock
  * plunges past the part, leaves no tab band in it, and
  * a through slot never cuts it (kookabus P02/P03).
- * Clearance rapids above part_top stay at clearance.
+ * Clearance rapids above part_top stay at clearance;
+ * feed/arc moves always shift — the level-0 lead-in /
+ * slot-entry plunge feed sits at part_top+0.5, and
+ * leaving it unshifted plunged short P03 to 9.5, below
+ * its B floor 12.8 (v428kookabuschecka).
  * Full-height part: offset 0, byte-identical. */
 function mirrorMoves(
   entries: ToolpathEntry[], sheet: FlipSheetPlan,
@@ -6655,7 +6659,7 @@ function mirrorMoves(
     if (e.z_mm !== null) e.z_mm = r3(e.z_mm + zOffset);
     e.moves = e.moves.map((m) => {
       const [x, y] = mirrorPoint(sheet, m.x, m.y);
-      const z = m.z <= partTop + 1e-9 ? r3(m.z + zOffset) : m.z;
+      const z = m.t !== "rapid" || m.z <= partTop + 1e-9 ? r3(m.z + zOffset) : m.z;
       // Per-move feed (v428chipthinning) rides the mirror.
       const feed = m.t !== "rapid" && m.feed_mm_s !== undefined
         ? { feed_mm_s: m.feed_mm_s } : {};
@@ -6755,9 +6759,14 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // legacy closed=true on joined edge-chains must not shortcut
     // the loop (bra20 P02 THROUGH_CUT open_loop fragments).
     appendLwplSegs(byLayer, parseLwpl(dxfText));
-    // Assemble loops per layer.
+    // Assemble loops per job layer only: guide layers
+    // (GUIDE_SIDE_B etc.) are operator drawings, never cut,
+    // and assembling their overlapping outlines hung fresh
+    // kookabus guides->toolpaths >600 s (v428kookabuschecka).
     const loopsByLayer = new Map<string, Loop[]>();
+    const jobLayerNames = new Set(layers.map((l) => l.layer));
     for (const [name, segs] of byLayer) {
+      if (!jobLayerNames.has(name)) continue;
       loopsByLayer.set(name, assemble(segs));
     }
     // Keep-outs for the neighbour-aware profile lead-in

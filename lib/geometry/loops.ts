@@ -221,7 +221,19 @@ function splitCrossedChain(chain: Seg[]): Seg[][] | null {
 // (batch4 fullpass: notch finish 36 -> 30 moves). A degenerate
 // candidate pair is skipped and the search continues, so a
 // true pinch elsewhere in the chain still splits.
-function splitPinchedChain(chain: Seg[]): Seg[][] | null {
+// The expand-both-sides search is exponential when many
+// vertices repeat and no split survives (a hairline strip
+// retraced, or near-coincident outlines chained out-and-back
+// — fresh kookabus GUIDE_SIDE_B hung assemble >600 s,
+// v428kookabuschecka). A shared work budget bounds it:
+// exhausting the budget returns null (chain unsplit, the
+// sliver filter still applies) instead of hanging. Genuine
+// pinch chains split within a few dozen expansions.
+function splitPinchedChain(
+  chain: Seg[],
+  budget: { left: number } = { left: 8192 },
+): Seg[][] | null {
+  if (budget.left <= 0) return null;
   const verts = chain.map((s) => segStart(s));
   const survives = (segs: Seg[]): boolean =>
     Math.abs(areaOf(loopPoints({ segs }))) > 1e-6;
@@ -230,12 +242,13 @@ function splitPinchedChain(chain: Seg[]): Seg[][] | null {
       if (i === 0 && j === verts.length - 1) continue;
       if (!Number.isFinite(verts[i]!.x + verts[i]!.y)) continue;
       if (dist(verts[i]!, verts[j]!) >= 0.01) continue;
+      if (--budget.left < 0) return null;
       const lobe = chain.slice(i, j);
       const rest = [...chain.slice(j), ...chain.slice(0, i)];
       // Expand first: a side holding further pinches has
       // cancelling signed area (three corner-touching squares)
       // yet every expanded lobe survives.
-      const expand = (c: Seg[]): Seg[][] => splitPinchedChain(c) ?? [c];
+      const expand = (c: Seg[]): Seg[][] => splitPinchedChain(c, budget) ?? [c];
       const lobes = [...expand(lobe), ...expand(rest)];
       if (!lobes.every(survives)) continue;
       return lobes;

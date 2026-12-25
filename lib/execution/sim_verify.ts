@@ -1537,7 +1537,12 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             flush();
             for (const atom of tabAtoms) {
               for (let k = 0; k + 1 < atom.length; k++) {
-                rasteriseCapsule(grid, F, [atom[k], atom[k + 1]], R, thick, outside, "max", cutBelowTab);
+                // Raise F to the tab height tabZ=floor+thick, not
+                // thick: identical for a full-height profile
+                // (floor 0), but a short part's deferred B profile
+                // floor > 0 left the tab band unraised
+                // (v428kookabuschecka).
+                rasteriseCapsule(grid, F, [atom[k], atom[k + 1]], R, tabZ, outside, "max", cutBelowTab);
               }
               // The atom's middle is the point at half its arclength
               // — NOT atom[len/2]: a line segment samples to 2 points,
