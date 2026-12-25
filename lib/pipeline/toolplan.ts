@@ -26571,7 +26571,8 @@ export function estChamfer(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   const axisPerim = ch?.partial
     ? perim +
       (ch.partial.kind === "arc"
-        ? ((ch.partial.sweep_deg ?? 0) * Math.PI / 180) * axisOffset
+        ? ((ch.partial.sweep_deg ?? 0) * Math.PI / 180) * axisOffset *
+          (ch.ring === "pocket" ? -1 : 1)
         : 0)
     : Math.max(
         0,

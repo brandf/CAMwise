@@ -5357,6 +5357,7 @@ export function buildChamfer(
       ...(typeof rec.wall_radius_mm === "number"
         ? { wallRadiusMm: rec.wall_radius_mm }
         : {}),
+      ...(ring === "outer" || ring === "pocket" ? { ring } : {}),
     };
     const checked = validatePartialSpan(rec.partial, partialGeom);
     if ("error" in checked) {
@@ -5366,10 +5367,10 @@ export function buildChamfer(
       );
     }
     partialSpan = checked.span;
-    if (partialSpan.kind === "arc" && ring !== "outer") {
+    if (partialSpan.kind === "straight" && ring !== undefined) {
       fail(
         "chamfer_partial_span_mismatch",
-        `Chamfer layer ${layer.layer}: a partial arc span flies only as an outer ring (ring=${JSON.stringify(ring)}) — refusing to guess the chamfer geometry`,
+        `Chamfer layer ${layer.layer}: a partial straight span carries a ring disposition (${JSON.stringify(ring)}) — refusing to guess the chamfer geometry`,
       );
     }
     const contour = loops[0]!;
@@ -5514,7 +5515,7 @@ export function buildChamfer(
         `(${partialSpan.endpoints_mm[0][0]},${partialSpan.endpoints_mm[0][1]})-` +
         `(${partialSpan.endpoints_mm[1][0]},${partialSpan.endpoints_mm[1][1]}), ` +
         `termination ${partialSpan.termination[0]}/${partialSpan.termination[1]}, ` +
-        `axis offset ${axisOffset.toFixed(2)} mm outward from the span contour, ` +
+        `axis offset ${axisOffset.toFixed(2)} mm ${pocketRing ? "inward from the pocket opening" : "outward from the span contour"}, ` +
         `tip ${margin} mm below the chamfer bottom mid-span, feathered entry/exit at the terminations`,
       ],
     }];

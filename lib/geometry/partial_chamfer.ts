@@ -1,5 +1,6 @@
 // geometry/partial_chamfer.ts — partial-arc / partial-
-// edge chamfer span geometry (v428partialarcchamfer),
+// edge chamfer span geometry (v428partialarcchamfer,
+// pocket-rim inward arc v428pocketrimpartialarc),
 // shared by the generator and both sim legs so the flown
 // axis, the design surface, and the groove surface are
 // one definition derived from the measured span record
@@ -52,6 +53,11 @@ export interface PartialChamferGeom {
   centreMm?: [number, number];
   contourRadiusMm?: number;
   wallRadiusMm?: number;
+  /** Arc only: "outer" = axis outward from the contour
+   * (wall radius outside it); "pocket" = pocket-rim arc,
+   * axis inward from the opening (wall radius inside
+   * it). Absent on a straight span. */
+  ring?: "outer" | "pocket";
 }
 
 export function partialAxisOffsetMm(g: PartialChamferGeom): number {
@@ -152,6 +158,16 @@ export function validatePartialSpan(
     span.ccw = o.ccw;
     if (!g.centreMm || !finite(g.contourRadiusMm) || !(g.contourRadiusMm! > 0)) {
       return { error: "partial arc span has no ring centre/contour radius on the chamfer record" };
+    }
+    if (g.ring !== "outer" && g.ring !== "pocket") {
+      return { error: "partial arc span carries no outer/pocket ring disposition on the chamfer record" };
+    }
+    if (!finite(g.wallRadiusMm) || !(g.wallRadiusMm! > 0) ||
+        Math.abs(Math.abs(g.wallRadiusMm! - g.contourRadiusMm!) - g.widthMm) > 0.2 ||
+        (g.ring === "pocket") !== (g.wallRadiusMm! < g.contourRadiusMm!)) {
+      return {
+        error: `partial arc ${g.ring} ring radii contour R${g.contourRadiusMm} / wall R${g.wallRadiusMm} do not bracket the ${g.widthMm} mm width on the ${g.ring === "pocket" ? "inside" : "outside"}`,
+      };
     }
     const [cx, cy] = g.centreMm;
     for (const [i, e] of span.endpoints_mm.entries()) {
@@ -324,7 +340,8 @@ export function partialAxisPoints(
     }
   } else {
     const [cx, cy] = g.centreMm!;
-    const ra = g.contourRadiusMm! + axisOffset;
+    const ra = g.contourRadiusMm! +
+      (g.ring === "pocket" ? -axisOffset : axisOffset);
     const sweep = span.sweep_deg!;
     const stepDeg = Math.max(0.25, Math.min(1, (0.75 / ra) * (180 / Math.PI)));
     const n = Math.max(2, Math.ceil(sweep / stepDeg));
@@ -365,12 +382,47 @@ export function partialDesignFloorMm(
   const [cx, cy] = g.centreMm!;
   const r = Math.hypot(p.x - cx, p.y - cy);
   const contourR = g.contourRadiusMm!;
-  const wallR = g.wallRadiusMm ?? contourR + g.widthMm;
-  if (r < contourR - tol || r > wallR + tol) return null;
+  const pocket = g.ring === "pocket";
+  const wallR = g.wallRadiusMm ??
+    (pocket ? contourR - g.widthMm : contourR + g.widthMm);
+  if (pocket ? (r < wallR - tol || r > contourR + tol)
+             : (r < contourR - tol || r > wallR + tol)) return null;
   const ang = ((Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 360) % 360;
   const tolDeg = (tol / Math.max(r, 1)) * (180 / Math.PI);
-  if (!partialArcAngleInSweep(span, ang, tolDeg)) return null;
-  const dc = Math.max(0, Math.min(g.widthMm, r - contourR));
+  if (!partialArcAngleInSweep(span, ang, tolDeg)) {
+    // Pocket-rim termination wedge: the modeled cone
+    // surface widens toward the wall (bottom sweep >
+    // opening sweep at a flat clip), so design material
+    // stands beyond the opening sweep on the span side
+    // of the terminating chord, out to the wall-arc
+    // endpoint angle. The feathered groove legitimately
+    // cuts that wedge; without it in the design surface
+    // the cut reads as oopsie on the sharp remainder.
+    if (!pocket) return null;
+    const [e1, e2] = span.endpoints_mm;
+    const chordX = e2[0] - e1[0];
+    const chordY = e2[1] - e1[1];
+    const chordLen = Math.hypot(chordX, chordY);
+    if (!(chordLen > 0)) return null;
+    const dChord = Math.abs(
+      ((cx - e1[0]) * chordY - (cy - e1[1]) * chordX) / chordLen,
+    );
+    if (dChord >= wallR) return null;
+    const extDeg = Math.abs(
+      Math.acos(Math.min(1, dChord / contourR)) -
+      Math.acos(Math.min(1, dChord / wallR)),
+    ) * (180 / Math.PI);
+    if (!partialArcAngleInSweep(span, ang, tolDeg + extDeg)) return null;
+    const midAng = ((span.start_angle_deg ?? 0) +
+      (span.ccw ? 1 : -1) * (span.sweep_deg ?? 0) / 2) * (Math.PI / 180);
+    const midX = cx + contourR * Math.cos(midAng);
+    const midY = cy + contourR * Math.sin(midAng);
+    const sideP = chordX * (p.y - e1[1]) - chordY * (p.x - e1[0]);
+    const sideMid = chordX * (midY - e1[1]) - chordY * (midX - e1[0]);
+    if (sideP * sideMid < 0) return null;
+  }
+  const dc = Math.max(0, Math.min(g.widthMm,
+    pocket ? contourR - r : r - contourR));
   return zTopMm - (dc * g.heightMm) / g.widthMm;
 }
 

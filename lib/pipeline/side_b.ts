@@ -642,6 +642,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ...(rec.wall_radius_mm !== undefined
               ? { wallRadiusMm: rec.wall_radius_mm }
               : {}),
+            ...(rec.ring === "outer" || rec.ring === "pocket"
+              ? { ring: rec.ring }
+              : {}),
           };
           const checked = validatePartialSpan(rec.partial, geom);
           if ("error" in checked) {

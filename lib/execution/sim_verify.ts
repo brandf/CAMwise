@@ -1700,6 +1700,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 ...(rec.wall_radius_mm !== undefined
                   ? { wallRadiusMm: rec.wall_radius_mm }
                   : {}),
+                ...(rec.ring ? { ring: rec.ring } : {}),
               };
               const span = rec.partial;
               const loop = jl.loops.find((l, li) => l.closed && !skipped.has(li));
@@ -1721,7 +1722,8 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   const [cx, cy] = rec.centre_mm!;
                   const ang = (span.start_angle_deg! +
                     (span.ccw ? 1 : -1) * span.sweep_deg! * f) * (Math.PI / 180);
-                  const r = rec.contour_radius_mm! + rec.width_mm / 2;
+                  const r = rec.contour_radius_mm! +
+                    (rec.ring === "pocket" ? -rec.width_mm / 2 : rec.width_mm / 2);
                   return { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) };
                 };
                 for (const f of [0.25, 0.5, 0.75]) {
@@ -1763,6 +1765,20 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                       x: e2[0] + ux * back - nx2 * (rec.width_mm / 2 + 1),
                       y: e2[1] + uy * back - ny2 * (rec.width_mm / 2 + 1),
                     },
+                    floor: zTop,
+                  });
+                } else if (rec.ring === "pocket") {
+                  // Sharp rim remainder: top-face point at
+                  // mid-remainder angle, mid-band radius —
+                  // the inward arc op must not have cut it.
+                  const [cx, cy] = rec.centre_mm!;
+                  const remMid = (span.start_angle_deg! +
+                    (span.ccw ? 1 : -1) *
+                      (span.sweep_deg! + (360 - span.sweep_deg!) / 2)) *
+                    (Math.PI / 180);
+                  const r = rec.wall_radius_mm! + rec.width_mm / 2;
+                  probes.push({
+                    p: { x: cx + r * Math.cos(remMid), y: cy + r * Math.sin(remMid) },
                     floor: zTop,
                   });
                 } else {

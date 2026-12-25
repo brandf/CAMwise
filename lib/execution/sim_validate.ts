@@ -1710,6 +1710,7 @@ export function buildStockOverlay(
             ...(rec.wall_radius_mm !== undefined
               ? { wallRadiusMm: rec.wall_radius_mm }
               : {}),
+            ...(rec.ring ? { ring: rec.ring } : {}),
           };
           const span = rec.partial;
           const axisPts = partialAxisPoints(span, geom, loop, l.z_top_mm);

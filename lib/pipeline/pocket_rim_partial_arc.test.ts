@@ -404,16 +404,16 @@ describe("partial pocket-rim generator hostile (v428pocketrimpartialarc)", () =>
     expect(feed.length).toBeGreaterThan(10);
     for (const m of feed) {
       const r = Math.hypot(m.x - 35, m.y - 25);
-      expect(r).toBeCloseTo(14.75, 6);
-      const ang = ((Math.atan2(m.y - 25, m.x - 25) * 180 / Math.PI) + 360) % 360;
-      expect(ang).toBeGreaterThanOrEqual(a0 * 180 / Math.PI - 1e-6);
-      expect(ang).toBeLessThanOrEqual(360 - a0 * 180 / Math.PI + 1e-6);
+      expect(r).toBeCloseTo(14.75, 2); // move coords r3-rounded
+      const ang = ((Math.atan2(m.y - 25, m.x - 35) * 180 / Math.PI) + 360) % 360;
+      expect(ang).toBeGreaterThanOrEqual(a0 * 180 / Math.PI - 0.01); // r3 coord rounding
+      expect(ang).toBeLessThanOrEqual(360 - a0 * 180 / Math.PI + 0.01);
       // Groove disc never crosses the flat chord x=42.
       expect(m.x + (12 - m.z)).toBeLessThanOrEqual(42 + 1e-6);
     }
     const zAt = (angDeg: number) => {
       const near = feed.filter((m) => {
-        const ang = ((Math.atan2(m.y - 25, m.x - 25) * 180 / Math.PI) + 360) % 360;
+        const ang = ((Math.atan2(m.y - 25, m.x - 35) * 180 / Math.PI) + 360) % 360;
         return Math.abs(ang - angDeg) < 1;
       });
       return Math.min(...near.map((m) => m.z));
@@ -505,8 +505,8 @@ describe("partial pocket-rim fly e2e (plan -> toolpaths -> gcode -> sim)", () =>
       for (const m of ops[chIdx]!.moves as Obj[]) {
         if (typeof m.x !== "number" || typeof m.y !== "number") continue;
         const r = Math.hypot(m.x - 35, m.y - 25);
-        expect(r).toBeCloseTo(14.75, 3);
-        const ang = ((Math.atan2(m.y - 25, m.x - 25) * 180 / Math.PI) + 360) % 360;
+        expect(r).toBeCloseTo(14.75, 2);
+        const ang = ((Math.atan2(m.y - 25, m.x - 35) * 180 / Math.PI) + 360) % 360;
         expect(ang).toBeGreaterThanOrEqual(65.7 - 1);
         expect(ang).toBeLessThanOrEqual(294.3 + 1);
       }

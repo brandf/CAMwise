@@ -9848,15 +9848,16 @@ async function classifySolid(
         Math.abs((fb.xmin + fb.xmax) / 2 - cx) > 0.1 ||
         Math.abs((fb.ymin + fb.ymax) / 2 - cy) > 0.1;
       if (clipped) {
-        // Partial arc span (v428partialarcchamfer top,
-        // v428bottompartialchamfer bottom): a clipped
+        // Partial arc span (v428partialarcchamfer top outer,
+        // v428bottompartialchamfer bottom outer,
+        // v428pocketrimpartialarc top pocket-rim): a clipped
         // cone whose arc endpoints, sweep, and coaxial
         // partial wall band measure cleanly flies over
-        // exactly the measured arc — a bottom arc as a
-        // SIDE_B layer plan synthesis flies only in a
-        // ready flip setup; pocket-rim / countersink-
-        // owned / ledge / short partial arcs are named,
-        // never guessed.
+        // exactly the measured arc — bottom outer as a
+        // SIDE_B layer in a ready flip setup, pocket-rim
+        // axis inward from the opening; bottom pocket-rim /
+        // countersink-owned / ledge / short partial arcs
+        // are named, never guessed.
         claim();
         const clippedWhy =
           `circular chamfer cone at (${fmt(cx)},${fmt(cy)}) wide R${fmt(wideR)} height ${fmt(height)} mm is a clipped/partial arc ` +
@@ -9936,22 +9937,41 @@ async function classifySolid(
             .map((g) => g.span));
         const outerWallSpan = wallSpanBeside(rMax);
         const innerWallSpan = wallSpanBeside(rMin);
+        // Pocket-rim wall band (v428pocketrimpartialarc,
+        // top only): the pocket wall is one trimmed
+        // cylinder face whose top reaches the top face on
+        // the sharp remainder sector, so its band top is
+        // at/above the cone bottom, not exactly at it.
+        // Angular coverage under the arc is cross-checked
+        // below (cone bottom arc sweep + material/air
+        // sampling) so another sector's band cannot claim
+        // the arc.
+        const innerWallSpanRelaxed = arcEdge === "top"
+          ? Math.max(0, ...[...cylGroups.values()]
+              .filter((g) =>
+                Math.abs(g.cx - cx) < 0.05 && Math.abs(g.cy - cy) < 0.05 &&
+                Math.abs(g.r - rMin) <= 0.15 && g.z1 >= z0 - 0.06 &&
+                g.z0 < z0 - 0.05)
+              .map((g) => g.span))
+          : 0;
         const isOuter = outerWallSpan >= 1 && innerWallSpan < 1;
-        const isPocket = innerWallSpan >= 1 && outerWallSpan < 1;
+        const isPocket = !isOuter && innerWallSpanRelaxed >= 1 &&
+          outerWallSpan < 1;
         if (!isOuter && !isPocket) {
           ambiguous(
-            `${clippedWhy} — no single coaxial partial wall band ${arcEdge === "bottom" ? "above" : "below"} it (outer span ${pyFormatFixed(outerWallSpan, 2)} rad, inner span ${pyFormatFixed(innerWallSpan, 2)} rad), a tapered/draft wall, not a partial chamfer arc`,
+            `${clippedWhy} — no single coaxial partial wall band ${arcEdge === "bottom" ? "above" : "below"} it (outer span ${pyFormatFixed(outerWallSpan, 2)} rad, inner span ${pyFormatFixed(Math.max(innerWallSpan, innerWallSpanRelaxed), 2)} rad), a tapered/draft wall, not a partial chamfer arc`,
           );
           continue;
         }
-        if (isPocket) {
+        if (arcEdge === "bottom" && !isOuter) {
           ambiguous(
-            `${clippedWhy} — a partial circular ${arcEdge === "bottom" ? "bottom " : ""}pocket-rim arc is not flown in this slice (the pocket outline, not the ${arcEdge} contour, carries its span); chamfer the pocket rim by hand router`,
+            `${clippedWhy} — a partial circular bottom pocket-rim arc is not flown in this slice (the bottom pocket outline, not the bottom contour, carries its span); chamfer the pocket rim by hand router`,
           );
           continue;
         }
-        const contourR = rMin;
-        const wallR = rMax;
+        const ringArc: "outer" | "pocket" = isPocket ? "pocket" : "outer";
+        const contourR = isPocket ? rMax : rMin;
+        const wallR = isPocket ? rMin : rMax;
         // The kernel may split the cone arc into several
         // wire segments: aggregate the contour-radius
         // pieces (sweep sums, chain endpoints are the
@@ -9993,15 +10013,40 @@ async function classifySolid(
           Math.abs(e1.x - e2.x) <= 0.15 || Math.abs(e1.y - e2.y) <= 0.15;
         const termination: [string, string] = hasFlat
           ? ["flat", "flat"]
-          : ["arc", "arc"];
+          : isPocket ? ["step", "step"] : ["arc", "arc"];
         const measuredArc =
-          `partial circular ${arcEdge === "bottom" ? "bottom " : ""}outer chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
-          `contour R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
+          `partial circular ${isPocket ? "pocket-rim" : arcEdge === "bottom" ? "bottom outer" : "outer"} chamfer arc at centre (${fmt(cx)},${fmt(cy)}), ` +
+          `${isPocket ? "opening" : "contour"} R${fmt(contourR)}, wall R${fmt(wallR)}, width ${fmt(width)} mm x height ${fmt(height)} mm, ` +
           `sweep ${pyFormatFixed(sweepDeg, 1)} deg, span length ${fmt(spanLen)} mm, ` +
           `endpoints (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}), ` +
-          `termination ${termination[0]}/${termination[1]}, sharp remainder uncut by the chamfer op, ` +
+          `termination ${termination[0]}/${termination[1]}, sharp ${isPocket ? "rim " : ""}remainder uncut by the chamfer op, ` +
           `face ${pyFormatFixed(semi, 1)} deg from vertical, included angle ${pyFormatFixed(includedArc, 1)} deg`;
-        const tipMarginArc = Math.min(0.25, (thickness - height) / 2);
+        // Pocket-rim floor/outline (v428pocketrimpartialarc):
+        // the tip flies toward the pocket floor, so the
+        // floor must measure below the cone bottom with a
+        // wall band above it, and the pocket outline must
+        // already stand at the wall radius (the sharp rim
+        // remainder stands; the outline is never widened
+        // to the opening).
+        const pocketRecArc = isPocket
+          ? pockets
+              .filter(
+                (pk) =>
+                  !pk.suppressed && pk.z < z0 - 0.05 &&
+                  pk.poly.length &&
+                  Math.abs((Math.min(...pk.poly.map((q) => q.x)) + Math.max(...pk.poly.map((q) => q.x))) / 2 - cx) < 0.5 &&
+                  Math.abs((Math.min(...pk.poly.map((q) => q.y)) + Math.max(...pk.poly.map((q) => q.y))) / 2 - cy) < 0.5,
+              )
+              .sort((a, b) => b.z - a.z)[0]
+          : undefined;
+        const pocketFloorZArc = pocketRecArc?.z;
+        const tipMarginArc = Math.min(
+          0.25,
+          (thickness - height) / 2,
+          pocketFloorZArc !== undefined
+            ? Math.max(0, (z0 - pocketFloorZArc) / 2)
+            : 0.25,
+        );
         const minSpanArc = partialMinSpanMm({
           widthMm: width, heightMm: height, tipMarginMm: tipMarginArc,
           angleDeg: includedArc,
@@ -10014,11 +10059,74 @@ async function classifySolid(
         }
         // Wall band must cover the arc (its sweep is a
         // little smaller: same chord, larger radius).
-        if (outerWallSpan < sweepRad - 0.35) {
+        if (!isPocket && outerWallSpan < sweepRad - 0.35) {
           ambiguous(
             `${measuredArc} — the partial wall band spans ${pyFormatFixed(outerWallSpan, 2)} rad, less than the cone arc ${pyFormatFixed(sweepRad, 2)} rad, so the span is not terminated cleanly`,
           );
           continue;
+        }
+        if (isPocket) {
+          if (pocketRecArc === undefined || pocketFloorZArc === undefined) {
+            ambiguous(
+              `${measuredArc} — no pocket floor measures below the cone bottom at (${fmt(cx)},${fmt(cy)}), so the tip margin to the pocket floor cannot be verified; chamfer the pocket rim by hand router`,
+            );
+            continue;
+          }
+          if (z0 - pocketFloorZArc < 0.2) {
+            ambiguous(
+              `${measuredArc} — pocket floor Z ${fmt(pocketFloorZArc)} leaves a ${fmt(z0 - pocketFloorZArc)} mm wall band below the cone bottom, so the V-bit tip margin would reach the pocket floor; deepen the pocket or chamfer the rim by hand router`,
+            );
+            continue;
+          }
+          const pkBb = [
+            Math.min(...pocketRecArc.poly.map((q) => q.x)),
+            Math.min(...pocketRecArc.poly.map((q) => q.y)),
+            Math.max(...pocketRecArc.poly.map((q) => q.x)),
+            Math.max(...pocketRecArc.poly.map((q) => q.y)),
+          ];
+          const wallBb = [cx - wallR, cy - wallR, cx + wallR, cy + wallR];
+          if (!pkBb.every((v, i) => Math.abs(v - wallBb[i]!) <= 0.6)) {
+            ambiguous(
+              `${measuredArc} — the pocket outline bbox [${pkBb.map((v) => fmt(v)).join(",")}] is not the wall circle R${fmt(wallR)} at (${fmt(cx)},${fmt(cy)}), so the pocket outline cannot be corrected to the wall over the span only; chamfer the pocket rim by hand router`,
+            );
+            continue;
+          }
+          // Cone bottom arc (shared edge with the wall)
+          // must cover the opening sweep, and the wall
+          // must stand under the arc angularly: material
+          // just outside the wall radius, pocket air just
+          // inside it, sampled along the sweep.
+          const wallArcSweepDeg = arcSegs
+            .filter((sg) => Math.abs(sg.r - wallR) <= 0.05)
+            .reduce((a, sg) => a + pyMod(sg.a1 - sg.a0, 360), 0);
+          const zSample = z0 - Math.min(0.1, (z0 - pocketFloorZArc) / 2);
+          const wallCovers = wallArcSweepDeg >= sweepDeg - 20 &&
+            [0.1, 0.3, 0.5, 0.7, 0.9].every((f) => {
+              const a = ((contourArc.a0 + sweepDeg * f) * Math.PI) / 180;
+              const ca = Math.cos(a);
+              const sa = Math.sin(a);
+              return kernel.containsPoint(solid,
+                  { x: cx + (wallR + 0.1) * ca, y: cy + (wallR + 0.1) * sa, z: zSample },
+                  1e-6) &&
+                !kernel.containsPoint(solid,
+                  { x: cx + (wallR - 0.1) * ca, y: cy + (wallR - 0.1) * sa, z: zSample },
+                  1e-6);
+            });
+          if (!wallCovers) {
+            ambiguous(
+              `${measuredArc} — the coaxial inner wall band does not cover the arc (cone bottom arc sweep ${pyFormatFixed(wallArcSweepDeg, 1)} deg vs opening sweep ${pyFormatFixed(sweepDeg, 1)} deg, or wall/air sampling under the arc fails), so the span is not terminated cleanly`,
+            );
+            continue;
+          }
+          const tanHalfArc = Math.tan(((includedArc / 2) * Math.PI) / 180);
+          const axisOffsetArc = tipMarginArc * tanHalfArc +
+            Math.max(height * tanHalfArc, width);
+          if (contourR - axisOffsetArc < 0.2) {
+            ambiguous(
+              `${measuredArc} — the inward V-bit axis offset ${fmt(axisOffsetArc)} mm reaches the pocket centre/opposite wall (opening R${fmt(contourR)}), so the groove would gouge the opposite pocket wall; shrink the chamfer or chamfer the rim by hand router`,
+            );
+            continue;
+          }
         }
         const slantArc = Math.hypot(width, height);
         const expectAreaArc = sweepRad * ((contourR + wallR) / 2) * slantArc;
@@ -10073,7 +10181,7 @@ async function classifySolid(
               Math.max(...profilePoly.map((q) => q.y)),
             ]
           : null;
-        if (profBbArc && wbArc.every((v, i) => Math.abs(v - profBbArc[i]!) <= 0.6)) {
+        if (!isPocket && profBbArc && wbArc.every((v, i) => Math.abs(v - profBbArc[i]!) <= 0.6)) {
           const wallSweep = pyMod(wallA1 - wallA0, 360);
           profileSegs = wallSegs;
           profilePoly = Array.from({ length: 129 }, (_, i) => {
@@ -10097,7 +10205,9 @@ async function classifySolid(
           included: includedArc,
           needRadius: (angle) =>
             (height + tipMarginArc) * Math.tan(((angle / 2) * Math.PI) / 180),
-          feature: "partial circular chamfer arc",
+          feature: isPocket
+            ? "partial circular pocket-rim chamfer arc"
+            : "partial circular chamfer arc",
           configKey: "chamfer",
           reachPhrase: (angle) =>
             `height ${fmt(height)} mm + tip margin ${fmt(tipMarginArc)} mm at ` +
@@ -10111,7 +10221,9 @@ async function classifySolid(
           );
           continue;
         }
-        let layerName = `CHAMFER_PARTIAL_RING${arcEdge === "bottom" ? "_SIDE_B" : ""}_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
+        let layerName = isPocket
+          ? `CHAMFER_PARTIAL_POCKET_RING_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`
+          : `CHAMFER_PARTIAL_RING${arcEdge === "bottom" ? "_SIDE_B" : ""}_R${fmt(contourR)}_W${fmt(width)}_H${fmt(height)}`;
         if (chamferDetections.some((d) => d.layerName === layerName)) {
           layerName += `_X${fmt(cx)}_Y${fmt(cy)}`;
         }
@@ -10141,7 +10253,7 @@ async function classifySolid(
           toolDiaMm: tool.dia,
           toolSource: tool.source,
           layerName,
-          ring: "outer",
+          ring: ringArc,
           cx,
           cy,
           contourRadiusMm: contourR,
@@ -10152,12 +10264,15 @@ async function classifySolid(
         flags.push(
           `chamfer_detected: ${measuredArc} — ${layerName} layer proposed with ` +
             `${pyFormatFixed(tool.angle, 1)} deg V-bit dia ${fmt(tool.dia)} mm from ${tool.source}, ` +
-            `axis over exactly the measured arc with feathered entry/exit at the terminations, ` +
-            `profile at the wall outline over the span and sharp elsewhere` +
-            (arcEdge === "bottom"
-              ? `, to fly in the side-B setup before the side-B profile ` +
-                `(without a ready flip setup it is named not flown at plan)`
-              : "") +
+            (isPocket
+              ? `axis inward from the opening over exactly the measured arc with feathered entry/exit at the terminations, ` +
+                `after the pocket and before the profile, pocket outline at the wall radius and sharp rim remainder uncut`
+              : `axis over exactly the measured arc with feathered entry/exit at the terminations, ` +
+                `profile at the wall outline over the span and sharp elsewhere` +
+                (arcEdge === "bottom"
+                  ? `, to fly in the side-B setup before the side-B profile ` +
+                    `(without a ready flip setup it is named not flown at plan)`
+                  : "")) +
             ` (opt out with config chamfer.fly=false)`,
         );
         continue;

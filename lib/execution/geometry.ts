@@ -549,6 +549,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
           ...(typeof chRaw.wall_radius_mm === "number"
             ? { wallRadiusMm: chRaw.wall_radius_mm }
             : {}),
+          ...(chRaw.ring === "outer" || chRaw.ring === "pocket"
+            ? { ring: chRaw.ring as "outer" | "pocket" }
+            : {}),
         })
       : null;
     let chamferRec =
@@ -562,7 +565,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       chRaw.height_mm <= zTop - floorZ + 0.01 &&
       (chRaw.partial === undefined ||
         (chPartial !== null && "span" in chPartial &&
-          (chPartial.span.kind !== "arc" || chRaw.ring === "outer")))
+          (chPartial.span.kind !== "arc" ||
+            chRaw.ring === "outer" || chRaw.ring === "pocket")))
         ? {
             width_mm: chRaw.width_mm,
             height_mm: chRaw.height_mm,
