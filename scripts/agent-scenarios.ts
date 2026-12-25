@@ -214,9 +214,11 @@ import {
   chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync,
   readdirSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { simVerifyEnvelope } from "../lib/execution/sim_verify.ts";
+import {
+  launchChromeE2e, resolveChromePath, type ChromeE2e,
+} from "../server/chrome-e2e.ts";
 
 type Obj = Record<string, any>;
 
@@ -715,12 +717,10 @@ async function main(argv: string[]): Promise<number> {
       `no bench container job at ${opts.benchJob} (copy it in read-only)`);
     return 1;
   }
-  const chrome = process.env.CHROME ?? join(
-    homedir(), ".cache/ms-playwright/chromium-1255/chrome-linux64/chrome");
-  if (!existsSync(chrome)) {
+  if (!existsSync(resolveChromePath())) {
     console.log(
       "agent-scenarios: SETUP FAIL agent_scenarios_chrome_missing: " +
-      `no Chromium at ${chrome} (set CHROME)`);
+      `no Chromium at ${resolveChromePath()} (set CHROME)`);
     return 1;
   }
 
@@ -730,7 +730,6 @@ async function main(argv: string[]): Promise<number> {
   const tmp = join(scratch, "tmp");
   const jobs = join(home, "jobs");
   const port = 24000 + (process.pid % 6000);
-  const debugPort = port + 10000;
   const base = `http://127.0.0.1:${port}`;
   // In-repo so the design program's bare "brepjs" import resolves.
   const work = join(REPO, `.agent-scenarios-${process.pid}`);
@@ -740,7 +739,7 @@ async function main(argv: string[]): Promise<number> {
   const plannedJobDir = join(jobs, "scenario-planned-job");
 
   let serverProc = null as ReturnType<typeof Bun.spawn> | null;
-  let chromeProc: ReturnType<typeof Bun.spawn> | null = null;
+  let chrome: ChromeE2e | null = null;
   let ws: WebSocket | null = null;
   try {
     rmSync(scratch, { recursive: true, force: true });
@@ -806,33 +805,14 @@ async function main(argv: string[]): Promise<number> {
     };
     await startServer();
 
-    chromeProc = Bun.spawn([
-      chrome, "--headless=new", `--remote-debugging-port=${debugPort}`,
-      "--no-sandbox", "--disable-gpu",
-      // The panel poll + page heartbeat are timer-driven;
-      // headless background throttling would starve them
-      // mid-suite and manufacture timeouts (deterministic
-      // budgets require an unthrottled page).
-      "--disable-background-timer-throttling",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      `--user-data-dir=${join(scratch, "profile")}`,
-      "--window-size=1280,900", "about:blank",
-    ], {
-      stdout: openSync(join(scratch, "chrome.log"), "a"),
-      stderr: openSync(join(scratch, "chrome.log"), "a"),
+    // Shared launcher (v428chromee2eenv): short Chrome TMPDIR
+    // (singleton socket fits sun_path even under a deep
+    // operator TMPDIR), ephemeral debug port, log file,
+    // exit raced + named, one retry. Budget unchanged.
+    chrome = await launchChromeE2e({
+      name: "agent_scenarios", scratch, timeoutMs: 60000,
     });
-    let wsUrl = "";
-    for (let i = 0; i < 120 && !wsUrl; i++) {
-      await sleep(500);
-      try {
-        const list = await (await fetch(
-          `http://127.0.0.1:${debugPort}/json/list`)).json() as Obj[];
-        const page = list.find((t) => t.type === "page");
-        if (page) wsUrl = page.webSocketDebuggerUrl as string;
-      } catch { /* chrome not up yet */ }
-    }
-    assert(wsUrl, "agent_scenarios_chrome_no_page: no CDP page target");
+    const wsUrl = chrome.wsUrl;
 
     let nextId = 1;
     const pending = new Map<number, {
@@ -1059,10 +1039,9 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   } finally {
     try { ws?.close(); } catch { /* already closed */ }
-    chromeProc?.kill();
     serverProc?.kill();
     await Promise.allSettled([
-      chromeProc?.exited,
+      chrome?.kill(),
       (serverProc as ReturnType<typeof Bun.spawn> | null)?.exited,
     ]);
     rmSync(scratch, { recursive: true, force: true });

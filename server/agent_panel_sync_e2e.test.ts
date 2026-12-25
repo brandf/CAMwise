@@ -52,12 +52,14 @@
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test server/agent_panel_sync_e2e.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  launchChromeE2e, resolveChromePath, type ChromeE2e,
+} from "./chrome-e2e";
 import { createHash } from "node:crypto";
 import {
   cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
   rmSync, statSync, appendFileSync, writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
@@ -68,11 +70,7 @@ const HOME = join(SCRATCH, "home");
 const TMP = join(SCRATCH, "tmp");
 const JOBS = join(HOME, "jobs");
 const PORT = 21000 + ((process.pid + 4000) % 9000);
-const DEBUG_PORT = PORT + 10000;
 const BASE = `http://127.0.0.1:${PORT}`;
-const CHROME =
-  process.env.CHROME ??
-  join(homedir(), ".cache/ms-playwright/chromium-1255/chrome-linux64/chrome");
 const BENCH_JOB =
   process.env.CAMWISE_PANEL_SYNC_JOB_DIR ??
   join(REPO, "docs-v4", "bench", "runs", "jobs", "container");
@@ -89,7 +87,7 @@ const HOSTILE = `<img src=x onerror="window.__pwned=1">`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let serverProc: ReturnType<typeof Bun.spawn> | null = null;
-let chromeProc: ReturnType<typeof Bun.spawn> | null = null;
+let chrome: ChromeE2e | null = null;
 let ws: WebSocket | null = null;
 let nextId = 1;
 const pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>();
@@ -158,8 +156,8 @@ const panelText = () =>
 
 beforeAll(async () => {
   if (!HAVE_BENCH) return;
-  if (!existsSync(CHROME)) {
-    throw new Error(`agent_panel_sync_e2e_chrome_missing: no Chromium at ${CHROME} (set CHROME)`);
+  if (!existsSync(resolveChromePath())) {
+    throw new Error(`agent_panel_sync_e2e_chrome_missing: no Chromium at ${resolveChromePath()} (set CHROME)`);
   }
   rmSync(SCRATCH, { recursive: true, force: true });
   mkdirSync(HOME, { recursive: true });
@@ -193,21 +191,10 @@ beforeAll(async () => {
     await sleep(250);
   }
 
-  chromeProc = Bun.spawn([
-    CHROME, "--headless=new", `--remote-debugging-port=${DEBUG_PORT}`,
-    "--no-sandbox", "--disable-gpu", `--user-data-dir=${join(SCRATCH, "profile")}`,
-    "--window-size=1280,900", "about:blank",
-  ], { stdout: "pipe", stderr: "pipe" });
-  let wsUrl = "";
-  for (let i = 0; i < 30 && !wsUrl; i++) {
-    await sleep(500);
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json();
-      const page = (list as any[]).find((t: any) => t.type === "page");
-      if (page) wsUrl = page.webSocketDebuggerUrl;
-    } catch { /* chrome not up yet */ }
-  }
-  if (!wsUrl) throw new Error("chrome did not expose a page target");
+  chrome = await launchChromeE2e({
+    name: "agent_panel_sync_e2e", scratch: SCRATCH,
+  });
+  const wsUrl = chrome.wsUrl;
   ws = new WebSocket(wsUrl);
   await new Promise<void>((resolve, reject) => {
     ws!.onopen = () => resolve();
@@ -238,9 +225,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try { ws?.close(); } catch { /* already closed */ }
-  chromeProc?.kill();
   serverProc?.kill();
-  await Promise.allSettled([chromeProc?.exited, serverProc?.exited]);
+  await Promise.allSettled([chrome?.kill(), serverProc?.exited]);
   rmSync(SCRATCH, { recursive: true, force: true });
 });
 
