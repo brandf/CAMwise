@@ -106,18 +106,49 @@ export class GcodeParseError extends Error {
 
 const MM_PER_INCH = 25.4;
 
-export function parseGcode(
-  text: string,
-  opts: {
-    stockTopMm: number;
-    zZero?: ZZero;
-    toolByNumber?: Map<number, string>;
-    /** Stock-zero probe program (v428stockprobe): cover
-     * G38.2/G10 L20.1 and tool-less motion. Default off —
-     * cutting files refuse probing words as before. */
-    probeProgram?: boolean;
-  },
+export type ParseGcodeOpts = {
+  stockTopMm: number;
+  zZero?: ZZero;
+  toolByNumber?: Map<number, string>;
+  /** Stock-zero probe program (v428stockprobe): cover
+   * G38.2/G10 L20.1 and tool-less motion. Default off —
+   * cutting files refuse probing words as before. */
+  probeProgram?: boolean;
+};
+
+/** Parse posted G-code text into moves (see the header for
+ * coverage). Collects iterateParsedMoves — callers with a
+ * 1.5M-line file stream instead (v428kookabusgcodeoom). */
+export function parseGcode(text: string, opts: ParseGcodeOpts): ParsedGcode {
+  return parseGcodeLines(text.split(/\r?\n/), opts);
+}
+
+/** parseGcode over an iterable of lines (no whole-file text,
+ * no split array). Same coverage, same named errors. */
+export function parseGcodeLines(
+  lines: Iterable<string>,
+  opts: ParseGcodeOpts,
 ): ParsedGcode {
+  const moves: ParsedMove[] = [];
+  const gen = iterateParsedMoves(lines, opts);
+  let step = gen.next();
+  while (!step.done) {
+    moves.push(step.value);
+    step = gen.next();
+  }
+  return { ...step.value, moves };
+}
+
+/** Stream parsed moves line by line: yields each move as its
+ * line is read, returns the parse metadata (units, tools,
+ * probe records) as the generator's return value. Errors are
+ * the same named GcodeParseErrors, thrown at the offending
+ * line during iteration. A file with no motion throws
+ * gcode_parse_error at exhaustion, as parseGcode does. */
+export function* iterateParsedMoves(
+  lines: Iterable<string>,
+  opts: ParseGcodeOpts,
+): Generator<ParsedMove, Omit<ParsedGcode, "moves">> {
   const { stockTopMm } = opts;
   if (!(Number.isFinite(stockTopMm) && stockTopMm > 0)) {
     throw new GcodeParseError(
@@ -132,7 +163,6 @@ export function parseGcode(
   // existing test) passes no zZero and keeps the old behaviour.
   const zOff = opts.zZero === "bottom" ? 0 : stockTopMm;
   const toolByNumber = opts.toolByNumber ?? new Map<number, string>();
-  const lines = text.split(/\r?\n/);
 
   let units: "mm" | "inch" | null = null;
   const unitFactor = () => (units === "inch" ? MM_PER_INCH : 1);
@@ -151,7 +181,7 @@ export function parseGcode(
   let modalFeedMmMin: number | null = null;
   let currentTool: string | null = null;
   let pendingToolId: string | null = null;
-  const moves: ParsedMove[] = [];
+  let moveCount = 0;
   const tools: string[] = [];
   const probeProgram = opts.probeProgram === true;
   const probeTouches: NonNullable<ParsedGcode["probe_touches"]> = [];
@@ -183,9 +213,11 @@ export function parseGcode(
     return out;
   };
 
-  for (let li = 0; li < lines.length; li++) {
+  let li = 0;
+  for (const line of lines) {
     const lineNo = li + 1;
-    let raw = lines[li];
+    li++;
+    let raw = line;
     // Comments: (...) anywhere on the line, with nesting handled
     // (a comment may contain parentheses in its text). A
     // Tool-change comment names the tool for the change that
@@ -397,11 +429,12 @@ export function parseGcode(
         if (!zOnlyClearanceRapid) {
           fail("gcode_parse_error", lineNo, "motion with an axis the file has never positioned (no prior position to inherit)");
         }
-        moves.push({
+        moveCount++;
+        yield {
           t: "rapid", x: 0, y: 0, z: nz! + zOff,
           i: null, j: null, cw: null,
           toolId: currentTool!, feedMmMin: null, line: lineNo,
-        });
+        };
         pos = { x: null, y: null, z: nz };
         continue;
       }
@@ -412,19 +445,21 @@ export function parseGcode(
         if (modalCw === null) {
           fail("gcode_parse_error", lineNo, "arc with no direction (G2/G3)");
         }
-        moves.push({
+        moveCount++;
+        yield {
           t: "arc", x: nx, y: ny, z: nz + zOff,
           i: axes.i! * f, j: axes.j! * f, cw: modalCw,
           toolId: currentTool!, feedMmMin: modalFeedMmMin, line: lineNo,
-        });
+        };
       } else {
-        moves.push({
+        moveCount++;
+        yield {
           t: modalMotion!, x: nx, y: ny, z: nz + zOff,
           i: null, j: null, cw: null,
           toolId: currentTool!,
           feedMmMin: modalMotion === "rapid" ? null : modalFeedMmMin,
           line: lineNo,
-        });
+        };
       }
       pos = { x: nx, y: ny, z: nz };
     } else if (hasAxis && g !== null) {
@@ -443,11 +478,11 @@ export function parseGcode(
     }
   }
 
-  if (moves.length === 0) {
+  if (moveCount === 0) {
     throw new GcodeParseError("gcode_parse_error", "file contains no motion — nothing to verify");
   }
   return {
-    units: units ?? "mm", stockTopMm, moves, tools,
+    units: units ?? "mm", stockTopMm, tools,
     ...(probeProgram
       ? {
           probe_touches: probeTouches,

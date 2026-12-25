@@ -45,16 +45,20 @@
 // job is published as-is (assembleJob).
 
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -96,36 +100,40 @@ import {
   type RunConfig,
   type ToolPlan,
 } from "../model/index.ts";
-import { cuttimeEnvelope, validateJobEnvelope } from "../execution/index.ts";
+import { cuttimeForJob, streamCanonicalJson, validateJobEnvelope } from "../execution/index.ts";
 import { ACTIVITY_LOG_FILE } from "./activity_log.ts";
 import { THREADS_FILE } from "./anchor_threads.ts";
 import { HIGHLIGHTS_FILE } from "./highlight_intents.ts";
 
 // ---------------------------------------------------------------- canonical JSON
 
-/** Sort an object's keys recursively (arrays keep their
- * order; undefined values drop, as JSON.stringify drops
- * them). */
-function sortDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortDeep);
-  if (typeof value === "object" && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      const v = (value as Record<string, unknown>)[key];
-      if (v === undefined) continue;
-      out[key] = sortDeep(v);
-    }
-    return out;
-  }
-  return value;
-}
-
 /** Canonical JSON bytes (mldxf.py _canonical_json_bytes):
  * sorted keys, 2-space indent, trailing newline. job.json,
  * manifest.json (its byte-identical copy) and
- * inputs/config.json are all written in this form. */
+ * inputs/config.json are all written in this form.
+ * Streamed into chunks (v428kookabusgcodeoom): byte-identical
+ * to JSON.stringify(sortDeep(obj), null, 2) + "\n" — the
+ * hashstream writer in lib/execution/toolpaths_hash.ts pins
+ * that equivalence — without building the sortDeep copy
+ * (a second 1.5M-move job beside the first, 1093 MB peak
+ * RSS on fresh kookabus). Callers writing a file should use
+ * writeCanonicalJsonFile and never hold the string at all. */
 export function canonicalJsonBytes(obj: unknown): string {
-  return `${JSON.stringify(sortDeep(obj), null, 2)}\n`;
+  const chunks: string[] = [];
+  streamCanonicalJson((c) => chunks.push(c), obj);
+  return chunks.join("");
+}
+
+/** Write canonical JSON bytes straight to a file in chunks:
+ * O(chunk) memory over the object, byte-identical to
+ * canonicalJsonBytes. */
+export function writeCanonicalJsonFile(path: string, obj: unknown): void {
+  const fd = openSync(path, "w");
+  try {
+    streamCanonicalJson((c) => writeSync(fd, c, null, "utf-8"), obj);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** ISO-8601 with the local offset (mldxf.py _now_iso):
@@ -144,7 +152,21 @@ export function nowIso(): string {
 }
 
 export function sha256File(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  // Chunked (v428kookabusgcodeoom): outputs include 50 MB
+  // G-code files; never hold one whole to hash it.
+  const hash = createHash("sha256");
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 function sha256Bytes(data: Buffer): string {
@@ -827,9 +849,8 @@ export function assembleJob(
     writeFileSync(reportPath, `${text}${section.join("\n")}\n`);
   }
   published["outputs"] = collectOutputs(tmpdir);
-  const blob = canonicalJsonBytes(published);
-  writeFileSync(join(tmpdir, "job.json"), blob);
-  writeFileSync(join(tmpdir, "manifest.json"), blob);
+  writeCanonicalJsonFile(join(tmpdir, "job.json"), published);
+  copyFileSync(join(tmpdir, "job.json"), join(tmpdir, "manifest.json"));
   return published;
 }
 
@@ -1133,9 +1154,8 @@ export function assembleSinglePart(
     writeFileSync(reportPath, `${text}${section.join("\n")}\n`);
   }
   flat["outputs"] = collectOutputs(tmpdir);
-  const blob = canonicalJsonBytes(flat);
-  writeFileSync(join(tmpdir, "job.json"), blob);
-  writeFileSync(join(tmpdir, "manifest.json"), blob);
+  writeCanonicalJsonFile(join(tmpdir, "job.json"), flat);
+  copyFileSync(join(tmpdir, "job.json"), join(tmpdir, "manifest.json"));
   return flat;
 }
 
@@ -1185,10 +1205,13 @@ export async function publishJobValidated(
    * cmd_sim "sim_invalid", cmd_gcode "gcode_invalid"). */
   defaultError: string = "gcode_invalid",
 ): Promise<void> {
-  const blob = canonicalJsonBytes(job);
   const tmp = join(tmpdir(), `camwise_validate_${process.pid}_${Date.now()}.json`);
   try {
-    writeFileSync(tmp, blob);
+    // Streamed (v428kookabusgcodeoom): the canonical bytes of
+    // a 1.5M-move job are 188 MB; they go to the temp file in
+    // chunks and are copied into place, never held as a
+    // string (plus sortDeep copy) beside the job.
+    writeCanonicalJsonFile(tmp, job);
     // Validated in-process (V4.10): a validation failure is
     // an internal error (exit 2) whatever the validator named
     // it, and the caller's default name applies when the body
@@ -1203,11 +1226,13 @@ export async function publishJobValidated(
         2,
       );
     }
-  } finally {
+  } catch (e) {
     rmSync(tmp, { force: true });
+    throw e;
   }
-  writeFileSync(join(jobDir, "job.json"), blob);
-  writeFileSync(join(jobDir, "manifest.json"), blob);
+  copyFileSync(tmp, join(jobDir, "job.json"));
+  copyFileSync(tmp, join(jobDir, "manifest.json"));
+  rmSync(tmp, { force: true });
 }
 
 /** Canonical bytes of a toolpaths section minus the derived
@@ -1226,7 +1251,9 @@ export function toolpathsIdentityBytes(
       stripped[k] = v;
     }
   }
-  return canonicalJsonBytes(stripped);
+  const chunks: string[] = [];
+  streamCanonicalJson((c) => chunks.push(c), stripped);
+  return chunks.join("");
 }
 
 /** Recompute the derived motion fields from the toolpaths as
@@ -1243,7 +1270,9 @@ export async function refreshToolpathsMotion(
   if (!Array.isArray((tp as Record<string, unknown>)["operations"])) return;
   let body: Record<string, unknown>;
   try {
-    body = cuttimeEnvelope(jobDir);
+    // In-memory (v428kookabusgcodeoom): the caller holds the
+    // job; re-reading job.json was a second full parse.
+    body = cuttimeForJob(job, false, jobDir);
   } catch {
     return;
   }

@@ -39,7 +39,7 @@ export * from "./flip_probe.ts";
 export { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 export * from "./clamp_check.ts";
 export { getPost, listPosts, DEFAULT_POST_ID, POSTS } from "./posts/registry.ts";
-export { postJob, PostError, headerComments } from "./posts/common.ts";
+export { postJob, postJobStreaming, PostError, headerComments } from "./posts/common.ts";
 export {
   generateToolpaths,
   runSim,
@@ -53,7 +53,7 @@ export { loadJobGeometry } from "./geometry.ts";
 export type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 export { geometryEnvelope } from "./geometry.ts";
 export { toolpathsEnvelope } from "./toolpaths.ts";
-export { cuttimeEnvelope } from "./cuttime.ts";
+export { cuttimeEnvelope, cuttimeForJob } from "./cuttime.ts";
 export { simVerifyEnvelope } from "./sim_verify.ts";
 export { simSeekEnvelope } from "./sim_seek_cli.ts";
 export { gcodeEnvelope } from "./gcode.ts";
@@ -61,7 +61,7 @@ export { gcodeEnvelope } from "./gcode.ts";
 // lib/app/assemble.ts already exports that name, and the root
 // index re-exports every layer (a second export would collide).
 // Direct importers use "./toolpaths_hash.ts".
-export { toolpathsSha256, simGate, TOOLPATHS_MOTION_KEYS } from "./toolpaths_hash.ts";
+export { toolpathsSha256, simGate, streamCanonicalJson, TOOLPATHS_MOTION_KEYS } from "./toolpaths_hash.ts";
 export type { SimGateReason, SimGateResult } from "./toolpaths_hash.ts";
 export { validateJobEnvelope, validateJob } from "./validate_job.ts";
 export { buildStockOverlay, validateStock, validateStockJob, validateStockWithEntries, validationEntriesFromOps, readPostPlan, postPlanNamesFacing } from "./sim_validate.ts";

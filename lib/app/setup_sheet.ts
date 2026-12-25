@@ -37,7 +37,7 @@
 // packet write.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   DEFAULT_HOLDER_LENGTH_MM,
@@ -1147,10 +1147,29 @@ export function renderSetupSheetMarkdown(packet: SetupSheetPacket): string {
 export function emitSetupSheets(
   jobDir: string,
   gcodeFiles: string[],
+  /** The just-published job, when the caller already holds it
+   * (cmdGcode): re-reading + re-parsing a 188 MB job.json
+   * beside the retained copy was pure peak
+   * (v428kookabusgcodeoom). The fingerprint still hashes the
+   * exact published bytes, streamed. */
+  preloadedJob?: Record<string, unknown>,
 ): { file: string; markdown_file: string }[] {
-  const jobBytes = readFileSync(join(jobDir, "job.json"));
-  const job = JSON.parse(jobBytes.toString("utf-8")) as Job;
-  const sha = createHash("sha256").update(jobBytes).digest("hex");
+  const jobPath = join(jobDir, "job.json");
+  const job = (preloadedJob ??
+    JSON.parse(readFileSync(jobPath, "utf-8"))) as Job;
+  const hash = createHash("sha256");
+  const fd = openSync(jobPath, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const sha = hash.digest("hex");
   const packet = buildSetupSheet(job, sha, activitySummary(jobDir));
   const json = `${JSON.stringify(packet, null, 2)}\n`;
   const md = renderSetupSheetMarkdown(packet);

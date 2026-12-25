@@ -40,14 +40,15 @@
 // G-code and the same sha256); the `generated_at` timestamp lives
 // in the job.json entry, which the CLI adds when it merges.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, openSync, readSync, writeSync, closeSync } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import { join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { getPost } from "./posts/registry.ts";
-import { postJob, PostError } from "./posts/common.ts";
+import { postJobStreaming, PostError } from "./posts/common.ts";
 import type { JobIn, ToolEntry } from "./posts/common.ts";
-import { parseGcode, GcodeParseError } from "./gcode_parse.ts";
-import { roundTripVerify } from "./gcode_verify.ts";
+import { iterateParsedMoves, GcodeParseError } from "./gcode_parse.ts";
+import { roundTripVerifyMoves } from "./gcode_verify.ts";
 import { CamwiseError, throwIfCancelled, zZeroOf } from "../model/index.ts";
 import type { ZZero } from "../model/index.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
@@ -69,6 +70,53 @@ class NamedError extends Error {
 }
 function fail(code: string, message: string): never {
   throw new NamedError(code, message);
+}
+
+/** Stream a file's lines (no terminators) in 1 MB chunks —
+ * a posted side-B file is 50 MB / 1.48M lines; neither the
+ * text nor a split array is ever held (v428kookabusgcodeoom).
+ * Handles \r\n and a final line without a newline, matching
+ * text.split(/\r?\n/) line numbering for the parser. */
+function* fileLines(path: string): Generator<string> {
+  const fd = openSync(path, "r");
+  try {
+    const decoder = new StringDecoder("utf-8");
+    const buf = Buffer.alloc(1 << 20);
+    let carry = "";
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      carry += decoder.write(buf.subarray(0, n));
+      let idx: number;
+      while ((idx = carry.indexOf("\n")) >= 0) {
+        let line = carry.slice(0, idx);
+        if (line.endsWith("\r")) line = line.slice(0, -1);
+        yield line;
+        carry = carry.slice(idx + 1);
+      }
+    }
+    carry += decoder.end();
+    yield carry.endsWith("\r") ? carry.slice(0, -1) : carry;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** sha256 of a file, chunked (never the whole text). */
+function sha256FileStreaming(path: string): string {
+  const hash = createHash("sha256");
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -383,6 +431,9 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     } catch (e: any) {
       fail("job_invalid", `job.json is not valid JSON: ${e?.message ?? e}`);
     }
+    // The raw text (188 MB on fresh kookabus) is dead weight
+    // beside the parsed job for the rest of the envelope.
+    raw = "";
     const tp = job!.toolpaths;
     if (!isObj(tp) || tp.version !== 1 || !Array.isArray(tp.operations)) {
       fail("toolpaths_unavailable", `${jobDir} has no toolpaths — G-code posts the toolpaths. Run \`camwise toolpaths\` first`);
@@ -481,8 +532,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           results.push({ ...recorded, verified: false });
           continue;
         }
-        const text = readFileSync(absFile, "utf-8");
-        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        const actualSha = sha256FileStreaming(absFile);
         if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
           failures.push({
             error: "gcode_sha_mismatch",
@@ -494,11 +544,18 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           results.push({ ...recorded, verified: false, _sha256: actualSha });
           continue;
         }
-        const parsed = parseGcode(text, { stockTopMm: ctx.stockTop, zZero, toolByNumber });
         // Cancellation lands before the re-simulation (V4.10
         // slice C) — the sweep itself checks every 1024 moves.
+        // Parsed moves stream from the file into the sweep:
+        // no text, no split array, no parsed-move array.
         throwIfCancelled(signal);
-        const roundtrip = roundTripVerify(ctx.job, parsed, signal);
+        const roundtrip = roundTripVerifyMoves(
+          ctx.job,
+          iterateParsedMoves(fileLines(absFile), {
+            stockTopMm: ctx.stockTop, zZero, toolByNumber,
+          }),
+          signal,
+        );
         const entry: Record<string, unknown> = {
           post_id: post.id,
           ...(ctx.index !== null ? { sheet: ctx.index } : {}),
@@ -556,8 +613,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           probeResults.push({ ...recorded, verified: false });
           return;
         }
-        const text = readFileSync(absFile, "utf-8");
-        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        const actualSha = sha256FileStreaming(absFile);
         if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
           failures.push({
             error: "stock_probe_sha_mismatch",
@@ -566,7 +622,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           probeResults.push({ ...recorded, verified: false });
           return;
         }
-        const verdict = verifyStockProbeProgram(text, plan);
+        const verdict = verifyStockProbeProgram(readFileSync(absFile, "utf-8"), plan);
         probeResults.push({
           post_id: post.id,
           ...(ctx.index !== null ? { sheet: ctx.index } : {}),
@@ -616,8 +672,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           flipResults.push({ ...recorded, verified: false });
           return;
         }
-        const text = readFileSync(absFile, "utf-8");
-        const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
+        const actualSha = sha256FileStreaming(absFile);
         if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
           failures.push({
             error: "flip_probe_sha_mismatch",
@@ -626,7 +681,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
           flipResults.push({ ...recorded, verified: false });
           return;
         }
-        const verdict = verifyFlipProbeProgram(text, plan);
+        const verdict = verifyFlipProbeProgram(readFileSync(absFile, "utf-8"), plan);
         flipResults.push({
           post_id: post.id,
           ...(ctx.index !== null ? { sheet: ctx.index } : {}),
@@ -708,7 +763,6 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         stockTopMm: ctx.stockTop,
         zZero,
       };
-      const posted = postJob(jobIn, post);
       const relFile =
         ctx.index === null && ctx.side === null
           ? `gcode/${jobId}-${post.id}.nc`
@@ -718,14 +772,46 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
               ? `gcode/${jobId}-sheet${ctx.index + 1}-${post.id}.nc`
               : `gcode/${jobId}-sheet${ctx.index + 1}-side-${ctx.side.toLowerCase()}-${post.id}.nc`;
       mkdirSync(join(jobDir, "gcode"), { recursive: true });
-      writeFileSync(join(jobDir, relFile), posted.text, "utf-8");
-      const sha256 = createHash("sha256").update(posted.text, "utf-8").digest("hex");
-      // Round-trip: parse the file we just wrote and re-simulate
-      // it against this sheet's operations. Cancellation lands
-      // before the re-simulation (V4.10 slice C).
+      // Stream the post to the file + sha256 in chunks
+      // (v428kookabusgcodeoom): byte-identical file, but the
+      // 1.48M line strings and 52 MB text never coexist with
+      // the job. A limit/tool refusal mid-stream leaves the
+      // partial file on disk unrecorded, as before.
+      const absOut = join(jobDir, relFile);
+      const hash = createHash("sha256");
+      const fd = openSync(absOut, "w");
+      let chunk = "";
+      let posted: ReturnType<typeof postJobStreaming>;
+      try {
+        posted = postJobStreaming(jobIn, post, (line) => {
+          chunk += line + "\n";
+          if (chunk.length >= 262144) {
+            hash.update(chunk, "utf-8");
+            writeSync(fd, chunk, null, "utf-8");
+            chunk = "";
+          }
+        });
+        if (chunk.length > 0) {
+          hash.update(chunk, "utf-8");
+          writeSync(fd, chunk, null, "utf-8");
+          chunk = "";
+        }
+      } finally {
+        closeSync(fd);
+      }
+      const sha256 = hash.digest("hex");
+      // Round-trip: parse the file we just wrote (streamed)
+      // and re-simulate it against this sheet's operations.
+      // Cancellation lands before the re-simulation (V4.10
+      // slice C).
       throwIfCancelled(signal);
-      const parsed = parseGcode(posted.text, { stockTopMm: ctx.stockTop, zZero, toolByNumber });
-      const roundtrip = roundTripVerify(ctx.job, parsed, signal);
+      const roundtrip = roundTripVerifyMoves(
+        ctx.job,
+        iterateParsedMoves(fileLines(absOut), {
+          stockTopMm: ctx.stockTop, zZero, toolByNumber,
+        }),
+        signal,
+      );
       roundtrips.push(roundtrip as unknown as Record<string, unknown>);
       gcodes.push({
         post_id: post.id,

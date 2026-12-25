@@ -52,7 +52,7 @@
 // budget; on jobs where it does not (Kookabus: 0.05 mm would need
 // 28.2M columns), the sim says so (pitch_coarse + a reason).
 
-import { flattenToolpaths, sampleMove } from "./moves.ts";
+import { flattenToolpaths, iterateFlatMoves, sampleMove } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { throwIfCancelled, toolTableFromPlan } from "../model/index.ts";
 import type { ToolProfile, PlanToolIn } from "../model/index.ts";
@@ -1504,6 +1504,51 @@ export type PreparedSim = {
  * geometry bounds, when the caller has them) places the stock so
  * it contains the geometry; without them the stock is anchored at
  * (0,0). */
+/** prepareSim without the flattened moves or the grid
+ * (v428kookabusgcodeoom): stock + pitch + tool table only, for
+ * callers that stream moves through simulateFlatMoveStream
+ * instead of materialising the flat array (the G-code
+ * round-trip on a 1.5M-move job). Tool ids come from the
+ * operations in first-seen order — the same set/order
+ * flattenToolpaths' metas carry — so the tool table and
+ * smallest-tool pitch inputs are identical. Move-level
+ * validation (finite coords, arc radius) happens when the
+ * caller streams the moves, not here. */
+export type PreparedSimMeta = {
+  stock: StockSpec;
+  pitch: PitchChoice;
+  tools: Map<string, ToolProfile>;
+  smallestToolDiaMm: number;
+};
+export function prepareSimMeta(
+  job: Record<string, unknown>,
+  geomBounds?: GeomBounds | null,
+): PreparedSimMeta {
+  const tp = job.toolpaths as Parameters<typeof flattenToolpaths>[0] | undefined;
+  if (!tp || typeof tp !== "object") {
+    throw new Error("job has no toolpaths section — run `camwise toolpaths` first");
+  }
+  if (tp.version !== 1 || !Array.isArray(tp.operations)) {
+    throw new Error("toolpaths section is not a version-1 section");
+  }
+  const plan = job.tool_plan as { chosen?: unknown; plans?: { id?: unknown; tools?: PlanToolIn[] }[] } | undefined;
+  const chosen = typeof plan?.chosen === "string" ? plan.chosen : null;
+  const planEntry = (plan?.plans ?? []).find((p) => p.id === chosen);
+  if (!planEntry || !Array.isArray(planEntry.tools)) {
+    throw new Error(`job names no chosen plan with tools (chosen=${JSON.stringify(chosen)})`);
+  }
+  const toolIds = [...new Set(tp.operations.map((op) => op.tool_id))];
+  const tools = toolTableFromPlan(planEntry.tools, toolIds);
+  let smallest = Infinity;
+  for (const t of tools.values()) smallest = Math.min(smallest, t.diameterMm);
+  if (!Number.isFinite(smallest)) {
+    throw new Error("job uses no tools — nothing to simulate");
+  }
+  const stock = stockSpecFromJob(job, geomBounds);
+  const pitch = choosePitch(stock, smallest);
+  return { stock, pitch, tools, smallestToolDiaMm: smallest };
+}
+
 export function prepareSim(job: Record<string, unknown>, geomBounds?: GeomBounds | null): PreparedSim {
   const tp = job.toolpaths as Parameters<typeof flattenToolpaths>[0] | undefined;
   if (!tp || typeof tp !== "object") {
@@ -1576,6 +1621,66 @@ export function simulateRange(
     stats.movesSimulated++;
   }
   return stats;
+}
+
+/** Simulate a stream of flattened moves into the grid, in cut
+ * order (v428kookabusgcodeoom): the same sweep, arc sampling
+ * and cancellation cadence as simulateRange, but moves arrive
+ * from an iterable (iterateFlatMoves over the job, or the
+ * G-code parser's move stream) so a 1.5M-move job never
+ * materialises a flat array beside the job and parsed copies.
+ * Each entry names its tool; a tool with no resolved profile
+ * throws, exactly as simulateRange. */
+export function simulateFlatMoveStream(
+  grid: DexelGrid,
+  stream: Iterable<{ move: FlatMove; toolId: string }>,
+  tools: Map<string, ToolProfile>,
+  signal?: AbortSignal | null,
+): SimStats {
+  const stats: SimStats = { movesSimulated: 0, loweredWrites: 0 };
+  let mi = 0;
+  for (const { move: m, toolId } of stream) {
+    if ((mi & 1023) === 0) throwIfCancelled(signal);
+    const tool = tools.get(toolId);
+    if (!tool) {
+      throw new Error(`tool ${toolId} is used by the toolpaths but has no resolved profile`);
+    }
+    let stepDeg = 2;
+    if (m.t === "arc" && m.radius != null && m.radius > 0) {
+      stepDeg = arcStepDeg(m.radius, grid.pitchMm);
+    }
+    const pts = sampleMove(m, stepDeg);
+    for (let k = 0; k + 1 < pts.length; k++) {
+      stats.loweredWrites += sweepSegment(grid, pts[k], pts[k + 1], tool);
+    }
+    stats.movesSimulated++;
+    mi++;
+  }
+  return stats;
+}
+
+/** Stream a job's own toolpaths into the grid (the toolpath
+ * side of the round-trip): iterateFlatMoves + the sweep
+ * above, O(1) extra memory over the job itself. Returns the
+ * move count streamed. */
+export function simulateJobToolpathsStream(
+  grid: DexelGrid,
+  job: Record<string, unknown>,
+  tools: Map<string, ToolProfile>,
+  signal?: AbortSignal | null,
+): number {
+  const tp = job.toolpaths as Parameters<typeof flattenToolpaths>[0];
+  const stats = simulateFlatMoveStream(
+    grid,
+    (function* () {
+      for (const { move, op } of iterateFlatMoves(tp)) {
+        yield { move, toolId: op.toolId };
+      }
+    })(),
+    tools,
+    signal,
+  );
+  return stats.movesSimulated;
 }
 
 /** Simulate every move of a prepared job. */

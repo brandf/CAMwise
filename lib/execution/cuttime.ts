@@ -27,7 +27,7 @@
 // already carries them and this tool is the check, not the source.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { flattenToolpaths, summarizeMotion } from "./moves.ts";
+import { summarizeToolpathsMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
 // Round to 0.1 s — the same precision the plan's per-layer seconds
@@ -48,7 +48,7 @@ function fail(code: string, message: string): never {
  * Returns the CLI envelope: {ok:true, motion_time_s, ...} on
  * success, the {ok:false, error, message} envelope on a named
  * failure. main() prints it; assemble.ts (refreshToolpathsMotion)
- * calls it directly. */
+ * calls cuttimeForJob directly on the job it already holds. */
 export function cuttimeEnvelope(jobDir: string, perLayer = false): Record<string, unknown> {
   let job: Record<string, unknown>;
   try {
@@ -56,31 +56,47 @@ export function cuttimeEnvelope(jobDir: string, perLayer = false): Record<string
   } catch {
     return { ok: false, error: "job_invalid", message: `no job.json in ${jobDir} — not a v2/v3 job dir` };
   }
+  return cuttimeForJob(job, perLayer, jobDir);
+}
+
+/** cuttimeEnvelope on an already-loaded job
+ * (v428kookabusgcodeoom): the motion refresh in the gcode /
+ * sim publish paths holds the job in memory — re-reading and
+ * re-parsing a 188 MB job.json (plus flattening 1.5M moves to
+ * sum durations) was a second full copy beside it. The
+ * summary streams (summarizeToolpathsMotion); numbers are
+ * identical. `label` names the job in failure messages. */
+export function cuttimeForJob(
+  job: Record<string, unknown>,
+  perLayer = false,
+  label = "job",
+): Record<string, unknown> {
   const tp = job.toolpaths as ToolpathsIn | undefined;
-  if (!tp) return { ok: false, error: "toolpaths_unavailable", message: `${jobDir} has no toolpaths — run \`camwise toolpaths\` first` };
-  let flat;
+  if (!tp) return { ok: false, error: "toolpaths_unavailable", message: `${label} has no toolpaths — run \`camwise toolpaths\` first` };
+  let s;
   try {
-    flat = flattenToolpaths(tp);
+    s = summarizeToolpathsMotion(tp);
   } catch (e) {
-    return { ok: false, error: "toolpaths_invalid", message: `cannot flatten ${jobDir} toolpaths: ${(e as Error).message}` };
+    return { ok: false, error: "toolpaths_invalid", message: `cannot flatten ${label} toolpaths: ${(e as Error).message}` };
   }
-  const s = summarizeMotion(flat);
+  const moves = tp.operations.reduce(
+    (n, op) => n + (Array.isArray(op.moves) ? op.moves.length : 0), 0);
   const out: Record<string, unknown> = {
     ok: true,
     motion_time_s: r1(s.totalSeconds),
     motion_by_tool: r1map(s.byTool),
     motion_by_operation: r1map(s.byOperation),
-    moves: flat.moves.length,
-    operations: flat.operations.length,
+    moves,
+    operations: tp.operations.length,
   };
   if (perLayer) {
     out.per_layer = Object.keys(s.byLayer).sort().map((layer) => {
       const l = s.byLayer[layer];
-      const op = flat.operations.find((o) => o.layer === layer);
+      const op = tp.operations.find((o) => o.layer === layer);
       return {
         layer,
         operation: op?.operation ?? "?",
-        tool_id: op?.toolId ?? "?",
+        tool_id: op?.tool_id ?? "?",
         motion_s: r1(l.seconds),
         moves: l.moves,
         rapid: l.rapid,

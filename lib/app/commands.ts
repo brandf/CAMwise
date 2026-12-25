@@ -14,6 +14,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   readFileSync,
   readdirSync,
@@ -65,7 +66,7 @@ import {
   publishJobValidated,
   refreshToolpathsMotion,
   sha256File,
-  toolpathsIdentityBytes,
+  writeCanonicalJsonFile,
   updateManifestSkips,
   updateReportToolpaths,
 } from "./assemble.ts";
@@ -857,8 +858,8 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           throwIfNotOk(tpBody);
           const newToolpaths = (tpBody["toolpaths"] ?? {}) as Obj;
           if (
-            toolpathsIdentityBytes(newToolpaths) !==
-            toolpathsIdentityBytes(oldToolpaths as Obj)
+            toolpathsSha256(newToolpaths) !==
+            toolpathsSha256(oldToolpaths as Obj)
           ) {
             throw new CamwiseError(
               "rerun_toolpaths_mismatch",
@@ -871,9 +872,8 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           current["job_version"] = 3;
           updateManifestSkips(tmp, current);
           updateReportToolpaths(tmp, current);
-          const blob = canonicalJsonBytes(current);
-          writeFileSync(join(tmp, "job.json"), blob);
-          writeFileSync(join(tmp, "manifest.json"), blob);
+          writeCanonicalJsonFile(join(tmp, "job.json"), current);
+          copyFileSync(join(tmp, "job.json"), join(tmp, "manifest.json"));
           const vbody = validateJobEnvelope(join(tmp, "job.json"));
           if (vbody["ok"] !== true) {
             const name =
@@ -897,9 +897,8 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
         if (isObj(oldHandoff)) {
           current = JSON.parse(readFileSync(join(tmp, "job.json"), "utf-8")) as Obj;
           current["design_handoff"] = oldHandoff;
-          const blob = canonicalJsonBytes(current);
-          writeFileSync(join(tmp, "job.json"), blob);
-          writeFileSync(join(tmp, "manifest.json"), blob);
+          writeCanonicalJsonFile(join(tmp, "job.json"), current);
+          copyFileSync(join(tmp, "job.json"), join(tmp, "manifest.json"));
           const vbody = validateJobEnvelope(join(tmp, "job.json"));
           if (vbody["ok"] !== true) {
             const name =
@@ -935,7 +934,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
 export async function cmdGuides(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest } = loadJobFile(jobDir);
+  let { job: manifest } = loadJobFile(jobDir);
   const machine = loadMachine(ctx.home);
   const clamps = loadClamps(ctx.home);
   // Fast, named refusal before running: placeholder slots
@@ -967,11 +966,14 @@ export async function cmdGuides(ctx: CmdCtx, args: Record<string, unknown>): Pro
   // The stage writes job.json only (the pipeline's assembly
   // owns manifest.json); the standalone command keeps the
   // byte-identical copy the Python script wrote.
-  const jobBytes = readFileSync(join(jobDir, "job.json"));
-  writeFileSync(join(jobDir, "manifest.json"), jobBytes);
+  copyFileSync(join(jobDir, "job.json"), join(jobDir, "manifest.json"));
+  const manifestVersion = manifest["job_version"];
+  // Release the pre-guides job before reloading: on a job
+  // that already carries toolpaths it is a second full copy.
+  manifest = null as unknown as Obj;
   const { job } = loadJobFile(jobDir);
   job["job_dir"] = resolve(jobDir);
-  job["job_version"] = typeof manifest["job_version"] === "number" ? manifest["job_version"] : 2;
+  job["job_version"] = typeof manifestVersion === "number" ? manifestVersion : 2;
   const wh = isObj(job["workholding"]) ? (job["workholding"] as Obj) : {};
   return {
     payload: { job },
@@ -1012,10 +1014,13 @@ function dropStaleSimStamps(
 ): boolean {
   const newToolpaths = isObj(job["toolpaths"]) ? (job["toolpaths"] as Obj) : null;
   const sim = isObj(job["sim"]) ? (job["sim"] as Obj) : null;
+  // Identity compared by streamed fingerprint
+  // (v428kookabusgcodeoom): the identity bytes of a 1.5M-move
+  // section are a 169 MB string plus a sortDeep copy, twice.
   const identityChanged =
     oldToolpaths === null ||
     newToolpaths === null ||
-    toolpathsIdentityBytes(oldToolpaths) !== toolpathsIdentityBytes(newToolpaths);
+    toolpathsSha256(oldToolpaths) !== toolpathsSha256(newToolpaths);
   const cp = sim !== null && isObj(sim["checkpoints"]) ? (sim["checkpoints"] as Obj) : null;
   const stats = newToolpaths !== null && isObj(newToolpaths["stats"])
     ? (newToolpaths["stats"] as Obj)
@@ -1075,7 +1080,17 @@ export async function cmdToolpaths(
 ): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  loadJobFile(jobDir);
+  // Existence only (v428kookabusgcodeoom): parsing a 188 MB
+  // job.json just to discard it, before the envelope parses
+  // it again, was pure peak. Same named refusal as
+  // loadJobFile for a dir without job.json.
+  if (!existsSync(join(jobDir, "job.json"))) {
+    throw new CamwiseError(
+      "job_invalid",
+      `no job.json in ${jobDir} — not a job dir`,
+      1,
+    );
+  }
   const body = toolpathsEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
@@ -1096,7 +1111,9 @@ export async function cmdToolpaths(
   // published ones.
   updateReportToolpaths(jobDir, job);
   await publishJobValidated(jobDir, job, "toolpaths_invalid");
-  const { job: finalJob } = loadJobFile(jobDir);
+  // The published bytes are this job canonicalised; reloading
+  // them is a second 188 MB parse beside the first.
+  const finalJob = job;
   finalJob["job_dir"] = resolve(jobDir);
   const tp = isObj(finalJob["toolpaths"]) ? (finalJob["toolpaths"] as Obj) : {};
   const stats = isObj(tp["stats"]) ? (tp["stats"] as Obj) : {};
@@ -1263,9 +1280,8 @@ function refuseStoredInvalidToolpaths(jobDir: string): void {
     }
   }
   if (changed) {
-    const blob = canonicalJsonBytes(job);
-    writeFileSync(join(jobDir, "job.json"), blob);
-    writeFileSync(join(jobDir, "manifest.json"), blob);
+    writeCanonicalJsonFile(join(jobDir, "job.json"), job);
+    copyFileSync(join(jobDir, "job.json"), join(jobDir, "manifest.json"));
   }
   const detail = failing
     .slice(0, 3)
@@ -1368,7 +1384,7 @@ async function cmdGcodeVerify(
     await refreshToolpathsMotion(jobDir, job);
     await publishJobValidated(jobDir, job, "gcode_invalid");
   }
-  const { job: finalJob } = loadJobFile(jobDir);
+  const finalJob = job;
   finalJob["job_dir"] = resolve(jobDir);
   if (observed) {
     const lines = [
@@ -1413,19 +1429,26 @@ async function cmdGcodeVerify(
 export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest } = loadJobFile(jobDir);
-  if (!manifest["toolpaths"]) {
-    throw new CamwiseError(
-      "toolpaths_unavailable",
-      `${jobDir} has no toolpaths — G-code is posted from the toolpaths. Run \`camwise toolpaths\` first`,
-      1,
-    );
-  }
+  // Only the toolpaths presence + machine profile are read
+  // from this load; the job itself is released before the
+  // validate + envelope parses (v428kookabusgcodeoom: a
+  // retained manifest job was ~490 MB beside the envelope's
+  // own copy on fresh kookabus).
+  const postId = await (async (): Promise<string> => {
+    const { job: manifest } = loadJobFile(jobDir);
+    if (!manifest["toolpaths"]) {
+      throw new CamwiseError(
+        "toolpaths_unavailable",
+        `${jobDir} has no toolpaths — G-code is posted from the toolpaths. Run \`camwise toolpaths\` first`,
+        1,
+      );
+    }
+    return resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
+  })();
   // A stored job whose toolpaths no longer validate refuses here
   // (post and --verify alike) with its stamps synced unverified —
   // never a verified stamp, or a fresh post, off invalid toolpaths.
   refuseStoredInvalidToolpaths(jobDir);
-  const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
   const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified", "stock_probe_unverified", "flip_probe_unverified"]);
   // F1 slice (b): one entry per sheet on a multi-sheet job;
@@ -1526,8 +1549,9 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   const setupSheets = emitSetupSheets(
     jobDir,
     sheetEntries.map((e) => e["file"] as string),
+    job,
   );
-  const { job: finalJob } = loadJobFile(jobDir);
+  const finalJob = job;
   finalJob["job_dir"] = resolve(jobDir);
   const verified =
     sheetEntries.length > 0 && sheetEntries.every((e) => e["verified"] === true) &&
@@ -1641,13 +1665,17 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   }
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest } = loadJobFile(jobDir);
-  if (!manifest["toolpaths"]) {
-    throw new CamwiseError(
-      "toolpaths_unavailable",
-      `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`camwise toolpaths\` first`,
-      1,
-    );
+  // Presence check only; released before validate + sim
+  // parse the job again (v428kookabusgcodeoom).
+  {
+    const { job: manifest } = loadJobFile(jobDir);
+    if (!manifest["toolpaths"]) {
+      throw new CamwiseError(
+        "toolpaths_unavailable",
+        `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`camwise toolpaths\` first`,
+        1,
+      );
+    }
   }
   // Same stored-invalid refusal as cmdGcode, before the sim runs:
   // the publish after a full sim would refuse anyway, leaving the
@@ -1702,7 +1730,7 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   // of refusing at publish with the old stamps left on disk.
   await refreshToolpathsMotion(jobDir, job);
   await publishJobValidated(jobDir, job, "sim_invalid");
-  const { job: finalJob } = loadJobFile(jobDir);
+  const finalJob = job;
   finalJob["job_dir"] = resolve(jobDir);
   const sim = isObj(body["sim"]) ? (body["sim"] as Obj) : {};
   const counts = isObj(body["counts"]) ? (body["counts"] as Obj) : {};

@@ -176,6 +176,123 @@ export function colorFor(operation: string, toolId: string): string {
 const TAU = Math.PI * 2;
 const norm = (a: number) => { let x = a % TAU; if (x < 0) x += TAU; return x; };
 
+/** One flattened move from its predecessor position and the
+ * operation's feeds — the single spelling of the flatten math
+ * (arc centre/sweep/length, duration model, validation), shared
+ * by flattenToolpaths, the streaming iterator below, and the
+ * G-code round-trip's parsed-move stream
+ * (v428kookabusgcodeoom: no caller needs a second copy of
+ * 1.5M moves to re-derive these). `prev` null = job start
+ * (start point is the move's XY at the clearance plane). */
+export function flatMoveFor(
+  prev: Pt3 | null,
+  m: MoveIn,
+  feedMmS: number,
+  plungeMmS: number,
+  index: number,
+  opIndex: number,
+  clearanceZ: number,
+): FlatMove {
+  const end: Pt3 = { x: m.x, y: m.y, z: m.z };
+  if (![end.x, end.y, end.z].every(Number.isFinite)) {
+    throw new Error(`operation ${opIndex} has a move with a non-finite coordinate`);
+  }
+  const moveFeed = m.t === "rapid" ? undefined : m.feed_mm_s;
+  if (moveFeed !== undefined &&
+      !(typeof moveFeed === "number" && Number.isFinite(moveFeed) && moveFeed > 0)) {
+    throw new Error(`operation ${opIndex} has a move with a non-positive feed_mm_s ${JSON.stringify(moveFeed)}`);
+  }
+  const start: Pt3 = prev ?? { x: end.x, y: end.y, z: clearanceZ };
+  let lengthMm: number;
+  let durationS: number;
+  let center: { x: number; y: number } | null = null;
+  let radius: number | null = null;
+  let cw: boolean | null = null;
+  let sweep: number | null = null;
+  let helical = false;
+  if (m.t === "arc") {
+    center = { x: start.x + m.i, y: start.y + m.j };
+    radius = Math.hypot(m.i, m.j);
+    if (!(radius > 0)) throw new Error(`operation ${opIndex} has a zero-radius arc`);
+    cw = m.cw;
+    const a0 = Math.atan2(start.y - center.y, start.x - center.x);
+    const a1 = Math.atan2(end.y - center.y, end.x - center.x);
+    // Full circle when start == end (the canned/container
+    // arcs do this): sweep is the whole circle, not zero.
+    const samePoint = Math.hypot(end.x - start.x, end.y - start.y) < 1e-9;
+    sweep = samePoint
+      ? (cw ? -TAU : TAU)
+      : cw ? -norm(a0 - a1) : norm(a1 - a0);
+    const planar = radius * Math.abs(sweep);
+    const dz = end.z - start.z;
+    lengthMm = Math.hypot(planar, dz);
+    helical = Math.abs(dz) > 1e-9;
+    durationS = lengthMm / (moveFeed ?? feedMmS);
+  } else if (m.t === "rapid") {
+    lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
+    durationS = lengthMm / RAPID_FEED_MM_S;
+  } else if (m.t === "feed") {
+    lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
+    const zOnly = Math.abs(end.x - start.x) < 1e-9 && Math.abs(end.y - start.y) < 1e-9;
+    durationS = lengthMm / (zOnly ? plungeMmS : (moveFeed ?? feedMmS));
+  } else {
+    throw new Error(`operation ${opIndex} has an unknown move type ${(m as { t: unknown }).t}`);
+  }
+  return {
+    index, opIndex, t: m.t, start, end,
+    center, radius, cw, sweep, lengthMm, durationS, helical,
+  };
+}
+
+/** Stream a toolpaths section's flattened moves in cut order,
+ * one at a time (v428kookabusgcodeoom): the same moves, op
+ * metas and validation as flattenToolpaths, without
+ * materialising the flat array — a 1.5M-move section streams
+ * in O(1) extra memory. The yielded op meta is the live
+ * record (endMove fills in as its moves pass); consumers that
+ * keep it must copy. Throws on a section that is not
+ * version 1, or whose moves are malformed. */
+export function* iterateFlatMoves(
+  tp: ToolpathsIn,
+): Generator<{ move: FlatMove; op: OpMeta }> {
+  if (!tp || tp.version !== 1 || !Array.isArray(tp.operations)) {
+    throw new Error("toolpaths section is not a version-1 section");
+  }
+  const clearanceZ = tp.clearance_z_mm;
+  if (typeof clearanceZ !== "number" || !Number.isFinite(clearanceZ)) {
+    throw new Error("toolpaths section has no clearance_z_mm");
+  }
+  let prev: Pt3 | null = null;
+  let index = 0;
+  for (let opIndex = 0; opIndex < tp.operations.length; opIndex++) {
+    const op = tp.operations[opIndex]!;
+    if (!Array.isArray(op.moves)) throw new Error(`operation ${opIndex} has no moves array`);
+    const meta: OpMeta = {
+      index: opIndex,
+      operation: op.operation,
+      layer: op.layer,
+      toolId: op.tool_id,
+      toolDiaMm: toolDiameterMm(op.tool_id),
+      feedMmS: op.feed_mm_s,
+      startMove: index,
+      endMove: index,
+      color: colorFor(op.operation, op.tool_id),
+      side: op.side === "bottom" ? "bottom" : "top",
+    };
+    for (const m of op.moves) {
+      const move = flatMoveFor(
+        prev, m, op.feed_mm_s, op.plunge_mm_s, index, opIndex, clearanceZ);
+      index++;
+      meta.endMove = index;
+      prev = move.end;
+      yield { move, op: meta };
+    }
+    // A zero-move operation still owns a meta record; yield
+    // nothing for it here — flattenToolpaths (below) rebuilds
+    // metas for every operation, this stream is moves only.
+  }
+}
+
 /** Flatten a toolpaths section into one move list (cut order).
  * Throws on a section that is not version 1, or whose moves are
  * malformed — the view never renders a section it cannot read. */
@@ -188,81 +305,33 @@ export function flattenToolpaths(tp: ToolpathsIn): FlatToolpaths {
     throw new Error("toolpaths section has no clearance_z_mm");
   }
   const moves: FlatMove[] = [];
-  const operations: OpMeta[] = [];
+  const operations: OpMeta[] = tp.operations.map((op, opIndex) => ({
+    index: opIndex,
+    operation: op.operation,
+    layer: op.layer,
+    toolId: op.tool_id,
+    toolDiaMm: toolDiameterMm(op.tool_id),
+    feedMmS: op.feed_mm_s,
+    startMove: 0,
+    endMove: 0,
+    color: colorFor(op.operation, op.tool_id),
+    side: op.side === "bottom" ? "bottom" : "top",
+  }));
   const timeAtMoveStart: number[] = [0];
   let totalSeconds = 0;
   let prev: Pt3 | null = null;
   tp.operations.forEach((op, opIndex) => {
     if (!Array.isArray(op.moves)) throw new Error(`operation ${opIndex} has no moves array`);
-    const startMove = moves.length;
-    const toolDiaMm = toolDiameterMm(op.tool_id);
-    operations.push({
-      index: opIndex,
-      operation: op.operation,
-      layer: op.layer,
-      toolId: op.tool_id,
-      toolDiaMm,
-      feedMmS: op.feed_mm_s,
-      startMove,
-      endMove: startMove,
-      color: colorFor(op.operation, op.tool_id),
-      side: op.side === "bottom" ? "bottom" : "top",
-    });
+    operations[opIndex]!.startMove = moves.length;
     for (const m of op.moves) {
-      const end: Pt3 = { x: m.x, y: m.y, z: m.z };
-      if (![end.x, end.y, end.z].every(Number.isFinite)) {
-        throw new Error(`operation ${opIndex} has a move with a non-finite coordinate`);
-      }
-      const moveFeed = m.t === "rapid" ? undefined : m.feed_mm_s;
-      if (moveFeed !== undefined &&
-          !(typeof moveFeed === "number" && Number.isFinite(moveFeed) && moveFeed > 0)) {
-        throw new Error(`operation ${opIndex} has a move with a non-positive feed_mm_s ${JSON.stringify(moveFeed)}`);
-      }
-      const start: Pt3 = prev ?? { x: end.x, y: end.y, z: clearanceZ };
-      let lengthMm: number;
-      let durationS: number;
-      let center: { x: number; y: number } | null = null;
-      let radius: number | null = null;
-      let cw: boolean | null = null;
-      let sweep: number | null = null;
-      let helical = false;
-      if (m.t === "arc") {
-        center = { x: start.x + m.i, y: start.y + m.j };
-        radius = Math.hypot(m.i, m.j);
-        if (!(radius > 0)) throw new Error(`operation ${opIndex} has a zero-radius arc`);
-        cw = m.cw;
-        const a0 = Math.atan2(start.y - center.y, start.x - center.x);
-        const a1 = Math.atan2(end.y - center.y, end.x - center.x);
-        // Full circle when start == end (the canned/container
-        // arcs do this): sweep is the whole circle, not zero.
-        const samePoint = Math.hypot(end.x - start.x, end.y - start.y) < 1e-9;
-        sweep = samePoint
-          ? (cw ? -TAU : TAU)
-          : cw ? -norm(a0 - a1) : norm(a1 - a0);
-        const planar = radius * Math.abs(sweep);
-        const dz = end.z - start.z;
-        lengthMm = Math.hypot(planar, dz);
-        helical = Math.abs(dz) > 1e-9;
-        durationS = lengthMm / (moveFeed ?? op.feed_mm_s);
-      } else if (m.t === "rapid") {
-        lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
-        durationS = lengthMm / RAPID_FEED_MM_S;
-      } else if (m.t === "feed") {
-        lengthMm = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
-        const zOnly = Math.abs(end.x - start.x) < 1e-9 && Math.abs(end.y - start.y) < 1e-9;
-        durationS = lengthMm / (zOnly ? op.plunge_mm_s : (moveFeed ?? op.feed_mm_s));
-      } else {
-        throw new Error(`operation ${opIndex} has an unknown move type ${(m as { t: unknown }).t}`);
-      }
-      moves.push({
-        index: moves.length, opIndex, t: m.t, start, end,
-        center, radius, cw, sweep, lengthMm, durationS, helical,
-      });
-      totalSeconds += durationS;
+      const move = flatMoveFor(
+        prev, m, op.feed_mm_s, op.plunge_mm_s, moves.length, opIndex, clearanceZ);
+      moves.push(move);
+      totalSeconds += move.durationS;
       timeAtMoveStart.push(totalSeconds);
-      prev = end;
+      prev = move.end;
     }
-    operations[opIndex].endMove = moves.length;
+    operations[opIndex]!.endMove = moves.length;
   });
   return { moves, operations, totalSeconds, clearanceZ, timeAtMoveStart };
 }
@@ -299,6 +368,33 @@ export function summarizeMotion(flat: FlatToolpaths): MotionSummary {
     else l.arcS += m.durationS;
   }
   return { totalSeconds: flat.totalSeconds, byTool, byOperation, byLayer };
+}
+
+/** The motion summary of a toolpaths section, streamed
+ * (v428kookabusgcodeoom): identical numbers to
+ * summarizeMotion(flattenToolpaths(tp)) — same accumulation
+ * order — without materialising the flat array. The cut-time
+ * tool, the validator's motion check and the motion refresh
+ * read sections up to 1.5M moves; flattening one just to sum
+ * durations cost a second copy of every move. */
+export function summarizeToolpathsMotion(tp: ToolpathsIn): MotionSummary {
+  const byTool: Record<string, number> = {};
+  const byOperation: Record<string, number> = {};
+  const byLayer: MotionSummary["byLayer"] = {};
+  let totalSeconds = 0;
+  for (const { move: m, op } of iterateFlatMoves(tp)) {
+    totalSeconds += m.durationS;
+    byTool[op.toolId] = (byTool[op.toolId] ?? 0) + m.durationS;
+    byOperation[op.operation] = (byOperation[op.operation] ?? 0) + m.durationS;
+    const l = (byLayer[op.layer] ??= { seconds: 0, moves: 0, rapid: 0, feed: 0, arc: 0, rapidS: 0, feedS: 0, arcS: 0 });
+    l.seconds += m.durationS;
+    l.moves++;
+    l[m.t]++;
+    if (m.t === "rapid") l.rapidS += m.durationS;
+    else if (m.t === "feed") l.feedS += m.durationS;
+    else l.arcS += m.durationS;
+  }
+  return { totalSeconds, byTool, byOperation, byLayer };
 }
 
 /** Sample a flat arc move along its TRUE circle (centre + radius

@@ -70,12 +70,15 @@
 //
 // No I/O, no DOM, no Node/Bun APIs.
 
-import { prepareSim, simulateRange, createGrid, choosePitch } from "./sim.ts";
+import {
+  prepareSimMeta, simulateFlatMoveStream, simulateJobToolpathsStream,
+  createGrid, choosePitch,
+} from "./sim.ts";
 import { throwIfCancelled } from "../model/index.ts";
-import type { PreparedSim, StockSpec, PitchChoice, GeomBounds } from "./sim.ts";
-import { flattenToolpaths } from "./moves.ts";
-import type { ToolpathsIn, FlatToolpaths } from "./moves.ts";
-import type { ParsedGcode } from "./gcode_parse.ts";
+import type { StockSpec, PitchChoice, GeomBounds } from "./sim.ts";
+import { flatMoveFor, iterateFlatMoves } from "./moves.ts";
+import type { FlatMove, MoveIn, Pt3, ToolpathsIn } from "./moves.ts";
+import type { ParsedGcode, ParsedMove } from "./gcode_parse.ts";
 
 /** The stock the toolpath sim recorded for this job
  * (`sim.stock`, job_model_v3 §6.2), or null when the job has no
@@ -261,7 +264,7 @@ const TAU = 2 * Math.PI;
  * arc contributes only the part below the top plane. Null
  * when nothing cuts (then the caller keeps prepareSim's
  * derivation). Exported for the round-trip tests. */
-export function toolpathCutBounds(flat: FlatToolpaths, topMm: number): GeomBounds | null {
+export function toolpathCutBounds(flat: { moves: Iterable<FlatMove> }, topMm: number): GeomBounds | null {
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
   const include = (x: number, y: number): void => {
     if (x < xMin) xMin = x;
@@ -323,39 +326,70 @@ export function roundTripVerify(
   parsed: ParsedGcode,
   signal?: AbortSignal | null,
 ): RoundTripResult {
-  let prep: PreparedSim = prepareSim(job);
+  return roundTripVerifyMoves(job, parsed.moves, signal);
+}
+
+/** roundTripVerify over a stream of parsed moves
+ * (v428kookabusgcodeoom): neither side materialises a flat
+ * array. The toolpath side streams iterateFlatMoves into
+ * grid A; the parsed side streams each move through
+ * flatMoveFor (grouped into synthetic operations by
+ * consecutive tool, exactly the flattening the collected
+ * path built) into grid B. On the fresh kookabus job the
+ * collected path peaked at 3040 MB RSS (job ops + parsed
+ * moves + flat A + synthetic ops + flat B + two grids);
+ * streaming holds the job, the two grids, and O(1) moves.
+ * Verdict, tolerance, band/cluster stages and every reported
+ * number are unchanged. */
+export function roundTripVerifyMoves(
+  job: Record<string, unknown>,
+  parsedMoves: Iterable<ParsedMove>,
+  signal?: AbortSignal | null,
+): RoundTripResult {
+  const tp = job.toolpaths as ToolpathsIn;
   // Stock + pitch: the recorded sim's, when the job has one
   // (see the header — an off-origin job's derived stock does not
-  // cover its cuts). Both grids are built on it, and the
-  // toolpath moves are simulated into gridA explicitly
-  // (simulateRange) rather than via simulateAll(prep), whose
-  // grid is prepareSim's.
+  // cover its cuts). Both grids are built on it.
   const recStock = recordedSimStock(job);
+  let meta = prepareSimMeta(job);
   if (recStock === null) {
     // Fallback path only (no `sim` section yet): re-prepare
     // with geometry bounds derived from the cuts themselves
-    // (toolpathCutBounds), so the stock shifts to cover them
-    // instead of anchoring at (0,0). A job WITH a recorded
-    // stock never takes this path — its stock is recorded, not
-    // re-derived. When nothing cuts, the bounds are null and
-    // the unbounded derivation stands.
-    const bounds = toolpathCutBounds(prep.flat, prep.stock.top_mm);
-    if (bounds !== null) prep = prepareSim(job, bounds);
+    // (toolpathCutBounds, streamed), so the stock shifts to
+    // cover them instead of anchoring at (0,0). A job WITH a
+    // recorded stock never takes this path — its stock is
+    // recorded, not re-derived. When nothing cuts, the bounds
+    // are null and the unbounded derivation stands.
+    const bounds = toolpathCutBounds(
+      { moves: (function* () {
+          for (const { move } of iterateFlatMoves(tp)) yield move;
+        })() },
+      meta.stock.top_mm,
+    );
+    if (bounds !== null) meta = prepareSimMeta(job, bounds);
   }
-  const stock = recStock ?? prep.stock;
+  const stock = recStock ?? meta.stock;
   const pitchChoice = recStock
-    ? pitchFor(stock, recordedSimPitchMm(job), prep.smallestToolDiaMm)
-    : prep.pitch;
+    ? pitchFor(stock, recordedSimPitchMm(job), meta.smallestToolDiaMm)
+    : meta.pitch;
   const gridA = createGrid(stock, pitchChoice);
   // Cancellation lands before each sweep (V4.10 slice C) — the
-  // sweeps themselves check every 1024 moves via simulateRange.
+  // sweeps themselves check every 1024 moves.
   throwIfCancelled(signal);
-  simulateRange(gridA, prep.flat, prep.tools, 0, prep.flat.moves.length, null, signal);
+  const movesToolpaths = simulateJobToolpathsStream(gridA, job, meta.tools, signal);
   const pitch = pitchChoice.pitch_mm;
   const tolerance = pitch + ROUND_TRIP_EPS_MM;
 
-  // Synthetic toolpaths section from the parsed moves: one
-  // operation per consecutive run of the same tool, in cut order.
+  // Synthetic operations from the parsed moves: one operation
+  // per consecutive run of the same tool, in cut order. Feed
+  // values come from the parsed modal F (mm/min -> mm/s); they
+  // drive durations only — the dexel sweep does not depend on
+  // feed — so a missing F falls back to the job's feed for
+  // that tool, and a tool with no feed anywhere falls back to
+  // 10 mm/s. Per-move feed (v428chipthinning): the parsed F
+  // word rides on the synthetic move so round-trip motion
+  // prices chip-thinning feed-up segments at their flown
+  // feed, not the run's first feed.
   const toolpaths = job.toolpaths as { operations: { tool_id: string; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number }[] };
   const jobFeed = new Map<string, { feed: number; plunge: number; spindle: number }>();
   for (const op of toolpaths.operations ?? []) {
@@ -363,58 +397,48 @@ export function roundTripVerify(
       jobFeed.set(op.tool_id, { feed: op.feed_mm_s, plunge: op.plunge_mm_s, spindle: op.spindle_rpm });
     }
   }
-  const ops: ToolpathsIn["operations"] = [];
-  for (const m of parsed.moves) {
-    const last = ops[ops.length - 1];
-    const feedMmS = m.feedMmMin !== null
-      ? m.feedMmMin / 60
-      : (jobFeed.get(m.toolId)?.feed ?? 10);
-    // Per-move feed (v428chipthinning): the parsed F word
-    // rides on the synthetic move so round-trip motion
-    // prices chip-thinning feed-up segments at their flown
-    // feed, not the run's first feed.
-    const moveFeed = m.t !== "rapid" && m.feedMmMin !== null
-      ? { feed_mm_s: m.feedMmMin / 60 }
-      : {};
-    if (last && last.tool_id === m.toolId) {
-      last.moves.push(
-        m.t === "arc"
+  const clearanceZ = (job.toolpaths as { clearance_z_mm: number }).clearance_z_mm;
+  let movesParsed = 0;
+  const gridB = createGrid(stock, pitchChoice);
+  throwIfCancelled(signal);
+  simulateFlatMoveStream(
+    gridB,
+    (function* () {
+      let prev: Pt3 | null = null;
+      let index = 0;
+      let opIndex = -1;
+      let runTool: string | null = null;
+      let runFeed = 10;
+      let runPlunge = 10;
+      for (const m of parsedMoves) {
+        movesParsed++;
+        if (m.toolId !== runTool) {
+          runTool = m.toolId;
+          opIndex++;
+          const jf = jobFeed.get(m.toolId);
+          runFeed = m.feedMmMin !== null
+            ? m.feedMmMin / 60
+            : (jf?.feed ?? 10);
+          runPlunge = jf?.plunge ?? runFeed;
+        }
+        const moveFeed = m.t !== "rapid" && m.feedMmMin !== null
+          ? { feed_mm_s: m.feedMmMin / 60 }
+          : {};
+        const moveIn: MoveIn = m.t === "arc"
           ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false, ...moveFeed }
           : m.t === "feed"
             ? { t: "feed", x: m.x, y: m.y, z: m.z, ...moveFeed }
-            : { t: "rapid", x: m.x, y: m.y, z: m.z },
-      );
-    } else {
-      const jf = jobFeed.get(m.toolId);
-      ops.push({
-        operation: "profile",
-        layer: "",
-        tool_id: m.toolId,
-        feed_mm_s: feedMmS,
-        plunge_mm_s: jf?.plunge ?? feedMmS,
-        spindle_rpm: jf?.spindle ?? 0,
-        pass: { kind: "rough", stepdown_index: null },
-        moves: [
-          m.t === "arc"
-            ? { t: "arc", x: m.x, y: m.y, z: m.z, i: m.i ?? 0, j: m.j ?? 0, cw: m.cw ?? false, ...moveFeed }
-            : m.t === "feed"
-              ? { t: "feed", x: m.x, y: m.y, z: m.z, ...moveFeed }
-              : { t: "rapid", x: m.x, y: m.y, z: m.z },
-        ],
-      });
-    }
-  }
-  const flatB = flattenToolpaths({
-    version: 1,
-    plan: "round-trip",
-    clearance_z_mm: (job.toolpaths as { clearance_z_mm: number }).clearance_z_mm,
-    operations: ops,
-    skipped: [],
-    stats: { operations: ops.length, moves: parsed.moves.length, rapid: 0, feed: 0, arc: 0 },
-  });
-  const gridB = createGrid(stock, pitchChoice);
-  throwIfCancelled(signal);
-  simulateRange(gridB, flatB, prep.tools, 0, flatB.moves.length, null, signal);
+            : { t: "rapid", x: m.x, y: m.y, z: m.z };
+        const move = flatMoveFor(
+          prev, moveIn, runFeed, runPlunge, index, opIndex, clearanceZ);
+        index++;
+        prev = move.end;
+        yield { move, toolId: m.toolId };
+      }
+    })(),
+    meta.tools,
+    signal,
+  );
 
   const cmp = compareGrids(gridA.heights, gridB.heights, gridA.nx, gridA.ny, tolerance);
   return {
@@ -428,7 +452,7 @@ export function roundTripVerify(
     maxDiffMm: cmp.maxDiffMm,
     toleranceMm: Math.round(tolerance * 1e6) / 1e6,
     pitchMm: pitch,
-    movesParsed: parsed.moves.length,
-    movesToolpaths: prep.flat.moves.length,
+    movesParsed,
+    movesToolpaths,
   };
 }

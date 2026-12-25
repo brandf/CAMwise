@@ -70,9 +70,19 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync,
-  writeFileSync,
+  copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+  statSync, writeFileSync,
 } from "node:fs";
+import {
+  canonicalJsonBytes, writeCanonicalJsonFile,
+} from "./assemble.ts";
+import {
+  flattenToolpaths, iterateFlatMoves, parseGcode,
+  parseGcodeLines, iterateParsedMoves, postJob,
+  postJobStreaming, roundTripVerify, roundTripVerifyMoves,
+  summarizeMotion, summarizeToolpathsMotion, getPost,
+  streamCanonicalJson, toolpathsSha256, cuttimeForJob,
+} from "../execution/index.ts";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dir, "..", "..");
@@ -99,7 +109,10 @@ const iv = setInterval(() => {
 const t0 = Date.now();
 function report(extra = {}) {
   clearInterval(iv);
-  peak = Math.max(peak, process.memoryUsage().rss);
+  // Sync stages starve the sampler; ru_maxrss is the true
+  // peak (KB on Linux).
+  peak = Math.max(peak, process.memoryUsage().rss,
+    (process.resourceUsage?.().maxrss ?? 0) * 1024);
   const jobDir = join(ROOT, "job");
   const files = {};
   for (const f of ["job.json", "manifest.json"]) {
@@ -185,6 +198,7 @@ function runStage(stage: string): void {
   stages[stage].stderr_tail = (res.stderr ?? "").slice(-300);
 }
 
+describe("v428kookabusgcodeoom fresh kookabus gcode memory", () => {
 beforeAll(() => {
   mkdirSync(SCRATCH, { recursive: true });
   root = mkdtempSync(join(SCRATCH, "kookagcodeoom-"));
@@ -201,7 +215,6 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-describe("v428kookabusgcodeoom fresh kookabus gcode memory", () => {
   test("plan/guides/toolpaths controls: 452 ops, 1,506,900 moves, peaks under bar", () => {
     expect(stageRc.plan).toBe(0);
     expect(stageRc.guides).toBe(0);
@@ -228,5 +241,185 @@ describe("v428kookabusgcodeoom fresh kookabus gcode memory", () => {
     expect(stages.gcode.roundtrip.verified).toBe(true);
     expect(stages.gcode.posted.moves.total).toBeGreaterThan(1_500_000);
     expect(stages.gcode.peakRSS_MB).toBeLessThan(RSS_BAR_MB);
+  });
+});
+
+// M2 streaming equivalence legs: every streamed path must
+// produce byte-/number-identical output to the collected
+// path it replaces, and hostile inputs keep their named
+// refusals. (The e2e leg above is the memory proof.)
+describe("v428kookabusgcodeoom streaming equivalence", () => {
+  const tp: Obj = {
+    version: 1, plan: "A", clearance_z_mm: 15,
+    operations: [
+      { operation: "pocket", layer: "POCKET", tool_id: "EM6.35",
+        feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+        pass: { kind: "rough", stepdown_index: 0 },
+        moves: [
+          { t: "rapid", x: 10, y: 10, z: 15 },
+          { t: "feed", x: 10, y: 10, z: 5 },
+          { t: "feed", x: 40, y: 10, z: 5 },
+          { t: "arc", x: 40, y: 40, z: 5, i: 0, j: 15, cw: false },
+          { t: "feed", x: 10, y: 40, z: 5, feed_mm_s: 45 },
+          { t: "rapid", x: 10, y: 40, z: 15 },
+        ] },
+      { operation: "profile", layer: "PROFILE", tool_id: "EM3.17",
+        feed_mm_s: 20, plunge_mm_s: 8, spindle_rpm: 18000,
+        pass: { kind: "rough", stepdown_index: 0 },
+        moves: [
+          { t: "rapid", x: 0, y: 0, z: 15 },
+          { t: "feed", x: 0, y: 0, z: 0 },
+          { t: "feed", x: 50, y: 0, z: 0 },
+          { t: "feed", x: 50, y: 50, z: 0 },
+          { t: "rapid", x: 50, y: 50, z: 15 },
+        ] },
+      { operation: "facing", layer: "FACING", tool_id: "EM6.35",
+        feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+        pass: { kind: "rough", stepdown_index: 0 }, moves: [] },
+    ],
+    skipped: [],
+    stats: { operations: 3, moves: 11, rapid: 4, feed: 6, arc: 1 },
+  };
+  const job: Obj = {
+    job_id: "stream-equiv", job_version: 3, z_top: 10,
+    material: { x: 60, y: 60, thickness: 10 },
+    suggested_material: { x: 60, y: 60, thickness: 10 },
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    layers: [],
+    tool_plan: { chosen: "A", plans: [{ id: "A", tools: [
+      { id: "EM6.35", name: "End Mill 6.35 mm", tool_number: 1,
+        dia_mm: 6.35, kind: "endmill" },
+      { id: "EM3.17", name: "End Mill 3.17 mm", tool_number: 2,
+        dia_mm: 3.17, kind: "endmill" },
+    ] }] },
+    toolpaths: tp,
+  };
+
+  test("canonical streaming == sortDeep oracle, hostile shapes", () => {
+    const sortDeep = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(sortDeep);
+      if (typeof v === "object" && v !== null) {
+        const out: Obj = {};
+        for (const k of Object.keys(v as Obj).sort()) {
+          const val = (v as Obj)[k];
+          if (val === undefined) continue;
+          out[k] = sortDeep(val);
+        }
+        return out;
+      }
+      return v;
+    };
+    const oracle = (v: unknown) =>
+      `${JSON.stringify(sortDeep(v), null, 2)}\n`;
+    const shapes: unknown[] = [
+      job,
+      { b: 1, a: [1, undefined, NaN, Infinity, -0, 1e21], "10": "x", "2": "y" },
+      JSON.parse('{"__proto__": {"polluted": false}, "a": 1}'),
+      { nested: { z: [{ y: 2 }, {}], a: null }, empty: {}, arr: [] },
+      { toJSON: () => ({ unsorted: 1, a: 2 }) },
+      "plain", 42, null, [3, [2, [1]]],
+    ];
+    for (const shape of shapes) {
+      expect(canonicalJsonBytes(shape)).toBe(oracle(shape));
+      const chunks: string[] = [];
+      streamCanonicalJson((c) => chunks.push(c), shape);
+      expect(chunks.join("")).toBe(oracle(shape));
+    }
+    // Fingerprint unchanged by the sink generalisation.
+    expect(toolpathsSha256(tp)).toMatch(/^[0-9a-f]{64}$/);
+    // File writer byte-identical.
+    mkdirSync(SCRATCH, { recursive: true });
+    const dir = mkdtempSync(join(SCRATCH, "kookagcodeoom-canon-"));
+    try {
+      const path = join(dir, "job.json");
+      writeCanonicalJsonFile(path, job);
+      expect(readFileSync(path, "utf-8")).toBe(canonicalJsonBytes(job));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("flat-move stream + motion summary == collected flatten", () => {
+    const flat = flattenToolpaths(tp as never);
+    const streamed = [...iterateFlatMoves(tp as never)];
+    expect(streamed.map((e) => e.move)).toEqual(flat.moves);
+    expect(streamed.map((e) => e.op.toolId)).toEqual(
+      flat.moves.map((m) => flat.operations[m.opIndex]!.toolId));
+    expect(summarizeToolpathsMotion(tp as never)).toEqual(
+      summarizeMotion(flat));
+    const cut = cuttimeForJob(job, true, "equiv");
+    expect(cut.ok).toBe(true);
+    expect(cut.moves).toBe(11);
+    expect(cut.operations).toBe(3);
+    expect(cut.motion_time_s).toBe(
+      Math.round(summarizeMotion(flat).totalSeconds * 10) / 10);
+  });
+
+  test("post streaming == post text; parse streaming == parse", () => {
+    const post = getPost("masso-mm");
+    const jobIn = {
+      job_id: "stream-equiv",
+      toolpaths: tp,
+      planTools: [
+        { id: "EM6.35", name: "End Mill 6.35 mm", toolNumber: 1,
+          diaMm: 6.35, kind: "endmill" },
+        { id: "EM3.17", name: "End Mill 3.17 mm", toolNumber: 2,
+          diaMm: 3.17, kind: "endmill" },
+      ],
+      stockTopMm: 10, zZero: "top",
+    } as never;
+    const collected = postJob(jobIn, post);
+    const lines: string[] = [];
+    const streamed = postJobStreaming(jobIn, post, (l) => lines.push(l));
+    expect(lines.join("\n") + "\n").toBe(collected.text);
+    expect(streamed.lines).toBe(collected.lines);
+    expect(streamed.moves).toEqual(collected.moves);
+    expect(streamed.tools).toEqual(collected.tools);
+
+    const toolByNumber = new Map([[1, "EM6.35"], [2, "EM3.17"]]);
+    const opts = { stockTopMm: 10, toolByNumber };
+    const parsed = parseGcode(collected.text, opts);
+    expect(parseGcodeLines(collected.text.split("\n"), opts)).toEqual(parsed);
+    const gen = iterateParsedMoves(collected.text.split("\n"), opts);
+    const moves = [];
+    let step = gen.next();
+    while (!step.done) { moves.push(step.value); step = gen.next(); }
+    expect(moves).toEqual(parsed.moves);
+    expect(step.value.tools).toEqual(parsed.tools);
+    // Hostile: unsupported word still refuses by name, streamed.
+    expect(() => parseGcodeLines(
+      ["G21", "G90", "(Tool change: EM6.35)", "T1 M6", "G73 X1 Y1 Z1"],
+      opts,
+    )).toThrow(/gcode_parse_unsupported|outside the parser/);
+    expect(() => parseGcodeLines(["G21", "(no motion)"], opts))
+      .toThrow(/no motion/);
+  });
+
+  test("round-trip stream == collected; hostile shift unverified", () => {
+    const post = getPost("masso-mm");
+    const collected = postJob({
+      job_id: "stream-equiv", toolpaths: tp,
+      planTools: [
+        { id: "EM6.35", name: "End Mill 6.35 mm", toolNumber: 1,
+          diaMm: 6.35, kind: "endmill" },
+        { id: "EM3.17", name: "End Mill 3.17 mm", toolNumber: 2,
+          diaMm: 3.17, kind: "endmill" },
+      ],
+      stockTopMm: 10, zZero: "top",
+    } as never, post);
+    const toolByNumber = new Map([[1, "EM6.35"], [2, "EM3.17"]]);
+    const opts = { stockTopMm: 10, toolByNumber };
+    const parsed = parseGcode(collected.text, opts);
+    const viaCollected = roundTripVerify(job, parsed);
+    const viaStream = roundTripVerifyMoves(
+      job, iterateParsedMoves(collected.text.split("\n"), opts));
+    expect(viaStream).toEqual(viaCollected);
+    expect(viaStream.verified).toBe(true);
+    expect(viaStream.mismatched).toBe(0);
+    // Hostile: every parsed X shifted +1 mm must not verify.
+    const shifted = parsed.moves.map((m) => ({ ...m, x: m.x + 1 }));
+    const hostile = roundTripVerifyMoves(job, shifted);
+    expect(hostile.verified).toBe(false);
+    expect(hostile.maxCluster).toBeGreaterThan(3);
   });
 });

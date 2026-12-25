@@ -252,6 +252,22 @@ export type PostedResult = {
  * timestamps, no randomness — the file's sha256 is stable across
  * re-posts, so a rerun can re-post and match). */
 export function postJob(job: JobIn, post: PostDef): PostedResult {
+  const lines: string[] = [];
+  const posted = postJobStreaming(job, post, (line) => lines.push(line));
+  return { ...posted, text: lines.join("\n") + "\n" };
+}
+
+/** postJob with each line handed to `emit` as it is produced
+ * (v428kookabusgcodeoom): byte-identical output, but the
+ * 1.48M line strings and the joined 52 MB text of a kookabus
+ * side-B post never coexist with the job — the driver
+ * streams lines to the file + sha256 in chunks. Returns the
+ * PostedResult minus `text`; `lines` counts emitted lines. */
+export function postJobStreaming(
+  job: JobIn,
+  post: PostDef,
+  emitLine: (line: string) => void,
+): Omit<PostedResult, "text"> {
   const tp = job.toolpaths;
   if (!tp || tp.version !== 1 || !Array.isArray(tp.operations)) {
     throw new PostError(
@@ -356,7 +372,15 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
   for (const t of job.planTools ?? []) {
     if (t && typeof t.id === "string") toolById.set(t.id, t);
   }
-  const lines: string[] = [];
+  let lineCount = 0;
+  const lines = {
+    push: (...ls: string[]): void => {
+      for (const l of ls) {
+        lineCount++;
+        emitLine(l);
+      }
+    },
+  };
   const counts = { rapid: 0, feed: 0, arc: 0, total: 0 };
   const toolsUsed: { id: string; name: string; toolNumber: number }[] = [];
   const seenTools = new Set<string>();
@@ -514,8 +538,7 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
 
   return {
     postId: post.id,
-    text: lines.join("\n") + "\n",
-    lines: lines.length,
+    lines: lineCount,
     moves: counts,
     tools: toolsUsed,
     stockTopMm: stockTop,

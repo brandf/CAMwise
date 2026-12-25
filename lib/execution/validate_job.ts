@@ -34,7 +34,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { flattenToolpaths, summarizeMotion } from "./moves.ts";
+import { summarizeToolpathsMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 import { validateFlipProbeConfig, validateStockProbeConfig } from "../model/index.ts";
@@ -619,7 +619,7 @@ function validateToolpaths(
     checks.push({ name: "toolpaths.motion", ok: true, detail: "no motion recorded (pre-V3.14 job)" });
   } else {
     try {
-      const motion = summarizeMotion(flattenToolpaths(tp as unknown as ToolpathsIn));
+      const motion = summarizeToolpathsMotion(tp as unknown as ToolpathsIn);
       const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
       const close = (a: unknown, b: number) => typeof a === "number" && Math.abs(a - b) <= 0.15;
       const bad: string[] = [];

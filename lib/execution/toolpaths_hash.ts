@@ -42,32 +42,10 @@ export const TOOLPATHS_MOTION_KEYS = [
   "motion_by_operation",
 ] as const;
 
-/** Sort an object's keys recursively (arrays keep their order;
- * undefined values drop, as JSON.stringify drops them). The same
- * rule as lib/app/assemble.ts's sortDeep, duplicated here for the
- * layer reason in the header. */
-function sortDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortDeep);
-  if (typeof value === "object" && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      const v = (value as Record<string, unknown>)[key];
-      if (v === undefined) continue;
-      out[key] = sortDeep(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-/** Canonical JSON bytes: sorted keys, 2-space indent, trailing
- * newline (the job.json form). */
-function canonicalJsonBytes(obj: unknown): string {
-  return `${JSON.stringify(sortDeep(obj), null, 2)}\n`;
-}
-
 /** Canonical bytes of a toolpaths section minus the derived motion
- * fields (mldxf.py _toolpaths_identity_bytes, V3.14). */
+ * fields (mldxf.py _toolpaths_identity_bytes, V3.14). Streamed
+ * into chunks (v428kookabusgcodeoom): the returned string is the
+ * caller's, but no sortDeep copy of the section is built. */
 export function toolpathsIdentityBytes(
   section: Record<string, unknown> | null | undefined,
 ): string {
@@ -77,11 +55,13 @@ export function toolpathsIdentityBytes(
       stripped[k] = v;
     }
   }
-  return canonicalJsonBytes(stripped);
+  const chunks: string[] = [];
+  streamCanonicalJson((c) => chunks.push(c), stripped);
+  return chunks.join("");
 }
 
-/** Stream the canonical identity bytes of `root` (already stripped
- * of the motion fields) into `hash`, byte-identical to
+/** Stream the canonical JSON bytes of `root` into `sink` in
+ * ~64 KB chunks, byte-identical to
  * canonicalJsonBytes(root) but without materialising the sortDeep
  * copy or the whole string, and without recursion (v426hashstream,
  * simverifyspread §4.4: at 650k entries the copy + string added
@@ -93,15 +73,15 @@ export function toolpathsIdentityBytes(
  * enumerable toJSON is copied by sortDeep and then called by
  * JSON.stringify, whose return value is stringified UNSORTED — the
  * `raw` frame mode replicates that subtree. */
-function streamCanonicalJson(
-  hash: ReturnType<typeof createHash>,
-  root: Record<string, unknown>,
+export function streamCanonicalJson(
+  sink: (chunk: string) => void,
+  root: unknown,
 ): void {
   let buf = "";
   const emit = (text: string): void => {
     buf += text;
     if (buf.length >= 65536) {
-      hash.update(buf, "utf-8");
+      sink(buf);
       buf = "";
     }
   };
@@ -155,20 +135,20 @@ function streamCanonicalJson(
   // key "" — resolve it here, subtree raw (unsorted).
   let rootValue: unknown = root;
   let rootRaw = false;
-  const rootToJson = root.toJSON;
+  const rootToJson = (root as Record<string, unknown> | null)?.toJSON;
   if (typeof rootToJson === "function") {
     rootValue = (rootToJson as (key: string) => unknown).call(root, "");
     rootRaw = true;
   }
   if (rootValue === undefined || typeof rootValue === "function" || typeof rootValue === "symbol") {
-    hash.update("undefined\n", "utf-8");
+    sink("undefined\n");
     return;
   }
   if (typeof rootValue === "bigint") {
     throw new TypeError("Do not know how to serialize a BigInt");
   }
   if (rootValue === null || typeof rootValue !== "object") {
-    hash.update(`${JSON.stringify(rootValue)}\n`, "utf-8");
+    sink(`${JSON.stringify(rootValue)}\n`);
     return;
   }
   const stack: Frame[] = [
@@ -263,7 +243,7 @@ function streamCanonicalJson(
     stack.pop();
   }
   emit("\n");
-  if (buf.length > 0) hash.update(buf, "utf-8");
+  if (buf.length > 0) sink(buf);
 }
 
 /** sha256 of the toolpaths identity bytes (B17 verified-gate): the
@@ -281,7 +261,7 @@ export function toolpathsSha256(toolpaths: unknown): string | null {
     }
   }
   const hash = createHash("sha256");
-  streamCanonicalJson(hash, stripped);
+  streamCanonicalJson((c) => hash.update(c, "utf-8"), stripped);
   return hash.digest("hex");
 }
 
