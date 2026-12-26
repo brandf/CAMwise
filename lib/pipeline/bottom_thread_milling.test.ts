@@ -295,7 +295,7 @@ describe("bottom thread milling detection", () => {
       .toBeLessThan(rec.hole_depth_mm);
   }, 60_000);
 
-  test("hostile classify: no tool/pitch/reach/shallow/cbore/both-cones/edge named, never top-flown", async () => {
+  test("hostile classify: no tool/pitch/reach/shallow/both-cones/edge named, never top-flown", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["bottomBlind", { thread_milling: { fly: true, thread: "M6x1.0" } }, /tool|crib/],
       ["bottomBlind", {
@@ -311,7 +311,6 @@ describe("bottom thread milling detection", () => {
         },
       }, /reach/],
       ["bottomShallow", FLY, /shallow|depth/],
-      ["bottomCbore", FLY, /counterbore/],
       ["bothCones", FLYCS, /both|ambiguous/],
       ["bottomEdge", FLY, /edge|clearance|profile/],
     ];
@@ -326,6 +325,33 @@ describe("bottom thread milling detection", () => {
       expect(flag!.toLowerCase()).toMatch(/hand tap|remedy|deepen|move|name|record|remodel/);
     }
   }, 180_000);
+
+  test("bottom counterbore flies side-B from counterbore floor (v428counterborethread)", async () => {
+    const man = await classify("bottomCbore", FLY);
+    const tm = tmLayers(man);
+    expect(tm.length).toBe(1);
+    expect(tm[0]!.layer).toContain("THREAD_SIDE_B_CBORE");
+    expect(tm[0]!.est.thread_milling.counterbore_dia_mm).toBeCloseTo(10, 3);
+    expect(tm[0]!.est.thread_milling.counterbore_depth_mm).toBeCloseTo(3, 3);
+  }, 60_000);
+
+  test("bottom pocket-floor hole flies side-B pocket (v428bottompocketthread)", async () => {
+    const man = await classify("bottomPocketFloorHole", FLY);
+    const tm = tmLayers(man);
+    expect(tm.length).toBe(1);
+    expect(tm[0]!.layer).toContain("THREAD_SIDE_B_POCKET");
+    expect(tm[0]!.layer).not.toContain("CBORE");
+    const rec = tm[0]!.est.thread_milling;
+    expect(rec.edge).toBe("bottom_pocket_floor");
+    expect(rec.handedness).toBe("right");
+    expect(rec.opening_z_mm).toBeCloseTo(4, 3);
+    expect(rec.pocket_depth_mm).toBeCloseTo(4, 3);
+    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(15, 3);
+    expect(rec.hole_kind).toBe("blind");
+    expect(rec.hole_depth_mm).toBeCloseTo(5, 3);
+    expect(rec.thread_depth_mm).toBeCloseTo(3.5, 2);
+    expect(rec.counterbore_dia_mm).toBeUndefined();
+  }, 60_000);
 
   test("top control unchanged: plain thru flies top, no edge record", async () => {
     const man = await classify("topThru", FLY);

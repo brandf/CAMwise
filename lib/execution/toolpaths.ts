@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6063,13 +6063,11 @@ export function buildThreadMilling(
     fail("thread_milling_tool_mismatch",
       `thread_milling layer ${layer.layer} was classified for a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm pitch ${tool.pitch_mm} mm reach ${tool.reach_mm} mm`);
   }
-  const pocketDepth = rec.edge === "pocket_floor" ||
-      rec.edge === "bottom_pocket_floor"
-    ? rec.pocket_depth_mm! : 0;
+  const pocketDepth = threadOpeningOffsetMm(rec);
   if (Math.abs(layer.start_depth - (pocketDepth + rec.start_depth_mm)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.thread_depth_mm) > 0.01) {
     fail("thread_milling_record_mismatch",
-      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm${rec.edge === "pocket_floor" ? ` below the pocket floor (pocket depth ${pocketDepth} mm)` : rec.edge === "bottom_pocket_floor" ? ` above the bottom pocket floor (pocket depth ${pocketDepth} mm from the bottom face)` : ""} — refusing to fly a guessed depth; re-plan from the STEP`);
+      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm${rec.counterbore_dia_mm !== undefined ? ` from the counterbore floor (counterbore D${rec.counterbore_dia_mm} depth ${rec.counterbore_depth_mm} mm, opening offset ${pocketDepth} mm)` : rec.edge === "pocket_floor" ? ` below the pocket floor (pocket depth ${pocketDepth} mm)` : rec.edge === "bottom_pocket_floor" ? ` above the bottom pocket floor (pocket depth ${pocketDepth} mm from the bottom face)` : ""} — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = (layer.centres ?? [])
     .map(([x, y]) => ({ x, y }))
@@ -6174,7 +6172,7 @@ export function buildThreadMilling(
     moves,
     skipped: [],
     notes: [
-      `${rec.thread} internal thread milling${rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm from the bottom face, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, side-B flip setup, right-hand helix mirrored through the flip datum after the side-B pocket and drill from the pocket floor)` : bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, right-hand helix after the pocket and drill from the pocket floor)` : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
+      `${rec.thread} internal thread milling${rec.counterbore_dia_mm !== undefined ? ` (counterbore D${rec.counterbore_dia_mm} depth ${rec.counterbore_depth_mm} mm${rec.edge === "bottom" ? " opening on the bottom face, side-B flip setup, right-hand helix mirrored through the flip datum" : rec.edge === "pocket_floor" ? ` in the pocket floor, pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm` : ""}, counterbore floor Z ${rec.opening_z_mm}, right-hand helix after the counterbore drill and drill from the counterbore floor, counterbore never double-flown)` : rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm from the bottom face, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, side-B flip setup, right-hand helix mirrored through the flip datum after the side-B pocket and drill from the pocket floor)` : bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, right-hand helix after the pocket and drill from the pocket floor)` : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
       `hole D${rec.hole_dia_mm} ${rec.hole_kind} depth ${rec.hole_depth_mm} mm, thread depth ${rec.thread_depth_mm} mm from start depth ${rec.start_depth_mm} mm, ` +
       `${rec.turns} helical turns at orbit ${orbit.toFixed(2)} mm (tool edge to major D${rec.major_dia_mm}), lead-in/out on the hole axis` +
       (rec.countersink_top_dia_mm !== undefined

@@ -79,7 +79,7 @@
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/counterbore_thread_milling.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  copyFileSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -92,6 +92,7 @@ import {
   cmdGcode, cmdGuides, cmdPlan, cmdSim, cmdToolpaths, type CmdCtx,
 } from "../app/commands.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
+import { synthesizeSideB } from "./side_b.ts";
 import type { ShapeHandle } from "../kernel/index.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
@@ -178,7 +179,6 @@ beforeAll(async () => {
   };
   for (const [sheet, part] of [
     ["sheetBottom", "bottomCborePocket"],
-    ["sheetNoFlip", "bottomBlind"],
   ] as const) {
     const main = load(steps.get(part)!);
     const plain = load(steps.get("plain")!);
@@ -550,23 +550,54 @@ describe("counterbore thread milling e2e", () => {
     expect((sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict).toBe("pass");
   }, 300_000);
 
-  test("hostile no flip: bottom counterbore thread stripped + named hand tap, never side A", async () => {
-    const { out, ctx } = await runJob(
-      "e2e-noflip", steps.get("sheetNoFlip")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "240x140x12",
-    );
-    const job = readJob(out);
-    const flag = (job.flags as string[]).find((f) => f.includes("thread_milling_not_flown"));
+  test("hostile no flip: bottom counterbore thread stripped + named hand tap, never side A", () => {
+    // Synthesis unit: a bottom counterbore thread layer
+    // with no census/flip setup strips + names hand tap
+    // (a real bottom-cbore part censuses its drills, so
+    // its sheet flip is ready and it flies side B — the
+    // e2e leg above; this is the no-flip disposition).
+    const rec: Obj = {
+      thread: "M6x1.0", major_dia_mm: 6, pitch_mm: 1, minor_dia_mm: 5,
+      hole_dia_mm: 5, hole_kind: "blind", hole_depth_mm: 7,
+      start_depth_mm: 0, thread_depth_mm: 5.5, turns: 7.5,
+      tool_dia_mm: 4, tool_pitch_mm: 1, tool_reach_mm: 16,
+      tool_source: "config", edge: "bottom", handedness: "right",
+      opening_z_mm: 4, counterbore_dia_mm: 10, counterbore_depth_mm: 4,
+    };
+    const job: Obj = {
+      layers: [{
+        layer: "P01__THREAD_SIDE_B_CBORE_M6X1.0_BLIND7.00_D5.50_START4.00",
+        part: "P01", operation: "thread_milling",
+        start_depth: 4, cut_depth: 5.5, segment_count: 1,
+        centres: [[50, 30]], diameter: 6,
+        est: { bbox_mm: [47, 27, 53, 33], thread_milling: rec },
+      }],
+      parts: [{ name: "P01", bottom_features: [] }],
+      layout: [{ name: "P01", sheet: 0 }],
+      flags: [], post_process: [],
+    };
+    const plan: Obj = {
+      tools: [{
+        id: "TM4.00P1.00", kind: "thread-mill", dia_mm: 4, pitch_mm: 1,
+        reach_mm: 16, name: "TM", feed_mm_s: 30, plunge_mm_s: 10,
+        spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 5, tool_number: 2,
+      }],
+      layers: [{
+        layer: job.layers[0].layer, operation: "thread_milling",
+        kind: "thread-mill", tool_id: "TM4.00P1.00", seconds: 10,
+        allowance_mm: 0, overcut_mm_per_side: 0, tabs: null, note: "",
+      }],
+      cutting_seconds: 10, tool_changes: 0, change_seconds: 0,
+      tool_change_seconds: 300,
+    };
+    synthesizeSideB(job as never, [plan as never]);
+    expect(job.layers.some((l: Obj) => l.operation === "thread_milling")).toBe(false);
+    expect(plan.layers.some((l: Obj) => l.operation === "thread_milling")).toBe(false);
+    const flag = job.flags.find((f: string) => f.includes("thread_milling_not_flown"));
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toMatch(/flip|side-b/);
     expect(flag!.toLowerCase()).toContain("hand tap");
-    expect(job.layers.some((l: Obj) => l.operation === "thread_milling")).toBe(false);
-    await cmdToolpaths(ctx, { job_dir: out });
-    const after = readJob(out);
-    expect(after.toolpaths.operations.some((o: Obj) => o.operation === "thread_milling")).toBe(false);
-    expect(existsSync(join(out, "job.json"))).toBe(true);
-  }, 300_000);
+  });
 
   test("hostile wrong-handed/narrow-cbore/over-deep record + wrong-handed moves: generator/sim fail by name", async () => {
     const { out, ctx } = await runJob(

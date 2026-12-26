@@ -12214,8 +12214,9 @@ async function classifySolid(
   // ---- internal thread milling (v428threadmilling top,
   // v428bottomthreadmilling bottom,
   // v428pocketfloorthread pocket floor,
-  // v428bottompocketthread bottom pocket floor):
-  // opt-in only (config
+  // v428bottompocketthread bottom pocket floor,
+  // v428counterborethread counterbore over thread on
+  // the top/bottom/pocket floor): opt-in only (config
   // thread_milling.fly=true with a named metric thread;
   // default off leaves every flag/layer byte-identical,
   // threading unnamed). The census reads the drilled
@@ -12252,8 +12253,18 @@ async function classifySolid(
   // before side-B profile; wall clearance and
   // reach-from-bottom priced); a plain thru/blind-top
   // hole is a top thread as before.
-  // A counterbore over the thread (either face or in
-  // the pocket floor), countersink cones on two faces,
+  // A counterbore over the thread (measured coaxial
+  // wider cylinder whose flat floor the tap hole drops/
+  // rises from — top, bottom side-B, or pocket floor)
+  // flies from its floor after the counterbore drill +
+  // tap drill corrected to that floor, reach priced
+  // through the counterbore, groove disc clearing the
+  // counterbore wall. A counterbore in a bottom pocket
+  // floor is named not flown (bottom-pocket-floor
+  // counterbore-over-thread is a future slice, never
+  // guessed from either setup). Both-face/stepped
+  // counterbores, counterbore+cone, non-coaxial/merged
+  // counterbore opening, countersink cones on two faces,
   // oversize/undersize hole, shallow blind hole,
   // blind hole without runout clearance, profile-edge/
   // neighbour clearance, or a modeled freeform (helical
@@ -12269,6 +12280,9 @@ async function classifySolid(
     openingZMm: number;
     layerStartDepthMm: number;
     dependsOn?: string;
+    /** Counterbore drill layer the tap drill depends on
+     * (v428counterborethread census correction). */
+    counterboreDrillLayer?: string;
   }
   const threadDetections: ThreadDetection[] = [];
   if (opts.threadMilling?.fly) {
@@ -12439,53 +12453,50 @@ async function classifySolid(
             continue;
           }
         }
-        const counterbore = coaxial.find((o) =>
-          o.dia > h.dia && Math.abs(o.z1 - zmax) < 0.05 && o.z0 > h.z0 + 0.05);
-        if (counterbore) {
-          notFlown(measured,
-            `flat counterbore D${fmt(counterbore.dia)} depth ${fmt(zmax - counterbore.z0)} mm ` +
-              `over the hole — thread milling under a counterbore is not flown from the top ` +
-              `setup; thread before counterboring or hand tap`);
-          continue;
-        }
-        // Bottom counterbore over the thread: a wider
-        // coaxial cylinder opening on the bottom face
-        // whose floor the tap hole rises from. The thread
-        // opening is then the counterbore floor, not a
-        // measured face the helix can start from — named
-        // ambiguity, never top-flown past it.
-        const bottomCounterbore = coaxial.find((o) =>
-          o.dia > h.dia && Math.abs(o.z0 - zmin) < 0.05 &&
+        // Counterbore over the thread
+        // (v428counterborethread): a wider coaxial
+        // cylinder whose flat floor the tap hole drops
+        // from (top face / pocket floor) or rises from
+        // (bottom face). Coaxiality is proven from the
+        // hole centres (the coaxial list), the floor
+        // plane from the cylinder end meeting the tap
+        // hole — never assumed. Both-face counterbores
+        // (the two cylinders merge into one wider thru
+        // census), stepped counterbores (two wider
+        // coaxial cylinders), counterbore+cone, and a
+        // non-coaxial wider opening over the axis are
+        // ambiguous named, never guessed.
+        const widerCoax = coaxial.filter((o) => o.dia > h.dia + 0.05);
+        const topCounterbore = widerCoax.find((o) =>
+          Math.abs(o.z1 - zmax) < 0.05 && o.z0 > zmin + 0.05 &&
+          o.z0 < zmax - 0.05 &&
+          (h.z1 <= o.z0 + 0.05 || h.kind === "thru"));
+        const bottomCounterbore = widerCoax.find((o) =>
+          Math.abs(o.z0 - zmin) < 0.05 && o.z1 < zmax - 0.05 &&
+          o.z1 > zmin + 0.05 && h.z0 >= o.z1 - 0.05);
+        const pocketCounterbore = widerCoax.find((o) =>
           o.z1 < zmax - 0.05 && o.z1 > zmin + 0.05 &&
-          (h.z0 >= o.z1 - 0.05 || h.kind === "thru"));
-        if (bottomCounterbore) {
-          notFlown(measured,
-            `bottom flat counterbore D${fmt(bottomCounterbore.dia)} depth ` +
-              `${fmt(bottomCounterbore.z1 - zmin)} mm over the hole — counterbore-over-thread ` +
-              `ambiguity: the thread would start at the counterbore floor, not a measured ` +
-              `opening face, so it is not flown from either setup; thread before ` +
-              `counterboring or hand tap the ${spec.thread} thread after the CNC cut`);
-          continue;
-        }
-        // Pocket-floor counterbore over the thread: a
-        // wider coaxial cylinder opening in the pocket
-        // floor whose flat floor the tap hole drops from.
-        // The thread would start at the counterbore floor,
-        // not the measured pocket floor — named, never
-        // flown (the pocket itself is the recess flown;
-        // a second flat recess inside it is a counterbore).
-        const pocketCounterbore = coaxial.find((o) =>
-          o.dia > h.dia && o.z1 < zmax - 0.05 &&
           o.z0 > h.z0 + 0.05 && h.z1 <= o.z0 + 0.05 &&
           pocketAt(o.z1) !== undefined);
-        if (pocketCounterbore) {
-          notFlown(measured,
-            `pocket-floor flat counterbore D${fmt(pocketCounterbore.dia)} depth ` +
-              `${fmt(pocketCounterbore.z1 - pocketCounterbore.z0)} mm in the pocket floor ` +
-              `over the hole — counterbore-over-thread ambiguity: the thread would ` +
-              `start at the counterbore floor, not the measured pocket floor, so it ` +
-              `is not flown; thread before counterboring or hand tap the ` +
-              `${spec.thread} thread after the CNC cut`);
+        const mergedCounterbore = widerCoax.find((o) =>
+          o.z0 <= zmin + 0.05 && o.z1 >= zmax - 0.05);
+        const cboreCandidates = [
+          ...(topCounterbore ? [{ hole: topCounterbore, edge: "top" as const }] : []),
+          ...(bottomCounterbore ? [{ hole: bottomCounterbore, edge: "bottom" as const }] : []),
+          ...(pocketCounterbore ? [{ hole: pocketCounterbore, edge: "pocket_floor" as const }] : []),
+        ];
+        if (mergedCounterbore || cboreCandidates.length > 1 ||
+            widerCoax.length > 1) {
+          flags.push(
+            `thread_milling_ambiguous: ${measured} — counterbores open on ` +
+              `both faces (or stepped wider coaxial cylinders D` +
+              `${widerCoax.map((o) => fmt(o.dia)).join("/D")}) over the same hole, ` +
+              `so the thread opening face is ambiguous; no thread layer ` +
+              `proposed (named, not guessed — hand tap the ${spec.thread} ` +
+              `thread after the CNC cut, or remodel with a counterbore on ` +
+              `the threaded face only; opt out with config ` +
+              `thread_milling.fly=false)`,
+          );
           continue;
         }
         // Bottom pocket-floor counterbore over the
@@ -12506,6 +12517,76 @@ async function classifySolid(
               `${spec.thread} thread after the CNC cut`);
           continue;
         }
+        const cbore = cboreCandidates[0] ?? null;
+        // Any coaxial taper on the axis (including a cone
+        // in the counterbore floor the cone-face census
+        // does not own) plus a counterbore: ambiguous.
+        const anyCoaxCone = nonprismInfo.some((info) => {
+          if (info.kind !== "taper") return false;
+          const cx = info.cx ?? info.face.center.x;
+          const cy = info.cy ?? info.face.center.y;
+          const ax = info.axis;
+          return Math.abs(cx - h.cx) < 0.05 &&
+            Math.abs(cy - h.cy) < 0.05 &&
+            !!ax && Math.abs(Math.abs(ax[2]!) - 1.0) <= 1e-3;
+        });
+        if (cbore && (cone || anyCoaxCone)) {
+          flags.push(
+            `thread_milling_ambiguous: ${measured} — a flat counterbore ` +
+              `D${fmt(cbore.hole.dia)} and a countersink cone both open over ` +
+              `the same hole, so the thread opening is ambiguous; no thread ` +
+              `layer proposed (named, not guessed — hand tap the ` +
+              `${spec.thread} thread after the CNC cut, or remodel with ` +
+              `only the counterbore or only the countersink; opt out with ` +
+              `config thread_milling.fly=false)`,
+          );
+          continue;
+        }
+        if (!cbore) {
+          const nonCoax = holes.find((o) => {
+            if (o === h || o.dia <= h.dia + 0.05) return false;
+            const dist = Math.hypot(o.cx - h.cx, o.cy - h.cy);
+            return dist > 0.05 && dist < o.dia / 2 &&
+              (Math.abs(o.z0 - h.z1) <= 0.05 ||
+                Math.abs(o.z1 - h.z0) <= 0.05);
+          });
+          if (nonCoax) {
+            flags.push(
+              `thread_milling_ambiguous: ${measured} — a wider opening ` +
+                `D${fmt(nonCoax.dia)} at (${fmt(nonCoax.cx)},${fmt(nonCoax.cy)}) ` +
+                `overlaps the hole axis non-coaxially (merged opening), so ` +
+                `coaxiality of the counterbore over the thread cannot be ` +
+                `proven from the solid; no thread layer proposed (named, ` +
+                `not guessed — remodel the counterbore coaxial with the ` +
+                `hole or hand tap the ${spec.thread} thread after the CNC ` +
+                `cut; opt out with config thread_milling.fly=false)`,
+            );
+            continue;
+          }
+        }
+        let cboreDia = 0;
+        let cboreDepth = 0;
+        let cboreFloorZ = 0;
+        if (cbore) {
+          cboreDia = cbore.hole.dia;
+          cboreFloorZ = cbore.edge === "bottom"
+            ? cbore.hole.z1 : cbore.hole.z0;
+          cboreDepth = cbore.edge === "top"
+            ? zmax - cbore.hole.z0
+            : cbore.edge === "bottom"
+              ? cbore.hole.z1 - zmin
+              : cbore.hole.z1 - cbore.hole.z0;
+          if (cboreDia < spec.major_dia_mm + 1 - 0.01) {
+            notFlown(measured,
+              `flat counterbore D${fmt(cboreDia)} depth ${fmt(cboreDepth)} mm ` +
+                `over the hole does not clear the ${spec.thread} major ` +
+                `D${fmt(spec.major_dia_mm)} plus 1 mm — the thread mill ` +
+                `cannot enter through the counterbore and orbit the groove ` +
+                `without cutting the counterbore wall; enlarge the ` +
+                `counterbore past D${fmt(spec.major_dia_mm + 1)} or hand tap`);
+            continue;
+          }
+        }
         // Hole kind/depth + opening-face ownership. A
         // blind hole under a countersink cone censuses
         // internal/blind from the far face (its cylinder
@@ -12522,13 +12603,17 @@ async function classifySolid(
         // blind_bottom at this point (the drill fixup runs
         // later), but its measured opening is the pocket
         // floor — never bottom-owned, never side-B.
-        const pocketFloor = coneEdge === "pocket_floor"
-          ? pocketAt((cone!.z1 ?? cone!.face.bbox.zmax))
-          : coneEdge === null && h.z1 < zmax - 0.05 &&
-              h.z1 > zmin + 0.05 &&
-              (h.kind === "internal" || h.kind === "blind_bottom")
-            ? pocketAt(h.z1)
-            : undefined;
+        const pocketFloor = cbore
+          ? cbore.edge === "pocket_floor"
+            ? pocketAt(cbore.hole.z1)
+            : undefined
+          : coneEdge === "pocket_floor"
+            ? pocketAt((cone!.z1 ?? cone!.face.bbox.zmax))
+            : coneEdge === null && h.z1 < zmax - 0.05 &&
+                h.z1 > zmin + 0.05 &&
+                (h.kind === "internal" || h.kind === "blind_bottom")
+              ? pocketAt(h.z1)
+              : undefined;
         // Bottom pocket-floor ownership
         // (v428bottompocketthread) is checked before
         // blind_top/thru: a hole from the bottom pocket
@@ -12553,6 +12638,36 @@ async function classifySolid(
           );
           continue;
         }
+        // Counterbore on one face, pocket floor on the
+        // other (composition): the counterbore claims the
+        // opening, but the hole also opens in a measured
+        // bottom pocket floor (top/pocket counterbore) or
+        // a top pocket floor (bottom counterbore) — two
+        // opening faces, ambiguous, never guessed. A
+        // bottom-pocket-floor counterbore itself was named
+        // above; this is the cross-face combination.
+        const crossFacePocket = cbore && cbore.edge !== "pocket_floor"
+          ? bottomPocketFloor
+            ? `bottom pocket floor Z ${fmt(bottomPocketFloor.floor_z_mm)}`
+            : cbore.edge === "bottom" && coneEdge === null &&
+                h.z1 < zmax - 0.05 && h.z1 > zmin + 0.05 &&
+                pocketAt(h.z1) !== undefined
+              ? `top pocket floor Z ${fmt(pocketAt(h.z1)!.z)}`
+              : null
+          : null;
+        if (crossFacePocket) {
+          flags.push(
+            `thread_milling_ambiguous: ${measured} — a flat counterbore ` +
+              `D${fmt(cboreDia)} on the ${cbore!.edge} face and a ` +
+              `${crossFacePocket} both open over the same hole, so the ` +
+              `thread opening face is ambiguous; no thread layer proposed ` +
+              `(named, not guessed — hand tap the ${spec.thread} thread ` +
+              `after the CNC cut, or remodel with the counterbore on the ` +
+              `threaded face only; opt out with config ` +
+              `thread_milling.fly=false)`,
+          );
+          continue;
+        }
         let pocketDepth = 0;
         let pocketWallClearance = 0;
         if (bottomPocketFloor) {
@@ -12567,7 +12682,9 @@ async function classifySolid(
         } else if (pocketFloor) {
           edge = "pocket_floor";
           pocketDepth = zmax - pocketFloor.z;
-          holeDepth = pocketFloor.z - h.z0;
+          // Pocket counterbore: depths measure from the
+          // counterbore floor below the pocket floor.
+          holeDepth = (cbore ? cboreFloorZ : pocketFloor.z) - h.z0;
           holeKind = h.z0 <= zmin + 0.05 ? "thru" : "blind";
           // Wall/island clearance: axis to the pocket
           // boundary and to any island wire that is not
@@ -12630,7 +12747,9 @@ async function classifySolid(
               Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - h.cy) < 0.1 &&
               (Math.abs(Math.max(...xs) - Math.min(...xs) - h.dia) < 0.2 ||
                 (csTopDia > 0 &&
-                  Math.abs(Math.max(...xs) - Math.min(...xs) - csTopDia) < 0.2));
+                  Math.abs(Math.max(...xs) - Math.min(...xs) - csTopDia) < 0.2) ||
+                (cboreDia > 0 &&
+                  Math.abs(Math.max(...xs) - Math.min(...xs) - cboreDia) < 0.2));
             if (ownOpening) continue;
             pocketWallClearance = Math.min(
               pocketWallClearance,
@@ -12641,6 +12760,14 @@ async function classifySolid(
                   : distToPolyBoundary(h.cx, h.cy, ip),
             );
           }
+        } else if (cbore && cbore.edge === "bottom") {
+          edge = "bottom";
+          holeDepth = h.z1 - cboreFloorZ;
+          holeKind = h.z1 >= zmax - 0.05 ? "thru" : "blind";
+        } else if (cbore && cbore.edge === "top") {
+          edge = "top";
+          holeDepth = cboreFloorZ - h.z0;
+          holeKind = h.z0 <= zmin + 0.05 ? "thru" : "blind";
         } else if (coneEdge === "bottom") {
           edge = "bottom";
           holeDepth = h.z1 - zmin;
@@ -12766,7 +12893,7 @@ async function classifySolid(
         }
         // Recorded thread mill only: config first, else
         // the crib — one selection rule, never invented.
-        const needReach = pocketDepth + startDepth + depth + spec.pitch_mm;
+        const needReach = pocketDepth + cboreDepth + startDepth + depth + spec.pitch_mm;
         let tool: { dia: number; pitch: number; reach: number; source: string } | null = null;
         let toolWhy: string | null = null;
         if (typeof flyCfg.tool_dia_mm === "number" &&
@@ -12791,7 +12918,7 @@ async function classifySolid(
             toolWhy =
               `config thread mill reach ${fmt(t.reach)} mm does not cover the envelope ` +
               `bottom ${fmt(needReach)} mm from the ${edge === "bottom" || edge === "bottom_pocket_floor" ? "bottom" : "top"} face` +
-              `${edge === "pocket_floor" ? ` (pocket depth ${fmt(pocketDepth)} mm plus the thread envelope below the pocket floor — the holder stands at the pocket rim)` : edge === "bottom_pocket_floor" ? ` (pocket depth ${fmt(pocketDepth)} mm plus the thread envelope above the bottom pocket floor — the holder stands at the pocket rim in the flip)` : ` (${edge} opening face)`} — name a longer-reach ` +
+              `${cbore ? ` (counterbore depth ${fmt(cboreDepth)} mm${edge === "pocket_floor" ? ` below the pocket floor, pocket depth ${fmt(pocketDepth)} mm` : ""} plus the thread envelope ${edge === "bottom" ? "above" : "below"} the counterbore floor — the holder stands at the ${edge === "pocket_floor" ? "pocket rim" : `${edge} face`})` : edge === "pocket_floor" ? ` (pocket depth ${fmt(pocketDepth)} mm plus the thread envelope below the pocket floor — the holder stands at the pocket rim)` : edge === "bottom_pocket_floor" ? ` (pocket depth ${fmt(pocketDepth)} mm plus the thread envelope above the bottom pocket floor — the holder stands at the pocket rim in the flip)` : ` (${edge} opening face)`} — name a longer-reach ` +
               `thread mill`;
           } else {
             tool = t;
@@ -12869,24 +12996,43 @@ async function classifySolid(
             ? {
                 edge: "bottom" as const,
                 handedness: "right" as const,
-                opening_z_mm: pyRound(zmin, 3),
+                opening_z_mm: pyRound(cbore ? cboreFloorZ : zmin, 3),
               }
             : edge === "pocket_floor" || edge === "bottom_pocket_floor"
               ? {
                   edge,
                   handedness: "right" as const,
                   opening_z_mm: pyRound(
-                    edge === "pocket_floor"
-                      ? pocketFloor!.z
-                      : bottomPocketFloor!.floor_z_mm, 3),
+                    cbore ? cboreFloorZ
+                      : edge === "pocket_floor"
+                        ? pocketFloor!.z
+                        : bottomPocketFloor!.floor_z_mm, 3),
                   pocket_depth_mm: pyRound(pocketDepth, 3),
                   pocket_wall_clearance_mm: pyRound(pocketWallClearance, 3),
                 }
-              : {}),
+              : cbore
+                ? {
+                    handedness: "right" as const,
+                    opening_z_mm: pyRound(cboreFloorZ, 3),
+                  }
+                : {}),
+          ...(cbore
+            ? {
+                counterbore_dia_mm: pyRound(cboreDia, 3),
+                counterbore_depth_mm: pyRound(cboreDepth, 3),
+              }
+            : {}),
         };
-        const layerStartDepth = pocketDepth + startDepth;
+        const layerStartDepth = pocketDepth + cboreDepth + startDepth;
+        const counterboreDrillLayer = cbore
+          ? edge === "pocket_floor"
+            ? `DRILL_D${fmt(cboreDia)}_D${fmt(cboreDepth)}_START${fmt(pocketDepth)}`
+            : edge === "top"
+              ? `DRILL_D${fmt(cboreDia)}_D${fmt(cboreDepth)}`
+              : undefined
+          : undefined;
         const layerName =
-          `THREAD_${edge === "bottom" ? "SIDE_B_" : edge === "bottom_pocket_floor" ? "SIDE_B_POCKET_" : edge === "pocket_floor" ? "POCKET_" : ""}` +
+          `THREAD_${edge === "bottom" ? "SIDE_B_" : edge === "bottom_pocket_floor" ? "SIDE_B_POCKET_" : edge === "pocket_floor" ? "POCKET_" : ""}${cbore ? "CBORE_" : ""}` +
           `${spec.thread.toUpperCase().replace("×", "X")}_` +
           `${holeKind === "thru" ? "THRU" : `BLIND${fmt(holeDepth)}`}_` +
           `D${fmt(depth)}${layerStartDepth > 0.001 ? `_START${fmt(layerStartDepth)}` : ""}`;
@@ -12915,32 +13061,41 @@ async function classifySolid(
         }
         threadDetections.push({
           cx: h.cx, cy: h.cy, record, layerName, edge,
-          openingZMm: edge === "bottom" ? zmin
-            : edge === "pocket_floor" ? pocketFloor!.z
-              : edge === "bottom_pocket_floor"
-                ? bottomPocketFloor!.floor_z_mm : zmax,
+          openingZMm: cbore ? cboreFloorZ
+            : edge === "bottom" ? zmin
+              : edge === "pocket_floor" ? pocketFloor!.z
+                : edge === "bottom_pocket_floor"
+                  ? bottomPocketFloor!.floor_z_mm : zmax,
           layerStartDepthMm: layerStartDepth,
           ...(edge === "pocket_floor"
             ? { dependsOn: pocketLayerName(pocketFloor!) }
+            : counterboreDrillLayer
+              ? { dependsOn: counterboreDrillLayer }
+              : {}),
+          ...(counterboreDrillLayer
+            ? { counterboreDrillLayer }
             : {}),
         });
         flags.push(
           `thread_milling_detected: ${spec.thread} internal thread in ${holeKind} hole ` +
             `D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})` +
-            `${edge === "bottom" ? " opening on the bottom face" : edge === "pocket_floor" ? ` opening in the pocket floor Z ${fmt(pocketFloor!.z)} (pocket depth ${fmt(pocketDepth)} mm, pocket wall clearance ${fmt(pocketWallClearance)} mm)` : edge === "bottom_pocket_floor" ? ` opening in the bottom pocket floor Z ${fmt(bottomPocketFloor!.floor_z_mm)} (pocket depth ${fmt(pocketDepth)} mm from the bottom face, pocket wall clearance ${fmt(pocketWallClearance)} mm)` : ""}, thread depth ${fmt(depth)} mm` +
+            `${cbore ? ` under a ${edge === "bottom" ? "bottom " : edge === "pocket_floor" ? "pocket-floor " : ""}counterbore D${fmt(cboreDia)} depth ${fmt(cboreDepth)} mm (counterbore floor Z ${fmt(cboreFloorZ)}${edge === "pocket_floor" ? `, pocket depth ${fmt(pocketDepth)} mm, pocket wall clearance ${fmt(pocketWallClearance)} mm` : ""}, counterbore drills on its own layer, never double-flown)` : edge === "bottom" ? " opening on the bottom face" : edge === "pocket_floor" ? ` opening in the pocket floor Z ${fmt(pocketFloor!.z)} (pocket depth ${fmt(pocketDepth)} mm, pocket wall clearance ${fmt(pocketWallClearance)} mm)` : edge === "bottom_pocket_floor" ? ` opening in the bottom pocket floor Z ${fmt(bottomPocketFloor!.floor_z_mm)} (pocket depth ${fmt(pocketDepth)} mm from the bottom face, pocket wall clearance ${fmt(pocketWallClearance)} mm)` : ""}, thread depth ${fmt(depth)} mm` +
             `${startDepth > 0.001 ? ` from start depth ${fmt(startDepth)} mm ${edge === "bottom" || edge === "bottom_pocket_floor" ? "above" : "below"} the ${edge === "pocket_floor" ? "pocket-floor" : edge === "bottom_pocket_floor" ? "bottom pocket-floor" : edge} countersink cone (cone opening D${fmt(csTopDia)} depth ${fmt(csDepth)} mm flies on its own layer, never double-flown)` : ""} — ` +
             `${layerName} layer proposed with thread mill dia ${fmt(tool.dia)} mm pitch ` +
             `${fmt(tool.pitch)} mm reach ${fmt(tool.reach)} mm from ${tool.source}, ` +
             `${fmt(turns)} helical turns ` +
             (edge === "bottom" || edge === "bottom_pocket_floor"
-              ? `right-hand in the side-B flip setup after the side-B pocket/drill` +
-                `${cone ? "/countersink" : ""} and before the side-B profile ` +
+              ? `right-hand in the side-B flip setup after the side-B ` +
+                `${cbore ? "counterbore drill and drill/countersink " : `pocket/drill${cone ? "/countersink" : ""} `}` +
+                `and before the side-B profile ` +
                 `(without a ready flip setup with flown side-B work ` +
                 `it is named not flown at plan) `
               : edge === "pocket_floor"
-                ? `right-hand after the pocket clearing and the drill from the pocket floor` +
+                ? `right-hand after the pocket clearing${cbore ? ", the counterbore drill" : ""} and the drill from the ${cbore ? "counterbore" : "pocket"} floor` +
                   `${cone ? " and the pocket-floor countersink" : ""}, before the profile `
-                : `after the drill and before the profile `) +
+                : cbore
+                  ? `right-hand after the counterbore drill and the drill from the counterbore floor, before the profile `
+                  : `after the drill and before the profile `) +
             `(opt out with config thread_milling.fly=false)`,
         );
       }
@@ -18374,7 +18529,58 @@ async function classifySolid(
     a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1) : a.dia - b.dia,
   );
   for (const h of sortedHoles) {
-    if (h.kind === "thru") {
+    // Counterbore thread census correction
+    // (v428counterborethread): a flown counterbore
+    // thread's tap hole drills from the counterbore
+    // floor (side A internal drill at the opening
+    // offset depending on the counterbore drill; side B
+    // census drill with start_depth = counterbore
+    // depth) — counterbore < drill < thread, the
+    // counterbore itself never double-flown. Only on
+    // the flown path; a named-not-flown thread leaves
+    // the census standing.
+    const cboreDet = threadDetections.find((det) =>
+      det.record.counterbore_dia_mm !== undefined &&
+      Math.abs(det.cx - h.cx) < 0.05 &&
+      Math.abs(det.cy - h.cy) < 0.05 &&
+      Math.abs(det.record.hole_dia_mm - h.dia) < 0.05);
+    if (cboreDet && cboreDet.edge === "bottom") {
+      const rec = cboreDet.record;
+      bottomFeatures.push({
+        type: "drill",
+        side: "bottom",
+        footprint_mm: [
+          pyRound(h.cx - h.dia / 2, 3),
+          pyRound(h.cy - h.dia / 2, 3),
+          pyRound(h.cx + h.dia / 2, 3),
+          pyRound(h.cy + h.dia / 2, 3),
+        ],
+        depth_mm: pyRound(rec.hole_depth_mm, 3),
+        floor_z_mm: pyRound(cboreDet.openingZMm + rec.hole_depth_mm, 3),
+        centre_mm: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
+        dia_mm: pyRound(h.dia, 3),
+        start_depth_mm: pyRound(rec.counterbore_depth_mm!, 3),
+      });
+      flags.push(
+        `HOLE NOT FROM TOP (counterbore): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) opens on the bottom counterbore floor Z ${fmt(cboreDet.openingZMm)} — second-side drill, depth ${fmt(rec.hole_depth_mm)} from that floor after the counterbore drill, no toolpath emitted in this setup; cut as second-side work after a flip`,
+      );
+    } else if (cboreDet) {
+      const rec = cboreDet.record;
+      const start = cboreDet.layerStartDepthMm;
+      const name =
+        `DRILL_D${fmt(h.dia)}_D${fmt(rec.hole_depth_mm)}_START${fmt(start)}`;
+      addLayer(name, "drill", start, rec.hole_depth_mm,
+        [{ kind: "circle", c: { x: h.cx, y: h.cy }, r: h.dia / 2 }], {
+          diameter: pyRound(h.dia, 3),
+          centre: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
+          ...(cboreDet.counterboreDrillLayer
+            ? { depends_on: cboreDet.counterboreDrillLayer }
+            : {}),
+        });
+      flags.push(
+        `DRILL FROM SURFACE: dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) opens on the counterbore floor Z ${fmt(cboreDet.openingZMm)} — ${cboreDet.counterboreDrillLayer ?? "counterbore"} faces it down first (start depth ${fmt(start)} mm), then drill ${fmt(rec.hole_depth_mm)} mm from there`,
+      );
+    } else if (h.kind === "thru") {
       const name = `DRILL_D${fmt(h.dia)}_THRU`;
       addLayer(name, "drill", 0.0, thickness, [{ kind: "circle", c: { x: h.cx, y: h.cy }, r: h.dia / 2 }], {
         diameter: pyRound(h.dia, 3),

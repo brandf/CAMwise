@@ -906,6 +906,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             .map((x) => x.tabs!.thickness_mm),
         );
         const envelope = (rec.pocket_depth_mm ?? 0) +
+          (rec.counterbore_depth_mm ?? 0) +
           rec.start_depth_mm + rec.thread_depth_mm + rec.pitch_mm;
         if (profBb && tabThicksTm.length &&
             envelope >= Math.min(...tabThicksTm) - 1e-9 &&
@@ -913,7 +914,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < majorR - 1e-9)) {
           tabWhy =
-            `thread groove envelope ${fmt(envelope)} mm from the bottom face${rec.edge === "bottom_pocket_floor" ? " (pocket depth included)" : ""} reaches the ` +
+            `thread groove envelope ${fmt(envelope)} mm from the bottom face${rec.edge === "bottom_pocket_floor" ? " (pocket depth included)" : rec.counterbore_depth_mm !== undefined ? " (counterbore depth included)" : ""} reaches the ` +
             `${fmt(Math.min(...tabThicksTm))} mm tab band and the major disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1173,6 +1174,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         flagOnce(
           `[${l.part}] SIDE-B THREAD MILLING FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${rec.thread} ` +
             `internal thread in ${rec.hole_kind} hole D${fmt(rec.hole_dia_mm)} ` +
+            `${rec.counterbore_dia_mm !== undefined ? `under a bottom counterbore D${fmt(rec.counterbore_dia_mm)} depth ${fmt(rec.counterbore_depth_mm!)} mm ` : ""}` +
             `depth ${fmt(rec.thread_depth_mm)} mm flies as ${l.layer} in the ` +
             "flipped side-B frame after the side-B pocket/drill/countersink and " +
             "before the side-B profile, right-hand in machine coordinates",

@@ -38,6 +38,27 @@
 // everywhere (classifier never emits one; generator,
 // synthesis, and sim refuse it by name).
 //
+// Counterbore opening (v428counterborethread): the
+// record carries counterbore_dia_mm/counterbore_depth_mm
+// (measured coaxial flat counterbore over the thread,
+// on the top face, the bottom face with edge="bottom",
+// or in a pocket floor with edge="pocket_floor") +
+// handedness="right" + opening_z_mm (the counterbore
+// floor); depths measure from that floor, layer
+// start_depth is the opening offset (counterbore depth,
+// plus pocket depth in a pocket), and tool reach is
+// priced through the counterbore from the opening face.
+// The groove disc must clear the counterbore wall
+// (counterbore dia >= major + 1 mm) or the helix runout
+// above the floor would cut the wall — a narrower
+// counterbore is hostile everywhere (cannot enter).
+// A counterbore in a bottom pocket floor
+// (edge="bottom_pocket_floor" + counterbore fields) is
+// named not flown everywhere — bottom-pocket-floor
+// counterbore-over-thread is a future slice, and the
+// validator rejects the combination by name so no
+// hostile record can fly it from either setup.
+//
 // Pocket-floor opening (v428pocketfloorthread): the
 // record carries edge="pocket_floor" + handedness=
 // "right" + opening_z_mm (the measured pocket floor)
@@ -158,6 +179,31 @@ export interface ThreadMillingRecord {
   /** Pocket-floor record: axis to nearest pocket
    * wall/island, measured from the solid. */
   pocket_wall_clearance_mm?: number;
+  /** Counterbore over the thread (v428counterborethread):
+   * measured coaxial counterbore diameter; the groove
+   * disc must clear its wall (dia >= major + 1). */
+  counterbore_dia_mm?: number;
+  /** Counterbore depth from its opening face (top face,
+   * bottom face, or pocket floor) to the floor the
+   * thread depths measure from. */
+  counterbore_depth_mm?: number;
+}
+
+/** Opening offset: distance from the setup's opening
+ * face (top face side A, bottom face in the flipped
+ * side-B frame) to the face thread depths measure
+ * from — pocket depth plus counterbore depth. Layer
+ * start_depth = offset + start_depth_mm everywhere
+ * (classifier, generator, sim geometry, toolplan). */
+export function threadOpeningOffsetMm(rec: {
+  edge?: string;
+  pocket_depth_mm?: number;
+  counterbore_depth_mm?: number;
+}): number {
+  return (rec.edge === "pocket_floor" ||
+      rec.edge === "bottom_pocket_floor"
+    ? rec.pocket_depth_mm ?? 0 : 0) +
+    (rec.counterbore_depth_mm ?? 0);
 }
 
 const finite = (v: unknown): v is number =>
@@ -263,10 +309,13 @@ export function validateThreadMillingRecord(
   const pocketDepthRaw = r.pocket_depth_mm;
   const pocketEdge =
     r.edge === "pocket_floor" || r.edge === "bottom_pocket_floor";
+  const cboreDepthRaw = r.counterbore_depth_mm;
   const envelopeFromTop =
     (pocketEdge && finite(pocketDepthRaw)
       ? pocketDepthRaw
-      : 0) + start + depth + pitch;
+      : 0) +
+    (finite(cboreDepthRaw) ? cboreDepthRaw : 0) +
+    start + depth + pitch;
   if (!(toolReach > 0) || toolReach < envelopeFromTop - 0.01) {
     return {
       error:
@@ -366,6 +415,59 @@ export function validateThreadMillingRecord(
       !finite(r.opening_z_mm)) {
     return { error: "opening_z_mm is not a finite number" };
   }
+  const cboreDia = r.counterbore_dia_mm;
+  if ((cboreDia === undefined) !== (cboreDepthRaw === undefined)) {
+    return { error: "counterbore dia/depth must be recorded together" };
+  }
+  if (cboreDia !== undefined) {
+    if (r.edge === "bottom_pocket_floor") {
+      return {
+        error:
+          `counterbore recorded over a bottom pocket-floor thread — ` +
+          `bottom-pocket-floor counterbore-over-thread is not flown ` +
+          `from either setup; hand tap or re-plan from the STEP`,
+      };
+    }
+    if (r.handedness !== "right") {
+      return {
+        error:
+          `counterbore thread record carries no handedness declaration — ` +
+          `the counterbore-floor helix must be proven right-hand; re-plan from the STEP`,
+      };
+    }
+    if (!finite(r.opening_z_mm)) {
+      return {
+        error:
+          `counterbore thread record carries no measured opening_z_mm — ` +
+          `the counterbore floor the depths measure from is part of the design`,
+      };
+    }
+    if (!finite(cboreDia) || cboreDia < major + 1 - 0.01) {
+      return {
+        error:
+          `counterbore dia ${JSON.stringify(cboreDia)} mm does not clear the ` +
+          `${spec.thread} major D${major} mm plus 1 mm — the thread mill ` +
+          `cannot enter through the counterbore and orbit the groove ` +
+          `without cutting the counterbore wall; enlarge the counterbore or hand tap`,
+      };
+    }
+    if (!finite(cboreDepthRaw) || cboreDepthRaw <= 0 || cboreDepthRaw > 1000) {
+      return {
+        error:
+          `counterbore_depth_mm ${JSON.stringify(cboreDepthRaw)} is not a ` +
+          `measured counterbore depth — the holder reach through the ` +
+          `counterbore cannot be priced; re-plan from the STEP`,
+      };
+    }
+    if (r.countersink_top_dia_mm !== undefined ||
+        r.countersink_depth_mm !== undefined) {
+      return {
+        error:
+          `counterbore and countersink cone both recorded over the thread — ` +
+          `refusing to guess which opening the helix starts from`,
+      };
+    }
+  }
   const csTop = r.countersink_top_dia_mm;
   const csDepth = r.countersink_depth_mm;
   if ((csTop === undefined) !== (csDepth === undefined)) {
@@ -412,7 +514,18 @@ export function validateThreadMillingRecord(
               pocket_wall_clearance_mm:
                 r.pocket_wall_clearance_mm as number,
             }
-          : {}),
+          : cboreDia !== undefined
+            ? {
+                handedness: "right" as const,
+                opening_z_mm: r.opening_z_mm as number,
+              }
+            : {}),
+      ...(cboreDia !== undefined
+        ? {
+            counterbore_dia_mm: cboreDia as number,
+            counterbore_depth_mm: cboreDepthRaw as number,
+          }
+        : {}),
     },
   };
 }

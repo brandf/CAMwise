@@ -328,7 +328,6 @@ describe("pocket-floor thread milling detection", () => {
       }, /clearance|runout|blind/],
       ["pocketWallClose", FLY, /pocket wall|clearance/],
       ["pocketNeighbour", FLY, /neighbour|clearance/],
-      ["pocketCbore", FLY, /counterbore/],
       ["bothConesPocket", FLYCS, /both|ambiguous/],
       ["internalNoPocket", FLY, /pocket floor|intermediate|internal/],
     ];
@@ -343,6 +342,15 @@ describe("pocket-floor thread milling detection", () => {
       expect(flag!.toLowerCase()).toMatch(/hand tap|remedy|deepen|move|name|record|remodel|enlarge/);
     }
   }, 180_000);
+
+  test("pocket counterbore flies from counterbore floor (v428counterborethread)", async () => {
+    const man = await classify("pocketCbore", FLY);
+    const tm = tmLayers(man);
+    expect(tm.length).toBe(1);
+    expect(tm[0]!.layer).toContain("THREAD_POCKET_CBORE");
+    expect(tm[0]!.est.thread_milling.counterbore_dia_mm).toBeCloseTo(10, 3);
+    expect(tm[0]!.est.thread_milling.counterbore_depth_mm).toBeCloseTo(2, 3);
+  }, 60_000);
 
   test("top/bottom controls unchanged, never double-flown", async () => {
     const top = await classify("topThru", FLY);

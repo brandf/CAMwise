@@ -336,13 +336,12 @@ describe("thread milling census (v428threadmilling)", () => {
     }
   }, 120_000);
 
-  test("oversize/undersize/shallow/edge/counterbore: NOT FLOWN named, unrelated untouched; bottom flies side-B", async () => {
+  test("oversize/undersize/shallow/edge: NOT FLOWN named, unrelated untouched; counterbore + bottom fly", async () => {
     const cases: [string, RegExp][] = [
       ["over6", /oversize|major|too (large|big)/],
       ["under4", /undersize|tap|too small/],
       ["shallow5", /shallow|depth/],
       ["edge5", /edge|clearance|profile|wall/],
-      ["cbore5", /counterbore/],
     ];
     for (const [name, re] of cases) {
       const { man } = await classify(name, FLY);
@@ -357,6 +356,13 @@ describe("thread milling census (v428threadmilling)", () => {
     expect(tmLayers(bottom.man).length).toBe(1);
     expect(tmLayers(bottom.man)[0]!.layer).toContain("THREAD_SIDE_B");
     expect(tmLayers(bottom.man)[0]!.est.thread_milling.edge).toBe("bottom");
+    // Counterbore over thread (v428counterborethread):
+    // flies from the counterbore floor, never not-flown.
+    const cbore = await classify("cbore5", FLY);
+    expect(tmLayers(cbore.man).length).toBe(1);
+    expect(tmLayers(cbore.man)[0]!.layer).toContain("THREAD_CBORE");
+    expect(tmLayers(cbore.man)[0]!.est.thread_milling.counterbore_dia_mm)
+      .toBeCloseTo(10, 3);
     const plain = await classify("plain10", FLY);
     expect(tmLayers(plain.man).length).toBe(0);
     expect(plain.man.flags.some((f) => f.includes("thread_milling"))).toBe(false);

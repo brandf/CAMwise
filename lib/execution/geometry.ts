@@ -52,7 +52,7 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm } from "../model/index.ts";
 import type { BottomOutline, ThreadMillingRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
@@ -961,10 +961,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // the sim fails the layer by name instead of
     // declaring a groove in the wrong setup/frame.
     const threadRec = tmChecked && "record" in tmChecked &&
-        Math.abs(startDepth - ((tmChecked.record.edge === "pocket_floor" ||
-            tmChecked.record.edge === "bottom_pocket_floor"
-          ? tmChecked.record.pocket_depth_mm!
-          : 0) + tmChecked.record.start_depth_mm)) <= 0.01 &&
+        Math.abs(startDepth - (threadOpeningOffsetMm(tmChecked.record) +
+          tmChecked.record.start_depth_mm)) <= 0.01 &&
         Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01 &&
         (tmChecked.record.edge === "bottom" ||
           tmChecked.record.edge === "bottom_pocket_floor") === (side === "B")
