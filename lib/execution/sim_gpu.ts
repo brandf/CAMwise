@@ -105,6 +105,11 @@ export const GPU_PROFILE_TSLOT = 4;
  * the form radius Rb; h(r) = 0 inside the minor radius
  * (R-Rb), then sqrt(Rb^2-(R-r)^2). */
 export const GPU_PROFILE_RADIUS_BIT = 5;
+/** Dovetail cutter (v428dovetailgroove): trapezoid
+ * cross-section vec4 (neckR, headR, 0, cutterHeight);
+ * the kernel's dovetailBand derives tan(angle) from
+ * (headR-neckR)/cutterHeight. */
+export const GPU_PROFILE_DOVETAIL = 6;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {

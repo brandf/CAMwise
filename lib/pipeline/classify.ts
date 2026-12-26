@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -316,6 +316,12 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * tslot in classifySolids. */
   tslotFly?: TslotFlyConfig | null;
+  /** Modeled dovetail groove fly
+   * (v428dovetailgroove): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config dovetail in
+   * classifySolids. */
+  dovetailFly?: DovetailFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -13180,6 +13186,1100 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled dovetail groove (v428dovetailgroove):
+  // opt-in only (config dovetail.fly=true; default off
+  // byte-identical). A dovetail groove is a narrow top
+  // opening widening at the wall angle (from vertical)
+  // to a wider flat floor, angled retaining walls both
+  // sides, entered through a modeled entry widening or
+  // a modeled open end. Census reads it as a suppressed
+  // non-vertical-wall pocket / bottom fragments +
+  // post-process chamfer/tapered-wall entries — here
+  // the entry/open end, opening/floor widths, wall
+  // angle and depth are MEASURED from the solid faces
+  // (angled wall planes + conical groove end + entry
+  // pad walls/corner cylinders + floor plane, never
+  // assumed) and flown only with a recorded config/crib
+  // dovetail bit whose cutter dia matches the floor
+  // width, angle matches the wall angle and cutter
+  // height reaches the depth (tool data never
+  // invented). The opening is cleared by a straight
+  // tool on the OPENING outline to the floor (angled
+  // wall wedges both sides stand); the dovetail layer
+  // then plunges in the entry widening (or enters at
+  // the open end), traverses the centreline at floor
+  // depth, returns and retracts. A bottom groove flies
+  // only side-B in a ready flip. No tool / mismatch /
+  // no entry / small entry / thin wall / merged
+  // opening / neighbour or profile-edge clearance are
+  // named dovetail_not_flown / dovetail_ambiguous with
+  // the binding reason + remedy and the census
+  // artifacts stand — never guessed, never plunged
+  // through an angled wall. The angled walls (normal
+  // pointing down into the void on top, up on bottom)
+  // distinguish it from a T-slot undercut and from a
+  // plain trapezoid/engraving groove (walls leaning
+  // the other way, no cone end / no open ends): those
+  // keep their ownership, never double-flown.
+  interface DovetailDetection {
+    layerName: string;
+    record: DovetailGrooveRecord;
+    dependsOn?: string;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const dovetailDetections: DovetailDetection[] = [];
+  if (opts.dovetailFly?.fly) {
+    const dvCfg = opts.dovetailFly;
+    const dvTol = 0.06;
+    const dvRemedy =
+      "remedy: record a matching dovetail bit (config " +
+      "dovetail.cutter_dia_mm/angle_deg/cutter_height_mm together, or a " +
+      "dovetail in the tool crib), remodel the groove/entry to the " +
+      "recorded bit, or hand-cut the dovetail groove with a dovetail " +
+      "bit/router after the CNC cut";
+    // Angled wall planes: normal neither vertical nor
+    // horizontal. Top dovetail walls face down into the
+    // void (nz < 0, overhang); bottom walls face up.
+    interface DvWall {
+      face: FaceRec;
+      nx: number; ny: number; nz: number;
+      angleDeg: number;
+    }
+    const dvWalls: DvWall[] = [];
+    for (const f of faces) {
+      if (f.kind !== "plane") continue;
+      const nz = f.normal.z;
+      if (Math.abs(nz) < 0.02 || Math.abs(nz) > 0.8) continue;
+      const nl = Math.hypot(f.normal.x, f.normal.y);
+      if (nl < 0.6) continue;
+      dvWalls.push({
+        face: f,
+        nx: f.normal.x / nl, ny: f.normal.y / nl, nz: nz / nl,
+        angleDeg: (Math.asin(Math.min(1, Math.abs(nz))) * 180) / Math.PI,
+      });
+    }
+    const dvClaimedFaces = new Set<FaceRec>();
+    const dvSeen = new Set<string>();
+    interface DvCand {
+      edge: "top" | "bottom";
+      sx: number; sy: number;
+      ux: number; uy: number;
+      openingW: number; floorW: number; depth: number;
+      floorZ: number;
+      wallFaces: FaceRec[];
+      coneFaces: FaceRec[];
+      entryForm: "widening" | "open_end" | "flat" | "ambiguous";
+      entryCentre: [number, number];
+      entryW: number; entryL: number; entryR: number;
+      endForm: "cone" | "open_end";
+      crossings: [number, number][];
+      ambiguousWhy?: string;
+    }
+    const dvFly = (cand: DvCand): void => {
+      const {
+        edge, sx, sy, ux, uy, openingW, floorW, depth, floorZ,
+      } = cand;
+      const nx = -uy, ny = ux;
+      const floorHalf = floorW / 2;
+      const openHalf = openingW / 2;
+      const [ex, ey] = cand.entryCentre;
+      const grooveLen = Math.hypot(sx - ex, sy - ey);
+      const wallAngle = (Math.atan((floorHalf - openHalf) / depth) * 180) /
+        Math.PI;
+      const measured =
+        `${edge} dovetail groove entry ${cand.entryForm} ` +
+        `${fmt(cand.entryW)}x${fmt(cand.entryL)} mm at ` +
+        `(${fmt(ex)},${fmt(ey)}) opening width ${fmt(openingW)} mm ` +
+        `floor width ${fmt(floorW)} mm wall angle ${fmt(wallAngle)} deg ` +
+        `from vertical depth ${fmt(depth)} mm groove length ` +
+        `${fmt(grooveLen)} mm end (${fmt(sx)},${fmt(sy)})`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `dovetail_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${dvRemedy}; the census pocket/profile artifacts stand ` +
+            `(pocket-clearing them would destroy the angled walls)`,
+        );
+      };
+      if (cand.entryForm === "ambiguous") {
+        flags.push(
+          `dovetail_ambiguous: ${measured} — ${cand.ambiguousWhy}; no ` +
+            `dovetail layer proposed (named, not guessed); ${dvRemedy}`,
+        );
+        return;
+      }
+      if (floorW <= openingW + 0.02) {
+        flags.push(
+          `dovetail_ambiguous: ${measured} — merged opening: the ` +
+            `opening width ${fmt(openingW)} mm is not narrower than ` +
+            `the floor width ${fmt(floorW)} mm, so there are no angled ` +
+            `retaining walls; no dovetail layer proposed (named, not ` +
+            `guessed); ${dvRemedy}`,
+        );
+        return;
+      }
+      const floorFace = planarZ.find(({ z: fz, face }) =>
+        Math.abs(fz - floorZ) <= dvTol &&
+        Math.sign(face.normal.z) === (edge === "top" ? 1 : -1) &&
+        face.bbox.xmin <= Math.max(ex, sx) + floorHalf &&
+        face.bbox.xmax >= Math.min(ex, sx) - floorHalf &&
+        face.bbox.ymin <= Math.max(ey, sy) + floorHalf &&
+        face.bbox.ymax >= Math.min(ey, sy) - floorHalf)?.face;
+      if (!floorFace) {
+        flags.push(
+          `dovetail_ambiguous: ${measured} — the floor plane does not ` +
+            `measure as a dovetail groove floor, so the groove is ` +
+            `ambiguous; no dovetail layer proposed (named, not ` +
+            `guessed); ${dvRemedy}`,
+        );
+        return;
+      }
+      if (cand.entryForm === "flat") {
+        notFlown(
+          "no entry: the groove start is a flat closed end with no " +
+            "modeled entry widening or open end the cutter can enter " +
+            "through — plunging at the groove end would cut through " +
+            "both angled retaining walls; remodel an entry widening " +
+            "at one groove end or open the groove to the profile edge",
+        );
+        return;
+      }
+      const hostPocket = pockets.find((p) =>
+        !p.suppressed && p.poly.length &&
+        Math.abs(p.z - floorZ) > dvTol &&
+        p.depth < depth - dvTol &&
+        pointInPolygon(ex, ey, p.poly));
+      if (hostPocket) {
+        notFlown(
+          `the entry opens in the ${pocketLayerName(hostPocket)} ` +
+            `pocket floor (depth ${fmt(hostPocket.depth)} mm), not the ` +
+            `${edge} face — pocket-floor dovetail grooves are not flown`,
+        );
+        return;
+      }
+      // Recorded tool: config bit wins, else a crib
+      // dovetail. Never invented.
+      interface DvTool {
+        cutter: number; angle: number; height: number; source: string;
+      }
+      let dvTool: DvTool | null = null;
+      if (dvCfg.cutter_dia_mm !== undefined &&
+          dvCfg.angle_deg !== undefined &&
+          dvCfg.cutter_height_mm !== undefined) {
+        dvTool = {
+          cutter: dvCfg.cutter_dia_mm,
+          angle: dvCfg.angle_deg,
+          height: dvCfg.cutter_height_mm,
+          source: "config dovetail bit",
+        };
+      } else {
+        const cribDv = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "dovetail")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribDv.find((t) =>
+          Math.abs(t.dia_mm - floorW) <= DOVETAIL_MATCH_TOL_MM &&
+          Math.abs((t.angle_deg ?? -1) - wallAngle) <=
+            DOVETAIL_ANGLE_TOL_DEG &&
+          (t.head_height_mm ?? -1) >= depth - DOVETAIL_MATCH_TOL_MM &&
+          (t.head_bottom_mm ?? -1) === 0);
+        const chosen = match ?? cribDv[0];
+        if (chosen) {
+          if ((chosen.head_bottom_mm ?? 0) !== 0) {
+            notFlown(
+              `crib dovetail ${chosen.id} head bottom ` +
+                `${fmt(chosen.head_bottom_mm ?? 0)} mm is raised above ` +
+                `the tip — a dovetail cutter must sit at the tip ` +
+                `(head_bottom_mm 0) or the tip would gouge the floor`,
+            );
+            return;
+          }
+          dvTool = {
+            cutter: chosen.dia_mm,
+            angle: chosen.angle_deg ?? 0,
+            height: chosen.head_height_mm ?? 0,
+            source: `tool crib ${chosen.id}`,
+          };
+        }
+      }
+      if (!dvTool) {
+        notFlown(
+          "no recorded dovetail bit: config names no " +
+            "cutter_dia_mm/angle_deg/cutter_height_mm and the tool " +
+            "crib records no dovetail — tool data is never invented",
+        );
+        return;
+      }
+      const record: DovetailGrooveRecord = {
+        entry_centre_mm: [pyRound(ex, 3), pyRound(ey, 3)],
+        entry_form: cand.entryForm,
+        entry_width_mm: pyRound(cand.entryW, 3),
+        entry_length_mm: pyRound(cand.entryL, 3),
+        entry_corner_radius_mm: pyRound(cand.entryR, 3),
+        groove_end_mm: [pyRound(sx, 3), pyRound(sy, 3)],
+        end_form: cand.endForm,
+        opening_width_mm: pyRound(openingW, 3),
+        floor_width_mm: pyRound(floorW, 3),
+        wall_angle_deg: pyRound(wallAngle, 3),
+        depth_mm: pyRound(depth, 3),
+        groove_length_mm: pyRound(grooveLen, 3),
+        tool_cutter_dia_mm: dvTool.cutter,
+        tool_angle_deg: dvTool.angle,
+        tool_cutter_height_mm: dvTool.height,
+        tool_source: dvTool.source,
+        ...(edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+          : {}),
+      };
+      const validated = validateDovetailGrooveRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        return;
+      }
+      const segDist = (px: number, py: number): number =>
+        dovetailCentrelineDistanceMm(record, px, py);
+      const inPad = (px: number, py: number): boolean => {
+        if (cand.entryForm !== "widening") return false;
+        const a = (px - ex) * ux + (py - ey) * uy;
+        const p = (px - ex) * nx + (py - ey) * ny;
+        return Math.abs(a) <= cand.entryL / 2 + dvTol &&
+          Math.abs(p) <= cand.entryW / 2 + dvTol;
+      };
+      const neighbourHole = holes.find((h) =>
+        segDist(h.cx, h.cy) < floorHalf + h.dia / 2 + 0.5);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `intersects the floor capsule (centreline distance ` +
+            `${fmt(segDist(neighbourHole.cx, neighbourHole.cy))} mm < ` +
+            `floor radius ${fmt(floorHalf)} + hole radius ` +
+            `${fmt(neighbourHole.dia / 2)} + 0.5 mm clearance) — ` +
+            `the traverse would break into the neighbour`,
+        );
+        return;
+      }
+      const neighbourDv = dovetailDetections.find((det) => {
+        const o = det.record;
+        return segDist(o.entry_centre_mm[0], o.entry_centre_mm[1]) <
+            floorHalf + o.floor_width_mm / 2 + 0.5 ||
+          segDist(o.groove_end_mm[0], o.groove_end_mm[1]) <
+            floorHalf + o.floor_width_mm / 2 + 0.5;
+      });
+      if (neighbourDv) {
+        notFlown(
+          `neighbour dovetail groove ${neighbourDv.layerName} floor ` +
+            `capsule intersects this groove — the traverses would ` +
+            `break into each other`,
+        );
+        return;
+      }
+      if (profilePoly.length) {
+        let edgeClear = Infinity;
+        for (const p of profilePoly) {
+          if (cand.crossings.some(([cx, cy]) =>
+            Math.hypot(p.x - cx, p.y - cy) < floorHalf + 2.5)) continue;
+          // The profile outline notches along an open
+          // groove's opening walls — those points are the
+          // groove itself, not an edge breakout.
+          if (cand.entryForm === "open_end" &&
+              segDist(p.x, p.y) <= openHalf + 0.15) continue;
+          const a = (p.x - ex) * ux + (p.y - ey) * uy;
+          const q = (p.x - ex) * nx + (p.y - ey) * ny;
+          const padDist = cand.entryForm === "widening"
+            ? Math.hypot(
+                Math.max(Math.abs(a) - cand.entryL / 2, 0),
+                Math.max(Math.abs(q) - cand.entryW / 2, 0),
+              )
+            : Infinity;
+          edgeClear = Math.min(
+            edgeClear,
+            segDist(p.x, p.y) - floorHalf,
+            padDist,
+          );
+        }
+        if (edgeClear < 1.5) {
+          notFlown(
+            `profile edge clearance ${fmt(edgeClear)} mm is below ` +
+              `1.5 mm — the groove/entry widening would break out ` +
+              `of the part edge or leave no retaining wall`,
+          );
+          return;
+        }
+      }
+      // Analytic outlines: opening (entry pad union
+      // opening capsule / open-end slot) and floor
+      // capsule.
+      const thetaDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+      const ptAt = (along: number, perp: number): Pt => ({
+        x: ex + along * ux + perp * nx,
+        y: ey + along * uy + perp * ny,
+      });
+      const line = (
+        al0: number, p0: number, al1: number, p1: number,
+      ): ClassSeg => ({ kind: "line", p1: ptAt(al0, p0), p2: ptAt(al1, p1) });
+      const arc = (
+        al: number, p: number, r: number, l0: number, l1: number,
+      ): ClassSeg => ({
+        kind: "arc", c: ptAt(al, p), r,
+        a0: thetaDeg + l0, a1: thetaDeg + l1,
+      });
+      let openingSegs: ClassSeg[];
+      if (cand.entryForm === "widening") {
+        const a0 = -cand.entryL / 2, a1 = cand.entryL / 2;
+        const w2 = cand.entryW / 2;
+        // Outline corner radius: keep a real shoulder
+        // segment between pad corner arc and opening wall
+        // (>= 1 mm). A zero-length shoulder makes the
+        // pocket offset join round at the concave corner,
+        // and the clearing disc overcuts the angled wall
+        // wedge past the shoulder. Shrinking the outline
+        // corner radius leaves a harmless sliver in the
+        // pad corner instead — walls preserved.
+        const cr = Math.max(0, Math.min(cand.entryR, w2 - openHalf - 1));
+        openingSegs = cr > 0.01
+          ? [
+              line(a0 + cr, -w2, a1 - cr, -w2),
+              arc(a1 - cr, -w2 + cr, cr, -90, 0),
+              line(a1, -w2 + cr, a1, -openHalf),
+              line(a1, -openHalf, grooveLen, -openHalf),
+              arc(grooveLen, 0, openHalf, -90, 90),
+              line(grooveLen, openHalf, a1, openHalf),
+              line(a1, openHalf, a1, w2 - cr),
+              arc(a1 - cr, w2 - cr, cr, 0, 90),
+              line(a1 - cr, w2, a0 + cr, w2),
+              arc(a0 + cr, w2 - cr, cr, 90, 180),
+              line(a0, w2 - cr, a0, -w2 + cr),
+              arc(a0 + cr, -w2 + cr, cr, 180, 270),
+            ]
+          : [
+              line(a0, -w2, a1, -w2),
+              line(a1, -w2, a1, -openHalf),
+              line(a1, -openHalf, grooveLen, -openHalf),
+              arc(grooveLen, 0, openHalf, -90, 90),
+              line(grooveLen, openHalf, a1, openHalf),
+              line(a1, openHalf, a1, w2),
+              line(a1, w2, a0, w2),
+              line(a0, w2, a0, -w2),
+            ];
+      } else if (cand.endForm === "cone") {
+        const a0 = floorHalf + 2;
+        openingSegs = [
+          line(a0, -openHalf, grooveLen, -openHalf),
+          arc(grooveLen, 0, openHalf, -90, 90),
+          line(grooveLen, openHalf, a0, openHalf),
+          line(a0, openHalf, a0, -openHalf),
+        ];
+      } else {
+        const a0 = floorHalf + 2;
+        const a1 = grooveLen - floorHalf - 2;
+        openingSegs = [
+          line(a0, -openHalf, a1, -openHalf),
+          line(a1, -openHalf, a1, openHalf),
+          line(a1, openHalf, a0, openHalf),
+          line(a0, openHalf, a0, -openHalf),
+        ];
+      }
+      const capsuleSegs: ClassSeg[] = [
+        arc(0, 0, floorHalf, 90, 270),
+        line(0, -floorHalf, grooveLen, -floorHalf),
+        arc(grooveLen, 0, floorHalf, -90, 90),
+        line(grooveLen, floorHalf, 0, floorHalf),
+      ];
+      const sampleSegs = (segs: ClassSeg[]): Pt[] => {
+        const out: Pt[] = [];
+        for (const s of segs) {
+          if (s.kind === "line") out.push(s.p1);
+          else if (s.kind === "arc") {
+            const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+            const steps = Math.max(4, Math.ceil(sweep / 10));
+            for (let i = 0; i < steps; i++) {
+              const a = ((s.a0 + (sweep * i) / steps) * Math.PI) / 180;
+              out.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+            }
+          }
+        }
+        return out;
+      };
+      // Drop degenerate zero-length outline segments
+      // (pad corner arc meeting the opening wall exactly):
+      // they break the pocket offset join at the shoulder.
+      openingSegs = openingSegs.filter((sg) =>
+        sg.kind !== "line" ||
+        Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y) > 1e-6);
+      const openingPoly = sampleSegs(openingSegs);
+      const capsulePoly = sampleSegs(capsuleSegs);
+      const dvBase =
+        `DOVETAIL${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_D${fmt(floorW)}_A${fmt(wallAngle)}_L${fmt(grooveLen)}`;
+      const dvSame = dovetailDetections.filter(
+        (d) => d.layerName === dvBase ||
+          d.layerName.startsWith(`${dvBase}_`)).length;
+      const layerName = dvSame === 0 ? dvBase : `${dvBase}_${dvSame + 1}`;
+      const bboxPts = [...capsulePoly, ...openingPoly];
+      const grooveBbox: [number, number, number, number] = [
+        Math.min(...bboxPts.map((p) => p.x)),
+        Math.min(...bboxPts.map((p) => p.y)),
+        Math.max(...bboxPts.map((p) => p.x)),
+        Math.max(...bboxPts.map((p) => p.y)),
+      ];
+      const spatial = (p: PocketRec): boolean =>
+        p.poly.length > 0 &&
+        (pointInPolygon(ex, ey, p.poly) ||
+         pointInPolygon(sx, sy, p.poly) ||
+         segDist(p.face.center.x, p.face.center.y) <= floorHalf + 1 ||
+         inPad(p.face.center.x, p.face.center.y) ||
+         p.poly.some((q) => segDist(q.x, q.y) <= floorHalf + 0.5 ||
+           inPad(q.x, q.y)));
+      let dependsOn: string | undefined;
+      if (edge === "top") {
+        for (let i = pockets.length - 1; i >= 0; i--) {
+          const p = pockets[i]!;
+          if (Math.abs(p.z - floorZ) <= dvTol && spatial(p)) {
+            pockets.splice(i, 1);
+          }
+        }
+        const synth: PocketRec = {
+          z: floorZ,
+          depth,
+          face: floorFace,
+          segs: openingSegs,
+          poly: openingPoly,
+          inner: [],
+          innerPolys: [],
+          start: 0,
+          parent: null,
+          cut: depth,
+          suppressed: false,
+        };
+        pockets.push(synth);
+        dependsOn = pocketLayerName(synth);
+      } else {
+        for (let i = pockets.length - 1; i >= 0; i--) {
+          const p = pockets[i]!;
+          if (Math.abs(p.z - floorZ) <= dvTol && spatial(p)) {
+            pockets.splice(i, 1);
+          }
+        }
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
+          const overlaps =
+            fx0 <= grooveBbox[2] && fx1 >= grooveBbox[0] &&
+            fy0 <= grooveBbox[3] && fy1 >= grooveBbox[1];
+          if (overlaps &&
+              Math.abs(bf.floor_z_mm - floorZ) <= dvTol &&
+              (segDist(cx, cy) <= floorHalf + 1 || inPad(cx, cy))) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        const oxs = openingPoly.map((p) => p.x);
+        const oys = openingPoly.map((p) => p.y);
+        bottomFeatures.push({
+          type: "pocket",
+          side: "bottom",
+          footprint_mm: [
+            pyRound(Math.min(...oxs), 3), pyRound(Math.min(...oys), 3),
+            pyRound(Math.max(...oxs), 3), pyRound(Math.max(...oys), 3),
+          ],
+          depth_mm: depth,
+          floor_z_mm: pyRound(floorZ, 3),
+          area_mm2: pyRound(Math.abs(polyArea(openingPoly)), 3),
+          min_width_mm: openingW,
+          outline_mm: {
+            outer: openingPoly.map(
+              (p) => [pyRound(p.x, 3), pyRound(p.y, 3)] as [number, number]),
+            inners: [],
+          },
+        });
+      }
+      // Consume the census artifacts the flown groove
+      // explains: entry corner partial cylinders, the
+      // suppressed non-vertical-wall pocket, bottom
+      // pocket/ceiling fragments in the groove, and the
+      // wall/cone non-prismatic entries (post-process
+      // chamfer/tapered-wall plan reads them later).
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        const foot = /footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        const footCentreInGroove = foot !== null && (() => {
+          const cx = (Number(foot[1]) + Number(foot[3])) / 2;
+          const cy = (Number(foot[2]) + Number(foot[4])) / 2;
+          return segDist(cx, cy) <= floorHalf + 2 || inPad(cx, cy);
+        })();
+        const cylCentre = /centre \((-?[\d.]+),(-?[\d.]+)\)/.exec(f);
+        if (f.startsWith("POCKET NOT FROM TOP") && footCentreInGroove &&
+            (f.includes(`floor Z ${fmt(floorZ)}`) ||
+             f.includes(`ceiling Z ${fmt(floorZ)}`))) {
+          flags.splice(i, 1);
+        } else if (f.startsWith("POCKET SUPPRESSED") &&
+            f.includes(`floor Z ${fmt(floorZ)}`)) {
+          flags.splice(i, 1);
+        } else if (f.startsWith("PARTIAL CYLINDER") && cylCentre &&
+            inPad(Number(cylCentre[1]), Number(cylCentre[2]))) {
+          flags.splice(i, 1);
+        }
+      }
+      const flownFaces = new Set([...cand.wallFaces, ...cand.coneFaces]);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      // Open-end groove: the silhouette profile notches
+      // into the groove (opening walls + floor arc), so
+      // the profile pass would cut through the groove
+      // floor end and leave a bridge the stock validator
+      // reads as not-released. The groove is not through
+      // the part — repair the profile outline by removing
+      // the notch segments inside the floor capsule and
+      // closing the gap along the part edge. A through
+      // groove splits the silhouette into disjoint
+      // regions (profile = one region); when the solid
+      // bbox walls measure as a rectangle, the profile is
+      // that rectangle.
+      if (cand.entryForm === "open_end") {
+        const segMid = (sg: ClassSeg): Pt | null => {
+          if (sg.kind === "line") {
+            return { x: (sg.p1.x + sg.p2.x) / 2, y: (sg.p1.y + sg.p2.y) / 2 };
+          }
+          if (sg.kind === "arc") {
+            const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+            const a = ((sg.a0 + sweep / 2) * Math.PI) / 180;
+            return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+          }
+          return null;
+        };
+        const segEnds = (sg: ClassSeg): [Pt, Pt] | null => {
+          if (sg.kind === "line") return [sg.p1, sg.p2];
+          if (sg.kind === "arc") {
+            const a0 = (sg.a0 * Math.PI) / 180, a1 = (sg.a1 * Math.PI) / 180;
+            return [
+              { x: sg.c.x + sg.r * Math.cos(a0), y: sg.c.y + sg.r * Math.sin(a0) },
+              { x: sg.c.x + sg.r * Math.cos(a1), y: sg.c.y + sg.r * Math.sin(a1) },
+            ];
+          }
+          return null;
+        };
+        const kept = profileSegs.filter((sg) => {
+          const mid = segMid(sg);
+          return mid === null || segDist(mid.x, mid.y) > floorHalf + 0.1;
+        });
+        if (kept.length >= 3 && kept.length < profileSegs.length) {
+          const repaired: ClassSeg[] = [];
+          for (let i = 0; i < kept.length; i++) {
+            const sg = kept[i]!;
+            repaired.push(sg);
+            const ends = segEnds(sg);
+            const next = segEnds(kept[(i + 1) % kept.length]!);
+            if (ends && next &&
+                Math.hypot(next[0].x - ends[1].x, next[0].y - ends[1].y) > 0.01) {
+              repaired.push({ kind: "line", p1: ends[1], p2: next[0] });
+            }
+          }
+          profileSegs = repaired;
+          profilePoly = repaired.flatMap((sg) => {
+            const ends = segEnds(sg);
+            return ends ? [ends[0]] : [];
+          });
+          profileSource = "silhouette with dovetail open-end notch filled (groove is not through the part)";
+        }
+        if (cand.endForm === "open_end" && faces.length) {
+          const bx0 = Math.min(...faces.map((f) => f.bbox.xmin));
+          const bx1 = Math.max(...faces.map((f) => f.bbox.xmax));
+          const by0 = Math.min(...faces.map((f) => f.bbox.ymin));
+          const by1 = Math.max(...faces.map((f) => f.bbox.ymax));
+          const pxs = profilePoly.map((q) => q.x);
+          const pys = profilePoly.map((q) => q.y);
+          const profDiffers = profilePoly.length &&
+            (Math.abs(Math.min(...pxs) - bx0) > 0.1 ||
+             Math.abs(Math.max(...pxs) - bx1) > 0.1 ||
+             Math.abs(Math.min(...pys) - by0) > 0.1 ||
+             Math.abs(Math.max(...pys) - by1) > 0.1);
+          const wallAt = (axis: "x" | "y", v: number): boolean =>
+            faces.some((f) => f.kind === "plane" &&
+              Math.abs(f.normal.z) <= 0.1 &&
+              Math.abs((axis === "x" ? f.center.x : f.center.y) - v) <= 0.1 &&
+              Math.abs(Math.abs(axis === "x" ? f.normal.x : f.normal.y) - 1) <= 0.1);
+          if (profDiffers && wallAt("x", bx0) && wallAt("x", bx1) &&
+              wallAt("y", by0) && wallAt("y", by1)) {
+            const c: Pt[] = [
+              { x: bx0, y: by0 }, { x: bx1, y: by0 },
+              { x: bx1, y: by1 }, { x: bx0, y: by1 },
+            ];
+            profileSegs = c.map((p1, i) => ({
+              kind: "line" as const, p1, p2: c[(i + 1) % 4]!,
+            }));
+            profilePoly = c;
+            profileSource = "solid bbox rectangle (through dovetail groove splits the silhouette; walls measure rectangular)";
+          }
+        }
+      }
+      dovetailDetections.push({
+        layerName,
+        record,
+        ...(dependsOn ? { dependsOn } : {}),
+        segs: capsuleSegs,
+        poly: capsulePoly,
+        bbox: grooveBbox,
+      });
+      flags.push(
+        `dovetail_detected: ${layerName} ${measured} — flies the ` +
+          `recorded ${dvTool.source} cutter D${fmt(dvTool.cutter)} ` +
+          `angle ${fmt(dvTool.angle)} deg cutter height ` +
+          `${fmt(dvTool.height)} mm: opening cleared on the opening ` +
+          `outline to the floor (angled wall wedges both sides ` +
+          `stand), then ${cand.entryForm === "widening" ? "entry plunge" : "open-end entry"} + groove traverse at floor ` +
+          `depth + return, angled retaining walls preserved` +
+          (edge === "bottom"
+            ? `; bottom dovetail groove flies side-B in a ready flip ` +
+              `after the side-B opening pocket, before the ` +
+              `side-B profile`
+            : `; after the opening pocket, before the profile`),
+      );
+    };
+    // Measure a wall pair about a centreline: offsets
+    // at floor/opening from each wall plane.
+    const dvWallMeasure = (
+      w: DvWall, sx: number, sy: number,
+      ux: number, uy: number, floorZ: number, openZ: number,
+    ): { pc: number; ac: number; floorHalf: number; openHalf: number } => {
+      const nx = -uy, ny = ux;
+      const pc = (w.face.center.x - sx) * nx + (w.face.center.y - sy) * ny;
+      const ac = (w.face.center.x - sx) * ux + (w.face.center.y - sy) * uy;
+      const nPerp = w.nx * nx + w.ny * ny;
+      const perpAt = (z: number): number =>
+        pc - (w.nz / nPerp) * (z - w.face.center.z);
+      return {
+        pc, ac,
+        floorHalf: Math.abs(perpAt(floorZ)),
+        openHalf: Math.abs(perpAt(openZ)),
+      };
+    };
+    // Open-end crossing check: the profile outline
+    // notches around an open groove, so the centreline
+    // crossing stands inside the notch, away from the
+    // outline — the wall extent reaching the profile
+    // bbox edge is the measured open end.
+    const dvAtProfileEdge = (px: number, py: number): boolean => {
+      // Solid bbox from faces: a through groove splits
+      // the silhouette into disjoint regions, so the
+      // profile outline alone does not span the part.
+      if (!faces.length) return false;
+      const x0 = Math.min(...faces.map((f) => f.bbox.xmin));
+      const x1 = Math.max(...faces.map((f) => f.bbox.xmax));
+      const y0 = Math.min(...faces.map((f) => f.bbox.ymin));
+      const y1 = Math.max(...faces.map((f) => f.bbox.ymax));
+      const onX = (Math.abs(px - x0) <= 0.15 || Math.abs(px - x1) <= 0.15) &&
+        py >= y0 - 0.15 && py <= y1 + 0.15;
+      const onY = (Math.abs(py - y0) <= 0.15 || Math.abs(py - y1) <= 0.15) &&
+        px >= x0 - 0.15 && px <= x1 + 0.15;
+      return onX || onY;
+    };
+    const dvProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    // Cone-anchored candidates: a vertical-axis cone
+    // end (split faces grouped) + angled wall pair.
+    interface DvCone {
+      cx: number; cy: number; z0: number; z1: number;
+      semiDeg: number; faces: FaceRec[];
+    }
+    const dvConeGroups = new Map<string, DvCone>();
+    for (const info of nonprismInfo) {
+      if (info.kind !== "taper" || !info.axis ||
+          Math.abs(Math.abs(info.axis[2]!) - 1) > 1e-3) continue;
+      const cx = info.cx ?? NaN, cy = info.cy ?? NaN;
+      const z0 = info.z0 ?? NaN, z1 = info.z1 ?? NaN;
+      if (![cx, cy, z0, z1].every(Number.isFinite)) continue;
+      const key = `${pyRound(cx, 2)},${pyRound(cy, 2)},${pyRound(z0, 2)},${pyRound(z1, 2)}`;
+      const g = dvConeGroups.get(key);
+      if (g) g.faces.push(info.face);
+      else {
+        dvConeGroups.set(key, {
+          cx, cy, z0, z1,
+          semiDeg: info.semiAngleDeg ?? 0, faces: [info.face],
+        });
+      }
+    }
+    for (const cone of [...dvConeGroups.values()]
+      .sort((a, b) => a.cx - b.cx || a.cy - b.cy)) {
+      const edge: "top" | "bottom" | null =
+        Math.abs(cone.z1 - zmax) <= dvTol && cone.z0 > zmin + dvTol
+          ? "top"
+          : Math.abs(cone.z0 - zmin) <= dvTol && cone.z1 < zmax - dvTol
+            ? "bottom"
+            : null;
+      if (edge === null) continue;
+      const floorZ = edge === "top" ? cone.z0 : cone.z1;
+      const openZ = edge === "top" ? zmax : zmin;
+      const depth = Math.abs(openZ - floorZ);
+      const sx = pyRound(cone.cx, 3), sy = pyRound(cone.cy, 3);
+      const seenKey = `${edge},${pyRound(sx, 2)},${pyRound(sy, 2)}`;
+      if (dvSeen.has(seenKey)) continue;
+      // Wall pair in the groove z band, centres
+      // entry-side of the cone end.
+      const bandWalls = dvWalls.filter((w) =>
+        Math.abs(w.face.bbox.zmin - Math.min(floorZ, openZ)) <= dvTol &&
+        Math.abs(w.face.bbox.zmax - Math.max(floorZ, openZ)) <= dvTol);
+      let pair: {
+        ux: number; uy: number; openingW: number; floorW: number;
+        walls: [DvWall, DvWall];
+        ac: number; wallLen: number;
+      } | null = null;
+      for (const w0 of bandWalls) {
+        // Groove direction perpendicular to the wall
+        // normal, oriented entry -> cone end.
+        let ux = -w0.ny, uy = w0.nx;
+        if ((w0.face.center.x - sx) * ux +
+            (w0.face.center.y - sy) * uy > 0) {
+          ux = -ux; uy = -uy;
+        }
+        const m0 = dvWallMeasure(w0, sx, sy, ux, uy, floorZ, openZ);
+        if (m0.ac > 1 || Math.abs(m0.pc) < 0.5) continue;
+        for (const w1 of bandWalls) {
+          if (w1 === w0) continue;
+          const m1 = dvWallMeasure(w1, sx, sy, ux, uy, floorZ, openZ);
+          if (Math.sign(m1.pc) === Math.sign(m0.pc)) continue;
+          if (Math.abs(Math.abs(m1.pc) - Math.abs(m0.pc)) > dvTol) continue;
+          if (Math.abs(m1.ac - m0.ac) > 1) continue;
+          if (Math.abs(w1.angleDeg - w0.angleDeg) > 0.5) continue;
+          if (Math.abs(m1.floorHalf - m0.floorHalf) > dvTol ||
+              Math.abs(m1.openHalf - m0.openHalf) > dvTol) continue;
+          const cosA = Math.cos((w0.angleDeg * Math.PI) / 180);
+          pair = {
+            ux, uy,
+            openingW: pyRound(m0.openHalf + m1.openHalf, 3),
+            floorW: pyRound(m0.floorHalf + m1.floorHalf, 3),
+            walls: [w0, w1],
+            ac: (m0.ac + m1.ac) / 2,
+            wallLen: w0.face.area / (depth / Math.max(cosA, 0.1)),
+          };
+          break;
+        }
+        if (pair) break;
+      }
+      if (!pair) continue;
+      dvSeen.add(seenKey);
+      for (const w of pair.walls) dvClaimedFaces.add(w.face);
+      const { ux, uy } = pair;
+      const nx = -uy, ny = ux;
+      const floorHalf = pair.floorW / 2;
+      const openHalf = pair.openingW / 2;
+      const alongOf = (x: number, y: number): number =>
+        (x - sx) * ux + (y - sy) * uy;
+      const perpOf = (x: number, y: number): number =>
+        (x - sx) * nx + (y - sy) * ny;
+      const faceRange = (f: FaceRec): {
+        a0: number; a1: number; p0: number; p1: number;
+        ac: number; pc: number;
+      } => {
+        const pts: [number, number][] = [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ];
+        const as = pts.map(([x, y]) => alongOf(x, y));
+        const ps = pts.map(([x, y]) => perpOf(x, y));
+        return {
+          a0: Math.min(...as), a1: Math.max(...as),
+          p0: Math.min(...ps), p1: Math.max(...ps),
+          ac: alongOf(f.center.x, f.center.y),
+          pc: perpOf(f.center.x, f.center.y),
+        };
+      };
+      const entryBand: [number, number] = [
+        Math.min(floorZ, openZ), Math.max(floorZ, openZ),
+      ];
+      const verticalPlane = (f: FaceRec): boolean =>
+        f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
+        Math.abs(f.bbox.zmin - entryBand[0]) <= dvTol &&
+        Math.abs(f.bbox.zmax - entryBand[1]) <= dvTol;
+      // Cross (end/shoulder) walls: the shoulder face is
+      // cut by the angled wall, so it reaches the opening
+      // face but not the floor — accept any vertical plane
+      // inside the band touching the opening face.
+      const crossPlane = (f: FaceRec): boolean =>
+        f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
+        f.bbox.zmin >= entryBand[0] - dvTol &&
+        f.bbox.zmax <= entryBand[1] + dvTol &&
+        (edge === "top"
+          ? Math.abs(f.bbox.zmax - entryBand[1]) <= dvTol
+          : Math.abs(f.bbox.zmin - entryBand[0]) <= dvTol);
+      const normalAlong = (f: FaceRec, vx: number, vy: number): boolean => {
+        const nl = Math.hypot(f.normal.x, f.normal.y);
+        return nl > 0.9 &&
+          Math.abs((f.normal.x * vx + f.normal.y * vy) / nl) > 0.9;
+      };
+      // Entry widening pad: side walls wider than the
+      // floor spanning floor to opening face.
+      const padWalls = faces
+        .filter((f) => verticalPlane(f) && normalAlong(f, nx, ny))
+        .map((f) => ({ f, ...faceRange(f) }))
+        .filter((w) => Math.abs(w.pc) > floorHalf + 0.05 && w.ac < -1 &&
+          // Profile boundary walls are not pad walls (an
+          // open-end groove's plate sides would otherwise
+          // measure as a plate-sized "widening").
+          (!profilePoly.length ||
+            dvProfileDist(w.f.center.x, w.f.center.y) > 0.15));
+      let pad: {
+        width: number; length: number; cornerR: number;
+        entryAlong: number;
+      } | null = null;
+      let padAmbiguous = "";
+      for (const neg of padWalls.filter((w) => w.pc < 0)) {
+        for (const pos of padWalls.filter((w) => w.pc > 0)) {
+          if (Math.abs(Math.abs(neg.pc) - Math.abs(pos.pc)) > dvTol) continue;
+          if (Math.abs(neg.ac - pos.ac) > 1) continue;
+          const width = Math.abs(neg.pc) + Math.abs(pos.pc);
+          const entryAlong0 = (neg.ac + pos.ac) / 2;
+          if (entryAlong0 > -(floorHalf + 1)) continue;
+          const crossWalls = faces
+            .filter((f) => crossPlane(f) && normalAlong(f, ux, uy))
+            .map((f) => ({ f, ...faceRange(f) }))
+            .filter((w) => Math.abs(w.pc) <= width / 2 + dvTol &&
+              w.ac < -0.5);
+          const endWalls = crossWalls.filter((w) => w.ac < entryAlong0 - 0.5);
+          if (!endWalls.length) {
+            padAmbiguous =
+              "the entry widening side walls measure but its end " +
+              "wall does not, so the entry length is ambiguous";
+            continue;
+          }
+          // Pad length from the side walls' along extent
+          // plus the corner radius: the groove prism
+          // swallows the pad's shoulder face (the angled
+          // walls run into the pad), so no shoulder plane
+          // measures. Corner cylinders tangent to the
+          // side walls give the radius; sharp pads read
+          // radius 0 and the straight extent is the length.
+          let cornerR = 0;
+          for (const c of cylZ) {
+            if (Math.abs(c.z0 - entryBand[0]) > dvTol ||
+                Math.abs(c.z1 - entryBand[1]) > dvTol) continue;
+            const ca = alongOf(c.cx, c.cy);
+            const cp = perpOf(c.cx, c.cy);
+            if (ca > -0.5 || c.r > width / 2 + dvTol) continue;
+            if (Math.abs(width / 2 - Math.abs(cp) - c.r) <= dvTol &&
+                ca >= Math.min(neg.a0, pos.a0) - c.r - dvTol &&
+                ca <= Math.max(neg.a1, pos.a1) + c.r + dvTol) {
+              cornerR = Math.max(cornerR, c.r);
+            }
+          }
+          const endAlong = Math.min(...endWalls.map((w) => w.ac));
+          const alongMin = Math.min(neg.a0, pos.a0) - cornerR;
+          const alongMax = Math.max(neg.a1, pos.a1) + cornerR;
+          if (Math.abs(endAlong - alongMin) > 1) {
+            padAmbiguous =
+              "the entry widening end wall does not line up with " +
+              "its side walls/corner radius, so the entry length " +
+              "is ambiguous";
+            continue;
+          }
+          const length = alongMax - alongMin;
+          const centreAlong = (alongMin + alongMax) / 2;
+          if (Math.abs(centreAlong - entryAlong0) > 1) {
+            padAmbiguous =
+              "the entry widening extent does not centre on its " +
+              "side walls, so the entry centre is ambiguous";
+            continue;
+          }
+          const candPad = {
+            width: pyRound(width, 3),
+            length: pyRound(length, 3),
+            cornerR: pyRound(cornerR, 3),
+            entryAlong: centreAlong,
+          };
+          if (!pad || candPad.entryAlong > pad.entryAlong) pad = candPad;
+        }
+      }
+      const base = {
+        edge, sx, sy, ux, uy,
+        openingW: pair.openingW, floorW: pair.floorW,
+        depth: pyRound(depth, 3), floorZ,
+        wallFaces: pair.walls.map((w) => w.face),
+        coneFaces: cone.faces,
+        endForm: "cone" as const,
+      };
+      if (pad) {
+        dvFly({
+          ...base,
+          entryForm: "widening",
+          entryCentre: [
+            pyRound(sx + ux * pad.entryAlong, 3),
+            pyRound(sy + uy * pad.entryAlong, 3),
+          ],
+          entryW: pad.width, entryL: pad.length, entryR: pad.cornerR,
+          crossings: [],
+        });
+        continue;
+      }
+      if (padAmbiguous) {
+        dvFly({
+          ...base,
+          entryForm: "ambiguous",
+          entryCentre: [sx, sy],
+          entryW: pair.openingW, entryL: 0, entryR: 0,
+          crossings: [],
+          ambiguousWhy: padAmbiguous,
+        });
+        continue;
+      }
+      // Flat closed start: perpendicular end wall in
+      // the entry band entry-side of the cone.
+      const flatWalls = faces
+        .filter((f) => verticalPlane(f) && normalAlong(f, ux, uy))
+        .map((f) => ({ f, ...faceRange(f) }))
+        .filter((w) => w.ac < -(floorHalf + 1) &&
+          Math.abs(w.pc) < floorHalf &&
+          w.p1 - w.p0 <= pair.floorW + dvTol &&
+          w.p1 - w.p0 >= pair.openingW - dvTol);
+      if (flatWalls.length) {
+        const flatAlong = Math.max(...flatWalls.map((w) => w.ac));
+        dvFly({
+          ...base,
+          entryForm: "flat",
+          entryCentre: [
+            pyRound(sx + ux * flatAlong, 3),
+            pyRound(sy + uy * flatAlong, 3),
+          ],
+          entryW: pair.openingW, entryL: 0, entryR: 0,
+          crossings: [],
+        });
+        continue;
+      }
+      // Open end: the wall extent reaches the profile
+      // edge on the entry side.
+      const entryAlongWall = Math.min(
+        ...pair.walls.map((w) => faceRange(w.face).a0));
+      const crossX = sx + ux * entryAlongWall;
+      const crossY = sy + uy * entryAlongWall;
+      if (dvAtProfileEdge(crossX, crossY)) {
+        dvFly({
+          ...base,
+          entryForm: "open_end",
+          entryCentre: [
+            pyRound(crossX - ux * (floorHalf + 2), 3),
+            pyRound(crossY - uy * (floorHalf + 2), 3),
+          ],
+          entryW: pair.floorW, entryL: 0, entryR: 0,
+          crossings: [[crossX, crossY]],
+        });
+        continue;
+      }
+      dvFly({
+        ...base,
+        entryForm: "ambiguous",
+        entryCentre: [sx, sy],
+        entryW: pair.openingW, entryL: 0, entryR: 0,
+        crossings: [],
+        ambiguousWhy:
+          "no entry widening, flat closed start, or open end measures " +
+          "at the groove entry, so the entry form is ambiguous",
+      });
+    }
+    // Through grooves: angled wall pair reaching both
+    // profile edges, no cone end (sliding dovetail
+    // across the part). Entry and end are both open.
+    for (const w0 of dvWalls) {
+      if (dvClaimedFaces.has(w0.face)) continue;
+      const z0 = w0.face.bbox.zmin, z1 = w0.face.bbox.zmax;
+      const edge: "top" | "bottom" | null =
+        Math.abs(z1 - zmax) <= dvTol && z0 > zmin + dvTol && w0.nz < 0
+          ? "top"
+          : Math.abs(z0 - zmin) <= dvTol && z1 < zmax - dvTol && w0.nz > 0
+            ? "bottom"
+            : null;
+      if (edge === null) continue;
+      const floorZ = edge === "top" ? z0 : z1;
+      const openZ = edge === "top" ? zmax : zmin;
+      const depth = Math.abs(openZ - floorZ);
+      let ux = -w0.ny, uy = w0.nx;
+      const w1 = dvWalls.find((w) => {
+        if (w === w0 || dvClaimedFaces.has(w.face)) return false;
+        if (Math.abs(w.face.bbox.zmin - z0) > dvTol ||
+            Math.abs(w.face.bbox.zmax - z1) > dvTol) return false;
+        if (Math.abs(w.angleDeg - w0.angleDeg) > 0.5) return false;
+        // Opposite wall: normal horizontal component
+        // antiparallel, centre on the other side.
+        return w.nx * w0.nx + w.ny * w0.ny < -0.9;
+      });
+      if (!w1) continue;
+      const midX = (w0.face.center.x + w1.face.center.x) / 2;
+      const midY = (w0.face.center.y + w1.face.center.y) / 2;
+      const m0 = dvWallMeasure(w0, midX, midY, ux, uy, floorZ, openZ);
+      const m1 = dvWallMeasure(w1, midX, midY, ux, uy, floorZ, openZ);
+      if (Math.sign(m0.pc) === Math.sign(m1.pc)) continue;
+      if (Math.abs(Math.abs(m0.pc) - Math.abs(m1.pc)) > dvTol) continue;
+      if (Math.abs(m0.floorHalf - m1.floorHalf) > dvTol ||
+          Math.abs(m0.openHalf - m1.openHalf) > dvTol) continue;
+      const openingW = pyRound(m0.openHalf + m1.openHalf, 3);
+      const floorW = pyRound(m0.floorHalf + m1.floorHalf, 3);
+      if (floorW <= openingW + 0.02) continue;
+      const alongRange = (f: FaceRec): [number, number] => {
+        const pts: [number, number][] = [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ];
+        const as = pts.map(([x, y]) => (x - midX) * ux + (y - midY) * uy);
+        return [Math.min(...as), Math.max(...as)];
+      };
+      const [a00, a01] = alongRange(w0.face);
+      const [a10, a11] = alongRange(w1.face);
+      const aMin = Math.min(a00, a10), aMax = Math.max(a01, a11);
+      let p0x = midX + ux * aMin;
+      let p0y = midY + uy * aMin;
+      let p1x = midX + ux * aMax;
+      let p1y = midY + uy * aMax;
+      // Canonical direction: entry at the smaller
+      // crossing (x, then y) so the record is stable.
+      if (p0x > p1x + 0.01 ||
+          (Math.abs(p0x - p1x) <= 0.01 && p0y > p1y)) {
+        [p0x, p1x] = [p1x, p0x];
+        [p0y, p1y] = [p1y, p0y];
+        ux = -ux; uy = -uy;
+      }
+      if (!dvAtProfileEdge(p0x, p0y) ||
+          !dvAtProfileEdge(p1x, p1y)) continue;
+      const seenKey = `${edge},thru,${pyRound(midX, 2)},${pyRound(midY, 2)}`;
+      if (dvSeen.has(seenKey)) continue;
+      dvSeen.add(seenKey);
+      dvClaimedFaces.add(w0.face);
+      dvClaimedFaces.add(w1.face);
+      const floorHalf = floorW / 2;
+      dvFly({
+        edge,
+        sx: pyRound(p1x + ux * (floorHalf + 2), 3),
+        sy: pyRound(p1y + uy * (floorHalf + 2), 3),
+        ux, uy, openingW, floorW,
+        depth: pyRound(depth, 3), floorZ,
+        wallFaces: [w0.face, w1.face],
+        coneFaces: [],
+        entryForm: "open_end",
+        entryCentre: [
+          pyRound(p0x - ux * (floorHalf + 2), 3),
+          pyRound(p0y - uy * (floorHalf + 2), 3),
+        ],
+        entryW: floorW, entryL: 0, entryR: 0,
+        endForm: "open_end",
+        crossings: [[p0x, p0y], [p1x, p1y]],
+      });
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -22248,6 +23348,47 @@ async function classifySolid(
     );
   }
 
+  // Dovetail layers (v428dovetailgroove): floor
+  // capsule outline + entry centre; the generator
+  // plunges the recorded dovetail bit in the entry
+  // widening (or enters at the open end) and traverses
+  // the groove centreline at floor depth after the
+  // opening pocket, before the profile — a bottom
+  // layer mirrored in the side-B flip setup. Each
+  // groove is its own layer (the record carries
+  // absolute entry/end centres).
+  for (const det of dovetailDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "dovetail",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: rec.entry_centre_mm,
+        diameter: pyRound(rec.entry_width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.floor_width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          dovetail: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -23811,6 +24952,7 @@ export async function classifySolids(
     engravingFly: opts.engravingFly ?? config.engraving_fly ?? null,
     keyholeFly: opts.keyholeFly ?? config.keyhole_fly ?? null,
     tslotFly: opts.tslotFly ?? config.tslot_fly ?? null,
+    dovetailFly: opts.dovetailFly ?? config.dovetail_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

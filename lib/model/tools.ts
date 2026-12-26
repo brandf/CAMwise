@@ -37,7 +37,7 @@
 // inconsistency) and T-slot heightAt misuse (programming error).
 import { CamwiseError } from "./errors.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -45,7 +45,8 @@ export interface ToolProfile {
   kind: ToolProfileKind;
   /** Tool diameter in mm (the envelope radius is diameter / 2). */
   diameterMm: number;
-  /** V-bit included angle in degrees (v-bit only). */
+  /** V-bit included angle in degrees (v-bit only);
+   * dovetail wall angle from vertical (dovetail). */
   angleDeg: number | null;
   /** Bull-nose corner radius in mm (bull-nose only). */
   cornerRadiusMm: number | null;
@@ -58,7 +59,8 @@ export interface ToolProfile {
   headRadiusMm?: number | null;
   /** T-slot only: head bottom height above the tip, mm. */
   headBottomMm?: number | null;
-  /** T-slot only: head top height above the tip, mm. */
+  /** T-slot only: head top height above the tip, mm.
+   * Dovetail: cutter height above the tip. */
   headTopMm?: number | null;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
@@ -76,7 +78,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -484,10 +486,64 @@ export function makeTSlot(
   };
 }
 
+/** Dovetail cutter (re-entrant — v428dovetailgroove):
+ * widest at the tip (cutter dia = groove floor width),
+ * tapering at the wall angle from vertical to the neck
+ * dia at the cutter height; above that the shank
+ * continues at the neck dia. The profile is NOT a
+ * function of radius (the angled wall overhangs), so
+ * `heightAt` throws like the T-slot; the cross-section
+ * is the trapezoid. headRadiusMm/headTopMm carry the
+ * cutter radius/height and neckRadiusMm the neck, so
+ * the re-entrant sim machinery reads one shape. */
+export function makeDovetail(
+  cutterDiaMm: number,
+  angleDeg: number,
+  cutterHeightMm: number,
+): ToolProfile {
+  const cutterD = checkDiameter(cutterDiaMm);
+  if (!(angleDeg > 0) || !(angleDeg < 45) || !Number.isFinite(angleDeg)) {
+    throw new CamwiseError("tool_invalid", `dovetail angle must be in (0, 45) degrees from vertical (got ${angleDeg})`);
+  }
+  if (!(cutterHeightMm > 0) || !Number.isFinite(cutterHeightMm)) {
+    throw new CamwiseError("tool_invalid", `dovetail cutter height must be a positive finite number (got ${cutterHeightMm})`);
+  }
+  const tan = Math.tan((angleDeg * Math.PI) / 180);
+  const headR = cutterD / 2;
+  const neckR = headR - cutterHeightMm * tan;
+  if (!(neckR > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `dovetail cutter D${cutterD} angle ${angleDeg} deg height ${cutterHeightMm} mm tapers to no neck`,
+    );
+  }
+  return {
+    kind: "dovetail",
+    diameterMm: cutterD,
+    angleDeg,
+    cornerRadiusMm: null,
+    neckRadiusMm: neckR,
+    headRadiusMm: headR,
+    headBottomMm: 0,
+    headTopMm: cutterHeightMm,
+    radiusMm: headR,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= cutterHeightMm) return neckR;
+      return headR - z * tan;
+    },
+    heightAt(_r: number): number {
+      throw new Error(
+        "Dovetail profile is re-entrant: heightAt(r) is not a function of radius — use toolCrossSection",
+      );
+    },
+  };
+}
+
 /** True when the profile is re-entrant (its cross-section is not a
  * height function of radius). Only the T-slot kind today. */
 export function isReentrant(profile: ToolProfile): boolean {
-  return profile.kind === "t-slot";
+  return profile.kind === "t-slot" || profile.kind === "dovetail";
 }
 
 /** The tier a chunk must be at before this tool's moves sweep it
@@ -528,6 +584,17 @@ export type CrossSectionPoint = { r: number; z: number };
  * representation exists so the interval kernel and F10 share one
  * tool shape. */
 export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
+  if (profile.kind === "dovetail") {
+    const neckR = profile.neckRadiusMm!;
+    const headR = profile.headRadiusMm!;
+    const ht = profile.headTopMm!;
+    return [
+      { r: 0, z: 0 },
+      { r: headR, z: 0 },
+      { r: neckR, z: ht },
+      { r: 0, z: ht },
+    ];
+  }
   if (profile.kind === "t-slot") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -630,6 +697,16 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         );
       }
       return makeTSlot(tool.neck_dia_mm, tool.head_dia_mm, tool.head_height_mm, tool.head_bottom_mm);
+    }
+    case "dovetail": {
+      if (typeof tool.angle_deg !== "number" || typeof tool.head_height_mm !== "number"
+        || typeof tool.head_bottom_mm !== "number" || tool.head_bottom_mm !== 0) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a dovetail with missing dimensions — needs angle_deg, head_height_mm, head_bottom_mm 0 (cutter at the tip)`,
+        );
+      }
+      return makeDovetail(dia, tool.angle_deg, tool.head_height_mm);
     }
     default:
       throw new CamwiseError("tool_invalid", `plan tool ${tool.id} has unknown kind ${JSON.stringify(tool.kind)} — no profile for it`);

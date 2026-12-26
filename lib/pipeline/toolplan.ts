@@ -75,6 +75,7 @@ import {
   validateThreadMillingRecord,
   validateKeyholeSlotRecord,
   validateTslotGrooveRecord,
+  validateDovetailGrooveRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1161,6 +1162,47 @@ export function makeKeyholePlanTool(
     head_height_mm: pyRound(heightMm, 3),
     head_bottom_mm: 0,
     name: `Keyhole/T-Slot Cutter ${pyFormatFixed(cutterMm, 2)} mm Neck ${pyFormatFixed(neckMm, 2)} mm Height ${pyFormatFixed(heightMm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((cutterMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A dovetail plan tool, from the layer's est record
+ * (v428dovetailgroove): id DV<dia>A<angle> mirroring
+ * the crib form; head_height_mm carries the cutter
+ * height, head_bottom_mm 0 (cutter at the tip). */
+export function makeDovetailPlanTool(
+  cutterMm: number, angleDeg: number, heightMm: number, st: ToolplanSettings,
+): PlanTool {
+  if (
+    typeof cutterMm !== "number" || !Number.isFinite(cutterMm) || cutterMm <= 0 ||
+    typeof angleDeg !== "number" || !Number.isFinite(angleDeg) ||
+    angleDeg <= 0 || angleDeg >= 45 ||
+    typeof heightMm !== "number" || !Number.isFinite(heightMm) || heightMm <= 0 ||
+    cutterMm - 2 * heightMm * Math.tan((angleDeg * Math.PI) / 180) <= 0
+  ) {
+    throw new Error(
+      `dovetail cutter/angle/height must be positive with a positive neck (got cutter ${cutterMm} mm, angle ${angleDeg} deg, height ${heightMm} mm)`,
+    );
+  }
+  const id = `DV${pyFormatFixed(cutterMm, 2)}A${pyFormatFixed(angleDeg, 2)}`;
+  const rates = cribRates(st, [id], cutterMm);
+  return {
+    id,
+    kind: "dovetail",
+    dia_mm: pyRound(cutterMm, 4),
+    angle_deg: angleDeg,
+    head_dia_mm: pyRound(cutterMm, 3),
+    head_height_mm: pyRound(heightMm, 3),
+    head_bottom_mm: 0,
+    name: `Dovetail Cutter ${pyFormatFixed(cutterMm, 2)} mm Angle ${pyFormatFixed(angleDeg, 2)} deg Height ${pyFormatFixed(heightMm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22036,7 +22078,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22046,7 +22088,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22267,7 +22309,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27014,6 +27056,35 @@ export function estTslot(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings
   );
 }
 
+/** Dovetail groove cutting-time estimate
+ * (v428dovetailgroove): plunge in the entry widening
+ * (or enter at the open end) to the floor, traverse
+ * the groove centreline and return at floor depth
+ * (the cutter is wider than the opening, so it cannot
+ * retract at a closed groove end), rapid back; plus
+ * rapid across centres. Only called from the dovetail
+ * branch, record validated. */
+export function estDovetail(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.dovetail;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const grooveLen = rec?.groove_length_mm ?? 0;
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + depth) / plunge +
+      (2 * grooveLen) / feed +
+      (gap + depth) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Roundover cutting-time estimate
  * (v428roundoverfly): the recorded ball-nose contour
  * passes on the arc centre locus — each pass priced as
@@ -27551,6 +27622,20 @@ export function planTools(
     const checked = validateTslotGrooveRecord(L.est.tslot);
     if ("error" in checked) {
       return { plans: [], error: `tslot layer ${L.layer} names no usable tslot record (${checked.error}) — the measured T-slot groove and recorded T-slot bit are part of the design` };
+    }
+  }
+
+  // Dovetail layers (v428dovetailgroove): the measured
+  // entry/opening/floor/angle record + recorded
+  // dovetail bit are part of the design — a layer
+  // naming no usable record is unplannable, refused by
+  // name, never a guessed tool (generator/sim throw
+  // the same).
+  for (const L of layers) {
+    if (L.operation !== "dovetail") continue;
+    const checked = validateDovetailGrooveRecord(L.est.dovetail);
+    if ("error" in checked) {
+      return { plans: [], error: `dovetail layer ${L.layer} names no usable dovetail record (${checked.error}) — the measured dovetail groove and recorded dovetail bit are part of the design` };
     }
   }
 
@@ -28532,6 +28617,22 @@ export function planTools(
             `T-slot groove${rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after side-B host pocket and entry/slot pocket)" : rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B entry/slot pocket)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after host pocket and entry/slot opening pocket)" : ""}: entry widening ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), slot width ${pyFormatFixed(rec.slot_width_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}), retaining lips ${pyFormatFixed(rec.lip_thickness_mm, 2)} mm, undercut width ${pyFormatFixed(rec.undercut_width_mm, 2)} mm height ${pyFormatFixed(rec.undercut_height_mm, 2)} mm, floor depth ${pyFormatFixed(rec.floor_depth_mm, 2)} mm; T-slot bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} neck D${pyFormatFixed(rec.tool_neck_dia_mm, 2)} cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge + groove traverse at undercut depth + return, lips preserved`,
             estMemo(`tslot|${li}|${tool.id}`, () => estTslot(L, tool, st)),
           ));
+        } else if (op === "dovetail") {
+          // The dovetail bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess). Rank 1.72:
+          // after the opening pocket, before profile.
+          const rec = e.dovetail!;
+          const tool = makeDovetailPlanTool(
+            rec.tool_cutter_dia_mm, rec.tool_angle_deg,
+            rec.tool_cutter_height_mm, st,
+          );
+          assigned.push(entry(
+            tool,
+            "dovetail",
+            `Dovetail groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B opening pocket)" : ""}: entry ${rec.entry_form} ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), opening width ${pyFormatFixed(rec.opening_width_mm, 2)} mm floor width ${pyFormatFixed(rec.floor_width_mm, 2)} mm wall angle ${pyFormatFixed(rec.wall_angle_deg, 2)} deg depth ${pyFormatFixed(rec.depth_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}); dovetail bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} angle ${pyFormatFixed(rec.tool_angle_deg, 2)} deg cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge/open-end entry + groove traverse at floor depth + return, angled retaining walls preserved`,
+            estMemo(`dovetail|${li}|${tool.id}`, () => estDovetail(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -28894,7 +28995,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

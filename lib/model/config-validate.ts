@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -792,6 +792,7 @@ const THREAD_MILLING_KEYS = new Set([
 const ENGRAVING_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "ball_dia_mm", "endmill_dia_mm"]);
 const KEYHOLE_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
 const TSLOT_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
+const DOVETAIL_KEYS = new Set(["fly", "cutter_dia_mm", "angle_deg", "cutter_height_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1587,6 +1588,60 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "dovetail") {
+      // Modeled dovetail groove fly
+      // (v428dovetailgroove): opt-in only, sibling of
+      // keyhole/tslot. false = off; an object must name
+      // fly true/false; a config dovetail bit names
+      // cutter + angle (from vertical) + height
+      // together (a half-named bit invents tool data),
+      // angle in (0, 45), and the cutter must taper to
+      // a positive neck. Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: dovetail_invalid: 'dovetail' must be false or an object {fly, cutter_dia_mm?, angle_deg?, cutter_height_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, DOVETAIL_KEYS, new Set(["fly"]), `${where}: dovetail`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: dovetail_fly_invalid: 'dovetail.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = ["cutter_dia_mm", "angle_deg", "cutter_height_mm"]
+          .filter((k) => k in value);
+        if (toolKeys.length !== 0 && toolKeys.length !== 3) {
+          configFail(
+            `${where}: dovetail_tool_incomplete: 'dovetail.cutter_dia_mm', 'angle_deg' and 'cutter_height_mm' must be named together (a half-named dovetail bit would invent tool data)`,
+          );
+        }
+        for (const k of toolKeys) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: dovetail_tool_invalid: 'dovetail.${k}' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (toolKeys.length === 3) {
+          const angle = value["angle_deg"] as number;
+          if (angle >= 45) {
+            configFail(
+              `${where}: dovetail_tool_invalid: 'dovetail.angle_deg' must be in (0, 45) degrees from vertical, got ${JSON.stringify(angle)}`,
+            );
+          }
+          const neck = (value["cutter_dia_mm"] as number) -
+            2 * (value["cutter_height_mm"] as number) *
+              Math.tan((angle * Math.PI) / 180);
+          if (neck <= 0) {
+            configFail(
+              `${where}: dovetail_tool_invalid: dovetail cutter D${value["cutter_dia_mm"]} angle ${angle} deg height ${value["cutter_height_mm"]} mm tapers to no neck — record the real bit`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1814,6 +1869,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["tslot"] !== undefined) {
     config.tslot = validated["tslot"] as RunConfig["tslot"];
+  }
+  if (validated["dovetail"] !== undefined) {
+    config.dovetail = validated["dovetail"] as RunConfig["dovetail"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2189,6 +2247,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.tslot.fly
   ) {
     base.tslot_fly = { ...prefs.tslot };
+  }
+  // Modeled dovetail groove fly (v428dovetailgroove):
+  // same opt-in resolution as tslot — config file wins
+  // over preferences, absent carries no key.
+  const fileDovetail = file?.dovetail;
+  if (fileDovetail !== undefined) {
+    if (fileDovetail !== false && fileDovetail.fly) {
+      base.dovetail_fly = { ...fileDovetail };
+    }
+  } else if (
+    prefs?.dovetail !== undefined &&
+    prefs.dovetail !== false &&
+    prefs.dovetail.fly
+  ) {
+    base.dovetail_fly = { ...prefs.dovetail };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

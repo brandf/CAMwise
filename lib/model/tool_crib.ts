@@ -274,6 +274,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^RB(\d+\.\d+)R(\d+\.\d+)$/, kind: "radius-bit", param: "radius_mm" },
   { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
   { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
+  { re: /^DV(\d+\.\d+)A(\d+(?:\.\d+)?)$/, kind: "dovetail", param: "angle_deg" },
 ];
 
 function parseToolId(
@@ -307,7 +308,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail), e.g. EM6.35`,
   );
 }
 
@@ -462,6 +463,33 @@ export function validateToolCribEntry(
       const nl = entry["neck_length_mm"];
       if (!isNum(nl) || nl <= 0) {
         fail(`${where}: tool ${toolId}: 'neck_length_mm' must be a positive number, got ${JSON.stringify(nl)}`);
+      }
+    }
+  } else if (expectedKind === "dovetail") {
+    // Dovetail (v428dovetailgroove): angle_deg rides
+    // the DV id (param check above); cutter height +
+    // head bottom are recorded, never invented, and
+    // the cutter must taper to a positive neck.
+    const angle = entry["angle_deg"] as number;
+    if (!(angle > 0) || angle >= 45) {
+      fail(`${where}: tool ${toolId}: dovetail 'angle_deg' must be in (0, 45) degrees from vertical, got ${JSON.stringify(angle)}`);
+    }
+    const headHeight = entry["head_height_mm"];
+    if (!isNum(headHeight) || headHeight <= 0) {
+      fail(`${where}: tool ${toolId}: 'head_height_mm' is required for a dovetail crib entry (cutter height — never invented)`);
+    }
+    const headBottom = entry["head_bottom_mm"];
+    if (!isNum(headBottom) || headBottom < 0) {
+      fail(`${where}: tool ${toolId}: 'head_bottom_mm' is required for a dovetail crib entry (0 = cutter at the tip; a raised cutter is recorded, never assumed)`);
+    }
+    const neck = (dia as number) -
+      2 * (headHeight as number) * Math.tan((angle * Math.PI) / 180);
+    if (neck <= 0) {
+      fail(`${where}: tool ${toolId}: dovetail cutter dia_mm ${dia} angle ${angle} deg height ${headHeight} mm tapers to no neck`);
+    }
+    for (const k of ["neck_dia_mm", "neck_length_mm"] as const) {
+      if (k in entry && entry[k] !== null && entry[k] !== undefined) {
+        fail(`${where}: tool ${toolId}: '${k}' is a t-slot property — a dovetail neck is derived from cutter/angle/height`);
       }
     }
   } else {

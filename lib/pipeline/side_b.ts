@@ -90,6 +90,8 @@ import {
   keyholeCentrelineDistanceMm,
   validateTslotGrooveRecord,
   tslotCentrelineDistanceMm,
+  validateDovetailGrooveRecord,
+  dovetailCentrelineDistanceMm,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -460,6 +462,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l.operation === "tslot" &&
         (l.est?.tslot?.edge === "bottom" ||
           l.est?.tslot?.edge === "bottom_pocket_floor")) ||
+      (l.operation === "dovetail" &&
+        l.est?.dovetail?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -478,6 +482,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               ? "keyhole"
               : l.operation === "tslot"
                 ? "tslot"
+                : l.operation === "dovetail"
+                  ? "dovetail"
               : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -526,6 +532,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom keyhole slot with a keyhole bit after the CNC cut (the retaining lip is never pocket-cleared from side A)"
             : kind === "tslot"
             ? "hand-cut the bottom T-slot groove with a T-slot bit after the CNC cut (the retaining lips are never pocket-cleared from side A)"
+            : kind === "dovetail"
+            ? "hand-cut the bottom dovetail groove with a dovetail bit after the CNC cut (the angled walls are never pocket-cleared from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -1004,6 +1012,57 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "dovetail") {
+        // Bottom dovetail groove (v428dovetailgroove):
+        // the floor capsule about the centreline. A
+        // hostile record strips by name — never a
+        // guessed groove. Registration/tab rules mirror
+        // the T-slot branch.
+        const checked = validateDovetailGrooveRecord(l.est?.dovetail);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the dovetail record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed groove; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const floorR = rec.floor_width_mm / 2;
+        extent = floorR;
+        extentFrom = "the centreline (floor capsule)";
+        hole = sheet.registration_holes.find((h) =>
+          dovetailCentrelineDistanceMm(rec, h.x_mm, h.y_mm) <
+            floorR + h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the floor capsule reaches ${fmt(floorR)} mm from the groove centreline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that capsule — the ` +
+            "dovetail traverse would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksDv = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (profBb && tabThicksDv.length &&
+            rec.depth_mm >= Math.min(...tabThicksDv) - 1e-9 &&
+            [rec.entry_centre_mm, rec.groove_end_mm].some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) < floorR - 1e-9)) {
+          tabWhy =
+            `dovetail depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksDv))} mm tab band and the floor capsule ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -1285,6 +1344,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `${fmt(rec.undercut_height_mm)} mm flies as ${l.layer} in the ` +
             `flipped side-B frame after the side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}entry/slot pocket and ` +
             "before the side-B profile, retaining lips preserved",
+        );
+      } else if (kind === "dovetail") {
+        const rec = l.est.dovetail!;
+        flagOnce(
+          `[${l.part}] SIDE-B DOVETAIL FLOWN: bottom dovetail groove entry ` +
+            `${rec.entry_form} ${fmt(rec.entry_width_mm)}x${fmt(rec.entry_length_mm)} mm opening width ${fmt(rec.opening_width_mm)} mm ` +
+            `floor width ${fmt(rec.floor_width_mm)} mm wall angle ${fmt(rec.wall_angle_deg)} deg ` +
+            `depth ${fmt(rec.depth_mm)} mm groove length ${fmt(rec.groove_length_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame after the side-B opening pocket and " +
+            "before the side-B profile, angled retaining walls preserved",
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -1744,7 +1813,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

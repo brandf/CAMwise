@@ -43,7 +43,7 @@ import { sampleMove } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { isReentrant, tierRequirement } from "../model/index.ts";
 import type { ToolProfile } from "../model/index.ts";
-import { GPU_PROFILE_TSLOT, gpuProfileKind, gpuProfileParam } from "./sim_gpu.ts";
+import { GPU_PROFILE_TSLOT, GPU_PROFILE_DOVETAIL, gpuProfileKind, gpuProfileParam } from "./sim_gpu.ts";
 import type { PackedSegments } from "./sim_gpu.ts";
 
 /** One slice (~30 s of cut time) = one dispatchWorkgroups call. */
@@ -222,9 +222,9 @@ export function packSegmentsV2(records: SegmentRecord[]): PackedSegments {
     // V-bit 2, bull 3); re-entrant tools pack kind 4 with the head
     // diameter as the param (the kernel reads the cross-section,
     // §4.6).
-    const kind = rec.tool.kind === "t-slot" ? GPU_PROFILE_TSLOT : gpuProfileKind(rec.tool);
+    const kind = rec.tool.kind === "t-slot" ? GPU_PROFILE_TSLOT : rec.tool.kind === "dovetail" ? GPU_PROFILE_DOVETAIL : gpuProfileKind(rec.tool);
     dv.setUint32(o + 28, kind, true);
-    const param = rec.tool.kind === "t-slot"
+    const param = rec.tool.kind === "t-slot" || rec.tool.kind === "dovetail"
       ? (rec.tool.headRadiusMm ?? rec.tool.radiusMm) * 2
       : gpuProfileParam(rec.tool);
     dv.setFloat32(o + 32, param, true);

@@ -1478,7 +1478,7 @@ function flownToolDiaMm(
 ): number | null {
   const tool = planTools.get(toolId);
   if (tool) {
-    const dia = tool.kind === "t-slot" ? tool.head_dia_mm : tool.dia_mm;
+    const dia = tool.kind === "t-slot" || tool.kind === "dovetail" ? tool.head_dia_mm : tool.dia_mm;
     if (typeof dia === "number" && Number.isFinite(dia) && dia > 0) return dia;
   }
   const m = /(\d+(?:\.\d+)?)\s*$/.exec(String(toolId ?? ""));

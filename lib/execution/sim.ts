@@ -473,7 +473,7 @@ function envelopeMinScalar(
   p0x: number, p0y: number, p0z: number, dx: number, dy: number, dz: number,
   cx: number, cy: number,
 ): number {
-  if (profile.kind === "flat" || profile.kind === "t-slot") {
+  if (profile.kind === "flat" || profile.kind === "t-slot" || profile.kind === "dovetail") {
     // Heightfield form of a re-entrant T-slot/keyhole
     // head (v428keyholeslot): one height per column
     // cannot carry the lip roof, so the head disc cuts
@@ -576,7 +576,7 @@ function sweepSegment(
         const d2 = ddx * ddx + ddy * ddy;
         if (d2 > rSq + DS_EPS_Q) continue;
         const idx = row + i;
-        const cut = profile.kind === "flat" || profile.kind === "t-slot"
+        const cut = profile.kind === "flat" || profile.kind === "t-slot" || profile.kind === "dovetail"
           ? zMin
           : zMin + profile.heightAt(Math.sqrt(d2));
         if (cut < heights[idx]) {
@@ -588,7 +588,7 @@ function sweepSegment(
     }
     return lowered;
   }
-  if ((profile.kind === "flat" || profile.kind === "t-slot") && dz === 0) {
+  if ((profile.kind === "flat" || profile.kind === "t-slot" || profile.kind === "dovetail") && dz === 0) {
     // FAST PATH — the overwhelmingly common case (level clearing
     // rings, level profile passes, planar arcs): the envelope is
     // flat at p0.z, so every column under the tool is cut to p0.z
@@ -817,6 +817,55 @@ function tslotBandInto(
   const zLoHead = Math.min(p0z + dz * iv[0], p0z + dz * iv[1]);
   const zHiHead = Math.max(p0z + dz * iv[0], p0z + dz * iv[1]);
   out[0] = zLoHead + hb; out[1] = zHiHead + ht;
+  return true;
+}
+
+/** The interval a dovetail cutter removes from the
+ * column at (cx, cy) sweeping the segment (p0 + t*delta,
+ * z0 + t*dz), in the top-side frame (cutter above the
+ * tip) — v428dovetailgroove. The trapezoid profile
+ * reaches height h(d) = min(cutterHeight,
+ * (headR - d)/tan(angle)) above the tip at centreline
+ * distance d (full height inside the neck radius). A
+ * level/ramping traverse removes [z(t*), z(t*) + h(d)]
+ * at the closest point t*; a vertical plunge/retract
+ * removes the swept union [zMin, zMax + h(d)]. Returns
+ * false when the column stands outside the head disc.
+ * f32 inputs like tslotBandInto (DS-split geometry) so
+ * the GPU kernel sees the same band. */
+export function dovetailBandInto(
+  profile: ToolProfile,
+  p0x: number, p0y: number, z0: number,
+  dx: number, dy: number, dz: number, dd: number,
+  cx: number, cy: number,
+  out: [number, number],
+  hOut?: [number, number],
+): boolean {
+  const headR = Math.fround(profile.headRadiusMm!);
+  const cutterH = profile.headTopMm! - profile.headBottomMm!;
+  const tanA = (profile.headRadiusMm! - profile.neckRadiusMm!) / cutterH;
+  const relx = cx - p0x;
+  const rely = cy - p0y;
+  let t = 0;
+  if (dd > 0) {
+    t = (relx * dx + rely * dy) / dd;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+  }
+  const qx = relx - t * dx;
+  const qy = rely - t * dy;
+  const dSq = qx * qx + qy * qy;
+  if (dSq > headR * headR + 1e-6) return false;
+  const d = Math.sqrt(Math.max(0, dSq));
+  const h = Math.min(cutterH, Math.max(0, (headR - d) / tanA));
+  if (hOut) hOut[0] = h;
+  if (dd < 1e-18) {
+    out[0] = Math.min(z0, z0 + dz);
+    out[1] = Math.max(z0, z0 + dz) + h;
+  } else {
+    const z = z0 + t * dz;
+    out[0] = z;
+    out[1] = z + h;
+  }
   return true;
 }
 
@@ -1080,7 +1129,10 @@ function sweepSegmentIntervals(
     }
     const gridCol = j * nx + i;
     if (reentrant) {
-      if (!tslotBandInto(profile, p0sx, p0sy, p0.z, dxs, dys, dz, dds, cx, cy, iv, band)) return;
+      const isDovetail = profile.kind === "dovetail";
+      if (isDovetail
+        ? !dovetailBandInto(profile, p0sx, p0sy, p0.z, dxs, dys, dz, dds, cx, cy, band, iv)
+        : !tslotBandInto(profile, p0sx, p0sy, p0.z, dxs, dys, dz, dds, cx, cy, iv, band)) return;
       // The band edges are f32 in the GPU kernel (WGSL) — round
       // them here so the oracle sees the same edges the GPU
       // sees. Without this, the f64 edge sits a sub-f32 sliver
@@ -1100,9 +1152,12 @@ function sweepSegmentIntervals(
       // above a bottom keyhole's floor; flipping about
       // the stock top instead double-counts the
       // approach plunge and removes the web.)
-      const bandShift = side === "bottom"
-        ? (profile.headBottomMm ?? 0) + (profile.headTopMm ?? 0)
-        : 0;
+      // Dovetail bottom: the trapezoid hangs below the
+      // tip, so the shift is the band height itself
+      // (h(d)), not a constant.
+      const bandShift = side !== "bottom" ? 0
+        : isDovetail ? iv[0]
+        : (profile.headBottomMm ?? 0) + (profile.headTopMm ?? 0);
       const cLo = Math.fround(band[0] - bandShift);
       const cHi = Math.fround(band[1] - bandShift);
       // A split that finds no empty slot promotes the chunk and
@@ -1435,10 +1490,10 @@ export function cutHeightForColumn(
     const d2 = ux * ux + uy * uy;
     if (d2 > rSq + DS_EPS_Q) return null;
     const zMin = Math.min(p0z, p1z);
-    return profile.kind === "flat" || profile.kind === "t-slot"
+    return profile.kind === "flat" || profile.kind === "t-slot" || profile.kind === "dovetail"
       ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
   }
-  if ((profile.kind === "flat" || profile.kind === "t-slot") && dz === 0) {
+  if ((profile.kind === "flat" || profile.kind === "t-slot" || profile.kind === "dovetail") && dz === 0) {
     const invDd = 1 / dd;
     let t = (ux * dx + uy * dy) * invDd;
     t = t < 0 ? 0 : t > 1 ? 1 : t;

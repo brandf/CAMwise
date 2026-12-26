@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -253,6 +253,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile tslot record: the sim fails
    * the layer by this name, never guesses. */
   tslot_hostile?: string;
+  /** Modeled dovetail groove (v428dovetailgroove): the
+   * validated measured record on a dovetail layer,
+   * entry/end centres mirrored into the flipped frame
+   * for a bottom groove on side B. The sim declares
+   * exactly the trapezoid volume as intended removal;
+   * the angled walls above it stay intended material. */
+  dovetail?: DovetailGrooveRecord;
+  /** Present-but-hostile dovetail record: the sim
+   * fails the layer by this name, never guesses. */
+  dovetail_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -539,7 +549,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -616,6 +626,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       thread_milling?: unknown;
       keyhole?: unknown;
       tslot?: unknown;
+      dovetail?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -1238,6 +1249,55 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         tslotRec = checked.record;
       }
     }
+    // Dovetail validation (v428dovetailgroove): same
+    // form as tslot above — shared record validation
+    // plus layer depths, edge/setup pairing, bottom
+    // record mirrored into the flipped frame; hostile
+    // stands as dovetail_hostile so the sim fails by
+    // name.
+    let dovetailRec: DovetailGrooveRecord | undefined;
+    let dovetailHostile: string | undefined;
+    if (jl.operation === "dovetail") {
+      const checked = validateDovetailGrooveRecord(est?.dovetail);
+      if ("error" in checked) {
+        dovetailHostile = `dovetail_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
+        dovetailHostile =
+          `dovetail_record_missing: dovetail layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `depth ${checked.record.depth_mm} mm — refusing to ` +
+          "declare a guessed trapezoid";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        dovetailHostile =
+          `dovetail_record_missing: dovetail layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom dovetail groove flies only in the ` +
+          "side-B flip setup and a top groove only from side A; " +
+          "refusing to declare a trapezoid in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        dovetailHostile =
+          "dovetail_record_missing: bottom dovetail layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        dovetailRec = {
+          ...checked.record,
+          entry_centre_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.entry_centre_mm[0],
+            checked.record.entry_centre_mm[1],
+          ),
+          groove_end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.groove_end_mm[0],
+            checked.record.groove_end_mm[1],
+          ),
+        };
+      } else {
+        dovetailRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1261,6 +1321,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(keyholeHostile ? { keyhole_hostile: keyholeHostile } : {}),
       ...(tslotRec ? { tslot: tslotRec } : {}),
       ...(tslotHostile ? { tslot_hostile: tslotHostile } : {}),
+      ...(dovetailRec ? { dovetail: dovetailRec } : {}),
+      ...(dovetailHostile ? { dovetail_hostile: dovetailHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

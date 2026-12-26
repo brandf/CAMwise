@@ -505,6 +505,8 @@ struct Band {
   ok: bool,
   lo: f32,
   hi: f32,
+  // Dovetail band height h(d) (bottom shift); 0 for tslot.
+  h: f32,
 };
 
 fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy: f32, cxDS: vec2<f32>, cyDS: vec2<f32>) -> Band {
@@ -531,9 +533,9 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
       let uyDS = dsSub(cyDS, vec2<f32>(seg.p0y, seg.p0yLo));
       let d2DS = dsAdd(dsMul(uxDS, uxDS), dsMul(uyDS, uyDS));
       let headRsqDS = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
-      if (dsCmp(dsSub(d2DS, headRsqDS), vec2<f32>(DS_EPS_Q, 0.0)) > 0) { return Band(false, 0.0, 0.0); }
-    } else if (d2 > headRsq) { return Band(false, 0.0, 0.0); }
-    return Band(true, zMin + hb, zMax + ht);
+      if (dsCmp(dsSub(d2DS, headRsqDS), vec2<f32>(DS_EPS_Q, 0.0)) > 0) { return Band(false, 0.0, 0.0, 0.0); }
+    } else if (d2 > headRsq) { return Band(false, 0.0, 0.0, 0.0); }
+    return Band(true, zMin + hb, zMax + ht, 0.0);
   }
   // The head t-range (the same discriminant as segmentCut's
   // general path, at the head radius) — w-formulation in f32,
@@ -549,11 +551,11 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
   var ta: f32;
   var tb: f32;
   if (disc < 0.0) {
-    if (disc < -bDisc) { return Band(false, 0.0, 0.0); }
+    if (disc < -bDisc) { return Band(false, 0.0, 0.0, 0.0); }
     var g = dsGeom(seg, cxDS, cyDS);
     g.rSq = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
     let iv = dsToolInterval(g);
-    if (!iv.ok) { return Band(false, 0.0, 0.0); }
+    if (!iv.ok) { return Band(false, 0.0, 0.0, 0.0); }
     ta = iv.ta;
     tb = iv.tb;
   } else {
@@ -565,18 +567,53 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
       var g2 = dsGeom(seg, cxDS, cyDS);
       g2.rSq = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
       let iv2 = dsToolInterval(g2);
-      if (!iv2.ok) { return Band(false, 0.0, 0.0); }
+      if (!iv2.ok) { return Band(false, 0.0, 0.0, 0.0); }
       ta = iv2.ta;
       tb = iv2.tb;
     } else {
       ta = max(0.0, taRaw);
       tb = min(1.0, tbRaw);
-      if (tb < ta) { return Band(false, 0.0, 0.0); }
+      if (tb < ta) { return Band(false, 0.0, 0.0, 0.0); }
     }
   }
   let zLo = min(seg.p0z + dz * ta, seg.p0z + dz * tb);
   let zHi = max(seg.p0z + dz * ta, seg.p0z + dz * tb);
-  return Band(true, zLo + hb, zHi + ht);
+  return Band(true, zLo + hb, zHi + ht, 0.0);
+}
+
+// The dovetail band at one column (v428dovetailgroove):
+// mirrors the CPU oracle's dovetailBandInto (sim.ts) in
+// f32 — closest centreline distance d, trapezoid height
+// h(d) = min(cutterH, (headR-d)/tan(angle)) with
+// tan(angle) = (headR-neckR)/cutterH from the
+// cross-section vec4 (neckR, headR, 0, cutterH). Level/
+// ramp: [z(t*), z(t*)+h]; vertical: swept union
+// [zMin, zMax+h]. Band.h carries h(d) for the bottom
+// shift (the trapezoid hangs below the tip).
+fn dovetailBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy: f32) -> Band {
+  let dx = seg.p1x - seg.p0x;
+  let dy = seg.p1y - seg.p0y;
+  let dz = seg.p1z - seg.p0z;
+  let dd = dx * dx + dy * dy;
+  let ux = cx - seg.p0x;
+  let uy = cy - seg.p0y;
+  var t = 0.0;
+  if (dd > 0.0) {
+    t = clamp((ux * dx + uy * dy) / dd, 0.0, 1.0);
+  }
+  let qx = ux - t * dx;
+  let qy = uy - t * dy;
+  let dSq = qx * qx + qy * qy;
+  if (dSq > headR * headR + 1e-6) { return Band(false, 0.0, 0.0, 0.0); }
+  let d = sqrt(max(0.0, dSq));
+  let cutterH = ht - hb;
+  let tanA = (headR - neckR) / cutterH;
+  let h = min(cutterH, max(0.0, (headR - d) / tanA));
+  if (dd < 1e-18) {
+    return Band(true, min(seg.p0z, seg.p1z), max(seg.p0z, seg.p1z) + h, h);
+  }
+  let z = seg.p0z + t * dz;
+  return Band(true, z, z + h, h);
 }
 
 // The cut height for one column under one segment, or INF when the
@@ -884,7 +921,7 @@ fn main(
     // is ~3× the v1 kernel's work on lavapipe (measured).
     // The guard (not a continue) keeps the loop exit-free.
     if (!bailed && inRange && i >= seg.i0 && i <= seg.i1 && j >= seg.j0 && j <= seg.j1) {
-    if (seg.profileKind == 4u) {
+    if (seg.profileKind == 4u || seg.profileKind == 6u) {
       // T-slot band (§4.6 step 1–2): the head's [cLo, cHi] at
       // this column. A bottom segment's head hangs below
       // the tip: the band shifts down by headBottom+
@@ -898,9 +935,14 @@ fn main(
       let xsBase = xsOffsets[segIdx];
       let xs = vec4<f32>(xsData[xsBase], xsData[xsBase + 1u], xsData[xsBase + 2u], xsData[xsBase + 3u]);
       var band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy, cxDS, cyDS);
+      if (seg.profileKind == 6u) {
+        band = dovetailBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy);
+      }
       if (seg.side == 1u && band.ok) {
-        band.lo -= xs.z + xs.w;
-        band.hi -= xs.z + xs.w;
+        var shift = xs.z + xs.w;
+        if (seg.profileKind == 6u) { shift = band.h; }
+        band.lo -= shift;
+        band.hi -= shift;
       }
       if (band.ok) {
         // Intersect the band with each live interval, in Z

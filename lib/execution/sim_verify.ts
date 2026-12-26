@@ -2250,6 +2250,80 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 `${rec.undercut_height_mm} mm${(rec as { pocket_depth_mm?: number }).pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${(rec as { pocket_depth_mm?: number }).pocket_depth_mm} mm, pocket wall clearance ${(rec as { pocket_wall_clearance_mm?: number }).pocket_wall_clearance_mm} mm)` : ""} declared exactly from the ` +
                 `validated record; retaining lip preserved in sim stock`;
           }
+        } else if (op === "dovetail") {
+          // Flown dovetail groove (v428dovetailgroove):
+          // the intended trapezoid volume is declared in
+          // sim_validate from the validated record — never
+          // the moves. Here the recorded bit is checked
+          // against the toolpaths, centreline probes must
+          // read cleared to the floor, and probes just
+          // outside the floor capsule must still read the
+          // opening face (the traverse never wandered
+          // into the wall stock; the angled wall itself
+          // is judged in the interval form against the
+          // declared trapezoid, where cutting it reads
+          // gouge/oopsie). A missing/hostile record or
+          // wrong tool fails by name.
+          const rec = jl.dovetail;
+          const dvEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "dovetail";
+          });
+          const tool = dvEntry ? tools.get(dvEntry.tool_id) : undefined;
+          if (jl.dovetail_hostile || !rec) {
+            fail("dovetail_record_missing",
+              `dovetail layer ${jl.layer}: ${jl.dovetail_hostile ?? "no usable est.dovetail record"} — refusing to declare a guessed trapezoid; re-plan from the STEP`);
+          } else if (!dvEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_cutter_dia_mm) > 0.01 ||
+              Math.abs((tool.headRadiusMm ?? -1) * 2 - rec.tool_cutter_dia_mm) > 0.01 ||
+              Math.abs((tool.angleDeg ?? -1) - rec.tool_angle_deg) > 0.01 ||
+              Math.abs(((tool.headTopMm ?? 0) - (tool.headBottomMm ?? 0)) -
+                rec.tool_cutter_height_mm) > 0.01 ||
+              Math.abs(tool.headBottomMm ?? -1) > 0.01) {
+            fail("dovetail_tool_mismatch",
+              `layer ${jl.layer} dovetail record names a dovetail bit cutter D${rec.tool_cutter_dia_mm} angle ${rec.tool_angle_deg} deg cutter height ${rec.tool_cutter_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
+          } else {
+            const zOpening = dvEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const [ex, ey] = rec.entry_centre_mm;
+            const [sx, sy] = rec.groove_end_mm;
+            const len = Math.max(rec.groove_length_mm, 1e-9);
+            const ux = (sx - ex) / len, uy = (sy - ey) / len;
+            const nx = -uy, ny = ux;
+            for (const t of [0, 0.5, 1]) {
+              const p = { x: ex + t * (sx - ex), y: ey + t * (sy - ey) };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            const wallOff = rec.floor_width_mm / 2 + 1;
+            for (const sign of [1, -1]) {
+              const p = {
+                x: ex + 0.5 * (sx - ex) + sign * wallOff * nx,
+                y: ey + 0.5 * (sy - ey) + sign * wallOff * ny,
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            res.note =
+              `dovetail: entry ${rec.entry_form} ${rec.entry_width_mm}x${rec.entry_length_mm} mm opening width ${rec.opening_width_mm} mm ` +
+              `floor width ${rec.floor_width_mm} mm wall angle ${rec.wall_angle_deg} deg ` +
+              `depth ${rec.depth_mm} mm groove length ${rec.groove_length_mm} mm declared exactly from the ` +
+              `validated record; angled retaining walls preserved in sim stock`;
+          }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended
           // surface design arc + ball groove/ledge

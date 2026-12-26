@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -1527,7 +1527,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
   // Keyed on the plan kind, not the profile kind: bull-nose
   // rc == R normalises to a ball-nose profile but flies per
   // the bullfacingclamp decision pin above.
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -6484,6 +6484,145 @@ export function buildTslot(
   }];
 }
 
+/** Modeled dovetail groove pass (v428dovetailgroove):
+ * the recorded dovetail bit plunges in the entry
+ * widening to the floor (or descends outside the
+ * profile edge at a modeled open end), traverses the
+ * groove centreline at floor depth cutting both
+ * angled wall wedges, returns to the entry — the
+ * cutter is wider than the opening, so it can never
+ * retract at a closed groove end — and retracts
+ * through the entry, never plunged through an angled
+ * wall. The opening itself is cleared by the preceding
+ * pocket on the opening outline; this pass cuts only
+ * the wedges. A bottom groove builds in the pre-mirror
+ * frame against the flipped stock top and the dispatch
+ * mirrors the moves through the flip datum. Refuses by
+ * name when the record is missing/hostile, the plan
+ * tool is not the recorded bit, depths/centres
+ * disagree with the record, or a neighbour/clamp/tab
+ * stands inside the floor capsule. */
+export function buildDovetail(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "dovetail" ||
+      typeof tool.angle_deg !== "number" ||
+      typeof tool.head_dia_mm !== "number" ||
+      typeof tool.head_height_mm !== "number" ||
+      typeof tool.head_bottom_mm !== "number") {
+    fail("dovetail_tool_mismatch",
+      `dovetail layer ${layer.layer} needs a dovetail tool with angle_deg/head_dia_mm/head_height_mm/head_bottom_mm (got kind ${tool.kind})`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateDovetailGrooveRecord(
+    (layer.est as { dovetail?: unknown } | undefined)?.dovetail);
+  if ("error" in checked) {
+    fail("dovetail_record_missing",
+      `dovetail layer ${layer.layer} carries no usable est.dovetail record (${checked.error}) — refusing to guess the dovetail groove geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_cutter_dia_mm) > 0.01 ||
+      Math.abs(tool.head_dia_mm! - rec.tool_cutter_dia_mm) > 0.01 ||
+      Math.abs(tool.angle_deg! - rec.tool_angle_deg) > 0.01 ||
+      Math.abs(tool.head_height_mm! - rec.tool_cutter_height_mm) > 0.01 ||
+      Math.abs(tool.head_bottom_mm!) > 0.01) {
+    fail("dovetail_tool_mismatch",
+      `dovetail layer ${layer.layer} was classified for a dovetail bit cutter D${rec.tool_cutter_dia_mm} angle ${rec.tool_angle_deg} deg cutter height ${rec.tool_cutter_height_mm} mm at the tip, plan tool ${tool.id} is dia ${tool.dia_mm} mm head D${tool.head_dia_mm} angle ${tool.angle_deg} deg head height ${tool.head_height_mm} mm head bottom ${tool.head_bottom_mm} mm`);
+  }
+  if (Math.abs(layer.start_depth) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.depth_mm) > 0.01) {
+    fail("dovetail_record_mismatch",
+      `dovetail layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - rec.entry_centre_mm[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - rec.entry_centre_mm[1]) > 0.05) {
+    fail("dovetail_centres_mismatch",
+      `dovetail layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record entry centre (${rec.entry_centre_mm[0]},${rec.entry_centre_mm[1]}) — refusing to guess which groove flies; re-plan from the STEP`);
+  }
+  if (loops.length !== 1) {
+    fail("dovetail_centres_mismatch",
+      `dovetail layer ${layer.layer} carries ${loops.length} floor capsule loops — exactly one measured groove per layer; re-plan from the STEP`);
+  }
+  const floorR = rec.floor_width_mm / 2;
+  const segDist = (px: number, py: number): number =>
+    dovetailCentrelineDistanceMm(rec, px, py);
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => segDist(pt.x, pt.y) < floorR - 1e-9)) {
+        fail("dovetail_neighbour_collision", `dovetail layer ${layer.layer}: the floor capsule reaches ${floorR.toFixed(2)} mm from the groove centreline and neighbour part ${ko.name} stands inside that capsule — move the parts apart or hand-cut the dovetail groove`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      const corners: [number, number][] = [
+        [c.x - c.w / 2, c.y - c.d / 2], [c.x + c.w / 2, c.y - c.d / 2],
+        [c.x + c.w / 2, c.y + c.d / 2], [c.x - c.w / 2, c.y + c.d / 2],
+      ];
+      const inRect = ([px, py]: [number, number]): boolean =>
+        Math.abs(px - c.x) <= c.w / 2 && Math.abs(py - c.y) <= c.d / 2;
+      let dRect = Math.min(...corners.map(([px, py]) => segDist(px, py)));
+      for (const p of [rec.entry_centre_mm, rec.groove_end_mm]) {
+        if (inRect(p)) dRect = 0;
+        else {
+          const ex = Math.max(Math.abs(p[0] - c.x) - c.w / 2, 0);
+          const ey = Math.max(Math.abs(p[1] - c.y) - c.d / 2, 0);
+          dRect = Math.min(dRect, Math.hypot(ex, ey));
+        }
+      }
+      for (let i = 0; i <= 40 && dRect > 0; i++) {
+        const t = i / 40;
+        const px = rec.entry_centre_mm[0] +
+          t * (rec.groove_end_mm[0] - rec.entry_centre_mm[0]);
+        const py = rec.entry_centre_mm[1] +
+          t * (rec.groove_end_mm[1] - rec.entry_centre_mm[1]);
+        if (inRect([px, py])) dRect = 0;
+      }
+      if (dRect < floorR - 1e-9) {
+        fail("dovetail_clamp_collision", `dovetail layer ${layer.layer}: the floor capsule reaches ${floorR.toFixed(2)} mm from the groove centreline and clamp ${c.id} at (${c.x},${c.y}) stands inside that capsule — move the clamp in guides or hand-cut the dovetail groove`);
+      }
+    }
+  }
+  if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
+      rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+    fail("dovetail_tab_collision",
+      `dovetail layer ${layer.layer}: depth ${rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the dovetail groove or remodel shallower`);
+  }
+  const [ex, ey] = rec.entry_centre_mm;
+  const [sx, sy] = rec.groove_end_mm;
+  const zFloor = part.top_z - rec.depth_mm;
+  const moves: Move[] = [
+    mvRapid(ex, ey, clearanceZ),
+    mvFeed(ex, ey, zFloor),
+    mvFeed(sx, sy, zFloor),
+    mvFeed(ex, ey, zFloor),
+    mvRapid(ex, ey, clearanceZ),
+  ];
+  return [{
+    operation: "dovetail",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zFloor),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `Dovetail groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B opening pocket and before the side-B profile)" : " (after the opening pocket, before the profile)"}: ` +
+      `entry ${rec.entry_form} ${rec.entry_width_mm}x${rec.entry_length_mm} mm at (${ex},${ey}), opening width ${rec.opening_width_mm} mm floor width ${rec.floor_width_mm} mm wall angle ${rec.wall_angle_deg} deg depth ${rec.depth_mm} mm groove length ${rec.groove_length_mm} mm end (${sx},${sy}), ` +
+      `angled retaining walls preserved; dovetail bit cutter D${rec.tool_cutter_dia_mm} angle ${rec.tool_angle_deg} deg ` +
+      `cutter height ${rec.tool_cutter_height_mm} mm from ${rec.tool_source}; ${rec.entry_form === "widening" ? "entry plunge" : "open-end entry"} + groove traverse at floor depth + return + retract through the entry (cutter wider than the opening, never retract at a closed groove end, never plunge through an angled wall)`,
+    ],
+  }];
+}
+
 /** Modeled engraving groove pass (v428engraving top,
  * v428bottomengraving bottom): the recorded tool
  * flown along each measured stroke centreline at the
@@ -10182,7 +10321,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole" || pl.operation === "tslot") {
+      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail") {
         // Modeled keyhole slot (v428keyholeslot) /
         // T-slot groove (v428tslotgroove): a top layer
         // flies side A only, a bottom layer flies side
@@ -10193,8 +10332,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // the ctx below (side-A frame; flipped capsule
         // vs mirrored re-clamp is the same isometry).
         const khOp = pl.operation;
-        const khName = khOp === "tslot" ? "T-slot groove" : "keyhole";
-        const edge = ((khOp === "tslot" ? jl.est?.tslot : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
+        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
@@ -10237,7 +10376,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
           made = khOp === "tslot"
             ? buildTslot(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
-            : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
+            : khOp === "dovetail"
+              ? buildDovetail(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+              : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
@@ -10249,7 +10390,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         } else {
           made = khOp === "tslot"
             ? buildTslot(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
-            : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
+            : khOp === "dovetail"
+              ? buildDovetail(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+              : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
         }
       }
       else if (pl.operation === "roundover") {

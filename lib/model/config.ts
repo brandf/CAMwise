@@ -255,6 +255,30 @@ export interface TslotFlyConfig {
   neck_length_mm?: number;
 }
 
+/** Modeled dovetail groove fly (v428dovetailgroove):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the angled walls read as pocket/
+ * profile geometry and are pocket-cleared or unnamed
+ * post work). fly=true asks the classifier to measure
+ * the modeled dovetail groove (entry widening or open
+ * end, narrow top opening widening at the wall angle
+ * to a wider flat floor) from the solid and fly it
+ * with a recorded dovetail bit whose cutter dia
+ * matches the floor width, angle_deg (from vertical,
+ * the dovetail-bit convention) matches the wall angle
+ * and cutter height reaches the depth: name it here
+ * (cutter_dia_mm + angle_deg + cutter_height_mm
+ * together) or record a dovetail in the tool crib;
+ * with neither matching, the groove is named
+ * dovetail_not_flown and its census artifacts stand.
+ * Tool data is NEVER invented. */
+export interface DovetailFlyConfig {
+  fly: boolean;
+  cutter_dia_mm?: number;
+  angle_deg?: number;
+  cutter_height_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -546,6 +570,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib T-slot bit. */
   tslot?: TslotFlyConfig | false;
+  /** Modeled dovetail groove fly opt-in
+   * (v428dovetailgroove): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib dovetail bit. */
+  dovetail?: DovetailFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -790,6 +819,10 @@ export interface RunConfig {
    * (v428tslotgroove), same shape as
    * Preferences.tslot. */
   tslot?: TslotFlyConfig | false;
+  /** Modeled dovetail groove fly opt-in
+   * (v428dovetailgroove), same shape as
+   * Preferences.dovetail. */
+  dovetail?: DovetailFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -916,6 +949,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   tslot_fly?: TslotFlyConfig;
+  /** Modeled dovetail groove fly (v428dovetailgroove):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  dovetail_fly?: DovetailFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

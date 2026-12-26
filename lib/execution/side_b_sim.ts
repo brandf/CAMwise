@@ -232,6 +232,21 @@ function mirrorTslotBack(
   };
 }
 
+function mirrorDovetailBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["dovetail"] {
+  if (!l.dovetail) return l.dovetail;
+  return {
+    ...l.dovetail,
+    entry_centre_mm: mirrorPoint(
+      sheet, l.dovetail.entry_centre_mm[0], l.dovetail.entry_centre_mm[1],
+    ),
+    groove_end_mm: mirrorPoint(
+      sheet, l.dovetail.groove_end_mm[0], l.dovetail.groove_end_mm[1],
+    ),
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -765,6 +780,7 @@ function verifySideBSimFrame(
           engraving: mirrorEngravingBack(l, sheet),
           keyhole: mirrorKeyholeBack(l, sheet),
           tslot: mirrorTslotBack(l, sheet),
+          dovetail: mirrorDovetailBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -784,6 +800,7 @@ function verifySideBSimFrame(
           engraving: mirrorEngravingBack(l, sheet),
           keyhole: mirrorKeyholeBack(l, sheet),
           tslot: mirrorTslotBack(l, sheet),
+          dovetail: mirrorDovetailBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
