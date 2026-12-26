@@ -171,7 +171,7 @@ export type JobLayerGeometry = {
   countersink?: {
     hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
     included_angle_deg: number; apex_depth_mm: number;
-    edge?: "bottom" | "pocket_floor";
+    edge?: "bottom" | "pocket_floor" | "bottom_pocket_floor";
     opening_z_mm?: number;
   };
   /** Modeled edge roundover (v428roundoverfly top,
@@ -753,15 +753,17 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             Math.tan((csRaw.included_angle_deg / 2) * (Math.PI / 180)),
       ) <= 0.05 &&
       (csRaw.edge === undefined || csRaw.edge === "bottom" ||
-        csRaw.edge === "pocket_floor")
+        csRaw.edge === "pocket_floor" ||
+        csRaw.edge === "bottom_pocket_floor")
         ? {
             hole_dia_mm: csRaw.hole_dia_mm,
             top_dia_mm: csRaw.top_dia_mm,
             depth_mm: csRaw.depth_mm,
             included_angle_deg: csRaw.included_angle_deg,
             apex_depth_mm: csRaw.apex_depth_mm,
-            ...(csRaw.edge === "bottom" || csRaw.edge === "pocket_floor"
-              ? { edge: csRaw.edge as "bottom" | "pocket_floor" }
+            ...(csRaw.edge === "bottom" || csRaw.edge === "pocket_floor" ||
+                csRaw.edge === "bottom_pocket_floor"
+              ? { edge: csRaw.edge as "bottom" | "pocket_floor" | "bottom_pocket_floor" }
               : {}),
             ...(typeof csRaw.opening_z_mm === "number" &&
             Number.isFinite(csRaw.opening_z_mm)
@@ -959,11 +961,13 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // the sim fails the layer by name instead of
     // declaring a groove in the wrong setup/frame.
     const threadRec = tmChecked && "record" in tmChecked &&
-        Math.abs(startDepth - ((tmChecked.record.edge === "pocket_floor"
+        Math.abs(startDepth - ((tmChecked.record.edge === "pocket_floor" ||
+            tmChecked.record.edge === "bottom_pocket_floor"
           ? tmChecked.record.pocket_depth_mm!
           : 0) + tmChecked.record.start_depth_mm)) <= 0.01 &&
         Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01 &&
-        (tmChecked.record.edge === "bottom") === (side === "B")
+        (tmChecked.record.edge === "bottom" ||
+          tmChecked.record.edge === "bottom_pocket_floor") === (side === "B")
       ? tmChecked.record
       : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;

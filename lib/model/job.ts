@@ -2677,8 +2677,12 @@ export interface LayerEstimate {
     /** Opening face (v428bottomcountersink): absent =
      * top face; "bottom" flies only in the side-B flip
      * setup; "pocket_floor" opens in the pocket floor at
-     * opening_z_mm (layer start_depth = pocket depth). */
-    edge?: "bottom" | "pocket_floor";
+     * opening_z_mm (layer start_depth = pocket depth);
+     * "bottom_pocket_floor" (v428bottompocketthread)
+     * opens in a bottom pocket floor at opening_z_mm
+     * and flies only side B (start_depth = pocket
+     * depth from the bottom face). */
+    edge?: "bottom" | "pocket_floor" | "bottom_pocket_floor";
     opening_z_mm?: number;
   };
   /** Modeled edge roundover (v428roundoverfly top

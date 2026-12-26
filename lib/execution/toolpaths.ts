@@ -5908,7 +5908,7 @@ export function buildCountersink(
   }
   if (
     rec?.edge !== undefined && rec.edge !== "bottom" &&
-    rec.edge !== "pocket_floor"
+    rec.edge !== "pocket_floor" && rec.edge !== "bottom_pocket_floor"
   ) {
     fail(
       "countersink_record_missing",
@@ -6063,12 +6063,13 @@ export function buildThreadMilling(
     fail("thread_milling_tool_mismatch",
       `thread_milling layer ${layer.layer} was classified for a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm pitch ${tool.pitch_mm} mm reach ${tool.reach_mm} mm`);
   }
-  const pocketDepth = rec.edge === "pocket_floor"
+  const pocketDepth = rec.edge === "pocket_floor" ||
+      rec.edge === "bottom_pocket_floor"
     ? rec.pocket_depth_mm! : 0;
   if (Math.abs(layer.start_depth - (pocketDepth + rec.start_depth_mm)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.thread_depth_mm) > 0.01) {
     fail("thread_milling_record_mismatch",
-      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm${rec.edge === "pocket_floor" ? ` below the pocket floor (pocket depth ${pocketDepth} mm)` : ""} — refusing to fly a guessed depth; re-plan from the STEP`);
+      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm${rec.edge === "pocket_floor" ? ` below the pocket floor (pocket depth ${pocketDepth} mm)` : rec.edge === "bottom_pocket_floor" ? ` above the bottom pocket floor (pocket depth ${pocketDepth} mm from the bottom face)` : ""} — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = (layer.centres ?? [])
     .map(([x, y]) => ({ x, y }))
@@ -6108,7 +6109,8 @@ export function buildThreadMilling(
   // here and lands CCW-rising toward the opening in
   // machine coordinates — right-hand, never the
   // left-hand thread a naive mirror would cut.
-  const bottom = rec.edge === "bottom";
+  const bottom = rec.edge === "bottom" ||
+    rec.edge === "bottom_pocket_floor";
   // Pocket-floor thread (v428pocketfloorthread): depths
   // measure from the pocket floor, pocketDepth below
   // the part top; the helix is the same right-hand
@@ -6172,7 +6174,7 @@ export function buildThreadMilling(
     moves,
     skipped: [],
     notes: [
-      `${rec.thread} internal thread milling${bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, right-hand helix after the pocket and drill from the pocket floor)` : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
+      `${rec.thread} internal thread milling${rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm from the bottom face, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, side-B flip setup, right-hand helix mirrored through the flip datum after the side-B pocket and drill from the pocket floor)` : bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, right-hand helix after the pocket and drill from the pocket floor)` : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
       `hole D${rec.hole_dia_mm} ${rec.hole_kind} depth ${rec.hole_depth_mm} mm, thread depth ${rec.thread_depth_mm} mm from start depth ${rec.start_depth_mm} mm, ` +
       `${rec.turns} helical turns at orbit ${orbit.toFixed(2)} mm (tool edge to major D${rec.major_dia_mm}), lead-in/out on the hole axis` +
       (rec.countersink_top_dia_mm !== undefined
@@ -9783,10 +9785,10 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (jl.side === "bottom") {
           fail("countersink_side_b_unsupported", `Countersink layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom countersink carries its opening circle in the DXF and flies as a plan side-B layer; re-plan from the STEP`);
         }
-        if (edge === "bottom" && pl.side !== "B") {
+        if ((edge === "bottom" || edge === "bottom_pocket_floor") && pl.side !== "B") {
           fail("countersink_bottom_not_side_b", `Bottom countersink layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it`);
         }
-        if (edge !== "bottom" && pl.side === "B") {
+        if (edge !== "bottom" && edge !== "bottom_pocket_floor" && pl.side === "B") {
           fail("countersink_side_b_unsupported", `Top/pocket-floor countersink layer ${jl.layer} is marked side-B — it flies from side A only`);
         }
         const wh = (job.workholding ?? null) as {
@@ -9805,7 +9807,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
           }),
         };
-        if (edge === "bottom") {
+        if (edge === "bottom" || edge === "bottom_pocket_floor") {
           if (!sheet) {
             fail("countersink_bottom_no_flip", `Bottom countersink layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or countersink on the drill press`);
           }
@@ -9813,7 +9815,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
-              "bottom countersink in the flipped side-B frame (hole axis " +
+              `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} countersink in the flipped side-B frame (hole axis ` +
                 "mirrored through the flip datum), after the side-B " +
                 "pocket/drill and before the side-B profile",
             );
@@ -9839,10 +9841,10 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (jl.side === "bottom") {
           fail("thread_milling_side_b_unsupported", `thread_milling layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom thread carries its major circle in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand tap`);
         }
-        if (edge === "bottom" && pl.side !== "B") {
+        if ((edge === "bottom" || edge === "bottom_pocket_floor") && pl.side !== "B") {
           fail("thread_milling_bottom_not_side_b", `Bottom thread_milling layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand tap`);
         }
-        if (edge !== "bottom" && pl.side === "B") {
+        if (edge !== "bottom" && edge !== "bottom_pocket_floor" && pl.side === "B") {
           fail("thread_milling_side_b_unsupported", `${edge === "pocket_floor" ? "Pocket-floor" : "Top"} thread_milling layer ${jl.layer} is marked side-B — a ${edge === "pocket_floor" ? "pocket-floor" : "top-face"} thread flies from side A only; re-plan from the STEP or hand tap`);
         }
         const wh = (job.workholding ?? null) as {
@@ -9861,7 +9863,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
           }),
         };
-        if (edge === "bottom") {
+        if (edge === "bottom" || edge === "bottom_pocket_floor") {
           if (!sheet) {
             fail("thread_milling_bottom_no_flip", `Bottom thread_milling layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or hand tap`);
           }
@@ -9869,9 +9871,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
-              "bottom thread milling in the flipped side-B frame (hole axis " +
+              `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} thread milling in the flipped side-B frame (hole axis ` +
                 "mirrored through the flip datum, right-hand helix in machine " +
-                "coordinates), after the side-B drill/countersink and before " +
+                "coordinates), after the side-B pocket/drill/countersink and before " +
                 "the side-B profile",
             );
           }

@@ -34,12 +34,16 @@
 // pocket-rim/hole-edge roundover,
 // v428bottomcountersink bottom countersink,
 // v428bottomthreadmilling bottom internal thread,
+// v428bottompocketthread bottom pocket-floor
+// countersink + internal thread,
 // v428bottomengraving bottom-face engraving): a
 // classifier bottom-edge layer
 // (est.chamfer_edge.edge = "bottom"
 // / est.roundover.edge = "bottom" / "bottom_pocket_
 // top" / "bottom_hole" / est.countersink.edge =
-// "bottom" / est.thread_milling.edge = "bottom"
+// "bottom"/"bottom_pocket_floor" /
+// est.thread_milling.edge = "bottom"/
+// "bottom_pocket_floor"
 // / est.engraving.face = "bottom")
 // flies ONLY here, in a ready flip setup
 // whose sheet already carries flown side-B work —
@@ -437,9 +441,12 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   const bottomEdgeLayers = job.layers.filter(
     (l) =>
       (l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom") ||
-      (l.operation === "countersink" && l.est?.countersink?.edge === "bottom") ||
+      (l.operation === "countersink" &&
+        (l.est?.countersink?.edge === "bottom" ||
+          l.est?.countersink?.edge === "bottom_pocket_floor")) ||
       (l.operation === "thread_milling" &&
-        l.est?.thread_milling?.edge === "bottom") ||
+        (l.est?.thread_milling?.edge === "bottom" ||
+          l.est?.thread_milling?.edge === "bottom_pocket_floor")) ||
       (l.operation === "engraving" &&
         (l.est?.engraving?.face === "bottom" ||
           l.layer.includes("ENGRAVING_SIDE_B"))) ||
@@ -898,14 +905,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               x.tabs !== null)
             .map((x) => x.tabs!.thickness_mm),
         );
-        const envelope = rec.start_depth_mm + rec.thread_depth_mm + rec.pitch_mm;
+        const envelope = (rec.pocket_depth_mm ?? 0) +
+          rec.start_depth_mm + rec.thread_depth_mm + rec.pitch_mm;
         if (profBb && tabThicksTm.length &&
             envelope >= Math.min(...tabThicksTm) - 1e-9 &&
             centres.some(([cx, cy]) =>
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < majorR - 1e-9)) {
           tabWhy =
-            `thread groove envelope ${fmt(envelope)} mm from the bottom face reaches the ` +
+            `thread groove envelope ${fmt(envelope)} mm from the bottom face${rec.edge === "bottom_pocket_floor" ? " (pocket depth included)" : ""} reaches the ` +
             `${fmt(Math.min(...tabThicksTm))} mm tab band and the major disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -946,12 +954,12 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             .map((x) => x.tabs!.thickness_mm),
         );
         if (profBb && tabThicksCs.length &&
-            rec.depth_mm >= Math.min(...tabThicksCs) - 1e-9 &&
+            (l.start_depth ?? 0) + rec.depth_mm >= Math.min(...tabThicksCs) - 1e-9 &&
             centres.some(([cx, cy]) =>
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < topR - 1e-9)) {
           tabWhy =
-            `countersink depth ${fmt(rec.depth_mm)} mm reaches the ` +
+            `countersink envelope ${fmt((l.start_depth ?? 0) + rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksCs))} mm tab band and the cone disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1163,16 +1171,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else if (kind === "thread_milling") {
         const rec = l.est.thread_milling!;
         flagOnce(
-          `[${l.part}] SIDE-B THREAD MILLING FLOWN: bottom ${rec.thread} ` +
+          `[${l.part}] SIDE-B THREAD MILLING FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${rec.thread} ` +
             `internal thread in ${rec.hole_kind} hole D${fmt(rec.hole_dia_mm)} ` +
             `depth ${fmt(rec.thread_depth_mm)} mm flies as ${l.layer} in the ` +
-            "flipped side-B frame after the side-B drill/countersink and " +
+            "flipped side-B frame after the side-B pocket/drill/countersink and " +
             "before the side-B profile, right-hand in machine coordinates",
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
         flagOnce(
-          `[${l.part}] SIDE-B COUNTERSINK FLOWN: bottom countersink ` +
+          `[${l.part}] SIDE-B COUNTERSINK FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} countersink ` +
             `hole D${fmt(rec.hole_dia_mm)} cone D${fmt(rec.top_dia_mm)} ` +
             `depth ${fmt(rec.depth_mm)} mm flies as ${l.layer} in the flipped ` +
             "side-B frame after the side-B pocket/drill and before the " +

@@ -295,7 +295,7 @@ describe("bottom thread milling detection", () => {
       .toBeLessThan(rec.hole_depth_mm);
   }, 60_000);
 
-  test("hostile classify: no tool/pitch/reach/shallow/cbore/pocket-floor/both-cones/edge named, never top-flown", async () => {
+  test("hostile classify: no tool/pitch/reach/shallow/cbore/both-cones/edge named, never top-flown", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["bottomBlind", { thread_milling: { fly: true, thread: "M6x1.0" } }, /tool|crib/],
       ["bottomBlind", {
@@ -312,7 +312,6 @@ describe("bottom thread milling detection", () => {
       }, /reach/],
       ["bottomShallow", FLY, /shallow|depth/],
       ["bottomCbore", FLY, /counterbore/],
-      ["bottomPocketFloorHole", FLY, /pocket.floor|intermediate|internal/],
       ["bothCones", FLYCS, /both|ambiguous/],
       ["bottomEdge", FLY, /edge|clearance|profile/],
     ];

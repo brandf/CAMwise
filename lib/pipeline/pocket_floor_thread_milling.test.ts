@@ -156,8 +156,9 @@ beforeAll(async () => {
         cyl(50, 30, -1, 2.5, 7), cone(50, 30, -1, 5.5, 2.5, 3),
       ]),
     internalNoPocket: () => cutAll([cyl(50, 30, 1, 2.5, 7)]),
-    // Bottom pocket floor hole (side-B pocket): stays
-    // named not flown, never pocket-floor side A.
+    // Bottom pocket floor hole (side-B pocket): flown
+    // side-B by v428bottompocketthread, never
+    // pocket-floor side A (see its own suite).
     bottomPocketFloorHole: () =>
       cutAll([box(20, 15, -1, 30, 30, 5), cyl(35, 30, 4, 2.5, 5)]),
     topThru: () => cutAll([cyl(50, 30, -1, 2.5, 14)]),
@@ -295,7 +296,7 @@ describe("pocket-floor thread milling detection", () => {
     expect(tmT[0]!.est.thread_milling.thread_depth_mm).toBeCloseTo(6.5, 2);
   }, 60_000);
 
-  test("hostile classify: no tool/pitch/cannot-enter/reach/shallow/wall/neighbour/cbore/both-cones/no-pocket/bottom-pocket named, never flown", async () => {
+  test("hostile classify: no tool/pitch/cannot-enter/reach/shallow/wall/neighbour/cbore/both-cones/no-pocket named, never flown", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["pocketBlind", { thread_milling: { fly: true, thread: "M6x1.0" } }, /tool|crib/],
       ["pocketBlind", {
@@ -330,7 +331,6 @@ describe("pocket-floor thread milling detection", () => {
       ["pocketCbore", FLY, /counterbore/],
       ["bothConesPocket", FLYCS, /both|ambiguous/],
       ["internalNoPocket", FLY, /pocket floor|intermediate|internal/],
-      ["bottomPocketFloorHole", FLY, /pocket.floor|intermediate|internal/],
     ];
     for (const [name, cfg, re] of cases) {
       const man = await classify(name, cfg);

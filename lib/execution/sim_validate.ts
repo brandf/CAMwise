@@ -2006,9 +2006,20 @@ export function buildStockOverlay(
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
         const m = new Uint8Array(nx * ny);
+        // Bottom / bottom pocket-floor transformed back:
+        // z_bottom is the opening plane (bottom face, or
+        // pocket floor), z_top opening + apex depth. The
+        // void extends to the bottom face: below a pocket
+        // floor the V-bit body widens through the pocket
+        // air inside the cone disc (the pocket outline's
+        // inner wire is that disc, so the pocket void
+        // alone does not declare it).
         const bottomVoid =
-          rec.edge === "bottom" &&
-          l.z_top_mm <= rec.apex_depth_mm + 0.01;
+          (rec.edge === "bottom" &&
+            l.z_top_mm <= rec.apex_depth_mm + 0.01) ||
+          (rec.edge === "bottom_pocket_floor" &&
+            typeof rec.opening_z_mm === "number" &&
+            Math.abs(l.z_bottom_mm - rec.opening_z_mm) <= 0.01);
         const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
           .fill(bottomVoid ? 0 : l.z_top_mm);
         const hiMap = bottomVoid
@@ -2028,7 +2039,8 @@ export function buildStockOverlay(
             if (!Number.isFinite(best)) continue;
             m[j * nx + i] = 1;
             if (bottomVoid) {
-              hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - best;
+              hiMap![(j - vj0) * bboxW + (i - vi0)] =
+                l.z_bottom_mm + (l.z_top_mm - best);
             } else {
               loMap[(j - vj0) * bboxW + (i - vi0)] = best;
             }
@@ -2038,7 +2050,7 @@ export function buildStockOverlay(
           mask: cropMask(m, nx, bbox),
           bbox,
           loMm: bottomVoid ? 0 : l.z_top_mm - rec.apex_depth_mm,
-          hiMm: bottomVoid ? rec.apex_depth_mm : l.z_top_mm,
+          hiMm: bottomVoid ? l.z_top_mm : l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
@@ -2065,7 +2077,9 @@ export function buildStockOverlay(
       const rec = l.thread_milling;
       if (rec) {
         const bottomVoid =
-          rec.edge === "bottom" && l.transformed_from_side_b === true;
+          (rec.edge === "bottom" ||
+            rec.edge === "bottom_pocket_floor") &&
+          l.transformed_from_side_b === true;
         const topMm = l.z_top_mm;
         const envelopeBottom = bottomVoid
           ? l.z_bottom_mm - rec.pitch_mm
