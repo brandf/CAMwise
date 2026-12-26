@@ -107,7 +107,9 @@ import {
   solidBoundingBox,
   vcarveFlatStats,
   partialMinSpanMm,
+  partialRoundoverMinSpanMm,
   type PartialChamferSpan,
+  type PartialRoundoverSpan,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
@@ -11188,6 +11190,9 @@ async function classifySolid(
     internalDepthMm?: number;
     clearanceMm?: number;
     through?: boolean;
+    /** Partial internal span (v428partialinternal-
+     * roundover): measured span flown exactly. */
+    partial?: PartialRoundoverSpan;
   }
   const roundoverDetections: RoundoverDetection[] = [];
   const roundoverFaces = new Set<FaceRec>();
@@ -11921,6 +11926,476 @@ async function classifySolid(
           );
           continue;
         }
+        // ---- partial internal span
+        // (v428partialinternalroundover): fillet faces
+        // covering well under the full ring are a partial
+        // pocket-top / hole-edge span. Measure the span
+        // from the solid (straight segment on the opening
+        // contour + inward normal, or arc centre/radii/
+        // angles/sweep; corner/step/flat terminations;
+        // pocket/hole ownership, depth, clearance), fly
+        // exactly it with a recorded ball-nose, or name
+        // the binding obstruction. Bottom partial spans
+        // stay ambiguous side-B/hand work. A measurement
+        // failure at near-ring coverage falls through to
+        // the full-ring path below.
+        const expectAreaP = segsPerimeter(segs) * ((Math.PI / 2) * R);
+        const faceAreaP = cands.reduce((a, c) => a + c.face.area, 0);
+        if (expectAreaP > 0 && faceAreaP < 0.92 * expectAreaP) {
+          // Bottom: only a clearly partial ring (<0.7
+          // coverage; a full torus ring reads ~0.88 by
+          // torus area) is named here — near-ring bottom
+          // coverage falls through to the full-ring path.
+          if (edge === "bottom" && faceAreaP < 0.7 * expectAreaP) {
+            ambiguous(
+              `bottom internal-edge fillet R${fmt(R)} mm: fillet face area ${pyFormatFixed(faceAreaP, 0)} mm2 does not ring the opening contour ` +
+                `(perimeter x quarter arc ${pyFormatFixed(expectAreaP, 0)} mm2) — partial-edge roundover ring, not flown from side A; ` +
+                `round over in the side-B setup by hand router or break the edge by hand`,
+            );
+            continue;
+          }
+          if (edge === "bottom") {
+            // Near-ring bottom coverage: full-ring path.
+          } else {
+          const infoOf = (f: FaceRec) =>
+            nonprismInfo.find((i) => i.face === f);
+          const cylCands = cands.filter((c) => c.label === "cylinder");
+          const torusCands = cands.filter((c) => c.label === "torus");
+          const sphereCands = cands.filter((c) => c.label === "sphere corner");
+          const extraBand = bandFaces.filter(
+            (f) => !cands.some((c) => c.face === f),
+          );
+          let partial: PartialRoundoverSpan | null = null;
+          let kind: "pocket_top" | "hole" | null = null;
+          let depth = 0;
+          let clearance = 0;
+          let through = false;
+          let pocket: PocketRec | undefined;
+          let hole: HoleRec | undefined;
+          let measureWhy: string | null = null;
+          if (extraBand.length) {
+            measureWhy =
+              `partial internal-edge fillet R${fmt(R)} mm terminates in ${extraBand.length} ledge/blend/draft band face(s) ` +
+              `the span cannot measure cleanly — ledge/blend/draft termination, not flown; hand-router / hand post work stands`;
+          } else if (cylCands.length === 1 && !torusCands.length && sphereCands.length <= 2) {
+            const info = infoOf(cylCands[0]!.face);
+            const ax = info?.axis;
+            const axLen = ax ? Math.hypot(ax[0]!, ax[1]!) : 0;
+            if (!ax || axLen < 0.5) {
+              measureWhy = `partial pocket-top fillet R${fmt(R)} mm: cylinder axis does not measure a straight span`;
+            } else {
+              let ux = ax[0]! / axLen;
+              let uy = ax[1]! / axLen;
+              // Opening line segment parallel to the axis
+              // at R/2 from the fillet face centre.
+              const fc = cylCands[0]!.face;
+              const fcx = (fc.bbox.xmin + fc.bbox.xmax) / 2;
+              const fcy = (fc.bbox.ymin + fc.bbox.ymax) / 2;
+              let bestSeg: { p1: Pt; p2: Pt } | null = null;
+              let bestErr = Infinity;
+              for (const sg of segs) {
+                if (sg.kind !== "line") continue;
+                const dx = sg.p2.x - sg.p1.x;
+                const dy = sg.p2.y - sg.p1.y;
+                const len = Math.hypot(dx, dy);
+                if (len < 1) continue;
+                if (Math.abs((dx * uy - dy * ux) / len) > 0.02) continue;
+                const mx = (sg.p1.x + sg.p2.x) / 2;
+                const my = (sg.p1.y + sg.p2.y) / 2;
+                const err = Math.abs(Math.hypot(mx - fcx, my - fcy) - R / 2);
+                if (err < bestErr) { bestErr = err; bestSeg = sg; }
+              }
+              if (!bestSeg || bestErr > 0.35) {
+                measureWhy =
+                  `partial pocket-top fillet R${fmt(R)} mm: no opening contour segment measures the straight span ` +
+                  `(ledge/blend termination or another feature moves the outline) — not flown`;
+              } else {
+                // Inward normal: from the span toward the
+                // opening interior.
+                let nx = -uy;
+                let ny = ux;
+                const mx = (bestSeg.p1.x + bestSeg.p2.x) / 2;
+                const my = (bestSeg.p1.y + bestSeg.p2.y) / 2;
+                if (!pointInPolygon(mx + nx * R, my + ny * R, poly) &&
+                    pointInPolygon(mx - nx * R, my - ny * R, poly)) {
+                  nx = -nx; ny = -ny;
+                }
+                // Order endpoints so the normal is the
+                // left normal of the span direction.
+                let e1 = bestSeg.p1;
+                let e2 = bestSeg.p2;
+                ux = e2.x - e1.x;
+                uy = e2.y - e1.y;
+                const spanLen = Math.hypot(ux, uy);
+                ux /= spanLen; uy /= spanLen;
+                if (ux * ny - uy * nx < 0) {
+                  [e1, e2] = [e2, e1];
+                  ux = -ux; uy = -uy;
+                }
+                // Pocket ownership: a wall edge parallel
+                // to the span, R inward, overlapping it.
+                // Deepest first: the rebate strip at the
+                // band floor also carries a matching edge
+                // at depth R — the real pocket owns it.
+                for (const pk of [...pockets].sort((a, b) => b.depth - a.depth)) {
+                  if (pk.suppressed || !pk.poly.length) continue;
+                  for (const sg of pk.segs) {
+                    if (sg.kind !== "line") continue;
+                    const dx = sg.p2.x - sg.p1.x;
+                    const dy = sg.p2.y - sg.p1.y;
+                    const len = Math.hypot(dx, dy);
+                    if (len < 1) continue;
+                    if (Math.abs((dx * uy - dy * ux) / len) > 0.02) continue;
+                    const off = (sg.p1.x - e1.x) * nx + (sg.p1.y - e1.y) * ny;
+                    if (Math.abs(off - R) > 0.2) continue;
+                    const t0 = Math.min(
+                      (sg.p1.x - e1.x) * ux + (sg.p1.y - e1.y) * uy,
+                      (sg.p2.x - e1.x) * ux + (sg.p2.y - e1.y) * uy);
+                    const t1 = Math.max(
+                      (sg.p1.x - e1.x) * ux + (sg.p1.y - e1.y) * uy,
+                      (sg.p2.x - e1.x) * ux + (sg.p2.y - e1.y) * uy);
+                    if (t1 < 0 || t0 > spanLen) continue;
+                    pocket = pk;
+                    const wallT0 = t0;
+                    const wallT1 = t1;
+                    const term: [string, string] = [
+                      0 <= wallT0 + R + 0.2 ? "corner" : "step",
+                      spanLen >= wallT1 - R - 0.2 ? "corner" : "step",
+                    ];
+                    clearance = Math.max(0, ...pk.poly.map(
+                      (pt) => (pt.x - sg.p1.x) * nx + (pt.y - sg.p1.y) * ny));
+                    depth = pk.depth;
+                    partial = {
+                      kind: "straight",
+                      span_length_mm: pyRound(spanLen, 3),
+                      endpoints_mm: [
+                        [pyRound(e1.x, 3) + 0, pyRound(e1.y, 3) + 0],
+                        [pyRound(e2.x, 3) + 0, pyRound(e2.y, 3) + 0],
+                      ],
+                      normal_mm: [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0],
+                      termination: term,
+                    };
+                    kind = "pocket_top";
+                    break;
+                  }
+                  if (partial) break;
+                }
+                if (!partial) {
+                  measureWhy =
+                    `partial pocket-top fillet R${fmt(R)} mm: span (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}) ` +
+                    `matches no pocket wall edge R inward — no wall-band ownership decomposed, not flown`;
+                }
+              }
+            }
+          } else if (torusCands.length === 1 && !cylCands.length && !sphereCands.length) {
+            const info = infoOf(torusCands[0]!.face);
+            const sd = kernel.surfaceData(torusCands[0]!.face.handle);
+            const contourR = info?.majorRadius;
+            if (sd.kind !== "torus" || typeof contourR !== "number") {
+              measureWhy = `partial internal-edge fillet R${fmt(R)} mm: torus centre does not measure an arc span`;
+            } else {
+              const cx = sd.location.x;
+              const cy = sd.location.y;
+              const wallR = contourR - R;
+              const arcSeg = segs.find(
+                (sg) => sg.kind === "arc" &&
+                  Math.abs(sg.c.x - cx) <= 0.2 && Math.abs(sg.c.y - cy) <= 0.2 &&
+                  Math.abs(sg.r - contourR) <= 0.2,
+              );
+              if (!arcSeg || arcSeg.kind !== "arc" || !(wallR > 0)) {
+                measureWhy =
+                  `partial internal-edge fillet R${fmt(R)} mm: no opening arc segment measures the torus span ` +
+                  `(ledge/blend termination or another feature moves the outline) — not flown`;
+              } else {
+                // Sweep direction from face area: the
+                // torus patch area prices the swept span.
+                const ccwSweep = pyMod(arcSeg.a1 - arcSeg.a0, 360);
+                const areaFor = (sweepDeg: number) =>
+                  contourR * ((sweepDeg * Math.PI) / 180) *
+                  ((Math.PI / 2) * R) * (1 - R / (2 * contourR));
+                const ccw = Math.abs(areaFor(ccwSweep) - faceAreaP) <=
+                  Math.abs(areaFor(360 - ccwSweep) - faceAreaP);
+                const sweep = ccw ? ccwSweep : 360 - ccwSweep;
+                const start = ccw ? arcSeg.a0 : arcSeg.a1;
+                const end = ccw ? arcSeg.a1 : arcSeg.a0;
+                const ptAt = (a: number): [number, number] => [
+                  pyRound(cx + contourR * Math.cos((a * Math.PI) / 180), 3) + 0,
+                  pyRound(cy + contourR * Math.sin((a * Math.PI) / 180), 3) + 0,
+                ];
+                const endpoints: [[number, number], [number, number]] =
+                  [ptAt(start), ptAt(end)];
+                const flatAt = (e: [number, number]) => segs.some(
+                  (sg) => sg.kind === "line" &&
+                    (Math.hypot(sg.p1.x - e[0], sg.p1.y - e[1]) <= 0.2 ||
+                     Math.hypot(sg.p2.x - e[0], sg.p2.y - e[1]) <= 0.2));
+                if (!flatAt(endpoints[0]) || !flatAt(endpoints[1])) {
+                  measureWhy =
+                    `partial internal-edge fillet R${fmt(R)} mm arc span does not terminate in flat radial steps ` +
+                    `(ledge/blend termination) — not flown; hand-router / hand post work stands`;
+                } else {
+                  hole = holes.find(
+                    (h) => Math.abs(h.cx - cx) <= 0.2 &&
+                      Math.abs(h.cy - cy) <= 0.2 &&
+                      Math.abs(h.dia - 2 * wallR) <= 0.2,
+                  );
+                  if (hole) {
+                    kind = "hole";
+                    through = Math.abs(hole.z0 - zmin) <= 0.05;
+                    depth = through ? thickness : zmax - hole.z0;
+                    clearance = hole.dia;
+                  } else {
+                    pocket = pockets.find(
+                      (pk) => !pk.suppressed && pk.poly.length &&
+                        pk.segs.some((sg) => sg.kind === "circle" &&
+                          Math.abs(sg.c.x - cx) <= 0.2 &&
+                          Math.abs(sg.c.y - cy) <= 0.2 &&
+                          Math.abs(sg.r - wallR) <= 0.2),
+                    );
+                    if (pocket) {
+                      kind = "pocket_top";
+                      depth = pocket.depth;
+                      clearance = 2 * wallR;
+                    }
+                  }
+                  if (!kind) {
+                    measureWhy =
+                      `partial internal-edge fillet R${fmt(R)} mm arc span at (${fmt(cx)},${fmt(cy)}) contour R${fmt(contourR)} ` +
+                      `matches no pocket outline or hole wall — no wall-band ownership decomposed, not flown`;
+                  } else {
+                    partial = {
+                      kind: "arc",
+                      span_length_mm: pyRound(
+                        contourR * ((sweep * Math.PI) / 180), 3),
+                      endpoints_mm: endpoints,
+                      termination: ["flat", "flat"],
+                      centre_mm: [pyRound(cx, 3) + 0, pyRound(cy, 3) + 0],
+                      contour_radius_mm: pyRound(contourR, 3),
+                      wall_radius_mm: pyRound(wallR, 3),
+                      start_angle_deg: pyRound(pyMod(start, 360), 3) + 0,
+                      end_angle_deg: pyRound(pyMod(end, 360), 3) + 0,
+                      sweep_deg: pyRound(sweep, 3),
+                      ccw,
+                    };
+                  }
+                }
+              }
+            }
+          } else {
+            measureWhy =
+              `partial internal-edge fillet R${fmt(R)} mm carries ${cylCands.length} straight / ` +
+              `${torusCands.length} arc / ${sphereCands.length} corner span face(s) — multiple or mixed partial spans ` +
+              `are not flown in this slice; hand-router / hand post work stands`;
+          }
+          if (!partial || !kind) {
+            if (faceAreaP >= 0.7 * expectAreaP) {
+              // Near-ring coverage: the full-ring path
+              // below owns the disposition.
+            } else {
+              ambiguous(measureWhy ??
+                `partial internal-edge fillet R${fmt(R)} mm span does not measure cleanly — not flown`);
+              continue;
+            }
+          } else {
+            // Corrections where the span owns the
+            // artifacts, whether flown or not.
+            const notes: string[] = [];
+            if (pocket) {
+              let rebate = 0;
+              for (const pk of pockets) {
+                if (pk === pocket || !pk.poly.length) continue;
+                if (Math.abs(pk.z - (zmax - R)) > 0.06) continue;
+                const owned = pk.poly.every(
+                  (pt) =>
+                    (pointInPolygon(pt.x, pt.y, poly) ||
+                      distToClassSegs(pt, segs) <= 0.2) &&
+                    distToClassSegs(pt, segs) <= R + 0.4,
+                );
+                if (!owned) continue;
+                if (!pk.suppressed) pk.suppressed = true;
+                const flagPrefix =
+                  `POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z ${fmt(pk.z)}, depth ${fmt(pk.depth)}`;
+                const fi = flags.findIndex((f) => f.startsWith(flagPrefix));
+                if (fi >= 0) flags.splice(fi, 1);
+                rebate++;
+              }
+              if (rebate) {
+                notes.push(`${rebate} rebate pocket floor patch(es) at the roundover band suppressed (fillet band, not a pocket)`);
+              }
+              for (const cand of mergedCandidates) {
+                if (cand.recovered) continue;
+                const far = Math.max(0, ...cand.poly
+                  .filter((pt) => !pointInPolygon(pt.x, pt.y, pocket.poly))
+                  .map((pt) => distToClassSegs(pt, pocket.segs)));
+                const candBb = [
+                  Math.min(...cand.poly.map((pt) => pt.x)),
+                  Math.min(...cand.poly.map((pt) => pt.y)),
+                  Math.max(...cand.poly.map((pt) => pt.x)),
+                  Math.max(...cand.poly.map((pt) => pt.y)),
+                ];
+                const pocketBb = segsBbox(pocket.segs);
+                const bboxExpand = Math.max(
+                  pocketBb[0] - candBb[0], pocketBb[1] - candBb[1],
+                  candBb[2] - pocketBb[2], candBb[3] - pocketBb[3],
+                );
+                if (far > R * Math.SQRT2 + 0.2 || bboxExpand > R + 0.2) continue;
+                const fi = flags.findIndex(
+                  (f) =>
+                    f.startsWith("THROUGH FEATURE MERGED WITH POCKET:") &&
+                    f.includes(fmtPct(cand.farFrac)),
+                );
+                if (fi >= 0) flags.splice(fi, 1);
+                cand.recovered = true;
+                notes.push("merged-opening flag consumed (opening expansion is the partial fillet span)");
+              }
+              let vcarveArtifacts = 0;
+              for (let i = flags.length - 1; i >= 0; i--) {
+                if (flags[i]!.startsWith(
+                  `vcarve_ambiguous: tapered-wall pocket floor Z ${fmt(zmax - R)}`,
+                )) {
+                  flags.splice(i, 1);
+                  vcarveArtifacts++;
+                }
+              }
+              if (vcarveArtifacts) {
+                notes.push(`${vcarveArtifacts} tapered-wall v-carve artifact(s) at the band floor consumed (sphere corners)`);
+              }
+            }
+            if (hole) {
+              if (through && hole.kind !== "thru") {
+                hole.kind = "thru";
+                hole.z1 = zmax;
+                notes.push("hole corrected to thru at the wall diameter (drills from the top)");
+              }
+              for (let i = throughCuts.length - 1; i >= 0; i--) {
+                const tcBb = [
+                  Math.min(...throughCuts[i]!.poly.map((pt) => pt.x)),
+                  Math.min(...throughCuts[i]!.poly.map((pt) => pt.y)),
+                  Math.max(...throughCuts[i]!.poly.map((pt) => pt.x)),
+                  Math.max(...throughCuts[i]!.poly.map((pt) => pt.y)),
+                ];
+                if (Math.abs(tcBb[0] - ob[0]) <= 0.2 &&
+                    Math.abs(tcBb[1] - ob[1]) <= 0.2 &&
+                    Math.abs(tcBb[2] - ob[2]) <= 0.2 &&
+                    Math.abs(tcBb[3] - ob[3]) <= 0.2) {
+                  throughCuts.splice(i, 1);
+                  notes.push("spurious through-cut opening consumed (partial fillet span opening, hole drills at the wall)");
+                }
+              }
+            }
+            const spanText = partial.kind === "straight"
+              ? `span (${fmt(partial.endpoints_mm[0][0])},${fmt(partial.endpoints_mm[0][1])})-` +
+                `(${fmt(partial.endpoints_mm[1][0])},${fmt(partial.endpoints_mm[1][1])}) length ${fmt(partial.span_length_mm)} mm`
+              : `arc span centre (${fmt(partial.centre_mm![0])},${fmt(partial.centre_mm![1])}) ` +
+                `contour R${fmt(partial.contour_radius_mm!)} wall R${fmt(partial.wall_radius_mm!)} ` +
+                `sweep ${fmt(partial.sweep_deg!)} deg length ${fmt(partial.span_length_mm)} mm`;
+            const measured =
+              `partial ${kind === "hole" ? "hole-edge" : "pocket-top"} roundover R${fmt(R)} mm ` +
+              `(${cands.length} fillet face(s)), ${spanText}, ` +
+              `termination ${partial.termination[0]}/${partial.termination[1]}, sharp remainder uncut, ` +
+              `depth ${fmt(depth)} mm, interior clearance ${fmt(clearance)} mm` +
+              (notes.length ? `, ${notes.join(", ")}` : "");
+            const handRemedy = kind === "hole"
+              ? "break the edge by hand"
+              : "round over with a handheld router";
+            if (depth <= R + 0.05) {
+              ambiguous(
+                `${measured} — radius reaches past the ${kind === "hole" ? "hole bottom" : "pocket floor"} ` +
+                  `(depth ${fmt(depth)} mm), no vertical wall band — not a partial roundover a contour family flies; redesign or hand work`,
+              );
+              continue;
+            }
+            const ball = selectBall();
+            if (ball === null) {
+              notFlown(
+                measured,
+                `no ball-nose named in config and none in the tool crib — name one in config ` +
+                  `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
+                  `a partial internal span flies ball-nose only, never a radius bit or V-bit)`,
+              );
+              continue;
+            }
+            const rb = ball.dia / 2;
+            const minSpan = partialRoundoverMinSpanMm({
+              radiusMm: R, ballDiaMm: ball.dia,
+            });
+            if (partial.span_length_mm < minSpan - 1e-9) {
+              notFlown(
+                measured,
+                `span ${fmt(partial.span_length_mm)} mm is too short for ball entry/exit feather ` +
+                  `(feather zones need ${fmt(minSpan)} mm with a ${fmt(ball.dia)} mm ball) — ` +
+                  `use a smaller ball or ${handRemedy}`,
+              );
+              continue;
+            }
+            if (!through && depth < R + rb - 1e-9) {
+              notFlown(
+                measured,
+                `the ball groove reaches the ${kind === "hole" ? "hole bottom" : "pocket floor"}: depth ${fmt(depth)} mm < ` +
+                  `R${fmt(R)} + ball radius ${fmt(rb)} mm — use a smaller ball (dia <= ${fmt(2 * Math.max(0, depth - R))} mm) ` +
+                  `or ${handRemedy}`,
+              );
+              continue;
+            }
+            if (clearance <= ball.dia + 1e-9) {
+              notFlown(
+                measured,
+                `narrow ${kind === "hole" ? "hole" : "pocket"}: the ball groove reaches the opposite wall ` +
+                  `(interior clearance ${fmt(clearance)} mm <= ball dia ${fmt(ball.dia)} mm) — ` +
+                  `use a smaller ball (dia < ${fmt(clearance)} mm) or ${handRemedy}`,
+              );
+              continue;
+            }
+            const priced = roundoverPassCount(R, ball.dia, scallopMm);
+            if (priced === null || priced.passes > 361) {
+              notFlown(
+                measured,
+                `scallop target ${fmt(scallopMm)} mm prices ${priced?.passes ?? "an unusable number of"} passes ` +
+                  `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`,
+              );
+              continue;
+            }
+            let layerName = kind === "hole"
+              ? `ROUNDOVER_HOLE_R${fmt(R)}`
+              : `ROUNDOVER_POCKET_R${fmt(R)}`;
+            if (roundoverDetections.some((d) => d.layerName === layerName)) {
+              layerName += `_X${fmt((ob[0] + ob[2]) / 2)}_Y${fmt((ob[1] + ob[3]) / 2)}`;
+            }
+            roundoverDetections.push({
+              edge: kind,
+              segs,
+              poly,
+              radiusMm: R,
+              route: "ball-nose",
+              ballDiaMm: ball.dia,
+              bitRadiusMm: 0,
+              bitDiaMm: 0,
+              radiusTolMm: radiusTol,
+              depthMm: R + ball.dia / 2,
+              scallopMm,
+              passes: priced.passes,
+              stepoverMm: priced.stepoverMm,
+              toolSource: ball.source,
+              layerName,
+              internalDepthMm: depth,
+              clearanceMm: clearance,
+              ...(through ? { through: true } : {}),
+              partial,
+            });
+            for (const c of cands) roundoverFaces.add(c.face);
+            for (const f of bandFaces) roundoverFaces.add(f);
+            flags.push(
+              `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
+                `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
+                `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), ` +
+                `flown over exactly the measured partial span with feathered entry/exit after the ` +
+                `${kind === "hole" ? "drill" : "pocket"} and before the profile, never extended past the span endpoints; ` +
+                `scallop and termination residual decomposed in sim extra/envelope ` +
+                `(opt out with config roundover.fly=false)`,
+            );
+            continue;
+          }
+        }
+          }
         const wall = expandPocketOutline(segs, poly, -R);
         if (wall === null) {
           // A partial-edge fillet's opening (filleted
@@ -15364,7 +15839,9 @@ async function classifySolid(
           area_mm2: Math.abs(polyArea(det.poly)),
           min_width_mm: Math.min(ob[2] - ob[0], ob[3] - ob[1]),
           depth_mm: pyRound(det.depthMm, 3),
-          perimeter_mm: segsPerimeter(det.segs),
+          perimeter_mm: det.partial
+            ? det.partial.span_length_mm
+            : segsPerimeter(det.segs),
           bbox_mm: ob,
           loop_count: 1,
           roundover: {
@@ -15383,7 +15860,9 @@ async function classifySolid(
             passes: det.passes,
             stepover_mm: pyRound(det.stepoverMm, 3),
             contour_source:
-              det.edge === "pocket_top"
+              det.partial
+                ? `partial ${det.partial.kind} ${det.edge === "hole" ? "hole-edge" : "pocket-top"} span measured from the solid`
+                : det.edge === "pocket_top"
                 ? "top face inner wire (pocket opening)"
                 : det.edge === "hole"
                   ? "top face inner wire (hole opening)"
@@ -15406,6 +15885,7 @@ async function classifySolid(
               : {}),
             ...(det.through ? { through: true } : {}),
             ...(det.routeChoice ? { route_choice: det.routeChoice } : {}),
+            ...(det.partial ? { partial: det.partial } : {}),
           },
         },
       },

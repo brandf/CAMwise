@@ -26671,8 +26671,16 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   // instead of growing (floored at a point pass).
   // Island-top offsets outward like the outer edge.
   const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" || rec?.edge === "bottom_pocket_top" || rec?.edge === "bottom_hole";
-  const meanPerim = Math.max(
-    0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
+  // Partial span (v428partialinternalroundover):
+  // perimeter_mm is the span length; straight axis
+  // shortens by the offset at both feather ends, arc
+  // axis shrinks by sweep x offset.
+  const meanPerim = rec?.partial
+    ? Math.max(0, perim - (rec.partial.kind === "arc"
+        ? ((rec.partial.sweep_deg ?? 0) * Math.PI / 180) * meanOffset
+        : 2 * meanOffset))
+    : Math.max(
+        0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
   return (
     passes * (meanPerim / feed +
       (gap + meanTipDepth) / plunge +

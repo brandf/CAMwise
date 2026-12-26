@@ -425,15 +425,18 @@ describe("pocket/hole roundover detection (v428pocketholeroundover)", () => {
     expect(flag!.toLowerCase()).toMatch(/depth|wall band|floor/);
   }, 60_000);
 
-  test("partial pocket-top fillet: ambiguous named, rebate strip suppressed, post stands", async () => {
+  test("partial pocket-top fillet: span flown (v428partialinternalroundover), rebate suppressed, post consumed", async () => {
     const { man } = await classify("pocketPartialSouth", FLY);
-    expect(roundLayers(man).length).toBe(0);
-    const flag = flagWith(man, "roundover_ambiguous");
+    const ros = roundLayers(man);
+    expect(ros.length).toBe(1);
+    expect(ros[0]!.est.roundover.partial.kind).toBe("straight");
+    expect(ros[0]!.est.roundover.partial.span_length_mm).toBeCloseTo(44, 2);
+    const flag = flagWith(man, "roundover_detected");
     expect(flag).toBeDefined();
-    expect(flag!.toLowerCase()).toMatch(/partial|ring/);
+    expect(flag!.toLowerCase()).toContain("partial");
     expect(layerNames(man)).not.toContain("POCKET_D2.00");
     expect(layerNames(man)).toContain("POCKET_D6.00");
-    expect(man.post_process.some((p) => p.method === "hand_router")).toBe(true);
+    expect(man.post_process.some((p) => p.method === "hand_router")).toBe(false);
   }, 60_000);
 
   test("countersink cone control: countersink-owned, never a roundover", async () => {

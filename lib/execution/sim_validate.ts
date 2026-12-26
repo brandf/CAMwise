@@ -61,7 +61,7 @@ import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2035,12 +2035,18 @@ export function buildStockOverlay(
             if (inside !== internalVoid) continue;
             const p = { x: cx, y: cy };
             let dMin = Infinity;
-            for (let li = 0; li < l.loops.length; li++) {
-              const loop = l.loops[li]!;
-              if (!loop.closed) continue;
-              const d = distIndex[li]?.capped(p, bandMm)
-                ?? distToLoopExact(p, loop);
-              if (d < dMin) dMin = d;
+            if (rec.partial) {
+              // Partial span: void only around the
+              // measured span, sharp remainder stands.
+              dMin = partialRoundoverSpanDistanceMm(rec.partial, p);
+            } else {
+              for (let li = 0; li < l.loops.length; li++) {
+                const loop = l.loops[li]!;
+                if (!loop.closed) continue;
+                const d = distIndex[li]?.capped(p, bandMm)
+                  ?? distToLoopExact(p, loop);
+                if (d < dMin) dMin = d;
+              }
             }
             if (dMin > bandMm) continue;
             // Same horizontal sampling allowance as
@@ -2122,6 +2128,17 @@ export function buildStockOverlay(
                     rec.radius_mm + (rec.ball_dia_mm ?? 0)))
                 ? rec.radius_mm
                 : 0;
+              // Partial termination feather residual near
+              // span endpoints: the lifted feather + sharp
+              // corner wedge can stand the full pocket
+              // depth in the endpoint capsule — decomposed
+              // by name, bounded by the measured depth.
+              const termResidual = rec.partial &&
+                  rec.partial.endpoints_mm.some((e) =>
+                    Math.hypot(cx - e[0], cy - e[1]) <
+                      rec.radius_mm + (rec.ball_dia_mm ?? 0))
+                ? (rec.depth_mm ?? rec.radius_mm)
+                : 0;
               // Island-top groove envelope beyond the wall
               // stands above the pocket floor (z_top -
               // island height): that residual is the ball
@@ -2130,8 +2147,18 @@ export function buildStockOverlay(
                   typeof rec.depth_mm === "number"
                 ? Math.max(0, lo - (l.z_top_mm - rec.depth_mm))
                 : 0;
+              // Partial span: the flown ball envelope
+              // stands above the design-arc void floor by
+              // envelope(d)-lo (tangent/groove residual of
+              // the measured span + plan tool) — decomposed
+              // by name, never a guessed allowance.
+              const partialEnvResidual = rec.partial
+                ? Math.max(0, envelope(dMin, l.z_top_mm) - lo)
+                : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
-                0, sLo - lo + rec.scallop_mm, grooveResidual) + cornerResidual;
+                0, sLo - lo + rec.scallop_mm, grooveResidual,
+                partialEnvResidual) +
+                Math.max(cornerResidual, termResidual);
             }
           }
         }

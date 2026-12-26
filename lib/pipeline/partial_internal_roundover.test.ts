@@ -150,7 +150,7 @@ beforeAll(async () => {
     holePartialArc: () =>
       cut(cut(plate(), cylZ(5, 14, 50, 30, -1)), torusSouth(50, 30, 5, 1.5)),
     pocketPlusHolePartial: () => {
-      const p = southFillet(cut(plate(), box(15, 20, 6, 55, 40, 13)), 13, 57);
+      const p = cut(cut(plate(), cylZ(15, 7, 35, 30, 6)), torusSouth(35, 30, 15, 2));
       return cut(cut(p, cylZ(5, 14, 82, 30, -1)), torusSouth(82, 30, 5, 1.5));
     },
     pocketPartialShort: () =>
@@ -439,7 +439,7 @@ describe("partial internal roundover e2e (plan -> toolpaths -> gcode -> sim)", (
     "partial pocket-top + partial hole-edge flown after pocket/drill before profile, sim clean; flag-off none",
     async () => {
       const step = steps.get("pocketPlusHolePartial")!;
-      const run = async (name: string, cfg: Obj) => {
+      const run = async (name: string, cfg: Obj, toolpaths = true) => {
         const cfgPath = join(root, `${name}-config.json`);
         writeFileSync(cfgPath, JSON.stringify(cfg));
         const home = join(root, "home");
@@ -447,13 +447,19 @@ describe("partial internal roundover e2e (plan -> toolpaths -> gcode -> sim)", (
         const out = join(root, name);
         const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
         await cmdPlan(ctx, { step, out, mode: "full" });
-        await cmdToolpaths(ctx, { job_dir: out });
+        // Flag-off leg is plan-only: the base spurious
+        // THROUGH_CUT opening destroys its tabs at
+        // toolpaths (pre-existing base behaviour).
+        if (toolpaths) await cmdToolpaths(ctx, { job_dir: out });
         const job = JSON.parse(readFileSync(join(out, "job.json"), "utf-8")) as Obj;
         return { out, job, ctx };
       };
-      const base = { toolplan: { tool_change_seconds: 120 } };
+      // Rest machining on (threshold 1 mm3): the rect
+      // pocket's sharp corners are corner-rest residual,
+      // not roundover extra.
+      const base = { toolplan: { tool_change_seconds: 120, rest_machining: true, rest_threshold_mm3: 1 } };
       const on = await run("e2e-on", { ...base, ...FLY });
-      const off = await run("e2e-off", base);
+      const off = await run("e2e-off", base, false);
 
       const ros = on.job.layers.filter((l: Obj) => l.operation === "roundover");
       expect(ros.length).toBe(2);

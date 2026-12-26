@@ -29,7 +29,7 @@ import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, 
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
-import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PartialChamferSpan, PocketNotch } from "../geometry/index.ts";
+import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -2749,6 +2749,16 @@ export interface LayerEstimate {
       radius_bit_est_seconds?: number;
       prefer?: "radius-bit" | "ball-nose";
     };
+    /** Partial internal span (v428partialinternal-
+     * roundover): present only when the measured
+     * pocket-top/hole-edge fillet runs part of the ring.
+     * The span record (straight endpoints+inward normal
+     * or arc centre/radii/angles/sweep, terminations)
+     * is the single definition classifier, generator,
+     * geometry plausibility and sim validate; passes fly
+     * exactly it, feathered, never the sharp remainder.
+     * Ball-nose only. Absent = full ring. */
+    partial?: PartialRoundoverSpan;
   };
   /** V-carve inlay pair (v428inlaypair): present only on the
    * paired female/male layers an opt-in config

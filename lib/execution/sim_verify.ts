@@ -75,9 +75,9 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
-import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
 import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, throwIfCancelled } from "../model/index.ts";
@@ -714,6 +714,7 @@ export function fillRoundover(
   inside = false,
   radiusBit?: { radius_mm: number; dia_mm: number },
   edge?: string,
+  partial?: PartialRoundoverSpan,
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   if (!(radiusMm > 0)) return;
@@ -751,7 +752,13 @@ export function fillRoundover(
         continue;
       }
       if (insideCrossings(crossings, x) !== inside) continue;
-      const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
+      // Partial span (v428partialinternalroundover):
+      // design/envelope coordinate is distance to the
+      // measured span, never the whole ring — the sharp
+      // remainder keeps its intended floor.
+      const d = partial
+        ? partialRoundoverSpanDistanceMm(partial, { x, y })
+        : index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
       if (d > bandMm) continue;
       // Horizontal sampling allowance: design arc and
       // ball envelope are near-vertical at s=R / groove
@@ -2040,6 +2047,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 grid, F, loop, loopPtsFineList[li]!,
                 rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
                 internal, isBit ? rec.radius_bit : undefined, rec.edge,
+                rec.partial,
               );
             });
             const cand: { p: Pt; floor: number; dMin: number }[] = [];
@@ -2064,11 +2072,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 }
                 if (inside !== internal) continue;
                 let dMin = Infinity;
-                for (let li = 0; li < jl.loops.length; li++) {
-                  if (!jl.loops[li]!.closed || skipped.has(li)) continue;
-                  const d = exactIndex[li]?.capped(p, rec.radius_mm)
-                    ?? distToLoopExact(p, jl.loops[li]!);
-                  if (d < dMin) dMin = d;
+                if (rec.partial) {
+                  dMin = partialRoundoverSpanDistanceMm(rec.partial, p);
+                } else {
+                  for (let li = 0; li < jl.loops.length; li++) {
+                    if (!jl.loops[li]!.closed || skipped.has(li)) continue;
+                    const d = exactIndex[li]?.capped(p, rec.radius_mm)
+                      ?? distToLoopExact(p, jl.loops[li]!);
+                    if (d < dMin) dMin = d;
+                  }
                 }
                 // Mid-band probes both routes; the form
                 // route also probes toward the tangent
@@ -2088,6 +2100,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
                       rec.radius_mm +
                         (rec.ball_dia_mm ?? rec.radius_bit?.dia_mm ?? 0) / 2))) continue;
+                // Partial termination feather residual is
+                // decomposed extra, not a probe failure.
+                if (rec.partial && rec.partial.endpoints_mm.some((e) =>
+                  Math.hypot(p.x - e[0], p.y - e[1]) <
+                    rec.radius_mm + (rec.ball_dia_mm ?? 0) / 2)) continue;
                 const expFloor = rec.edge === "pocket_floor"
                   ? zTop - Math.sqrt(Math.max(0,
                       rec.radius_mm * rec.radius_mm -

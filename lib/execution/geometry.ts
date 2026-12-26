@@ -49,8 +49,8 @@ import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Loop, FinishSurface, PartialChamferSpan } from "../geometry/index.ts";
-import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
+import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
@@ -186,6 +186,9 @@ export type JobLayerGeometry = {
     route?: "ball-nose" | "radius-bit";
     radius_bit?: { radius_mm: number; dia_mm: number };
     radius_tolerance_mm?: number;
+    /** Partial internal span (v428partialinternal-
+     * roundover), validated against the opening loop. */
+    partial?: PartialRoundoverSpan;
   };
 };
 
@@ -522,7 +525,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
         route?: unknown;
         radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
-        radius_tolerance_mm?: unknown;
+        radius_tolerance_mm?: unknown; partial?: unknown;
       };
     } | null;
     // Chamfer record plausibility (v428chamferdetect):
@@ -777,7 +780,28 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             (roRaw.through === undefined &&
               roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9)))
     );
-    const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && roFloorIslandOk && (roBallOk || roBitOk)
+    // Partial internal span (v428partialinternal-
+    // roundover): ball-only pocket-top/hole-edge, span
+    // structurally valid against R/ball and lying on
+    // the opening loop — an over-extended/wrong-R span
+    // drops the whole record (sim fails by name).
+    const roPartialChecked = roRaw?.partial !== undefined &&
+        typeof roRaw?.radius_mm === "number" &&
+        typeof roRaw?.ball_dia_mm === "number"
+      ? validatePartialRoundoverSpan(roRaw.partial, {
+          radiusMm: roRaw.radius_mm, ballDiaMm: roRaw.ball_dia_mm,
+        })
+      : null;
+    const roPartial = roPartialChecked && "span" in roPartialChecked
+      ? roPartialChecked.span
+      : undefined;
+    const roPartialOk = roRaw?.partial === undefined || (
+      (roRaw.edge === "pocket_top" || roRaw.edge === "hole") &&
+      roBallOk && !roBitOk && roPartial !== undefined &&
+      cutLoops.length === 1 && cutLoops[0]!.closed &&
+      partialRoundoverContourError(roPartial, cutLoops[0]!) === null
+    );
+    const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && roFloorIslandOk && roPartialOk && (roBallOk || roBitOk)
       ? {
           radius_mm: roRaw!.radius_mm as number,
           ...(roBitOk
@@ -806,6 +830,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
                 ...(roRaw!.through === true ? { through: true } : {}),
               }
             : {}),
+          ...(roPartial ? { partial: roPartial } : {}),
         }
       : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;

@@ -2233,6 +2233,53 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           }
           L.est = { ...L.est, chamfer_edge: next as never };
         }
+        // The partial roundover span's absolute XY
+        // (endpoints, arc centre) moves with the part
+        // (v428partialinternalroundover), like the
+        // chamfer partial above: generator/sim validate
+        // the span against the sheet-frame opening.
+        if (L.est.roundover?.partial !== undefined) {
+          const ro = L.est.roundover as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const partial = ro.partial as Record<string, unknown>;
+          if (partial && typeof partial === "object") {
+            const np: Record<string, unknown> = { ...partial };
+            if (
+              Array.isArray(partial.endpoints_mm) &&
+              partial.endpoints_mm.length === 2 &&
+              partial.endpoints_mm.every(finitePair)
+            ) {
+              np.endpoints_mm = (partial.endpoints_mm as [number, number][]).map(
+                ([x, y]) => {
+                  const [mx, my] = pt(x, y);
+                  return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                },
+              );
+            }
+            if (finitePair(partial.centre_mm)) {
+              const [cx, cy] = pt(partial.centre_mm[0], partial.centre_mm[1]);
+              np.centre_mm = [pyRound(cx, 3) + 0, pyRound(cy, 3) + 0];
+            }
+            if (finitePair(partial.normal_mm) && T !== null) {
+              const [nx, ny] = T.direction(partial.normal_mm[0], partial.normal_mm[1]);
+              np.normal_mm = [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0];
+            }
+            if (rot !== 0) {
+              for (const key of ["start_angle_deg", "end_angle_deg"] as const) {
+                const v = partial[key];
+                if (typeof v === "number" && Number.isFinite(v)) {
+                  np[key] = pyRound(((v + rot) % 360 + 360) % 360, 3) + 0;
+                }
+              }
+            }
+            L.est = {
+              ...L.est,
+              roundover: { ...ro, partial: np } as never,
+            };
+          }
+        }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the

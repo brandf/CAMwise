@@ -102,9 +102,11 @@ import {
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
   validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
+  validatePartialRoundoverSpan, partialRoundoverContourError,
+  partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths, finishBoundarySummary, finishConstantScallopSummary, validateFinishBoundary, validateFinishConstantScallop, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
-import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 
 // F13 step-boundary overcut: the geometry core lives in
 // lib/geometry/step_overcut.ts (shared with the planner's manifest
@@ -5781,7 +5783,7 @@ export function buildRoundover(
     passes?: unknown; stepover_mm?: unknown; edge?: unknown;
     depth_mm?: unknown; clearance_mm?: unknown; through?: unknown;
     route?: unknown; radius_bit?: { radius_mm?: unknown; dia_mm?: unknown };
-    radius_tolerance_mm?: unknown;
+    radius_tolerance_mm?: unknown; partial?: unknown;
   } | undefined;
   if (
     rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
@@ -5897,6 +5899,12 @@ export function buildRoundover(
     return moves;
   };
   if (rec?.route === "radius-bit") {
+    if (rec?.partial !== undefined) {
+      fail(
+        "roundover_record_mismatch",
+        `Roundover layer ${layer.layer} pairs a partial internal span with the radius-bit route — a partial internal roundover flies ball-nose only; re-plan from the STEP`,
+      );
+    }
     if ((internalEdge && !bottomInternalEdge) ||
         rec?.edge === "pocket_floor" || rec?.edge === "island_top") {
       fail(
@@ -6084,9 +6092,108 @@ export function buildRoundover(
       );
     }
   }
+  // Partial internal span (v428partialinternal-
+  // roundover): validate the measured span against the
+  // record + opening contour, price neighbour/clamp
+  // groove reach from the span itself (a neighbour by
+  // the sharp remainder is safe; one inside the span
+  // groove reach would be cut), then fly each pass over
+  // exactly the span, feathered at the terminations.
+  let partialSpan: PartialRoundoverSpan | null = null;
+  if (rec?.partial !== undefined) {
+    if (rec?.edge !== "pocket_top" && rec?.edge !== "hole") {
+      fail(
+        "roundover_record_mismatch",
+        `Roundover layer ${layer.layer} carries a partial span on a ${JSON.stringify(rec?.edge)} edge — partial spans fly pocket-top/hole-edge only; re-plan from the STEP`,
+      );
+    }
+    const checked = validatePartialRoundoverSpan(rec.partial, {
+      radiusMm: radius, ballDiaMm: ballDia,
+    });
+    if ("error" in checked) {
+      fail(
+        "roundover_partial_span_mismatch",
+        `Roundover layer ${layer.layer}: ${checked.error} — refusing to fly a guessed partial span; re-plan from the STEP`,
+      );
+    }
+    partialSpan = checked.span;
+    const contourErr = partialRoundoverContourError(partialSpan, loops[0]!);
+    if (contourErr) {
+      fail(
+        "roundover_partial_span_mismatch",
+        `Roundover layer ${layer.layer}: ${contourErr} — refusing to fly a guessed partial span; re-plan from the STEP`,
+      );
+    }
+    if (partialSpan.kind === "straight") {
+      const [e1, e2] = partialSpan.endpoints_mm;
+      const [nx, ny] = partialSpan.normal_mm!;
+      const mid = { x: (e1[0] + e2[0]) / 2, y: (e1[1] + e2[1]) / 2 };
+      const contourPts = loopPoints(loops[0]!);
+      const inPt = { x: mid.x + nx * (radius / 2), y: mid.y + ny * (radius / 2) };
+      const outPt = { x: mid.x - nx * (radius / 2), y: mid.y - ny * (radius / 2) };
+      if (!pointInLoop(inPt, contourPts) || pointInLoop(outPt, contourPts)) {
+        fail(
+          "roundover_partial_span_mismatch",
+          `Roundover layer ${layer.layer}: partial span normal (${nx},${ny}) does not point into the opening — the ball axis would fly into the sharp remainder; refusing`,
+        );
+      }
+    }
+    const reach = grooveReach ?? radius + ballDia;
+    if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+      const contourPts = loopPoints(loops[0]!);
+      const inGroove = (pt: Pt): boolean =>
+        partialRoundoverSpanDistanceMm(partialSpan!, pt) < reach - 1e-9 &&
+        !pointInLoop(pt, contourPts);
+      for (const ko of ctx.keepOuts ?? []) {
+        if (ko.pts.some(inGroove)) {
+          fail("roundover_neighbour_collision", `Roundover layer ${layer.layer}: the ball groove reaches ${reach.toFixed(2)} mm from the partial span and neighbour part ${ko.name} stands inside that reach — move the parts apart, use a smaller ball, or round over by hand`);
+        }
+      }
+      for (const c of ctx.clamps ?? []) {
+        let hit = false;
+        for (let fx = -c.w / 2; fx <= c.w / 2 + 1e-9 && !hit; fx += Math.max(1, c.w / 8)) {
+          for (let fy = -c.d / 2; fy <= c.d / 2 + 1e-9 && !hit; fy += Math.max(1, c.d / 8)) {
+            if (inGroove({ x: c.x + fx, y: c.y + fy })) hit = true;
+          }
+        }
+        if (hit) {
+          fail("roundover_clamp_collision", `Roundover layer ${layer.layer}: the ball groove reaches ${reach.toFixed(2)} mm from the partial span and clamp ${c.id} at (${c.x},${c.y}) stands inside that reach — move the clamp in guides, use a smaller ball, or round over by hand`);
+        }
+      }
+    }
+  }
   const moves: Move[] = [];
   for (let i = 0; i < passes; i++) {
     const phi = passes === 1 ? Math.PI / 4 : (i / (passes - 1)) * (Math.PI / 2);
+    if (partialSpan) {
+      const offset = (radius + rb) * Math.sin(phi);
+      const zTipNominal = zTop - radius + (radius + rb) * Math.cos(phi) - rb;
+      const pts = partialRoundoverAxisPoints(partialSpan, offset);
+      // Entry/exit feather: lift the ball centre so its
+      // distance to the sharp-remainder solid (outside
+      // the opening, at/below the top face) stays >= rb
+      // — cap centre height at zTop+sqrt(rb^2-d^2) where
+      // d is the plan distance to the opening boundary.
+      // Mid-span the nominal locus already clears; near
+      // a termination the pass feathers out instead of
+      // gouging the sharp remainder.
+      const contourPts = loopPoints(loops[0]!);
+      const zTipAt = (q: Pt): number => {
+        const d = pointInLoop(q, contourPts)
+          ? distToLoopExact(q, loops[0]!)
+          : 0;
+        if (d >= rb) return zTipNominal;
+        const capTip = zTop + Math.sqrt(rb * rb - d * d) - rb;
+        return Math.max(zTipNominal, capTip);
+      };
+      const first = pts[0]!;
+      moves.push(mvRapid(first.x, first.y, clearanceZ));
+      moves.push(mvFeed(first.x, first.y, zTipAt(first)));
+      for (const q of pts.slice(1)) moves.push(mvFeed(q.x, q.y, zTipAt(q)));
+      const last = pts[pts.length - 1]!;
+      moves.push(mvRapid(last.x, last.y, clearanceZ));
+      continue;
+    }
     if (floorEdge) {
       // Concave locus (v428pocketfloorfillet): centre
       // inset R-(R-rb)cos(phi) from the wall contour,
@@ -6143,7 +6250,10 @@ export function buildRoundover(
         : islandEdge
           ? `passes offset outward from the island top contour into the pocket air, groove reaches ${(2 * rb).toFixed(2)} mm ` +
             `beyond the island wall (decomposed in sim extra/envelope)`
-          : internal
+          : partialSpan
+            ? `partial ${partialSpan.kind} span ${partialSpan.span_length_mm.toFixed(2)} mm flown exactly with feathered entry/exit, sharp remainder uncut, groove reaches ${(2 * rb).toFixed(2)} mm ` +
+              `from the wall into the ${rec?.edge === "hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
+            : internal
             ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
               `from the wall into the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
             : `groove reaches ${(2 * rb).toFixed(2)} mm ` +
