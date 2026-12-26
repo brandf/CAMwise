@@ -32,12 +32,14 @@
 // chamfer, v428bottomedgesideb circular ring +
 // roundover, v428bottominternalroundover bottom
 // pocket-rim/hole-edge roundover,
-// v428bottomcountersink bottom countersink): a
+// v428bottomcountersink bottom countersink,
+// v428bottomthreadmilling bottom internal thread): a
 // classifier bottom-edge layer
 // (est.chamfer_edge.edge = "bottom"
 // / est.roundover.edge = "bottom" / "bottom_pocket_
 // top" / "bottom_hole" / est.countersink.edge =
-// "bottom") flies ONLY here, in a ready flip setup
+// "bottom" / est.thread_milling.edge = "bottom")
+// flies ONLY here, in a ready flip setup
 // whose sheet already carries flown side-B work —
 // ranked after the side-B pockets/drills, before the
 // side-B profile, in the mirrored frame. No flip
@@ -45,7 +47,8 @@
 // sheet / a registration hole inside the groove reach
 // / an edge at least as tall as the tab band: the
 // layer is stripped from the job and every candidate
-// plan and chamfer_not_flown / roundover_not_flown
+// plan and chamfer_not_flown / roundover_not_flown /
+// countersink_not_flown / thread_milling_not_flown
 // names the reason + remedy — never flown from side
 // A, never silently dropped. An edge-only part does
 // not originate a flip setup by itself.
@@ -71,6 +74,7 @@ import {
   isThroughBottomFeature,
   pointInBottomOutline,
   validateBottomPocketOutline,
+  validateThreadMillingRecord,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -427,6 +431,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     (l) =>
       (l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom") ||
       (l.operation === "countersink" && l.est?.countersink?.edge === "bottom") ||
+      (l.operation === "thread_milling" &&
+        l.est?.thread_milling?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -456,7 +462,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         ? "roundover"
         : l.operation === "countersink"
           ? "countersink"
-          : "chamfer";
+          : l.operation === "thread_milling"
+            ? "thread_milling"
+            : "chamfer";
       const partial = kind === "chamfer"
         ? l.est?.chamfer_edge?.partial
         : kind === "roundover"
@@ -474,7 +482,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
           "stock, or " +
-          (kind === "countersink"
+          (kind === "thread_milling"
+            ? `hand tap the ${l.est?.thread_milling?.thread ?? "bottom"} thread ` +
+              "after the CNC cut (the drill-only output stands)"
+            : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
               ? l.est?.roundover?.edge === "bottom_hole"
@@ -653,7 +664,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         ? "roundover"
         : l.operation === "countersink"
           ? "countersink"
-          : "chamfer";
+          : l.operation === "thread_milling"
+            ? "thread_milling"
+            : "chamfer";
       if (!sheet || !flownSheets.has(sheetIdx)) {
         strip.push({
           l,
@@ -678,7 +691,73 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       let hole: { x_mm: number; y_mm: number; diameter_mm: number } | undefined;
       let holeWhy: string | null = null;
       let tabWhy: string | null = null;
-      if (kind === "countersink") {
+      if (kind === "thread_milling") {
+        // Bottom thread (v428bottomthreadmilling): the
+        // helical groove is the major disc about each
+        // hole axis. A hostile record (wrong-handed,
+        // over-deep past the blind ceiling, over-wide)
+        // strips by name — never a guessed helix. A
+        // registration hole inside the major disc is cut
+        // into; the tab band only binds when the disc
+        // reaches the profile edge where tabs sit and the
+        // groove envelope (start + depth + runout pitch
+        // from the bottom face) reaches the tab band.
+        const checked = validateThreadMillingRecord(l.est?.thread_milling);
+        if ("error" in checked) {
+          strip.push({
+            l,
+            why: `the thread record is hostile/inconsistent (${checked.error}) — ` +
+              "refusing to fly a guessed helix; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const majorR = rec.major_dia_mm / 2;
+        extent = majorR;
+        extentFrom = "the hole axis (major disc)";
+        const centres = l.centres ?? [];
+        if (!centres.length) {
+          strip.push({
+            l,
+            why: "the layer carries no hole centres — refusing to guess " +
+              "which holes fly; re-plan from the STEP",
+          });
+          continue;
+        }
+        hole = sheet.registration_holes.find((h) =>
+          centres.some(([cx, cy]) =>
+            Math.hypot(h.x_mm - cx, h.y_mm - cy) <
+              majorR + h.diameter_mm / 2 - 1e-9));
+        if (hole) {
+          holeWhy =
+            `the ${rec.thread} major disc reaches ${fmt(majorR)} mm from the hole axis and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that disc — the ` +
+            "thread groove would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksTm = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const envelope = rec.start_depth_mm + rec.thread_depth_mm + rec.pitch_mm;
+        if (profBb && tabThicksTm.length &&
+            envelope >= Math.min(...tabThicksTm) - 1e-9 &&
+            centres.some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) < majorR - 1e-9)) {
+          tabWhy =
+            `thread groove envelope ${fmt(envelope)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksTm))} mm tab band and the major disc ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
         // about each hole axis) in the bottom face. A
@@ -919,7 +998,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         continue;
       }
       flownBottomEdge.push(l);
-      if (kind === "countersink") {
+      if (kind === "thread_milling") {
+        const rec = l.est.thread_milling!;
+        flagOnce(
+          `[${l.part}] SIDE-B THREAD MILLING FLOWN: bottom ${rec.thread} ` +
+            `internal thread in ${rec.hole_kind} hole D${fmt(rec.hole_dia_mm)} ` +
+            `depth ${fmt(rec.thread_depth_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame after the side-B drill/countersink and " +
+            "before the side-B profile, right-hand in machine coordinates",
+        );
+      } else if (kind === "countersink") {
         const rec = l.est.countersink!;
         flagOnce(
           `[${l.part}] SIDE-B COUNTERSINK FLOWN: bottom countersink ` +
@@ -1360,18 +1448,33 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     }
     // Bottom edge layers after the side-B pockets/
     // drills, before the side-B profile separates it.
-    for (const l of existing) {
-      if (!bottomEdgeNames.has(l.layer)) continue;
+    // Rank order within the group (toolplan OP_RANK):
+    // chamfer, countersink, thread, roundover — a bottom
+    // countersink cone flies before the thread that
+    // starts below it, whatever the stored plan order.
+    const bottomRank: Record<string, number> = {
+      chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8,
+    };
+    const bottomEdgePlan = existing
+      .filter((l) => bottomEdgeNames.has(l.layer))
+      .sort((a, b) =>
+        (bottomRank[a.operation] ?? 9) - (bottomRank[b.operation] ?? 9));
+    for (const l of bottomEdgePlan) {
       l.side = "B";
       const kind = l.operation === "roundover"
         ? "roundover"
         : l.operation === "countersink"
           ? "countersink"
-          : "chamfer";
+          : l.operation === "thread_milling"
+            ? "thread_milling"
+            : "chamfer";
       if (!l.note.includes(`side-B ${kind}`)) {
         l.note =
           `${l.note ? `${l.note}; ` : ""}side-B ${kind}: bottom-edge ` +
-          `${kind} flown in the flipped frame before the side-B profile`;
+          `${kind} flown in the flipped frame before the side-B profile` +
+          (kind === "thread_milling"
+            ? ", right-hand helix mirrored through the flip datum"
+            : "");
       }
       bWork.push(l);
     }

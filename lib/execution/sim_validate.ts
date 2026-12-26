@@ -2048,16 +2048,31 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "thread_milling") {
-      // Thread milling (v428threadmilling): the
-      // declared helical groove envelope (disc to the
-      // major radius, floored one pitch below the
-      // thread bottom) from the validated record —
-      // never the moves. No record = no void: the
-      // flown groove then reads as unexpected removal.
+      // Thread milling (v428threadmilling top,
+      // v428bottomthreadmilling bottom): the declared
+      // helical groove envelope (disc to the major
+      // radius, one pitch of runout past the thread
+      // bottom) from the validated record — never the
+      // moves. Top / flipped-frame bottom: floored one
+      // pitch below z_top-depth. Bottom transformed back
+      // to the side-A frame (z_bottom = start depth from
+      // the bottom face, z_top = start+depth ceiling):
+      // the envelope is [z_bottom-pitch, z_top+pitch] —
+      // the groove rises from the bottom opening, the
+      // runout pitch past the thread top into the part.
+      // No record = no void: the flown groove then reads
+      // as unexpected removal.
       const rec = l.thread_milling;
       if (rec) {
+        const bottomVoid =
+          rec.edge === "bottom" && l.transformed_from_side_b === true;
         const topMm = l.z_top_mm;
-        const envelopeBottom = topMm - rec.thread_depth_mm - rec.pitch_mm;
+        const envelopeBottom = bottomVoid
+          ? l.z_bottom_mm - rec.pitch_mm
+          : topMm - rec.thread_depth_mm - rec.pitch_mm;
+        // hiMm is z_top+pitch in both frames: top runout
+        // above the thread top / bottom runout past the
+        // design ceiling.
         const majorR = rec.major_dia_mm / 2;
         const centres = l.loops.map((loop) => {
           const pts = loopPoints(loop);

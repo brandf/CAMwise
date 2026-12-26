@@ -28341,7 +28341,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "thread-mill",
-            `${rec.thread} internal thread, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
+            `${rec.thread} internal thread${rec.edge === "bottom" ? " (bottom opening, side-B flip setup)" : ""}, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
             estMemo(`thread_milling|${li}|${tool.id}`, () => estThreadMilling(L, tool, st)),
           ));
         } else if (op === "roundover") {

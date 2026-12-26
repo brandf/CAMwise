@@ -21,6 +21,22 @@
 // above the thread top, orbit radius
 // (major - tool dia)/2 so the tool edge reaches the
 // major radius exactly.
+//
+// Bottom opening (v428bottomthreadmilling): the record
+// carries edge="bottom" + handedness="right" +
+// opening_z_mm (the measured bottom face); depths are
+// measured from that face exactly as a top record
+// measures from the top face, and the layer flies only
+// in the side-B flip setup, mirrored through the flip
+// datum. The mirror flips arc direction, so the
+// generator builds the bottom helix CW-rising in the
+// pre-mirror frame and the machine-frame helix lands
+// CCW-rising toward the opening — a right-hand thread,
+// never the left-hand thread a naive mirror would cut.
+// A bottom record without the handedness declaration,
+// or any record naming a left-hand thread, is hostile
+// everywhere (classifier never emits one; generator,
+// synthesis, and sim refuse it by name).
 
 export interface ThreadSpec {
   /** Canonical "M<major>x<pitch>" as named. */
@@ -89,6 +105,19 @@ export interface ThreadMillingRecord {
    * by the thread pass. */
   countersink_top_dia_mm?: number;
   countersink_depth_mm?: number;
+  /** Bottom-face opening (v428bottomthreadmilling):
+   * absent = top-face thread flown side A; "bottom" =
+   * the hole opens on the bottom face and the layer
+   * flies only in the side-B flip setup, depths
+   * measured from that face. */
+  edge?: "bottom";
+  /** Thread handedness. Bottom records must declare
+   * "right" (the mirror would otherwise silently cut
+   * left-hand); a "left" claim anywhere is hostile —
+   * left-hand thread milling is not flown. */
+  handedness?: "right";
+  /** Measured opening-face Z for a bottom record. */
+  opening_z_mm?: number;
 }
 
 const finite = (v: unknown): v is number =>
@@ -207,6 +236,42 @@ export function validateThreadMillingRecord(
         `(depth ${depth} mm + runout at pitch ${pitch} mm)`,
     };
   }
+  if (r.edge !== undefined && r.edge !== "bottom") {
+    return {
+      error:
+        `edge ${JSON.stringify(r.edge)} is not a measured opening face ` +
+        `(absent = top face, "bottom" = bottom face side-B) — refusing ` +
+        `to guess which setup flies the thread`,
+    };
+  }
+  if (r.handedness !== undefined && r.handedness !== "right") {
+    return {
+      error:
+        `handedness ${JSON.stringify(r.handedness)} is a wrong-handed ` +
+        `thread claim — only right-hand internal thread milling is ` +
+        `flown, and a mirrored side-B helix must land right-hand in ` +
+        `machine coordinates, never left-hand`,
+    };
+  }
+  if (r.edge === "bottom" && r.handedness !== "right") {
+    return {
+      error:
+        `bottom thread record carries no handedness declaration — ` +
+        `the side-B mirror flips arc direction, so an undeclared ` +
+        `bottom helix cannot be proven right-hand; re-plan from the STEP`,
+    };
+  }
+  if (r.edge === "bottom" && !finite(r.opening_z_mm)) {
+    return {
+      error:
+        `bottom thread record carries no measured opening_z_mm — ` +
+        `the bottom face the depths measure from is part of the design`,
+    };
+  }
+  if (r.edge === undefined && r.opening_z_mm !== undefined &&
+      !finite(r.opening_z_mm)) {
+    return { error: "opening_z_mm is not a finite number" };
+  }
   const csTop = r.countersink_top_dia_mm;
   const csDepth = r.countersink_depth_mm;
   if ((csTop === undefined) !== (csDepth === undefined)) {
@@ -236,6 +301,13 @@ export function validateThreadMillingRecord(
         ? {
             countersink_top_dia_mm: csTop as number,
             countersink_depth_mm: csDepth as number,
+          }
+        : {}),
+      ...(r.edge === "bottom"
+        ? {
+            edge: "bottom" as const,
+            handedness: "right" as const,
+            opening_z_mm: r.opening_z_mm as number,
           }
         : {}),
     },

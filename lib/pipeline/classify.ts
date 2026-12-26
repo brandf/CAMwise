@@ -11505,31 +11505,43 @@ async function classifySolid(
     }
   }
 
-  // ---- internal thread milling (v428threadmilling):
-  // opt-in only (config thread_milling.fly=true with a
-  // named metric thread; default off leaves every
-  // flag/layer byte-identical, threading unnamed). The
-  // census reads the drilled holes measured from the
-  // solid (dia/depth/thru-blind/axis): a hole matching
-  // the tap-drill dia (major - pitch) within tolerance
-  // flies a helical pass only with a recorded config/
-  // crib thread mill whose pitch matches, dia enters
-  // the hole, and reach covers the envelope bottom —
-  // tool data never invented. A countersink cone on the
-  // same hole starts the thread where the cone dia
-  // reaches the major (the cone flies on its own layer,
-  // never double-flown); a counterbore, pocket-floor or
-  // bottom opening, oversize/undersize hole, shallow
-  // blind hole, blind hole without runout clearance,
-  // profile-edge/neighbour clearance, or a modeled
-  // freeform (helical thread) face is named not flown /
-  // ambiguous with the binding reason + remedy, and the
-  // drill-only output stands.
+  // ---- internal thread milling (v428threadmilling top,
+  // v428bottomthreadmilling bottom): opt-in only (config
+  // thread_milling.fly=true with a named metric thread;
+  // default off leaves every flag/layer byte-identical,
+  // threading unnamed). The census reads the drilled
+  // holes measured from the solid (dia/depth/thru-blind/
+  // axis): a hole matching the tap-drill dia (major -
+  // pitch) within tolerance flies a helical pass only
+  // with a recorded config/crib thread mill whose pitch
+  // matches, dia enters the hole, and reach covers the
+  // envelope bottom — tool data never invented. A
+  // countersink cone on the same hole starts the thread
+  // where the cone dia reaches the major (the cone flies
+  // on its own layer, never double-flown). Opening-face
+  // ownership is measured, never guessed: a blind hole
+  // opening on the bottom face, or a thru/blind hole
+  // under a measured bottom cone, is a bottom thread
+  // (THREAD_SIDE_B layer, edge="bottom", flown only by
+  // plan synthesis in a ready flip setup with flown
+  // side-B work — no flip/no work/registration/tab
+  // collision strips + names there, never side A); a
+  // plain thru/blind-top hole is a top thread as before.
+  // A counterbore over the thread (either face),
+  // pocket-floor opening, countersink cones on both
+  // faces, oversize/undersize hole, shallow blind hole,
+  // blind hole without runout clearance, profile-edge/
+  // neighbour clearance, or a modeled freeform (helical
+  // thread) face is named not flown / ambiguous with the
+  // binding reason + remedy, and the drill-only output
+  // stands — a bottom-owned hole is never top-flown.
   interface ThreadDetection {
     cx: number;
     cy: number;
     record: ThreadMillingRecord;
     layerName: string;
+    edge: "top" | "bottom";
+    openingZMm: number;
   }
   const threadDetections: ThreadDetection[] = [];
   if (opts.threadMilling?.fly) {
@@ -11579,18 +11591,43 @@ async function classifySolid(
                 `hole to the tap-drill dia before thread milling`);
           continue;
         }
-        // Countersink cone on the same axis (measured,
-        // whether or not the countersink layer flies).
-        const cone = nonprismInfo.find((info) => {
-          if (info.kind !== "taper") return false;
-          const cx = info.cx ?? info.face.center.x;
-          const cy = info.cy ?? info.face.center.y;
-          const z1 = info.z1 ?? info.face.bbox.zmax;
-          const ax = info.axis;
-          return Math.abs(cx - h.cx) < 0.05 && Math.abs(cy - h.cy) < 0.05 &&
-            Math.abs(z1 - zmax) <= 0.06 &&
-            !!ax && Math.abs(Math.abs(ax[2]!) - 1.0) <= 1e-3;
-        });
+        // Countersink cones on the same axis (measured,
+        // whether or not the countersink layer flies): a
+        // top cone (wide end at zmax) owns the thread from
+        // the top face, a bottom cone (wide end at zmin)
+        // owns it from the bottom face. Cones on both
+        // faces leave the opening face ambiguous — named,
+        // never guessed.
+        const coneOn = (face: "top" | "bottom") =>
+          nonprismInfo.find((info) => {
+            if (info.kind !== "taper") return false;
+            const cx = info.cx ?? info.face.center.x;
+            const cy = info.cy ?? info.face.center.y;
+            const z0 = info.z0 ?? info.face.bbox.zmin;
+            const z1 = info.z1 ?? info.face.bbox.zmax;
+            const ax = info.axis;
+            return Math.abs(cx - h.cx) < 0.05 && Math.abs(cy - h.cy) < 0.05 &&
+              (face === "top"
+                ? Math.abs(z1 - zmax) <= 0.06 && z0 > zmin + 0.06
+                : Math.abs(z0 - zmin) <= 0.06 && z1 < zmax - 0.06) &&
+              !!ax && Math.abs(Math.abs(ax[2]!) - 1.0) <= 1e-3;
+          });
+        const topCone = coneOn("top");
+        const bottomCone = coneOn("bottom");
+        if (topCone && bottomCone) {
+          flags.push(
+            `thread_milling_ambiguous: ${measured} — countersink cones open on ` +
+              `both the top and bottom faces of the same hole, so the thread ` +
+              `opening face is ambiguous; no thread layer proposed (named, not ` +
+              `guessed — hand tap the ${spec.thread} thread after the CNC cut, ` +
+              `or remodel with a countersink on the threaded face only; ` +
+              `opt out with config thread_milling.fly=false)`,
+          );
+          continue;
+        }
+        const cone = topCone ?? bottomCone;
+        const coneEdge: "top" | "bottom" | null =
+          bottomCone ? "bottom" : topCone ? "top" : null;
         let csTopDia = 0;
         let csDepth = 0;
         let startDepth = 0;
@@ -11603,13 +11640,24 @@ async function classifySolid(
           const tanHalf = Math.tan(((cone.semiAngleDeg ?? 0) * Math.PI) / 180);
           if (!(tanHalf > 0) || csTopDia <= spec.major_dia_mm) {
             notFlown(measured,
-              `countersink cone top D${fmt(csTopDia)} depth ${fmt(csDepth)} mm on the same hole ` +
+              `${coneEdge} countersink cone opening D${fmt(csTopDia)} depth ${fmt(csDepth)} mm on the same hole ` +
                 `does not clear the ${spec.thread} major D${fmt(spec.major_dia_mm)} — the groove ` +
                 `would cut through the cone; enlarge the countersink past the major dia or hand tap`);
             continue;
           }
-          // Thread top where the cone dia reaches major.
+          // Thread top where the cone dia reaches major,
+          // measured from the cone's opening face.
           startDepth = (csTopDia / 2 - majorR) / tanHalf;
+          // The hole cylinder must reach the cone narrow
+          // end; a gap leaves the association unmeasured.
+          const narrowZ = coneEdge === "bottom" ? z1 : z0;
+          if (h.z0 > narrowZ + 0.05 || h.z1 < narrowZ - 0.05) {
+            notFlown(measured,
+              `${coneEdge} countersink cone opening D${fmt(csTopDia)} depth ${fmt(csDepth)} mm ` +
+                `does not meet the hole cylinder Z ${fmt(h.z0)}..${fmt(h.z1)} at its narrow ` +
+                `end Z ${fmt(narrowZ)} — the cone/hole association is not measurable; hand tap`);
+            continue;
+          }
         }
         const counterbore = coaxial.find((o) =>
           o.dia > h.dia && Math.abs(o.z1 - zmax) < 0.05 && o.z0 > h.z0 + 0.05);
@@ -11620,13 +11668,44 @@ async function classifySolid(
               `setup; thread before counterboring or hand tap`);
           continue;
         }
-        // Hole kind/depth from the top face. A blind hole
-        // under a countersink cone censuses internal (its
-        // cylinder stops at the cone narrow end); with
-        // the cone measured it is a blind top hole.
+        // Bottom counterbore over the thread: a wider
+        // coaxial cylinder opening on the bottom face
+        // whose floor the tap hole rises from. The thread
+        // opening is then the counterbore floor, not a
+        // measured face the helix can start from — named
+        // ambiguity, never top-flown past it.
+        const bottomCounterbore = coaxial.find((o) =>
+          o.dia > h.dia && Math.abs(o.z0 - zmin) < 0.05 &&
+          o.z1 < zmax - 0.05 && o.z1 > zmin + 0.05 &&
+          (h.z0 >= o.z1 - 0.05 || h.kind === "thru"));
+        if (bottomCounterbore) {
+          notFlown(measured,
+            `bottom flat counterbore D${fmt(bottomCounterbore.dia)} depth ` +
+              `${fmt(bottomCounterbore.z1 - zmin)} mm over the hole — counterbore-over-thread ` +
+              `ambiguity: the thread would start at the counterbore floor, not a measured ` +
+              `opening face, so it is not flown from either setup; thread before ` +
+              `counterboring or hand tap the ${spec.thread} thread after the CNC cut`);
+          continue;
+        }
+        // Hole kind/depth + opening-face ownership. A
+        // blind hole under a countersink cone censuses
+        // internal/blind from the far face (its cylinder
+        // stops at the cone narrow end); with the cone
+        // measured, the cone's face owns the thread. A
+        // blind_bottom hole opens on the bottom face. A
+        // plain thru/blind_top hole is a top thread.
         let holeKind: "thru" | "blind" | null = null;
         let holeDepth = 0;
-        if (h.kind === "thru") {
+        let edge: "top" | "bottom" = "top";
+        if (coneEdge === "bottom") {
+          edge = "bottom";
+          holeDepth = h.z1 - zmin;
+          holeKind = h.z1 >= zmax - 0.05 ? "thru" : "blind";
+        } else if (h.kind === "blind_bottom") {
+          edge = "bottom";
+          holeKind = "blind";
+          holeDepth = h.z1 - zmin;
+        } else if (h.kind === "thru") {
           holeKind = "thru";
           holeDepth = thickness;
         } else if (h.kind === "blind_top" ||
@@ -11636,11 +11715,11 @@ async function classifySolid(
         }
         if (holeKind === null) {
           notFlown(measured,
-            h.kind === "blind_bottom"
-              ? `the hole opens on the bottom face — thread milling flies from the top ` +
-                `setup only (side-B thread milling is not flown); flip the part or hand tap`
-              : `the hole opens on an intermediate face (pocket floor / internal) — ` +
-                `thread milling flies top-face holes only; hand tap after the CNC cut`);
+            `the hole opens on an intermediate face (pocket floor / internal, ` +
+              `Z ${fmt(h.z0)}..${fmt(h.z1)}) — pocket-floor ambiguity: the thread ` +
+              `opening is not a measured top/bottom face, so it is not flown from ` +
+              `either setup; remodel the opening onto the bottom face for side-B ` +
+              `thread milling or hand tap after the CNC cut`);
           continue;
         }
         // Modeled helical thread / freeform face on the
@@ -11732,7 +11811,7 @@ async function classifySolid(
           } else if (t.reach < needReach) {
             toolWhy =
               `config thread mill reach ${fmt(t.reach)} mm does not cover the envelope ` +
-              `bottom ${fmt(needReach)} mm below the top face — name a longer-reach ` +
+              `bottom ${fmt(needReach)} mm from the ${edge} opening face — name a longer-reach ` +
               `thread mill`;
           } else {
             tool = t;
@@ -11806,19 +11885,36 @@ async function classifySolid(
                 countersink_depth_mm: pyRound(csDepth, 3),
               }
             : {}),
+          ...(edge === "bottom"
+            ? {
+                edge: "bottom" as const,
+                handedness: "right" as const,
+                opening_z_mm: pyRound(zmin, 3),
+              }
+            : {}),
         };
         const layerName =
-          `THREAD_${spec.thread.toUpperCase().replace("×", "X")}_` +
+          `THREAD_${edge === "bottom" ? "SIDE_B_" : ""}` +
+          `${spec.thread.toUpperCase().replace("×", "X")}_` +
           `${holeKind === "thru" ? "THRU" : `BLIND${fmt(holeDepth)}`}_` +
           `D${fmt(depth)}${startDepth > 0.001 ? `_START${fmt(startDepth)}` : ""}`;
-        threadDetections.push({ cx: h.cx, cy: h.cy, record, layerName });
+        threadDetections.push({
+          cx: h.cx, cy: h.cy, record, layerName, edge,
+          openingZMm: edge === "bottom" ? zmin : zmax,
+        });
         flags.push(
           `thread_milling_detected: ${spec.thread} internal thread in ${holeKind} hole ` +
-            `D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}), thread depth ${fmt(depth)} mm` +
-            `${startDepth > 0.001 ? ` from start depth ${fmt(startDepth)} mm below the countersink cone (cone top D${fmt(csTopDia)} depth ${fmt(csDepth)} mm flies on its own layer, never double-flown)` : ""} — ` +
+            `D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})` +
+            `${edge === "bottom" ? " opening on the bottom face" : ""}, thread depth ${fmt(depth)} mm` +
+            `${startDepth > 0.001 ? ` from start depth ${fmt(startDepth)} mm ${edge === "bottom" ? "above" : "below"} the ${edge} countersink cone (cone opening D${fmt(csTopDia)} depth ${fmt(csDepth)} mm flies on its own layer, never double-flown)` : ""} — ` +
             `${layerName} layer proposed with thread mill dia ${fmt(tool.dia)} mm pitch ` +
             `${fmt(tool.pitch)} mm reach ${fmt(tool.reach)} mm from ${tool.source}, ` +
-            `${fmt(turns)} helical turns after the drill and before the profile ` +
+            `${fmt(turns)} helical turns ` +
+            (edge === "bottom"
+              ? `right-hand in the side-B flip setup after the side-B drill/countersink ` +
+                `and before the side-B profile (without a ready flip setup with flown ` +
+                `side-B work it is named not flown at plan) `
+              : `after the drill and before the profile `) +
             `(opt out with config thread_milling.fly=false)`,
         );
       }
@@ -18842,13 +18938,16 @@ async function classifySolid(
     );
   }
 
-  // Thread milling layers (v428threadmilling): major-
-  // diameter circles + hole-axis centres; the generator
-  // helices the recorded thread mill on each centre
-  // after the drill (and countersink), before the
-  // profile. Same-spec holes merge into one layer
-  // (centres append, est folds). floor_z is the thread
-  // bottom; the runout pitch below it rides the record.
+  // Thread milling layers (v428threadmilling top,
+  // v428bottomthreadmilling bottom): major-diameter
+  // circles + hole-axis centres; the generator helices
+  // the recorded thread mill on each centre after the
+  // drill (and countersink), before the profile — a
+  // bottom layer mirrored in the side-B flip setup.
+  // Same-spec holes merge into one layer (centres
+  // append, est folds). floor_z is the thread bottom
+  // (from the opening face); the runout pitch past it
+  // rides the record.
   for (const det of threadDetections) {
     const rec = det.record;
     const majorR = rec.major_dia_mm / 2;
@@ -18861,7 +18960,12 @@ async function classifySolid(
       {
         centre: [pyRound(det.cx, 3), pyRound(det.cy, 3)],
         diameter: pyRound(rec.major_dia_mm, 3),
-        floor_z: pyRound(zmax - rec.start_depth_mm - rec.thread_depth_mm, 3),
+        floor_z: pyRound(
+          det.edge === "bottom"
+            ? det.openingZMm + rec.start_depth_mm + rec.thread_depth_mm
+            : zmax - rec.start_depth_mm - rec.thread_depth_mm,
+          3,
+        ),
         depth_total: pyRound(rec.start_depth_mm + rec.thread_depth_mm, 3),
         est: {
           area_mm2: Math.PI * majorR * majorR,

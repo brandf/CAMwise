@@ -687,6 +687,7 @@ function verifySideBSimFrame(
         // in the side-A frame, never the bbox rectangle.
         transformedLayers.push({
           ...l,
+          transformed_from_side_b: true,
           loops: jobLayer.outline_mm !== undefined
             ? reachableOutlineLoops(
                 l.layer,
@@ -700,6 +701,7 @@ function verifySideBSimFrame(
       } else if (jobLayer?.side === "bottom") {
         transformedLayers.push({
           ...l,
+          transformed_from_side_b: true,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),
@@ -715,6 +717,7 @@ function verifySideBSimFrame(
         // span record mirrored back with the loops.
         transformedLayers.push({
           ...l,
+          transformed_from_side_b: true,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),

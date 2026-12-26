@@ -2087,8 +2087,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             if (!res.probes) res.note = "no probe point fits (countersink annulus too narrow)";
           }
         } else if (op === "thread_milling") {
-          // Flown thread milling (v428threadmilling):
-          // the intended surface is the declared helical
+          // Flown thread milling (v428threadmilling top,
+          // v428bottomthreadmilling bottom): the intended
+          // surface is the declared helical
           // groove envelope (fillThreadMilling, from the
           // validated record + plan tool — never the
           // moves). Probes sit mid-annulus against the
@@ -2106,6 +2107,24 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           } else if (!tmEntry || !tool ||
               Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
             fail("thread_milling_tool_mismatch", `layer ${jl.layer} thread record names a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
+          } else if (entries.some((e) => {
+              // Raw stored moves (t/x/y/z/i/j/cw): a helical
+              // arc is wrong-handed when CW rises or CCW
+              // falls toward/away from the opening.
+              const raw = e.moves as unknown as
+                { t: string; z: number; cw?: boolean }[];
+              return raw.some((m, i) =>
+                m.t === "arc" && i > 0 &&
+                (m.cw === true) === (m.z > raw[i - 1]!.z + 1e-9) &&
+                Math.abs(m.z - raw[i - 1]!.z) > 1e-9);
+            })) {
+            // Wrongly-mirrored helix: CW-rising (or
+            // CCW-falling) in machine coordinates cuts a
+            // left-hand thread. The side-B mirror flips
+            // arc direction, so this is exactly the
+            // failure a naive bottom mirror produces —
+            // named, never verified.
+            fail("thread_milling_wrong_handed", `layer ${jl.layer} helical arcs run CW-rising/CCW-falling in machine coordinates — a wrongly-mirrored helix that cuts a left-hand ${rec.thread} thread; the right-hand helix is CCW-rising toward the opening in both setups, re-plan from the STEP`);
           } else {
             const zThreadTop = tmEntry.z_top_mm;
             const envelopeBottom = zThreadTop - rec.thread_depth_mm - rec.pitch_mm;

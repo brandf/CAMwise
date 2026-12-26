@@ -113,6 +113,14 @@ export type JobLayerGeometry = {
    * two-sided job — loops are in that setup's frame
    * (side-B loops mirrored through the flip datum). */
   side?: "A" | "B";
+  /** Cross-flip overlay form (side_b_sim): this layer's
+   * loops/Z were transformed back from the flipped
+   * side-B frame into the side-A frame (z_bottom is the
+   * design-frame start depth, z_top the design ceiling
+   * for a bottom feature). Absent on loaded geometry —
+   * the sim_validate bottom-void forms key on it, never
+   * on a Z heuristic a deep bottom feature could spoof. */
+  transformed_from_side_b?: boolean;
   /** Inlay pair role (v428inlaypair): from the layer est's
    * inlay_pair record. The male plug is declared separate
    * plug stock — sim-verify excludes its ops from the
@@ -202,15 +210,18 @@ export type JobLayerGeometry = {
   /** Present-but-hostile relief record: the sim fails
    * the layer by this name, never guesses a disc. */
   dogbone_hostile?: string;
-  /** Internal thread milling (v428threadmilling): the
-   * validated est.thread_milling record on a thread
-   * layer — named thread, measured hole, thread
-   * start/depth/turns, recorded thread mill. The layer
-   * loops are the major-diameter circles; z_top_mm is
-   * the thread top and z_bottom_mm the thread bottom
-   * (runout pitch below rides the record). Absent when
-   * the record is missing/hostile (the sim then fails
-   * the layer by name, never guesses). */
+  /** Internal thread milling (v428threadmilling top,
+   * v428bottomthreadmilling bottom): the validated
+   * est.thread_milling record on a thread layer — named
+   * thread, measured hole, thread start/depth/turns,
+   * recorded thread mill; a bottom record carries
+   * edge="bottom" + handedness. The layer loops are the
+   * major-diameter circles (mirrored for side B);
+   * z_top_mm/z_bottom_mm are the thread band in the
+   * setup frame (runout pitch past the band rides the
+   * record). Absent when the record is missing/hostile
+   * or its edge disagrees with the planned setup (the
+   * sim then fails the layer by name, never guesses). */
   thread_milling?: ThreadMillingRecord;
   /** Modeled engraving groove (v428engraving): the
    * validated groove record on an engraving layer.
@@ -495,12 +506,16 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // [thickness-apex, thickness], opening circle
     // mirrored like the profile's.
     const isBCountersink = side === "B" && jl.operation === "countersink" && !isBottom && !isRegistration;
+    // Bottom thread on side B (v428bottomthreadmilling):
+    // same flipped band form, [thickness-start-depth,
+    // thickness-start], major circle mirrored.
+    const isBThread = side === "B" && jl.operation === "thread_milling" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink
+      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -933,9 +948,14 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const tmChecked = jl.operation === "thread_milling"
       ? validateThreadMillingRecord(est?.thread_milling)
       : null;
+    // Edge/setup pairing: a bottom record planned side A
+    // (or a top record planned side B) is no record —
+    // the sim fails the layer by name instead of
+    // declaring a groove in the wrong setup/frame.
     const threadRec = tmChecked && "record" in tmChecked &&
         Math.abs(startDepth - tmChecked.record.start_depth_mm) <= 0.01 &&
-        Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01
+        Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01 &&
+        (tmChecked.record.edge === "bottom") === (side === "B")
       ? tmChecked.record
       : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;

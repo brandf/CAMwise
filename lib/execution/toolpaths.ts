@@ -6096,6 +6096,16 @@ export function buildThreadMilling(
       }
     }
   }
+  // Bottom thread (v428bottomthreadmilling): built in
+  // the pre-mirror frame against the flipped stock top
+  // (part.top_z = sheet thickness, depths from the
+  // former bottom face), then mirrorMoves flips XY
+  // through the datum. The mirror also flips arc
+  // direction, so the bottom helix is built CW-rising
+  // here and lands CCW-rising toward the opening in
+  // machine coordinates — right-hand, never the
+  // left-hand thread a naive mirror would cut.
+  const bottom = rec.edge === "bottom";
   const zThreadTop = part.top_z - rec.start_depth_mm;
   const zEnvelopeBottom = zThreadTop - rec.thread_depth_mm - rec.pitch_mm;
   // A through thread's runout would dip below the part
@@ -6121,17 +6131,17 @@ export function buildThreadMilling(
     for (let k = 0; k < fullHalves; k++) {
       z += rec.pitch_mm / 2;
       const endX = c.x - side * orbit;
-      moves.push(mvArc(endX, c.y, z, -side * orbit, 0, false));
+      moves.push(mvArc(endX, c.y, z, -side * orbit, 0, bottom));
       side = -side;
     }
     const frac = halfTurns - fullHalves;
     if (frac > 1e-9) {
       const a0 = side > 0 ? 0 : Math.PI;
-      const a1 = a0 + frac * Math.PI;
+      const a1 = a0 + (bottom ? -frac : frac) * Math.PI;
       const startX = c.x + side * orbit;
       moves.push(mvArc(
         c.x + orbit * Math.cos(a1), c.y + orbit * Math.sin(a1),
-        zHelixTop, c.x - startX, 0, false,
+        zHelixTop, c.x - startX, 0, bottom,
       ));
       moves.push(mvFeed(c.x, c.y, zHelixTop));
     } else {
@@ -6154,7 +6164,7 @@ export function buildThreadMilling(
     moves,
     skipped: [],
     notes: [
-      `${rec.thread} internal thread milling: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
+      `${rec.thread} internal thread milling${bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
       `hole D${rec.hole_dia_mm} ${rec.hole_kind} depth ${rec.hole_depth_mm} mm, thread depth ${rec.thread_depth_mm} mm from start depth ${rec.start_depth_mm} mm, ` +
       `${rec.turns} helical turns at orbit ${orbit.toFixed(2)} mm (tool edge to major D${rec.major_dia_mm}), lead-in/out on the hole axis` +
       (rec.countersink_top_dia_mm !== undefined
@@ -9750,14 +9760,27 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
       }
       else if (pl.operation === "thread_milling") {
-        // Thread milling (v428threadmilling): top-face
-        // holes only, side A — a side-B/bottom pairing
-        // is a stored/hand-edited job refusing by name,
-        // never a thread cut from the wrong setup.
-        // Neighbour/clamp major-disc collisions refuse
-        // in buildThreadMilling from the ctx below.
-        if (jl.side === "bottom" || pl.side === "B") {
-          fail("thread_milling_side_b_unsupported", `thread_milling layer ${jl.layer} is marked side-B/bottom — internal thread milling flies top-face holes from side A only; re-plan from the STEP or hand tap`);
+        // Thread milling (v428threadmilling top,
+        // v428bottomthreadmilling bottom): a top thread
+        // flies side A only, a bottom thread flies side
+        // B only (mirrored through the flip datum, helix
+        // built CW pre-mirror so it lands right-hand in
+        // machine coordinates). Any other pairing is a
+        // stored/hand-edited job refusing by name — never
+        // a thread cut from the wrong setup. Neighbour/
+        // clamp major-disc collisions refuse in
+        // buildThreadMilling from the ctx below (side-A
+        // frame; flipped disc vs mirrored re-clamp is the
+        // same isometry).
+        const edge = (jl.est?.thread_milling as unknown as { edge?: string } | undefined)?.edge;
+        if (jl.side === "bottom") {
+          fail("thread_milling_side_b_unsupported", `thread_milling layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom thread carries its major circle in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand tap`);
+        }
+        if (edge === "bottom" && pl.side !== "B") {
+          fail("thread_milling_bottom_not_side_b", `Bottom thread_milling layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand tap`);
+        }
+        if (edge !== "bottom" && pl.side === "B") {
+          fail("thread_milling_side_b_unsupported", `Top thread_milling layer ${jl.layer} is marked side-B — a top-face thread flies from side A only; re-plan from the STEP or hand tap`);
         }
         const wh = (job.workholding ?? null) as {
           clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
@@ -9775,7 +9798,23 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
           }),
         };
-        made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
+        if (edge === "bottom") {
+          if (!sheet) {
+            fail("thread_milling_bottom_no_flip", `Bottom thread_milling layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or hand tap`);
+          }
+          made = buildThreadMilling(jl, pl, tool, bPart, clearanceZ, cutLoops, tmCtx);
+          mirrorMoves(made, sheet!, 0, thickness);
+          for (const e of made) {
+            e.notes.push(
+              "bottom thread milling in the flipped side-B frame (hole axis " +
+                "mirrored through the flip datum, right-hand helix in machine " +
+                "coordinates), after the side-B drill/countersink and before " +
+                "the side-B profile",
+            );
+          }
+        } else {
+          made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
+        }
       }
       else if (pl.operation === "roundover") {
         // Edge roundover (v428roundoverfly top,

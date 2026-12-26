@@ -2808,14 +2808,17 @@ export interface LayerEstimate {
    * validate the plan record back against it. Absent on
    * every layer when the opt-in is off (byte-identical). */
   dogbone?: DogboneCensus;
-  /** Internal thread milling (v428threadmilling):
-   * present only on a THREAD layer the opt-in
-   * classifier emitted — measured hole (dia/kind/depth),
-   * named thread (major/pitch/minor), thread start/
-   * depth/turns, and the recorded config/crib thread
-   * mill (dia/pitch/reach/source, never invented). The
-   * layer loops are the major-diameter circles; centres
-   * are the hole axes. Absent on every other layer. */
+  /** Internal thread milling (v428threadmilling top,
+   * v428bottomthreadmilling bottom): present only on a
+   * THREAD layer the opt-in classifier emitted —
+   * measured hole (dia/kind/depth), named thread
+   * (major/pitch/minor), thread start/depth/turns, and
+   * the recorded config/crib thread mill (dia/pitch/
+   * reach/source, never invented); a bottom record
+   * carries edge="bottom" + handedness="right" +
+   * opening_z_mm and flies only side-B. The layer loops
+   * are the major-diameter circles; centres are the
+   * hole axes. Absent on every other layer. */
   thread_milling?: ThreadMillingRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier

@@ -33,7 +33,8 @@
 // reaches the major — the cone is never double-flown.
 // No/mismatched tool, undersize/oversize hole, shallow
 // blind hole, blind hole without runout clearance,
-// counterbore/pocket-floor/bottom opening, profile-edge
+// counterbore/pocket-floor opening (bottom opening:
+// v428bottomthreadmilling side-B), profile-edge
 // clearance: thread_milling_not_flown named with binding
 // reason + remedy, drill-only output stands. Sim
 // design/envelope declares exactly the validated
@@ -335,14 +336,13 @@ describe("thread milling census (v428threadmilling)", () => {
     }
   }, 120_000);
 
-  test("oversize/undersize/shallow/edge/counterbore/bottom: NOT FLOWN named, unrelated untouched", async () => {
+  test("oversize/undersize/shallow/edge/counterbore: NOT FLOWN named, unrelated untouched; bottom flies side-B", async () => {
     const cases: [string, RegExp][] = [
       ["over6", /oversize|major|too (large|big)/],
       ["under4", /undersize|tap|too small/],
       ["shallow5", /shallow|depth/],
       ["edge5", /edge|clearance|profile|wall/],
       ["cbore5", /counterbore/],
-      ["bottom5", /bottom|side-b|second-side/],
     ];
     for (const [name, re] of cases) {
       const { man } = await classify(name, FLY);
@@ -351,6 +351,12 @@ describe("thread milling census (v428threadmilling)", () => {
       expect(flag).toBeDefined();
       expect(flag!.toLowerCase()).toMatch(re);
     }
+    // Bottom opening (v428bottomthreadmilling): flies
+    // as a side-B layer, never top, never not-flown.
+    const bottom = await classify("bottom5", FLY);
+    expect(tmLayers(bottom.man).length).toBe(1);
+    expect(tmLayers(bottom.man)[0]!.layer).toContain("THREAD_SIDE_B");
+    expect(tmLayers(bottom.man)[0]!.est.thread_milling.edge).toBe("bottom");
     const plain = await classify("plain10", FLY);
     expect(tmLayers(plain.man).length).toBe(0);
     expect(plain.man.flags.some((f) => f.includes("thread_milling"))).toBe(false);
