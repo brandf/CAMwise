@@ -17,3 +17,4 @@ export * from "./nurbs.ts";
 export * from "./lead_in.ts";
 export * from "./partial_chamfer.ts";
 export * from "./partial_roundover.ts";
+export * from "./dogbone.ts";

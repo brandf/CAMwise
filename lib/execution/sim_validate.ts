@@ -2317,6 +2317,49 @@ export function buildStockOverlay(
   // THROUGH_CUT window sits inside the PROFILE_THRU outline;
   // unioning it into the footprint made the validator demand
   // material the sim correctly cut away — a 938 mm3 oopsie).
+  // Dogbone/T-bone relief (v428dogbonerelief): each
+  // validated relief disc is declared void over the host
+  // layer's Z band — relief material is declared
+  // removal, anything beyond the disc still reads as
+  // stock_oopsie. A hostile record declares nothing
+  // (the verify leg fails it by name; here the overcut
+  // stands as oopsie).
+  for (const l of loaded.layers) {
+    if (!l.dogbone?.record.corners.length) continue;
+    const p = partIndex.get(l.part ?? "__single__")!;
+    const reliefR = l.dogbone.record.tool_dia_mm / 2;
+    const m = new Uint8Array(nx * ny);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const c of l.dogbone.record.corners) {
+      minX = Math.min(minX, c.centre_mm[0] - reliefR);
+      maxX = Math.max(maxX, c.centre_mm[0] + reliefR);
+      minY = Math.min(minY, c.centre_mm[1] - reliefR);
+      maxY = Math.max(maxY, c.centre_mm[1] + reliefR);
+    }
+    const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+    const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+    for (let j = vj0; j <= vj1; j++) {
+      const cy = y0 + (j + 0.5) * pitchMm;
+      for (let i = vi0; i <= vi1; i++) {
+        const cx = x0 + (i + 0.5) * pitchMm;
+        if (l.dogbone.record.corners.some((c) =>
+          Math.hypot(cx - c.centre_mm[0], cy - c.centre_mm[1]) <= reliefR)) {
+          m[j * nx + i] = 1;
+        }
+      }
+    }
+    const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+    voids.push({
+      mask: cropMask(m, nx, bbox),
+      bbox,
+      loMm: l.z_bottom_mm,
+      hiMm: l.z_top_mm,
+      layer: l.layer,
+      part: p,
+      skipped: plannerSkippedLayers.has(l.layer),
+    });
+    markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+  }
   // The footprint is the outer masks minus the holes; the kerf
   // diameter comes from the outer profiles only (the kerf is the
   // band the profile cut clears outside the outline — the

@@ -51,6 +51,9 @@ import {
   segStart,
   stepDeeperRegions,
   stepOvercutOffsets,
+  dogboneCentre,
+  dogboneNeighbourHit,
+  validateDogboneCensus,
 } from "../geometry/index.ts";
 import type {
   DxfEntity,
@@ -61,6 +64,9 @@ import type {
   Pt,
   Seg,
   StepDeeperRegion,
+  DogboneReliefRecord,
+  DogboneFlownCorner,
+  DogboneRefused,
 } from "../geometry/index.ts";
 import {
   planTotalSeconds,
@@ -79,7 +85,7 @@ import {
   type PlanTool,
   type PlannerSkip,
 } from "../model/index.ts";
-import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
+import type { CutDirection, DogboneReliefConfig, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import {
   chipThinningFeedFactor,
   DEFAULT_ADAPTIVE_FEED_UP_MAX,
@@ -253,6 +259,12 @@ export interface ToolplanSettings {
    * carry neither rest key (adaptive precedent). */
   rest_report?: boolean;
   rest_threshold_mm3?: number;
+  /** Dogbone/T-bone inside-corner relief
+   * (v428dogbonerelief): the resolved opt-in config,
+   * carried like cut_direction. Absent = off; the
+   * classifier census on est.dogbone is the other half
+   * of the opt-in (both must stand to fly). */
+  dogbone_relief?: DogboneReliefConfig;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -318,10 +330,15 @@ export function toolplanSettings(
    * an unknown tool refuses tool_crib_unknown_tool here,
    * before any planning. */
   crib?: ToolCrib | null,
+  /** Dogbone/T-bone relief opt-in (v428dogbonerelief):
+   * ResolvedConfig.dogbone_relief, carried like
+   * cutDirection; absent leaves plans byte-identical. */
+  dogboneRelief?: DogboneReliefConfig | null,
 ): ToolplanSettings {
   const st: ToolplanSettings = { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
   if (cutDirection !== undefined && cutDirection !== null) st.cut_direction = cutDirection;
   if (grainDirection !== undefined && grainDirection !== null) st.grain_direction = grainDirection;
+  if (dogboneRelief?.fly) st.dogbone_relief = dogboneRelief;
   if (cfg.feed_mm_s !== undefined) st.feed_mm_s = cfg.feed_mm_s;
   if (cfg.finish_allowance_mm !== undefined) st.finish_allowance_mm = cfg.finish_allowance_mm;
   if (cfg.finish_corners !== undefined) st.finish_corners = cfg.finish_corners;
@@ -21991,6 +22008,10 @@ export interface AssignedEntry {
    * whose pocket it belongs to; collected onto the Plan.
    * Absent = nothing withheld. */
   rest_not_flown?: PlanRestNotFlown;
+  /** Dogbone/T-bone relief record (v428dogbonerelief) on
+   * the host layer's final entry; carried onto the
+   * PlanLayer. Absent = no relief. */
+  dogbone_relief?: DogboneReliefRecord;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -25512,6 +25533,181 @@ function regroupRestTools(
   });
 }
 
+
+/** Dogbone/T-bone relief attach (v428dogbonerelief):
+ * for each pocket/profile layer carrying an opt-in
+ * census (est.dogbone) under an opt-in config, size the
+ * relief from the layer's FINAL entry tool (finish/rest
+ * tool when one flies — the tool that leaves the corner
+ * radius) and record flown/refused corners on that
+ * entry. Style: config auto flies dogbone, falling back
+ * to T-bone (either kept wall) where dogbone clearance
+ * fails; an explicit style that cannot clear is refused
+ * by name, never silently switched. A corner is refused
+ * by name with binding reason + remedy when its modeled
+ * fillet already seats the square corner (R >= tool
+ * radius), the tool is not a plain endmill, the pocket
+ * is deliberately overcut, the relief disc would break
+ * neighbour geometry / a tab keep-out, or every style
+ * exceeds the configured overcut cap. Seconds price the
+ * plunge pecks; the note names style + overcut so the
+ * setup sheet carries it. No census or no opt-in:
+ * untouched, byte-identical. */
+function attachDogboneRelief(
+  ordered: AssignedEntry[],
+  st: ToolplanSettings,
+  tabsOf: (L: PlanInputLayer) => PlanLayerTabs | null,
+): void {
+  const cfg = st.dogbone_relief;
+  if (!cfg?.fly) return;
+  const byLayer = new Map<string, AssignedEntry>();
+  for (const e of ordered) {
+    if (e.operation === "pocket" || e.operation === "profile") {
+      byLayer.set(e.layer, e); // last entry wins: final tool
+    }
+  }
+  for (const e of byLayer.values()) {
+    if (e.dogbone_relief) continue;
+    const census = validateDogboneCensus(e._L.est.dogbone);
+    if (!census) {
+      if (e._L.est.dogbone !== undefined) {
+        e.note +=
+          "; dogbone_relief NOT FLOWN: est.dogbone census is malformed/hostile — re-plan from the STEP";
+      }
+      continue;
+    }
+    if (!census.corners.length && !census.excluded.length) continue;
+    const tool = e.tool;
+    const toolR = tool.dia_mm / 2;
+    const flown: DogboneFlownCorner[] = [];
+    const refused: DogboneRefused[] = census.excluded.map((x) => ({
+      corner_mm: x.corner_mm, reason: x.reason, detail: x.detail,
+    }));
+    const tabs = e.operation === "profile" ? tabsOf(e._L) : null;
+    for (const c of census.corners) {
+      const at = `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)})`;
+      const refuse = (reason: string, detail: string) =>
+        refused.push({ corner_mm: c.corner_mm, reason, detail });
+      if (c.fillet_radius_mm !== undefined && c.fillet_radius_mm >= toolR - 1e-9) {
+        refuse("modeled_fillet",
+          `inside corner at ${at} is modeled with fillet R${pyFormatFixed(c.fillet_radius_mm, 2)} >= tool radius ${pyFormatFixed(toolR, 2)} — NOT RELIEVED (the modeled radius already clears the planned tool; a square mating corner seats against the modeled fillet or the corner is hand-squared)`);
+        continue;
+      }
+      if (tool.kind !== "endmill" || (tool.corner_radius_mm ?? 0) > 0) {
+        refuse("tool_kind",
+          `inside corner at ${at}: planned tool ${tool.id} is ${tool.kind}${(tool.corner_radius_mm ?? 0) > 0 ? ` with corner radius ${tool.corner_radius_mm}` : ""}, not a plain endmill — relief NOT FLOWN; plan a plain endmill for this layer or square the corner by hand`);
+        continue;
+      }
+      if (e.overcut_mm_per_side > 0) {
+        refuse("overcut_pocket",
+          `inside corner at ${at}: pocket is deliberately overcut ${pyFormatFixed(e.overcut_mm_per_side, 2)} mm/side — relief NOT FLOWN (walls already stand past the model); plan a tool that fits or square the corner by hand`);
+        continue;
+      }
+      if (!(c.depth_mm > 0)) {
+        refuse("too_shallow",
+          `inside corner at ${at} has no cut depth — relief NOT FLOWN`);
+        continue;
+      }
+      // Tab keep-out: even tab spans on the loop
+      // perimeter, expanded by the relief reach. The
+      // generator re-checks the placed tabs by name.
+      let tabHit: string | null = null;
+      if (tabs && tabs.count > 0 && c.loop_perimeter_mm > 0) {
+        for (let i = 0; i < tabs.count; i++) {
+          const centre = ((i + 0.5) / tabs.count) * c.loop_perimeter_mm;
+          let d = Math.abs(c.s_mm - centre) % c.loop_perimeter_mm;
+          d = Math.min(d, c.loop_perimeter_mm - d);
+          if (d < tabs.length_mm / 2 + 1.5 * toolR) {
+            tabHit = `tab keep-out (tab span centre s=${pyFormatFixed(centre, 1)} mm on the profile loop) stands inside the relief reach`;
+            break;
+          }
+        }
+      }
+      const stylePref = cfg.style ?? "auto";
+      const candidates: { style: "dogbone" | "t-bone"; keepWall: 0 | 1 }[] =
+        stylePref === "dogbone"
+          ? [{ style: "dogbone", keepWall: 0 }]
+          : stylePref === "t-bone"
+            ? [{ style: "t-bone", keepWall: 0 }, { style: "t-bone", keepWall: 1 }]
+            : [
+                { style: "dogbone", keepWall: 0 },
+                { style: "t-bone", keepWall: 0 },
+                { style: "t-bone", keepWall: 1 },
+              ];
+      const failures: string[] = [];
+      let placed: DogboneFlownCorner | null = null;
+      for (const cand of candidates) {
+        const disc = dogboneCentre(
+          c.corner_mm, c.wall_dirs_mm, cand.style, toolR, cand.keepWall);
+        if (!disc) {
+          failures.push(`${cand.style}: degenerate corner/tool geometry`);
+          continue;
+        }
+        if (cfg.max_overcut_mm !== undefined &&
+            disc.overcutMm > cfg.max_overcut_mm + 1e-9) {
+          failures.push(
+            `${cand.style} overcut ${pyFormatFixed(disc.overcutMm, 2)} mm exceeds configured max_overcut_mm ${pyFormatFixed(cfg.max_overcut_mm, 2)}`);
+          continue;
+        }
+        if (tabHit) {
+          failures.push(`${cand.style}: ${tabHit}`);
+          continue;
+        }
+        const hit = dogboneNeighbourHit(disc.centre, toolR, c);
+        if (hit) {
+          failures.push(`${cand.style}: ${hit}`);
+          continue;
+        }
+        placed = {
+          corner_mm: c.corner_mm,
+          wall_dirs_mm: c.wall_dirs_mm,
+          style: cand.style,
+          centre_mm: [
+            pyRound(disc.centre[0], 3) + 0, pyRound(disc.centre[1], 3) + 0,
+          ],
+          overcut_mm: pyRound(disc.overcutMm, 3) + 0,
+          angle_deg: c.angle_deg,
+          depth_mm: c.depth_mm,
+          ...(c.fillet_radius_mm !== undefined
+            ? { fillet_radius_mm: c.fillet_radius_mm } : {}),
+        };
+        break;
+      }
+      if (placed) flown.push(placed);
+      else {
+        refuse("clearance",
+          `inside corner at ${at} relief NOT FLOWN: ${failures.join("; ")} — move the corner/feature apart, plan a smaller tool, allow the other style, or square the corner by hand; never silently overcut`);
+      }
+    }
+    e.dogbone_relief = {
+      tool_dia_mm: tool.dia_mm, corners: flown, refused,
+    };
+    if (flown.length) {
+      const levels = Math.max(1, Math.ceil(
+        Math.max(...flown.map((f) => f.depth_mm)) / Math.max(0.1, tool.stepdown_mm)));
+      const perCorner =
+        (Math.max(...flown.map((f) => f.depth_mm)) + 5) / tool.plunge_mm_s +
+        (2 * (levels - 1)) / tool.plunge_mm_s + APPROACH_MM / RAPID_MM_S;
+      e.seconds += flown.length * perCorner;
+    }
+    const styles = flown.map((f) => f.style);
+    e.note +=
+      `; dogbone_relief: ${flown.length} corner(s) flown` +
+      (flown.length
+        ? ` (${styles.filter((x) => x === "dogbone").length} dogbone, ` +
+          `${styles.filter((x) => x === "t-bone").length} t-bone, overcut up to ` +
+          `${pyFormatFixed(Math.max(...flown.map((f) => f.overcut_mm)), 2)} mm past the wall, ` +
+          `relief dia = planned tool ${tool.id})`
+        : "") +
+      (refused.length
+        ? `; ${refused.length} corner(s) NOT RELIEVED: ` +
+          refused.map((r) =>
+            `${r.reason} at (${pyFormatFixed(r.corner_mm[0], 2)},${pyFormatFixed(r.corner_mm[1], 2)})`,
+          ).join(", ")
+        : "");
+  }
+}
+
 /** Rest report naming (v428restdefault, REb): the
  * absent-key default measures each pocket's FINAL-tool
  * corner residual (smallest tool radius on the layer,
@@ -28164,6 +28360,7 @@ export function planTools(
         // Plan.travel_*). The level-1+ spans are within-layer
         // and are never double-counted: the netting touches only
         // the level-0 first approaches.
+        attachDogboneRelief(ordered, st, tabsMemo);
         const travel = pricedTravelSeconds(ordered);
         const cutting = ordered.reduce((s, e) => s + e.seconds, 0) + travel.travelPricedS;
         // V4.25 F1: a vcarve layer's flat-clearing endmill rides
@@ -28267,6 +28464,7 @@ export function planTools(
             // Rest record (v428restcorners): only on a rest
             // finish pass — absent keeps plans byte-identical.
             ...(e.rest ? { rest: e.rest } : {}),
+            ...(e.dogbone_relief ? { dogbone_relief: e.dogbone_relief } : {}),
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish"
               ? {
                   clearing: "adaptive" as const,

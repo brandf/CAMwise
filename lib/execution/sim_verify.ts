@@ -1505,6 +1505,51 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           fail("tool_unknown", `layer ${jl.layer} uses a tool with no resolved profile`);
         }
 
+        // Dogbone/T-bone relief (v428dogbonerelief): a
+        // hostile plan record fails by name and declares
+        // no disc; a validated record declares exactly
+        // its discs at the host floor (relief material is
+        // declared removal — anything beyond still reads
+        // as gouge) and probes the corner wedge the
+        // square mating corner seats into.
+        if (jl.dogbone_hostile) {
+          fail("dogbone_record_missing",
+            `layer ${jl.layer}: dogbone relief record is missing/hostile (${jl.dogbone_hostile}) — refusing to declare a guessed relief disc; re-plan from the STEP`);
+        }
+        if (jl.dogbone) {
+          const reliefR = jl.dogbone.record.tool_dia_mm / 2;
+          for (const c of jl.dogbone.record.corners) {
+            fillDisc(grid, F, c.centre_mm[0], c.centre_mm[1], reliefR, floor, true);
+            const bis = [
+              c.wall_dirs_mm[0][0] + c.wall_dirs_mm[1][0],
+              c.wall_dirs_mm[0][1] + c.wall_dirs_mm[1][1],
+            ];
+            const bl = Math.hypot(bis[0], bis[1]) || 1;
+            const probes: Pt[] = [
+              { x: c.centre_mm[0], y: c.centre_mm[1] },
+              {
+                x: c.corner_mm[0] + (c.centre_mm[0] - c.corner_mm[0]) * 0.25,
+                y: c.corner_mm[1] + (c.centre_mm[1] - c.corner_mm[1]) * 0.25,
+              },
+              {
+                x: c.corner_mm[0] + (bis[0] / bl) * reliefR * 0.3,
+                y: c.corner_mm[1] + (bis[1] / bl) * reliefR * 0.3,
+              },
+            ];
+            for (const probe of probes) {
+              const h = heightAt(grid, probe.x, probe.y);
+              res.probes++;
+              if (h > floor + tol) {
+                res.failed++;
+                if (h - floor > res.worst_mm) res.worst_mm = h - floor;
+              }
+            }
+          }
+          if (jl.dogbone.record.corners.length) {
+            res.note = `dogbone_relief: ${jl.dogbone.record.corners.length} declared relief disc(s) at the host floor`;
+          }
+        }
+
         if (op === "pocket" || op === "facing") {
           // Fill the non-skipped closed loops (even-odd: islands
           // are holes automatically). A skipped loop stays uncut.

@@ -1172,7 +1172,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   const pinDia =
     cfgFile?.pin_diameter_mm ?? partsCfg?.pin_diameter_mm ?? DEFAULT_PIN_DIAMETER_MM;
 
-  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib, config.dogbone_relief);
   const partMinDims: Record<string, number> = Object.fromEntries(
     job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
   );
@@ -2280,6 +2280,67 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        // The dogbone census absolute XY (corner, neighbour
+        // segments/circles) moves with the part
+        // (v428dogbonerelief), like the partial spans
+        // above: planner/generator/sim validate the relief
+        // disc against the sheet-frame contour, so an
+        // untranslated census refuses / cuts the wrong
+        // place on any placed part. Wall directions rotate,
+        // never translate. Finite records only; a hostile
+        // stored census stands verbatim for the
+        // planner/generator/sim to refuse by name.
+        if (L.est.dogbone !== undefined) {
+          const db = L.est.dogbone as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (Array.isArray(db.corners) && Array.isArray(db.excluded)) {
+            const moveCorner = (c: Record<string, unknown>) => {
+              const next: Record<string, unknown> = { ...c };
+              if (finitePair(c.corner_mm)) {
+                const [mx, my] = pt(c.corner_mm[0], c.corner_mm[1]);
+                next.corner_mm = [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+              }
+              if (Array.isArray(c.wall_dirs_mm) && T !== null) {
+                next.wall_dirs_mm = (c.wall_dirs_mm as unknown[]).map((d) => {
+                  if (!finitePair(d)) return d;
+                  const [nx, ny] = T.direction(d[0], d[1]);
+                  return [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0];
+                });
+              }
+              if (Array.isArray(c.neighbours_mm)) {
+                next.neighbours_mm = (c.neighbours_mm as unknown[]).map((sg) => {
+                  if (!Array.isArray(sg) || sg.length !== 4 ||
+                      !sg.every((v) => Number.isFinite(v))) return sg;
+                  const [ax, ay] = pt(sg[0] as number, sg[1] as number);
+                  const [bx, by] = pt(sg[2] as number, sg[3] as number);
+                  return [
+                    pyRound(ax, 3) + 0, pyRound(ay, 3) + 0,
+                    pyRound(bx, 3) + 0, pyRound(by, 3) + 0,
+                  ];
+                });
+              }
+              if (Array.isArray(c.neighbour_circles_mm)) {
+                next.neighbour_circles_mm =
+                  (c.neighbour_circles_mm as unknown[]).map((cc) => {
+                    if (!Array.isArray(cc) || cc.length !== 3 ||
+                        !cc.every((v) => Number.isFinite(v))) return cc;
+                    const [mx, my] = pt(cc[0] as number, cc[1] as number);
+                    return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0, cc[2]];
+                  });
+              }
+              return next;
+            };
+            L.est = {
+              ...L.est,
+              dogbone: {
+                corners: (db.corners as Record<string, unknown>[]).map(moveCorner),
+                excluded: (db.excluded as Record<string, unknown>[]).map(moveCorner),
+              } as never,
+            };
+          }
+        }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
@@ -2825,7 +2886,7 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   // not duplicated; this is the producer half.
   for (const L of job.layers) sanitizeVCarveStatsInPlace(L.est);
   const planId = opts.plan ?? "";
-  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib, config.dogbone_relief);
   // The argument derivation (part min-dims/z-tops, B24 profile
   // caps from the packed layout or the pre-plan, B16 facing
   // fix-up against the B7 stockTop, then planTools) lives in

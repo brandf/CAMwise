@@ -110,6 +110,8 @@ import {
   partialRoundoverMinSpanMm,
   type PartialChamferSpan,
   type PartialRoundoverSpan,
+  assemble,
+  measureDogboneCorners,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
@@ -148,7 +150,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, InlayPairConfig, ResolvedConfig, RoundoverFlyConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, InlayPairConfig, ResolvedConfig, RoundoverFlyConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
 import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
@@ -278,6 +280,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config roundover in
    * classifySolids. */
   roundoverFly?: RoundoverFlyConfig | null;
+  /** Dogbone/T-bone inside-corner relief
+   * (v428dogbonerelief): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config dogbone_relief
+   * in classifySolids. */
+  dogboneRelief?: DogboneReliefConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -18536,6 +18544,167 @@ async function classifySolid(
     );
   }
 
+
+  // ---- dogbone/T-bone inside-corner census
+  // (v428dogbonerelief): opt-in only — absent/false leaves
+  // every layer/flag byte-identical. Sharp inside corners
+  // on pocket/profile contours are measured from the
+  // classified loops (corner, wall directions, void
+  // angle, depth, neighbour clearance + clipped neighbour
+  // geometry for the planner's disc test); modeled fillet
+  // corners carry their radius; outside/arc-blended/
+  // out-of-window corners are excluded by name. An
+  // outline whose segments duplicate/merge (the rounded-
+  // pocket merged-feature form) is ambiguous: named, no
+  // corner guessed from it. The planner sizes relief
+  // from its planned tool; nothing is cut here.
+  if (opts.dogboneRelief?.fly) {
+    const classSegToSeg = (sg: ClassSeg): Seg[] => {
+      if (sg.kind === "line") return [{ kind: "line", p1: sg.p1, p2: sg.p2 }];
+      if (sg.kind === "arc") {
+        return [{
+          kind: "arc", c: sg.c, r: sg.r,
+          a0: (sg.a0 * Math.PI) / 180, a1: (sg.a1 * Math.PI) / 180,
+          ccw: true,
+        }];
+      }
+      if (sg.kind === "circle") {
+        return [{ kind: "arc", c: sg.c, r: sg.r, a0: 0, a1: Math.PI * 2, ccw: true }];
+      }
+      const out: Seg[] = [];
+      for (let i = 0; i + 1 < sg.pts.length; i++) {
+        out.push({ kind: "line", p1: sg.pts[i]!, p2: sg.pts[i + 1]! });
+      }
+      return out;
+    };
+    // Neighbour geometry for the whole part: every
+    // layer's segments as chords + every hole circle.
+    const neighbourSegs: [number, number, number, number][] = [];
+    for (const segs of finalDxfLayers.values()) {
+      for (const sg of segs) {
+        for (const g of classSegToSeg(sg)) {
+          const pts = segPoints(g, 10);
+          for (let i = 0; i + 1 < pts.length; i++) {
+            neighbourSegs.push([
+              pyRound(pts[i]!.x, 3), pyRound(pts[i]!.y, 3),
+              pyRound(pts[i + 1]!.x, 3), pyRound(pts[i + 1]!.y, 3),
+            ]);
+          }
+        }
+      }
+    }
+    const neighbourCircles: [number, number, number][] =
+      holes.map((h) => [h.cx, h.cy, h.dia / 2]);
+    for (const L of finalLayers) {
+      if (L.operation !== "pocket" && L.operation !== "profile") continue;
+      const segs = finalDxfLayers.get(L.layer) ?? [];
+      if (!segs.length) continue;
+      // Duplicate/merged outline guard: the same segment
+      // twice means the contour is not one clean loop set
+      // (rounded-pocket merged feature) — ambiguous.
+      const seenSeg = new Set<string>();
+      let duplicate = false;
+      for (const sg of segs) {
+        const key = JSON.stringify(sg, (_k, v) =>
+          typeof v === "number" ? pyRound(v, 3) : v);
+        const rev = sg.kind === "line"
+          ? JSON.stringify({ kind: "line", p1: sg.p2, p2: sg.p1 }, (_k, v) =>
+              typeof v === "number" ? pyRound(v, 3) : v)
+          : key;
+        if (seenSeg.has(key) || seenSeg.has(rev)) duplicate = true;
+        seenSeg.add(key);
+      }
+      if (duplicate) {
+        L.est = {
+          ...L.est,
+          dogbone: {
+            corners: [],
+            excluded: [{
+              corner_mm: [0, 0],
+              reason: "outline_ambiguous",
+              detail: `layer ${L.layer} outline segments duplicate/merge — inside corners cannot be measured from it; NOT RELIEVED, named not guessed (remodel the corner sharp or fillet it in CAD)`,
+            }],
+          },
+        };
+        flags.push(
+          `dogbone_ambiguous: layer ${L.layer} outline segments duplicate/merge — inside corners not measured, NOT RELIEVED (named, not guessed)`,
+        );
+        continue;
+      }
+      const loops = assemble(segs.flatMap(classSegToSeg));
+      const closedLoops = loops.filter((l) => l.closed);
+      if (!closedLoops.length) continue;
+      const loopPts = closedLoops.map((l) => loopPoints(l));
+      const baseVoid = L.operation === "pocket" || /THROUGH_CUT/.test(L.layer);
+      const interiorVoid = closedLoops.map((l, li) => {
+        const depth = closedLoops.reduce(
+          (n, _o, oi) => n + (oi !== li &&
+            pointInPolygon(loopPts[li]![0]!.x, loopPts[li]![0]!.y, loopPts[oi]!)
+            ? 1 : 0), 0);
+        return depth % 2 === 0 ? baseVoid : !baseVoid;
+      });
+      const census = measureDogboneCorners(
+        closedLoops, interiorVoid, L.cut_depth,
+        neighbourSegs, neighbourCircles,
+      );
+      // A modeled pocket floor fillet owns the corner
+      // floor: relief plunging to the floor would cut
+      // the fillet away — excluded by name.
+      const floorRc = L.est.floor_fillet_radius_mm;
+      if (typeof floorRc === "number" && floorRc > 0 && census.corners.length) {
+        for (const c of census.corners) {
+          census.excluded.push({
+            corner_mm: c.corner_mm,
+            reason: "floor_fillet",
+            detail: `inside corner at (${fmt(c.corner_mm[0])},${fmt(c.corner_mm[1])}) sits on a modeled pocket floor fillet R${fmt(floorRc)} — NOT RELIEVED (the relief plunge would cut the fillet); square it by hand or remodel the floor sharp`,
+          });
+        }
+        census.corners = [];
+      }
+      const r3 = (v: number) => pyRound(v, 3) + 0;
+      const r6 = (v: number) => pyRound(v, 6) + 0;
+      L.est = {
+        ...L.est,
+        dogbone: {
+          corners: census.corners.map((c) => ({
+            corner_mm: [r3(c.corner_mm[0]), r3(c.corner_mm[1])] as [number, number],
+            wall_dirs_mm: [
+              [r6(c.wall_dirs_mm[0][0]), r6(c.wall_dirs_mm[0][1])],
+              [r6(c.wall_dirs_mm[1][0]), r6(c.wall_dirs_mm[1][1])],
+            ] as [[number, number], [number, number]],
+            angle_deg: r3(c.angle_deg),
+            depth_mm: r3(c.depth_mm),
+            clearance_mm: r3(c.clearance_mm),
+            loop_perimeter_mm: r3(c.loop_perimeter_mm),
+            s_mm: r3(c.s_mm),
+            ...(c.fillet_radius_mm !== undefined
+              ? { fillet_radius_mm: r3(c.fillet_radius_mm) } : {}),
+            ...(c.neighbours_mm ? { neighbours_mm: c.neighbours_mm } : {}),
+            ...(c.neighbour_circles_mm
+              ? { neighbour_circles_mm: c.neighbour_circles_mm } : {}),
+          })),
+          excluded: census.excluded.map((e) => ({
+            ...e,
+            corner_mm: [r3(e.corner_mm[0]), r3(e.corner_mm[1])] as [number, number],
+          })),
+        },
+      };
+      if (census.corners.length) {
+        flags.push(
+          `dogbone_detected: layer ${L.layer} ${census.corners.length} inside corner(s) measured ` +
+            census.corners.map((c) =>
+              `(${fmt(c.corner_mm[0])},${fmt(c.corner_mm[1])}) ${pyFormatFixed(c.angle_deg, 0)}deg depth ${fmt(c.depth_mm)} clearance ${fmt(c.clearance_mm)}` +
+              (c.fillet_radius_mm !== undefined ? ` modeled fillet R${fmt(c.fillet_radius_mm)}` : ""),
+            ).join("; ") +
+            ` — relief flies only as planned with the clearing/profile tool (config dogbone_relief)`,
+        );
+      }
+      for (const e of census.excluded) {
+        flags.push(`dogbone_excluded: layer ${L.layer} ${e.detail}`);
+      }
+    }
+  }
+
   // Time-estimate inputs for tool planning (attached even with
   // --no-toolplan: multi_part.py plans the merged job from these).
   for (const L of finalLayers) {
@@ -18873,6 +19042,7 @@ export async function classifySolids(
     chamferFly: opts.chamferFly ?? config.chamfer_fly ?? null,
     countersinkFly: opts.countersinkFly ?? config.countersink_fly ?? null,
     roundoverFly: opts.roundoverFly ?? config.roundover_fly ?? null,
+    dogboneRelief: opts.dogboneRelief ?? config.dogbone_relief ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

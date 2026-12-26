@@ -134,6 +134,26 @@ export interface RoundoverFlyConfig {
   prefer?: "radius-bit" | "ball-nose";
 }
 
+/** Dogbone/T-bone inside-corner relief
+ * (v428dogbonerelief): opt-in only — absent/false = prior
+ * classification/plan byte-identical (the round tool's
+ * corner radius stands, unnamed). fly=true asks the
+ * classifier to measure sharp inside corners and the
+ * planner to fly a relief disc (diameter = the planned
+ * clearing/profile tool, never invented tool data) at
+ * each corner so a square mating corner seats. style
+ * "auto" (default) flies dogbone, falling back to T-bone
+ * where dogbone clearance fails; an explicit style that
+ * cannot clear is refused by name, never silently
+ * switched. max_overcut_mm caps the relief overcut past
+ * either wall plane; a corner whose every style exceeds
+ * it is refused by name. */
+export interface DogboneReliefConfig {
+  fly: boolean;
+  style?: "auto" | "dogbone" | "t-bone";
+  max_overcut_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -399,6 +419,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} detects +
    * flies with a config/crib ball-nose. */
   roundover?: RoundoverFlyConfig | false;
+  /** Dogbone/T-bone inside-corner relief opt-in
+   * (v428dogbonerelief): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * inside corners + flies relief with the planned tool. */
+  dogbone_relief?: DogboneReliefConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -623,6 +648,10 @@ export interface RunConfig {
    * (v428roundoverfly), same shape as
    * Preferences.roundover. */
   roundover?: RoundoverFlyConfig | false;
+  /** Dogbone/T-bone inside-corner relief opt-in
+   * (v428dogbonerelief), same shape as
+   * Preferences.dogbone_relief. */
+  dogbone_relief?: DogboneReliefConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -722,6 +751,13 @@ export interface ResolvedConfig {
    * carries no key and classification is
    * byte-identical. Default stays OFF. */
   roundover_fly?: RoundoverFlyConfig;
+  /** Dogbone/T-bone inside-corner relief
+   * (v428dogbonerelief): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification/plan are
+   * byte-identical. Default stays OFF (relief removes
+   * material beyond the model). */
+  dogbone_relief?: DogboneReliefConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

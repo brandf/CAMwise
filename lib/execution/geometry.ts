@@ -49,8 +49,8 @@ import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
-import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError } from "../geometry/index.ts";
+import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
@@ -192,6 +192,16 @@ export type JobLayerGeometry = {
      * roundover), validated against the opening loop. */
     partial?: PartialRoundoverSpan;
   };
+  /** Dogbone/T-bone relief (v428dogbonerelief): the
+   * validated plan record + census on a pocket/profile
+   * layer (mirrored into the side-B frame for a deferred
+   * profile). The sim declares exactly these discs as
+   * intended removal; anything beyond still fails.
+   * Absent when no relief was planned. */
+  dogbone?: { record: DogboneReliefRecord; census: DogboneCensus };
+  /** Present-but-hostile relief record: the sim fails
+   * the layer by this name, never guesses a disc. */
+  dogbone_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -347,14 +357,27 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     (flip?.sheets ?? []).filter((sh) => sh.status === "ready").map((sh) => [sh.sheet, sh]),
   );
   const planSide = new Map<string, "A" | "B">();
+  // Dogbone relief plan records (v428dogbonerelief): the
+  // chosen plan's per-layer record + its tool dia, for
+  // validation against the census below.
+  const planDogbone = new Map<string, { record: unknown; toolDia: unknown }>();
   {
     const tp = job.tool_plan as
-      | { chosen?: unknown; plans?: { id?: unknown; layers?: { layer?: unknown; side?: unknown }[] }[] }
+      | { chosen?: unknown; plans?: { id?: unknown; tools?: { id?: unknown; dia_mm?: unknown }[]; layers?: { layer?: unknown; side?: unknown; tool_id?: unknown; dogbone_relief?: unknown }[] }[] }
       | undefined;
     const chosen = (tp?.plans ?? []).find((pl) => pl.id === tp?.chosen);
+    const toolDiaById = new Map<string, unknown>(
+      (chosen?.tools ?? []).map((t) => [String(t.id), t.dia_mm]),
+    );
     for (const l of chosen?.layers ?? []) {
       if (typeof l.layer === "string" && (l.side === "A" || l.side === "B")) {
         planSide.set(l.layer, l.side);
+      }
+      if (typeof l.layer === "string" && l.dogbone_relief !== undefined) {
+        planDogbone.set(l.layer, {
+          record: l.dogbone_relief,
+          toolDia: toolDiaById.get(String(l.tool_id)),
+        });
       }
     }
   }
@@ -916,6 +939,62 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     }
     if (zTop > zMax) zMax = zTop;
     if (floorZ < zMin) zMin = floorZ;
+    // Dogbone relief validation (v428dogbonerelief): a
+    // planned record validates against the census + plan
+    // tool dia + host contour (side-A frame; a deferred
+    // profile record then mirrors like its loops). A
+    // hostile record stands as dogbone_hostile so the
+    // sim fails by name and declares no disc.
+    let dogboneRec: JobLayerGeometry["dogbone"];
+    let dogboneHostile: string | undefined;
+    const plannedDogbone = planDogbone.get(name);
+    if (plannedDogbone) {
+      const census = validateDogboneCensus(
+        (jl.est as { dogbone?: unknown } | undefined)?.dogbone);
+      const toolDia = typeof plannedDogbone.toolDia === "number"
+        ? plannedDogbone.toolDia : NaN;
+      const checked = validateDogboneRelief(
+        plannedDogbone.record, census, toolDia);
+      if ("error" in checked) {
+        dogboneHostile = checked.error;
+      } else if (checked.record.corners.some((c) => {
+        const cc = census!.corners.find((k) =>
+          Math.hypot(k.corner_mm[0] - c.corner_mm[0],
+            k.corner_mm[1] - c.corner_mm[1]) <= 0.02)!;
+        // Contour check in the side-A frame: unmirror is
+        // its own inverse, so check against loops before
+        // mirroring when side B.
+        const sideALoops = side === "B" && sheetPlan
+          ? cutLoops.map((loop) => mirrorLoop(loop, sheetPlan))
+          : cutLoops;
+        return !dogboneCornerOnLoops(cc, sideALoops);
+      })) {
+        dogboneHostile =
+          "dogbone relief corner is not on the host contour with its measured walls";
+      } else {
+        let record = checked.record;
+        if (side === "B" && sheetPlan) {
+          const vertical = sheetPlan.frame.axis === "vertical";
+          const mp = (pt: [number, number]): [number, number] =>
+            mirrorPoint(sheetPlan, pt[0], pt[1]);
+          const md = (d: [number, number]): [number, number] =>
+            vertical ? [-d[0], d[1]] : [d[0], -d[1]];
+          record = {
+            ...record,
+            corners: record.corners.map((c) => ({
+              ...c,
+              corner_mm: mp(c.corner_mm),
+              centre_mm: mp(c.centre_mm),
+              wall_dirs_mm: [md(c.wall_dirs_mm[0]), md(c.wall_dirs_mm[1])],
+            })),
+            refused: record.refused.map((r) => ({
+              ...r, corner_mm: mp(r.corner_mm),
+            })),
+          };
+        }
+        dogboneRec = { record, census: census! };
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -930,6 +1009,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(chamferRec ? { chamfer: chamferRec } : {}),
       ...(countersinkRec ? { countersink: countersinkRec } : {}),
       ...(roundoverRec ? { roundover: roundoverRec } : {}),
+      ...(dogboneRec ? { dogbone: dogboneRec } : {}),
+      ...(dogboneHostile ? { dogbone_hostile: dogboneHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

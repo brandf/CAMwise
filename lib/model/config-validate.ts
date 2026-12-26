@@ -778,11 +778,12 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
 const CHAMFER_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg"]);
+const DOGBONE_KEYS = new Set(["fly", "style", "max_overcut_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1370,6 +1371,42 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "dogbone_relief") {
+      // Dogbone/T-bone inside-corner relief
+      // (v428dogbonerelief): opt-in only, sibling of
+      // roundover. false = off; an object must name fly
+      // true/false; style is auto/dogbone/t-bone;
+      // max_overcut_mm caps wall overcut. No tool data
+      // here — relief diameter is the planned tool's, so
+      // a tool_dia_mm key refuses as unknown.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: dogbone_relief_invalid: 'dogbone_relief' must be false or an object {fly, style?, max_overcut_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, DOGBONE_KEYS, new Set(["fly"]), `${where}: dogbone_relief`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: dogbone_relief_fly_invalid: 'dogbone_relief.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("style" in value && value["style"] !== "auto" &&
+            value["style"] !== "dogbone" && value["style"] !== "t-bone") {
+          configFail(
+            `${where}: dogbone_relief_style_invalid: 'dogbone_relief.style' must be "auto", "dogbone" or "t-bone", got ${JSON.stringify(value["style"])}`,
+          );
+        }
+        if ("max_overcut_mm" in value) {
+          const t = value["max_overcut_mm"];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: dogbone_relief_max_overcut_invalid: 'dogbone_relief.max_overcut_mm' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1582,6 +1619,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["roundover"] !== undefined) {
     config.roundover = validated["roundover"] as RunConfig["roundover"];
+  }
+  if (validated["dogbone_relief"] !== undefined) {
+    config.dogbone_relief = validated["dogbone_relief"] as RunConfig["dogbone_relief"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -1882,6 +1922,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.roundover.fly
   ) {
     base.roundover_fly = { ...prefs.roundover };
+  }
+  // Dogbone/T-bone relief (v428dogbonerelief): same
+  // opt-in resolution as roundover — config file wins
+  // over preferences, absent carries no key.
+  const fileDogbone = file?.dogbone_relief;
+  if (fileDogbone !== undefined) {
+    if (fileDogbone !== false && fileDogbone.fly) {
+      base.dogbone_relief = { ...fileDogbone };
+    }
+  } else if (
+    prefs?.dogbone_relief !== undefined &&
+    prefs.dogbone_relief !== false &&
+    prefs.dogbone_relief.fly
+  ) {
+    base.dogbone_relief = { ...prefs.dogbone_relief };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

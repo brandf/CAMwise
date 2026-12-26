@@ -103,6 +103,7 @@ import {
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
   validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
   validatePartialRoundoverSpan, partialRoundoverContourError,
+  validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, dogboneNeighbourHit,
   partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
   partialRoundoverWedgeStockMm,
 } from "../geometry/index.ts";
@@ -981,8 +982,8 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
-type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B"; dogbone_relief?: unknown };
+type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; hole_dia_mm?: number; est?: { dogbone?: unknown } & Record<string, unknown>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
 // so the part's bottom is 0, the stock bottom.
@@ -6017,6 +6018,157 @@ export function buildCountersink(
   }];
 }
 
+
+/** Dogbone/T-bone relief pass (v428dogbonerelief): one
+ * plunge of the host layer's planned tool at each flown
+ * corner's relief disc centre, pecked by stepdown from
+ * the host top plane to the host floor/bottom, after the
+ * pocket clearing (before the final profile level, so
+ * the part is still attached). Refuses by name when the
+ * plan record is missing/hostile/inconsistent with the
+ * census + tool (over-large/moved centre, unmeasured
+ * corner), the corner is not on the host contour, or
+ * the relief disc hits neighbour geometry (re-derived
+ * from the real loops), a neighbour part, a clamp, or a
+ * placed tab — never a silent overcut. */
+export function buildDogboneRelief(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  zBand: { zTop: number; zBot: number },
+  ctx?: ChamferCollisionCtx & {
+    neighbourSegs?: [number, number, number, number][];
+    neighbourCircles?: [number, number, number][];
+    tabPositions?: { s_mm: number; length_mm: number }[];
+  },
+): ToolpathEntry[] {
+  assertToolMagnitude(tool, true);
+  const census = validateDogboneCensus(layer.est?.dogbone);
+  const checked = validateDogboneRelief(plan.dogbone_relief, census, tool.dia_mm);
+  if ("error" in checked) {
+    fail("dogbone_record_missing",
+      `Dogbone relief on layer ${layer.layer}: ${checked.error} — refusing to plunge a guessed relief; re-plan from the STEP`);
+  }
+  const record = checked.record;
+  if (!record.corners.length) return [];
+  if (tool.kind !== "endmill" || (tool.corner_radius_mm ?? 0) > 0) {
+    fail("dogbone_tool_mismatch",
+      `Dogbone relief on layer ${layer.layer} needs a plain endmill, plan tool ${tool.id} is ${tool.kind}` +
+      `${(tool.corner_radius_mm ?? 0) > 0 ? ` with corner radius ${tool.corner_radius_mm}` : ""}`);
+  }
+  const toolR = tool.dia_mm / 2;
+  for (const c of record.corners) {
+    const censusCorner = census!.corners.find((k) =>
+      Math.hypot(k.corner_mm[0] - c.corner_mm[0],
+        k.corner_mm[1] - c.corner_mm[1]) <= 0.02)!;
+    if (!dogboneCornerOnLoops(censusCorner, loops)) {
+      fail("dogbone_record_mismatch",
+        `Dogbone relief corner at (${c.corner_mm[0]},${c.corner_mm[1]}) on layer ${layer.layer} is not on the host contour with its measured walls — refusing a relief in the wrong frame; re-plan from the STEP`);
+    }
+    // Neighbour break-in re-derived from the real loops
+    // (a census whose neighbour list was edited away
+    // does not excuse the disc).
+    if (ctx?.neighbourSegs?.length || ctx?.neighbourCircles?.length) {
+      const real: typeof censusCorner = {
+        ...censusCorner,
+        neighbours_mm: (ctx.neighbourSegs ?? []).filter((sg) => {
+          const incident =
+            Math.hypot(sg[0] - c.corner_mm[0], sg[1] - c.corner_mm[1]) < 0.02 ||
+            Math.hypot(sg[2] - c.corner_mm[0], sg[3] - c.corner_mm[1]) < 0.02;
+          if (incident) return false;
+          const filletR = censusCorner.fillet_radius_mm;
+          if (filletR !== undefined &&
+              Math.hypot(sg[0] - c.corner_mm[0], sg[1] - c.corner_mm[1]) <= 1.6 * filletR + 0.02 &&
+              Math.hypot(sg[2] - c.corner_mm[0], sg[3] - c.corner_mm[1]) <= 1.6 * filletR + 0.02) {
+            return false;
+          }
+          // Own walls (line through the corner) stand.
+          const dx = sg[2] - sg[0];
+          const dy = sg[3] - sg[1];
+          const l2 = dx * dx + dy * dy;
+          const len = Math.sqrt(l2);
+          const lineDist = len > 0
+            ? Math.abs((c.corner_mm[0] - sg[0]) * dy -
+              (c.corner_mm[1] - sg[1]) * dx) / len
+            : Math.hypot(c.corner_mm[0] - sg[0], c.corner_mm[1] - sg[1]);
+          return lineDist >= 0.02;
+        }),
+        neighbour_circles_mm: ctx.neighbourCircles ?? [],
+      };
+      const hit = dogboneNeighbourHit(c.centre_mm, toolR, real);
+      if (hit) {
+        fail("dogbone_neighbour_collision",
+          `Dogbone relief ${c.style} corner at (${c.corner_mm[0]},${c.corner_mm[1]}) on layer ${layer.layer}: ${hit} — move the feature apart, plan a smaller tool, or square the corner by hand`);
+      }
+    }
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        Math.hypot(pt.x - c.centre_mm[0], pt.y - c.centre_mm[1]) < toolR - 1e-9)) {
+        fail("dogbone_neighbour_collision",
+          `Dogbone relief ${c.style} corner at (${c.corner_mm[0]},${c.corner_mm[1]}) on layer ${layer.layer}: relief disc reaches ${toolR.toFixed(2)} mm and neighbour part ${ko.name} stands inside it — move the parts apart or square the corner by hand`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      const ex = Math.max(Math.abs(cl.x - c.centre_mm[0]) - cl.w / 2, 0);
+      const ey = Math.max(Math.abs(cl.y - c.centre_mm[1]) - cl.d / 2, 0);
+      if (Math.hypot(ex, ey) < toolR - 1e-9) {
+        fail("dogbone_clamp_collision",
+          `Dogbone relief ${c.style} corner at (${c.corner_mm[0]},${c.corner_mm[1]}) on layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands inside the relief disc — move the clamp in guides or square the corner by hand`);
+      }
+    }
+    for (const tab of ctx?.tabPositions ?? []) {
+      const perim = censusCorner.loop_perimeter_mm;
+      if (!(perim > 0)) continue;
+      let d = Math.abs(censusCorner.s_mm - tab.s_mm) % perim;
+      d = Math.min(d, perim - d);
+      if (d < tab.length_mm / 2 + 1.5 * toolR) {
+        fail("dogbone_tab_collision",
+          `Dogbone relief ${c.style} corner at (${c.corner_mm[0]},${c.corner_mm[1]}) on layer ${layer.layer}: a placed tab (s=${tab.s_mm.toFixed(1)} mm) stands inside the relief reach — move the tabs or square the corner by hand`);
+      }
+    }
+  }
+  const stepdown = tool.stepdown_mm > 0 ? tool.stepdown_mm : Math.max(0.1, zBand.zTop - zBand.zBot);
+  const moves: Move[] = [];
+  for (const c of record.corners) {
+    const [cx, cy] = c.centre_mm;
+    moves.push(mvRapid(cx, cy, clearanceZ));
+    let z = zBand.zTop;
+    while (z > zBand.zBot + 1e-9) {
+      const next = Math.max(zBand.zBot, z - stepdown);
+      moves.push(mvFeed(cx, cy, next));
+      z = next;
+      if (z > zBand.zBot + 1e-9) {
+        moves.push(mvRapid(cx, cy, clearanceZ));
+        moves.push(mvFeed(cx, cy, Math.min(clearanceZ, z + 1)));
+      }
+    }
+    moves.push(mvRapid(cx, cy, clearanceZ));
+  }
+  return [{
+    operation: layer.operation,
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zBand.zTop),
+    z_bottom_mm: r3(zBand.zBot),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `dogbone_relief: ${record.corners.map((c) =>
+        `${c.style} corner (${c.corner_mm[0]},${c.corner_mm[1]}) disc centre (${c.centre_mm[0]},${c.centre_mm[1]}) overcut ${c.overcut_mm} mm`,
+      ).join("; ")} — relief dia = planned tool ${tool.id} dia ${tool.dia_mm} mm, ` +
+      `plunged to the host floor so a square mating corner seats` +
+      (record.refused.length
+        ? `; NOT RELIEVED: ${record.refused.map((r) => `${r.reason} at (${r.corner_mm[0]},${r.corner_mm[1]})`).join(", ")}`
+        : ""),
+    ],
+  }];
+}
+
 /** Roundover pass (v428roundoverfly top,
  * v428bottomedgesideb bottom,
  * v428pocketholeroundover pocket-top/hole-edge,
@@ -8827,7 +8979,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             const geom: PartialChamferGeom = {
               widthMm: rec.width_mm, heightMm: rec.height_mm,
               tipMarginMm: rec.tip_margin_mm ?? 0,
-              angleDeg: other.est?.vbit_angle_deg ??
+              angleDeg: (typeof other.est?.vbit_angle_deg === "number" ? other.est.vbit_angle_deg : undefined) ??
                 rec.included_angle_deg ?? 90,
               ...(rec.centre_mm ? { centreMm: rec.centre_mm } : {}),
               ...(rec.contour_radius_mm !== undefined
@@ -9087,11 +9239,82 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         made = [buildDrill(jl, pl, tool, part, clearanceZ, rapidDown)];
       }
-      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport);
-      else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
-      else if (pl.operation === "profile") {
-        made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0));
-        if (sideBMode === "two-sided" && pl.side === "B" && sheet) {
+      else if (pl.operation === "pocket" || pl.operation === "profile") {
+        // Dogbone/T-bone relief (v428dogbonerelief) rides
+        // the host pocket/profile entry: appended after
+        // pocket clearing, inserted before the final
+        // profile level (part still attached). Side-B
+        // profile relief mirrors with the profile below.
+        // A bottom-side layer carrying a relief record
+        // refuses by name (bottom corners are not
+        // censused/flown in this slice).
+        if (pl.dogbone_relief && jl.side === "bottom") {
+          fail("dogbone_side_b_unsupported",
+            `Dogbone relief on bottom-side layer ${jl.layer} is not flown — bottom inside corners are not censused; square them by hand or re-plan from the STEP`);
+        }
+        made = pl.operation === "pocket"
+          ? buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport)
+          : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0));
+        if (pl.dogbone_relief) {
+          const wh = (job.workholding ?? null) as {
+            clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+          } | null;
+          const neighbourSegs: [number, number, number, number][] = [];
+          const neighbourCircles: [number, number, number][] = [];
+          for (const other of layers) {
+            if (other.operation === "drill" && Array.isArray(other.centres)) {
+              for (const [hx, hy] of other.centres) {
+                neighbourCircles.push([hx, hy, (other.hole_dia_mm ?? 0) / 2]);
+              }
+              continue;
+            }
+            for (const loop of loopsByLayer.get(other.layer) ?? []) {
+              if (!loop.closed) continue;
+              for (const sg of loop.segs) {
+                const pts = segPoints(sg, 10);
+                for (let i = 0; i + 1 < pts.length; i++) {
+                  neighbourSegs.push([
+                    pts[i]!.x, pts[i]!.y, pts[i + 1]!.x, pts[i + 1]!.y,
+                  ]);
+                }
+              }
+            }
+          }
+          const relief = buildDogboneRelief(
+            jl, pl, tool, part, clearanceZ, cutLoops,
+            {
+              zTop: Math.max(...made.map((e) => e.z_top_mm)),
+              zBot: Math.min(...made.map((e) => e.z_bottom_mm)),
+            },
+            {
+              keepOuts: keepOuts
+                .filter((ko) => ko.name !== jl.part)
+                .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+              clamps: (wh?.clamps ?? []).flatMap((c) => {
+                if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+                if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+                const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+                const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+                const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+                return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+              }),
+              neighbourSegs,
+              neighbourCircles,
+              tabPositions: made.flatMap((e) =>
+                (e.tabs?.positions ?? []).map((pos) => ({
+                  s_mm: pos.s_mm, length_mm: e.tabs!.length_mm,
+                }))),
+            },
+          );
+          if (relief.length) {
+            if (pl.operation === "profile" && made.length > 1) {
+              made = [...made.slice(0, -1), ...relief, made[made.length - 1]!];
+            } else {
+              made = [...made, ...relief];
+            }
+          }
+        }
+        if (pl.operation === "profile" && sideBMode === "two-sided" && pl.side === "B" && sheet) {
           // Profile-last on side B: mirror the whole
           // profile (tabs included) into the flipped frame.
           mirrorMoves(made, sheet, thickness - part.top_z, part.top_z);
@@ -9104,6 +9327,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         }
       }
+      else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
       else if (pl.operation === "vcarve") {
         // V4.25 F1: the flat-clearing endmill, when the layer's est
         // names one and the chosen plan carries it — else the V-bit

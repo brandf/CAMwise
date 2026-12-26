@@ -110,8 +110,12 @@ beforeAll(async () => {
     lshape: () => cut(plate(), box(60, 35, -1, 101, 61, 13)),
     // L-notch corner modeled with a fillet R6 / R4
     // (material bulge into the notch).
-    lfillet6: () => cut(plate(), cut(box(60, 35, -1, 101, 61, 13), cyl(60, 35, -1, 6, 14))),
-    lfillet4: () => cut(plate(), cut(box(60, 35, -1, 101, 61, 13), cyl(60, 35, -1, 4, 14))),
+    lfillet6: () =>
+      fuse(cut(plate(), box(60, 35, -1, 101, 61, 13)),
+        cut(box(60, 35, -1, 66, 41, 13), cyl(66, 41, -1, 6, 14))),
+    lfillet4: () =>
+      fuse(cut(plate(), box(60, 35, -1, 101, 61, 13)),
+        cut(box(60, 35, -1, 64, 39, 13), cyl(64, 39, -1, 4, 14))),
     // Modeled rounded pocket corners R4 (classifier
     // outline merges/duplicates on base — ambiguous).
     filletpocket: () => roundedPocket(4),

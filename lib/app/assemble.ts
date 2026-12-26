@@ -1046,7 +1046,7 @@ export function assembleSinglePart(
   // the flat layers above; the settings come from the
   // resolved config the run used.
   const toolPlan = job.tool_plan;
-  const settings = toolplanSettings(input.config.toolplan, input.config.cut_direction, input.config.grain_direction, input.config.tool_crib);
+  const settings = toolplanSettings(input.config.toolplan, input.config.cut_direction, input.config.grain_direction, input.config.tool_crib, input.config.dogbone_relief);
   const flatLayersForTxt = flatLayers as unknown as Parameters<typeof manifestTxt>[1];
   if (mode !== "dxf" && toolPlan.plans.length > 0) {
     // manifestTxt looks the plan's layers up by name, so the

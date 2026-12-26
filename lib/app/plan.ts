@@ -360,7 +360,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       // toolplan settings (v428plugprofilecut).
       settings: toolplanSettings(
         args.config.toolplan, args.config.cut_direction,
-        args.config.grain_direction, args.config.tool_crib,
+        args.config.grain_direction, args.config.tool_crib, args.config.dogbone_relief,
       ),
     });
     return plugSplitRef.current ? plugSplitRef.current.femaleJob : assembledJob;

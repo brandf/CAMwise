@@ -29,7 +29,7 @@ import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, 
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
-import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
+import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -2795,6 +2795,17 @@ export interface LayerEstimate {
     pocket_depth_mm: number;
     proud_mm: number;
   };
+  /** Dogbone/T-bone inside-corner census
+   * (v428dogbonerelief): present only on a pocket/profile
+   * layer the opt-in classifier measured — sharp inside
+   * corners (point, wall directions, void angle, depth,
+   * neighbour clearance + clipped neighbour geometry,
+   * modeled fillet radius when present) and corners
+   * excluded by name. The planner sizes relief from its
+   * planned tool against this census; generator/sim
+   * validate the plan record back against it. Absent on
+   * every layer when the opt-in is off (byte-identical). */
+  dogbone?: DogboneCensus;
   /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm
    * of the flat endmill that clears the flat region — the largest
    * standard endmill no wider than the V-bit, so the strip it
@@ -3284,6 +3295,15 @@ export interface PlanLayer {
    * toolplan.rest_machining; absent = no rest pass,
    * byte-identical to before. */
   rest?: PlanLayerRest;
+  /** Dogbone/T-bone relief record (v428dogbonerelief):
+   * present only on the final entry of a pocket/profile
+   * layer carrying an opt-in census — flown corners
+   * (style, disc centre, overcut) sized from this
+   * entry's tool, plus corners refused by name with
+   * binding reason + remedy. Absent = no relief,
+   * byte-identical. The generator plunges the discs
+   * after the host layer; sim declares exactly them. */
+  dogbone_relief?: DogboneReliefRecord;
   /** Cavity bulk+rest record (v428em1cavityrest): present
    * only on the rest entry of a split island cavity;
    * absent = single-tool pocket, byte-identical. */

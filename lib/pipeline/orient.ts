@@ -647,7 +647,7 @@ export function scoreManifest(
   config: ResolvedConfig,
   partGrain?: "x" | "y" | null,
 ): { score: number; breakdown: ScoreBreakdown } {
-  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction, config.tool_crib, config.dogbone_relief);
   const penalties = config.orientation_penalties;
   const breakdown: ScoreBreakdown = {
     cut_minutes: 0.0,
