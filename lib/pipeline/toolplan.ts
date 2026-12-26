@@ -27000,7 +27000,7 @@ export function estTslot(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings
   const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
   const rec = L.est.tslot;
   const gap = clearanceGapMm(L, st);
-  const depth = rec?.floor_depth_mm ?? L.est.depth_mm ?? 0;
+  const depth = rec ? (rec.pocket_depth_mm ?? 0) + rec.floor_depth_mm : L.est.depth_mm ?? 0;
   const grooveLen = rec?.groove_length_mm ?? 0;
   const bb = L.est.bbox_mm;
   const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
@@ -28529,7 +28529,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "t-slot",
-            `T-slot groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B entry/slot pocket)" : ""}: entry widening ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), slot width ${pyFormatFixed(rec.slot_width_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}), retaining lips ${pyFormatFixed(rec.lip_thickness_mm, 2)} mm, undercut width ${pyFormatFixed(rec.undercut_width_mm, 2)} mm height ${pyFormatFixed(rec.undercut_height_mm, 2)} mm, floor depth ${pyFormatFixed(rec.floor_depth_mm, 2)} mm; T-slot bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} neck D${pyFormatFixed(rec.tool_neck_dia_mm, 2)} cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge + groove traverse at undercut depth + return, lips preserved`,
+            `T-slot groove${rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after side-B host pocket and entry/slot pocket)" : rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B entry/slot pocket)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after host pocket and entry/slot opening pocket)" : ""}: entry widening ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), slot width ${pyFormatFixed(rec.slot_width_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}), retaining lips ${pyFormatFixed(rec.lip_thickness_mm, 2)} mm, undercut width ${pyFormatFixed(rec.undercut_width_mm, 2)} mm height ${pyFormatFixed(rec.undercut_height_mm, 2)} mm, floor depth ${pyFormatFixed(rec.floor_depth_mm, 2)} mm; T-slot bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} neck D${pyFormatFixed(rec.tool_neck_dia_mm, 2)} cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge + groove traverse at undercut depth + return, lips preserved`,
             estMemo(`tslot|${li}|${tool.id}`, () => estTslot(L, tool, st)),
           ));
         } else if (op === "roundover") {

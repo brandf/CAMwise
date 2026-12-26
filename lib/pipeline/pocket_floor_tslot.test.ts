@@ -503,7 +503,7 @@ describe("pocket-floor tslot e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
-      "240x140x16",
+      "300x180x16",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

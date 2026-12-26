@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6382,10 +6382,10 @@ export function buildTslot(
     fail("tslot_tool_mismatch",
       `tslot layer ${layer.layer} was classified for a T-slot bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm at the tip, plan tool ${tool.id} is dia ${tool.dia_mm} mm head D${tool.head_dia_mm} neck D${tool.neck_dia_mm} head height ${tool.head_height_mm} mm head bottom ${tool.head_bottom_mm} mm`);
   }
-  if (Math.abs(layer.start_depth) > 0.01 ||
+  if (Math.abs(layer.start_depth - tslotOpeningOffsetMm(rec)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.floor_depth_mm) > 0.01) {
     fail("tslot_record_mismatch",
-      `tslot layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record floor depth ${rec.floor_depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+      `tslot layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record pocket depth ${tslotOpeningOffsetMm(rec)} mm + floor depth ${rec.floor_depth_mm} mm from the opening face/pocket floor — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = layer.centres ?? [];
   if (centres.length !== 1 ||
@@ -6442,13 +6442,15 @@ export function buildTslot(
     }
   }
   if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
-      rec.floor_depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+      tslotOpeningOffsetMm(rec) + rec.floor_depth_mm >=
+        ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
     fail("tslot_tab_collision",
-      `tslot layer ${layer.layer}: floor depth ${rec.floor_depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the T-slot groove or remodel shallower`);
+      `tslot layer ${layer.layer}: pocket + floor depth ${tslotOpeningOffsetMm(rec) + rec.floor_depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the T-slot groove or remodel shallower`);
   }
   const [ex, ey] = rec.entry_centre_mm;
   const [sx, sy] = rec.groove_end_mm;
-  const zFloor = part.top_z - rec.floor_depth_mm;
+  const zFloor = part.top_z - tslotOpeningOffsetMm(rec) -
+    rec.floor_depth_mm;
   const moves: Move[] = [
     mvRapid(ex, ey, clearanceZ),
     mvFeed(ex, ey, zFloor),
@@ -6465,16 +6467,18 @@ export function buildTslot(
     spindle_rpm: tool.spindle_rpm,
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
-    z_top_mm: r3(part.top_z),
+    // Model z_top is the opening face (part top -
+    // start_depth): pocket floor for a pocket-floor groove.
+    z_top_mm: r3(part.top_z - tslotOpeningOffsetMm(rec)),
     z_bottom_mm: r3(zFloor),
     tabs: null,
     moves,
     skipped: [],
     notes: [
-      `T-slot groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B entry/slot pocket and before the side-B profile)" : " (after the entry/slot pocket, before the profile)"}: ` +
+      `T-slot groove${rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B host pocket and entry/slot pocket and before the side-B profile)" : rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B entry/slot pocket and before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket and entry/slot opening pocket, before the profile)" : " (after the entry/slot pocket, before the profile)"}: ` +
       `entry widening ${rec.entry_width_mm}x${rec.entry_length_mm} mm at (${ex},${ey}), slot width ${rec.slot_width_mm} mm groove length ${rec.groove_length_mm} mm end (${sx},${sy}), ` +
       `retaining lips ${rec.lip_thickness_mm} mm preserved, undercut width ${rec.undercut_width_mm} mm height ${rec.undercut_height_mm} mm, ` +
-      `floor depth ${rec.floor_depth_mm} mm; T-slot bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} ` +
+      `floor depth ${rec.floor_depth_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""}; T-slot bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} ` +
       `cutter height ${rec.tool_cutter_height_mm} mm from ${rec.tool_source}; entry plunge + groove traverse at undercut depth + return + retract through the entry widening (head wider than the slot, never retract at the groove end, never plunge through a lip)`,
     ],
   }];
@@ -10194,7 +10198,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
-        if (edge === "bottom" && pl.side !== "B") {
+        if ((edge === "bottom" || edge === "bottom_pocket_floor") &&
+            pl.side !== "B") {
           fail(`${khOp}_bottom_not_side_b`, `Bottom ${khOp} layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand-cut the ${khName}`);
         }
         if (edge !== "bottom" && edge !== "bottom_pocket_floor" &&

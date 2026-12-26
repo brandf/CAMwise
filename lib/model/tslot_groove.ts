@@ -31,7 +31,17 @@
 // (edge="bottom") flies only in the side-B flip setup,
 // mirrored through the flip datum; depths measure from
 // the bottom face exactly as a top record measures
-// from the top face.
+// from the top face. A pocket-floor record
+// (v428pocketfloortslot, edge="pocket_floor" /
+// "bottom_pocket_floor") opens in a measured pocket
+// floor: lip/undercut/floor depths measure from that
+// pocket floor (opening_z_mm), pocket_depth_mm is the
+// host pocket depth from its face, and
+// pocket_wall_clearance_mm is the measured clearance
+// from the entry widening / undercut capsule to the
+// host pocket wall — the layer start depth is the
+// pocket depth, its cut depth the floor depth from
+// the pocket floor.
 
 /** Minimum retaining-lip thickness a flown T-slot
  * keeps (mm): thinner and the lip a sliding bolt head
@@ -43,6 +53,11 @@ export const TSLOT_CLEARANCE_MM = 0.5;
 /** Cutter/undercut match tolerance (mm): the head
  * must cut exactly the modeled undercut width/height. */
 export const TSLOT_MATCH_TOL_MM = 0.05;
+/** Minimum pocket-wall clearance a flown pocket-floor
+ * T-slot keeps (mm): entry widening / undercut capsule
+ * to the host pocket wall, the profile-edge rule
+ * applied to the pocket wall. */
+export const TSLOT_POCKET_WALL_MIN_MM = 1.5;
 
 /** The measured T-slot record on a TSLOT layer
  * (est.tslot). Entry/groove-end centres are in the
@@ -74,10 +89,20 @@ export interface TslotGrooveRecord {
   tool_neck_length_mm?: number;
   tool_source: string;
   /** Opening face: absent = top face side A;
-   * "bottom" flies only side B in a ready flip. */
-  edge?: "bottom";
-  /** Measured opening-face Z for a bottom record. */
+   * "bottom" / "bottom_pocket_floor" fly only side B
+   * in a ready flip; "pocket_floor" opens in a top
+   * pocket floor, side A after the host pocket. */
+  edge?: "bottom" | "pocket_floor" | "bottom_pocket_floor";
+  /** Measured opening-face Z for a bottom /
+   * pocket-floor record (pocket floor plane). */
   opening_z_mm?: number;
+  /** Host pocket depth from its face (pocket-floor
+   * records only): the layer start depth. */
+  pocket_depth_mm?: number;
+  /** Measured entry-widening / undercut-capsule
+   * clearance to the host pocket wall (pocket-floor
+   * only). */
+  pocket_wall_clearance_mm?: number;
 }
 
 const finite = (v: unknown): v is number =>
@@ -223,19 +248,58 @@ export function validateTslotGrooveRecord(
         `longer-neck bit or remodel a thinner lip`,
     };
   }
-  if (r.edge !== undefined && r.edge !== "bottom") {
+  if (r.edge !== undefined && r.edge !== "bottom" &&
+      r.edge !== "pocket_floor" && r.edge !== "bottom_pocket_floor") {
     return {
       error:
         `edge ${JSON.stringify(r.edge)} is not a measured opening face ` +
-        `(absent = top face, "bottom" = bottom face side-B) — ` +
-        `refusing to guess which setup flies the T-slot groove`,
+        `(absent = top face, "bottom" = bottom face side-B, ` +
+        `"pocket_floor" / "bottom_pocket_floor" = measured pocket ` +
+        `floor) — refusing to guess which setup flies the T-slot groove`,
     };
   }
-  if (r.edge === "bottom" && !finite(r.opening_z_mm)) {
+  const pocketEdge = r.edge === "pocket_floor" ||
+    r.edge === "bottom_pocket_floor";
+  if (r.edge !== undefined && !finite(r.opening_z_mm)) {
     return {
       error:
-        "bottom T-slot record carries no measured opening_z_mm — " +
-        "the bottom face the depths measure from is part of the design",
+        `${r.edge} T-slot record carries no measured opening_z_mm — ` +
+        "the face/pocket floor the depths measure from is part of " +
+        "the design",
+    };
+  }
+  if (pocketEdge &&
+      (!finite(r.pocket_depth_mm) || (r.pocket_depth_mm as number) <= 0 ||
+       (r.pocket_depth_mm as number) > 1000)) {
+    return {
+      error:
+        `pocket depth ${JSON.stringify(r.pocket_depth_mm)} mm is not ` +
+        "the measured host pocket depth — refusing to plunge from " +
+        "a guessed pocket floor",
+    };
+  }
+  if (pocketEdge &&
+      (!finite(r.pocket_wall_clearance_mm) ||
+       (r.pocket_wall_clearance_mm as number) <
+         TSLOT_POCKET_WALL_MIN_MM - 0.01)) {
+    return {
+      error:
+        `pocket wall clearance ` +
+        `${JSON.stringify(r.pocket_wall_clearance_mm)} mm is below ` +
+        `the ${TSLOT_POCKET_WALL_MIN_MM} mm minimum — the entry ` +
+        "widening / undercut capsule crowds the host pocket wall; " +
+        "enlarge the pocket, move the groove, or hand-cut the " +
+        "T-slot groove",
+    };
+  }
+  if (!pocketEdge &&
+      (r.pocket_depth_mm !== undefined ||
+       r.pocket_wall_clearance_mm !== undefined)) {
+    return {
+      error:
+        "pocket_depth_mm/pocket_wall_clearance_mm on a non-pocket-" +
+        "floor T-slot record — inconsistent record, refusing to " +
+        "guess which face the depths measure from",
     };
   }
   return {
@@ -256,8 +320,19 @@ export function validateTslotGrooveRecord(
       tool_cutter_height_mm: cutterH,
       ...(finite(neckLen) ? { tool_neck_length_mm: neckLen } : {}),
       tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
-      ...(r.edge === "bottom"
-        ? { edge: "bottom" as const, opening_z_mm: r.opening_z_mm as number }
+      ...(r.edge !== undefined
+        ? {
+            edge: r.edge as "bottom" | "pocket_floor" |
+              "bottom_pocket_floor",
+            opening_z_mm: r.opening_z_mm as number,
+            ...(pocketEdge
+              ? {
+                  pocket_depth_mm: r.pocket_depth_mm as number,
+                  pocket_wall_clearance_mm:
+                    r.pocket_wall_clearance_mm as number,
+                }
+              : {}),
+          }
         : {}),
     },
   };
@@ -279,4 +354,22 @@ export function tslotCentrelineDistanceMm(
     ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2))
     : 0;
   return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+/** True when the record flies only in the side-B flip
+ * setup (bottom face or bottom pocket floor). */
+export function tslotIsBottomEdge(
+  rec: Pick<TslotGrooveRecord, "edge">,
+): boolean {
+  return rec.edge === "bottom" || rec.edge === "bottom_pocket_floor";
+}
+
+/** Depth of the opening face below its setup face:
+ * the host pocket depth for a pocket-floor record,
+ * else 0. The layer start depth; the floor sits this
+ * plus floor_depth_mm from the setup face. */
+export function tslotOpeningOffsetMm(
+  rec: Pick<TslotGrooveRecord, "pocket_depth_mm">,
+): number {
+  return rec.pocket_depth_mm ?? 0;
 }

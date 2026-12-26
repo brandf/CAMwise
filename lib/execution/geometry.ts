@@ -1196,14 +1196,19 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       const checked = validateTslotGrooveRecord(est?.tslot);
       if ("error" in checked) {
         tslotHostile = `tslot_record_missing: ${checked.error}`;
-      } else if (Math.abs(startDepth) > 0.01 ||
+      } else if (Math.abs(startDepth -
+            (checked.record.pocket_depth_mm ?? 0)) > 0.01 ||
           Math.abs(cutDepth - checked.record.floor_depth_mm) > 0.01) {
         tslotHostile =
           `tslot_record_missing: tslot layer start/cut depth ` +
-          `${startDepth}/${cutDepth} mm do not match the record floor ` +
-          `depth ${checked.record.floor_depth_mm} mm — refusing to ` +
-          "declare a guessed undercut";
-      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `pocket depth ${checked.record.pocket_depth_mm ?? 0} mm + ` +
+          `floor depth ${checked.record.floor_depth_mm} mm from the ` +
+          "opening face/pocket floor — refusing to declare a " +
+          "guessed undercut";
+      } else if (((checked.record.edge === "bottom" ||
+            checked.record.edge === "bottom_pocket_floor")) !==
+          (side === "B")) {
         tslotHostile =
           `tslot_record_missing: tslot layer edge is ` +
           `${checked.record.edge ?? "top"} but it is dispositioned side ` +

@@ -458,7 +458,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         (l.est?.keyhole?.edge === "bottom" ||
           l.est?.keyhole?.edge === "bottom_pocket_floor")) ||
       (l.operation === "tslot" &&
-        l.est?.tslot?.edge === "bottom") ||
+        (l.est?.tslot?.edge === "bottom" ||
+          l.est?.tslot?.edge === "bottom_pocket_floor")) ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -950,14 +951,12 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           ? validateTslotGrooveRecord(l.est?.tslot)
           : validateKeyholeSlotRecord(l.est?.keyhole);
         if ("error" in checked ||
-            (kind === "tslot"
-              ? checked.record.edge !== "bottom"
-              : checked.record.edge !== "bottom" &&
-                checked.record.edge !== "bottom_pocket_floor")) {
+            (checked.record.edge !== "bottom" &&
+              checked.record.edge !== "bottom_pocket_floor")) {
           strip.push({
             l,
             why: `the ${kind} record is hostile/inconsistent (` +
-              `${"error" in checked ? checked.error : kind === "tslot" ? "edge is not bottom" : "edge is not bottom/bottom_pocket_floor"}) — ` +
+              `${"error" in checked ? checked.error : "edge is not bottom/bottom_pocket_floor"}) — ` +
               "refusing to fly a guessed slot; re-plan from the STEP",
           });
           continue;
@@ -990,7 +989,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         );
         if (profBb && tabThicksKh.length &&
             (kind === "tslot"
-              ? rec.floor_depth_mm >= Math.min(...tabThicksKh) - 1e-9
+              ? ((rec as { pocket_depth_mm?: number }).pocket_depth_mm ?? 0) +
+                  rec.floor_depth_mm >=
+                Math.min(...tabThicksKh) - 1e-9
               : ((rec as { pocket_depth_mm?: number }).pocket_depth_mm ?? 0) +
                   rec.floor_depth_mm >
                 Math.min(...tabThicksKh) + 1e-9) &&
@@ -998,7 +999,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < underR - 1e-9)) {
           tabWhy =
-            `${kind} ${kind === "tslot" ? "" : "pocket + "}floor depth ${fmt((kind === "tslot" ? 0 : ((rec as { pocket_depth_mm?: number }).pocket_depth_mm ?? 0)) + rec.floor_depth_mm)} mm from the bottom face reaches the ` +
+            `${kind} ${(rec as { pocket_depth_mm?: number }).pocket_depth_mm !== undefined ? "pocket + " : ""}floor depth ${fmt(((rec as { pocket_depth_mm?: number }).pocket_depth_mm ?? 0) + rec.floor_depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksKh))} mm tab band and the undercut capsule ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1277,12 +1278,12 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else if (kind === "tslot") {
         const rec = l.est.tslot!;
         flagOnce(
-          `[${l.part}] SIDE-B TSLOT FLOWN: bottom T-slot groove entry ` +
+          `[${l.part}] SIDE-B TSLOT FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} T-slot groove entry ` +
             `widening ${fmt(rec.entry_width_mm)}x${fmt(rec.entry_length_mm)} mm slot width ${fmt(rec.slot_width_mm)} mm ` +
             `groove length ${fmt(rec.groove_length_mm)} mm lip ${fmt(rec.lip_thickness_mm)} mm ` +
             `undercut width ${fmt(rec.undercut_width_mm)} mm height ` +
             `${fmt(rec.undercut_height_mm)} mm flies as ${l.layer} in the ` +
-            "flipped side-B frame after the side-B entry/slot pocket and " +
+            `flipped side-B frame after the side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}entry/slot pocket and ` +
             "before the side-B profile, retaining lips preserved",
         );
       } else if (kind === "countersink") {

@@ -2242,7 +2242,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               ? `tslot: entry widening ${(rec as { entry_width_mm: number }).entry_width_mm}x${(rec as { entry_length_mm: number }).entry_length_mm} mm slot width ${rec.slot_width_mm} mm ` +
                 `groove length ${(rec as { groove_length_mm: number }).groove_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
                 `undercut width ${rec.undercut_width_mm} mm height ` +
-                `${rec.undercut_height_mm} mm declared exactly from the ` +
+                `${rec.undercut_height_mm} mm${(rec as { pocket_depth_mm?: number }).pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${(rec as { pocket_depth_mm?: number }).pocket_depth_mm} mm, pocket wall clearance ${(rec as { pocket_wall_clearance_mm?: number }).pocket_wall_clearance_mm} mm)` : ""} declared exactly from the ` +
                 `validated record; retaining lips preserved in sim stock`
               : `keyhole: entry D${(rec as { entry_dia_mm: number }).entry_dia_mm} slot width ${rec.slot_width_mm} mm ` +
                 `length ${(rec as { slot_length_mm: number }).slot_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
