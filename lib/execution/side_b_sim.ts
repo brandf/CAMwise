@@ -79,7 +79,7 @@ import type {
   SideBSimResidual,
   ValidationSection,
 } from "../model/index.ts";
-import { mirrorPartialChamferSpan, offsetLoopAll } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, offsetLoopAll } from "../geometry/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import { flattenToolpaths } from "./moves.ts";
@@ -166,6 +166,27 @@ function mirrorChamferBack(
           ),
         }
       : {}),
+  };
+}
+
+/** Mirror a side-B roundover record back to the side-A
+ * frame (v428bottompartialinternal): the loader mirrored
+ * the partial span into the flipped frame with the
+ * loops; the cross-flip overlay transforms the loops
+ * back, so the span record transforms back with them
+ * and the validator's bottom void keys on the side-A
+ * span. */
+function mirrorRoundoverBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["roundover"] {
+  if (!l.roundover?.partial) return l.roundover;
+  return {
+    ...l.roundover,
+    partial: mirrorPartialRoundoverSpan(
+      l.roundover.partial,
+      sheet.frame.axis === "vertical",
+      (x, y) => mirrorPoint(sheet, x, y),
+    ),
   };
 }
 
@@ -681,6 +702,7 @@ function verifySideBSimFrame(
           ...l,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
+          roundover: mirrorRoundoverBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -695,6 +717,7 @@ function verifySideBSimFrame(
           ...l,
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
+          roundover: mirrorRoundoverBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

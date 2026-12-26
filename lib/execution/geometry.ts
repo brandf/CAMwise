@@ -50,7 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
-import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
@@ -813,13 +813,18 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             (roRaw.through === undefined &&
               roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9)))
     );
-    // Partial span (v428partialinternalroundover
+    // Partial span (v428partialinternalroundover top
+    // pocket-top/hole, v428bottompartialinternal bottom
     // pocket-top/hole, v428partialfloorisland pocket-
     // floor/island-top/island-base): ball-only, span
     // structurally valid against R/ball and lying on
     // the layer contour loop — an over-extended/
-    // wrong-R span drops the whole record (sim fails
-    // by name).
+    // wrong-R/wrongly-mirrored span drops the whole
+    // record (sim fails by name). A bottom span on
+    // side B mirrors with the loops into the flipped
+    // frame; a wrongly-mirrored stored span stays
+    // wrong after this mirror and fails the contour
+    // check by name.
     const roPartialChecked = roRaw?.partial !== undefined &&
         typeof roRaw?.radius_mm === "number" &&
         typeof roRaw?.ball_dia_mm === "number"
@@ -827,12 +832,20 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
           radiusMm: roRaw.radius_mm, ballDiaMm: roRaw.ball_dia_mm,
         })
       : null;
-    const roPartial = roPartialChecked && "span" in roPartialChecked
+    const roPartialStored = roPartialChecked && "span" in roPartialChecked
       ? roPartialChecked.span
       : undefined;
+    const roPartial = roPartialStored && side === "B" && sheetPlan
+      ? mirrorPartialRoundoverSpan(
+          roPartialStored,
+          sheetPlan.frame.axis === "vertical",
+          (x, y) => mirrorPoint(sheetPlan, x, y),
+        )
+      : roPartialStored;
     const roPartialOk = roRaw?.partial === undefined || (
       (roRaw.edge === "pocket_top" || roRaw.edge === "hole" ||
-        roConcave || roIsland) &&
+        roConcave || roIsland ||
+        roRaw.edge === "bottom_pocket_top" || roRaw.edge === "bottom_hole") &&
       roBallOk && !roBitOk && roPartial !== undefined &&
       cutLoops.length === 1 && cutLoops[0]!.closed &&
       partialRoundoverContourError(roPartial, cutLoops[0]!) === null

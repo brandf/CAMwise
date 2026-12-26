@@ -58,7 +58,9 @@
 
 import {
   fmt as classifyFmt,
+  partialRoundoverSpanDistanceMm,
   partialSpanDistanceMm,
+  validatePartialRoundoverSpan,
   validatePartialSpan,
 } from "../geometry/index.ts";
 import {
@@ -455,7 +457,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         : l.operation === "countersink"
           ? "countersink"
           : "chamfer";
-      const partial = kind === "chamfer" ? l.est?.chamfer_edge?.partial : undefined;
+      const partial = kind === "chamfer"
+        ? l.est?.chamfer_edge?.partial
+        : kind === "roundover"
+          ? l.est?.roundover?.partial
+          : undefined;
       const internalRo = kind === "roundover" &&
         (l.est?.roundover?.edge === "bottom_pocket_top" ||
           l.est?.roundover?.edge === "bottom_hole");
@@ -810,7 +816,44 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           // deep inside the pocket/hole air is safe.
           extent = roundoverGrooveReachMm(rec as never) ?? rec.radius_mm;
           extentFrom = "the measured opening contour (groove annulus inside it)";
-          if (bb) {
+          if (rec.partial !== undefined) {
+            // Partial span (v428bottompartialinternal):
+            // registration-hole reach is priced on the
+            // measured span groove, not the whole ring —
+            // a hole by the sharp remainder is safe (the
+            // mirror is an isometry and the hole pair
+            // mirrors onto itself, so the side-A span
+            // distance is the flipped-frame distance). A
+            // hostile span record strips by name, never a
+            // guessed span. Ball-only: a partial span
+            // paired with the radius-bit route strips.
+            if (rec.route === "radius-bit" || typeof rec.ball_dia_mm !== "number") {
+              strip.push({
+                l,
+                why: `the partial span record pairs with the radius-bit route — ` +
+                  `a partial internal roundover flies ball-nose only ` +
+                  `(entry/exit feathering is not proven safe for a form bit); ` +
+                  `re-plan from the STEP`,
+              });
+              continue;
+            }
+            const checked = validatePartialRoundoverSpan(rec.partial, {
+              radiusMm: rec.radius_mm, ballDiaMm: rec.ball_dia_mm,
+            });
+            if ("error" in checked) {
+              strip.push({
+                l,
+                why: `the partial span record is hostile/inconsistent ` +
+                  `(${checked.error}) — refusing to fly a guessed partial ` +
+                  "span; re-plan from the STEP",
+              });
+              continue;
+            }
+            extentFrom = "the measured partial span";
+            hole = sheet.registration_holes.find((h) =>
+              partialRoundoverSpanDistanceMm(checked.span, { x: h.x_mm, y: h.y_mm }) <
+                extent + h.diameter_mm / 2 - 1e-9);
+          } else if (bb) {
             hole = sheet.registration_holes.find((h) => {
               const dx = Math.max(bb[0] - h.x_mm, 0, h.x_mm - bb[2]);
               const dy = Math.max(bb[1] - h.y_mm, 0, h.y_mm - bb[3]);
@@ -908,7 +951,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               : rec.edge === "bottom_hole"
                 ? "hole-edge"
                 : "edge") +
-            ` roundover R${fmt(rec.radius_mm)} mm flies as ${l.layer} in the flipped ` +
+            (rec.partial
+              ? ` partial roundover ${rec.partial.kind} span ` +
+                `${fmt(rec.partial.span_length_mm)} mm ` +
+                `(termination ${rec.partial.termination[0]}/` +
+                `${rec.partial.termination[1]}, sharp remainder uncut)`
+              : " roundover") +
+            ` R${fmt(rec.radius_mm)} mm flies as ${l.layer} in the flipped ` +
             "side-B frame before the side-B profile; the tab cap is " +
             "priced against the roundover arc",
         );

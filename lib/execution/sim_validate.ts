@@ -2206,8 +2206,25 @@ export function buildStockOverlay(
                     rec.radius_mm + bandMm))
                 ? rec.radius_mm
                 : 0;
+              // Bottom partial span
+              // (v428bottompartialinternal): termination
+              // feather residual near span endpoints +
+              // flown envelope standing below the design
+              // ceiling, decomposed by name like the top
+              // partial leg, mirrored.
+              const termResidual = rec.partial &&
+                  rec.partial.endpoints_mm.some((e) =>
+                    Math.hypot(cx - e[0], cy - e[1]) <
+                      rec.radius_mm + (rec.ball_dia_mm ?? 0))
+                ? (rec.depth_mm ?? rec.radius_mm)
+                : 0;
+              const partialEnvResidual = rec.partial
+                ? Math.max(0, Math.max(sLo, sHi) -
+                    (tipDepth - envelope(dMin, tipDepth)))
+                : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
-                Math.abs(sHi - sLo) + rec.scallop_mm + cornerResidual;
+                Math.abs(sHi - sLo) + rec.scallop_mm + partialEnvResidual +
+                Math.max(cornerResidual, termResidual);
             } else {
               // Concave partial past a termination
               // (v428partialfloorisland): sharp floor

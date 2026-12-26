@@ -12084,7 +12084,8 @@ async function classifySolid(
           continue;
         }
         // ---- partial internal span
-        // (v428partialinternalroundover): fillet faces
+        // (v428partialinternalroundover top,
+        // v428bottompartialinternal bottom): fillet faces
         // covering well under the full ring are a partial
         // pocket-top / hole-edge span. Measure the span
         // from the solid (straight segment on the opening
@@ -12092,28 +12093,15 @@ async function classifySolid(
         // angles/sweep; corner/step/flat terminations;
         // pocket/hole ownership, depth, clearance), fly
         // exactly it with a recorded ball-nose, or name
-        // the binding obstruction. Bottom partial spans
-        // stay ambiguous side-B/hand work. A measurement
-        // failure at near-ring coverage falls through to
-        // the full-ring path below.
+        // the binding obstruction. A bottom span emits a
+        // SIDE_B layer synthesis flies only in a ready
+        // flip setup — never from side A. A measurement
+        // failure at near-ring coverage (>=0.7; a full
+        // torus ring reads ~0.88 by torus area) falls
+        // through to the full-ring path below.
         const expectAreaP = segsPerimeter(segs) * ((Math.PI / 2) * R);
         const faceAreaP = cands.reduce((a, c) => a + c.face.area, 0);
         if (expectAreaP > 0 && faceAreaP < 0.92 * expectAreaP) {
-          // Bottom: only a clearly partial ring (<0.7
-          // coverage; a full torus ring reads ~0.88 by
-          // torus area) is named here — near-ring bottom
-          // coverage falls through to the full-ring path.
-          if (edge === "bottom" && faceAreaP < 0.7 * expectAreaP) {
-            ambiguous(
-              `bottom internal-edge fillet R${fmt(R)} mm: fillet face area ${pyFormatFixed(faceAreaP, 0)} mm2 does not ring the opening contour ` +
-                `(perimeter x quarter arc ${pyFormatFixed(expectAreaP, 0)} mm2) — partial-edge roundover ring, not flown from side A; ` +
-                `round over in the side-B setup by hand router or break the edge by hand`,
-            );
-            continue;
-          }
-          if (edge === "bottom") {
-            // Near-ring bottom coverage: full-ring path.
-          } else {
           const infoOf = (f: FaceRec) =>
             nonprismInfo.find((i) => i.face === f);
           const cylCands = cands.filter((c) => c.label === "cylinder");
@@ -12128,11 +12116,13 @@ async function classifySolid(
           let clearance = 0;
           let through = false;
           let pocket: PocketRec | undefined;
+          let bottomPocket: BottomFeature | undefined;
           let hole: HoleRec | undefined;
           let measureWhy: string | null = null;
+          const pLoc = edge === "bottom" ? "bottom " : "";
           if (extraBand.length) {
             measureWhy =
-              `partial internal-edge fillet R${fmt(R)} mm terminates in ${extraBand.length} ledge/blend/draft band face(s) ` +
+              `partial ${pLoc}internal-edge fillet R${fmt(R)} mm terminates in ${extraBand.length} ledge/blend/draft band face(s) ` +
               `the span cannot measure cleanly — ledge/blend/draft termination, not flown; hand-router / hand post work stands`;
           } else if (cylCands.length === 1 && !torusCands.length && sphereCands.length <= 2) {
             const info = infoOf(cylCands[0]!.face);
@@ -12194,7 +12184,9 @@ async function classifySolid(
                 // Deepest first: the rebate strip at the
                 // band floor also carries a matching edge
                 // at depth R — the real pocket owns it.
-                for (const pk of [...pockets].sort((a, b) => b.depth - a.depth)) {
+                for (const pk of edge === "top"
+                  ? [...pockets].sort((a, b) => b.depth - a.depth)
+                  : []) {
                   if (pk.suppressed || !pk.poly.length) continue;
                   for (const sg of pk.segs) {
                     if (sg.kind !== "line") continue;
@@ -12237,9 +12229,69 @@ async function classifySolid(
                   }
                   if (partial) break;
                 }
+                if (!partial && edge === "bottom") {
+                  // Bottom pocket ownership
+                  // (v428bottompartialinternal): a census
+                  // bottom-pocket footprint edge parallel
+                  // to the span, R inward, overlapping it.
+                  // Deepest first; a corner-ledge band
+                  // census pocket carries no clearance run
+                  // past its wall edge and never owns it.
+                  for (const bf of bottomFeatures
+                    .filter((f) => f.type === "pocket")
+                    .sort((a, b) => b.depth_mm - a.depth_mm)) {
+                    const fp = bf.footprint_mm;
+                    const corners: Pt[] = [
+                      { x: fp[0], y: fp[1] }, { x: fp[2], y: fp[1] },
+                      { x: fp[2], y: fp[3] }, { x: fp[0], y: fp[3] },
+                    ];
+                    for (let ci = 0; ci < 4; ci++) {
+                      const sg = {
+                        p1: corners[ci]!,
+                        p2: corners[(ci + 1) % 4]!,
+                      };
+                      const dx = sg.p2.x - sg.p1.x;
+                      const dy = sg.p2.y - sg.p1.y;
+                      const len = Math.hypot(dx, dy);
+                      if (len < 1) continue;
+                      if (Math.abs((dx * uy - dy * ux) / len) > 0.02) continue;
+                      const off = (sg.p1.x - e1.x) * nx + (sg.p1.y - e1.y) * ny;
+                      if (Math.abs(off - R) > 0.2) continue;
+                      const t0 = Math.min(
+                        (sg.p1.x - e1.x) * ux + (sg.p1.y - e1.y) * uy,
+                        (sg.p2.x - e1.x) * ux + (sg.p2.y - e1.y) * uy);
+                      const t1 = Math.max(
+                        (sg.p1.x - e1.x) * ux + (sg.p1.y - e1.y) * uy,
+                        (sg.p2.x - e1.x) * ux + (sg.p2.y - e1.y) * uy);
+                      if (t1 < 0 || t0 > spanLen) continue;
+                      const run = Math.max(0, ...corners.map(
+                        (pt) => (pt.x - sg.p1.x) * nx + (pt.y - sg.p1.y) * ny));
+                      if (run <= 0.1) continue;
+                      bottomPocket = bf;
+                      clearance = run;
+                      depth = bf.depth_mm;
+                      partial = {
+                        kind: "straight",
+                        span_length_mm: pyRound(spanLen, 3),
+                        endpoints_mm: [
+                          [pyRound(e1.x, 3) + 0, pyRound(e1.y, 3) + 0],
+                          [pyRound(e2.x, 3) + 0, pyRound(e2.y, 3) + 0],
+                        ],
+                        normal_mm: [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0],
+                        termination: [
+                          0 <= t0 + R + 0.2 ? "corner" : "step",
+                          spanLen >= t1 - R - 0.2 ? "corner" : "step",
+                        ],
+                      };
+                      kind = "pocket_top";
+                      break;
+                    }
+                    if (partial) break;
+                  }
+                }
                 if (!partial) {
                   measureWhy =
-                    `partial pocket-top fillet R${fmt(R)} mm: span (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}) ` +
+                    `partial ${pLoc}pocket-top fillet R${fmt(R)} mm: span (${fmt(e1.x)},${fmt(e1.y)})-(${fmt(e2.x)},${fmt(e2.y)}) ` +
                     `matches no pocket wall edge R inward — no wall-band ownership decomposed, not flown`;
                 }
               }
@@ -12287,7 +12339,7 @@ async function classifySolid(
                      Math.hypot(sg.p2.x - e[0], sg.p2.y - e[1]) <= 0.2));
                 if (!flatAt(endpoints[0]) || !flatAt(endpoints[1])) {
                   measureWhy =
-                    `partial internal-edge fillet R${fmt(R)} mm arc span does not terminate in flat radial steps ` +
+                    `partial ${pLoc}internal-edge fillet R${fmt(R)} mm arc span does not terminate in flat radial steps ` +
                     `(ledge/blend termination) — not flown; hand-router / hand post work stands`;
                 } else {
                   hole = holes.find(
@@ -12297,9 +12349,29 @@ async function classifySolid(
                   );
                   if (hole) {
                     kind = "hole";
-                    through = Math.abs(hole.z0 - zmin) <= 0.05;
-                    depth = through ? thickness : zmax - hole.z0;
+                    through = edge === "bottom"
+                      ? Math.abs(hole.z1 - zmax) <= 0.05
+                      : Math.abs(hole.z0 - zmin) <= 0.05;
+                    depth = through
+                      ? thickness
+                      : edge === "bottom" ? hole.z1 - zmin : zmax - hole.z0;
                     clearance = hole.dia;
+                  } else if (edge === "bottom") {
+                    // Bottom circ pocket ownership: the
+                    // census footprint is the wall circle's
+                    // bbox (centre + wall radius both axes).
+                    bottomPocket = bottomFeatures.find(
+                      (bf) => bf.type === "pocket" &&
+                        Math.abs((bf.footprint_mm[0] + bf.footprint_mm[2]) / 2 - cx) <= 0.2 &&
+                        Math.abs((bf.footprint_mm[1] + bf.footprint_mm[3]) / 2 - cy) <= 0.2 &&
+                        Math.abs((bf.footprint_mm[2] - bf.footprint_mm[0]) / 2 - wallR) <= 0.2 &&
+                        Math.abs((bf.footprint_mm[3] - bf.footprint_mm[1]) / 2 - wallR) <= 0.2,
+                    );
+                    if (bottomPocket) {
+                      kind = "pocket_top";
+                      depth = bottomPocket.depth_mm;
+                      clearance = 2 * wallR;
+                    }
                   } else {
                     pocket = pockets.find(
                       (pk) => !pk.suppressed && pk.poly.length &&
@@ -12316,7 +12388,7 @@ async function classifySolid(
                   }
                   if (!kind) {
                     measureWhy =
-                      `partial internal-edge fillet R${fmt(R)} mm arc span at (${fmt(cx)},${fmt(cy)}) contour R${fmt(contourR)} ` +
+                      `partial ${pLoc}internal-edge fillet R${fmt(R)} mm arc span at (${fmt(cx)},${fmt(cy)}) contour R${fmt(contourR)} ` +
                       `matches no pocket outline or hole wall — no wall-band ownership decomposed, not flown`;
                   } else {
                     partial = {
@@ -12339,7 +12411,7 @@ async function classifySolid(
             }
           } else {
             measureWhy =
-              `partial internal-edge fillet R${fmt(R)} mm carries ${cylCands.length} straight / ` +
+              `partial ${pLoc}internal-edge fillet R${fmt(R)} mm carries ${cylCands.length} straight / ` +
               `${torusCands.length} arc / ${sphereCands.length} corner span face(s) — multiple or mixed partial spans ` +
               `are not flown in this slice; hand-router / hand post work stands`;
           }
@@ -12349,7 +12421,7 @@ async function classifySolid(
               // below owns the disposition.
             } else {
               ambiguous(measureWhy ??
-                `partial internal-edge fillet R${fmt(R)} mm span does not measure cleanly — not flown`);
+                `partial ${pLoc}internal-edge fillet R${fmt(R)} mm span does not measure cleanly — not flown`);
               continue;
             }
           } else {
@@ -12417,10 +12489,39 @@ async function classifySolid(
                 notes.push(`${vcarveArtifacts} tapered-wall v-carve artifact(s) at the band floor consumed (sphere corners)`);
               }
             }
+            if (bottomPocket) {
+              // Bottom band census pockets (corner
+              // ledges at the fillet band) consumed where
+              // the span owns them, full-ring form.
+              const bands = bottomFeatures.filter(
+                (bf) =>
+                  bf !== bottomPocket && bf.type === "pocket" &&
+                  Math.abs(bf.depth_mm - R) <= 0.06 &&
+                  Math.abs(bf.floor_z_mm - (zmin + R)) <= 0.06 &&
+                  bf.footprint_mm[0] >= ob[0] - 0.15 &&
+                  bf.footprint_mm[1] >= ob[1] - 0.15 &&
+                  bf.footprint_mm[2] <= ob[2] + 0.15 &&
+                  bf.footprint_mm[3] <= ob[3] + 0.15,
+              );
+              for (const band of bands) {
+                const fp = band.footprint_mm;
+                const prefix =
+                  `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): ` +
+                  `footprint (${fmt(fp[0])},${fmt(fp[1])})..(${fmt(fp[2])},${fmt(fp[3])})`;
+                for (let i = flags.length - 1; i >= 0; i--) {
+                  if (flags[i]!.startsWith(prefix)) flags.splice(i, 1);
+                }
+                bottomFeatures.splice(bottomFeatures.indexOf(band), 1);
+              }
+              if (bands.length) {
+                notes.push(`${bands.length} bottom band census pocket(s) consumed (fillet band, not second-side pockets)`);
+              }
+            }
             if (hole) {
               if (through && hole.kind !== "thru") {
                 hole.kind = "thru";
-                hole.z1 = zmax;
+                if (edge === "bottom") hole.z0 = zmin;
+                else hole.z1 = zmax;
                 notes.push("hole corrected to thru at the wall diameter (drills from the top)");
               }
               for (let i = throughCuts.length - 1; i >= 0; i--) {
@@ -12446,7 +12547,7 @@ async function classifySolid(
                 `contour R${fmt(partial.contour_radius_mm!)} wall R${fmt(partial.wall_radius_mm!)} ` +
                 `sweep ${fmt(partial.sweep_deg!)} deg length ${fmt(partial.span_length_mm)} mm`;
             const measured =
-              `partial ${kind === "hole" ? "hole-edge" : "pocket-top"} roundover R${fmt(R)} mm ` +
+              `partial ${pLoc}${kind === "hole" ? "hole-edge" : "pocket-top"} roundover R${fmt(R)} mm ` +
               `(${cands.length} fillet face(s)), ${spanText}, ` +
               `termination ${partial.termination[0]}/${partial.termination[1]}, sharp remainder uncut, ` +
               `depth ${fmt(depth)} mm, interior clearance ${fmt(clearance)} mm` +
@@ -12463,11 +12564,18 @@ async function classifySolid(
             }
             const ball = selectBall();
             if (ball === null) {
+              const bitNote =
+                typeof flyCfg.radius_bit_radius_mm === "number" &&
+                typeof flyCfg.radius_bit_dia_mm === "number"
+                  ? `; recorded radius bit R${fmt(flyCfg.radius_bit_radius_mm)} mm dia ` +
+                    `${fmt(flyCfg.radius_bit_dia_mm)} mm is not flown — partial-span ` +
+                    `entry/exit feathering is not proven safe for a form bit`
+                  : "";
               notFlown(
                 measured,
                 `no ball-nose named in config and none in the tool crib — name one in config ` +
                   `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
-                  `a partial internal span flies ball-nose only, never a radius bit or V-bit)`,
+                  `a partial internal span flies ball-nose only, never a radius bit or V-bit)${bitNote}`,
               );
               continue;
             }
@@ -12512,13 +12620,15 @@ async function classifySolid(
               continue;
             }
             let layerName = kind === "hole"
-              ? `ROUNDOVER_HOLE_R${fmt(R)}`
-              : `ROUNDOVER_POCKET_R${fmt(R)}`;
+              ? `ROUNDOVER_HOLE_${edge === "bottom" ? "SIDE_B_" : ""}R${fmt(R)}`
+              : `ROUNDOVER_POCKET_${edge === "bottom" ? "SIDE_B_" : ""}R${fmt(R)}`;
             if (roundoverDetections.some((d) => d.layerName === layerName)) {
               layerName += `_X${fmt((ob[0] + ob[2]) / 2)}_Y${fmt((ob[1] + ob[3]) / 2)}`;
             }
             roundoverDetections.push({
-              edge: kind,
+              edge: edge === "bottom"
+                ? kind === "hole" ? "bottom_hole" : "bottom_pocket_top"
+                : kind,
               segs,
               poly,
               radiusMm: R,
@@ -12540,19 +12650,30 @@ async function classifySolid(
             });
             for (const c of cands) roundoverFaces.add(c.face);
             for (const f of bandFaces) roundoverFaces.add(f);
+            const bitRefused = edge === "bottom" &&
+              typeof flyCfg.radius_bit_radius_mm === "number" &&
+              typeof flyCfg.radius_bit_dia_mm === "number"
+              ? `radius-bit route refused by name (partial-span entry/exit feathering ` +
+                `is not proven safe for a form bit); `
+              : "";
             flags.push(
               `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
                 `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
                 `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), ` +
-                `flown over exactly the measured partial span with feathered entry/exit after the ` +
-                `${kind === "hole" ? "drill" : "pocket"} and before the profile, never extended past the span endpoints; ` +
+                (edge === "bottom"
+                  ? `flown over exactly the measured partial span with feathered entry/exit ` +
+                    `in the side-B setup after the side-B ${kind === "hole" ? "drill" : "pocket"} ` +
+                    `and before the side-B profile, mirrored through the flip datum, ` +
+                    `never extended past the span endpoints (without a ready flip setup ` +
+                    `it is named not flown at plan); ${bitRefused}`
+                  : `flown over exactly the measured partial span with feathered entry/exit after the ` +
+                    `${kind === "hole" ? "drill" : "pocket"} and before the profile, never extended past the span endpoints; `) +
                 `scallop and termination residual decomposed in sim extra/envelope ` +
                 `(opt out with config roundover.fly=false)`,
             );
             continue;
           }
         }
-          }
         const wall = expandPocketOutline(segs, poly, -R);
         if (wall === null) {
           // A partial-edge fillet's opening (filleted
@@ -17487,7 +17608,7 @@ async function classifySolid(
             stepover_mm: pyRound(det.stepoverMm, 3),
             contour_source:
               det.partial
-                ? `partial ${det.partial.kind} ${det.edge === "hole" ? "hole-edge" : det.edge === "pocket_floor" ? "pocket-floor" : det.edge === "island_top" ? "island-top" : det.edge === "island_base" ? "island-base" : "pocket-top"} span measured from the solid`
+                ? `partial ${det.partial.kind} ${det.edge === "bottom_hole" ? "bottom hole-edge" : det.edge === "bottom_pocket_top" ? "bottom pocket-top" : det.edge === "hole" ? "hole-edge" : det.edge === "pocket_floor" ? "pocket-floor" : det.edge === "island_top" ? "island-top" : det.edge === "island_base" ? "island-base" : "pocket-top"} span measured from the solid`
                 : det.edge === "pocket_top"
                 ? "top face inner wire (pocket opening)"
                 : det.edge === "hole"

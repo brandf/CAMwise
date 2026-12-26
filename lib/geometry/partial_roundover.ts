@@ -243,6 +243,47 @@ export function partialRoundoverContourError(
   return null;
 }
 
+/** Mirror a partial roundover span through the flip
+ * datum (v428bottompartialinternal): endpoints and arc
+ * centre map through mp, the straight normal reflects
+ * across the flip axis, arc endpoint angles reflect
+ * (vertical flip theta -> 180-theta, horizontal theta
+ * -> -theta) and the sweep direction inverts. The
+ * mirror is an involution — the same helper maps a
+ * flipped-frame span back to the side-A frame.
+ * Termination order stays endpoint order. */
+export function mirrorPartialRoundoverSpan(
+  span: PartialRoundoverSpan,
+  vertical: boolean,
+  mp: (x: number, y: number) => [number, number],
+): PartialRoundoverSpan {
+  const norm360 = (a: number) => ((a % 360) + 360) % 360;
+  const out: PartialRoundoverSpan = {
+    ...span,
+    endpoints_mm: [
+      mp(span.endpoints_mm[0][0], span.endpoints_mm[0][1]),
+      mp(span.endpoints_mm[1][0], span.endpoints_mm[1][1]),
+    ],
+    termination: [span.termination[0], span.termination[1]],
+  };
+  if (span.normal_mm) {
+    const [nx, ny] = span.normal_mm;
+    out.normal_mm = vertical
+      ? [nx === 0 ? 0 : -nx, ny]
+      : [nx, ny === 0 ? 0 : -ny];
+  }
+  if (span.kind === "arc") {
+    const ang = (a: number) => norm360(vertical ? 180 - a : -a);
+    out.start_angle_deg = ang(span.start_angle_deg ?? 0);
+    out.end_angle_deg = ang(span.end_angle_deg ?? 0);
+    out.ccw = !(span.ccw ?? true);
+    if (span.centre_mm) {
+      out.centre_mm = mp(span.centre_mm[0], span.centre_mm[1]);
+    }
+  }
+  return out;
+}
+
 /** Angle (deg, [0,360)) within the swept arc span. */
 export function partialRoundoverArcInSweep(
   span: PartialRoundoverSpan,

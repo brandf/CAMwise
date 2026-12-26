@@ -356,17 +356,18 @@ describe("bottom internal roundover detection (v428bottominternalroundover)", ()
       .toMatch(/narrow|opposite wall|groove/);
   }, 120_000);
 
-  test("R past pocket depth / partial: ambiguous named, no layer guessed", async () => {
+  test("R past pocket depth: ambiguous named; partial span flies side B (v428bottompartialinternal)", async () => {
     const deep = await classify("pocketRgtDepth", FLY);
     expect(roundLayers(deep)).toEqual([]);
     const df = flagWith(deep, "roundover_ambiguous") ?? flagWith(deep, "roundover_not_flown");
     expect(df).toBeDefined();
     expect(df!.toLowerCase()).toMatch(/depth|wall band|floor/);
     const partial = await classify("partialSouth", FLY);
-    expect(roundLayers(partial)).toEqual([]);
-    expect(flagWith(partial, "roundover_ambiguous")!.toLowerCase())
-      .toMatch(/partial|ring/);
-    expect(partial.post_process.length).toBeGreaterThan(0);
+    const ros = roundLayers(partial);
+    expect(ros.length).toBe(1);
+    expect(ros[0]!.layer).toContain("SIDE_B");
+    expect(ros[0]!.est.roundover.partial?.kind).toBe("straight");
+    expect(partial.post_process.length).toBe(0);
   }, 60_000);
 
   test("bottom countersink cone control: never a roundover; bottom outer unchanged", async () => {

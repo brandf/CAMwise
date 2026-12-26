@@ -2765,8 +2765,10 @@ export interface LayerEstimate {
       prefer?: "radius-bit" | "ball-nose";
     };
     /** Partial internal span (v428partialinternal-
-     * roundover): present only when the measured
-     * pocket-top/hole-edge fillet runs part of the ring.
+     * roundover top, v428bottompartialinternal bottom):
+     * present only when the measured pocket-top/hole-edge
+     * fillet runs part of the ring (bottom spans fly
+     * side B only, mirrored through the flip datum).
      * The span record (straight endpoints+inward normal
      * or arc centre/radii/angles/sweep, terminations)
      * is the single definition classifier, generator,

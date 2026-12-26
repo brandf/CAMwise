@@ -724,16 +724,12 @@ describe("bottom partial internal roundover e2e", () => {
     const ro = job.layers.find((l: Obj) =>
       l.operation === "roundover" && l.est.roundover.partial?.kind === "arc");
     const span = ro.est.roundover.partial;
-    // Mirror the arc to the sharp remainder: swap
-    // endpoints/angles and flip sweep direction. The
+    // Mirror the arc to the sharp remainder: flipping
+    // the sweep direction alone sweeps the same
+    // endpoints through the sharp north remainder. The
     // record stays structurally valid but leaves the
     // opening contour — never excused, fails by name.
-    const tmp = span.start_angle_deg;
-    span.start_angle_deg = span.end_angle_deg;
-    span.end_angle_deg = tmp;
     span.ccw = !span.ccw;
-    span.endpoints_mm = [span.endpoints_mm[1], span.endpoints_mm[0]];
-    span.termination = [span.termination[1], span.termination[0]];
     writeFileSync(join(out, "job.json"), JSON.stringify(job));
     let message = "";
     try {

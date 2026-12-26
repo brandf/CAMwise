@@ -6382,10 +6382,11 @@ export function buildRoundover(
   if (rec?.partial !== undefined) {
     if (rec?.edge !== "pocket_top" && rec?.edge !== "hole" &&
         rec?.edge !== "pocket_floor" && rec?.edge !== "island_top" &&
-        rec?.edge !== "island_base") {
+        rec?.edge !== "island_base" && rec?.edge !== "bottom_pocket_top" &&
+        rec?.edge !== "bottom_hole") {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} carries a partial span on a ${JSON.stringify(rec?.edge)} edge — partial spans fly pocket-top/hole/pocket-floor/island-top/island-base only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} carries a partial span on a ${JSON.stringify(rec?.edge)} edge — partial spans fly pocket-top/hole-edge (top or bottom)/pocket-floor/island-top/island-base only; re-plan from the STEP`,
       );
     }
     const checked = validatePartialRoundoverSpan(rec.partial, {
