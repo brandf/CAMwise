@@ -22120,7 +22120,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // grouping pulling the unique ball tool first.
     const roEdge = (e as { est?: { roundover?: { edge?: string } } }).est?.roundover?.edge ??
       (e as { _L?: { est?: { roundover?: { edge?: string } } } })._L?.est?.roundover?.edge;
-    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole")) {
+    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole" || roEdge === "bottom_pocket_top" || roEdge === "bottom_hole")) {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -26628,15 +26628,19 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   const R = rec?.radius_mm ?? 0;
   if (rec?.route === "radius-bit" && rec.radius_bit) {
     // One placed form pass: perimeter grown by the axis
-    // offset (Steiner), tip at the placement depth.
+    // offset (Steiner; shrunk for a bottom internal
+    // edge, axis inset from the opening), tip at the
+    // placement depth.
     const place = roundoverRadiusBitPlacement(
       R, rec.radius_bit.radius_mm, rec.radius_bit.dia_mm,
     );
     const offset = place?.axisOffsetMm ?? tool.dia_mm / 2;
     const tipDepth = place?.tipDepthMm ?? R;
     const gap = clearanceGapMm(L, st);
+    const internalBit = rec.edge === "bottom_pocket_top" ||
+      rec.edge === "bottom_hole";
     return (
-      (perim + 2 * Math.PI * offset) / feed +
+      (Math.max(0, perim + (internalBit ? -1 : 1) * 2 * Math.PI * offset)) / feed +
       (gap + tipDepth) / plunge +
       (gap + tipDepth) / 50
     );
@@ -26650,7 +26654,7 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   // offset inward from the opening, so the centre
   // locus perimeter shrinks by the Steiner term
   // instead of growing (floored at a point pass).
-  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole";
+  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" || rec?.edge === "bottom_pocket_top" || rec?.edge === "bottom_hole";
   const meanPerim = Math.max(
     0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
   return (

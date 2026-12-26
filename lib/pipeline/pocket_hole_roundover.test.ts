@@ -443,18 +443,20 @@ describe("pocket/hole roundover detection (v428pocketholeroundover)", () => {
     expect(layerNames(man)).toContain("DRILL_D10.00_THRU");
   }, 60_000);
 
-  test("bottom hole-edge / pocket-top: side-B naming, no layer, hole thru + band census consumed", async () => {
+  test("bottom hole-edge / pocket-top: SIDE_B layers (v428bottominternalroundover), hole thru + band census consumed", async () => {
     const hole = await classify("holeBottom", FLY);
-    expect(roundLayers(hole.man).length).toBe(0);
-    const hf = flagWith(hole.man, "roundover_not_flown");
+    expect(roundLayers(hole.man).length).toBe(1);
+    expect(roundLayers(hole.man)[0]!.est.roundover.edge).toBe("bottom_hole");
+    const hf = flagWith(hole.man, "roundover_detected");
     expect(hf).toBeDefined();
     expect(hf!.toLowerCase()).toMatch(/bottom|side-b/);
     expect(hf!.toLowerCase()).toContain("hole");
     expect(layerNames(hole.man)).toContain("DRILL_D10.00_THRU");
 
     const pocket = await classify("pocketBottom", FLY);
-    expect(roundLayers(pocket.man).length).toBe(0);
-    const pf = flagWith(pocket.man, "roundover_not_flown");
+    expect(roundLayers(pocket.man).length).toBe(1);
+    expect(roundLayers(pocket.man)[0]!.est.roundover.edge).toBe("bottom_pocket_top");
+    const pf = flagWith(pocket.man, "roundover_detected");
     expect(pf).toBeDefined();
     expect(pf!.toLowerCase()).toMatch(/bottom|side-b/);
     expect(pf!.toLowerCase()).toContain("pocket");

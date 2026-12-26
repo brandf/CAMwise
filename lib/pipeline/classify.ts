@@ -11120,7 +11120,8 @@ async function classifySolid(
   // BSpline fillets roundover_ambiguous, no layer
   // guessed.
   interface RoundoverDetection {
-    edge: "top" | "bottom" | "pocket_top" | "hole";
+    edge: "top" | "bottom" | "pocket_top" | "hole" |
+      "bottom_pocket_top" | "bottom_hole";
     segs: ClassSeg[];
     poly: Pt[];
     radiusMm: number;
@@ -11694,8 +11695,11 @@ async function classifySolid(
     // with the binding reason + remedy, post stands.
     // Partial / mixed radii / BSpline / radius past
     // the floor (no wall band): roundover_ambiguous,
-    // no layer guessed. A bottom internal ring is
-    // named roundover_not_flown side-B work (hole
+    // no layer guessed. A bottom internal ring
+    // (v428bottominternalroundover) emits a SIDE_B
+    // layer priced ball-nose vs radius-bit like the
+    // outer routes, flown only in a ready flip setup
+    // (synthesis strips + names otherwise; hole
     // corrected thru, band census consumed). A
     // countersink cone is never a candidate (taper
     // face), so it is never double-flown. Floor
@@ -11950,7 +11954,7 @@ async function classifySolid(
             )
           : undefined;
         if (!hole && !pocket && !bottomPocket) {
-          const shallow = edge === "top"
+          const shallowDepth = edge === "top"
             ? pockets.find(
                 (pk) =>
                   pk.depth <= R + 0.05 && pk.poly.length &&
@@ -11958,11 +11962,18 @@ async function classifySolid(
                   Math.abs(segsBbox(pk.segs)[1] - wb[1]) <= 0.15 &&
                   Math.abs(segsBbox(pk.segs)[2] - wb[2]) <= 0.15 &&
                   Math.abs(segsBbox(pk.segs)[3] - wb[3]) <= 0.15,
-              )
-            : undefined;
+              )?.depth
+            : bottomFeatures.find(
+                (bf) =>
+                  bf.type === "pocket" && bf.depth_mm <= R + 0.05 &&
+                  Math.abs(bf.footprint_mm[0] - wb[0]) <= 0.15 &&
+                  Math.abs(bf.footprint_mm[1] - wb[1]) <= 0.15 &&
+                  Math.abs(bf.footprint_mm[2] - wb[2]) <= 0.15 &&
+                  Math.abs(bf.footprint_mm[3] - wb[3]) <= 0.15,
+              )?.depth_mm;
           ambiguous(
-            shallow
-              ? `pocket-top fillet R${fmt(R)} mm over pocket depth ${fmt(shallow.depth)} mm: radius reaches past the pocket floor, ` +
+            shallowDepth !== undefined
+              ? `${edge === "bottom" ? "bottom " : ""}pocket-top fillet R${fmt(R)} mm over pocket depth ${fmt(shallowDepth)} mm: radius reaches past the pocket floor, ` +
                 `no vertical wall band — not a pocket-top roundover a contour family flies; redesign or hand work`
               : `${loc0}-edge fillet R${fmt(R)} mm: opening shrunk by the radius matches no pocket outline or hole wall ` +
                 `(no wall-band ownership decomposed — island/boss edge or another feature moves the outline)`,
@@ -12131,11 +12142,237 @@ async function classifySolid(
           continue;
         }
         if (edge === "bottom") {
-          notFlown(
-            measured,
-            `a bottom ${isHole ? "hole-edge" : "pocket-top"} roundover is side-B work (flip + registration) or ` +
-              `${isHole ? "hand" : "handheld-router"} post work — never flown from the top setup`,
-          );
+          // Bottom internal (v428bottominternalroundover):
+          // price recorded ball-nose vs radius-bit routes
+          // like the outer edge (tool data never invented,
+          // preference honoured + named), each route's
+          // groove priced against the measured floor /
+          // opposite wall. Ball: tip R+rb, groove reaches
+          // ball dia past the wall. Form bit: tip at the
+          // placement depth, disc reaches dia+shift from
+          // the opening (dia+shift-R past the wall), axis
+          // locus inset from the opening must form. The
+          // SIDE_B layer flies only in a ready flip setup
+          // (synthesis strips + names otherwise) — never
+          // from side A.
+          const feedFor = (dia: number, cribFeed?: number): number =>
+            cribFeed ?? Math.min(30, Math.max(8, 5 * dia));
+          const perim = segsPerimeter(segs);
+          const handRemedy = isHole
+            ? "break the edge by hand"
+            : "round over with a handheld router";
+          let ball: { dia: number; source: string; feed: number } | null = null;
+          if (typeof flyCfg.ball_dia_mm === "number") {
+            ball = { dia: flyCfg.ball_dia_mm, source: "config", feed: feedFor(flyCfg.ball_dia_mm) };
+          } else {
+            const cribBalls = (opts.toolCrib?.tools ?? [])
+              .filter((t) => t.kind === "ball-nose")
+              .sort((x, y) => x.dia_mm - y.dia_mm);
+            if (cribBalls.length) {
+              const b = cribBalls[0]!;
+              ball = {
+                dia: b.dia_mm, source: `tool crib ${b.id}`,
+                feed: feedFor(b.dia_mm, b.feeds?.feed_mm_s),
+              };
+            }
+          }
+          const ballPriced = ball ? roundoverPassCount(R, ball.dia, scallopMm) : null;
+          const ballWhy = ball === null
+            ? `no ball-nose named in config and none in the tool crib — name one in config ` +
+              `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
+              `a V-bit cannot fly a radius)`
+            : ballPriced === null || ballPriced.passes > 361
+              ? `scallop target ${fmt(scallopMm)} mm prices ${ballPriced?.passes ?? "an unusable number of"} passes ` +
+                `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`
+              : !through && depth < R + ball.dia / 2 - 1e-9
+                ? `the ball groove reaches the ${isHole ? "hole bottom" : "pocket floor"}: depth ${fmt(depth)} mm < ` +
+                  `R${fmt(R)} + ball radius ${fmt(ball.dia / 2)} mm — use a smaller ball (dia <= ${fmt(2 * Math.max(0, depth - R))} mm) ` +
+                  `or ${handRemedy}`
+                : clearance <= ball.dia + 1e-9
+                  ? `narrow ${isHole ? "hole" : "pocket"}: the ball groove reaches the opposite wall ` +
+                    `(interior clearance ${fmt(clearance)} mm <= ball dia ${fmt(ball.dia)} mm) — ` +
+                    `use a smaller ball (dia < ${fmt(clearance)} mm) or ${handRemedy}`
+                  : expandPocketOutline(segs, poly, -(R + ball.dia / 2)) === null
+                    ? `the ball centre locus inset ${fmt(R + ball.dia / 2)} mm from the opening does not form — ` +
+                      `use a smaller ball or ${handRemedy}`
+                    : null;
+          const ballOk = ball !== null && ballWhy === null;
+          const ballEst = ballOk
+            ? (ballPriced!.passes * Math.max(1,
+                perim - 2 * Math.PI * ((R + ball!.dia / 2) * 2 / Math.PI))) / ball!.feed
+            : null;
+          interface BitCand {
+            radius: number; dia: number; source: string; feed: number;
+          }
+          let bitRecorded: BitCand | null = null;
+          if (
+            typeof flyCfg.radius_bit_radius_mm === "number" &&
+            typeof flyCfg.radius_bit_dia_mm === "number"
+          ) {
+            bitRecorded = {
+              radius: flyCfg.radius_bit_radius_mm,
+              dia: flyCfg.radius_bit_dia_mm,
+              source: "config",
+              feed: feedFor(flyCfg.radius_bit_dia_mm),
+            };
+          } else {
+            const cribBits = (opts.toolCrib?.tools ?? [])
+              .filter((t) => t.kind === "radius-bit" && typeof t.radius_mm === "number")
+              .map((t) => ({
+                radius: t.radius_mm as number,
+                dia: t.dia_mm,
+                source: `tool crib ${t.id}`,
+                feed: feedFor(t.dia_mm, t.feeds?.feed_mm_s),
+              }));
+            const matching = cribBits
+              .filter((b) => Math.abs(b.radius - R) <= radiusTol &&
+                roundoverRadiusBitPlacement(R, b.radius, b.dia) !== null)
+              .sort((x, y) => x.dia - y.dia);
+            bitRecorded = matching[0] ??
+              cribBits.sort((x, y) =>
+                Math.abs(x.radius - R) - Math.abs(y.radius - R))[0] ??
+              null;
+          }
+          const bitPlace = bitRecorded
+            ? roundoverRadiusBitPlacement(R, bitRecorded.radius, bitRecorded.dia)
+            : null;
+          const bitWhy = bitRecorded === null
+            ? `no radius bit named in config and none in the tool crib — name a matching ` +
+              `R${fmt(R)} mm radius bit in config roundover.radius_bit_radius_mm/radius_bit_dia_mm ` +
+              `or record one in the tool crib (tool data is never invented)`
+            : Math.abs(bitRecorded.radius - R) > radiusTol
+              ? `recorded radius-bit R${fmt(bitRecorded.radius)} mm dia ${fmt(bitRecorded.dia)} mm ` +
+                `from ${bitRecorded.source} does not match measured R${fmt(R)} mm within ` +
+                `${fmt(radiusTol)} mm tolerance — radius-bit route not flown`
+              : !bitPlace
+                ? `recorded radius-bit R${fmt(bitRecorded.radius)} mm dia ${fmt(bitRecorded.dia)} mm ` +
+                  `from ${bitRecorded.source} has no positive minor/bearing diameter ` +
+                  `(dia must exceed 2*radius) — radius-bit route not flown`
+                : !through && depth < bitPlace.tipDepthMm - 1e-9
+                  ? `the radius-bit form reaches the ${isHole ? "hole bottom" : "pocket floor"}: depth ${fmt(depth)} mm < ` +
+                    `tip depth ${fmt(bitPlace.tipDepthMm)} mm — ${handRemedy}`
+                  : clearance < bitRecorded.dia + bitPlace.shiftMm - R - 1e-9
+                    ? `narrow ${isHole ? "hole" : "pocket"}: the radius-bit disc reaches the opposite wall ` +
+                      `(interior clearance ${fmt(clearance)} mm < disc reach ${fmt(bitRecorded.dia + bitPlace.shiftMm - R)} mm past the wall) — ` +
+                      `use a smaller radius bit or ${handRemedy}`
+                    : expandPocketOutline(segs, poly, -bitPlace.axisOffsetMm) === null
+                      ? `the radius-bit axis locus inset ${fmt(bitPlace.axisOffsetMm)} mm from the opening does not form — ` +
+                        `use a smaller radius bit or ${handRemedy}`
+                      : null;
+          const bit = bitRecorded && bitWhy === null ? bitRecorded : null;
+          const bitEst = bit && bitPlace
+            ? Math.max(1, perim - 2 * Math.PI * bitPlace.axisOffsetMm) / bit.feed
+            : null;
+          const prefer = flyCfg.prefer;
+          let route: "ball-nose" | "radius-bit" | null = null;
+          if (prefer === "radius-bit" && bit) route = "radius-bit";
+          else if (prefer === "ball-nose" && ballOk) route = "ball-nose";
+          else if (bit && ballOk) {
+            route = bitEst! <= ballEst! ? "radius-bit" : "ball-nose";
+          } else if (bit) route = "radius-bit";
+          else if (ballOk) route = "ball-nose";
+          if (route === null) {
+            notFlown(measured, `${ballWhy}; ${bitWhy}`);
+            continue;
+          }
+          let layerName = isHole
+            ? `ROUNDOVER_HOLE_SIDE_B_R${fmt(R)}`
+            : `ROUNDOVER_POCKET_SIDE_B_R${fmt(R)}`;
+          if (roundoverDetections.some((d) => d.layerName === layerName)) {
+            layerName += `_X${fmt((ob[0] + ob[2]) / 2)}_Y${fmt((ob[1] + ob[3]) / 2)}`;
+          }
+          const routeChoice = (ballOk && bit) || prefer
+            ? {
+                ...(ballOk ? {
+                  ball_passes: ballPriced!.passes,
+                  ball_est_seconds: pyRound(ballEst!, 1),
+                } : {}),
+                ...(bit ? { radius_bit_est_seconds: pyRound(bitEst!, 1) } : {}),
+                ...(prefer ? { prefer } : {}),
+              }
+            : undefined;
+          const sidePhrase =
+            `to fly in the side-B setup after the side-B ${isHole ? "drill" : "pocket"} ` +
+            `and before the side-B profile (without a ready flip setup it is named not flown at plan); `;
+          if (route === "radius-bit") {
+            roundoverDetections.push({
+              edge: isHole ? "bottom_hole" : "bottom_pocket_top",
+              segs, poly, radiusMm: R, route,
+              ballDiaMm: 0,
+              bitRadiusMm: bit!.radius,
+              bitDiaMm: bit!.dia,
+              radiusTolMm: radiusTol,
+              ...(routeChoice ? { routeChoice } : {}),
+              depthMm: bitPlace!.tipDepthMm,
+              scallopMm: 0, passes: 1, stepoverMm: 0,
+              toolSource: bit!.source,
+              layerName,
+              internalDepthMm: depth,
+              clearanceMm: clearance,
+              ...(through ? { through: true } : {}),
+            });
+            const choiceNote = prefer === "radius-bit"
+              ? `config preference roundover.prefer=radius-bit honoured` +
+                (ballOk
+                  ? ` over the ball-nose route (${ballPriced!.passes} passes, est ${fmt(ballEst!)} s) at est ${fmt(bitEst!)} s cutting (length/feed)`
+                  : `; ball-nose route unavailable (${ballWhy})`)
+              : ballOk
+                ? `chosen over the ball-nose route (${ballPriced!.passes} passes at scallop target ` +
+                  `${fmt(scallopMm)} mm, est ${fmt(ballEst!)} s) at est ${fmt(bitEst!)} s cutting (length/feed)`
+                : `ball-nose route unavailable (${ballWhy}); est ${fmt(bitEst!)} s cutting (length/feed)`;
+            flags.push(
+              `roundover_detected: ${measured} — ${layerName} layer proposed with radius-bit ` +
+                `R${fmt(bit!.radius)} mm dia ${fmt(bit!.dia)} mm from ${bit!.source}, ` +
+                `1 contour pass (axis inset ${fmt(bitPlace!.axisOffsetMm)} mm from the opening, ` +
+                `tip ${fmt(bitPlace!.tipDepthMm)} mm above the bottom face), ${choiceNote}, ` +
+                sidePhrase +
+                `no scallop residual; form-tool groove removal decomposed in sim extra/envelope ` +
+                `(opt out with config roundover.fly=false)`,
+            );
+          } else {
+            roundoverDetections.push({
+              edge: isHole ? "bottom_hole" : "bottom_pocket_top",
+              segs, poly, radiusMm: R, route,
+              ballDiaMm: ball!.dia,
+              bitRadiusMm: 0, bitDiaMm: 0,
+              radiusTolMm: radiusTol,
+              ...(routeChoice ? { routeChoice } : {}),
+              depthMm: R + ball!.dia / 2,
+              scallopMm,
+              passes: ballPriced!.passes,
+              stepoverMm: ballPriced!.stepoverMm,
+              toolSource: ball!.source,
+              layerName,
+              internalDepthMm: depth,
+              clearanceMm: clearance,
+              ...(through ? { through: true } : {}),
+            });
+            const bitNote = bit
+              ? prefer === "ball-nose"
+                ? ` radius-bit route priced (R${fmt(bit.radius)} mm dia ${fmt(bit.dia)} mm from ` +
+                  `${bit.source}, 1 pass, est ${fmt(bitEst!)} s) but config preference ` +
+                  `roundover.prefer=ball-nose honoured;`
+                : ` radius-bit route priced (R${fmt(bit.radius)} mm dia ${fmt(bit.dia)} mm from ` +
+                  `${bit.source}, 1 pass, est ${fmt(bitEst!)} s) but the ball-nose route is ` +
+                  `faster at est ${fmt(ballEst!)} s;`
+              : bitRecorded
+                ? ` ${bitWhy};`
+                : prefer === "radius-bit"
+                  ? ` config preference roundover.prefer=radius-bit cannot be honoured (${bitWhy});`
+                  : "";
+            flags.push(
+              `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
+                `${fmt(ball!.dia)} mm from ${ball!.source}, ${ballPriced!.passes} contour passes at scallop target ` +
+                `${fmt(scallopMm)} mm (arc stepover ${fmt(ballPriced!.stepoverMm)} mm), ` +
+                `offset inward from the opening, ` +
+                sidePhrase +
+                `scallop and sharp-corner sphere residual decomposed in sim extra/envelope` +
+                bitNote +
+                ` (opt out with config roundover.fly=false)`,
+            );
+          }
+          for (const c of cands) roundoverFaces.add(c.face);
+          for (const f of bandFaces) roundoverFaces.add(f);
           continue;
         }
         const ball = selectBall();
@@ -14555,7 +14792,10 @@ async function classifySolid(
       det.segs,
       {
         floor_z: pyRound(
-          det.edge === "bottom" ? zmin + det.radiusMm : zmax - det.radiusMm, 3,
+          det.edge === "bottom" || det.edge === "bottom_pocket_top" ||
+            det.edge === "bottom_hole"
+            ? zmin + det.radiusMm
+            : zmax - det.radiusMm, 3,
         ),
         depth_total: pyRound(det.depthMm, 3),
         est: {
@@ -14585,7 +14825,11 @@ async function classifySolid(
                 ? "top face inner wire (pocket opening)"
                 : det.edge === "hole"
                   ? "top face inner wire (hole opening)"
-                  : `${det.edge} face outer wire`,
+                  : det.edge === "bottom_pocket_top"
+                    ? "bottom face inner wire (pocket opening)"
+                    : det.edge === "bottom_hole"
+                      ? "bottom face inner wire (hole opening)"
+                      : `${det.edge} face outer wire`,
             tool_source: det.toolSource,
             edge: det.edge,
             ...(det.internalDepthMm !== undefined

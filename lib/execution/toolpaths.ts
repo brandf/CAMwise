@@ -5701,7 +5701,8 @@ export function buildRoundover(
   } | undefined;
   if (
     rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
-    rec.edge !== "pocket_top" && rec.edge !== "hole"
+    rec.edge !== "pocket_top" && rec.edge !== "hole" &&
+    rec.edge !== "bottom_pocket_top" && rec.edge !== "bottom_hole"
   ) {
     fail(
       "roundover_record_missing",
@@ -5731,11 +5732,14 @@ export function buildRoundover(
     );
   }
   // Bottom roundover tab band: the arc stands R above
-  // the bottom face at the wall; R reaching the tab
-  // bridge thickness severs the tabs before the
-  // side-B profile (either route).
+  // the bottom face at the wall (outer) or opening
+  // (internal, v428bottominternalroundover); R
+  // reaching the tab bridge thickness refuses by name
+  // before the side-B profile (either route).
+  const bottomInternalEdge = rec?.edge === "bottom_pocket_top" ||
+    rec?.edge === "bottom_hole";
   if (
-    rec?.edge === "bottom" &&
+    (rec?.edge === "bottom" || bottomInternalEdge) &&
     typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
     radius >= ctx.tabThicknessMm - 1e-9
   ) {
@@ -5749,8 +5753,13 @@ export function buildRoundover(
   // neighbour outline or clamp footprint inside that
   // reach would be cut — refuse by name.
   const grooveReach = roundoverGrooveReachMm(rec as never);
-  const internalEdge = rec?.edge === "pocket_top" || rec?.edge === "hole";
-  if (!internalEdge && grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
+  const internalEdge = rec?.edge === "pocket_top" || rec?.edge === "hole" ||
+    bottomInternalEdge;
+  // Top internal groove is inside the opening (exempt);
+  // a bottom internal groove in the flipped setup
+  // prices neighbour/clamp reach from the opening
+  // contour like a bottom outer edge.
+  if ((!internalEdge || bottomInternalEdge) && grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
     const contour = loops[0]!;
     const routeWord = rec?.route === "radius-bit" ? "radius-bit" : "ball";
     const remedy = rec?.route === "radius-bit"
@@ -5798,10 +5807,10 @@ export function buildRoundover(
     return moves;
   };
   if (rec?.route === "radius-bit") {
-    if (internalEdge) {
+    if (internalEdge && !bottomInternalEdge) {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — internal pocket-top/hole roundovers fly ball-nose only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — top internal pocket-top/hole roundovers fly ball-nose only; re-plan from the STEP`,
       );
     }
     if (tool.kind !== "radius-bit" || typeof tool.radius_mm !== "number") {
@@ -5835,8 +5844,40 @@ export function buildRoundover(
       );
     }
     const place = roundoverRadiusBitPlacement(radius, bitR, bitDia)!;
+    if (bottomInternalEdge) {
+      // Measured depth/clearance record + form-disc
+      // groove checks (floor / opposite wall), mirroring
+      // the classifier pricing — hostile records refuse.
+      const depth = rec?.depth_mm;
+      const clearance = rec?.clearance_mm;
+      if (
+        typeof depth !== "number" || !Number.isFinite(depth) || depth <= radius || depth > 1000 ||
+        typeof clearance !== "number" || !Number.isFinite(clearance) || clearance <= 0 || clearance > 1000 ||
+        (rec?.through !== undefined && rec.through !== true)
+      ) {
+        fail(
+          "roundover_record_missing",
+          `Roundover layer ${layer.layer} is a bottom internal ${rec?.edge} edge but carries no usable measured depth/clearance record — refusing to guess the groove geometry; re-plan from the STEP`,
+        );
+      }
+      if (rec?.through !== true && depth < place.tipDepthMm - 1e-9) {
+        fail(
+          "roundover_groove_collision",
+          `Roundover layer ${layer.layer}: the radius-bit form reaches the ${rec?.edge === "bottom_hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < tip depth ${place.tipDepthMm.toFixed(2)} mm) — round over by hand`,
+        );
+      }
+      if (clearance < bitDia + place.shiftMm - radius - 1e-9) {
+        fail(
+          "roundover_groove_collision",
+          `Roundover layer ${layer.layer}: the radius-bit disc reaches the opposite wall (interior clearance ${clearance.toFixed(2)} mm < disc reach ${(bitDia + place.shiftMm - radius).toFixed(2)} mm past the wall) — use a smaller radius bit or round over by hand`,
+        );
+      }
+    }
     const zTip = zTop - place.tipDepthMm;
-    const moves = contourPass(place.axisOffsetMm, zTip, "radius-bit axis");
+    const moves = contourPass(
+      bottomInternalEdge ? -place.axisOffsetMm : place.axisOffsetMm,
+      zTip, "radius-bit axis", bottomInternalEdge ? "miter" : "round",
+    );
     return [{
       operation: "roundover",
       layer: layer.layer,
@@ -5895,7 +5936,8 @@ export function buildRoundover(
   // carry the measured depth + clearance the groove
   // checks price from — a hostile record naming
   // neither refuses by name, never a guessed groove.
-  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole";
+  const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" ||
+    bottomInternalEdge;
   if (internal) {
     const depth = rec?.depth_mm;
     const clearance = rec?.clearance_mm;
@@ -5912,7 +5954,7 @@ export function buildRoundover(
     if (rec?.through !== true && depth < radius + rb - 1e-9) {
       fail(
         "roundover_groove_collision",
-        `Roundover layer ${layer.layer}: the ball groove reaches the ${rec?.edge === "hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or round over by hand`,
+        `Roundover layer ${layer.layer}: the ball groove reaches the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or round over by hand`,
       );
     }
     if (clearance <= ballDia + 1e-9) {
@@ -5922,6 +5964,7 @@ export function buildRoundover(
       );
     }
     if (
+      !bottomInternalEdge &&
       typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
       typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
       radius + rb >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
@@ -5968,7 +6011,7 @@ export function buildRoundover(
       `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; ` +
       (internal
         ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
-          `from the wall into the ${rec?.edge === "hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
+          `from the wall into the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
         : `groove reaches ${(2 * rb).toFixed(2)} mm ` +
           `beyond the wall and removes corner-ledge material in the waste band (decomposed in sim extra/envelope)`),
     ],
@@ -8625,10 +8668,12 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (jl.side === "bottom") {
           fail("roundover_side_b_unsupported", `Roundover layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom roundover carries its contour in the DXF and flies as a plan side-B layer; re-plan from the STEP`);
         }
-        if (edge === "bottom" && pl.side !== "B") {
+        const bottomEdge = edge === "bottom" ||
+          edge === "bottom_pocket_top" || edge === "bottom_hole";
+        if (bottomEdge && pl.side !== "B") {
           fail("roundover_bottom_not_side_b", `Bottom-edge roundover layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it`);
         }
-        if (edge !== "bottom" && pl.side === "B") {
+        if (!bottomEdge && pl.side === "B") {
           fail("roundover_side_b_unsupported", `Top-edge roundover layer ${jl.layer} is marked side-B — a top roundover flies from side A only`);
         }
         // Hostile collisions: the route groove reaches
@@ -8670,7 +8715,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             : {}),
         };
-        if (edge === "bottom") {
+        if (bottomEdge) {
           if (!sheet) {
             fail("roundover_bottom_no_flip", `Bottom-edge roundover layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or round over on the router table`);
           }

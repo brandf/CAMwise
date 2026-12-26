@@ -52,7 +52,7 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan } from "../geometry/index.ts";
 import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, roundoverRadiusBitPlacement } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
@@ -179,7 +179,8 @@ export type JobLayerGeometry = {
   roundover?: {
     radius_mm: number; ball_dia_mm?: number;
     scallop_mm: number; passes: number;
-    edge?: "top" | "bottom" | "pocket_top" | "hole";
+    edge?: "top" | "bottom" | "pocket_top" | "hole" |
+      "bottom_pocket_top" | "bottom_hole";
     depth_mm?: number; clearance_mm?: number;
     through?: boolean;
     route?: "ball-nose" | "radius-bit";
@@ -686,7 +687,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // wider than the ball. Anything else is no record
     // (sim fails by name, verifier never weakened).
     const roRaw = est?.roundover;
-    const roInternal = roRaw?.edge === "pocket_top" || roRaw?.edge === "hole";
+    const roInternal = roRaw?.edge === "pocket_top" || roRaw?.edge === "hole" ||
+      roRaw?.edge === "bottom_pocket_top" || roRaw?.edge === "bottom_hole";
+    const roBottomInternal = roRaw?.edge === "bottom_pocket_top" ||
+      roRaw?.edge === "bottom_hole";
     const roRadiusOk =
       jl.operation === "roundover" &&
       typeof roRaw?.radius_mm === "number" && Number.isFinite(roRaw.radius_mm) &&
@@ -702,7 +706,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       roRaw.passes >= 2 && roRaw.passes <= 721;
     const roBit = roRaw?.radius_bit;
     const roBitOk =
-      !roInternal &&
+      (!roInternal || roBottomInternal) &&
       roRaw?.route === "radius-bit" &&
       typeof roBit?.radius_mm === "number" && Number.isFinite(roBit.radius_mm) &&
       roBit.radius_mm > 0 && roBit.radius_mm <= 1000 &&
@@ -718,16 +722,28 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     const roEdgeOk =
       roRaw?.edge === undefined || roRaw.edge === "top" ||
       roRaw.edge === "bottom" || roInternal;
+    const roBitPlace = roBitOk && typeof roRaw?.radius_mm === "number"
+      ? roundoverRadiusBitPlacement(
+          roRaw.radius_mm, roBit!.radius_mm as number, roBit!.dia_mm as number)
+      : null;
     const roInternalOk = !roInternal || (
       typeof roRaw?.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
       typeof roRaw?.radius_mm === "number" &&
       roRaw.depth_mm > roRaw.radius_mm && roRaw.depth_mm <= 1000 &&
       typeof roRaw?.clearance_mm === "number" && Number.isFinite(roRaw.clearance_mm) &&
-      typeof roRaw?.ball_dia_mm === "number" &&
-      roRaw.clearance_mm > roRaw.ball_dia_mm && roRaw.clearance_mm <= 1000 &&
-      (roRaw.through === true ||
-        (roRaw.through === undefined &&
-          roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9))
+      roRaw.clearance_mm <= 1000 &&
+      (roBitOk
+        ? roBitPlace !== null &&
+          roRaw.clearance_mm >=
+            (roBit!.dia_mm as number) + roBitPlace.shiftMm - roRaw.radius_mm - 1e-9 &&
+          (roRaw.through === true ||
+            (roRaw.through === undefined &&
+              roRaw.depth_mm >= roBitPlace.tipDepthMm - 1e-9))
+        : typeof roRaw?.ball_dia_mm === "number" &&
+          roRaw.clearance_mm > roRaw.ball_dia_mm &&
+          (roRaw.through === true ||
+            (roRaw.through === undefined &&
+              roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9)))
     );
     const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && (roBallOk || roBitOk)
       ? {
@@ -749,7 +765,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
                 passes: roRaw!.passes as number,
               }),
           ...(roRaw!.edge === "bottom" || roRaw!.edge === "top" || roInternal
-            ? { edge: roRaw!.edge as "bottom" | "top" | "pocket_top" | "hole" }
+            ? { edge: roRaw!.edge as "bottom" | "top" | "pocket_top" | "hole" | "bottom_pocket_top" | "bottom_hole" }
             : {}),
           ...(roInternal
             ? {

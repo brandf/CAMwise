@@ -30,9 +30,11 @@
 //
 // Bottom-edge finishing (v428chamfersideb straight
 // chamfer, v428bottomedgesideb circular ring +
-// roundover): a classifier bottom-edge layer
-// (est.chamfer_edge.edge / est.roundover.edge =
-// "bottom") flies ONLY here, in a ready flip setup
+// roundover, v428bottominternalroundover bottom
+// pocket-rim/hole-edge roundover): a classifier
+// bottom-edge layer (est.chamfer_edge.edge = "bottom"
+// / est.roundover.edge = "bottom" / "bottom_pocket_
+// top" / "bottom_hole") flies ONLY here, in a ready flip setup
 // whose sheet already carries flown side-B work —
 // ranked after the side-B pockets/drills, before the
 // side-B profile, in the mirrored frame. No flip
@@ -419,7 +421,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   const bottomEdgeLayers = job.layers.filter(
     (l) =>
       (l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom") ||
-      (l.operation === "roundover" && l.est?.roundover?.edge === "bottom"),
+      (l.operation === "roundover" &&
+        (l.est?.roundover?.edge === "bottom" ||
+          l.est?.roundover?.edge === "bottom_pocket_top" ||
+          l.est?.roundover?.edge === "bottom_hole")),
   );
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -443,14 +448,22 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       }
       const kind = l.operation === "roundover" ? "roundover" : "chamfer";
       const partial = kind === "chamfer" ? l.est?.chamfer_edge?.partial : undefined;
+      const internalRo = kind === "roundover" &&
+        (l.est?.roundover?.edge === "bottom_pocket_top" ||
+          l.est?.roundover?.edge === "bottom_hole");
       flagOnce(
         `${kind}_not_flown: [${l.part}] bottom-edge ` +
           (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
           `layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
-          `stock, or ${kind === "roundover" ? "round over" : "chamfer"} the ` +
-          "bottom outer edge on the router table after the CNC cut",
+          "stock, or " +
+          (internalRo
+            ? l.est?.roundover?.edge === "bottom_hole"
+              ? "break the bottom hole edge by hand after the CNC cut"
+              : "round over the bottom pocket edge with a handheld router after the CNC cut"
+            : `${kind === "roundover" ? "round over" : "chamfer"} the ` +
+              "bottom outer edge on the router table after the CNC cut"),
       );
     }
   };
@@ -692,20 +705,46 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else {
         const rec = l.est.roundover!;
         edgeHeight = rec.radius_mm;
-        // Groove extent beyond the wall: ball dia, or
-        // form placement reach minus R (radius-bit).
-        extent = (roundoverGrooveReachMm(rec as never) ?? rec.radius_mm) -
-          rec.radius_mm;
-        if (bb) {
-          hole = sheet.registration_holes.find((h) => {
-            const wall: [number, number, number, number] = [
-              bb[0] - rec.radius_mm, bb[1] - rec.radius_mm,
-              bb[2] + rec.radius_mm, bb[3] + rec.radius_mm,
-            ];
-            const dx = Math.max(wall[0] - h.x_mm, 0, h.x_mm - wall[2]);
-            const dy = Math.max(wall[1] - h.y_mm, 0, h.y_mm - wall[3]);
-            return Math.hypot(dx, dy) < extent + h.diameter_mm / 2 - 1e-9;
-          });
+        const internalRo = rec.edge === "bottom_pocket_top" ||
+          rec.edge === "bottom_hole";
+        if (internalRo) {
+          // Bottom internal groove lies INSIDE the
+          // opening contour (ball reach R+dia, form disc
+          // reach dia+shift from the contour): a
+          // registration hole in that annulus (bbox form,
+          // pocket-ring precedent) is cut into; a hole
+          // deep inside the pocket/hole air is safe.
+          extent = roundoverGrooveReachMm(rec as never) ?? rec.radius_mm;
+          extentFrom = "the measured opening contour (groove annulus inside it)";
+          if (bb) {
+            hole = sheet.registration_holes.find((h) => {
+              const dx = Math.max(bb[0] - h.x_mm, 0, h.x_mm - bb[2]);
+              const dy = Math.max(bb[1] - h.y_mm, 0, h.y_mm - bb[3]);
+              const outside = Math.hypot(dx, dy);
+              const edgeDist = Math.min(
+                h.x_mm - bb[0], bb[2] - h.x_mm,
+                h.y_mm - bb[1], bb[3] - h.y_mm,
+              );
+              return outside < h.diameter_mm / 2 - 1e-9 &&
+                edgeDist < extent + h.diameter_mm / 2 - 1e-9;
+            });
+          }
+        } else {
+          // Groove extent beyond the wall: ball dia, or
+          // form placement reach minus R (radius-bit).
+          extent = (roundoverGrooveReachMm(rec as never) ?? rec.radius_mm) -
+            rec.radius_mm;
+          if (bb) {
+            hole = sheet.registration_holes.find((h) => {
+              const wall: [number, number, number, number] = [
+                bb[0] - rec.radius_mm, bb[1] - rec.radius_mm,
+                bb[2] + rec.radius_mm, bb[3] + rec.radius_mm,
+              ];
+              const dx = Math.max(wall[0] - h.x_mm, 0, h.x_mm - wall[2]);
+              const dy = Math.max(wall[1] - h.y_mm, 0, h.y_mm - wall[3]);
+              return Math.hypot(dx, dy) < extent + h.diameter_mm / 2 - 1e-9;
+            });
+          }
         }
       }
       if (hole) {
@@ -756,8 +795,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else {
         const rec = l.est.roundover!;
         flagOnce(
-          `[${l.part}] SIDE-B ROUNDOVER FLOWN: bottom-edge roundover ` +
-            `R${fmt(rec.radius_mm)} mm flies as ${l.layer} in the flipped ` +
+          `[${l.part}] SIDE-B ROUNDOVER FLOWN: bottom-` +
+            (rec.edge === "bottom_pocket_top"
+              ? "pocket-top"
+              : rec.edge === "bottom_hole"
+                ? "hole-edge"
+                : "edge") +
+            ` roundover R${fmt(rec.radius_mm)} mm flies as ${l.layer} in the flipped ` +
             "side-B frame before the side-B profile; the tab cap is " +
             "priced against the roundover arc",
         );

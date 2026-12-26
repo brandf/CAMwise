@@ -2604,6 +2604,10 @@ export interface LayerEstimate {
    * ("bottom" flies only in the side-B setup;
    * "pocket_top"/"hole" are internal top edges whose
    * passes offset inward from the opening contour;
+   * "bottom_pocket_top"/"bottom_hole" are the bottom
+   * internal edges (v428bottominternalroundover),
+   * flown only side B, passes inward from the
+   * bottom-face opening, ball-nose or radius-bit;
    * absent on pre-slice records = top). The layer
    * contour is the roundover's edge-face outline;
    * the wall outline is that contour expanded by
@@ -2625,7 +2629,8 @@ export interface LayerEstimate {
     stepover_mm: number;
     contour_source: string;
     tool_source: string;
-    edge?: "top" | "bottom" | "pocket_top" | "hole";
+    edge?: "top" | "bottom" | "pocket_top" | "hole" |
+      "bottom_pocket_top" | "bottom_hole";
     depth_mm?: number;
     clearance_mm?: number;
     through?: boolean;

@@ -1959,7 +1959,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             return !!t && t.kind === (isBit ? "radius-bit" : "ball-nose");
           });
           const tool = toolEntry ? tools.get(toolEntry.tool_id) : undefined;
-          const toolMatches = !!tool && (isBit
+          const toolMatches = !!rec && !!tool && (isBit
             ? Math.abs(tool.diameterMm - rec!.radius_bit!.dia_mm) <= 0.01 &&
               Math.abs((tool.formRadiusMm ?? -1) - rec!.radius_bit!.radius_mm) <= 0.01
             : Math.abs(tool.diameterMm - (rec!.ball_dia_mm ?? -1)) <= 0.01);
@@ -1976,7 +1976,8 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             );
           } else {
             const zTop = toolEntry.z_top_mm;
-            const internal = rec.edge === "pocket_top" || rec.edge === "hole";
+            const internal = rec.edge === "pocket_top" || rec.edge === "hole" ||
+              rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole";
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillRoundover(
@@ -1985,7 +1986,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 internal, isBit ? rec.radius_bit : undefined,
               );
             });
-            const cand: { p: Pt; floor: number }[] = [];
+            const cand: { p: Pt; floor: number; dMin: number }[] = [];
             let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
             for (const poly of loopPtsFineList) for (const p of poly) {
               xLo = Math.min(xLo, p.x); xHi = Math.max(xHi, p.x);
@@ -2029,18 +2030,27 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   loop.segs.some((sg) =>
                     sg.kind === "line" &&
                     Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
-                      rec.radius_mm + (rec.ball_dia_mm ?? 0) / 2))) continue;
+                      rec.radius_mm +
+                        (rec.ball_dia_mm ?? rec.radius_bit?.dia_mm ?? 0) / 2))) continue;
                 const expFloor = zTop - rec.radius_mm +
                   Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
-                cand.push({ p, floor: expFloor });
+                cand.push({ p, floor: expFloor, dMin });
               }
             }
             const stride = Math.max(1, Math.ceil(cand.length / 2000));
             for (let k = 0; k < cand.length; k += stride) {
-              const { p, floor: expFloor } = cand[k]!;
+              const { p, floor: expFloor, dMin } = cand[k]!;
               const h = heightAt(grid, p.x, p.y);
               res.probes++;
-              if (h > expFloor + tol) {
+              // Slope-aware sampling allowance: near the
+              // wall tangent the design arc is steep, so a
+              // dexel column's height legitimately reads
+              // slope x 0.75-pitch (fillRoundover's
+              // horizontal sampling allowance) above the
+              // probe point's exact floor.
+              const slope = dMin / Math.max(0.05,
+                Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin)));
+              if (h > expFloor + tol + slope * pitch * 0.75) {
                 res.failed++;
                 if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
                 if (process.env.SIM_VERIFY_DEBUG) {

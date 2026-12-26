@@ -1954,10 +1954,12 @@ export function buildStockOverlay(
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
         const bottomVoid =
-          rec.edge === "bottom" &&
+          (rec.edge === "bottom" || rec.edge === "bottom_pocket_top" ||
+            rec.edge === "bottom_hole") &&
           l.z_top_mm <= tipDepth + 0.01;
         const internalVoid =
-          rec.edge === "pocket_top" || rec.edge === "hole";
+          rec.edge === "pocket_top" || rec.edge === "hole" ||
+          rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole";
         const m = new Uint8Array(nx * ny);
         const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
           .fill(bottomVoid ? 0 : l.z_top_mm);
@@ -2031,8 +2033,15 @@ export function buildStockOverlay(
               // scallop/sampling residual below it is
               // decomposed expected-extra, not FAIL.
               hiMap![(j - vj0) * bboxW + (i - vi0)] = Math.max(sLo, sHi);
+              const cornerResidual = internalVoid && l.loops.some((loop) =>
+                loop.segs.some((sg) =>
+                  sg.kind === "line" &&
+                  Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
+                    rec.radius_mm + bandMm))
+                ? rec.radius_mm
+                : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
-                Math.abs(sHi - sLo) + rec.scallop_mm;
+                Math.abs(sHi - sLo) + rec.scallop_mm + cornerResidual;
             } else {
               const lo = Math.min(sLo, sHi);
               loMap[(j - vj0) * bboxW + (i - vi0)] = lo;

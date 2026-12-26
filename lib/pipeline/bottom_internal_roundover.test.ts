@@ -616,7 +616,7 @@ describe("bottom internal roundover e2e", () => {
       expect(ops.indexOf(o)).toBeGreaterThan(pocketIdx);
       expect(ops.indexOf(o)).toBeLessThan(profIdx);
     }
-    expect(job.post_process.length).toBe(0);
+    expect((job.parts as Obj[]).flatMap((pt) => pt.post_process ?? []).length).toBe(0);
     expect(job.flags.some((f: string) =>
       f.includes("roundover_not_flown"))).toBe(false);
 
