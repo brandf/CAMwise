@@ -49,8 +49,8 @@ import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus } from "../geometry/index.ts";
-import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops } from "../geometry/index.ts";
+import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
+import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord } from "../model/index.ts";
 import type { BottomOutline, ThreadMillingRecord } from "../model/index.ts";
@@ -212,6 +212,14 @@ export type JobLayerGeometry = {
    * the record is missing/hostile (the sim then fails
    * the layer by name, never guesses). */
   thread_milling?: ThreadMillingRecord;
+  /** Modeled engraving groove (v428engraving): the
+   * validated groove record on an engraving layer.
+   * The sim declares exactly this groove as intended
+   * removal; anything beyond still fails. */
+  engraving?: EngravingRecord;
+  /** Present-but-hostile engraving record: the sim
+   * fails the layer by this name, never guesses. */
+  engraving_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -1020,6 +1028,27 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         dogboneRec = { record, census: census! };
       }
     }
+    // Engraving validation (v428engraving): the groove
+    // record validates against the centreline contour;
+    // a hostile/missing record stands as
+    // engraving_hostile so the sim fails by name and
+    // declares no groove. Top face only: a side-B
+    // disposition is hostile, never mirrored.
+    let engravingRec: EngravingRecord | undefined;
+    let engravingHostile: string | undefined;
+    if (jl.operation === "engraving") {
+      if (side === "B") {
+        engravingHostile =
+          "engraving_record_missing: engraving layer is dispositioned side-B — engraving flies on the top face in this setup";
+      } else {
+        const checked = validateEngravingRecord(
+          (jl.est as { engraving?: unknown } | undefined)?.engraving,
+          cutLoops,
+        );
+        if ("error" in checked) engravingHostile = checked.error;
+        else engravingRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1037,6 +1066,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(dogboneRec ? { dogbone: dogboneRec } : {}),
       ...(dogboneHostile ? { dogbone_hostile: dogboneHostile } : {}),
       ...(threadRec ? { thread_milling: threadRec } : {}),
+      ...(engravingRec ? { engraving: engravingRec } : {}),
+      ...(engravingHostile ? { engraving_hostile: engravingHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

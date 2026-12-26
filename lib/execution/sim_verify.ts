@@ -75,7 +75,7 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2277,6 +2277,103 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
             if (!res.probes) res.note = "no probe point fits (roundover band too narrow for the probe lattice)";
+          }
+        } else if (op === "engraving") {
+          // Modeled engraving groove (v428engraving):
+          // intended surface is exactly the validated
+          // groove (design floor from the record, never
+          // the moves); probes along each stroke
+          // centreline + mid-wall against the design
+          // floor, with the flown-envelope residual at
+          // free-end corners decomposed as allowance. A
+          // hostile/missing record or a substituted tool
+          // fails by name and declares nothing.
+          const rec = jl.engraving;
+          if (jl.engraving_hostile || !rec) {
+            fail(
+              "engraving_record_missing",
+              `engraving layer ${jl.layer}: ${jl.engraving_hostile ?? "no usable est.engraving record"} — refusing to declare a guessed groove; re-plan from the STEP`,
+            );
+          } else {
+            const toolEntry = entries.find((e) => {
+              const t = tools.get(e.tool_id);
+              return !!t && t.kind === (rec.tool_kind === "endmill" ? "flat" : rec.tool_kind) &&
+                Math.abs(t.diameterMm - rec.tool_dia_mm) <= 0.01 &&
+                (rec.tool_kind !== "v-bit" ||
+                  (typeof t.angleDeg === "number" &&
+                    Math.abs(t.angleDeg - (rec.tool_angle_deg ?? NaN)) <= 0.01));
+            });
+            if (!toolEntry) {
+              fail(
+                "engraving_tool_mismatch",
+                `engraving layer ${jl.layer} record names the recorded ${rec.tool_kind}` +
+                `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg} deg` : ""} dia ${rec.tool_dia_mm} mm ` +
+                `(${rec.tool_source}) but its toolpaths use no matching tool — the verifier checks the recorded tool, never a guessed one`,
+              );
+            } else {
+              const zTop = toolEntry.z_top_mm;
+              const halfW = rec.width_mm / 2;
+              let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+              for (const stroke of rec.strokes) {
+                for (const [x, y] of stroke.points_mm) {
+                  minX = Math.min(minX, x - halfW); maxX = Math.max(maxX, x + halfW);
+                  minY = Math.min(minY, y - halfW); maxY = Math.max(maxY, y + halfW);
+                }
+              }
+              const [i0, i1] = colsInSpan(grid, minX, maxX);
+              const [j0, j1] = rowsInSpan(grid, minY, maxY);
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  const design = engravingGrooveFloorMm(rec, zTop, cx, cy);
+                  if (design === null) continue;
+                  const idx = j * grid.nx + i;
+                  if (design < F[idx]!) F[idx] = design;
+                }
+              }
+              // Probes: centreline + mid-wall points along
+              // every stroke leg.
+              for (const stroke of rec.strokes) {
+                const pts = stroke.points_mm;
+                for (let s = 0; s + 1 < pts.length; s++) {
+                  const [ax, ay] = pts[s]!;
+                  const [bx, by] = pts[s + 1]!;
+                  const len = Math.hypot(bx - ax, by - ay);
+                  if (!(len > 0)) continue;
+                  const ux = (bx - ax) / len;
+                  const uy = (by - ay) / len;
+                  const steps = Math.max(2, Math.min(40, Math.floor(len / 2)));
+                  // Inset from the leg ends: the free-end
+                  // corner residual is decomposed in the
+                  // validate leg; probes demand depth
+                  // where the tool disc fully covers.
+                  const fInset = Math.min(0.25, halfW / len);
+                  for (let k = 0; k <= steps; k++) {
+                    const f = fInset + (1 - 2 * fInset) * (k / steps);
+                    for (const off of [0, -halfW / 2, halfW / 2]) {
+                      const px = ax + (bx - ax) * f + -uy * off;
+                      const py = ay + (by - ay) * f + ux * off;
+                      const design = engravingGrooveFloorMm(rec, zTop, px, py);
+                      if (design === null) continue;
+                      const envelope = engravingEnvelopeFloorMm(rec, zTop, px, py);
+                      const h = heightAt(grid, px, py);
+                      res.probes++;
+                      const allowance = Math.max(0, envelope - design) + tol + pitch;
+                      if (h > design + allowance) {
+                        res.failed++;
+                        if (h - design > res.worst_mm) res.worst_mm = h - design;
+                        if (process.env.SIM_VERIFY_DEBUG) {
+                          console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected floor=${design.toFixed(2)} sim h=${h.toFixed(2)}`);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              res.note =
+                `engraving: ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm declared exactly`;
+            }
           }
         } else if (op === "profile") {
           // Through-cut slots are centred on the outline; outer

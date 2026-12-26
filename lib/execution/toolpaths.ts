@@ -104,6 +104,7 @@ import {
   validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
   validatePartialRoundoverSpan, partialRoundoverContourError,
   validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, dogboneNeighbourHit,
+  validateEngravingRecord, engravingFlownPaths,
   partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
   partialRoundoverWedgeStockMm,
 } from "../geometry/index.ts";
@@ -6163,6 +6164,134 @@ export function buildThreadMilling(
   }];
 }
 
+/** Modeled engraving groove pass (v428engraving): the
+ * recorded tool flown along each measured stroke
+ * centreline at the measured groove depth, before
+ * profile. Free stroke ends are inset by the groove
+ * half-width so the tool disc at the plunge is tangent
+ * to the modeled end wall, never overcutting past it
+ * (the small end-corner residual is declared in sim);
+ * an end joining another stroke is flown to the join.
+ * A U-flat groove wider than its endmill flies offset
+ * passes covering the width. Refuses by name when the
+ * record is missing/hostile/off-centreline, the plan
+ * tool is not the recorded tool, or the groove disc
+ * hits a neighbour part, a clamp, or the tab band. */
+export function buildEngraving(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  const checked = validateEngravingRecord(layer.est?.engraving, loops);
+  if ("error" in checked) {
+    fail(
+      "engraving_record_missing",
+      `Engraving layer ${layer.layer}: ${checked.error} — refusing to fly a guessed groove; re-plan from the STEP`,
+    );
+  }
+  const rec = checked.record;
+  assertToolMagnitude(tool, rec.tool_kind === "v-bit");
+  if (
+    tool.kind !== rec.tool_kind ||
+    Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.01 ||
+    (rec.tool_kind === "v-bit" &&
+      (typeof tool.angle_deg !== "number" ||
+        Math.abs(tool.angle_deg - (rec.tool_angle_deg ?? NaN)) > 0.01))
+  ) {
+    fail(
+      "engraving_tool_mismatch",
+      `Engraving layer ${layer.layer} was classified for the recorded ${rec.tool_kind}` +
+      `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg} deg` : ""} dia ${rec.tool_dia_mm} mm ` +
+      `(${rec.tool_source}), plan tool ${tool.id} is ${tool.kind} dia ${tool.dia_mm} mm` +
+      `${typeof tool.angle_deg === "number" ? ` angle ${tool.angle_deg} deg` : ""} — refusing to engrave with a substituted tool`,
+    );
+  }
+  const halfW = rec.width_mm / 2;
+  // Collision refusals: the groove disc (half-width
+  // around each centreline) vs neighbour outlines and
+  // clamp footprints; the tab band when the groove
+  // depth reaches it.
+  const strokeSegs: [Pt, Pt][] = [];
+  for (const stroke of rec.strokes) {
+    for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
+      strokeSegs.push([
+        { x: stroke.points_mm[i]![0], y: stroke.points_mm[i]![1] },
+        { x: stroke.points_mm[i + 1]![0], y: stroke.points_mm[i + 1]![1] },
+      ]);
+    }
+  }
+  for (const ko of ctx?.keepOuts ?? []) {
+    const hit = ko.pts.some((pt) =>
+      strokeSegs.some(([a, b]) => distToSeg(pt, a, b) < halfW - 1e-9));
+    if (hit) {
+      fail(
+        "engraving_neighbour_collision",
+        `Engraving layer ${layer.layer}: the groove reaches ${halfW.toFixed(2)} mm from its centreline(s) and neighbour part ${ko.name} stands inside that band — move the parts apart or engrave by hand`,
+      );
+    }
+  }
+  for (const c of ctx?.clamps ?? []) {
+    const rect = {
+      x0: c.x - c.w / 2, y0: c.y - c.d / 2,
+      x1: c.x + c.w / 2, y1: c.y + c.d / 2,
+    };
+    const hit = strokeSegs.some(([a, b]) => segRectDist(a, b, rect) < halfW - 1e-9);
+    if (hit) {
+      fail(
+        "engraving_clamp_collision",
+        `Engraving layer ${layer.layer}: the groove reaches ${halfW.toFixed(2)} mm from its centreline(s) and clamp ${c.id} at (${c.x},${c.y}) stands inside that band — move the clamp in guides or engrave by hand`,
+      );
+    }
+  }
+  if (
+    ctx?.tabThicknessMm !== undefined &&
+    ctx?.partThicknessMm !== undefined &&
+    rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
+  ) {
+    fail(
+      "engraving_tab_collision",
+      `Engraving layer ${layer.layer}: groove depth ${rec.depth_mm} mm reaches the profile tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the groove would sever the tabs holding the part; engrave shallower or by hand`,
+    );
+  }
+  const zTop = part.top_z - layer.start_depth;
+  const zTip = zTop - rec.depth_mm;
+  const moves: Move[] = [];
+  for (const path of engravingFlownPaths(rec)) {
+    moves.push(mvRapid(path[0]![0], path[0]![1], clearanceZ));
+    moves.push(mvFeed(path[0]![0], path[0]![1], zTip));
+    for (const [x, y] of path.slice(1)) moves.push(mvFeed(x, y, zTip));
+    const last = path[path.length - 1]!;
+    moves.push(mvRapid(last[0], last[1], clearanceZ));
+  }
+  if (!moves.length) {
+    fail(
+      "engraving_no_moves",
+      `Engraving layer ${layer.layer}: every stroke is shorter than the groove width — refusing to plunge a guessed mark; re-plan from the STEP`,
+    );
+  }
+  return [{
+    operation: "engraving",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zTop),
+    z_bottom_mm: r3(zTip),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm ` +
+      `on the top face with ${rec.tool_source} ${rec.tool_kind}` +
+      `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${rec.tool_dia_mm} mm ` +
+      `along the measured centreline(s) before profile; free ends inset by the groove half-width, joins flown to the join`,
+    ],
+  }];
+}
+
 /** Dogbone/T-bone relief pass (v428dogbonerelief): one
  * plunge of the host layer's planned tool at each flown
  * corner's relief disc centre, pecked by stepdown from
@@ -9725,6 +9854,43 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         } else {
           made = buildRoundover(jl, pl, tool, part, clearanceZ, cutLoops, roundCtx);
         }
+      }
+      else if (pl.operation === "engraving") {
+        // Modeled engraving groove (v428engraving): top
+        // face only in this setup; a side-B/bottom
+        // disposition is a stored/hand-edited job
+        // refusing by name — never a groove cut from the
+        // wrong setup. Neighbour/clamp/tab collisions
+        // refuse in buildEngraving from the ctx below.
+        if (jl.side === "bottom" || pl.side === "B") {
+          fail("engraving_side_b_unsupported", `Engraving layer ${jl.layer} is marked for the bottom/side-B setup — engraving flies on the top face in this setup; re-plan from the STEP`);
+        }
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const engCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts
+            .filter((ko) => ko.name !== jl.part)
+            .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
+        const profilePlan = planLayers.find((q) => {
+          const ql = layerByName.get(q.layer);
+          return q.operation === "profile" && q.tabs &&
+            (ql?.part ?? null) === (jl.part ?? null);
+        });
+        if (profilePlan?.tabs) {
+          engCtx.tabThicknessMm = profilePlan.tabs.thickness_mm;
+          engCtx.partThicknessMm = thickness;
+        }
+        made = buildEngraving(jl, pl, tool, part, clearanceZ, cutLoops, engCtx);
       }
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);

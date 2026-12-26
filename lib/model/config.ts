@@ -180,6 +180,33 @@ export interface ThreadMillingConfig {
   hole_tolerance_mm?: number;
 }
 
+/** Modeled engraving groove fly (v428engraving):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (groove strokes read as through-cut /
+ * shallow pocket / post-process chamfer or fillet).
+ * fly=true asks the classifier to measure shallow
+ * narrow groove strokes (V / U-round / U-flat) from
+ * the solid and fly their centrelines at measured
+ * depth with a recorded tool matching the profile:
+ * a V-bit named here (vbit_angle_deg + vbit_dia_mm,
+ * together) or in the tool crib for V grooves, a
+ * ball_dia_mm (or crib ball-nose) equal to the groove
+ * width for U-round, an endmill_dia_mm (or crib
+ * endmill) no wider than the groove for U-flat.
+ * Tool data is NEVER invented: with no matching
+ * recorded tool the groove is named
+ * engraving_not_flown and its artifacts stand.
+ * angle_tolerance_deg (default 2) is the V-bit
+ * included-angle match tolerance. */
+export interface EngravingFlyConfig {
+  fly: boolean;
+  vbit_angle_deg?: number;
+  vbit_dia_mm?: number;
+  angle_tolerance_deg?: number;
+  ball_dia_mm?: number;
+  endmill_dia_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -456,6 +483,11 @@ export interface Preferences {
    * censuses tap-drill holes + flies with a config/crib
    * thread mill. */
   thread_milling?: ThreadMillingConfig | false;
+  /** Modeled engraving groove fly opt-in
+   * (v428engraving): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * groove strokes + flies them with a recorded tool. */
+  engraving?: EngravingFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -688,6 +720,10 @@ export interface RunConfig {
    * (v428threadmilling), same shape as
    * Preferences.thread_milling. */
   thread_milling?: ThreadMillingConfig | false;
+  /** Modeled engraving groove fly opt-in
+   * (v428engraving), same shape as
+   * Preferences.engraving. */
+  engraving?: EngravingFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -799,6 +835,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   thread_milling?: ThreadMillingConfig;
+  /** Modeled engraving groove fly (v428engraving):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  engraving_fly?: EngravingFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

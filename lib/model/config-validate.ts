@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "thread_milling",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -789,6 +789,7 @@ const THREAD_MILLING_KEYS = new Set([
   "fly", "thread", "tool_dia_mm", "tool_pitch_mm", "tool_reach_mm",
   "thread_depth_mm", "hole_tolerance_mm",
 ]);
+const ENGRAVING_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "ball_dia_mm", "endmill_dia_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1471,6 +1472,67 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "engraving") {
+      // Modeled engraving groove fly (v428engraving):
+      // opt-in only, sibling of chamfer/dogbone. false =
+      // off; an object must name fly true/false; a
+      // config V-bit names BOTH angle and diameter (a
+      // half-named bit invents tool data); ball/endmill
+      // diameters are the recorded tools for U grooves.
+      // Hostile values refuse by name, never clamped.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: engraving_invalid: 'engraving' must be false or an object {fly, vbit_angle_deg?, vbit_dia_mm?, angle_tolerance_deg?, ball_dia_mm?, endmill_dia_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, ENGRAVING_KEYS, new Set(["fly"]), `${where}: engraving`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: engraving_fly_invalid: 'engraving.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const hasAngle = "vbit_angle_deg" in value;
+        const hasDia = "vbit_dia_mm" in value;
+        if (hasAngle !== hasDia) {
+          configFail(
+            `${where}: engraving_vbit_incomplete: 'engraving.vbit_angle_deg' and 'engraving.vbit_dia_mm' must be named together (a half-named V-bit would invent tool data)`,
+          );
+        }
+        if (hasAngle) {
+          const a = value["vbit_angle_deg"];
+          if (!isNum(a) || a <= 0 || a >= 180) {
+            configFail(
+              `${where}: engraving_vbit_angle_invalid: 'engraving.vbit_angle_deg' must be a number in (0, 180), got ${JSON.stringify(a)}`,
+            );
+          }
+          const d = value["vbit_dia_mm"];
+          if (!isNum(d) || d <= 0 || d > 1000) {
+            configFail(
+              `${where}: engraving_vbit_dia_invalid: 'engraving.vbit_dia_mm' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
+            );
+          }
+        }
+        if ("angle_tolerance_deg" in value) {
+          const t = value["angle_tolerance_deg"];
+          if (!isNum(t) || t < 0 || t > 45) {
+            configFail(
+              `${where}: engraving_angle_tolerance_invalid: 'engraving.angle_tolerance_deg' must be a number in [0, 45], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        for (const dk of ["ball_dia_mm", "endmill_dia_mm"] as const) {
+          if (dk in value) {
+            const d = value[dk];
+            if (!isNum(d) || d <= 0 || d > 1000) {
+              configFail(
+                `${where}: engraving_${dk}_invalid: 'engraving.${dk}' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1689,6 +1751,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["thread_milling"] !== undefined) {
     config.thread_milling = validated["thread_milling"] as RunConfig["thread_milling"];
+  }
+  if (validated["engraving"] !== undefined) {
+    config.engraving = validated["engraving"] as RunConfig["engraving"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2019,6 +2084,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.thread_milling.fly
   ) {
     base.thread_milling = { ...prefs.thread_milling };
+  }
+  // Modeled engraving groove fly (v428engraving): same
+  // opt-in resolution as dogbone — config file wins
+  // over preferences, absent carries no key.
+  const fileEngraving = file?.engraving;
+  if (fileEngraving !== undefined) {
+    if (fileEngraving !== false && fileEngraving.fly) {
+      base.engraving_fly = { ...fileEngraving };
+    }
+  } else if (
+    prefs?.engraving !== undefined &&
+    prefs.engraving !== false &&
+    prefs.engraving.fly
+  ) {
+    base.engraving_fly = { ...prefs.engraving };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

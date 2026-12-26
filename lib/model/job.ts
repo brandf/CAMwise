@@ -31,7 +31,7 @@ import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
 import type { ThreadMillingRecord } from "./thread_milling.ts";
 export type { ThreadMillingRecord };
-import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
+import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -333,7 +333,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "thread_milling";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2817,6 +2817,14 @@ export interface LayerEstimate {
    * layer loops are the major-diameter circles; centres
    * are the hole axes. Absent on every other layer. */
   thread_milling?: ThreadMillingRecord;
+  /** Modeled engraving groove (v428engraving): present
+   * only on an ENGRAVING layer the opt-in classifier
+   * emitted — measured profile/width/depth/face, the
+   * recorded tool (config/crib, never invented) and
+   * each stroke's centreline polyline. The layer
+   * contour is the centreline set itself. Absent on
+   * every other layer (default-off byte-identical). */
+  engraving?: EngravingRecord;
   /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm
    * of the flat endmill that clears the flat region — the largest
    * standard endmill no wider than the V-bit, so the strip it

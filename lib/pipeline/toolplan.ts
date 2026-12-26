@@ -54,6 +54,7 @@ import {
   dogboneCentre,
   dogboneNeighbourHit,
   validateDogboneCensus,
+  validateEngravingRecord,
 } from "../geometry/index.ts";
 import type {
   DxfEntity,
@@ -21988,7 +21989,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -26976,6 +26977,34 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   );
 }
 
+/** Engraving cutting-time estimate (v428engraving):
+ * the recorded tool flown along each measured stroke
+ * centreline at the groove depth — stroke length at
+ * feed plus one plunge/retract per stroke (per offset
+ * pass for a U-flat groove wider than its endmill).
+ * Only called from the engraving branch, with the
+ * pre-check's record already validated. */
+export function estEngraving(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.engraving;
+  if (!rec) return 0;
+  const passes = rec.profile === "u-flat" && rec.tool_dia_mm < rec.width_mm
+    ? Math.ceil((rec.width_mm - rec.tool_dia_mm) / (rec.tool_dia_mm * 0.7)) + 1
+    : 1;
+  const gap = clearanceGapMm(L, st);
+  let secs = 0;
+  for (const stroke of rec.strokes) {
+    secs += passes * (
+      stroke.length_mm / feed +
+      (gap + rec.depth_mm) / plunge +
+      (gap + rec.depth_mm) / 50
+    );
+  }
+  return secs;
+}
+
 /** The pockets no standard endmill admits (B3, V4.25 corpus-b3):
  * too narrow to fit, and overcutting them would exceed the B24
  * limit — so they are SKIPPED, not refused. The admission test is
@@ -27366,6 +27395,19 @@ export function planTools(
     const checked = validateThreadMillingRecord(L.est.thread_milling);
     if ("error" in checked) {
       return { plans: [], error: `thread_milling layer ${L.layer} names no usable thread record (${checked.error}) — the measured thread and recorded thread mill are part of the design` };
+    }
+  }
+
+  // Engraving layers (v428engraving): the measured
+  // groove + recorded tool are part of the design —
+  // a layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool/depth (the
+  // generator and sim throw the same way).
+  for (const L of layers) {
+    if (L.operation !== "engraving") continue;
+    const v = validateEngravingRecord(L.est.engraving);
+    if ("error" in v) {
+      return { plans: [], error: `engraving layer ${L.layer} names no usable engraving record (${v.error})` };
     }
   }
 
@@ -28343,6 +28385,27 @@ export function planTools(
               estMemo(`roundover|${li}|${tool.id}`, () => estRoundover(L, tool, st)),
             ));
           }
+        } else if (op === "engraving") {
+          // The tool comes from the layer's engraving
+          // record (config/crib data the classifier
+          // recorded — never a planner guess), like the
+          // chamfer branch: every candidate carries the
+          // same recorded tool for the layer. Rank 1.55:
+          // after pockets, before profile separates the
+          // part, so the marking is cut while the sheet
+          // is still held whole.
+          const rec = e.engraving!;
+          const tool = rec.tool_kind === "v-bit"
+            ? makeVBitPlanTool(rec.tool_angle_deg!, rec.tool_dia_mm, st)
+            : rec.tool_kind === "ball-nose"
+              ? makeBallNosePlanTool(rec.tool_dia_mm, st)
+              : makeEndmill(rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            rec.tool_kind,
+            `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm on the top face, ${rec.tool_source} ${rec.tool_kind}${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm along the measured centreline(s) before profile`,
+            estMemo(`engraving|${li}|${tool.id}`, () => estEngraving(L, tool, st)),
+          ));
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose
           // is NOT part of the enumerated endmill sets (it never
@@ -28638,7 +28701,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "thread_milling" || op === "roundover" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

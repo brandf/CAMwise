@@ -61,7 +61,7 @@ import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2366,6 +2366,61 @@ export function buildStockOverlay(
             : isBit
               ? "roundover radius-bit sampling residual"
             : "roundover scallop/sampling residual",
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "engraving") {
+      // Modeled engraving groove (v428engraving): the
+      // solid excludes exactly the validated groove —
+      // mask = stroke rectangles (square ends), floor =
+      // the profile surface (loMap). The flown tool
+      // envelope stands above design only at free-end
+      // corners (plunge disc tangent to the end wall);
+      // that residual is expected-extra, decomposed by
+      // name. No/hostile record = no void: the cut then
+      // reads as oopsie and the verify leg fails it by
+      // name — never a guessed groove.
+      const rec = l.engraving;
+      if (rec) {
+        const halfW = rec.width_mm / 2;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const stroke of rec.strokes) {
+          for (const [x, y] of stroke.points_mm) {
+            minX = Math.min(minX, x - halfW); maxX = Math.max(maxX, x + halfW);
+            minY = Math.min(minY, y - halfW); maxY = Math.max(maxY, y + halfW);
+          }
+        }
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            const design = engravingGrooveFloorMm(rec, l.z_top_mm, cx, cy);
+            if (design === null) continue;
+            m[j * nx + i] = 1;
+            loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+            const envelope = engravingEnvelopeFloorMm(rec, l.z_top_mm, cx, cy);
+            expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
+              Math.max(0, envelope - design) + pitchMm;
+          }
+        }
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_top_mm - rec.depth_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer),
+          loMap,
+          expectedExtraAt,
+          expectedExtraLabel: "engraving free-end corner residual",
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

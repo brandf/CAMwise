@@ -2341,6 +2341,40 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        // The engraving stroke centrelines (absolute XY)
+        // move with the part (v428engraving), like the
+        // dogbone census above: generator/sim validate
+        // the strokes against the sheet-frame centreline
+        // contour. Finite records only; a hostile stored
+        // record stands verbatim to refuse by name.
+        if (L.est.engraving !== undefined) {
+          const eng = L.est.engraving as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (Array.isArray(eng.strokes)) {
+            L.est = {
+              ...L.est,
+              engraving: {
+                ...eng,
+                strokes: (eng.strokes as Record<string, unknown>[]).map((stroke) => {
+                  if (!stroke || typeof stroke !== "object" ||
+                      !Array.isArray(stroke.points_mm) ||
+                      !stroke.points_mm.every(finitePair)) return stroke;
+                  return {
+                    ...stroke,
+                    points_mm: (stroke.points_mm as [number, number][]).map(
+                      ([x, y]) => {
+                        const [mx, my] = pt(x, y);
+                        return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                      },
+                    ),
+                  };
+                }),
+              } as never,
+            };
+          }
+        }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
@@ -2349,7 +2383,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.operation === "facing" || L.operation === "profile" ||
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
-              L.operation === "roundover" || L.operation === "thread_milling";
+              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

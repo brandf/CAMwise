@@ -136,7 +136,9 @@ beforeAll(async () => {
       p = cut(p, vGrooveY(18, 42, 30, 12));
       p = cut(p, vGrooveY(18, 42, 60, 12));
       p = cut(p, vGrooveX(30, 60, 30, 12));
-      p = cut(p, box(78, 8, 9, 92, 20, 13)); // pocket control
+      // Round pocket control (no corner residual to
+      // confound the sim extra accounting).
+      p = cut(p, raw.translate(raw.makeCylinder(7, 4), 85, 14, 9));
       return p;
     },
     uFlat: () => cut(plate(), box(25, 29, 11.2, 75, 31, 13)),
