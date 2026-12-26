@@ -473,7 +473,14 @@ function envelopeMinScalar(
   p0x: number, p0y: number, p0z: number, dx: number, dy: number, dz: number,
   cx: number, cy: number,
 ): number {
-  if (profile.kind === "flat") {
+  if (profile.kind === "flat" || profile.kind === "t-slot") {
+    // Heightfield form of a re-entrant T-slot/keyhole
+    // head (v428keyholeslot): one height per column
+    // cannot carry the lip roof, so the head disc cuts
+    // the column to the tip like a flat tool of head
+    // radius. The interval sweep is the authority for
+    // lip preservation; the heightfield (gcode
+    // round-trip) applies the same form to both grids.
     return Math.min(p0z + dz * ta, p0z + dz * tb);
   }
   let lo = ta, hi = tb;
@@ -569,7 +576,7 @@ function sweepSegment(
         const d2 = ddx * ddx + ddy * ddy;
         if (d2 > rSq + DS_EPS_Q) continue;
         const idx = row + i;
-        const cut = profile.kind === "flat"
+        const cut = profile.kind === "flat" || profile.kind === "t-slot"
           ? zMin
           : zMin + profile.heightAt(Math.sqrt(d2));
         if (cut < heights[idx]) {
@@ -581,7 +588,7 @@ function sweepSegment(
     }
     return lowered;
   }
-  if (profile.kind === "flat" && dz === 0) {
+  if ((profile.kind === "flat" || profile.kind === "t-slot") && dz === 0) {
     // FAST PATH — the overwhelmingly common case (level clearing
     // rings, level profile passes, planar arcs): the envelope is
     // flat at p0.z, so every column under the tool is cut to p0.z
@@ -1085,8 +1092,19 @@ function sweepSegmentIntervals(
       // f32 lo 9.831795692443848, a 7e-8 sliver). The GPU cannot
       // see it: its band and its planes are both f32, so the
       // re-visit comparison is exact.
-      const cLo = Math.fround(band[0]);
-      const cHi = Math.fround(band[1]);
+      // Bottom side (v428keyholeslot): moves are in
+      // the original frame (tool below the stock), so
+      // the head hangs BELOW the tip: the band shifts
+      // down by headBottom+headTop from the top-side
+      // form. (The side-agnostic band cut the web
+      // above a bottom keyhole's floor; flipping about
+      // the stock top instead double-counts the
+      // approach plunge and removes the web.)
+      const bandShift = side === "bottom"
+        ? (profile.headBottomMm ?? 0) + (profile.headTopMm ?? 0)
+        : 0;
+      const cLo = Math.fround(band[0] - bandShift);
+      const cHi = Math.fround(band[1] - bandShift);
       // A split that finds no empty slot promotes the chunk and
       // retries (lazy promotion, §5.4 — never a silent truncation).
       if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
@@ -1417,9 +1435,10 @@ export function cutHeightForColumn(
     const d2 = ux * ux + uy * uy;
     if (d2 > rSq + DS_EPS_Q) return null;
     const zMin = Math.min(p0z, p1z);
-    return profile.kind === "flat" ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
+    return profile.kind === "flat" || profile.kind === "t-slot"
+      ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
   }
-  if (profile.kind === "flat" && dz === 0) {
+  if ((profile.kind === "flat" || profile.kind === "t-slot") && dz === 0) {
     const invDd = 1 / dd;
     let t = (ux * dx + uy * dy) * invDd;
     t = t < 0 ? 0 : t > 1 ? 1 : t;

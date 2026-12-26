@@ -886,8 +886,10 @@ fn main(
     if (!bailed && inRange && i >= seg.i0 && i <= seg.i1 && j >= seg.j0 && j <= seg.j1) {
     if (seg.profileKind == 4u) {
       // T-slot band (§4.6 step 1–2): the head's [cLo, cHi] at
-      // this column. Side is ignored — the oracle's reentrant
-      // branch is side-agnostic (sim.ts). In a Tier 0/1 chunk
+      // this column. A bottom segment's head hangs below
+      // the tip: the band shifts down by headBottom+
+      // headTop (v428keyholeslot — mirrors the oracle).
+      // In a Tier 0/1 chunk
       // this is unreachable (a kind-4 segment's tierReq is 2,
       // so the bail check above sets bailed first) — the tier
       // guard is defense. The cross-section is the per-segment
@@ -895,7 +897,11 @@ fn main(
       if (tier >= 2u) {
       let xsBase = xsOffsets[segIdx];
       let xs = vec4<f32>(xsData[xsBase], xsData[xsBase + 1u], xsData[xsBase + 2u], xsData[xsBase + 3u]);
-      let band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy, cxDS, cyDS);
+      var band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy, cxDS, cyDS);
+      if (seg.side == 1u && band.ok) {
+        band.lo -= xs.z + xs.w;
+        band.hi -= xs.z + xs.w;
+      }
       if (band.ok) {
         // Intersect the band with each live interval, in Z
         // order — mirrors the oracle's applyBand (sim.ts): the

@@ -141,6 +141,22 @@ export interface ToolCribEntry {
    * (v428threadmilling, required for kind
    * thread-mill — reach is never invented). */
   reach_mm?: number | null;
+  /** T-slot/keyhole neck diameter (v428keyholeslot,
+   * required for kind t-slot, must match the N<neck>
+   * in the TS id; dia_mm is the head/cutter diameter). */
+  neck_dia_mm?: number | null;
+  /** T-slot/keyhole head (cutter) height (required
+   * for kind t-slot, must match the H<height> in the
+   * TS id). */
+  head_height_mm?: number | null;
+  /** T-slot head bottom above the tip (required for
+   * kind t-slot; 0 = cutter at the tip, the keyhole
+   * form — a raised head is named not flown). */
+  head_bottom_mm?: number | null;
+  /** Recorded neck length, cutter top to shank
+   * (optional for kind t-slot: the retaining lip must
+   * fit it when named; absent never invents it). */
+  neck_length_mm?: number | null;
 }
 
 /** The crib file: {version, tools[]}. */
@@ -212,7 +228,7 @@ const DIA_TOLERANCE_MM = 0.01;
 const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
   "corner_radius_mm", "angle_deg", "radius_mm", "holder",
-  "pitch_mm", "reach_mm",
+  "pitch_mm", "reach_mm", "neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
@@ -257,19 +273,32 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^VB(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "v-bit", param: "angle_deg" },
   { re: /^RB(\d+\.\d+)R(\d+\.\d+)$/, kind: "radius-bit", param: "radius_mm" },
   { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
+  { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
 ];
 
 function parseToolId(
   toolId: unknown,
   where: string,
   fail: Fail,
-): { diaFromId: number; kind: InventoryToolKind; param?: number; paramKey?: string } {
+): {
+  diaFromId: number; kind: InventoryToolKind; param?: number; paramKey?: string;
+  tSlot?: { neck_dia_mm: number; head_height_mm: number };
+} {
   if (typeof toolId === "string") {
     for (const form of ID_FORMS) {
       const m = form.re.exec(toolId);
       if (m === null) continue;
       if (form.kind === "v-bit") {
         return { diaFromId: Number.parseFloat(m[2]!), kind: form.kind, param: Number.parseFloat(m[1]!), paramKey: form.param };
+      }
+      if (form.kind === "t-slot") {
+        return {
+          diaFromId: Number.parseFloat(m[1]!), kind: form.kind,
+          tSlot: {
+            neck_dia_mm: Number.parseFloat(m[2]!),
+            head_height_mm: Number.parseFloat(m[3]!),
+          },
+        };
       }
       if (form.param) {
         return { diaFromId: Number.parseFloat(m[1]!), kind: form.kind, param: Number.parseFloat(m[2]!), paramKey: form.param };
@@ -278,7 +307,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit) or TM<dia>P<pitch> (thread-mill), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole), e.g. EM6.35`,
   );
 }
 
@@ -369,7 +398,7 @@ export function validateToolCribEntry(
   if (keyId !== undefined && toolId !== keyId) {
     fail(`${where}: entry id ${JSON.stringify(toolId)} does not match its key ${JSON.stringify(keyId)}`);
   }
-  const { diaFromId, kind: expectedKind, param, paramKey } = parseToolId(toolId, where, fail);
+  const { diaFromId, kind: expectedKind, param, paramKey, tSlot } = parseToolId(toolId, where, fail);
   const dia = entry["dia_mm"];
   if (!(isNum(dia) && dia > 0)) fail(`${where}: 'dia_mm' must be a positive number, got ${JSON.stringify(dia)}`);
   if (Math.abs((dia as number) - diaFromId) > DIA_TOLERANCE_MM) {
@@ -408,6 +437,37 @@ export function validateToolCribEntry(
     for (const k of ["pitch_mm", "reach_mm"] as const) {
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
         fail(`${where}: tool ${toolId}: '${k}' is a thread-mill property — a ${expectedKind} has no thread pitch/reach`);
+      }
+    }
+  }
+  if (expectedKind === "t-slot") {
+    for (const k of ["neck_dia_mm", "head_height_mm"] as const) {
+      const recorded = entry[k];
+      if (!isNum(recorded) || recorded <= 0) {
+        fail(`${where}: tool ${toolId}: '${k}' is required for a t-slot crib entry (the id carries it — cutter/neck/height are never invented)`);
+      }
+      if (Math.abs((recorded as number) - tSlot![k]) > DIA_TOLERANCE_MM) {
+        fail(`${where}: tool ${toolId}: '${k}' ${recorded} does not match its id (${tSlot![k]})`);
+      }
+    }
+    const headBottom = entry["head_bottom_mm"];
+    if (!isNum(headBottom) || headBottom < 0) {
+      fail(`${where}: tool ${toolId}: 'head_bottom_mm' is required for a t-slot crib entry (0 = cutter at the tip; a raised head is recorded, never assumed)`);
+    }
+    if ((dia as number) <= (entry["neck_dia_mm"] as number)) {
+      fail(`${where}: tool ${toolId}: t-slot head dia_mm ${dia} must exceed neck_dia_mm ${entry["neck_dia_mm"]} (the cutter is wider than its neck)`);
+    }
+    if ("neck_length_mm" in entry && entry["neck_length_mm"] !== null &&
+        entry["neck_length_mm"] !== undefined) {
+      const nl = entry["neck_length_mm"];
+      if (!isNum(nl) || nl <= 0) {
+        fail(`${where}: tool ${toolId}: 'neck_length_mm' must be a positive number, got ${JSON.stringify(nl)}`);
+      }
+    }
+  } else {
+    for (const k of ["neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm"] as const) {
+      if (k in entry && entry[k] !== null && entry[k] !== undefined) {
+        fail(`${where}: tool ${toolId}: '${k}' is a t-slot property — a ${expectedKind} has no neck/head`);
       }
     }
   }

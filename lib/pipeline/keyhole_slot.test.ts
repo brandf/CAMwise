@@ -415,7 +415,12 @@ describe("keyhole slot detection (v428keyholeslot)", () => {
       expect(khLayers(man).length).toBe(0);
       const flag = man.flags.find((f) =>
         f.includes("keyhole_not_flown") || f.includes("keyhole_ambiguous"));
-      expect(flag).toBeDefined();
+      if (!flag) {
+        throw new Error(
+          `hostile case ${name} cfg ${JSON.stringify(cfg)}: no ` +
+          `keyhole_not_flown/ambiguous flag; flags: ${man.flags.join(" | ")}`,
+        );
+      }
       expect(flag!.toLowerCase()).toMatch(re);
       expect(flag!.toLowerCase()).toMatch(
         /remedy|record|name|enlarge|deepen|move|remodel|hand|router/,
@@ -553,10 +558,11 @@ describe("keyhole slot e2e", () => {
   }, 300_000);
 
   test("hostile no flip: bottom keyhole stripped + named, no keyhole cut", async () => {
+    // Single bottom part, no sheet/flip registration:
+    // no ready flip exists to expose the bottom face.
     const { out, ctx } = await runJob(
-      "e2e-noflip", steps.get("sheetBottom")!,
+      "e2e-noflip", steps.get("bottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "240x140x12",
     );
     const job = readJob(out);
     const flag = (job.flags as string[]).find((f) =>

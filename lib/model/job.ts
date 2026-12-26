@@ -30,6 +30,7 @@ import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
 import type { ThreadMillingRecord } from "./thread_milling.ts";
+import type { KeyholeSlotRecord } from "./keyhole_slot.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -98,6 +99,13 @@ export interface BottomFeature {
    * outline (legacy census, degenerate record) is named
    * not-flown, never bbox-cut. */
   outline_mm?: BottomOutline;
+  /** Recorded narrowest-passage cap (v428keyholeslot):
+   * the side-B clearing tool must fit this width even
+   * when the outline's inscribed width is wider (a
+   * keyhole entry disc over a narrow slot — a tool
+   * sized to the disc cuts the retaining lip strips).
+   * Absent = inscribed/bbox width as before. */
+  min_width_mm?: number;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -333,7 +341,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2824,6 +2832,17 @@ export interface LayerEstimate {
    * are the major-diameter circles; centres are the
    * hole axes. Absent on every other layer. */
   thread_milling?: ThreadMillingRecord;
+  /** Modeled keyhole hanging slot (v428keyholeslot):
+   * present only on a KEYHOLE layer the opt-in
+   * classifier emitted — measured entry/slot/lip/
+   * undercut/floor and the recorded config/crib
+   * keyhole bit (cutter/neck/height, never invented);
+   * a bottom record carries edge="bottom" +
+   * opening_z_mm and flies only side-B. The layer
+   * loops are the undercut capsule outline; centres
+   * are the entry centres. Absent on every other
+   * layer. */
+  keyhole?: KeyholeSlotRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3244,7 +3263,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3357,7 +3376,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3372,6 +3391,15 @@ export interface PlanTool {
   pitch_mm?: number | null;
   /** Thread-mill reach (v428threadmilling). */
   reach_mm?: number | null;
+  /** Keyhole/T-slot neck diameter (v428keyholeslot). */
+  neck_dia_mm?: number | null;
+  /** Keyhole/T-slot head (cutter) diameter. */
+  head_dia_mm?: number | null;
+  /** Keyhole/T-slot head (cutter) height. */
+  head_height_mm?: number | null;
+  /** Keyhole/T-slot head bottom above the tip (0 for
+   * a keyhole bit, cutter at the tip). */
+  head_bottom_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

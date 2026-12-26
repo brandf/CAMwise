@@ -73,6 +73,7 @@ import type {
 import {
   planTotalSeconds,
   validateThreadMillingRecord,
+  validateKeyholeSlotRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1121,6 +1122,49 @@ export function makeThreadMillPlanTool(
     spindle_rpm: Math.trunc(rates.spindle),
     stepdown_mm: pyRound(rates.stepdown, 3),
     stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** Keyhole/T-slot plan tool (v428keyholeslot): id
+ * TS<head>N<neck>H<height> mirroring the crib id, feeds
+ * via cribRates (recorded crib feeds win), stepover the
+ * conventional 40% for the record (the generator flies
+ * one centreline traverse, no stepover). The cutter
+ * sits at the tip (head_bottom 0). Throws unless
+ * cutter/neck/height are usable recorded data. */
+export function makeKeyholePlanTool(
+  cutterMm: number, neckMm: number, heightMm: number, st: ToolplanSettings,
+): PlanTool {
+  if (
+    typeof cutterMm !== "number" || !Number.isFinite(cutterMm) || cutterMm <= 0 ||
+    typeof neckMm !== "number" || !Number.isFinite(neckMm) || neckMm <= 0 ||
+    typeof heightMm !== "number" || !Number.isFinite(heightMm) || heightMm <= 0 ||
+    cutterMm <= neckMm
+  ) {
+    throw new Error(
+      `keyhole cutter/neck/height must be positive with cutter > neck (got cutter ${cutterMm} mm, neck ${neckMm} mm, height ${heightMm} mm)`,
+    );
+  }
+  const id = `TS${pyFormatFixed(cutterMm, 2)}N${pyFormatFixed(neckMm, 2)}H${pyFormatFixed(heightMm, 2)}`;
+  const rates = cribRates(st, [id], cutterMm);
+  return {
+    id,
+    kind: "t-slot",
+    dia_mm: pyRound(cutterMm, 4),
+    neck_dia_mm: pyRound(neckMm, 3),
+    head_dia_mm: pyRound(cutterMm, 3),
+    head_height_mm: pyRound(heightMm, 3),
+    head_bottom_mm: 0,
+    name: `Keyhole/T-Slot Cutter ${pyFormatFixed(cutterMm, 2)} mm Neck ${pyFormatFixed(neckMm, 2)} mm Height ${pyFormatFixed(heightMm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((cutterMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
@@ -21991,7 +22035,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22001,7 +22045,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22214,6 +22258,19 @@ export function orderEntries<T extends { layer: string; operation: string; depen
         const op = entries[j]!.operation;
         if (op === "pocket" || op === "drill" || op === "bore" ||
             op === "countersink") deps[i]!.add(j);
+      }
+    }
+    // Keyhole slot (v428keyholeslot): the cutter plunges
+    // through the entry hole and the neck traverses the
+    // slot, so the entry/slot pocket machining of the
+    // same part is a hard dependency — rank 1.72 alone
+    // does not stop tool grouping pulling the unique
+    // keyhole bit before the pocket that opens its slot.
+    if (e.operation === "keyhole") {
+      for (let j = 0; j < n; j++) {
+        if (j === i || partArr[j] !== partArr[i]) continue;
+        const op = entries[j]!.operation;
+        if (op === "pocket" || op === "drill" || op === "bore") deps[i]!.add(j);
       }
     }
   }
@@ -26902,6 +26959,33 @@ export function estThreadMilling(L: PlanInputLayer, tool: PlanTool, st: Toolplan
   );
 }
 
+/** Keyhole slot cutting-time estimate
+ * (v428keyholeslot): plunge through the entry to the
+ * floor, traverse the slot centreline and return at
+ * undercut depth (the head cannot retract through the
+ * slot), rapid back; plus rapid across centres. Only
+ * called from the keyhole branch, record validated. */
+export function estKeyhole(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.keyhole;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.floor_depth_mm ?? L.est.depth_mm ?? 0;
+  const slotLen = rec?.slot_length_mm ?? 0;
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + depth) / plunge +
+      (2 * slotLen) / feed +
+      (gap + depth) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Roundover cutting-time estimate
  * (v428roundoverfly): the recorded ball-nose contour
  * passes on the arc centre locus — each pass priced as
@@ -27413,6 +27497,19 @@ export function planTools(
     const checked = validateThreadMillingRecord(L.est.thread_milling);
     if ("error" in checked) {
       return { plans: [], error: `thread_milling layer ${L.layer} names no usable thread record (${checked.error}) — the measured thread and recorded thread mill are part of the design` };
+    }
+  }
+
+  // Keyhole layers (v428keyholeslot): the measured
+  // entry/slot/lip/undercut record + recorded keyhole
+  // bit are part of the design — a layer naming no
+  // usable record is unplannable, refused by name,
+  // never a guessed tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "keyhole") continue;
+    const checked = validateKeyholeSlotRecord(L.est.keyhole);
+    if ("error" in checked) {
+      return { plans: [], error: `keyhole layer ${L.layer} names no usable keyhole record (${checked.error}) — the measured keyhole slot and recorded keyhole bit are part of the design` };
     }
   }
 
@@ -28362,6 +28459,22 @@ export function planTools(
             `${rec.thread} internal thread${rec.counterbore_dia_mm !== undefined ? ` (counterbore D${pyFormatFixed(rec.counterbore_dia_mm, 2)} depth ${pyFormatFixed(rec.counterbore_depth_mm!, 2)} mm${rec.edge === "bottom" ? " opening on the bottom face, side-B flip setup" : rec.edge === "pocket_floor" ? ` in the pocket floor, pocket depth ${pyFormatFixed(rec.pocket_depth_mm!, 2)} mm, pocket wall clearance ${pyFormatFixed(rec.pocket_wall_clearance_mm!, 2)} mm` : rec.edge === "bottom_pocket_floor" ? ` in the bottom pocket floor, pocket depth ${pyFormatFixed(rec.pocket_depth_mm!, 2)} mm from the bottom face, pocket wall clearance ${pyFormatFixed(rec.pocket_wall_clearance_mm!, 2)} mm, side-B flip setup` : ""}, after ${rec.edge === "bottom_pocket_floor" ? "side-B pocket + counterbore drill + drill from the counterbore ceiling" : "counterbore drill + drill from the counterbore floor"})` : rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening, pocket depth ${pyFormatFixed(rec.pocket_depth_mm!, 2)} mm from the bottom face, pocket wall clearance ${pyFormatFixed(rec.pocket_wall_clearance_mm!, 2)} mm, side-B flip setup after side-B pocket + drill from the pocket floor)` : rec.edge === "bottom" ? " (bottom opening, side-B flip setup)" : rec.edge === "pocket_floor" ? ` (pocket floor opening, pocket depth ${pyFormatFixed(rec.pocket_depth_mm!, 2)} mm, pocket wall clearance ${pyFormatFixed(rec.pocket_wall_clearance_mm!, 2)} mm, after pocket + drill from the pocket floor)` : ""}, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
             estMemo(`thread_milling|${li}|${tool.id}`, () => estThreadMilling(L, tool, st)),
           ));
+        } else if (op === "keyhole") {
+          // The keyhole bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess). Rank 1.72:
+          // after the entry/slot pocket, before profile.
+          const rec = e.keyhole!;
+          const tool = makeKeyholePlanTool(
+            rec.tool_cutter_dia_mm, rec.tool_neck_dia_mm,
+            rec.tool_cutter_height_mm, st,
+          );
+          assigned.push(entry(
+            tool,
+            "t-slot",
+            `keyhole hanging slot${rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B entry/slot pocket)" : ""}: entry D${pyFormatFixed(rec.entry_dia_mm, 2)} at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), slot width ${pyFormatFixed(rec.slot_width_mm, 2)} mm length ${pyFormatFixed(rec.slot_length_mm, 2)} mm end (${pyFormatFixed(rec.slot_end_mm[0], 2)},${pyFormatFixed(rec.slot_end_mm[1], 2)}), retaining lip ${pyFormatFixed(rec.lip_thickness_mm, 2)} mm, undercut width ${pyFormatFixed(rec.undercut_width_mm, 2)} mm height ${pyFormatFixed(rec.undercut_height_mm, 2)} mm, floor depth ${pyFormatFixed(rec.floor_depth_mm, 2)} mm; keyhole bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} neck D${pyFormatFixed(rec.tool_neck_dia_mm, 2)} cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge + slot traverse at undercut depth + return, lip preserved`,
+            estMemo(`keyhole|${li}|${tool.id}`, () => estKeyhole(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -28724,7 +28837,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

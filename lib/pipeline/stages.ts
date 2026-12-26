@@ -2403,6 +2403,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        // The keyhole record's absolute XY (entry/end
+        // centres) moves with the part (v428keyholeslot),
+        // like the engraving strokes above: generator/sim
+        // validate the centreline against the sheet-frame
+        // capsule. Finite records only; a hostile stored
+        // record stands verbatim to refuse by name.
+        if (L.est.keyhole !== undefined) {
+          const kh = L.est.keyhole as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (finitePair(kh.entry_centre_mm) && finitePair(kh.slot_end_mm)) {
+            const movePt = ([x, y]: [number, number]): [number, number] => {
+              const [mx, my] = pt(x, y);
+              return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+            };
+            L.est = {
+              ...L.est,
+              keyhole: {
+                ...kh,
+                entry_centre_mm: movePt(kh.entry_centre_mm),
+                slot_end_mm: movePt(kh.slot_end_mm),
+              } as never,
+            };
+          }
+        }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
           // v426descriptorsanitize: a hostile stored bbox (or
           // shift) drops instead of translating raw into the
@@ -2411,7 +2437,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.operation === "facing" || L.operation === "profile" ||
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
-              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling";
+              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

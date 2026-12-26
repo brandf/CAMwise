@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm } from "../model/index.ts";
-import type { BottomOutline, ThreadMillingRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -233,6 +233,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile engraving record: the sim
    * fails the layer by this name, never guesses. */
   engraving_hostile?: string;
+  /** Modeled keyhole slot (v428keyholeslot): the
+   * validated measured record on a keyhole layer,
+   * entry/end centres mirrored into the flipped frame
+   * for a bottom keyhole on side B. The sim declares
+   * exactly the undercut capsule band as intended
+   * removal; the lip above it stays intended material. */
+  keyhole?: KeyholeSlotRecord;
+  /** Present-but-hostile keyhole record: the sim fails
+   * the layer by this name, never guesses. */
+  keyhole_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -516,12 +526,16 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // same flipped band form, [thickness-depth,
     // thickness], centreline contour mirrored.
     const isBEngraving = side === "B" && jl.operation === "engraving" && !isBottom && !isRegistration;
+    // Bottom keyhole on side B (v428keyholeslot): same
+    // flipped band form, [thickness-floor, thickness],
+    // undercut capsule mirrored like the profile's.
+    const isBKeyhole = side === "B" && jl.operation === "keyhole" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving
+      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -590,6 +604,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         edge?: unknown; opening_z_mm?: unknown;
       };
       thread_milling?: unknown;
+      keyhole?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -1102,6 +1117,58 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         engravingRec = checked.record;
       }
     }
+    // Keyhole validation (v428keyholeslot): the shared
+    // record validation plus layer start/cut depths
+    // matching the floor depth; a hostile/missing
+    // record stands as keyhole_hostile so the sim fails
+    // by name and declares no undercut. Edge/setup
+    // pairing: a bottom record planned side A (or a top
+    // record planned side B) is hostile. A bottom
+    // record on side B mirrors its entry/end centres
+    // with its loops into the flipped frame.
+    let keyholeRec: KeyholeSlotRecord | undefined;
+    let keyholeHostile: string | undefined;
+    if (jl.operation === "keyhole") {
+      const checked = validateKeyholeSlotRecord(est?.keyhole);
+      if ("error" in checked) {
+        keyholeHostile = `keyhole_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.floor_depth_mm) > 0.01) {
+        keyholeHostile =
+          `keyhole_record_missing: keyhole layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record floor ` +
+          `depth ${checked.record.floor_depth_mm} mm — refusing to ` +
+          "declare a guessed undercut";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        keyholeHostile =
+          `keyhole_record_missing: keyhole layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom keyhole flies only in the side-B ` +
+          "flip setup and a top keyhole only from side A; refusing to " +
+          "declare an undercut in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        keyholeHostile =
+          "keyhole_record_missing: bottom keyhole layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        keyholeRec = {
+          ...checked.record,
+          entry_centre_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.entry_centre_mm[0],
+            checked.record.entry_centre_mm[1],
+          ),
+          slot_end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.slot_end_mm[0],
+            checked.record.slot_end_mm[1],
+          ),
+        };
+      } else {
+        keyholeRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1121,6 +1188,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(threadRec ? { thread_milling: threadRec } : {}),
       ...(engravingRec ? { engraving: engravingRec } : {}),
       ...(engravingHostile ? { engraving_hostile: engravingHostile } : {}),
+      ...(keyholeRec ? { keyhole: keyholeRec } : {}),
+      ...(keyholeHostile ? { keyhole_hostile: keyholeHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

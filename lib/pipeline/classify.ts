@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, ResolvedConfig, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -305,6 +305,12 @@ export interface ClassifyOptions {
    * off and classification byte-identical. Resolved
    * from config engraving in classifySolids. */
   engravingFly?: EngravingFlyConfig | null;
+  /** Modeled keyhole hanging slot fly
+   * (v428keyholeslot): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config keyhole in
+   * classifySolids. */
+  keyholeFly?: KeyholeFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -13169,6 +13175,511 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled keyhole hanging slot (v428keyholeslot):
+  // opt-in only (config keyhole.fly=true; default off
+  // byte-identical). A keyhole is a large entry hole
+  // opening into a narrow slot with an undercut wider
+  // than the slot below a retaining lip. Census reads it
+  // as a floor-union pocket (pocket-clearing destroys
+  // the lip) or bottom fragments — here the entry/slot/
+  // lip/undercut are MEASURED from the solid faces
+  // (entry cylinder, slot-end + undercut-end cylinders
+  // sharing the slot end centre, slot/undercut side
+  // walls, lip underside + floor planes) and flown only
+  // with a recorded config/crib keyhole/T-slot bit whose
+  // cutter dia, neck dia and cutter height match the
+  // measured undercut (tool data never invented). The
+  // entry/slot opening is cleared by a straight tool on
+  // the OPENING outline to the floor (lip strips beside
+  // the slot stand); the keyhole layer then plunges the
+  // cutter through the entry, traverses the centreline
+  // at undercut depth, returns and retracts. A bottom
+  // keyhole flies only side-B in a ready flip. No tool /
+  // mismatch / small entry / thin or thick lip / narrow
+  // slot / neighbour or profile-edge clearance / merged
+  // opening with no lip are named keyhole_not_flown /
+  // keyhole_ambiguous with the binding reason + remedy
+  // and the census artifacts stand — never guessed,
+  // plain pocket/slot/hole ownership unchanged.
+  interface KeyholeDetection {
+    layerName: string;
+    record: KeyholeSlotRecord;
+    dependsOn?: string;
+    segs: ClassSeg[];
+    poly: Pt[];
+  }
+  const keyholeDetections: KeyholeDetection[] = [];
+  if (opts.keyholeFly?.fly) {
+    const khCfg = opts.keyholeFly;
+    const khTol = 0.06;
+    // Group vertical cylinders by centre/radius/band
+    // (a face may split into fragments).
+    interface KhCyl { cx: number; cy: number; r: number; z0: number; z1: number; span: number }
+    const khGroups = new Map<string, KhCyl>();
+    for (const c of cylZ) {
+      const key = `${pyRound(c.cx, 2)},${pyRound(c.cy, 2)},${pyRound(c.r, 3)},${pyRound(c.z0, 2)},${pyRound(c.z1, 2)}`;
+      const g = khGroups.get(key);
+      if (g) g.span += c.span;
+      else khGroups.set(key, { cx: c.cx, cy: c.cy, r: c.r, z0: c.z0, z1: c.z1, span: c.span });
+    }
+    const khCyls = [...khGroups.values()]
+      .filter((c) => c.span > 0.5 && c.span < Math.PI * 2 - 0.2)
+      .sort((a, b) => a.cx - b.cx || a.cy - b.cy || a.r - b.r || a.z0 - b.z0);
+    const khRemedy =
+      "remedy: record a matching keyhole bit (config " +
+      "keyhole.cutter_dia_mm/neck_dia_mm/cutter_height_mm together, or a " +
+      "t-slot in the tool crib), remodel the slot to the recorded bit, " +
+      "or hand-cut the keyhole with a keyhole bit after the CNC cut";
+    const khSeen = new Set<string>();
+    for (const slotC of khCyls) {
+      for (const underC of khCyls) {
+        if (underC === slotC) continue;
+        if (Math.hypot(underC.cx - slotC.cx, underC.cy - slotC.cy) > 0.05) continue;
+        const edge: "top" | "bottom" | null =
+          Math.abs(slotC.z1 - zmax) <= khTol &&
+          Math.abs(slotC.z0 - underC.z1) <= khTol &&
+          underC.z0 > zmin + khTol
+            ? "top"
+            : Math.abs(slotC.z0 - zmin) <= khTol &&
+                Math.abs(slotC.z1 - underC.z0) <= khTol &&
+                underC.z1 < zmax - khTol
+              ? "bottom"
+              : null;
+        if (edge === null) continue;
+        const seenKey = `${edge},${pyRound(slotC.cx, 2)},${pyRound(slotC.cy, 2)}`;
+        if (khSeen.has(seenKey)) continue;
+        // Entry cylinder: distinct centre, wider than the
+        // slot, spanning floor to opening face.
+        const floorZ = edge === "top" ? underC.z0 : underC.z1;
+        const lipZ = edge === "top" ? slotC.z0 : slotC.z1;
+        const entryC = khCyls
+          .filter((c) =>
+            Math.hypot(c.cx - slotC.cx, c.cy - slotC.cy) > 1 &&
+            c.r >= slotC.r - 0.05 &&
+            (edge === "top"
+              ? Math.abs(c.z0 - floorZ) <= khTol && Math.abs(c.z1 - zmax) <= khTol
+              : Math.abs(c.z0 - zmin) <= khTol && Math.abs(c.z1 - floorZ) <= khTol))
+          .sort((a, b) =>
+            Math.hypot(a.cx - slotC.cx, a.cy - slotC.cy) -
+            Math.hypot(b.cx - slotC.cx, b.cy - slotC.cy))[0];
+        if (!entryC) continue;
+        khSeen.add(seenKey);
+        const ex = pyRound(entryC.cx, 3), ey = pyRound(entryC.cy, 3);
+        const sx = pyRound(slotC.cx, 3), sy = pyRound(slotC.cy, 3);
+        const slotLen = Math.hypot(sx - ex, sy - ey);
+        const entryDia = pyRound(entryC.r * 2, 3);
+        const slotW = pyRound(slotC.r * 2, 3);
+        const underW = pyRound(underC.r * 2, 3);
+        const lip = pyRound(Math.abs(lipZ - (edge === "top" ? zmax : zmin)), 3);
+        const underH = pyRound(Math.abs(underC.z1 - underC.z0), 3);
+        const floorDepth = pyRound(lip + underH, 3);
+        const measured =
+          `${edge} keyhole entry D${fmt(entryDia)} at (${fmt(ex)},${fmt(ey)}) ` +
+          `slot width ${fmt(slotW)} mm length ${fmt(slotLen)} mm end ` +
+          `(${fmt(sx)},${fmt(sy)}) lip ${fmt(lip)} mm undercut width ` +
+          `${fmt(underW)} mm height ${fmt(underH)} mm floor depth ` +
+          `${fmt(floorDepth)} mm`;
+        const notFlown = (why: string): void => {
+          flags.push(
+            `keyhole_not_flown: ${measured} — NOT FLOWN: ${why}; ${khRemedy}; ` +
+              `the census pocket/profile artifacts stand (pocket-clearing ` +
+              `them would destroy the retaining lip)`,
+          );
+        };
+        if (slotLen <= slotC.r + 1) {
+          flags.push(
+            `keyhole_ambiguous: ${measured} — slot end centre is inside ` +
+              `the entry hole, so the slot centreline is ambiguous; no ` +
+              `keyhole layer proposed (named, not guessed); ${khRemedy}`,
+          );
+          continue;
+        }
+        const ux = (sx - ex) / slotLen, uy = (sy - ey) / slotLen;
+        const nx = -uy, ny = ux;
+        // Side walls + lip/floor planes must measure as
+        // modeled, or the candidate is not a keyhole.
+        const wallAt = (offset: number, zLo: number, zHi: number, sign: number): boolean =>
+          faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) return false;
+            if (Math.abs(f.bbox.zmin - zLo) > khTol ||
+                Math.abs(f.bbox.zmax - zHi) > khTol) return false;
+            const relX = f.center.x - ex, relY = f.center.y - ey;
+            const along = relX * ux + relY * uy;
+            const perp = relX * nx + relY * ny;
+            return Math.abs(perp - sign * offset) <= khTol &&
+              along > -entryC.r && along < slotLen + underC.r;
+          });
+        const lipBand: [number, number] = edge === "top"
+          ? [lipZ, zmax] : [zmin, lipZ];
+        const underBand: [number, number] = edge === "top"
+          ? [floorZ, lipZ] : [lipZ, floorZ];
+        const wallsOk =
+          wallAt(slotC.r, lipBand[0], lipBand[1], 1) &&
+          wallAt(slotC.r, lipBand[0], lipBand[1], -1) &&
+          wallAt(underC.r, underBand[0], underBand[1], 1) &&
+          wallAt(underC.r, underBand[0], underBand[1], -1);
+        const planeAt = (z: number, nzSign: number): FaceRec | undefined =>
+          planarZ.find(({ z: fz, face }) =>
+            Math.abs(fz - z) <= khTol &&
+            Math.sign(face.normal.z) === nzSign &&
+            face.bbox.xmin <= Math.max(ex, sx) + underC.r &&
+            face.bbox.xmax >= Math.min(ex, sx) - underC.r &&
+            face.bbox.ymin <= Math.max(ey, sy) + underC.r &&
+            face.bbox.ymax >= Math.min(ey, sy) - underC.r)?.face;
+        const lipFace = planeAt(lipZ, edge === "top" ? -1 : 1);
+        const floorFace = planeAt(floorZ, edge === "top" ? 1 : -1);
+        if (!wallsOk || !lipFace || !floorFace) {
+          flags.push(
+            `keyhole_ambiguous: ${measured} — the slot/undercut side ` +
+              `walls or lip/floor planes do not measure as a keyhole ` +
+              `(walls ${wallsOk ? "ok" : "missing"}, lip plane ` +
+              `${lipFace ? "ok" : "missing"}, floor plane ` +
+              `${floorFace ? "ok" : "missing"}), so the opening is ` +
+              `ambiguous; no keyhole layer proposed (named, not ` +
+              `guessed); ${khRemedy}`,
+          );
+          continue;
+        }
+        if (underW <= slotW + 0.01) {
+          flags.push(
+            `keyhole_ambiguous: ${measured} — merged opening: the slot ` +
+              `width ${fmt(slotW)} mm is not narrower than the undercut ` +
+              `width ${fmt(underW)} mm, so there is no retaining lip ` +
+              `for a screw head to capture behind; no keyhole layer ` +
+              `proposed (named, not guessed); ${khRemedy}`,
+          );
+          continue;
+        }
+        // A shallower pocket containing the entry means
+        // the keyhole opens in a pocket floor — not flown
+        // in this slice, named.
+        const hostPocket = pockets.find((p) =>
+          !p.suppressed && p.poly.length &&
+          Math.abs(p.z - floorZ) > khTol &&
+          p.depth < floorDepth - khTol &&
+          pointInPolygon(ex, ey, p.poly));
+        if (hostPocket) {
+          notFlown(
+            `the entry opens in the ${pocketLayerName(hostPocket)} ` +
+              `pocket floor (depth ${fmt(hostPocket.depth)} mm), not the ` +
+              `${edge} face — pocket-floor keyholes are not flown`,
+          );
+          continue;
+        }
+        // Recorded tool: config bit wins, else a crib
+        // t-slot. Never invented.
+        interface KhTool {
+          cutter: number; neck: number; height: number;
+          neckLength?: number; source: string;
+        }
+        let khTool: KhTool | null = null;
+        if (khCfg.cutter_dia_mm !== undefined &&
+            khCfg.neck_dia_mm !== undefined &&
+            khCfg.cutter_height_mm !== undefined) {
+          khTool = {
+            cutter: khCfg.cutter_dia_mm,
+            neck: khCfg.neck_dia_mm,
+            height: khCfg.cutter_height_mm,
+            ...(khCfg.neck_length_mm !== undefined
+              ? { neckLength: khCfg.neck_length_mm } : {}),
+            source: "config keyhole bit",
+          };
+        } else {
+          const cribSlots = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "t-slot")
+            .sort((a, b) => a.id.localeCompare(b.id));
+          const match = cribSlots.find((t) =>
+            Math.abs(t.dia_mm - underW) <= KEYHOLE_MATCH_TOL_MM &&
+            Math.abs((t.head_height_mm ?? -1) - underH) <= KEYHOLE_MATCH_TOL_MM &&
+            (t.head_bottom_mm ?? -1) === 0);
+          const chosen = match ?? cribSlots[0];
+          if (chosen) {
+            if ((chosen.head_bottom_mm ?? 0) !== 0) {
+              notFlown(
+                `crib t-slot ${chosen.id} head bottom ` +
+                  `${fmt(chosen.head_bottom_mm ?? 0)} mm is raised above ` +
+                  `the tip — a keyhole cutter must sit at the tip ` +
+                  `(head_bottom_mm 0) or the tip would gouge the floor`,
+              );
+              continue;
+            }
+            khTool = {
+              cutter: chosen.dia_mm,
+              neck: chosen.neck_dia_mm ?? 0,
+              height: chosen.head_height_mm ?? 0,
+              ...(chosen.neck_length_mm != null
+                ? { neckLength: chosen.neck_length_mm } : {}),
+              source: `tool crib ${chosen.id}`,
+            };
+          }
+        }
+        if (!khTool) {
+          notFlown(
+            "no recorded keyhole bit: config names no " +
+              "cutter_dia_mm/neck_dia_mm/cutter_height_mm and the tool " +
+              "crib records no t-slot — tool data is never invented",
+          );
+          continue;
+        }
+        const record: KeyholeSlotRecord = {
+          entry_centre_mm: [ex, ey],
+          entry_dia_mm: entryDia,
+          slot_end_mm: [sx, sy],
+          slot_width_mm: slotW,
+          slot_length_mm: pyRound(slotLen, 3),
+          lip_thickness_mm: lip,
+          undercut_width_mm: underW,
+          undercut_height_mm: underH,
+          floor_depth_mm: floorDepth,
+          tool_cutter_dia_mm: khTool.cutter,
+          tool_neck_dia_mm: khTool.neck,
+          tool_cutter_height_mm: khTool.height,
+          ...(khTool.neckLength !== undefined
+            ? { tool_neck_length_mm: khTool.neckLength } : {}),
+          tool_source: khTool.source,
+          ...(edge === "bottom"
+            ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+            : {}),
+        };
+        const validated = validateKeyholeSlotRecord(record);
+        if ("error" in validated) {
+          notFlown(validated.error);
+          continue;
+        }
+        // Neighbour / profile-edge clearance: the
+        // undercut capsule (and entry disc) must clear
+        // other holes, flown keyholes, and the profile.
+        const segDist = (px: number, py: number): number =>
+          keyholeCentrelineDistanceMm(record, px, py);
+        const neighbourHole = holes.find((h) =>
+          segDist(h.cx, h.cy) < underC.r + h.dia / 2 + 0.5);
+        if (neighbourHole) {
+          notFlown(
+            `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+              `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+              `intersects the undercut capsule (centreline distance ` +
+              `${fmt(segDist(neighbourHole.cx, neighbourHole.cy))} mm < ` +
+              `undercut radius ${fmt(underC.r)} + hole radius ` +
+              `${fmt(neighbourHole.dia / 2)} + 0.5 mm clearance) — ` +
+              `the traverse would break into the neighbour`,
+          );
+          continue;
+        }
+        const neighbourKh = keyholeDetections.find((det) => {
+          const o = det.record;
+          return segDist(o.entry_centre_mm[0], o.entry_centre_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5 ||
+            segDist(o.slot_end_mm[0], o.slot_end_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5;
+        });
+        if (neighbourKh) {
+          notFlown(
+            `neighbour keyhole ${neighbourKh.layerName} undercut ` +
+              `capsule intersects this undercut — the traverses ` +
+              `would break into each other`,
+          );
+          continue;
+        }
+        if (profilePoly.length) {
+          let edgeClear = Infinity;
+          for (const p of profilePoly) {
+            edgeClear = Math.min(
+              edgeClear,
+              segDist(p.x, p.y) - underC.r,
+              Math.hypot(p.x - ex, p.y - ey) - entryC.r,
+            );
+          }
+          if (edgeClear < 1.5) {
+            notFlown(
+              `profile edge clearance ${fmt(edgeClear)} mm is below ` +
+                `1.5 mm — the undercut/entry would break out of the ` +
+                `part edge or leave no retaining wall`,
+            );
+            continue;
+          }
+        }
+        // Analytic outlines: opening (entry circle union
+        // slot capsule) and undercut capsule.
+        const thetaDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+        const alphaDeg =
+          (Math.asin(Math.min(1, slotC.r / entryC.r)) * 180) / Math.PI;
+        const tOff = Math.sqrt(Math.max(0, entryC.r ** 2 - slotC.r ** 2));
+        const ptAt = (along: number, perp: number): Pt => ({
+          x: ex + along * ux + perp * nx,
+          y: ey + along * uy + perp * ny,
+        });
+        const openingSegs: ClassSeg[] = [
+          { kind: "arc", c: { x: ex, y: ey }, r: entryC.r,
+            a0: thetaDeg + alphaDeg, a1: thetaDeg - alphaDeg + 360 },
+          { kind: "line", p1: ptAt(tOff, -slotC.r), p2: ptAt(slotLen, -slotC.r) },
+          { kind: "arc", c: { x: sx, y: sy }, r: slotC.r,
+            a0: thetaDeg - 90, a1: thetaDeg + 90 },
+          { kind: "line", p1: ptAt(slotLen, slotC.r), p2: ptAt(tOff, slotC.r) },
+        ];
+        const capsuleSegs: ClassSeg[] = [
+          { kind: "arc", c: { x: ex, y: ey }, r: underC.r,
+            a0: thetaDeg + 90, a1: thetaDeg + 270 },
+          { kind: "line", p1: ptAt(0, -underC.r), p2: ptAt(slotLen, -underC.r) },
+          { kind: "arc", c: { x: sx, y: sy }, r: underC.r,
+            a0: thetaDeg - 90, a1: thetaDeg + 90 },
+          { kind: "line", p1: ptAt(slotLen, underC.r), p2: ptAt(0, underC.r) },
+        ];
+        const sampleSegs = (segs: ClassSeg[]): Pt[] => {
+          const out: Pt[] = [];
+          for (const s of segs) {
+            if (s.kind === "line") out.push(s.p1);
+            else if (s.kind === "arc") {
+              const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+              const steps = Math.max(4, Math.ceil(sweep / 10));
+              for (let i = 0; i < steps; i++) {
+                const a = ((s.a0 + (sweep * i) / steps) * Math.PI) / 180;
+                out.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+              }
+            }
+          }
+          return out;
+        };
+        const openingPoly = sampleSegs(openingSegs);
+        // Layer name carries the measured spec, never
+        // absolute coords (layout placement re-classifies
+        // in the sheet frame and the manifest cross-check
+        // compares names); identical-spec slots on one
+        // part take an index suffix in detection order.
+        const khBase =
+          `KEYHOLE${edge === "bottom" ? "_SIDE_B" : ""}` +
+          `_D${fmt(underW)}_L${fmt(slotLen)}`;
+        const khSame = keyholeDetections.filter(
+          (d) => d.layerName === khBase ||
+            d.layerName.startsWith(`${khBase}_`)).length;
+        const layerName = khSame === 0 ? khBase : `${khBase}_${khSame + 1}`;
+        // Consume the census artifacts the keyhole
+        // replaces, and the flags that named them.
+        const capsuleBbox: [number, number, number, number] = [
+          Math.min(ex, sx) - Math.max(entryC.r, underC.r),
+          Math.min(ey, sy) - Math.max(entryC.r, underC.r),
+          Math.max(ex, sx) + Math.max(entryC.r, underC.r),
+          Math.max(ey, sy) + Math.max(entryC.r, underC.r),
+        ];
+        const removedBottom: BottomFeature[] = [];
+        let dependsOn: string | undefined;
+        if (edge === "top") {
+          for (let i = pockets.length - 1; i >= 0; i--) {
+            const p = pockets[i]!;
+            // The census floor face splits into fragments
+            // (entry crescent, undercut strips, end cap) —
+            // every fragment at the floor inside the
+            // capsule/entry disc is the artifact, not a
+            // pocket to clear (clearing it destroys the lip).
+            if (p.poly.length &&
+                Math.abs(p.z - floorZ) <= khTol &&
+                (pointInPolygon(ex, ey, p.poly) ||
+                 pointInPolygon(sx, sy, p.poly) ||
+                 segDist(p.face.center.x, p.face.center.y) <= underC.r + 1 ||
+                 p.poly.some((q) => segDist(q.x, q.y) <= underC.r + 0.5))) {
+              pockets.splice(i, 1);
+            }
+          }
+          const synth: PocketRec = {
+            z: floorZ,
+            depth: floorDepth,
+            face: floorFace,
+            segs: openingSegs,
+            poly: openingPoly,
+            inner: [],
+            innerPolys: [],
+            start: 0,
+            parent: null,
+            cut: floorDepth,
+            suppressed: false,
+          };
+          pockets.push(synth);
+          dependsOn = pocketLayerName(synth);
+        } else {
+          for (let i = pockets.length - 1; i >= 0; i--) {
+            const p = pockets[i]!;
+            if (p.poly.length &&
+                (pointInPolygon(sx, sy, p.poly) ||
+                 segDist(p.face.center.x, p.face.center.y) <= underC.r + 1 ||
+                 p.poly.some((q) => segDist(q.x, q.y) <= underC.r + 0.5)) &&
+                p.z > zmin + khTol && p.z < floorZ + khTol) {
+              pockets.splice(i, 1);
+            }
+          }
+          for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+            const bf = bottomFeatures[i]!;
+            if (bf.type !== "pocket") continue;
+            const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+            const overlaps =
+              fx0 <= capsuleBbox[2] && fx1 >= capsuleBbox[0] &&
+              fy0 <= capsuleBbox[3] && fy1 >= capsuleBbox[1];
+            if (overlaps && Math.abs(bf.floor_z_mm - floorZ) <= khTol) {
+              removedBottom.push(bf);
+              bottomFeatures.splice(i, 1);
+            }
+          }
+          const oxs = openingPoly.map((p) => p.x);
+          const oys = openingPoly.map((p) => p.y);
+          bottomFeatures.push({
+            type: "pocket",
+            side: "bottom",
+            footprint_mm: [
+              pyRound(Math.min(...oxs), 3), pyRound(Math.min(...oys), 3),
+              pyRound(Math.max(...oxs), 3), pyRound(Math.max(...oys), 3),
+            ],
+            depth_mm: floorDepth,
+            floor_z_mm: pyRound(floorZ, 3),
+            area_mm2: pyRound(Math.abs(polyArea(openingPoly)), 3),
+            // The slot is the narrowest passage: the
+            // side-B clearing tool must fit the slot, not
+            // the entry disc, or it cuts the lip strips.
+            min_width_mm: slotW,
+            outline_mm: {
+              outer: openingPoly.map(
+                (p) => [pyRound(p.x, 3), pyRound(p.y, 3)] as [number, number]),
+              inners: [],
+            },
+          });
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          const f = flags[i]!;
+          if (f.startsWith("POCKET NOT FROM TOP (UNDERCUT CEILING") &&
+              f.includes(`ceiling Z ${fmt(edge === "top" ? lipZ : floorZ)}`)) {
+            flags.splice(i, 1);
+          } else if (f.startsWith("PARTIAL CYLINDER") &&
+              (f.includes(`centre (${fmt(ex)},${fmt(ey)})`) ||
+               f.includes(`centre (${fmt(sx)},${fmt(sy)})`))) {
+            flags.splice(i, 1);
+          } else if (removedBottom.some((bf) =>
+              f.includes(
+                `footprint (${fmt(bf.footprint_mm[0])},${fmt(bf.footprint_mm[1])})..` +
+                `(${fmt(bf.footprint_mm[2])},${fmt(bf.footprint_mm[3])})`))) {
+            flags.splice(i, 1);
+          }
+        }
+        keyholeDetections.push({
+          layerName,
+          record,
+          ...(dependsOn ? { dependsOn } : {}),
+          segs: capsuleSegs,
+          poly: sampleSegs(capsuleSegs),
+        });
+        flags.push(
+          `keyhole_detected: ${layerName} ${measured} — flies the ` +
+            `recorded ${khTool.source} cutter D${fmt(khTool.cutter)} ` +
+            `neck D${fmt(khTool.neck)} cutter height ` +
+            `${fmt(khTool.height)} mm: entry/slot opening cleared on ` +
+            `the opening outline to the floor (lip strips stand), ` +
+            `then entry plunge + slot traverse at undercut depth + ` +
+            `return, retaining lip preserved` +
+            (edge === "bottom"
+              ? `; bottom keyhole flies side-B in a ready flip after ` +
+                `the side-B entry/slot pocket, before the side-B profile`
+              : `; after the entry/slot pocket, before the profile`),
+        );
+      }
+    }
+  }
+
   // ---- through-cut helpers (shared by top and bottom scans)
   const onHoleCircle = (x: number, y: number): boolean => {
     for (const h of holes) {
@@ -20309,6 +20820,46 @@ async function classifySolid(
     );
   }
 
+  // Keyhole layers (v428keyholeslot): undercut capsule
+  // outline + entry centre; the generator plunges the
+  // recorded keyhole bit through the entry and traverses
+  // the centreline at undercut depth after the entry/slot
+  // pocket, before the profile — a bottom layer mirrored
+  // in the side-B flip setup. Each slot is its own layer
+  // (the record carries absolute entry/end centres).
+  for (const det of keyholeDetections) {
+    const rec = det.record;
+    const ob = segsBbox(det.segs);
+    addLayer(
+      det.layerName,
+      "keyhole",
+      0,
+      rec.floor_depth_mm,
+      det.segs,
+      {
+        centre: rec.entry_centre_mm,
+        diameter: pyRound(rec.entry_dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.floor_depth_mm
+            : zmax - rec.floor_depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.floor_depth_mm, 3),
+        ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.undercut_width_mm, 3),
+          depth_mm: pyRound(rec.floor_depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: ob,
+          loop_count: 1,
+          keyhole: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -21870,6 +22421,7 @@ export async function classifySolids(
     dogboneRelief: opts.dogboneRelief ?? config.dogbone_relief ?? null,
     threadMilling: opts.threadMilling ?? config.thread_milling ?? null,
     engravingFly: opts.engravingFly ?? config.engraving_fly ?? null,
+    keyholeFly: opts.keyholeFly ?? config.keyhole_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

@@ -2164,6 +2164,85 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             if (!res.probes) res.note = "no probe point fits (thread annulus too narrow)";
             else res.note = `thread_milling: ${rec.thread} groove envelope to major D${rec.major_dia_mm} declared from the validated record${rec.counterbore_dia_mm !== undefined ? ` (counterbore D${rec.counterbore_dia_mm} depth ${rec.counterbore_depth_mm} mm, counterbore ${rec.edge === "bottom" || rec.edge === "bottom_pocket_floor" ? "ceiling" : "floor"} opening Z ${rec.opening_z_mm}${rec.edge === "pocket_floor" || rec.edge === "bottom_pocket_floor" ? `, ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor, " : ""}pocket depth ${rec.pocket_depth_mm} mm` : ""})` : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${rec.pocket_depth_mm} mm)` : rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${rec.pocket_depth_mm} mm from the bottom face)` : ""}`;
           }
+        } else if (op === "keyhole") {
+          // Flown keyhole slot (v428keyholeslot): the
+          // intended undercut capsule band is declared
+          // in sim_validate from the validated record —
+          // never the moves. Here the recorded bit is
+          // checked against the toolpaths, centreline
+          // probes must read cleared to the floor, and
+          // lip-strip probes beside the slot must still
+          // read the opening face (lip preserved — a
+          // traverse offset into the lip fails the probe
+          // and reads gouge against the intended top).
+          // A missing/hostile record or wrong tool fails
+          // by name rather than passing uncut.
+          const rec = jl.keyhole;
+          const khEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "t-slot";
+          });
+          const tool = khEntry ? tools.get(khEntry.tool_id) : undefined;
+          if (jl.keyhole_hostile || !rec) {
+            fail("keyhole_record_missing",
+              `keyhole layer ${jl.layer}: ${jl.keyhole_hostile ?? "no usable est.keyhole record"} — refusing to declare a guessed undercut; re-plan from the STEP`);
+          } else if (!khEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_cutter_dia_mm) > 0.01 ||
+              Math.abs((tool.headRadiusMm ?? -1) * 2 - rec.tool_cutter_dia_mm) > 0.01 ||
+              Math.abs((tool.neckRadiusMm ?? -1) * 2 - rec.tool_neck_dia_mm) > 0.01 ||
+              Math.abs(((tool.headTopMm ?? 0) - (tool.headBottomMm ?? 0)) -
+                rec.tool_cutter_height_mm) > 0.01 ||
+              Math.abs(tool.headBottomMm ?? -1) > 0.01) {
+            fail("keyhole_tool_mismatch",
+              `layer ${jl.layer} keyhole record names a keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
+          } else {
+            const zTop = khEntry.z_top_mm;
+            const zFloor = zTop - rec.floor_depth_mm;
+            const [ex, ey] = rec.entry_centre_mm;
+            const [sx, sy] = rec.slot_end_mm;
+            const len = Math.max(rec.slot_length_mm, 1e-9);
+            const ux = (sx - ex) / len, uy = (sy - ey) / len;
+            const nx = -uy, ny = ux;
+            // Centreline probes: opening cleared to floor.
+            for (const t of [0, 0.5, 1]) {
+              const p = { x: ex + t * (sx - ex), y: ey + t * (sy - ey) };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Lip-strip probes: midway between slot wall
+            // and undercut wall, both sides, mid-slot —
+            // the retaining lip must stand at the opening
+            // face.
+            const lipOff = (rec.slot_width_mm + rec.undercut_width_mm) / 4;
+            for (const sign of [1, -1]) {
+              const p = {
+                x: ex + 0.5 * (sx - ex) + sign * lipOff * nx,
+                y: ey + 0.5 * (sy - ey) + sign * lipOff * ny,
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zTop - tol) {
+                res.failed++;
+                if (zTop - h > res.worst_mm) res.worst_mm = zTop - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed lip probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected lip top=${zTop.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            res.note =
+              `keyhole: entry D${rec.entry_dia_mm} slot width ${rec.slot_width_mm} mm ` +
+              `length ${rec.slot_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
+              `undercut width ${rec.undercut_width_mm} mm height ` +
+              `${rec.undercut_height_mm} mm declared exactly from the ` +
+              `validated record; retaining lip preserved in sim stock`;
+          }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended
           // surface design arc + ball groove/ledge

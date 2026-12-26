@@ -10,6 +10,7 @@ export * from "./progress.ts";
 export * from "./tools.ts";
 export * from "./tool_crib.ts";
 export * from "./thread_milling.ts";
+export * from "./keyhole_slot.ts";
 export * from "./feeds_speeds.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";

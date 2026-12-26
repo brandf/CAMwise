@@ -208,6 +208,28 @@ function mirrorEngravingBack(
   );
 }
 
+/** Mirror a side-B keyhole record back to the side-A
+ * frame (v428keyholeslot): the loader mirrored the
+ * entry/end centres into the flipped frame with the
+ * loops; the cross-flip overlay transforms the loops
+ * back, so the record transforms back with them and
+ * the validator's bottom void keys on the side-A
+ * centreline. */
+function mirrorKeyholeBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["keyhole"] {
+  if (!l.keyhole) return l.keyhole;
+  return {
+    ...l.keyhole,
+    entry_centre_mm: mirrorPoint(
+      sheet, l.keyhole.entry_centre_mm[0], l.keyhole.entry_centre_mm[1],
+    ),
+    slot_end_mm: mirrorPoint(
+      sheet, l.keyhole.slot_end_mm[0], l.keyhole.slot_end_mm[1],
+    ),
+  };
+}
+
 function rectLoop(layer: string, fp: [number, number, number, number]): Loop {
   const [x1, y1, x2, y2] = fp;
   const pts: Pt[] = [
@@ -724,6 +746,7 @@ function verifySideBSimFrame(
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),
           engraving: mirrorEngravingBack(l, sheet),
+          keyhole: mirrorKeyholeBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -741,6 +764,7 @@ function verifySideBSimFrame(
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),
           engraving: mirrorEngravingBack(l, sheet),
+          keyhole: mirrorKeyholeBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

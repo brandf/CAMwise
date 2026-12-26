@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2135,6 +2135,61 @@ export function buildStockOverlay(
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           expectedExtraAt,
           expectedExtraLabel: "thread helical ridge residual",
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "keyhole") {
+      // Keyhole slot (v428keyholeslot): exactly the
+      // validated undercut capsule band from the
+      // measured record — never the moves. Top /
+      // flipped-frame bottom: [floor, lip underside] =
+      // [z_bottom, z_top - lip]. Bottom transformed
+      // back to the side-A frame (z_bottom = opening
+      // face, z_top = floor ceiling): [lip, floor] =
+      // [z_bottom + lip, z_top]. The lip band above the
+      // undercut stays intended material, so a traverse
+      // that cuts the lip reads gouge/oopsie; the
+      // entry/slot opening column is the preceding
+      // pocket's void. No record = no void: the flown
+      // undercut then reads as unexpected removal.
+      const rec = l.keyhole;
+      if (rec) {
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.transformed_from_side_b === true;
+        const loMm = bottomVoid
+          ? l.z_bottom_mm + rec.lip_thickness_mm
+          : l.z_bottom_mm;
+        const hiMm = bottomVoid
+          ? l.z_top_mm
+          : l.z_top_mm - rec.lip_thickness_mm;
+        const underR = rec.undercut_width_mm / 2;
+        const minX = Math.min(rec.entry_centre_mm[0], rec.slot_end_mm[0]) - underR;
+        const maxX = Math.max(rec.entry_centre_mm[0], rec.slot_end_mm[0]) + underR;
+        const minY = Math.min(rec.entry_centre_mm[1], rec.slot_end_mm[1]) - underR;
+        const maxY = Math.max(rec.entry_centre_mm[1], rec.slot_end_mm[1]) + underR;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const m = new Uint8Array(nx * ny);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (keyholeCentrelineDistanceMm(rec, cx, cy) <= underR) {
+              m[j * nx + i] = 1;
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm,
+          hiMm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

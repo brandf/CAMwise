@@ -86,6 +86,8 @@ import {
   pointInBottomOutline,
   validateBottomPocketOutline,
   validateThreadMillingRecord,
+  validateKeyholeSlotRecord,
+  keyholeCentrelineDistanceMm,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -450,6 +452,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l.operation === "engraving" &&
         (l.est?.engraving?.face === "bottom" ||
           l.layer.includes("ENGRAVING_SIDE_B"))) ||
+      (l.operation === "keyhole" &&
+        l.est?.keyhole?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -464,7 +468,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           ? "thread_milling"
           : l.operation === "engraving"
             ? "engraving"
-            : "chamfer";
+            : l.operation === "keyhole"
+              ? "keyhole"
+              : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
     reason: (l: JobLayer) => string,
@@ -508,6 +514,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             : kind === "thread_milling"
             ? `hand tap the ${l.est?.thread_milling?.thread ?? "bottom"} thread ` +
               "after the CNC cut (the drill-only output stands)"
+            : kind === "keyhole"
+            ? "hand-cut the bottom keyhole slot with a keyhole bit after the CNC cut (the retaining lip is never pocket-cleared from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -919,6 +927,60 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "keyhole") {
+        // Bottom keyhole (v428keyholeslot): the undercut
+        // capsule about the slot centreline. A hostile
+        // record strips by name — never a guessed slot.
+        // A registration hole inside the capsule is cut
+        // into; the tab band only binds when the capsule
+        // reaches the profile edge where tabs sit and
+        // the floor depth from the bottom face reaches
+        // the tab thickness.
+        const checked = validateKeyholeSlotRecord(l.est?.keyhole);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the keyhole record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed keyhole slot; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const underR = rec.undercut_width_mm / 2;
+        extent = underR;
+        extentFrom = "the slot centreline (undercut capsule)";
+        hole = sheet.registration_holes.find((h) =>
+          keyholeCentrelineDistanceMm(rec, h.x_mm, h.y_mm) <
+            underR + h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the undercut capsule reaches ${fmt(underR)} mm from the slot centreline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that capsule — the ` +
+            "keyhole traverse would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksKh = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (profBb && tabThicksKh.length &&
+            rec.floor_depth_mm >= Math.min(...tabThicksKh) - 1e-9 &&
+            [rec.entry_centre_mm, rec.slot_end_mm].some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) < underR - 1e-9)) {
+          tabWhy =
+            `keyhole floor depth ${fmt(rec.floor_depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksKh))} mm tab band and the undercut capsule ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -1179,6 +1241,17 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "flipped side-B frame after the side-B pocket/counterbore/drill/countersink and " +
             "before the side-B profile, right-hand in machine coordinates",
         );
+      } else if (kind === "keyhole") {
+        const rec = l.est.keyhole!;
+        flagOnce(
+          `[${l.part}] SIDE-B KEYHOLE FLOWN: bottom keyhole entry ` +
+            `D${fmt(rec.entry_dia_mm)} slot width ${fmt(rec.slot_width_mm)} mm ` +
+            `length ${fmt(rec.slot_length_mm)} mm lip ${fmt(rec.lip_thickness_mm)} mm ` +
+            `undercut width ${fmt(rec.undercut_width_mm)} mm height ` +
+            `${fmt(rec.undercut_height_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame after the side-B entry/slot pocket and " +
+            "before the side-B profile, retaining lip preserved",
+        );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
         flagOnce(
@@ -1432,12 +1505,17 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // narrowest passage around a rib/boss island
         // gouges the island it cannot fit beside
         // (kookabus cavity EM9.53 destroyed the rib).
-        const minWidth = x.validated
-          ? Math.min(
-              x.validated.min_width_mm,
-              x.validated.island_clearance_mm ?? Infinity,
-            )
-          : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        const minWidth = Math.min(
+          x.validated
+            ? Math.min(
+                x.validated.min_width_mm,
+                x.validated.island_clearance_mm ?? Infinity,
+              )
+            : Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)),
+          // Recorded narrowest passage (keyhole slot):
+          // never size past it, whatever the disc says.
+          f.min_width_mm ?? Infinity,
+        );
         const tool = pickPocketTool(plan, minWidth);
         if (!tool) continue;
         const singleSeconds = pocketSeconds(tool, f, x.validated);
@@ -1632,7 +1710,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))
