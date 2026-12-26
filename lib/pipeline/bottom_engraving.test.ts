@@ -631,11 +631,13 @@ describe("bottom engraving e2e", () => {
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);
     const ops = job.toolpaths.operations as Obj[];
-    expect(ops.filter((o) => o.layer.includes("SIDE_B_POCKET")).length).toBe(1);
+    expect(new Set(ops.filter((o) => o.layer.includes("SIDE_B_POCKET"))
+      .map((o) => o.layer)).size).toBe(1);
     const eng = ops.find((o) => o.operation === "engraving");
     expect(eng).toBeDefined();
-    expect(eng.side).toBe("B");
+    expect(eng!.side).toBe("B");
     await cmdSim(ctx, { job_dir: out, verify: true });
+    await cmdGcode(ctx, { job_dir: out, post: "masso-mm" });
     await cmdGcode(ctx, { job_dir: out, post: "masso-mm", verify: true });
     const sim = simVerifyEnvelope(out) as Obj;
     expect(sim.ok).toBe(true);
@@ -711,10 +713,12 @@ describe("bottom engraving e2e", () => {
     const clamped = JSON.parse(pristine) as Obj;
     const rec = clamped.layers.find((l: Obj) =>
       l.operation === "engraving" && l.layer.includes("SIDE_B")).est.engraving;
-    const [cx, cy] = rec.strokes.find((s: Obj) => !s.arc).points_mm[0];
+    const pts = rec.strokes.find((s: Obj) => !s.arc).points_mm;
+    const cx = (pts[0][0] + pts[pts.length - 1][0]) / 2;
+    const cy = (pts[0][1] + pts[pts.length - 1][1]) / 2;
     clamped.workholding = {
       clamps: [{
-        clamp_id: "TESTCLAMP", x_mm: cx + 15, y_mm: cy,
+        clamp_id: "TESTCLAMP", x_mm: cx, y_mm: cy,
         footprint_mm: [20, 12],
       }],
     };

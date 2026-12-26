@@ -33,12 +33,14 @@
 // roundover, v428bottominternalroundover bottom
 // pocket-rim/hole-edge roundover,
 // v428bottomcountersink bottom countersink,
-// v428bottomthreadmilling bottom internal thread): a
+// v428bottomthreadmilling bottom internal thread,
+// v428bottomengraving bottom-face engraving): a
 // classifier bottom-edge layer
 // (est.chamfer_edge.edge = "bottom"
 // / est.roundover.edge = "bottom" / "bottom_pocket_
 // top" / "bottom_hole" / est.countersink.edge =
-// "bottom" / est.thread_milling.edge = "bottom")
+// "bottom" / est.thread_milling.edge = "bottom"
+// / est.engraving.face = "bottom")
 // flies ONLY here, in a ready flip setup
 // whose sheet already carries flown side-B work —
 // ranked after the side-B pockets/drills, before the
@@ -48,10 +50,11 @@
 // / an edge at least as tall as the tab band: the
 // layer is stripped from the job and every candidate
 // plan and chamfer_not_flown / roundover_not_flown /
-// countersink_not_flown / thread_milling_not_flown
-// names the reason + remedy — never flown from side
-// A, never silently dropped. An edge-only part does
-// not originate a flip setup by itself.
+// countersink_not_flown / thread_milling_not_flown /
+// engraving_not_flown names the reason + remedy —
+// never flown from side A, never silently dropped.
+// An edge-only part does not originate a flip setup
+// by itself.
 //
 // Seconds are a stated mechanistic estimate (levels x
 // clearing path / feed, helix/plunge for drills) added to
@@ -61,8 +64,12 @@
 
 import {
   fmt as classifyFmt,
+  engravingStrokeDistanceMm,
+  engravingStrokeSamplePoints,
+  engravingStrokeText,
   partialRoundoverSpanDistanceMm,
   partialSpanDistanceMm,
+  validateEngravingRecord,
   validatePartialRoundoverSpan,
   validatePartialSpan,
 } from "../geometry/index.ts";
@@ -433,11 +440,24 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l.operation === "countersink" && l.est?.countersink?.edge === "bottom") ||
       (l.operation === "thread_milling" &&
         l.est?.thread_milling?.edge === "bottom") ||
+      (l.operation === "engraving" &&
+        (l.est?.engraving?.face === "bottom" ||
+          l.layer.includes("ENGRAVING_SIDE_B"))) ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
           l.est?.roundover?.edge === "bottom_hole")),
   );
+  const bottomKindOf = (l: { operation: string }): string =>
+    l.operation === "roundover"
+      ? "roundover"
+      : l.operation === "countersink"
+        ? "countersink"
+        : l.operation === "thread_milling"
+          ? "thread_milling"
+          : l.operation === "engraving"
+            ? "engraving"
+            : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
     reason: (l: JobLayer) => string,
@@ -458,13 +478,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         plan.tool_changes = changes;
         plan.change_seconds = r1(changes * plan.tool_change_seconds);
       }
-      const kind = l.operation === "roundover"
-        ? "roundover"
-        : l.operation === "countersink"
-          ? "countersink"
-          : l.operation === "thread_milling"
-            ? "thread_milling"
-            : "chamfer";
+      const kind = bottomKindOf(l);
       const partial = kind === "chamfer"
         ? l.est?.chamfer_edge?.partial
         : kind === "roundover"
@@ -476,13 +490,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       const pocketChamfer = kind === "chamfer" &&
         l.est?.chamfer_edge?.ring === "pocket";
       flagOnce(
-        `${kind}_not_flown: [${l.part}] bottom-edge ` +
+        `${kind}_not_flown: [${l.part}] bottom-${kind === "engraving" ? "face" : "edge"} ` +
           (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
           `layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
           "stock, or " +
-          (kind === "thread_milling"
+          (kind === "engraving"
+            ? "engrave the bottom marking by hand after the CNC cut"
+            : kind === "thread_milling"
             ? `hand tap the ${l.est?.thread_milling?.thread ?? "bottom"} thread ` +
               "after the CNC cut (the drill-only output stands)"
             : kind === "countersink"
@@ -547,7 +563,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     stripBottomEdge(
       bottomEdgeLayers,
       () => `flip registration is ${flip ? "refused" : "absent"}, so there ` +
-        "is no side-B setup to expose the bottom edge",
+        "is no side-B setup to expose the bottom face",
     );
     return false;
   }
@@ -637,7 +653,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     stripBottomEdge(
       bottomEdgeLayers,
       () => "no bottom feature flies on side B, so no side-B program " +
-        "exists to carry the bottom edge work",
+        "exists to carry the bottom work",
     );
     if (alreadyCutCount + throughCount + notFlownCount === censusTotal) {
       flagOnce(
@@ -660,13 +676,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     for (const l of bottomEdgeLayers) {
       const sheetIdx = sheetOfPart(job, l.part);
       const sheet = readySheets.find((sh) => sh.sheet === sheetIdx);
-      const kind = l.operation === "roundover"
-        ? "roundover"
-        : l.operation === "countersink"
-          ? "countersink"
-          : l.operation === "thread_milling"
-            ? "thread_milling"
-            : "chamfer";
+      const kind = bottomKindOf(l);
       if (!sheet || !flownSheets.has(sheetIdx)) {
         strip.push({
           l,
@@ -691,7 +701,150 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       let hole: { x_mm: number; y_mm: number; diameter_mm: number } | undefined;
       let holeWhy: string | null = null;
       let tabWhy: string | null = null;
-      if (kind === "thread_milling") {
+      if (kind === "engraving") {
+        // Bottom engraving (v428bottomengraving): the
+        // groove band is half-width about each measured
+        // stroke centreline (side-A frame; the mirror is
+        // an isometry and the registration pair mirrors
+        // onto itself). A hostile record (face not
+        // bottom, over-wide/deep, stale stroke length)
+        // strips by name — never a guessed groove. A
+        // registration hole or clamp inside the band is
+        // cut into / collided with; the tab band only
+        // binds when the band reaches the profile edge
+        // where tabs sit and the groove depth reaches
+        // the tab thickness from the bottom face.
+        const checked = validateEngravingRecord(l.est?.engraving);
+        if ("error" in checked || checked.record.face !== "bottom") {
+          strip.push({
+            l,
+            why: `the engraving record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : `face is ${checked.record.face}, not bottom`}) — ` +
+              "refusing to fly a guessed groove; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const halfW = rec.width_mm / 2;
+        extent = halfW;
+        extentFrom = "the stroke centreline(s)";
+        const distToStrokes = (x: number, y: number): number =>
+          Math.min(...rec.strokes.map((s) =>
+            engravingStrokeDistanceMm(s, x, y)));
+        hole = sheet.registration_holes.find((h) =>
+          distToStrokes(h.x_mm, h.y_mm) < halfW + h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the groove band reaches ${fmt(halfW)} mm from the stroke centreline(s) ` +
+            `(${engravingStrokeText(rec)}) and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "engraving would cut into the dowel datum";
+        }
+        const clamps = ((job as { workholding?: { clamps?: unknown } })
+          .workholding?.clamps ?? []) as {
+            clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown;
+            footprint_mm?: unknown; sheet?: unknown;
+          }[];
+        const clampHit = clamps.find((c) => {
+          if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return false;
+          if (typeof c.sheet === "number" && c.sheet !== sheetIdx) return false;
+          const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+          const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+          const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+          const rect = {
+            x0: c.x_mm - w / 2, y0: c.y_mm - d / 2,
+            x1: c.x_mm + w / 2, y1: c.y_mm + d / 2,
+          };
+          // Stroke sample segments vs the clamp rect
+          // (segment-rect distance, sampled at sagitta
+          // <= 0.01 mm on arcs).
+          const segRectDist = (
+            ax: number, ay: number, bx: number, by: number,
+          ): number => {
+            const ptRect = (x: number, y: number): number =>
+              Math.hypot(
+                Math.max(rect.x0 - x, 0, x - rect.x1),
+                Math.max(rect.y0 - y, 0, y - rect.y1));
+            let best = Math.min(ptRect(ax, ay), ptRect(bx, by));
+            for (const [cx, cy] of [
+              [rect.x0, rect.y0], [rect.x1, rect.y0],
+              [rect.x1, rect.y1], [rect.x0, rect.y1],
+            ] as [number, number][]) {
+              const dx = bx - ax;
+              const dy = by - ay;
+              const l2 = dx * dx + dy * dy;
+              const t = l2 > 0
+                ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cy - ay) * dy) / l2))
+                : 0;
+              best = Math.min(best,
+                Math.hypot(cx - (ax + t * dx), cy - (ay + t * dy)));
+            }
+            // Segment crossing the rect interior
+            // (Liang-Barsky clip against the rect).
+            let t0 = 0;
+            let t1 = 1;
+            const dxs = bx - ax;
+            const dys = by - ay;
+            for (const [p, q] of [
+              [-dxs, ax - rect.x0], [dxs, rect.x1 - ax],
+              [-dys, ay - rect.y0], [dys, rect.y1 - ay],
+            ] as [number, number][]) {
+              if (Math.abs(p) < 1e-12) {
+                if (q < 0) { t0 = 1; t1 = 0; break; }
+              } else {
+                const t = q / p;
+                if (p < 0) t0 = Math.max(t0, t);
+                else t1 = Math.min(t1, t);
+              }
+            }
+            if (t0 <= t1) return 0;
+            return best;
+          };
+          return rec.strokes.some((stroke) => {
+            const pts = engravingStrokeSamplePoints(stroke);
+            for (let i = 0; i + 1 < pts.length; i++) {
+              if (segRectDist(
+                pts[i]![0], pts[i]![1], pts[i + 1]![0], pts[i + 1]![1],
+              ) < halfW - 1e-9) return true;
+            }
+            return false;
+          });
+        });
+        if (clampHit && !hole) {
+          strip.push({
+            l,
+            why: `clamp ${String(clampHit.clamp_id ?? "?")} at ` +
+              `(${fmt(clampHit.x_mm as number)},${fmt(clampHit.y_mm as number)}) stands ` +
+              `inside the groove band (${fmt(halfW)} mm from the stroke ` +
+              `centreline(s): ${engravingStrokeText(rec)}) — move the clamp ` +
+              "in guides or engrave by hand",
+          });
+          continue;
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksEng = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (profBb && tabThicksEng.length &&
+            rec.depth_mm >= Math.min(...tabThicksEng) - 1e-9 &&
+            rec.strokes.some((stroke) =>
+              engravingStrokeSamplePoints(stroke).some(([x, y]) =>
+                Math.min(x - profBb[0], profBb[2] - x,
+                  y - profBb[1], profBb[3] - y) < halfW - 1e-9))) {
+          tabWhy =
+            `groove depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksEng))} mm tab band and the groove band ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "thread_milling") {
         // Bottom thread (v428bottomthreadmilling): the
         // helical groove is the major disc about each
         // hole axis. A hostile record (wrong-handed,
@@ -998,7 +1151,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         continue;
       }
       flownBottomEdge.push(l);
-      if (kind === "thread_milling") {
+      if (kind === "engraving") {
+        const rec = l.est.engraving!;
+        flagOnce(
+          `[${l.part}] SIDE-B ENGRAVING FLOWN: bottom-face ${rec.profile} ` +
+            `groove width ${fmt(rec.width_mm)} mm depth ${fmt(rec.depth_mm)} mm ` +
+            `(${engravingStrokeText(rec)}) flies as ${l.layer} in the flipped ` +
+            "side-B frame after the side-B pocket/drill and before the " +
+            "side-B profile, mirrored through the flip datum",
+        );
+      } else if (kind === "thread_milling") {
         const rec = l.est.thread_milling!;
         flagOnce(
           `[${l.part}] SIDE-B THREAD MILLING FLOWN: bottom ${rec.thread} ` +
@@ -1449,11 +1611,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // Bottom edge layers after the side-B pockets/
     // drills, before the side-B profile separates it.
     // Rank order within the group (toolplan OP_RANK):
-    // chamfer, countersink, thread, roundover — a bottom
-    // countersink cone flies before the thread that
-    // starts below it, whatever the stored plan order.
+    // engraving, chamfer, countersink, thread,
+    // roundover — a bottom countersink cone flies
+    // before the thread that starts below it, whatever
+    // the stored plan order.
     const bottomRank: Record<string, number> = {
-      chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8,
+      engraving: 1.55, chamfer: 1.6, countersink: 1.7,
+      thread_milling: 1.75, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))
@@ -1461,20 +1625,18 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         (bottomRank[a.operation] ?? 9) - (bottomRank[b.operation] ?? 9));
     for (const l of bottomEdgePlan) {
       l.side = "B";
-      const kind = l.operation === "roundover"
-        ? "roundover"
-        : l.operation === "countersink"
-          ? "countersink"
-          : l.operation === "thread_milling"
-            ? "thread_milling"
-            : "chamfer";
+      const kind = bottomKindOf(l);
       if (!l.note.includes(`side-B ${kind}`)) {
+        const jobLayer = job.layers.find((jl) => jl.layer === l.layer);
         l.note =
-          `${l.note ? `${l.note}; ` : ""}side-B ${kind}: bottom-edge ` +
+          `${l.note ? `${l.note}; ` : ""}side-B ${kind}: bottom-` +
+          `${kind === "engraving" ? "face" : "edge"} ` +
           `${kind} flown in the flipped frame before the side-B profile` +
           (kind === "thread_milling"
             ? ", right-hand helix mirrored through the flip datum"
-            : "");
+            : kind === "engraving" && jobLayer?.est?.engraving
+              ? `, mirrored through the flip datum: ${engravingStrokeText(jobLayer.est.engraving)}`
+              : "");
       }
       bWork.push(l);
     }

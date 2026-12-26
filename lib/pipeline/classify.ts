@@ -9238,30 +9238,37 @@ async function classifySolid(
     };
   };
 
-  // ---- modeled engraving groove (v428engraving):
-  // opt-in only (config engraving.fly=true; default off
-  // leaves every flag/layer byte-identical). A shallow
-  // narrow groove stroke on a face — V (paired slanted
-  // planes meeting at an apex line), U-round (paired
-  // horizontal-axis cylinder faces, semicircle) or
-  // U-flat (narrow shallow pocket floor) — is measured
-  // from the solid faces: centreline endpoints, width,
-  // depth, profile, face. It flies only with a recorded
-  // tool matching the profile (config/crib, never
-  // invented); no tool / angle mismatch / groove wider
-  // than the tool / too wide/deep for engraving /
-  // ambiguous pocket-vs-engraving geometry / bottom
-  // groove without a ready flip are named
-  // engraving_not_flown/ambiguous with the binding
-  // reason + remedy and the THROUGH_CUT/pocket/post
-  // artifacts stand. A v-carve-detected tapered pocket
-  // is never double-flown (its wall faces are claimed
-  // before this census reads them).
+  // ---- modeled engraving groove (v428engraving,
+  // v428arcengraving arc strokes, v428bottomengraving
+  // bottom face): opt-in only (config engraving.fly=
+  // true; default off leaves every flag/layer byte-
+  // identical). A shallow narrow groove stroke on a
+  // face — V (paired slanted planes/cones meeting at
+  // an apex line), U-round (horizontal-axis cylinder /
+  // torus, semicircle) or U-flat (narrow shallow floor
+  // with proven vertical walls) — is measured from the
+  // solid faces: centreline endpoints, width, depth,
+  // profile, face. A top groove flies side A; a bottom
+  // groove emits ENGRAVING_SIDE_B and plan synthesis
+  // flies it only in a ready flip setup with flown
+  // side-B work (it does not originate a flip alone),
+  // else strips it + engraving_not_flown. It flies
+  // only with a recorded tool matching the profile
+  // (config/crib, never invented); no tool / angle
+  // mismatch / groove wider than the tool / too
+  // wide/deep for engraving / ambiguous pocket-vs-
+  // engraving geometry are named engraving_not_flown/
+  // ambiguous with the binding reason + remedy and the
+  // THROUGH_CUT/pocket/post artifacts stand. A
+  // v-carve-detected tapered pocket is never double-
+  // flown (its wall faces are claimed before this
+  // census reads them).
   interface EngravingDetection {
     layerName: string;
     record: EngravingRecord;
     faces: FaceRec[];
     pockets: PocketRec[];
+    bottomFeatures: BottomFeature[];
   }
   const engravingDetections: EngravingDetection[] = [];
   const engravingFaces = new Set<FaceRec>();
@@ -9275,6 +9282,10 @@ async function classifySolid(
     arc?: EngravingArc;
     faces: FaceRec[];
     pocket?: PocketRec;
+    /** Bottom U-flat floor's pocket-census artifact,
+     * consumed when the groove flies (never double-
+     * flown as a side-B pocket). */
+    bottomFeature?: BottomFeature;
   }
   if (opts.engravingFly?.fly) {
     const engCfg = opts.engravingFly;
@@ -9327,6 +9338,27 @@ async function classifySolid(
         if (hi > lo) out.push([lo, hi]);
       }
       return mergeIntervals(out, 0.1);
+    };
+    // Stroke end-cap planes (a diagonal V groove's end
+    // caps read as chamfer post entries): small plane
+    // faces inside the groove band + Z span whose every
+    // wire sample sits in the band — consumed with the
+    // groove when it flies, like the arc end caps.
+    const strokeEndCaps = (
+      points: [number, number][], width: number, depth: number,
+      face: "top" | "bottom",
+    ): FaceRec[] => {
+      const zLo = face === "top" ? zmax - depth : zmin;
+      const zHi = face === "top" ? zmax : zmin + depth;
+      const stroke = { points_mm: points, length_mm: 0 };
+      return faces.filter((f) => {
+        if (f.kind !== "plane") return false;
+        if (f.bbox.zmin < zLo - 0.06 || f.bbox.zmax > zHi + 0.06) return false;
+        if (f.area > (width + 0.5) * (depth + 0.5) * 2) return false;
+        const pts = wireSamplePoints(kernel, f.outer);
+        return pts.length > 0 && pts.every((q) =>
+          engravingStrokeDistanceMm(stroke, q.x, q.y) <= width / 2 + 0.06);
+      });
     };
 
     // -- V strokes: paired slanted plane groups.
@@ -9435,14 +9467,15 @@ async function classifySolid(
         pairedGroups.add(A);
         pairedGroups.add(B);
         for (const [a, b] of overlaps) {
+          const points: [number, number][] = [ptAt(a), ptAt(b)];
           cands.push({
             profile: "v",
             width: r3e(width),
             depth: r3e(depth),
             included: r3e(included),
             face,
-            points: [ptAt(a), ptAt(b)],
-            faces: allFaces,
+            points,
+            faces: [...allFaces, ...strokeEndCaps(points, width, depth, face)],
           });
         }
       }
@@ -9504,13 +9537,15 @@ async function classifySolid(
       ];
       for (const [a, b] of mergeIntervals(g.along, 0.1)) {
         if (b - a < Math.max(3, 2.5 * width)) continue;
+        const points: [number, number][] = [ptAt(a), ptAt(b)];
         cands.push({
           profile: "u-round",
           width: r3e(width),
           depth: r3e(depth),
           face: top ? "top" : "bottom",
-          points: [ptAt(a), ptAt(b)],
-          faces: g.faces,
+          points,
+          faces: [...g.faces, ...strokeEndCaps(
+            points, width, depth, top ? "top" : "bottom")],
         });
       }
     }
@@ -9868,6 +9903,197 @@ async function classifySolid(
       });
     }
 
+    // -- Bottom U-flat strokes (v428bottomengraving):
+    // the groove floor is a -Z planar face the bottom
+    // census already recorded as a pocket feature. A
+    // narrow shallow rectangular floor with proven
+    // vertical long walls (a trapezoid floor's walls
+    // are slanted — no vertical side walls, ambiguous
+    // above) or an annular-sector floor with proven
+    // vertical cylinder walls at both ring radii is a
+    // bottom engraving stroke; its census artifact is
+    // consumed when flown, never double-flown as a
+    // side-B pocket. Wide/deep channels stay pocket-
+    // owned, named ambiguous like the top form.
+    const bottomFeatureFor = (
+      bbox: [number, number, number, number], depth: number,
+    ): BottomFeature | undefined => bottomFeatures.find((bf) =>
+      bf.type === "pocket" &&
+      Math.abs(bf.depth_mm - depth) <= 0.06 &&
+      Math.abs(bf.footprint_mm[0] - bbox[0]) <= 0.06 &&
+      Math.abs(bf.footprint_mm[1] - bbox[1]) <= 0.06 &&
+      Math.abs(bf.footprint_mm[2] - bbox[2]) <= 0.06 &&
+      Math.abs(bf.footprint_mm[3] - bbox[3]) <= 0.06);
+    for (const { z, faces: fs } of zLevels) {
+      const depth = z - zmin;
+      if (!(depth > 0.05) || depth > 4) continue;
+      for (const f of fs) {
+        if (f.normal.z > -0.5 || f.inners.length) continue;
+        if (isHoleBottom(f)) continue;
+        const fb = f.bbox;
+        const bbox: [number, number, number, number] =
+          [fb.xmin, fb.ymin, fb.xmax, fb.ymax];
+        // Annular-sector floor: two concentric arc/circle
+        // segs (the top U-flat arc proof, mirrored).
+        const segs = wireSegments(kernel, f.outer);
+        const rings = segs.filter(
+          (seg) => seg.kind === "arc" || seg.kind === "circle");
+        if (rings.length === 2 && !segs.some((seg) => seg.kind === "poly")) {
+          const ringOf = (seg: (typeof rings)[number]):
+            { c: Pt; r: number; a0?: number; a1?: number } =>
+            seg.kind === "arc"
+              ? { c: seg.c, r: seg.r, a0: seg.a0, a1: seg.a1 }
+              : { c: seg.c, r: seg.r };
+          const rA = ringOf(rings[0]!);
+          const rB = ringOf(rings[1]!);
+          if (Math.hypot(rA.c.x - rB.c.x, rA.c.y - rB.c.y) > 0.06) continue;
+          const width = Math.abs(rA.r - rB.r);
+          if (!(width > 0.1) || width > 8) continue;
+          const radius = (rA.r + rB.r) / 2;
+          const sweepOf = (seg: { a0?: number; a1?: number }): number =>
+            seg.a0 === undefined || seg.a1 === undefined
+              ? 360
+              : normDegE(seg.a1 - seg.a0) || 360;
+          const sweep = Math.min(sweepOf(rA), sweepOf(rB));
+          if (Math.abs(sweepOf(rA) - sweepOf(rB)) > 2) continue;
+          const wallAt = (r: number): boolean => cylZ.some((c) =>
+            Math.hypot(c.cx - rA.c.x, c.cy - rA.c.y) <= 0.06 &&
+            Math.abs(c.r - r) <= 0.06 &&
+            Math.abs(c.z0 - zmin) <= 0.06 && Math.abs(c.z1 - z) <= 0.06);
+          if (!wallAt(rA.r) || !wallAt(rB.r)) continue;
+          const start = (rA.r > rB.r ? rA : rB).a0 ?? 0;
+          const arcLen = radius * sweep * Math.PI / 180;
+          if (width > ENGRAVING_MAX_WIDTH_MM ||
+              depth > ENGRAVING_MAX_DEPTH_MM) {
+            if (arcLen >= Math.max(6, 3 * width)) {
+              nameOnce(
+                `arc-wide-bottom-${r3e(rA.c.x)},${r3e(rA.c.y)},${r3e(radius)}`,
+                `engraving_ambiguous: shallow arc channel width ${fmt(width)} mm depth ${fmt(depth)} mm ` +
+                `centre (${fmt(rA.c.x)},${fmt(rA.c.y)}) radius ${fmt(radius)} mm sweep ${fmt(sweep)} deg on the bottom face — ` +
+                `wider/deeper than an engraving stroke (bound width ${ENGRAVING_MAX_WIDTH_MM} mm, depth ${ENGRAVING_MAX_DEPTH_MM} mm), ` +
+                `ambiguous pocket-vs-engraving geometry; NOT FLOWN as engraving, the bottom pocket census stands (named, not guessed)`,
+              );
+            }
+            continue;
+          }
+          const { arc, points } = arcStrokeOf(rA.c.x, rA.c.y, radius, start, sweep);
+          const bf = bottomFeatureFor(bbox, depth);
+          cands.push({
+            profile: "u-flat",
+            width: r3e(width),
+            depth: r3e(depth),
+            face: "bottom",
+            points,
+            arc,
+            faces: [f, ...arcEndCaps(
+              rA.c.x, rA.c.y, radius, width / 2, start, sweep, zmin, z)],
+            ...(bf ? { bottomFeature: bf } : {}),
+          });
+          continue;
+        }
+        // Straight rectangular channel floor.
+        const poly = wireSamplePoints(kernel, f.outer);
+        if (poly.length < 4) continue;
+        let ux = 1, uy = 0, bestLen = 0;
+        for (const seg of segs) {
+          if (seg.kind !== "line") continue;
+          const len = Math.hypot(seg.p2.x - seg.p1.x, seg.p2.y - seg.p1.y);
+          if (len > bestLen) {
+            bestLen = len;
+            ux = (seg.p2.x - seg.p1.x) / len;
+            uy = (seg.p2.y - seg.p1.y) / len;
+          }
+        }
+        if (bestLen <= 0) continue;
+        const vx = -uy;
+        const vy = ux;
+        let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity;
+        for (const q of poly) {
+          const a = q.x * ux + q.y * uy;
+          const c = q.x * vx + q.y * vy;
+          a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+          c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+        }
+        const length = a1 - a0;
+        const width = c1 - c0;
+        if (!(width > 0.1) || width > 8) continue;
+        if (length < Math.max(6, 3 * width)) continue;
+        const area = Math.abs(polyArea(poly));
+        if (Math.abs(area - length * width) > 0.05 * length * width + 0.05) continue;
+        // Vertical long-wall proof: a vertical plane face
+        // spanning bottom face -> floor on each long side
+        // (centre across at the side line, centre along
+        // inside the stroke). Slanted trapezoid walls
+        // have no such faces.
+        const centreAcross = (c0 + c1) / 2;
+        const wallOnSide = (sideAcross: number): boolean =>
+          faces.some((w) =>
+            w.kind === "plane" && Math.abs(w.normal.z) < 0.05 &&
+            Math.abs(w.bbox.zmin - zmin) <= 0.06 &&
+            Math.abs(w.bbox.zmax - z) <= 0.06 &&
+            Math.abs((w.center.x * vx + w.center.y * vy) - sideAcross) <= 0.06 &&
+            (w.center.x * ux + w.center.y * uy) >= a0 - 0.06 &&
+            (w.center.x * ux + w.center.y * uy) <= a1 + 0.06);
+        if (!wallOnSide(c0) || !wallOnSide(c1)) continue;
+        const ptAt = (along: number): [number, number] => [
+          r3e(ux * along + vx * centreAcross),
+          r3e(uy * along + vy * centreAcross),
+        ];
+        if (width > ENGRAVING_MAX_WIDTH_MM ||
+            depth > ENGRAVING_MAX_DEPTH_MM) {
+          nameOnce(
+            `wide-bottom-${ptAt(a0).join(",")}`,
+            `engraving_ambiguous: shallow channel width ${fmt(width)} mm depth ${fmt(depth)} mm ` +
+            `at (${fmt(ptAt(a0)[0])},${fmt(ptAt(a0)[1])})-(${fmt(ptAt(a1)[0])},${fmt(ptAt(a1)[1])}) on the bottom face — ` +
+            `wider/deeper than an engraving stroke (bound width ${ENGRAVING_MAX_WIDTH_MM} mm, depth ${ENGRAVING_MAX_DEPTH_MM} mm), ` +
+            `ambiguous pocket-vs-engraving geometry; NOT FLOWN as engraving, the bottom pocket census stands (named, not guessed)`,
+          );
+          continue;
+        }
+        const bf = bottomFeatureFor(bbox, depth);
+        cands.push({
+          profile: "u-flat",
+          width: r3e(width),
+          depth: r3e(depth),
+          face: "bottom",
+          points: [ptAt(a0), ptAt(a1)],
+          faces: [f],
+          ...(bf ? { bottomFeature: bf } : {}),
+        });
+      }
+    }
+
+    // Dedupe identical stroke candidates (a split torus
+    // face measures the same bottom U-round arc twice):
+    // one physical stroke, faces merged for artifact
+    // consumption.
+    {
+      const seen = new Map<string, EngStrokeCand>();
+      for (const c of cands) {
+        const key = [
+          c.profile, c.width, c.depth, c.included ?? "", c.face,
+          c.points.flat().join(","),
+          c.arc
+            ? [c.arc.centre_mm.join(","), c.arc.radius_mm,
+               c.arc.start_deg, c.arc.sweep_deg].join(",")
+            : "",
+        ].join("|");
+        const prev = seen.get(key);
+        if (prev) {
+          for (const f of c.faces) {
+            if (!prev.faces.includes(f)) prev.faces.push(f);
+          }
+          if (!prev.bottomFeature && c.bottomFeature) {
+            prev.bottomFeature = c.bottomFeature;
+          }
+        } else {
+          seen.set(key, c);
+        }
+      }
+      cands.length = 0;
+      cands.push(...seen.values());
+    }
+
     // -- Group strokes by spec, select the recorded
     // tool, fly or name not-flown.
     const specKey = (c: EngStrokeCand): string =>
@@ -9899,13 +10125,6 @@ async function classifySolid(
           `the groove artifacts (through-cut/pocket/post-processing) stand, never guessed`,
         );
       };
-      if (c0.face === "bottom") {
-        notFlown(
-          "bottom-face groove without a ready flip setup — engraving flies only on the top face in this setup; " +
-          "cut it as second-side work after a flip or by hand",
-        );
-        continue;
-      }
       if (c0.width > ENGRAVING_MAX_WIDTH_MM || c0.depth > ENGRAVING_MAX_DEPTH_MM) {
         notFlown(
           `groove is too ${c0.width > ENGRAVING_MAX_WIDTH_MM ? "wide" : "deep"} for engraving ` +
@@ -9925,17 +10144,21 @@ async function classifySolid(
         );
         continue;
       }
-      // Opening-wire proof: a top inner wire that partly
-      // follows these strokes and partly leaves them
-      // (groove merged into a pocket/profile opening)
-      // is ambiguous — never flown over the merge.
+      // Opening-wire proof: an inner wire on the
+      // groove's own face that partly follows these
+      // strokes and partly leaves them (groove merged
+      // into a pocket/profile/hole opening) is
+      // ambiguous — never flown over the merge.
       const halfW = c0.width / 2;
       const distToStrokes = (x: number, y: number): number =>
         Math.min(...lst.map((c) => engravingStrokeDistanceMm(
           { points_mm: c.points, length_mm: 0, ...(c.arc ? { arc: c.arc } : {}) },
           x, y)));
       let mergedOpening = false;
-      for (const w of topInner) {
+      const faceInners = c0.face === "bottom"
+        ? bottomFaces.flatMap((f) => f.inners)
+        : topInner;
+      for (const w of faceInners) {
         const poly = wireSamplePoints(kernel, w);
         if (!poly.length) continue;
         const near = poly.filter((q) => distToStrokes(q.x, q.y) <= halfW + 0.06).length;
@@ -9948,8 +10171,8 @@ async function classifySolid(
       }
       if (mergedOpening) {
         flags.push(
-          `engraving_ambiguous: ${measured} — the groove opening merges with another top-face opening ` +
-          `(pocket/profile), so the stroke boundary cannot be proven from the solid; NOT FLOWN (named, not guessed)`,
+          `engraving_ambiguous: ${measured} — the groove opening merges with another ${c0.face}-face opening ` +
+          `(pocket/profile/hole), so the stroke boundary cannot be proven from the solid; NOT FLOWN (named, not guessed)`,
         );
         continue;
       }
@@ -10069,7 +10292,7 @@ async function classifySolid(
         profile: c0.profile,
         width_mm: c0.width,
         depth_mm: c0.depth,
-        face: "top",
+        face: c0.face,
         ...(c0.included !== undefined ? { included_angle_deg: c0.included } : {}),
         tool_kind: tool.kind,
         tool_dia_mm: r3e(tool.dia),
@@ -10078,13 +10301,16 @@ async function classifySolid(
         strokes,
       };
       const baseName =
-        `ENGRAVING_${c0.profile === "v" ? "V" : c0.profile === "u-flat" ? "UFLAT" : "UROUND"}` +
+        `ENGRAVING_${c0.face === "bottom" ? "SIDE_B_" : ""}` +
+        `${c0.profile === "v" ? "V" : c0.profile === "u-flat" ? "UFLAT" : "UROUND"}` +
         `_W${fmt(c0.width)}_D${fmt(c0.depth)}`;
       const layerName = engravingDetections.some((d) => d.layerName === baseName)
         ? `${baseName}_${++layerSeq}`
         : baseName;
       const faces = [...new Set(lst.flatMap((c) => c.faces))];
       const pocketsHit = lst.flatMap((c) => (c.pocket ? [c.pocket] : []));
+      const bottomHit = [...new Set(
+        lst.flatMap((c) => (c.bottomFeature ? [c.bottomFeature] : [])))];
       for (const f of faces) engravingFaces.add(f);
       for (const p of pocketsHit) {
         p.suppressed = true;
@@ -10096,11 +10322,35 @@ async function classifySolid(
           if (flags[i]!.startsWith(supPrefix)) flags.splice(i, 1);
         }
       }
-      engravingDetections.push({ layerName, record, faces, pockets: pocketsHit });
+      // Bottom U-flat census artifact consumed with the
+      // groove (v428bottomengraving): the census pocket
+      // and its POCKET NOT FROM TOP flag leave with the
+      // ENGRAVING_SIDE_B layer — never double-flown as
+      // a side-B pocket, and the groove alone does not
+      // originate a flip setup.
+      for (const bf of bottomHit) {
+        const idx = bottomFeatures.indexOf(bf);
+        if (idx >= 0) bottomFeatures.splice(idx, 1);
+        const censusPrefix =
+          `POCKET NOT FROM TOP (second-side pocket, cavity opens downward): ` +
+          `footprint (${fmt(bf.footprint_mm[0])},${fmt(bf.footprint_mm[1])})..` +
+          `(${fmt(bf.footprint_mm[2])},${fmt(bf.footprint_mm[3])})`;
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith(censusPrefix)) flags.splice(i, 1);
+        }
+      }
+      engravingDetections.push({
+        layerName, record, faces, pockets: pocketsHit, bottomFeatures: bottomHit,
+      });
       flags.push(
         `engraving_detected: ${measured} — flown along the measured centreline(s) at depth ${fmt(c0.depth)} mm ` +
         `with ${tool.source} ${tool.kind}${tool.angle !== undefined ? ` ${tool.angle} deg` : ""} dia ${fmt(tool.dia)} mm ` +
-        `(config engraving) before profile; through-cut/pocket/post artifacts consumed`,
+        (c0.face === "bottom"
+          ? `(config engraving) side-B only in a ready flip setup with flown side-B work ` +
+            `(after side-B pocket/drill, before side-B profile; bottom engraving does not ` +
+            `originate a flip alone), mirrored through the flip datum; ` +
+            `through-cut/pocket/post/census artifacts consumed`
+          : `(config engraving) before profile; through-cut/pocket/post artifacts consumed`),
       );
     }
   }
@@ -12332,6 +12582,7 @@ async function classifySolid(
     // a through slot — consumed by the ENGRAVING layer.
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
+        det.record.face === "top" &&
         det.record.strokes.some((stroke) =>
           engravingStrokeDistanceMm(stroke, q.x, q.y) <=
             det.record.width_mm / 2 + 0.06)))) {
@@ -12365,6 +12616,18 @@ async function classifySolid(
     }
     const poly = wireSamplePoints(kernel, w);
     if (!poly.length) continue;
+    // Bottom engraving opening (v428bottomengraving):
+    // a bottom inner wire wholly within a flown bottom
+    // groove's band is the groove opening, never a
+    // recovered through cut.
+    if (engravingDetections.length && poly.every((q) =>
+      engravingDetections.some((det) =>
+        det.record.face === "bottom" &&
+        det.record.strokes.some((stroke) =>
+          engravingStrokeDistanceMm(stroke, q.x, q.y) <=
+            det.record.width_mm / 2 + 0.06)))) {
+      continue;
+    }
     if (throughCuts.some((tc) => sameBbox(poly, tc.poly))) continue;
     for (let i = 0; i < mergedCandidates.length; i++) {
       const cand = mergedCandidates[i]!;
@@ -19402,12 +19665,15 @@ async function classifySolid(
     );
   }
 
-  // Engraving layers (v428engraving): on the stroke
-  // centreline(s) themselves (open segments); the
-  // generator flies the recorded tool along them at
-  // the measured depth, inset at free ends so the tool
-  // disc never overcuts the modeled end wall. The est
-  // carries the measured groove record + recorded tool.
+  // Engraving layers (v428engraving, bottom face
+  // v428bottomengraving): on the stroke centreline(s)
+  // themselves (open segments, side-A frame; a bottom
+  // layer mirrors through the flip datum in the
+  // generator); the generator flies the recorded tool
+  // along them at the measured depth, inset at free
+  // ends so the tool disc never overcuts the modeled
+  // end wall. The est carries the measured groove
+  // record + recorded tool.
   for (const det of engravingDetections) {
     const rec = det.record;
     const segs: ClassSeg[] = [];
@@ -19445,7 +19711,8 @@ async function classifySolid(
       rec.depth_mm,
       segs,
       {
-        floor_z: pyRound(zmax - rec.depth_mm, 3),
+        floor_z: pyRound(
+          rec.face === "bottom" ? zmin + rec.depth_mm : zmax - rec.depth_mm, 3),
         depth_total: pyRound(rec.depth_mm, 3),
         est: {
           area_mm2: pyRound(totalLen * rec.width_mm, 3),

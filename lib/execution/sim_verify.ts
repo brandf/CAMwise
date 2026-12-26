@@ -75,7 +75,7 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints, engravingArcPoint } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints, engravingArcPoint, engravingStrokeDistanceMm } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2298,15 +2298,19 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             if (!res.probes) res.note = "no probe point fits (roundover band too narrow for the probe lattice)";
           }
         } else if (op === "engraving") {
-          // Modeled engraving groove (v428engraving):
-          // intended surface is exactly the validated
-          // groove (design floor from the record, never
-          // the moves); probes along each stroke
-          // centreline + mid-wall against the design
-          // floor, with the flown-envelope residual at
-          // free-end corners decomposed as allowance. A
-          // hostile/missing record or a substituted tool
-          // fails by name and declares nothing.
+          // Modeled engraving groove (v428engraving top,
+          // v428bottomengraving bottom): intended surface
+          // is exactly the validated groove in this
+          // setup's frame (design floor from the record,
+          // mirrored for a bottom groove — never the
+          // moves); probes along each stroke centreline +
+          // mid-wall against the design floor, with the
+          // flown-envelope residual at free-end corners
+          // decomposed as allowance. A hostile/missing
+          // record, a substituted tool, or wrongly-
+          // mirrored moves (feed/arc path leaving the
+          // declared groove band) fail by name and
+          // declare nothing.
           const rec = jl.engraving;
           if (jl.engraving_hostile || !rec) {
             fail(
@@ -2328,6 +2332,48 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 `engraving layer ${jl.layer} record names the recorded ${rec.tool_kind}` +
                 `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg} deg` : ""} dia ${rec.tool_dia_mm} mm ` +
                 `(${rec.tool_source}) but its toolpaths use no matching tool — the verifier checks the recorded tool, never a guessed one`,
+              );
+            } else if (entries.some((e) => {
+              // Wrongly-mirrored moves: every feed endpoint
+              // and arc midpoint must sit inside the
+              // declared groove band (half-width about a
+              // stroke centreline, this setup's frame).
+              // Flipping an arc's cw bulges it to the
+              // mirror side — endpoints stay, the midpoint
+              // leaves the band. A straight stroke mirrored
+              // about the wrong axis leaves it whole.
+              const raw = e.moves as unknown as {
+                t: string; x: number; y: number;
+                i?: number; j?: number; cw?: boolean;
+              }[];
+              const inBand = (x: number, y: number): boolean =>
+                rec.strokes.some((s) =>
+                  engravingStrokeDistanceMm(s, x, y) <=
+                    rec.width_mm / 2 + 0.1);
+              return raw.some((m, i) => {
+                if (m.t === "rapid") return false;
+                if (!inBand(m.x, m.y)) return true;
+                if (m.t !== "arc" || i === 0) return false;
+                const prev = raw[i - 1]!;
+                const cx = prev.x + (m.i ?? 0);
+                const cy = prev.y + (m.j ?? 0);
+                const r = Math.hypot(m.i ?? 0, m.j ?? 0);
+                if (!(r > 0)) return false;
+                const a0 = Math.atan2(prev.y - cy, prev.x - cx);
+                const a1 = Math.atan2(m.y - cy, m.x - cx);
+                let sweep = a1 - a0;
+                if (m.cw) {
+                  while (sweep >= 0) sweep -= 2 * Math.PI;
+                } else {
+                  while (sweep <= 0) sweep += 2 * Math.PI;
+                }
+                const mid = a0 + sweep / 2;
+                return !inBand(cx + r * Math.cos(mid), cy + r * Math.sin(mid));
+              });
+            })) {
+              fail(
+                "engraving_wrongly_mirrored",
+                `engraving layer ${jl.layer} moves leave the declared ${rec.face}-face groove band — a wrongly-mirrored engraving (arc handedness / mirror axis) cutting the mirror image of the modeled marking; re-plan from the STEP`,
               );
             } else {
               const zTop = toolEntry.z_top_mm;

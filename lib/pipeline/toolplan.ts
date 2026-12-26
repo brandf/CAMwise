@@ -55,6 +55,7 @@ import {
   dogboneNeighbourHit,
   validateDogboneCensus,
   validateEngravingRecord,
+  engravingStrokeText,
 } from "../geometry/index.ts";
 import type {
   DxfEntity,
@@ -28403,10 +28404,12 @@ export function planTools(
           assigned.push(entry(
             tool,
             rec.tool_kind,
-            `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm on the top face, ${rec.tool_source} ${rec.tool_kind}${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm along the measured centreline(s) before profile` +
-            rec.strokes.flatMap((stroke, i) => stroke.arc
-              ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) radius ${stroke.arc.radius_mm} mm start ${stroke.arc.start_deg} deg end ${stroke.arc.end_deg} deg sweep ${Math.abs(stroke.arc.sweep_deg)} deg`]
-              : []).join(""),
+            `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm on the ${rec.face} face${rec.face === "bottom" ? " (side-B flip setup only, mirrored through the flip datum)" : ""}, ${rec.tool_source} ${rec.tool_kind}${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm along the measured centreline(s) before profile` +
+            (rec.face === "bottom"
+              ? `: ${engravingStrokeText(rec)}`
+              : rec.strokes.flatMap((stroke, i) => stroke.arc
+                ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) radius ${stroke.arc.radius_mm} mm start ${stroke.arc.start_deg} deg end ${stroke.arc.end_deg} deg sweep ${Math.abs(stroke.arc.sweep_deg)} deg`]
+                : []).join("")),
             estMemo(`engraving|${li}|${tool.id}`, () => estEngraving(L, tool, st)),
           ));
         } else if (op === "finish") {

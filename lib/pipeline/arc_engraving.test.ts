@@ -346,9 +346,11 @@ describe("arc engraving census (v428arcengraving)", () => {
       flagWith(trap.man, "vcarve_ambiguous") !== undefined,
     ).toBe(true);
 
+    // Bottom arc groove (v428bottomengraving): SIDE_B
+    // engraving layer, side-B flip only, never side A.
     const bottom = await classify("vArcBottom", VBIT);
-    expect(engLayer(bottom.man)).toBeUndefined();
-    expect(flagWith(bottom.man, "engraving_not_flown")).toMatch(/bottom|flip/i);
+    expect(engLayer(bottom.man)?.layer).toContain("ENGRAVING_SIDE_B");
+    expect(flagWith(bottom.man, "engraving_detected")).toMatch(/bottom.*side-B|side-B.*bottom/i);
 
     const short = await classify("vArcShort", VBIT);
     expect(engLayer(short.man)).toBeUndefined();

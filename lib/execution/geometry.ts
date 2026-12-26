@@ -50,7 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
-import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
+import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord } from "../model/index.ts";
 import type { BottomOutline, ThreadMillingRecord } from "../model/index.ts";
@@ -223,9 +223,11 @@ export type JobLayerGeometry = {
    * or its edge disagrees with the planned setup (the
    * sim then fails the layer by name, never guesses). */
   thread_milling?: ThreadMillingRecord;
-  /** Modeled engraving groove (v428engraving): the
-   * validated groove record on an engraving layer.
-   * The sim declares exactly this groove as intended
+  /** Modeled engraving groove (v428engraving top,
+   * v428bottomengraving bottom): the validated groove
+   * record on an engraving layer, mirrored into the
+   * flipped frame for a bottom groove on side B. The
+   * sim declares exactly this groove as intended
    * removal; anything beyond still fails. */
   engraving?: EngravingRecord;
   /** Present-but-hostile engraving record: the sim
@@ -510,12 +512,16 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // same flipped band form, [thickness-start-depth,
     // thickness-start], major circle mirrored.
     const isBThread = side === "B" && jl.operation === "thread_milling" && !isBottom && !isRegistration;
+    // Bottom engraving on side B (v428bottomengraving):
+    // same flipped band form, [thickness-depth,
+    // thickness], centreline contour mirrored.
+    const isBEngraving = side === "B" && jl.operation === "engraving" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread
+      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -1048,25 +1054,48 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         dogboneRec = { record, census: census! };
       }
     }
-    // Engraving validation (v428engraving): the groove
-    // record validates against the centreline contour;
-    // a hostile/missing record stands as
-    // engraving_hostile so the sim fails by name and
-    // declares no groove. Top face only: a side-B
-    // disposition is hostile, never mirrored.
+    // Engraving validation (v428engraving top,
+    // v428bottomengraving bottom): the groove record
+    // validates against the centreline contour in the
+    // stored side-A frame; a hostile/missing record
+    // stands as engraving_hostile so the sim fails by
+    // name and declares no groove. Face/setup pairing:
+    // a bottom record planned side A (or a top record
+    // planned side B) is hostile, never declared in
+    // the wrong setup. A bottom record on side B
+    // mirrors with its loops into the flipped frame —
+    // a wrongly-mirrored stored stroke stays wrong
+    // after this mirror and fails the contour check.
     let engravingRec: EngravingRecord | undefined;
     let engravingHostile: string | undefined;
     if (jl.operation === "engraving") {
-      if (side === "B") {
+      const sideALoops = side === "B" && sheetPlan
+        ? cutLoops.map((loop) => mirrorLoop(loop, sheetPlan))
+        : cutLoops;
+      const checked = validateEngravingRecord(
+        (jl.est as { engraving?: unknown } | undefined)?.engraving,
+        sideALoops,
+      );
+      if ("error" in checked) {
+        engravingHostile = checked.error;
+      } else if ((checked.record.face === "bottom") !== (side === "B")) {
         engravingHostile =
-          "engraving_record_missing: engraving layer is dispositioned side-B — engraving flies on the top face in this setup";
-      } else {
-        const checked = validateEngravingRecord(
-          (jl.est as { engraving?: unknown } | undefined)?.engraving,
-          cutLoops,
+          `engraving_record_missing: engraving layer face is ${checked.record.face} ` +
+          `but it is dispositioned side ${side ?? "A"} — a bottom groove flies ` +
+          "only in the side-B flip setup and a top groove only from side A; " +
+          "refusing to declare a groove in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        engravingHostile =
+          "engraving_record_missing: bottom engraving layer has no ready flip " +
+          "datum for its sheet — the mirrored side-B frame cannot register";
+      } else if (side === "B" && sheetPlan) {
+        engravingRec = mirrorEngravingRecord(
+          checked.record,
+          sheetPlan.frame.axis === "vertical",
+          (x, y) => mirrorPoint(sheetPlan, x, y),
         );
-        if ("error" in checked) engravingHostile = checked.error;
-        else engravingRec = checked.record;
+      } else {
+        engravingRec = checked.record;
       }
     }
     outLayers.push({

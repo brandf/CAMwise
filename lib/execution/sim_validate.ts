@@ -2385,18 +2385,28 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "engraving") {
-      // Modeled engraving groove (v428engraving): the
-      // solid excludes exactly the validated groove —
-      // mask = stroke rectangles (square ends), floor =
-      // the profile surface (loMap). The flown tool
-      // envelope stands above design only at free-end
-      // corners (plunge disc tangent to the end wall);
-      // that residual is expected-extra, decomposed by
-      // name. No/hostile record = no void: the cut then
-      // reads as oopsie and the verify leg fails it by
-      // name — never a guessed groove.
+      // Modeled engraving groove (v428engraving top,
+      // v428bottomengraving bottom): the solid excludes
+      // exactly the validated groove — mask = stroke
+      // rectangles (square ends), floor = the profile
+      // surface (loMap). The flown tool envelope stands
+      // above design only at free-end corners (plunge
+      // disc tangent to the end wall); that residual is
+      // expected-extra, decomposed by name. A bottom
+      // groove transformed back to the side-A frame
+      // (explicit transformed marker, z_top = depth)
+      // voids BELOW the design ceiling [0, ceiling]
+      // (hiMap = z_top - design floor at z_top; the
+      // corner residual is envelope - design in the
+      // same arithmetic). In the flipped frame
+      // (z_top = stock thickness) the top form applies.
+      // No/hostile record = no void: the cut then reads
+      // as oopsie and the verify leg fails it by name —
+      // never a guessed groove.
       const rec = l.engraving;
       if (rec) {
+        const bottomVoid =
+          rec.face === "bottom" && l.transformed_from_side_b === true;
         const halfW = rec.width_mm / 2;
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const stroke of rec.strokes) {
@@ -2410,7 +2420,11 @@ export function buildStockOverlay(
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
         const m = new Uint8Array(nx * ny);
-        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
+          .fill(bottomVoid ? 0 : l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(0)
+          : undefined;
         const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1));
         for (let j = vj0; j <= vj1; j++) {
           const cy = y0 + (j + 0.5) * pitchMm;
@@ -2419,7 +2433,11 @@ export function buildStockOverlay(
             const design = engravingGrooveFloorMm(rec, l.z_top_mm, cx, cy);
             if (design === null) continue;
             m[j * nx + i] = 1;
-            loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+            if (bottomVoid) {
+              hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - design;
+            } else {
+              loMap[(j - vj0) * bboxW + (i - vi0)] = design;
+            }
             const envelope = engravingEnvelopeFloorMm(rec, l.z_top_mm, cx, cy);
             expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
               Math.max(0, envelope - design) + pitchMm;
@@ -2428,12 +2446,13 @@ export function buildStockOverlay(
         voids.push({
           mask: cropMask(m, nx, bbox),
           bbox,
-          loMm: l.z_top_mm - rec.depth_mm,
-          hiMm: l.z_top_mm,
+          loMm: bottomVoid ? 0 : l.z_top_mm - rec.depth_mm,
+          hiMm: bottomVoid ? rec.depth_mm : l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer),
           loMap,
+          ...(hiMap ? { hiMap } : {}),
           expectedExtraAt,
           expectedExtraLabel: "engraving free-end corner residual",
         });

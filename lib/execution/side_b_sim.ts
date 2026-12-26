@@ -79,7 +79,7 @@ import type {
   SideBSimResidual,
   ValidationSection,
 } from "../model/index.ts";
-import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, offsetLoopAll } from "../geometry/index.ts";
+import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, offsetLoopAll } from "../geometry/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import { flattenToolpaths } from "./moves.ts";
@@ -188,6 +188,24 @@ function mirrorRoundoverBack(
       (x, y) => mirrorPoint(sheet, x, y),
     ),
   };
+}
+
+/** Mirror a side-B engraving record back to the
+ * side-A frame (v428bottomengraving): the loader
+ * mirrored the stroke centrelines into the flipped
+ * frame with the loops; the cross-flip overlay
+ * transforms the loops back, so the record transforms
+ * back with them and the validator's bottom void keys
+ * on the side-A strokes (arc handedness restored). */
+function mirrorEngravingBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["engraving"] {
+  if (!l.engraving) return l.engraving;
+  return mirrorEngravingRecord(
+    l.engraving,
+    sheet.frame.axis === "vertical",
+    (x, y) => mirrorPoint(sheet, x, y),
+  );
 }
 
 function rectLoop(layer: string, fp: [number, number, number, number]): Loop {
@@ -705,6 +723,7 @@ function verifySideBSimFrame(
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),
+          engraving: mirrorEngravingBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -721,6 +740,7 @@ function verifySideBSimFrame(
           loops: l.loops.map((loop) => mirrorLoopBack(loop, sheet)),
           chamfer: mirrorChamferBack(l, sheet),
           roundover: mirrorRoundoverBack(l, sheet),
+          engraving: mirrorEngravingBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

@@ -317,9 +317,13 @@ describe("engraving census (v428engraving)", () => {
     ).toBeDefined();
     expect(wide.man.layers.some((l) => l.operation === "pocket")).toBe(true);
 
+    // Bottom groove (v428bottomengraving): measured as a
+    // SIDE_B engraving layer, flown only in a ready flip
+    // setup with flown side-B work (synthesis strips +
+    // names it otherwise) — never side A.
     const bottom = await classify("vBottom", VBIT);
-    expect(engLayer(bottom.man)).toBeUndefined();
-    expect(flagWith(bottom.man, "engraving_not_flown")).toMatch(/bottom|flip/i);
+    expect(engLayer(bottom.man)?.layer).toContain("ENGRAVING_SIDE_B");
+    expect(flagWith(bottom.man, "engraving_detected")).toMatch(/bottom.*side-B|side-B.*bottom/i);
   }, 60_000);
 
   test("wide pocket control + trapezoid v-carve territory: never double-flown", async () => {

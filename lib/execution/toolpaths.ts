@@ -105,6 +105,7 @@ import {
   validatePartialRoundoverSpan, partialRoundoverContourError,
   validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, dogboneNeighbourHit,
   validateEngravingRecord, engravingFlownPaths, engravingStrokeSamplePoints,
+  engravingStrokeText,
   partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
   partialRoundoverWedgeStockMm,
 } from "../geometry/index.ts";
@@ -6174,19 +6175,24 @@ export function buildThreadMilling(
   }];
 }
 
-/** Modeled engraving groove pass (v428engraving): the
- * recorded tool flown along each measured stroke
- * centreline at the measured groove depth, before
- * profile. Free stroke ends are inset by the groove
- * half-width so the tool disc at the plunge is tangent
- * to the modeled end wall, never overcutting past it
- * (the small end-corner residual is declared in sim);
- * an end joining another stroke is flown to the join.
- * A U-flat groove wider than its endmill flies offset
- * passes covering the width. Refuses by name when the
- * record is missing/hostile/off-centreline, the plan
- * tool is not the recorded tool, or the groove disc
- * hits a neighbour part, a clamp, or the tab band. */
+/** Modeled engraving groove pass (v428engraving top,
+ * v428bottomengraving bottom): the recorded tool
+ * flown along each measured stroke centreline at the
+ * measured groove depth, before profile. A bottom
+ * groove builds in the side-A frame against the
+ * flipped stock top and the dispatch mirrors the
+ * moves through the flip datum (arc handedness flips
+ * with the mirror). Free stroke ends are inset by the
+ * groove half-width so the tool disc at the plunge is
+ * tangent to the modeled end wall, never overcutting
+ * past it (the small end-corner residual is declared
+ * in sim); an end joining another stroke is flown to
+ * the join. A U-flat groove wider than its endmill
+ * flies offset passes covering the width. Refuses by
+ * name when the record is missing/hostile/off-
+ * centreline, the plan tool is not the recorded tool,
+ * or the groove disc hits a neighbour part, a clamp,
+ * or the tab band. */
 export function buildEngraving(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[],
@@ -6259,7 +6265,13 @@ export function buildEngraving(
   if (
     ctx?.tabThicknessMm !== undefined &&
     ctx?.partThicknessMm !== undefined &&
-    rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
+    (rec.face === "bottom"
+      // Bottom groove occupies [0, depth] from the
+      // bottom face where the tab band sits; synthesis
+      // strips the edge-reaching case precisely, this
+      // is the stored-job backstop.
+      ? rec.depth_mm >= ctx.tabThicknessMm - 1e-9
+      : rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9)
   ) {
     fail(
       "engraving_tab_collision",
@@ -6332,14 +6344,16 @@ export function buildEngraving(
     skipped: [],
     notes: [
       `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm ` +
-      `on the top face with ${rec.tool_source} ${rec.tool_kind}` +
+      `on the ${rec.face} face with ${rec.tool_source} ${rec.tool_kind}` +
       `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${rec.tool_dia_mm} mm ` +
       `along the measured centreline(s) before profile; free ends inset by the groove half-width, joins flown to the join` +
-      rec.strokes.flatMap((stroke, i) => stroke.arc
-        ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) ` +
-           `radius ${stroke.arc.radius_mm} mm start ${stroke.arc.start_deg} deg ` +
-           `end ${stroke.arc.end_deg} deg sweep ${Math.abs(stroke.arc.sweep_deg)} deg flown as true arc moves`]
-        : []).join(""),
+      (rec.face === "bottom"
+        ? `: ${engravingStrokeText(rec)}`
+        : rec.strokes.flatMap((stroke, i) => stroke.arc
+          ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) ` +
+             `radius ${stroke.arc.radius_mm} mm start ${stroke.arc.start_deg} deg ` +
+             `end ${stroke.arc.end_deg} deg sweep ${Math.abs(stroke.arc.sweep_deg)} deg flown as true arc moves`]
+          : []).join("")),
     ],
   }];
 }
@@ -9937,14 +9951,26 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
       }
       else if (pl.operation === "engraving") {
-        // Modeled engraving groove (v428engraving): top
-        // face only in this setup; a side-B/bottom
-        // disposition is a stored/hand-edited job
-        // refusing by name — never a groove cut from the
-        // wrong setup. Neighbour/clamp/tab collisions
-        // refuse in buildEngraving from the ctx below.
-        if (jl.side === "bottom" || pl.side === "B") {
-          fail("engraving_side_b_unsupported", `Engraving layer ${jl.layer} is marked for the bottom/side-B setup — engraving flies on the top face in this setup; re-plan from the STEP`);
+        // Modeled engraving groove (v428engraving top,
+        // v428bottomengraving bottom): a top groove
+        // flies side A only, a bottom groove flies side
+        // B only (mirrored through the flip datum, arc
+        // handedness flipped by the mirror). Any other
+        // pairing is a stored/hand-edited job refusing
+        // by name — never a groove cut from the wrong
+        // setup. Neighbour/clamp/tab collisions refuse
+        // in buildEngraving from the ctx below (side-A
+        // frame; flipped groove vs mirrored re-clamp is
+        // the same isometry).
+        const face = (jl.est?.engraving as unknown as { face?: string } | undefined)?.face;
+        if (jl.side === "bottom") {
+          fail("engraving_side_b_unsupported", `Engraving layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom groove carries its centreline contour in the DXF and flies as a plan side-B layer; re-plan from the STEP or engrave by hand`);
+        }
+        if (face === "bottom" && pl.side !== "B") {
+          fail("engraving_bottom_not_side_b", `Bottom engraving layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or engrave by hand`);
+        }
+        if (face !== "bottom" && pl.side === "B") {
+          fail("engraving_side_b_unsupported", `Top engraving layer ${jl.layer} is marked side-B — a top-face groove flies from side A only; re-plan from the STEP or engrave by hand`);
         }
         const wh = (job.workholding ?? null) as {
           clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
@@ -9971,7 +9997,23 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           engCtx.tabThicknessMm = profilePlan.tabs.thickness_mm;
           engCtx.partThicknessMm = thickness;
         }
-        made = buildEngraving(jl, pl, tool, part, clearanceZ, cutLoops, engCtx);
+        if (face === "bottom") {
+          if (!sheet) {
+            fail("engraving_bottom_no_flip", `Bottom engraving layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or engrave by hand`);
+          }
+          made = buildEngraving(jl, pl, tool, bPart, clearanceZ, cutLoops, engCtx);
+          mirrorMoves(made, sheet!, 0, thickness);
+          for (const e of made) {
+            e.notes.push(
+              "bottom engraving in the flipped side-B frame (stroke " +
+                "centrelines mirrored through the flip datum, arc " +
+                "handedness correct in machine coordinates), after " +
+                "the side-B pocket/drill and before the side-B profile",
+            );
+          }
+        } else {
+          made = buildEngraving(jl, pl, tool, part, clearanceZ, cutLoops, engCtx);
+        }
       }
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ, finishNeighbours)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);

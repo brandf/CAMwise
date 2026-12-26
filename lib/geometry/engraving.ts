@@ -1,6 +1,7 @@
 // geometry/engraving.ts — modeled engraving groove
 // geometry (v428engraving + v428arcengraving arc
-// centrelines), shared by the classifier
+// centrelines + v428bottomengraving bottom face),
+// shared by the classifier
 // census, the planner, the generator and both sim legs
 // so the measured groove, the flown centreline passes
 // and the declared sim groove are one definition
@@ -107,7 +108,11 @@ export interface EngravingRecord {
   profile: EngravingProfile;
   width_mm: number;
   depth_mm: number;
-  face: "top";
+  /** Measured face ownership: "top" flies side A,
+   * "bottom" (v428bottomengraving) flies side B only
+   * in a ready flip setup, mirrored through the flip
+   * datum — never guessed into the other setup. */
+  face: "top" | "bottom";
   included_angle_deg?: number;
   tool_kind: EngravingToolKind;
   tool_dia_mm: number;
@@ -271,8 +276,8 @@ export function validateEngravingRecord(
   if (!isNum(depth) || depth <= 0 || depth > ENGRAVING_MAX_DEPTH_MM + 0.05) {
     return err(`est.engraving.depth_mm ${JSON.stringify(depth)} is outside the engraving bound (0, ${ENGRAVING_MAX_DEPTH_MM}] mm — an over-deep record refuses, never plunges a guessed groove`);
   }
-  if (r.face !== "top") {
-    return err(`est.engraving.face ${JSON.stringify(r.face)} is not "top" — a bottom groove flies only in a ready flip setup, never guessed into the top setup`);
+  if (r.face !== "top" && r.face !== "bottom") {
+    return err(`est.engraving.face ${JSON.stringify(r.face)} is not "top"/"bottom" — face ownership is measured from the solid, never guessed into a setup`);
   }
   const toolKind = r.tool_kind;
   const toolDia = r.tool_dia_mm;
@@ -557,7 +562,7 @@ export function validateEngravingRecord(
       profile,
       width_mm: width,
       depth_mm: depth,
-      face: "top",
+      face: r.face as "top" | "bottom",
       ...(included !== undefined ? { included_angle_deg: included } : {}),
       tool_kind: toolKind,
       tool_dia_mm: toolDia,
@@ -728,4 +733,68 @@ export function engravingEnvelopeFloorMm(
     if (floor < best) best = floor;
   }
   return Math.min(best, zTopMm);
+}
+
+/** Mirror a validated engraving record through the
+ * flip datum (v428bottomengraving): stroke points and
+ * arc centres map through `mirrorPoint`; an arc's
+ * angles reflect (vertical axis: theta -> 180-theta;
+ * horizontal: theta -> -theta) and its sweep sense
+ * reverses, so the mirrored arc is the same physical
+ * groove with correct handedness in the flipped
+ * frame. Mirroring twice returns the stored record
+ * (the sim overlay's transform back). */
+export function mirrorEngravingRecord(
+  rec: EngravingRecord,
+  verticalAxis: boolean,
+  mirrorPoint: (x: number, y: number) => [number, number],
+): EngravingRecord {
+  const r3 = (v: number) => {
+    const r = Math.round(v * 1000) / 1000;
+    return r === 0 ? 0 : r;
+  };
+  return {
+    ...rec,
+    strokes: rec.strokes.map((stroke) => {
+      const points = stroke.points_mm.map(([x, y]) => {
+        const [mx, my] = mirrorPoint(x, y);
+        return [r3(mx), r3(my)] as [number, number];
+      });
+      if (!stroke.arc) return { ...stroke, points_mm: points };
+      const arc = stroke.arc;
+      const [cx, cy] = mirrorPoint(arc.centre_mm[0], arc.centre_mm[1]);
+      const start = verticalAxis
+        ? 180 - arc.start_deg
+        : -arc.start_deg;
+      const sweep = -arc.sweep_deg;
+      return {
+        ...stroke,
+        points_mm: points,
+        arc: {
+          centre_mm: [r3(cx), r3(cy)] as [number, number],
+          radius_mm: arc.radius_mm,
+          start_deg: r3(normDeg(start)),
+          end_deg: r3(normDeg(start + sweep)),
+          sweep_deg: r3(sweep),
+        },
+      };
+    }),
+  };
+}
+
+/** Each stroke named for plan/setup output
+ * (v428bottomengraving): straight endpoints, arc
+ * centre/radius/sweep — the operator sees exactly
+ * which measured strokes fly. */
+export function engravingStrokeText(rec: EngravingRecord): string {
+  const fmt = (n: number) => {
+    const r = Math.round(n * 100) / 100;
+    return Number.isInteger(r) ? String(r) : r.toFixed(2);
+  };
+  return rec.strokes.map((stroke, i) => stroke.arc
+    ? `arc stroke ${i + 1} centre (${fmt(stroke.arc.centre_mm[0])},${fmt(stroke.arc.centre_mm[1])}) ` +
+      `radius ${fmt(stroke.arc.radius_mm)} mm sweep ${fmt(Math.abs(stroke.arc.sweep_deg))} deg`
+    : `stroke ${i + 1} (${fmt(stroke.points_mm[0]![0])},${fmt(stroke.points_mm[0]![1])})-` +
+      `(${fmt(stroke.points_mm[stroke.points_mm.length - 1]![0])},${fmt(stroke.points_mm[stroke.points_mm.length - 1]![1])})`,
+  ).join("; ");
 }
