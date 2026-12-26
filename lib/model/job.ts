@@ -2672,6 +2672,12 @@ export interface LayerEstimate {
     included_angle_deg: number;
     apex_depth_mm: number;
     tool_source: string;
+    /** Opening face (v428bottomcountersink): absent =
+     * top face; "bottom" flies only in the side-B flip
+     * setup; "pocket_floor" opens in the pocket floor at
+     * opening_z_mm (layer start_depth = pocket depth). */
+    edge?: "bottom" | "pocket_floor";
+    opening_z_mm?: number;
   };
   /** Modeled edge roundover (v428roundoverfly top
    * outer, v428bottomedgesideb bottom outer,

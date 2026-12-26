@@ -1952,15 +1952,20 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "countersink") {
-      // Flown countersink (v428countersinkfly): the cone
-      // annulus above the design cone surface is void,
-      // else it reads as oopsie/extra. The void is each
-      // top circle's disc floored by the design surface
-      // zTop - (topR - r)/tan(semi) (loMap; inside the
-      // hole radius the extension reaches the apex, the
-      // drill void owns below). No record = no void: the
-      // cone then fails loudly instead of passing on a
-      // guessed surface.
+      // Flown countersink (v428countersinkfly top,
+      // v428bottomcountersink bottom/pocket-floor): the
+      // cone annulus above the design cone surface is
+      // void, else it reads as oopsie/extra. The void is
+      // each opening circle's disc floored by the design
+      // surface zTop - (topR - r)/tan(semi) (loMap; inside
+      // the hole radius the extension reaches the apex,
+      // the drill void owns below; a pocket-floor cone's
+      // zTop is the pocket floor). A bottom countersink
+      // transformed back to the side-A frame (side_b_sim
+      // overlay, z_top = apex depth) voids BELOW the
+      // design ceiling [0, (topR - r)/tan(semi)] (hiMap).
+      // No record = no void: the cone then fails loudly
+      // instead of passing on a guessed surface.
       const rec = l.countersink;
       if (rec) {
         const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
@@ -1985,7 +1990,14 @@ export function buildStockOverlay(
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
         const bboxW = vi1 - vi0 + 1;
         const m = new Uint8Array(nx * ny);
-        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.z_top_mm <= rec.apex_depth_mm + 0.01;
+        const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
+          .fill(bottomVoid ? 0 : l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(0)
+          : undefined;
         for (let j = vj0; j <= vj1; j++) {
           const cy = y0 + (j + 0.5) * pitchMm;
           for (let i = vi0; i <= vi1; i++) {
@@ -1999,18 +2011,23 @@ export function buildStockOverlay(
             }
             if (!Number.isFinite(best)) continue;
             m[j * nx + i] = 1;
-            loMap[(j - vj0) * bboxW + (i - vi0)] = best;
+            if (bottomVoid) {
+              hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - best;
+            } else {
+              loMap[(j - vj0) * bboxW + (i - vi0)] = best;
+            }
           }
         }
         voids.push({
           mask: cropMask(m, nx, bbox),
           bbox,
-          loMm: l.z_top_mm - rec.apex_depth_mm,
-          hiMm: l.z_top_mm,
+          loMm: bottomVoid ? 0 : l.z_top_mm - rec.apex_depth_mm,
+          hiMm: bottomVoid ? rec.apex_depth_mm : l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           loMap,
+          ...(hiMap ? { hiMap } : {}),
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

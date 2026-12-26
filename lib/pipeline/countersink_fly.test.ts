@@ -288,13 +288,17 @@ describe("countersink detection (v428countersinkfly)", () => {
     expect(postCsink(man)).toBe(true);
   }, 60_000);
 
-  test("bottom countersink: NOT FLOWN (side-B), never flown from top", async () => {
+  test("bottom countersink: SIDE_B layer proposed, never flown from top (v428bottomcountersink)", async () => {
     const { man } = await classify("bottom", FLY90);
-    expect(csLayers(man).length).toBe(0);
-    const flag = flagWith(man, "countersink_not_flown");
+    const cs = csLayers(man);
+    expect(cs.length).toBe(1);
+    expect(cs[0]!.layer).toContain("COUNTERSINK_SIDE_B");
+    expect(cs[0]!.est.countersink.edge).toBe("bottom");
+    const flag = flagWith(man, "countersink_detected");
     expect(flag).toBeDefined();
     expect(flag!.toLowerCase()).toContain("bottom");
-    expect(postCsink(man)).toBe(true);
+    expect(flag!.toLowerCase()).toContain("side-b");
+    expect(postCsink(man)).toBe(false);
   }, 60_000);
 
   test("counterbore/spotface: ambiguous named flat, drills stand, no layer", async () => {

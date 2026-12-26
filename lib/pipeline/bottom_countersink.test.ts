@@ -143,10 +143,11 @@ beforeAll(async () => {
         cyl(70, 30, -1, 3, 14), cone(70, 30, -1, 6, 3, 3),
         box(20, 15, -1, 30, 30, 5),
       ]),
-    // Pocket floor Z6, cone top D12 depth 3 in floor,
+    // Circular pocket floor Z6 (no sharp-corner wedge
+    // residual in sim), cone top D12 depth 3 in floor,
     // D6 hole through to bottom.
     pocketFloor: () =>
-      cutAll([box(25, 10, 6, 50, 40, 7), cyl(50, 30, -1, 3, 14), cone(50, 30, 3, 3, 7, 4)]),
+      cutAll([cyl(50, 30, 6, 20, 7), cyl(50, 30, -1, 3, 14), cone(50, 30, 3, 3, 7, 4)]),
     // Blind hole floor Z2 above cone apex Z0: tip-through.
     pocketBlindShallow: () =>
       cutAll([box(25, 10, 6, 50, 40, 7), cyl(50, 30, 2, 3, 1.5), cone(50, 30, 3, 3, 7, 4)]),

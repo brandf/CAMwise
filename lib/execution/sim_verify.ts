@@ -652,18 +652,22 @@ export function fillPartialChamfer(
 }
 
 /** Fill a flown countersink into F
- * (v428countersinkfly): for every column in the cone
- * annulus (hole radius <= r <= top radius about the
- * hole axis), F = min(F, design cone surface, V-bit
- * groove surface). The design surface is
+ * (v428countersinkfly top, v428bottomcountersink
+ * bottom/pocket-floor): for every column in the cone
+ * disc (r <= top radius about the hole axis),
+ * F = min(F, design cone surface, V-bit groove
+ * surface). The design surface is
  * zTop - (topR - r)/tan(semi) from the measured
  * record; the groove is the bit cone plunged on axis
  * to the apex, floor apexZ + r/tan(tool half) capped
  * at zTop. Both derive from the layer's measured
  * record + the plan tool, never from the moves, so a
  * generator plunge-depth error still reads as
- * gouge/uncut. Inside the hole radius the drill fill
- * owns the column. */
+ * gouge/uncut. Inside the hole radius the design
+ * extension reaches the apex and the drill fill owns
+ * below it — except a bottom countersink, whose hole
+ * was drilled in the other setup's frame, so the disc
+ * fill is what excuses the tip groove there. */
 export function fillCountersink(
   grid: DexelGrid, F: Float32Array, cx: number, cy: number,
   holeDiaMm: number, topDiaMm: number, includedDeg: number,
@@ -685,7 +689,7 @@ export function fillCountersink(
       if (i < 0 || i >= nx) continue;
       const x = x0 + (i + 0.5) * pitch;
       const r = Math.hypot(x - cx, y - cy);
-      if (r < holeR || r > topR) continue;
+      if (r > topR) continue;
       const design = zTopMm - (topR - r) / tanDesign;
       const groove = Math.min(zTopMm, apexZ + r / tanTool);
       const fl = Math.min(design, groove);

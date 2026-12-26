@@ -5723,18 +5723,26 @@ export function buildChamfer(
   }];
 }
 
-/** Countersink pass (v428countersinkfly): one V-bit
- * plunge per hole centre, axis on the hole axis, tip to
- * the cone apex (apex_depth below the top face) so the
- * bit cone lands exactly on the modeled cone. Runs
- * after the drill (toolplan rank), so the tip travels
- * in the drilled hole below the cone. Refuses by name
- * when the est record is missing/hostile, the tool is
- * not the est V-bit, the bit cannot reach the cone top
- * radius, or centres do not match the top circles. */
+/** Countersink pass (v428countersinkfly top,
+ * v428bottomcountersink bottom/pocket-floor): one
+ * V-bit plunge per hole centre, axis on the hole axis,
+ * tip to the cone apex (apex_depth below the opening
+ * plane — top face, pocket floor at start_depth, or
+ * the former bottom face in the flipped side-B frame
+ * the dispatch mirrors) so the bit cone lands exactly
+ * on the modeled cone. Runs after the drill/pocket
+ * (toolplan rank + depends_on), so the tip travels in
+ * the drilled hole past the cone. Refuses by name
+ * when the est record is missing/hostile/inconsistent
+ * (apex/depth not the measured cone at the recorded
+ * angle), the tool is not the est V-bit, the bit
+ * cannot reach the cone opening radius, centres do
+ * not match the opening circles, or a neighbour/clamp
+ * stands inside the cone disc (bottom form). */
 export function buildCountersink(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
 ): ToolpathEntry[] {
   if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
     fail("tool_not_vbit", `Countersink layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
@@ -5742,7 +5750,7 @@ export function buildCountersink(
   assertToolMagnitude(tool, true);
   const rec = layer.est?.countersink as unknown as {
     hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
-    included_angle_deg?: unknown; apex_depth_mm?: unknown;
+    included_angle_deg?: unknown; apex_depth_mm?: unknown; edge?: unknown;
   } | undefined;
   const topDia = rec?.top_dia_mm;
   const depth = rec?.depth_mm;
@@ -5757,6 +5765,44 @@ export function buildCountersink(
     fail(
       "countersink_record_missing",
       `Countersink layer ${layer.layer} carries no usable est.countersink record (hole/top/depth/apex) — refusing to guess the cone geometry`,
+    );
+  }
+  if (
+    rec?.edge !== undefined && rec.edge !== "bottom" &&
+    rec.edge !== "pocket_floor"
+  ) {
+    fail(
+      "countersink_record_missing",
+      `Countersink layer ${layer.layer} carries an unknown est.countersink.edge ${JSON.stringify(rec.edge)} — refusing to guess the opening face`,
+    );
+  }
+  // Record consistency: apex/depth must be the measured
+  // cone at the recorded included angle — a hostile
+  // over-deep apex or wrong-angle record refuses by
+  // name instead of plunging a guessed cone.
+  const included = rec?.included_angle_deg;
+  if (
+    typeof included !== "number" || !Number.isFinite(included) ||
+    included <= 0 || included >= 180
+  ) {
+    fail(
+      "countersink_record_missing",
+      `Countersink layer ${layer.layer} carries no usable est.countersink.included_angle_deg — refusing to guess the cone angle`,
+    );
+  }
+  const tanHalfRec = Math.tan(((included as number) / 2) * (Math.PI / 180));
+  const apexWant = (topDia as number) / 2 / tanHalfRec;
+  const depthWant =
+    ((topDia as number) - (holeDia as number)) / 2 / tanHalfRec;
+  if (
+    Math.abs((apexDepth as number) - apexWant) > 0.05 ||
+    Math.abs((depth as number) - depthWant) > 0.05
+  ) {
+    fail(
+      "countersink_record_mismatch",
+      `Countersink layer ${layer.layer}: est.countersink apex_depth ${apexDepth} mm / depth ${depth} mm ` +
+        `do not match the measured cone D${topDia} over hole D${holeDia} at included angle ${included} deg ` +
+        `(apex ${apexWant.toFixed(2)} mm, depth ${depthWant.toFixed(2)} mm) — refusing to plunge a guessed cone; re-plan from the STEP`,
     );
   }
   const angle = tool.angle_deg;
@@ -5787,6 +5833,25 @@ export function buildCountersink(
       `Countersink layer ${layer.layer} carries ${centres.length} centres but ${loops.length} top circles — refusing to guess which holes fly`,
     );
   }
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    const topR = (topDia as number) / 2;
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        centres.some((c) => Math.hypot(pt.x - c.x, pt.y - c.y) < topR - 1e-9))) {
+        fail("countersink_neighbour_collision", `Countersink layer ${layer.layer}: the V-bit cone disc reaches ${topR.toFixed(2)} mm from the hole axis and neighbour part ${ko.name} stands inside that disc — move the parts apart or countersink on the drill press`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      const hit = centres.some((cen) => {
+        const ex = Math.max(Math.abs(c.x - cen.x) - c.w / 2, 0);
+        const ey = Math.max(Math.abs(c.y - cen.y) - c.d / 2, 0);
+        return Math.hypot(ex, ey) < topR - 1e-9;
+      });
+      if (hit) {
+        fail("countersink_clamp_collision", `Countersink layer ${layer.layer}: the V-bit cone disc reaches ${topR.toFixed(2)} mm from the hole axis and clamp ${c.id} at (${c.x},${c.y}) stands inside that disc — move the clamp in guides or countersink on the drill press`);
+      }
+    }
+  }
   const zTop = part.top_z - layer.start_depth;
   const zTip = zTop - apexDepth;
   const moves: Move[] = [];
@@ -5811,7 +5876,7 @@ export function buildCountersink(
     skipped: [],
     notes: [
       `countersink V-bit ${angle}° dia ${tool.dia_mm} mm; hole D${holeDia} cone top D${topDia} ` +
-      `depth ${depth} mm, tip plunged on the hole axis to the cone apex ${apexDepth} mm below the top face`,
+      `depth ${depth} mm, tip plunged on the hole axis to the cone apex ${apexDepth} mm below the opening plane`,
     ],
   }];
 }
@@ -8965,15 +9030,59 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
       }
       else if (pl.operation === "countersink") {
-        // Top countersink flies from side A only; a stored
-        // bottom/B countersink layer is refused by name
-        // (the classifier never emits one — bottom
-        // countersinks are named countersink_not_flown,
-        // side-B work).
-        if (jl.side === "bottom" || pl.side === "B") {
-          fail("countersink_side_b_unsupported", `Countersink layer ${jl.layer} is marked bottom/side-B — bottom countersinks are not flown in this slice`);
+        // Countersink (v428countersinkfly top,
+        // v428bottomcountersink bottom/pocket-floor): a
+        // top/pocket-floor countersink flies side A only,
+        // a bottom countersink flies side B only (mirrored
+        // through the flip datum, opening plane at the
+        // flipped stock top). Any other pairing is a
+        // stored/hand-edited job refusing by name — never
+        // a cone cut from the wrong setup. Neighbour/clamp
+        // disc collisions refuse in buildCountersink from
+        // the ctx below (side-A frame; flipped disc vs
+        // mirrored re-clamp is the same isometry).
+        const edge = (jl.est?.countersink as unknown as { edge?: string } | undefined)?.edge;
+        if (jl.side === "bottom") {
+          fail("countersink_side_b_unsupported", `Countersink layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom countersink carries its opening circle in the DXF and flies as a plan side-B layer; re-plan from the STEP`);
         }
-        made = buildCountersink(jl, pl, tool, part, clearanceZ, cutLoops);
+        if (edge === "bottom" && pl.side !== "B") {
+          fail("countersink_bottom_not_side_b", `Bottom countersink layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it`);
+        }
+        if (edge !== "bottom" && pl.side === "B") {
+          fail("countersink_side_b_unsupported", `Top/pocket-floor countersink layer ${jl.layer} is marked side-B — it flies from side A only`);
+        }
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const csCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts
+            .filter((ko) => ko.name !== jl.part)
+            .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
+        if (edge === "bottom") {
+          if (!sheet) {
+            fail("countersink_bottom_no_flip", `Bottom countersink layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or countersink on the drill press`);
+          }
+          made = buildCountersink(jl, pl, tool, bPart, clearanceZ, cutLoops, csCtx);
+          mirrorMoves(made, sheet!, 0, thickness);
+          for (const e of made) {
+            e.notes.push(
+              "bottom countersink in the flipped side-B frame (hole axis " +
+                "mirrored through the flip datum), after the side-B " +
+                "pocket/drill and before the side-B profile",
+            );
+          }
+        } else {
+          made = buildCountersink(jl, pl, tool, part, clearanceZ, cutLoops, csCtx);
+        }
       }
       else if (pl.operation === "roundover") {
         // Edge roundover (v428roundoverfly top,

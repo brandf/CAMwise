@@ -163,6 +163,8 @@ export type JobLayerGeometry = {
   countersink?: {
     hole_dia_mm: number; top_dia_mm: number; depth_mm: number;
     included_angle_deg: number; apex_depth_mm: number;
+    edge?: "bottom" | "pocket_floor";
+    opening_z_mm?: number;
   };
   /** Modeled edge roundover (v428roundoverfly top,
    * v428bottomedgesideb bottom,
@@ -447,12 +449,17 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom roundover on side B (v428bottomedgesideb):
     // same flipped band form, [thickness-R-rb, thickness].
     const isBRoundover = side === "B" && jl.operation === "roundover" && !isBottom && !isRegistration;
+    // Bottom countersink on side B
+    // (v428bottomcountersink): same flipped band form,
+    // [thickness-apex, thickness], opening circle
+    // mirrored like the profile's.
+    const isBCountersink = side === "B" && jl.operation === "countersink" && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
-      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover
+      : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink
         ? r3(thickness - (jl.operation === "drill" ? 0 : startDepth))
         : r3(part.z_top - startDepth);
-    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover
+    const floorZ = isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink
       ? r3(thickness - startDepth - cutDepth)
       : typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
         ? r3(jl.floor_z as number)
@@ -518,6 +525,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       countersink?: {
         hole_dia_mm?: unknown; top_dia_mm?: unknown; depth_mm?: unknown;
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
+        edge?: unknown; opening_z_mm?: unknown;
       };
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
@@ -666,13 +674,36 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       csRaw.included_angle_deg > 0 && csRaw.included_angle_deg < 180 &&
       typeof csRaw?.apex_depth_mm === "number" && Number.isFinite(csRaw.apex_depth_mm) &&
       csRaw.apex_depth_mm >= csRaw.depth_mm && csRaw.apex_depth_mm <= 1000 &&
-      csRaw.depth_mm <= zTop - floorZ + 0.01
+      csRaw.depth_mm <= zTop - floorZ + 0.01 &&
+      // Consistency (v428bottomcountersink): apex/depth
+      // are the measured cone at the recorded angle — a
+      // hostile over-deep/wrong-angle record is no record
+      // (sim fails countersink_record_missing by name).
+      Math.abs(
+        csRaw.apex_depth_mm -
+          csRaw.top_dia_mm / 2 /
+            Math.tan((csRaw.included_angle_deg / 2) * (Math.PI / 180)),
+      ) <= 0.05 &&
+      Math.abs(
+        csRaw.depth_mm -
+          (csRaw.top_dia_mm - csRaw.hole_dia_mm) / 2 /
+            Math.tan((csRaw.included_angle_deg / 2) * (Math.PI / 180)),
+      ) <= 0.05 &&
+      (csRaw.edge === undefined || csRaw.edge === "bottom" ||
+        csRaw.edge === "pocket_floor")
         ? {
             hole_dia_mm: csRaw.hole_dia_mm,
             top_dia_mm: csRaw.top_dia_mm,
             depth_mm: csRaw.depth_mm,
             included_angle_deg: csRaw.included_angle_deg,
             apex_depth_mm: csRaw.apex_depth_mm,
+            ...(csRaw.edge === "bottom" || csRaw.edge === "pocket_floor"
+              ? { edge: csRaw.edge as "bottom" | "pocket_floor" }
+              : {}),
+            ...(typeof csRaw.opening_z_mm === "number" &&
+            Number.isFinite(csRaw.opening_z_mm)
+              ? { opening_z_mm: csRaw.opening_z_mm }
+              : {}),
           }
         : undefined;
     // Roundover record plausibility

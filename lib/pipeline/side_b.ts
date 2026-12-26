@@ -31,10 +31,13 @@
 // Bottom-edge finishing (v428chamfersideb straight
 // chamfer, v428bottomedgesideb circular ring +
 // roundover, v428bottominternalroundover bottom
-// pocket-rim/hole-edge roundover): a classifier
-// bottom-edge layer (est.chamfer_edge.edge = "bottom"
+// pocket-rim/hole-edge roundover,
+// v428bottomcountersink bottom countersink): a
+// classifier bottom-edge layer
+// (est.chamfer_edge.edge = "bottom"
 // / est.roundover.edge = "bottom" / "bottom_pocket_
-// top" / "bottom_hole") flies ONLY here, in a ready flip setup
+// top" / "bottom_hole" / est.countersink.edge =
+// "bottom") flies ONLY here, in a ready flip setup
 // whose sheet already carries flown side-B work —
 // ranked after the side-B pockets/drills, before the
 // side-B profile, in the mirrored frame. No flip
@@ -421,6 +424,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   const bottomEdgeLayers = job.layers.filter(
     (l) =>
       (l.operation === "chamfer" && l.est?.chamfer_edge?.edge === "bottom") ||
+      (l.operation === "countersink" && l.est?.countersink?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -446,7 +450,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         plan.tool_changes = changes;
         plan.change_seconds = r1(changes * plan.tool_change_seconds);
       }
-      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
+      const kind = l.operation === "roundover"
+        ? "roundover"
+        : l.operation === "countersink"
+          ? "countersink"
+          : "chamfer";
       const partial = kind === "chamfer" ? l.est?.chamfer_edge?.partial : undefined;
       const internalRo = kind === "roundover" &&
         (l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -460,15 +468,45 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
           "with flown second-side work (bottom pocket/drill), enlarge the " +
           "stock, or " +
-          (internalRo
-            ? l.est?.roundover?.edge === "bottom_hole"
-              ? "break the bottom hole edge by hand after the CNC cut"
-              : "round over the bottom pocket edge with a handheld router after the CNC cut"
-            : pocketChamfer
-              ? "chamfer the bottom pocket rim with a handheld router after the CNC cut"
-              : `${kind === "roundover" ? "round over" : "chamfer"} the ` +
-                "bottom outer edge on the router table after the CNC cut"),
+          (kind === "countersink"
+            ? "countersink the bottom hole on the drill press after the CNC cut"
+            : internalRo
+              ? l.est?.roundover?.edge === "bottom_hole"
+                ? "break the bottom hole edge by hand after the CNC cut"
+                : "round over the bottom pocket edge with a handheld router after the CNC cut"
+              : pocketChamfer
+                ? "chamfer the bottom pocket rim with a handheld router after the CNC cut"
+                : `${kind === "roundover" ? "round over" : "chamfer"} the ` +
+                  "bottom outer edge on the router table after the CNC cut"),
       );
+      // A stripped bottom countersink restores its
+      // drill-press post entry (the classifier consumed
+      // it for the proposed layer; stripping must not
+      // silently drop the work from the post plan).
+      if (kind === "countersink") {
+        const rec = l.est?.countersink;
+        const post = (job as { post_process?: unknown }).post_process;
+        if (Array.isArray(post) && rec) {
+          const centre = l.centres?.[0];
+          const location =
+            `hole D${fmt(rec.hole_dia_mm)}` +
+            (centre ? ` at (${fmt(centre[0])},${fmt(centre[1])})` : "") +
+            ` [${l.part}]`;
+          if (!post.some((p) =>
+            (p as { feature?: unknown }).feature === "countersink" &&
+            (p as { location?: unknown }).location === location)) {
+            post.push({
+              feature: "countersink",
+              location,
+              params: `semi-angle ${fmt(rec.included_angle_deg / 2)} deg`,
+              method: "drill_press",
+              tool: `countersink bit ${fmt(rec.included_angle_deg / 2)} deg`,
+              step: "Countersink the bottom hole on the drill press after drilling.",
+              cnc_alternative: "CNC: V-bit in the side-B flip setup.",
+            });
+          }
+        }
+      }
     }
   };
 
@@ -605,7 +643,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     for (const l of bottomEdgeLayers) {
       const sheetIdx = sheetOfPart(job, l.part);
       const sheet = readySheets.find((sh) => sh.sheet === sheetIdx);
-      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
+      const kind = l.operation === "roundover"
+        ? "roundover"
+        : l.operation === "countersink"
+          ? "countersink"
+          : "chamfer";
       if (!sheet || !flownSheets.has(sheetIdx)) {
         strip.push({
           l,
@@ -628,7 +670,55 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       let extentFrom = "the wall outline";
       let edgeHeight = 0;
       let hole: { x_mm: number; y_mm: number; diameter_mm: number } | undefined;
-      if (kind === "chamfer") {
+      let holeWhy: string | null = null;
+      let tabWhy: string | null = null;
+      if (kind === "countersink") {
+        // Bottom countersink (v428bottomcountersink): the
+        // V-bit groove is the cone disc (opening radius
+        // about each hole axis) in the bottom face. A
+        // registration hole inside that disc is cut into;
+        // the tab band only binds when the disc reaches
+        // the profile edge where tabs sit (an interior
+        // cone clear of the contour cannot sever a tab,
+        // whatever its depth).
+        const rec = l.est.countersink!;
+        const topR = rec.top_dia_mm / 2;
+        extent = topR;
+        extentFrom = "the hole axis (cone disc)";
+        const centres = l.centres ?? [];
+        hole = sheet.registration_holes.find((h) =>
+          centres.some(([cx, cy]) =>
+            Math.hypot(h.x_mm - cx, h.y_mm - cy) <
+              topR + h.diameter_mm / 2 - 1e-9));
+        if (hole) {
+          holeWhy =
+            `the V-bit cone disc reaches ${fmt(topR)} mm from the hole axis and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that disc — the ` +
+            "countersink would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksCs = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (profBb && tabThicksCs.length &&
+            rec.depth_mm >= Math.min(...tabThicksCs) - 1e-9 &&
+            centres.some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) < topR - 1e-9)) {
+          tabWhy =
+            `countersink depth ${fmt(rec.depth_mm)} mm reaches the ` +
+            `${fmt(Math.min(...tabThicksCs))} mm tab band and the cone disc ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "chamfer") {
         const rec = l.est.chamfer_edge!;
         edgeHeight = rec.height_mm;
         const angle = l.est.vbit_angle_deg ?? rec.included_angle_deg;
@@ -754,7 +844,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       if (hole) {
         strip.push({
           l,
-          why: `the ${kind === "roundover"
+          why: holeWhy ?? `the ${kind === "roundover"
             ? (l.est.roundover?.route === "radius-bit" ? "radius-bit" : "ball")
             : "V-bit"} groove reaches ` +
             `${fmt(extent)} mm beyond ${extentFrom} and registration ` +
@@ -762,6 +852,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `D${fmt(hole.diameter_mm)} sits inside that reach — the ` +
             `${kind} would cut into the dowel datum`,
         });
+        continue;
+      }
+      if (tabWhy) {
+        strip.push({ l, why: tabWhy });
         continue;
       }
       const tabThicks = plans.flatMap((plan) =>
@@ -782,7 +876,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         continue;
       }
       flownBottomEdge.push(l);
-      if (kind === "chamfer") {
+      if (kind === "countersink") {
+        const rec = l.est.countersink!;
+        flagOnce(
+          `[${l.part}] SIDE-B COUNTERSINK FLOWN: bottom countersink ` +
+            `hole D${fmt(rec.hole_dia_mm)} cone D${fmt(rec.top_dia_mm)} ` +
+            `depth ${fmt(rec.depth_mm)} mm flies as ${l.layer} in the flipped ` +
+            "side-B frame after the side-B pocket/drill and before the " +
+            "side-B profile",
+        );
+      } else if (kind === "chamfer") {
         const rec = l.est.chamfer_edge!;
         flagOnce(
           `[${l.part}] SIDE-B CHAMFER FLOWN: bottom-edge ` +
@@ -1211,7 +1314,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     for (const l of existing) {
       if (!bottomEdgeNames.has(l.layer)) continue;
       l.side = "B";
-      const kind = l.operation === "roundover" ? "roundover" : "chamfer";
+      const kind = l.operation === "roundover"
+        ? "roundover"
+        : l.operation === "countersink"
+          ? "countersink"
+          : "chamfer";
       if (!l.note.includes(`side-B ${kind}`)) {
         l.note =
           `${l.note ? `${l.note}; ` : ""}side-B ${kind}: bottom-edge ` +
