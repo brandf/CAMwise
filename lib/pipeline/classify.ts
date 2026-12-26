@@ -13464,6 +13464,229 @@ async function classifySolid(
       }
       return Number.isFinite(best) ? best : 100;
     };
+    // Face-wire anchor (v428facewireanchor): a pocket
+    // floor / island top with rounded plan corners
+    // arrives as coplanar census fragments split by
+    // boolean seams at the corners, so the fragment
+    // outline the census hands the span measurement
+    // is a strip, not the face boundary (clearance
+    // reads the seam, the wall segment wins the
+    // tangent search and terminates in the plan-
+    // corner arc). Merge the connected coplanar
+    // fragments at the anchor Z by cancelling shared
+    // seam segments (interior edges appear twice,
+    // boundary edges once) and chaining what remains
+    // into the face boundary loop(s): outer loop is
+    // the anchor, inner loops are obstructions /
+    // island outlines. A single-fragment face is
+    // already its face wire — return null and the
+    // census anchor stands byte-identical.
+    interface FaceWireLoop { segs: ClassSeg[]; poly: Pt[] }
+    interface FaceWire {
+      fragments: PocketRec[];
+      outer: FaceWireLoop;
+      inners: FaceWireLoop[];
+    }
+    const faceWireSegKey = (sg: ClassSeg): string => {
+      const r3 = (v: number): string => pyRound(v, 3).toFixed(3);
+      const ptKey = (pt: Pt): string => `${r3(pt.x)},${r3(pt.y)}`;
+      if (sg.kind === "line") {
+        return `L:${[ptKey(sg.p1), ptKey(sg.p2)].sort().join("|")}`;
+      }
+      if (sg.kind === "arc") {
+        const ends = segEnds(sg).map(ptKey).sort().join("|");
+        const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+        return `A:${ptKey(sg.c)}|${r3(sg.r)}|${ends}|${r3(sweep)}`;
+      }
+      if (sg.kind === "circle") return `C:${ptKey(sg.c)}|${r3(sg.r)}`;
+      const fwd = sg.pts.map(ptKey).join("|");
+      const rev = [...sg.pts].reverse().map(ptKey).join("|");
+      return `P:${fwd < rev ? fwd : rev}`;
+    };
+    // Adopted face wires, by fragment: once a flown
+    // span rewrites the kept record to the wall/top
+    // outline, recomputing the component from the
+    // rewritten outline would cancel the true
+    // boundary against the fragments and leave seam
+    // loops — later anchors (island-base clearance,
+    // island-top containing floor) read the stored
+    // wire instead.
+    const adoptedWires = new Map<PocketRec, FaceWire>();
+    const faceWireOf = (seed: PocketRec): FaceWire | null => {
+      const adopted = adoptedWires.get(seed);
+      if (adopted) return adopted;
+      const pool = pockets.filter((q) =>
+        Math.abs(q.z - seed.z) <= 0.06 && q.poly.length &&
+        !q.segs.some((sg) => sg.kind === "poly") &&
+        !q.inner.some((w) => w.some((sg) => sg.kind === "poly")));
+      if (!pool.includes(seed)) return null;
+      const keysOf = new Map<PocketRec, Set<string>>();
+      for (const q of pool) {
+        keysOf.set(q, new Set(
+          [...q.segs, ...q.inner.flat()].map(faceWireSegKey)));
+      }
+      const fragments: PocketRec[] = [seed];
+      const inComponent = new Set<PocketRec>([seed]);
+      for (let i = 0; i < fragments.length; i++) {
+        const mine = keysOf.get(fragments[i]!)!;
+        for (const q of pool) {
+          if (inComponent.has(q)) continue;
+          if ([...keysOf.get(q)!].some((k) => mine.has(k))) {
+            inComponent.add(q);
+            fragments.push(q);
+          }
+        }
+      }
+      if (fragments.length < 2) return null;
+      const byKey = new Map<string, ClassSeg[]>();
+      for (const q of fragments) {
+        for (const sg of [...q.segs, ...q.inner.flat()]) {
+          const key = faceWireSegKey(sg);
+          const list = byKey.get(key) ?? [];
+          list.push(sg);
+          byKey.set(key, list);
+        }
+      }
+      const remaining: ClassSeg[] = [];
+      for (const list of byKey.values()) {
+        if (list.length % 2 === 1) remaining.push(list[0]!);
+      }
+      if (remaining.length < 3) return null;
+      // Chain the boundary segments into closed loops
+      // by shared endpoints, orienting lines along the
+      // traversal so the sampled polygon is coherent.
+      const loops: FaceWireLoop[] = [];
+      const unused = new Set<ClassSeg>(remaining);
+      const nearPt = (a: Pt, b: Pt): boolean =>
+        Math.hypot(a.x - b.x, a.y - b.y) <= 0.15;
+      while (unused.size) {
+        const first = [...unused][0]!;
+        unused.delete(first);
+        if (first.kind === "circle") {
+          const poly = Array.from({ length: 64 }, (_, i) => ({
+            x: first.c.x + first.r * Math.cos((i / 64) * 2 * Math.PI),
+            y: first.c.y + first.r * Math.sin((i / 64) * 2 * Math.PI),
+          }));
+          loops.push({ segs: [first], poly });
+          continue;
+        }
+        const segs: ClassSeg[] = [];
+        const poly: Pt[] = [];
+        let entry = segEnds(first)[0];
+        const start = entry;
+        let cur: ClassSeg | null = first;
+        let closed = false;
+        while (cur) {
+          const [e0, e1] = segEnds(cur);
+          const forward = nearPt(entry, e0) || !nearPt(entry, e1);
+          const exit = forward ? e1 : e0;
+          if (cur.kind === "line") {
+            segs.push(forward ? cur : { kind: "line", p1: cur.p2, p2: cur.p1 });
+            poly.push(forward ? cur.p1 : cur.p2);
+          } else if (cur.kind === "arc") {
+            segs.push(cur);
+            const ext = pyMod(cur.a1 - cur.a0, 360) || 360;
+            for (let k = 0; k < 8; k++) {
+              const frac = forward ? k / 8 : 1 - k / 8;
+              const a = (cur.a0 + ext * frac) * Math.PI / 180;
+              poly.push({
+                x: cur.c.x + cur.r * Math.cos(a),
+                y: cur.c.y + cur.r * Math.sin(a),
+              });
+            }
+          } else if (cur.kind === "poly") {
+            const pts = forward ? cur.pts : [...cur.pts].reverse();
+            segs.push({ kind: "poly", pts });
+            poly.push(...pts.slice(0, -1));
+          } else {
+            segs.push(cur);
+          }
+          entry = exit;
+          if (nearPt(entry, start) && segs.length >= 2) {
+            closed = true;
+            break;
+          }
+          cur = null;
+          for (const cand of unused) {
+            const [c0, c1] = segEnds(cand);
+            if (nearPt(entry, c0) || nearPt(entry, c1)) {
+              cur = cand;
+              unused.delete(cand);
+              break;
+            }
+          }
+        }
+        if (!closed || segs.length < 3 || poly.length < 3) return null;
+        loops.push({ segs, poly });
+      }
+      if (!loops.length) return null;
+      // Canonicalise: seam intersections split boundary
+      // lines into collinear pieces (the tangent line
+      // arrives in three pieces); merge adjacent
+      // collinear lines so the span measurement sees
+      // one tangent segment with step terminations,
+      // not collinear neighbours.
+      for (const loop of loops) {
+        let merged = true;
+        while (merged && loop.segs.length > 3) {
+          merged = false;
+          for (let i = 0; i < loop.segs.length; i++) {
+            const a = loop.segs[i]!;
+            const b = loop.segs[(i + 1) % loop.segs.length]!;
+            if (a.kind !== "line" || b.kind !== "line") continue;
+            if (!nearPt(a.p2, b.p1)) continue;
+            const dax = a.p2.x - a.p1.x, day = a.p2.y - a.p1.y;
+            const dbx = b.p2.x - b.p1.x, dby = b.p2.y - b.p1.y;
+            const la = Math.hypot(dax, day), lb = Math.hypot(dbx, dby);
+            if (!(la > 0) || !(lb > 0)) continue;
+            if (Math.abs((dax * dby - day * dbx) / (la * lb)) > 0.001) continue;
+            if ((dax * dbx + day * dby) / (la * lb) < 0.999) continue;
+            loop.segs.splice(i, 1, { kind: "line", p1: a.p1, p2: b.p2 });
+            loop.segs.splice((i + 1) % loop.segs.length, 1);
+            merged = true;
+            break;
+          }
+        }
+      }
+      loops.sort((a, b) =>
+        Math.abs(polyArea(b.poly)) - Math.abs(polyArea(a.poly)));
+      return { fragments, outer: loops[0]!, inners: loops.slice(1) };
+    };
+    // A flown face-wire span adopts the whole face:
+    // sibling fragments are suppressed (one pocket /
+    // clearing outline stands, rewritten by the
+    // caller) and their children reparent to the
+    // kept record so depends_on / island ownership
+    // still resolve.
+    const adoptFaceWire = (wire: FaceWire, keep: PocketRec): void => {
+      for (const q of wire.fragments) {
+        adoptedWires.set(q, wire);
+        if (q !== keep) q.suppressed = true;
+      }
+      for (const q of pockets) {
+        if (q.parent && q.parent !== keep &&
+            wire.fragments.includes(q.parent)) {
+          q.parent = keep;
+        }
+      }
+    };
+    // Mixed radii at partial coverage on one face-
+    // wire ring: named ambiguous at component level,
+    // never flown one fragment at a time.
+    const mixedPartialWhy = (
+      loc: string, cands: RingCand[], anchorSegs: ClassSeg[],
+    ): string | null => {
+      if (cands.length < 2) return null;
+      const radii = cands.map((c) => c.radius);
+      if (Math.max(...radii) - Math.min(...radii) <= radiusTol) return null;
+      const rGuess = radii.reduce((a, b) => a + b, 0) / radii.length;
+      const expectArea = segsPerimeter(anchorSegs) * ((Math.PI / 2) * rGuess);
+      const faceArea = cands.reduce((a, c) => a + c.face.area, 0);
+      if (!(expectArea > 0) || faceArea >= 0.7 * expectArea) return null;
+      const named = [...new Set(radii.map((r) => fmt(r)))].join("/");
+      return `non-uniform/mixed ${loc} fillet radii R${named} mm on one ring ` +
+        `(uniformity tolerance ${fmt(radiusTol)} mm) — mixed partial spans are not flown; hand post work stands`;
+    };
     interface PartialMeasure {
       span: PartialRoundoverSpan;
       wallSegs: ClassSeg[];
@@ -13500,6 +13723,21 @@ async function classifySolid(
           const len = Math.hypot(dx, dy);
           return len > 0 && Math.abs((dx * ux0 + dy * uy0) / len) > 0.98;
         });
+      // A plan-corner arc neighbour (rounded plan
+      // corners, v428facewireanchor) marks the wall
+      // segment, not the tangent segment: the tangent
+      // segment's neighbours step away from it, the
+      // wall segment runs into the corner arcs. The
+      // two mirror at R/2 either side of the face
+      // centre with equal length on a full-side span,
+      // so the arc neighbour breaks the tie.
+      const arcNeighbour = (idx: number, pt: Pt): boolean =>
+        anchorSegs.some((other, k) => {
+          if (k === idx || other.kind !== "arc") return false;
+          if (Math.abs(other.r - R) <= 0.1) return false;
+          return segEnds(other).some((q) =>
+            Math.hypot(q.x - pt.x, q.y - pt.y) <= 0.15);
+        });
       anchorSegs.forEach((sg, i) => {
         if (sg.kind !== "line") return;
         const dx = sg.p2.x - sg.p1.x, dy = sg.p2.y - sg.p1.y;
@@ -13526,7 +13764,9 @@ async function classifySolid(
         // then the longer one (split tangent outlines).
         const penalty =
           (collinearNeighbour(i, sg.p1) ? 10 : 0) +
-          (collinearNeighbour(i, sg.p2) ? 10 : 0);
+          (collinearNeighbour(i, sg.p2) ? 10 : 0) +
+          (arcNeighbour(i, sg.p1) ? 5 : 0) +
+          (arcNeighbour(i, sg.p2) ? 5 : 0);
         const score = Math.floor(err / 0.35) * 100 + penalty - len * 0.001;
         if (score < bestErr) { bestErr = score; bestTangentErr = err; tangentIdx = i; }
       });
@@ -13701,14 +13941,29 @@ async function classifySolid(
         return { kind: "line", p1: fix(sg.p1), p2: fix(sg.p2) };
       });
       const wallPoly: Pt[] = [];
+      // Sample arcs from the traversal entry end: an
+      // arc's stored angles name the CCW span, which
+      // may run against the chain direction (rounded
+      // plan corners) — sampling a0-first regardless
+      // chords across the interior and corrupts the
+      // clearance ray / containment polygon.
+      let prevExit: Pt | null = null;
       for (const sg of wallSegs) {
-        if (sg.kind === "line") wallPoly.push(sg.p1);
-        else if (sg.kind === "arc") {
+        if (sg.kind === "line") {
+          wallPoly.push(sg.p1);
+          prevExit = sg.p2;
+        } else if (sg.kind === "arc") {
           const ext = ((sg.a1 - sg.a0) % 360 + 360) % 360 || 360;
+          const [a0Pt, a1Pt] = segEnds(sg);
+          const forward: boolean = prevExit === null ||
+            Math.hypot(prevExit.x - a0Pt.x, prevExit.y - a0Pt.y) <=
+            Math.hypot(prevExit.x - a1Pt.x, prevExit.y - a1Pt.y);
           for (let k = 0; k < 8; k++) {
-            const a = (sg.a0 + (ext * k) / 8) * Math.PI / 180;
+            const frac = forward ? k / 8 : 1 - k / 8;
+            const a = (sg.a0 + ext * frac) * Math.PI / 180;
             wallPoly.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
           }
+          prevExit = forward ? a1Pt : a0Pt;
         }
       }
       if (wallSegs.length < 3 || wallPoly.length < 3) {
@@ -13825,10 +14080,16 @@ async function classifySolid(
       const concave = edge !== "island_top";
       const ball = selectBall();
       if (ball === null) {
+        const bitNote =
+          typeof flyCfg.radius_bit_radius_mm === "number" ||
+          typeof flyCfg.radius_bit_dia_mm === "number"
+            ? `; radius-bit route refused by name — partial-span entry/exit ` +
+              `feathering needs a ball-nose, never a radius bit`
+            : "";
         notFlown(measured,
           `no ball-nose named in config and none in the tool crib — name one in config ` +
             `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
-            `a V-bit cannot fly a radius)`);
+            `a V-bit cannot fly a radius)${bitNote}`);
         return false;
       }
       const rb = ball.dia / 2;
@@ -13954,15 +14215,42 @@ async function classifySolid(
     // corners read freeform and suppress the pocket).
     for (const p of [...pockets]) {
       if (!p.poly.length || p.segs.some((sg) => sg.kind === "poly")) continue;
-      const { cands, bspline } = collectRing(p.segs, p.poly, p.z, null);
+      let { cands, bspline } = collectRing(p.segs, p.poly, p.z, null);
       if (!cands.length && !bspline.length) continue;
       const loc = "pocket-floor";
+      // Face-wire anchor: a rounded plan-corner floor
+      // is coplanar fragments; census the ring on the
+      // merged face boundary, not the fragment strip.
+      // Full-ring coverage falls through to the census
+      // ring path below unchanged.
+      const wire = faceWireOf(p);
+      let anchorSegs = p.segs;
+      let anchorPoly = p.poly;
+      let faceWireAnchored = false;
+      if (wire) {
+        const union = collectRing(wire.outer.segs, wire.outer.poly, p.z, null);
+        if (union.cands.length || union.bspline.length) {
+          cands = union.cands;
+          bspline = union.bspline;
+          anchorSegs = wire.outer.segs;
+          anchorPoly = wire.outer.poly;
+          faceWireAnchored = true;
+        }
+      }
       const radii0 = cands.map((c) => c.radius);
       const rGuess = radii0.length
         ? radii0.reduce((a, b) => a + b, 0) / radii0.length
         : bspline[0]!.radius;
       const wall = expandRingWall(p.segs, p.poly, rGuess, cands);
-      const shape = partialShape(cands, bspline, wall?.segs ?? null);
+      const mixedWhy = wire ? mixedPartialWhy(loc, cands, anchorSegs) : null;
+      if (mixedWhy) {
+        claimRingCands(cands);
+        claimRingCands(bspline);
+        ambiguous(mixedWhy);
+        continue;
+      }
+      const shape = partialShape(cands, bspline,
+        faceWireAnchored ? anchorSegs : wall?.segs ?? null);
       if (shape === "multiple") {
         claimRingCands(cands);
         ambiguous(
@@ -13976,7 +14264,7 @@ async function classifySolid(
         const cyl = cands.find((c) => !c.sphere)!;
         const spheres = cands.filter((c) => c.sphere);
         const R = cyl.radius;
-        const meas = measureStraightPartial(loc, "pocket_floor", p.segs, p.poly, cyl, spheres, R);
+        const meas = measureStraightPartial(loc, "pocket_floor", anchorSegs, anchorPoly, cyl, spheres, R);
         if ("why" in meas) { ambiguous(meas.why); continue; }
         floorRingByPocket.set(p, { radius: R, flown: false });
         const wallBbox = segsBbox(meas.wallSegs);
@@ -13993,8 +14281,15 @@ async function classifySolid(
         };
         const clearance = rayClearance(spanMid,
           { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
-          [meas.wallPoly, ...p.innerPolys.filter((poly) => poly?.length)]);
+          [meas.wallPoly,
+            ...(faceWireAnchored && wire
+              ? wire.inners.map((l) => l.poly)
+              : p.innerPolys.filter((poly) => poly?.length))]);
         const notes: string[] = [];
+        if (faceWireAnchored && wire) {
+          notes.push(
+            `face-wire anchor (${wire.fragments.length} coplanar floor fragments merged)`);
+        }
         if (p.suppressed) {
           p.suppressed = false;
           const supPrefix =
@@ -14025,7 +14320,8 @@ async function classifySolid(
           notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
         }
         for (const cand of mergedCandidates) {
-          if (cand.recovered || (cand.pocket !== p && !tangentPockets.has(cand.pocket))) continue;
+          if (cand.recovered || (cand.pocket !== p && !tangentPockets.has(cand.pocket) &&
+              !(wire && wire.fragments.includes(cand.pocket)))) continue;
           const fi = flags.findIndex(
             (f) => f.startsWith("THROUGH FEATURE MERGED WITH POCKET:") &&
               f.includes(fmtPct(cand.farFrac)),
@@ -14051,6 +14347,16 @@ async function classifySolid(
           floorRingByPocket.get(p)!.flown = true;
           p.segs = meas.wallSegs;
           p.poly = meas.wallPoly;
+          if (faceWireAnchored && wire) {
+            // One pocket outline stands for the whole
+            // face; inner loops are the island outlines.
+            // The stored wire's outer loop becomes the
+            // wall outline later anchors price against.
+            wire.outer = { segs: meas.wallSegs, poly: meas.wallPoly };
+            p.inner = wire.inners.map((l) => l.segs);
+            p.innerPolys = wire.inners.map((l) => l.poly);
+            adoptFaceWire(wire, p);
+          }
         }
         continue;
       }
@@ -14311,16 +14617,33 @@ async function classifySolid(
             );
             continue;
           }
-          const floorRing = floorRingByPocket.get(p);
+          // Face-wire clearance: price the run against
+          // the merged floor boundary, not a fragment
+          // seam (rounded plan corners).
+          const wire = faceWireOf(p);
+          const floorRing = floorRingByPocket.get(p) ??
+            wire?.fragments
+              .map((f) => floorRingByPocket.get(f))
+              .find((r) => r !== undefined);
           const spanMid = {
             x: (meas.span.endpoints_mm[0][0] + meas.span.endpoints_mm[1][0]) / 2,
             y: (meas.span.endpoints_mm[0][1] + meas.span.endpoints_mm[1][1]) / 2,
           };
+          const tangentBbox0 = bboxOfPoly(tangentPoly);
           const clearance = rayClearance(spanMid,
             { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
-            [p.poly, ...p.innerPolys.filter((poly, wj) => wj !== wi && poly?.length)]) -
+            wire
+              ? [wire.outer.poly,
+                  ...wire.inners
+                    .filter((l) => !bboxNear(bboxOfPoly(l.poly), tangentBbox0))
+                    .map((l) => l.poly)]
+              : [p.poly, ...p.innerPolys.filter((poly, wj) => wj !== wi && poly?.length)]) -
             (floorRing?.flown ? floorRing.radius : 0);
           const notes: string[] = [];
+          if (wire) {
+            notes.push(
+              `face-wire anchor (${wire.fragments.length} coplanar floor fragments merged)`);
+          }
           const tangentBbox = bboxOfPoly(tangentPoly);
           let tangentStrips = 0;
           for (const q of pockets) {
@@ -14361,6 +14684,27 @@ async function classifySolid(
           if (flown) {
             p.inner[wi] = meas.wallSegs;
             p.innerPolys[wi] = meas.wallPoly;
+            if (wire) {
+              const pb = segsBbox(p.segs);
+              const ob = segsBbox(wire.outer.segs);
+              const fragmentOutline =
+                (pb[2] - pb[0]) * (pb[3] - pb[1]) <
+                (ob[2] - ob[0]) * (ob[3] - ob[1]) - 1;
+              if (fragmentOutline) {
+                // One pocket outline stands for the
+                // whole floor face, island wall loop
+                // replacing the tangent inner loop.
+                p.segs = wire.outer.segs;
+                p.poly = wire.outer.poly;
+                p.inner = wire.inners.map((l) =>
+                  bboxNear(bboxOfPoly(l.poly), tangentBbox0)
+                    ? meas.wallSegs : l.segs);
+                p.innerPolys = wire.inners.map((l) =>
+                  bboxNear(bboxOfPoly(l.poly), tangentBbox0)
+                    ? meas.wallPoly : l.poly);
+              }
+              adoptFaceWire(wire, p);
+            }
           }
           continue;
         }
@@ -14579,18 +14923,44 @@ async function classifySolid(
       islandAnchors.push({ segs, poly, topZ: zmax, pocket: null });
     }
     for (const anchor of islandAnchors) {
-      const { cands, bspline } = collectRing(anchor.segs, anchor.poly, null, anchor.topZ);
+      let { cands, bspline } = collectRing(anchor.segs, anchor.poly, null, anchor.topZ);
       if (!cands.length && !bspline.length) continue;
       // A pocket-top ring's faces sit inside its opening
       // wire; collectRing only takes centres outside the
       // outline, so an opening anchor collects nothing.
       const loc = "island/boss-top";
+      // Face-wire anchor: a rounded plan-corner island
+      // top is coplanar fragments; census the ring on
+      // the merged top boundary, not a fragment strip.
+      const wire = anchor.pocket ? faceWireOf(anchor.pocket) : null;
+      let anchorSegs = anchor.segs;
+      let anchorPoly = anchor.poly;
+      let faceWireAnchored = false;
+      if (wire) {
+        const union = collectRing(wire.outer.segs, wire.outer.poly, null, anchor.topZ);
+        if (union.cands.length || union.bspline.length) {
+          cands = union.cands;
+          bspline = union.bspline;
+          anchorSegs = wire.outer.segs;
+          anchorPoly = wire.outer.poly;
+          faceWireAnchored = true;
+        }
+      }
       const radii0 = cands.map((c) => c.radius);
       const rGuess = radii0.length
         ? radii0.reduce((a, b) => a + b, 0) / radii0.length
         : bspline[0]!.radius;
       const wall = expandRingWall(anchor.segs, anchor.poly, rGuess, cands);
-      const shape = partialShape(cands, bspline, wall?.segs ?? null);
+      const mixedWhy = faceWireAnchored
+        ? mixedPartialWhy(loc, cands, anchorSegs) : null;
+      if (mixedWhy) {
+        claimRingCands(cands);
+        claimRingCands(bspline);
+        ambiguous(mixedWhy);
+        continue;
+      }
+      const shape = partialShape(cands, bspline,
+        faceWireAnchored ? anchorSegs : wall?.segs ?? null);
       if (shape === "multiple") {
         claimRingCands(cands);
         ambiguous(
@@ -14604,7 +14974,7 @@ async function classifySolid(
         const cyl = cands.find((c) => !c.sphere)!;
         const spheres = cands.filter((c) => c.sphere);
         const R = cyl.radius;
-        const meas = measureStraightPartial(loc, "island_top", anchor.segs, anchor.poly, cyl, spheres, R);
+        const meas = measureStraightPartial(loc, "island_top", anchorSegs, anchorPoly, cyl, spheres, R);
         if ("why" in meas) { ambiguous(meas.why); continue; }
         const wallBbox = segsBbox(meas.wallSegs);
         const wallCx = (wallBbox[0] + wallBbox[2]) / 2;
@@ -14618,13 +14988,18 @@ async function classifySolid(
         for (const p of pockets) {
           if (p === anchor.pocket || !p.poly.length) continue;
           if (!(p.z < anchor.topZ - R + 0.06)) continue;
-          if (!pointInPolygon(wallCx, wallCy, p.poly)) continue;
-          const pb = bboxOfPoly(p.poly);
+          // Containing floor boundary is its face wire
+          // when the floor is fragmented (rounded plan
+          // corners): clearance prices to the true
+          // pocket wall, not a fragment seam.
+          const floorPoly = faceWireOf(p)?.outer.poly ?? p.poly;
+          if (!pointInPolygon(wallCx, wallCy, floorPoly)) continue;
+          const pb = bboxOfPoly(floorPoly);
           if (wallBbox[0] < pb[0] - R - 0.15 || wallBbox[2] > pb[2] + R + 0.15 ||
               wallBbox[1] < pb[1] - R - 0.15 || wallBbox[3] > pb[3] + R + 0.15) continue;
           const gap = rayClearance(spanMid,
             { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
-            [p.poly]) - R;
+            [floorPoly]) - R;
           if (gap < clearance) {
             clearance = gap;
             containing = p;
@@ -14639,12 +15014,17 @@ async function classifySolid(
         }
         const height = anchor.topZ - containing.z;
         const notes: string[] = [];
+        if (faceWireAnchored && wire) {
+          notes.push(
+            `face-wire anchor (${wire.fragments.length} coplanar top fragments merged)`);
+        }
         if (anchor.pocket && !anchor.pocket.suppressed) {
           notes.push("island-top clearing pocket stands (stock above the island top face)");
         }
         let tangentStrips = 0;
         for (const q of pockets) {
           if (q === containing || q === anchor.pocket || q.suppressed || !q.poly.length) continue;
+          if (wire && wire.fragments.includes(q)) continue;
           if (Math.abs(q.z - (anchor.topZ - R)) > 0.06) continue;
           const qb = bboxOfPoly(q.poly);
           if (qb[0] < wallBbox[0] - 0.15 || qb[2] > wallBbox[2] + 0.15 ||
@@ -14674,13 +15054,22 @@ async function classifySolid(
           `top Z ${fmt(anchor.topZ)}, island height ${fmt(height)} mm, ` +
           `pocket-wall clearance ${fmt(clearance)} mm` +
           (notes.length ? `, ${notes.join(", ")}` : "");
-        disposePartialSpan({
+        const flown = disposePartialSpan({
           edge: "island_top", loc, R, span: meas.span,
-          segs: anchor.segs, poly: anchor.poly, cands, measured,
+          segs: anchorSegs, poly: anchorPoly, cands, measured,
           clearance, heightMm: height,
           startDepthMm: zmax - anchor.topZ, floorZMm: anchor.topZ - R,
           layerBase: `ROUNDOVER_ISLAND_TOP_R${fmt(R)}`,
         });
+        if (flown && faceWireAnchored && wire && anchor.pocket) {
+          // One clearing outline stands for the whole
+          // top face (the face-wire loop itself).
+          anchor.pocket.segs = anchorSegs;
+          anchor.pocket.poly = anchorPoly;
+          anchor.pocket.inner = wire.inners.map((l) => l.segs);
+          anchor.pocket.innerPolys = wire.inners.map((l) => l.poly);
+          adoptFaceWire(wire, anchor.pocket);
+        }
         continue;
       }
       const R = ringRadius(loc, cands, bspline, wall?.segs ?? null);
