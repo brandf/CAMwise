@@ -400,11 +400,11 @@ describe("thread milling e2e (plate -> plan -> toolpaths -> gcode -> sim)", () =
       const planTm = chosenLayers(on.job)
         .find((l: Obj) => l.operation === "thread_milling");
       expect(planTm).toBeDefined();
-      expect(planTm.kind).toBe("thread-mill");
-      expect(planTm.note).toContain("M6x1.0");
+      expect(planTm!.kind).toBe("thread-mill");
+      expect(planTm!.note).toContain("M6x1.0");
       const tool = on.job.tool_plan.plans
         .find((p: Obj) => p.id === on.job.tool_plan.chosen)
-        .tools.find((t: Obj) => t.id === planTm.tool_id);
+        .tools.find((t: Obj) => t.id === planTm!.tool_id);
       expect(tool.kind).toBe("thread-mill");
       expect(tool.pitch_mm).toBeCloseTo(1, 3);
       expect(tool.reach_mm).toBeCloseTo(16, 3);
@@ -432,7 +432,7 @@ describe("thread milling e2e (plate -> plan -> toolpaths -> gcode -> sim)", () =
         rise += a.z - prev.z;
         prev = a;
       }
-      expect(rise).toBeCloseTo(14, 1); // depth 12 + runout pitch each end
+      expect(rise).toBeCloseTo(13, 1); // depth 12 + top runout pitch; bottom runout clamps at the part bottom (stock bottom), never below
       expect(ops[tmIdx]!.notes.join(" ")).toContain("M6x1.0");
 
       await cmdSim(on.ctx, { job_dir: on.out, verify: true });

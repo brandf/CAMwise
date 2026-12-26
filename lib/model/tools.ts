@@ -37,7 +37,7 @@
 // inconsistency) and T-slot heightAt misuse (programming error).
 import { CamwiseError } from "./errors.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -76,7 +76,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -113,6 +113,11 @@ export interface PlanToolEntry {
   corner_radius_mm?: number | null;
   /** Radius-bit form radius (v428radiusbitroute). */
   radius_mm?: number | null;
+  /** Thread-mill tooth pitch (v428threadmilling). */
+  pitch_mm?: number | null;
+  /** Thread-mill reach: tip to holder face
+   * (v428threadmilling). */
+  reach_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */
   angle_deg?: number | null;
   /** T-slot: neck diameter (the slot width), mm. */
@@ -249,6 +254,32 @@ export function makeFlatEndmill(diameterMm: number): ToolProfile {
   const R = d / 2;
   return {
     kind: "flat",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(_z: number): number {
+      return R;
+    },
+    heightAt(_r: number): number {
+      return 0;
+    },
+  };
+}
+
+/** Thread mill (v428threadmilling): single-form tooth
+ * at the tip — in the dexel model its envelope is the
+ * flat disc of its major diameter at the tip plane
+ * (the helical groove form itself is declared by the
+ * thread record, not the profile). Kind stays distinct
+ * so the sim matches the recorded tool, never a flat
+ * endmill substituted for it. Pitch/reach are record
+ * data validated at the plan seam. */
+export function makeThreadMill(diameterMm: number): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  return {
+    kind: "thread-mill",
     diameterMm: d,
     angleDeg: null,
     cornerRadiusMm: null,
@@ -576,6 +607,13 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a bull-nose with no corner_radius_mm recorded`);
       }
       return makeBullNose(dia, tool.corner_radius_mm);
+    }
+    case "thread-mill": {
+      if (typeof tool.pitch_mm !== "number" || !Number.isFinite(tool.pitch_mm) || tool.pitch_mm <= 0 ||
+          typeof tool.reach_mm !== "number" || !Number.isFinite(tool.reach_mm) || tool.reach_mm <= 0) {
+        throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a thread-mill with no pitch_mm/reach_mm recorded`);
+      }
+      return makeThreadMill(dia);
     }
     case "radius-bit": {
       if (typeof tool.radius_mm !== "number") {

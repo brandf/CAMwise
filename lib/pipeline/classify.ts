@@ -150,8 +150,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, InlayPairConfig, ResolvedConfig, RoundoverFlyConfig, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, InlayPairConfig, ResolvedConfig, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -286,6 +286,11 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config dogbone_relief
    * in classifySolids. */
   dogboneRelief?: DogboneReliefConfig | null;
+  /** Internal thread milling (v428threadmilling): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * thread_milling in classifySolids. */
+  threadMilling?: ThreadMillingConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -10954,6 +10959,326 @@ async function classifySolid(
     }
   }
 
+  // ---- internal thread milling (v428threadmilling):
+  // opt-in only (config thread_milling.fly=true with a
+  // named metric thread; default off leaves every
+  // flag/layer byte-identical, threading unnamed). The
+  // census reads the drilled holes measured from the
+  // solid (dia/depth/thru-blind/axis): a hole matching
+  // the tap-drill dia (major - pitch) within tolerance
+  // flies a helical pass only with a recorded config/
+  // crib thread mill whose pitch matches, dia enters
+  // the hole, and reach covers the envelope bottom —
+  // tool data never invented. A countersink cone on the
+  // same hole starts the thread where the cone dia
+  // reaches the major (the cone flies on its own layer,
+  // never double-flown); a counterbore, pocket-floor or
+  // bottom opening, oversize/undersize hole, shallow
+  // blind hole, blind hole without runout clearance,
+  // profile-edge/neighbour clearance, or a modeled
+  // freeform (helical thread) face is named not flown /
+  // ambiguous with the binding reason + remedy, and the
+  // drill-only output stands.
+  interface ThreadDetection {
+    cx: number;
+    cy: number;
+    record: ThreadMillingRecord;
+    layerName: string;
+  }
+  const threadDetections: ThreadDetection[] = [];
+  if (opts.threadMilling?.fly) {
+    const flyCfg = opts.threadMilling;
+    const spec = parseThreadSpec(flyCfg.thread);
+    if (!spec) {
+      flags.push(
+        `thread_milling_not_flown: thread spec ${JSON.stringify(flyCfg.thread)} is not a metric ` +
+          `M<major>x<pitch> spec — NOT FLOWN: name the thread with its pitch ` +
+          `(e.g. "M6x1.0") in config thread_milling.thread; the drilled holes stand`,
+      );
+    } else {
+      const tolHole = flyCfg.hole_tolerance_mm ?? 0.15;
+      const majorR = spec.major_dia_mm / 2;
+      const notFlown = (measured: string, why: string): void => {
+        flags.push(
+          `thread_milling_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `the drill-only output stands (hand tap the ${spec.thread} thread after the CNC cut)`,
+        );
+      };
+      for (const h of holes) {
+        // Candidate window: holes near the tap-drill size
+        // are dispositioned by name; unrelated holes
+        // (clearance, counterbore) are untouched.
+        if (Math.abs(h.dia - spec.minor_dia_mm) > Math.max(1.5 * spec.pitch_mm, 1.5)) continue;
+        // A wider coaxial hole over a matching hole is
+        // its counterbore, dispositioned on that hole —
+        // never re-named oversize here.
+        const coaxial = holes.filter(
+          (o) => o !== h &&
+            Math.abs(o.cx - h.cx) < 0.05 && Math.abs(o.cy - h.cy) < 0.05,
+        );
+        if (coaxial.some((o) =>
+          o.dia < h.dia && Math.abs(o.dia - spec.minor_dia_mm) <= tolHole)) continue;
+        const measured =
+          `${spec.thread} candidate hole D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) ` +
+          `Z ${fmt(h.z0)}..${fmt(h.z1)} (${h.kind})`;
+        if (Math.abs(h.dia - spec.minor_dia_mm) > tolHole) {
+          notFlown(measured,
+            h.dia > spec.minor_dia_mm
+              ? `oversize hole: D${fmt(h.dia)} exceeds the ${spec.thread} tap-drill ` +
+                `D${fmt(spec.minor_dia_mm)} (major D${fmt(spec.major_dia_mm)}) by more than ` +
+                `${fmt(tolHole)} mm — the thread crest is already removed; remodel/drill ` +
+                `the hole at the tap-drill dia or hand tap a larger thread`
+              : `undersize hole: D${fmt(h.dia)} is below the ${spec.thread} tap-drill ` +
+                `D${fmt(spec.minor_dia_mm)} by more than ${fmt(tolHole)} mm — drill the ` +
+                `hole to the tap-drill dia before thread milling`);
+          continue;
+        }
+        // Countersink cone on the same axis (measured,
+        // whether or not the countersink layer flies).
+        const cone = nonprismInfo.find((info) => {
+          if (info.kind !== "taper") return false;
+          const cx = info.cx ?? info.face.center.x;
+          const cy = info.cy ?? info.face.center.y;
+          const z1 = info.z1 ?? info.face.bbox.zmax;
+          const ax = info.axis;
+          return Math.abs(cx - h.cx) < 0.05 && Math.abs(cy - h.cy) < 0.05 &&
+            Math.abs(z1 - zmax) <= 0.06 &&
+            !!ax && Math.abs(Math.abs(ax[2]!) - 1.0) <= 1e-3;
+        });
+        let csTopDia = 0;
+        let csDepth = 0;
+        let startDepth = 0;
+        if (cone) {
+          const z0 = cone.z0 ?? cone.face.bbox.zmin;
+          const z1 = cone.z1 ?? cone.face.bbox.zmax;
+          const fb = cone.face.bbox;
+          csTopDia = Math.max(fb.xmax - fb.xmin, fb.ymax - fb.ymin);
+          csDepth = z1 - z0;
+          const tanHalf = Math.tan(((cone.semiAngleDeg ?? 0) * Math.PI) / 180);
+          if (!(tanHalf > 0) || csTopDia <= spec.major_dia_mm) {
+            notFlown(measured,
+              `countersink cone top D${fmt(csTopDia)} depth ${fmt(csDepth)} mm on the same hole ` +
+                `does not clear the ${spec.thread} major D${fmt(spec.major_dia_mm)} — the groove ` +
+                `would cut through the cone; enlarge the countersink past the major dia or hand tap`);
+            continue;
+          }
+          // Thread top where the cone dia reaches major.
+          startDepth = (csTopDia / 2 - majorR) / tanHalf;
+        }
+        const counterbore = coaxial.find((o) =>
+          o.dia > h.dia && Math.abs(o.z1 - zmax) < 0.05 && o.z0 > h.z0 + 0.05);
+        if (counterbore) {
+          notFlown(measured,
+            `flat counterbore D${fmt(counterbore.dia)} depth ${fmt(zmax - counterbore.z0)} mm ` +
+              `over the hole — thread milling under a counterbore is not flown from the top ` +
+              `setup; thread before counterboring or hand tap`);
+          continue;
+        }
+        // Hole kind/depth from the top face. A blind hole
+        // under a countersink cone censuses internal (its
+        // cylinder stops at the cone narrow end); with
+        // the cone measured it is a blind top hole.
+        let holeKind: "thru" | "blind" | null = null;
+        let holeDepth = 0;
+        if (h.kind === "thru") {
+          holeKind = "thru";
+          holeDepth = thickness;
+        } else if (h.kind === "blind_top" ||
+            (cone && h.kind === "internal" && h.z0 > zmin + 0.05)) {
+          holeKind = "blind";
+          holeDepth = zmax - h.z0;
+        }
+        if (holeKind === null) {
+          notFlown(measured,
+            h.kind === "blind_bottom"
+              ? `the hole opens on the bottom face — thread milling flies from the top ` +
+                `setup only (side-B thread milling is not flown); flip the part or hand tap`
+              : `the hole opens on an intermediate face (pocket floor / internal) — ` +
+                `thread milling flies top-face holes only; hand tap after the CNC cut`);
+          continue;
+        }
+        // Modeled helical thread / freeform face on the
+        // hole wall: measured, never guessed — the solid
+        // already carries thread form this pass would
+        // re-cut blind.
+        const freeform = nonprismInfo.find((info) =>
+          info.kind === "freeform" &&
+          h.cx >= info.face.bbox.xmin - 0.05 && h.cx <= info.face.bbox.xmax + 0.05 &&
+          h.cy >= info.face.bbox.ymin - 0.05 && h.cy <= info.face.bbox.ymax + 0.05 &&
+          info.face.bbox.zmax > h.z0 + 0.05 && info.face.bbox.zmin < h.z1 - 0.05);
+        if (freeform) {
+          flags.push(
+            `thread_milling_ambiguous: ${measured} — a modeled freeform/helical face ` +
+              `spans the hole wall (Z ${fmt(freeform.face.bbox.zmin)}..${fmt(freeform.face.bbox.zmax)}); ` +
+              `the solid already carries thread form, measured not guessed — no thread ` +
+              `layer proposed (named, not guessed; opt out with config thread_milling.fly=false)`,
+          );
+          continue;
+        }
+        if (profilePoly.length &&
+            (!pointInPolygon(h.cx, h.cy, profilePoly) ||
+              distToPolyBoundary(h.cx, h.cy, profilePoly) < majorR + 0.5)) {
+          notFlown(measured,
+            `profile-edge clearance: the ${spec.thread} major disc R${fmt(majorR)} mm at ` +
+              `(${fmt(h.cx)},${fmt(h.cy)}) crosses or crowds the profile outline ` +
+              `(clearance ${fmt(distToPolyBoundary(h.cx, h.cy, profilePoly))} mm, need ` +
+              `${fmt(majorR + 0.5)} mm) — move the hole inward or hand tap`);
+          continue;
+        }
+        const neighbour = holes.find((o) =>
+          o !== h &&
+          Math.hypot(o.cx - h.cx, o.cy - h.cy) > 0.05 &&
+          Math.hypot(o.cx - h.cx, o.cy - h.cy) < majorR + o.dia / 2 + 0.5);
+        if (neighbour) {
+          notFlown(measured,
+            `neighbour hole D${fmt(neighbour.dia)} at (${fmt(neighbour.cx)},${fmt(neighbour.cy)}) ` +
+              `stands inside the ${spec.thread} major disc clearance — move the holes apart or hand tap`);
+          continue;
+        }
+        const available = holeDepth - startDepth;
+        const depth = flyCfg.thread_depth_mm ??
+          (holeKind === "thru" ? available : available - spec.pitch_mm - 0.5);
+        if (depth < 2 * spec.pitch_mm) {
+          notFlown(measured,
+            `shallow hole: thread depth ${fmt(depth)} mm is below two pitches ` +
+              `(${fmt(2 * spec.pitch_mm)} mm) for ${spec.thread} in a ${fmt(holeDepth)} mm ` +
+              `${holeKind} hole — deepen the hole or hand tap`);
+          continue;
+        }
+        if (holeKind === "thru" && depth > available + 0.01) {
+          notFlown(measured,
+            `named thread depth ${fmt(depth)} mm exceeds the through hole depth ` +
+              `${fmt(available)} mm from the thread top — name a depth within the part`);
+          continue;
+        }
+        if (holeKind === "blind" &&
+            startDepth + depth + spec.pitch_mm > holeDepth - 0.1) {
+          notFlown(measured,
+            `blind hole without clearance: thread depth ${fmt(depth)} mm plus one pitch ` +
+              `runout reaches ${fmt(startDepth + depth + spec.pitch_mm)} mm, past the blind ` +
+              `floor clearance at ${fmt(holeDepth - 0.1)} mm (hole depth ${fmt(holeDepth)} mm) — ` +
+              `name a shallower thread_depth_mm, deepen the hole, or hand tap`);
+          continue;
+        }
+        // Recorded thread mill only: config first, else
+        // the crib — one selection rule, never invented.
+        const needReach = startDepth + depth + spec.pitch_mm;
+        let tool: { dia: number; pitch: number; reach: number; source: string } | null = null;
+        let toolWhy: string | null = null;
+        if (typeof flyCfg.tool_dia_mm === "number" &&
+            typeof flyCfg.tool_pitch_mm === "number" &&
+            typeof flyCfg.tool_reach_mm === "number") {
+          const t = {
+            dia: flyCfg.tool_dia_mm, pitch: flyCfg.tool_pitch_mm,
+            reach: flyCfg.tool_reach_mm, source: "config",
+          };
+          if (Math.abs(t.pitch - spec.pitch_mm) > 0.01) {
+            toolWhy =
+              `config thread mill pitch ${fmt(t.pitch)} mm does not match the ` +
+              `${spec.thread} pitch ${fmt(spec.pitch_mm)} mm — name a ` +
+              `${fmt(spec.pitch_mm)} mm pitch thread mill in config ` +
+              `thread_milling.tool_* or the tool crib`;
+          } else if (t.dia >= h.dia || t.dia >= spec.major_dia_mm) {
+            toolWhy =
+              `config thread mill dia ${fmt(t.dia)} mm cannot enter the D${fmt(h.dia)} ` +
+              `hole / orbit inside the D${fmt(spec.major_dia_mm)} major — name a ` +
+              `smaller-diameter thread mill`;
+          } else if (t.reach < needReach) {
+            toolWhy =
+              `config thread mill reach ${fmt(t.reach)} mm does not cover the envelope ` +
+              `bottom ${fmt(needReach)} mm below the top face — name a longer-reach ` +
+              `thread mill`;
+          } else {
+            tool = t;
+          }
+        } else {
+          const cribTools = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "thread-mill" &&
+              typeof t.pitch_mm === "number" && typeof t.reach_mm === "number");
+          const fitting = cribTools
+            .filter((t) =>
+              Math.abs(t.pitch_mm! - spec.pitch_mm) <= 0.01 &&
+              t.dia_mm < h.dia && t.dia_mm < spec.major_dia_mm &&
+              t.reach_mm! >= needReach)
+            .sort((a, b) => b.dia_mm - a.dia_mm);
+          if (fitting.length) {
+            const t = fitting[0]!;
+            tool = {
+              dia: t.dia_mm, pitch: t.pitch_mm!, reach: t.reach_mm!,
+              source: `tool crib ${t.id}`,
+            };
+          } else if (cribTools.some((t) =>
+              Math.abs(t.pitch_mm! - spec.pitch_mm) <= 0.01 &&
+              t.dia_mm < h.dia && t.dia_mm < spec.major_dia_mm)) {
+            toolWhy =
+              `every crib thread mill matching the ${spec.thread} pitch has reach ` +
+              `below the envelope bottom ${fmt(needReach)} mm — record a longer-reach ` +
+              `thread mill in the crib or name one in config`;
+          } else if (cribTools.some((t) =>
+              Math.abs(t.pitch_mm! - spec.pitch_mm) <= 0.01)) {
+            toolWhy =
+              `every crib thread mill matching the ${spec.thread} pitch is too wide ` +
+              `to enter the D${fmt(h.dia)} hole — record a smaller-diameter thread ` +
+              `mill in the crib or name one in config`;
+          } else if (cribTools.length) {
+            toolWhy =
+              `no thread mill in the tool crib matches the ${spec.thread} pitch ` +
+              `${fmt(spec.pitch_mm)} mm (crib pitches ` +
+              `${cribTools.map((t) => fmt(t.pitch_mm!)).join("/")}) — record a matching ` +
+              `thread mill in the crib or name one in config thread_milling.tool_*`;
+          } else {
+            toolWhy =
+              `no thread mill named in config and none in the tool crib — name one ` +
+              `in config thread_milling.tool_dia_mm/tool_pitch_mm/tool_reach_mm or ` +
+              `record a TM<dia>P${fmt(spec.pitch_mm)} thread mill in the tool crib ` +
+              `(tool data is never invented)`;
+          }
+        }
+        if (tool === null) {
+          notFlown(measured, toolWhy ?? "no matching thread mill");
+          continue;
+        }
+        const turns = (depth + 2 * spec.pitch_mm) / spec.pitch_mm;
+        const record: ThreadMillingRecord = {
+          thread: spec.thread,
+          major_dia_mm: pyRound(spec.major_dia_mm, 3),
+          pitch_mm: pyRound(spec.pitch_mm, 3),
+          minor_dia_mm: pyRound(spec.minor_dia_mm, 3),
+          hole_dia_mm: pyRound(h.dia, 3),
+          hole_kind: holeKind,
+          hole_depth_mm: pyRound(holeDepth, 3),
+          start_depth_mm: pyRound(startDepth, 3),
+          thread_depth_mm: pyRound(depth, 3),
+          turns: pyRound(turns, 3),
+          tool_dia_mm: pyRound(tool.dia, 3),
+          tool_pitch_mm: pyRound(tool.pitch, 3),
+          tool_reach_mm: pyRound(tool.reach, 3),
+          tool_source: tool.source,
+          ...(cone
+            ? {
+                countersink_top_dia_mm: pyRound(csTopDia, 3),
+                countersink_depth_mm: pyRound(csDepth, 3),
+              }
+            : {}),
+        };
+        const layerName =
+          `THREAD_${spec.thread.toUpperCase().replace("×", "X")}_` +
+          `${holeKind === "thru" ? "THRU" : `BLIND${fmt(holeDepth)}`}_` +
+          `D${fmt(depth)}${startDepth > 0.001 ? `_START${fmt(startDepth)}` : ""}`;
+        threadDetections.push({ cx: h.cx, cy: h.cy, record, layerName });
+        flags.push(
+          `thread_milling_detected: ${spec.thread} internal thread in ${holeKind} hole ` +
+            `D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}), thread depth ${fmt(depth)} mm` +
+            `${startDepth > 0.001 ? ` from start depth ${fmt(startDepth)} mm below the countersink cone (cone top D${fmt(csTopDia)} depth ${fmt(csDepth)} mm flies on its own layer, never double-flown)` : ""} — ` +
+            `${layerName} layer proposed with thread mill dia ${fmt(tool.dia)} mm pitch ` +
+            `${fmt(tool.pitch)} mm reach ${fmt(tool.reach)} mm from ${tool.source}, ` +
+            `${fmt(turns)} helical turns after the drill and before the profile ` +
+            `(opt out with config thread_milling.fly=false)`,
+        );
+      }
+    }
+  }
+
   // ---- through-cut helpers (shared by top and bottom scans)
   const onHoleCircle = (x: number, y: number): boolean => {
     for (const h of holes) {
@@ -16218,7 +16543,7 @@ async function classifySolid(
       if (extra && extra.est) {
         const e0 = d.est;
         mergeLayerEstimate(e0, extra.est);
-        if (operation === "profile" || operation === "vcarve" || operation === "chamfer" || operation === "countersink" || operation === "roundover") {
+        if (operation === "profile" || operation === "vcarve" || operation === "chamfer" || operation === "countersink" || operation === "roundover" || operation === "thread_milling") {
           e0.loop_count = (e0.loop_count ?? 0) + 1;
         }
         if (operation === "pocket") {
@@ -17944,6 +18269,43 @@ async function classifySolid(
     );
   }
 
+  // Thread milling layers (v428threadmilling): major-
+  // diameter circles + hole-axis centres; the generator
+  // helices the recorded thread mill on each centre
+  // after the drill (and countersink), before the
+  // profile. Same-spec holes merge into one layer
+  // (centres append, est folds). floor_z is the thread
+  // bottom; the runout pitch below it rides the record.
+  for (const det of threadDetections) {
+    const rec = det.record;
+    const majorR = rec.major_dia_mm / 2;
+    addLayer(
+      det.layerName,
+      "thread_milling",
+      rec.start_depth_mm,
+      rec.thread_depth_mm,
+      [{ kind: "circle", c: { x: det.cx, y: det.cy }, r: majorR }],
+      {
+        centre: [pyRound(det.cx, 3), pyRound(det.cy, 3)],
+        diameter: pyRound(rec.major_dia_mm, 3),
+        floor_z: pyRound(zmax - rec.start_depth_mm - rec.thread_depth_mm, 3),
+        depth_total: pyRound(rec.start_depth_mm + rec.thread_depth_mm, 3),
+        est: {
+          area_mm2: Math.PI * majorR * majorR,
+          min_width_mm: pyRound(rec.major_dia_mm, 3),
+          depth_mm: pyRound(rec.thread_depth_mm, 3),
+          perimeter_mm: 2 * Math.PI * majorR,
+          bbox_mm: [
+            pyRound(det.cx - majorR, 3), pyRound(det.cy - majorR, 3),
+            pyRound(det.cx + majorR, 3), pyRound(det.cy + majorR, 3),
+          ],
+          loop_count: 1,
+          thread_milling: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -19432,6 +19794,7 @@ export async function classifySolids(
     countersinkFly: opts.countersinkFly ?? config.countersink_fly ?? null,
     roundoverFly: opts.roundoverFly ?? config.roundover_fly ?? null,
     dogboneRelief: opts.dogboneRelief ?? config.dogbone_relief ?? null,
+    threadMilling: opts.threadMilling ?? config.thread_milling ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

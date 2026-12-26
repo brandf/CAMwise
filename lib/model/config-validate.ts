@@ -76,6 +76,7 @@ import {
   validateToolOverride,
   type ToolCrib,
 } from "./tool_crib.ts";
+import { parseThreadSpec } from "./thread_milling.ts";
 import {
   validateChiploadOverrides,
   validateMachineLimits,
@@ -778,12 +779,16 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "thread_milling",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
 const CHAMFER_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg"]);
 const DOGBONE_KEYS = new Set(["fly", "style", "max_overcut_mm"]);
+const THREAD_MILLING_KEYS = new Set([
+  "fly", "thread", "tool_dia_mm", "tool_pitch_mm", "tool_reach_mm",
+  "thread_depth_mm", "hole_tolerance_mm",
+]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1407,6 +1412,65 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "thread_milling") {
+      // Internal thread milling (v428threadmilling):
+      // opt-in only, sibling of dogbone_relief. false =
+      // off; an object must name fly true/false and the
+      // metric thread spec (pitch always named — a bare
+      // major would guess a coarse pitch); a config
+      // thread mill names dia + pitch + reach together
+      // (a half-named tool invents tool data) — hostile
+      // values refuse by name, never clamped.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: thread_milling_invalid: 'thread_milling' must be false or an object {fly, thread, tool_dia_mm?, tool_pitch_mm?, tool_reach_mm?, thread_depth_mm?, hole_tolerance_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, THREAD_MILLING_KEYS, new Set(["fly", "thread"]), `${where}: thread_milling`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: thread_milling_fly_invalid: 'thread_milling.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if (parseThreadSpec(value["thread"]) === null) {
+          configFail(
+            `${where}: thread_milling_thread_invalid: 'thread_milling.thread' must be a metric thread spec "M<major>x<pitch>" (e.g. "M6x1.0", pitch always named), got ${JSON.stringify(value["thread"])}`,
+          );
+        }
+        const toolKeys = ["tool_dia_mm", "tool_pitch_mm", "tool_reach_mm"]
+          .filter((k) => k in value);
+        if (toolKeys.length !== 0 && toolKeys.length !== 3) {
+          configFail(
+            `${where}: thread_milling_tool_incomplete: 'thread_milling.tool_dia_mm', 'tool_pitch_mm' and 'tool_reach_mm' must be named together (a half-named thread mill would invent tool data)`,
+          );
+        }
+        for (const k of toolKeys) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: thread_milling_tool_invalid: 'thread_milling.${k}' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("thread_depth_mm" in value) {
+          const t = value["thread_depth_mm"];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: thread_milling_depth_invalid: 'thread_milling.thread_depth_mm' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("hole_tolerance_mm" in value) {
+          const t = value["hole_tolerance_mm"];
+          if (!isNum(t) || t < 0 || t > 0.5) {
+            configFail(
+              `${where}: thread_milling_hole_tolerance_invalid: 'thread_milling.hole_tolerance_mm' must be a number in [0, 0.5], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1622,6 +1686,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["dogbone_relief"] !== undefined) {
     config.dogbone_relief = validated["dogbone_relief"] as RunConfig["dogbone_relief"];
+  }
+  if (validated["thread_milling"] !== undefined) {
+    config.thread_milling = validated["thread_milling"] as RunConfig["thread_milling"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -1937,6 +2004,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.dogbone_relief.fly
   ) {
     base.dogbone_relief = { ...prefs.dogbone_relief };
+  }
+  // Internal thread milling (v428threadmilling): same
+  // opt-in resolution as dogbone_relief — config file
+  // wins over preferences, absent carries no key.
+  const fileThread = file?.thread_milling;
+  if (fileThread !== undefined) {
+    if (fileThread !== false && fileThread.fly) {
+      base.thread_milling = { ...fileThread };
+    }
+  } else if (
+    prefs?.thread_milling !== undefined &&
+    prefs.thread_milling !== false &&
+    prefs.thread_milling.fly
+  ) {
+    base.thread_milling = { ...prefs.thread_milling };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

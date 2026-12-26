@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus } from "../geometry/index.ts";
 import { mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
-import type { BottomOutline } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord } from "../model/index.ts";
+import type { BottomOutline, ThreadMillingRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -202,6 +202,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile relief record: the sim fails
    * the layer by this name, never guesses a disc. */
   dogbone_hostile?: string;
+  /** Internal thread milling (v428threadmilling): the
+   * validated est.thread_milling record on a thread
+   * layer — named thread, measured hole, thread
+   * start/depth/turns, recorded thread mill. The layer
+   * loops are the major-diameter circles; z_top_mm is
+   * the thread top and z_bottom_mm the thread bottom
+   * (runout pitch below rides the record). Absent when
+   * the record is missing/hostile (the sim then fails
+   * the layer by name, never guesses). */
+  thread_milling?: ThreadMillingRecord;
 };
 
 export type LoadedJobGeometry = {
@@ -550,6 +560,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         included_angle_deg?: unknown; apex_depth_mm?: unknown;
         edge?: unknown; opening_z_mm?: unknown;
       };
+      thread_milling?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -905,6 +916,20 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
           ...(roPartial ? { partial: roPartial } : {}),
         }
       : undefined;
+    // Thread milling record plausibility
+    // (v428threadmilling): the shared record validation
+    // (spec/hole/tool/depth consistency — a hostile
+    // over-deep/over-wide/pitch-mismatched record is no
+    // record, sim fails by name) plus the layer's own
+    // start/cut depths matching the record.
+    const tmChecked = jl.operation === "thread_milling"
+      ? validateThreadMillingRecord(est?.thread_milling)
+      : null;
+    const threadRec = tmChecked && "record" in tmChecked &&
+        Math.abs(startDepth - tmChecked.record.start_depth_mm) <= 0.01 &&
+        Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01
+      ? tmChecked.record
+      : undefined;
     const pairJob = job.inlay_pair_job as { role?: unknown } | undefined;
     const inlayPlug =
       pairJob?.role === "plug" && est?.inlay_pair?.role === "male";
@@ -1011,6 +1036,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(roundoverRec ? { roundover: roundoverRec } : {}),
       ...(dogboneRec ? { dogbone: dogboneRec } : {}),
       ...(dogboneHostile ? { dogbone_hostile: dogboneHostile } : {}),
+      ...(threadRec ? { thread_milling: threadRec } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

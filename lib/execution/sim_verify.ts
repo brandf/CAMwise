@@ -699,6 +699,22 @@ export function fillCountersink(
   }
 }
 
+/** Fill a flown thread milling groove into F
+ * (v428threadmilling): the declared helical groove
+ * envelope is the disc to the major radius floored at
+ * the runout bottom (one pitch below the thread
+ * bottom) — derived from the validated record, never
+ * the moves, so a generator orbit/depth error still
+ * reads as gouge/uncut. Inside the hole radius the
+ * drill fill owns below; the annulus between hole and
+ * major is exactly the groove material. */
+export function fillThreadMilling(
+  grid: DexelGrid, F: Float32Array, cx: number, cy: number,
+  majorDiaMm: number, envelopeBottomMm: number,
+): void {
+  fillDisc(grid, F, cx, cy, majorDiaMm / 2, envelopeBottomMm, true);
+}
+
 /** Fill a flown roundover into F
  * (v428roundoverfly outer, v428pocketholeroundover
  * internal): on the wall side of the contour,
@@ -2069,6 +2085,65 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             });
             if (!res.probes) res.note = "no probe point fits (countersink annulus too narrow)";
+          }
+        } else if (op === "thread_milling") {
+          // Flown thread milling (v428threadmilling):
+          // the intended surface is the declared helical
+          // groove envelope (fillThreadMilling, from the
+          // validated record + plan tool — never the
+          // moves). Probes sit mid-annulus against the
+          // envelope bottom (clamped at the part bottom
+          // for a through thread). A missing record/tool
+          // fails by name rather than passing uncut.
+          const rec = jl.thread_milling;
+          const tmEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "thread-mill";
+          });
+          const tool = tmEntry ? tools.get(tmEntry.tool_id) : undefined;
+          if (!rec) {
+            fail("thread_milling_record_missing", `thread_milling layer ${jl.layer} carries no usable est.thread_milling record`);
+          } else if (!tmEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("thread_milling_tool_mismatch", `layer ${jl.layer} thread record names a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
+          } else {
+            const zThreadTop = tmEntry.z_top_mm;
+            const envelopeBottom = zThreadTop - rec.thread_depth_mm - rec.pitch_mm;
+            const partBottom = zThreadTop + rec.start_depth_mm - rec.hole_depth_mm;
+            // The helical groove floor varies by up to one
+            // pitch around the circumference at the runout,
+            // so probes accept within one pitch of the
+            // envelope bottom (an uncut groove still fails
+            // by the full thread depth).
+            const expFloor = Math.max(envelopeBottom, partBottom) + rec.pitch_mm;
+            jl.loops.forEach((loop, li) => {
+              if (!loop.closed || skipped.has(li)) return;
+              const pts = loopPtsFineList[li]!;
+              let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+              for (const q of pts) {
+                xLo = Math.min(xLo, q.x); xHi = Math.max(xHi, q.x);
+                yLo = Math.min(yLo, q.y); yHi = Math.max(yHi, q.y);
+              }
+              const cx = (xLo + xHi) / 2;
+              const cy = (yLo + yHi) / 2;
+              fillThreadMilling(grid, F, cx, cy, rec.major_dia_mm, envelopeBottom);
+              const rMid = (rec.hole_dia_mm / 2 + rec.major_dia_mm / 2) / 2;
+              for (let k = 0; k < 8; k++) {
+                const a = (k * Math.PI) / 4;
+                const p = { x: cx + rMid * Math.cos(a), y: cy + rMid * Math.sin(a) };
+                const h = heightAt(grid, p.x, p.y);
+                res.probes++;
+                if (h > expFloor + tol) {
+                  res.failed++;
+                  if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+                  if (process.env.SIM_VERIFY_DEBUG) {
+                    console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                  }
+                }
+              }
+            });
+            if (!res.probes) res.note = "no probe point fits (thread annulus too narrow)";
+            else res.note = `thread_milling: ${rec.thread} groove envelope to major D${rec.major_dia_mm} declared from the validated record`;
           }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended

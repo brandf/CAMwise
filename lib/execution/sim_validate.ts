@@ -2047,6 +2047,68 @@ export function buildStockOverlay(
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
+    } else if (l.operation === "thread_milling") {
+      // Thread milling (v428threadmilling): the
+      // declared helical groove envelope (disc to the
+      // major radius, floored one pitch below the
+      // thread bottom) from the validated record —
+      // never the moves. No record = no void: the
+      // flown groove then reads as unexpected removal.
+      const rec = l.thread_milling;
+      if (rec) {
+        const topMm = l.z_top_mm;
+        const envelopeBottom = topMm - rec.thread_depth_mm - rec.pitch_mm;
+        const majorR = rec.major_dia_mm / 2;
+        const centres = l.loops.map((loop) => {
+          const pts = loopPoints(loop);
+          let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+          for (const q of pts) {
+            xLo = Math.min(xLo, q.x); xHi = Math.max(xHi, q.x);
+            yLo = Math.min(yLo, q.y); yHi = Math.max(yHi, q.y);
+          }
+          return { x: (xLo + xHi) / 2, y: (yLo + yHi) / 2 };
+        });
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const c of centres) {
+          minX = Math.min(minX, c.x - majorR); maxX = Math.max(maxX, c.x + majorR);
+          minY = Math.min(minY, c.y - majorR); maxY = Math.max(maxY, c.y + majorR);
+        }
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const m = new Uint8Array(nx * ny);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (centres.some((c) => Math.hypot(cx - c.x, cy - c.y) <= majorR)) {
+              m[j * nx + i] = 1;
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        // The helical ridge: groove floor varies up to
+        // one pitch around the circumference at the
+        // runout, so material above the envelope floor
+        // up to one pitch is the decomposed thread
+        // ridge residual, counted not FAIL. Above that
+        // cap it is genuine extra (uncut groove).
+        const bboxW = vi1 - vi0 + 1;
+        const expectedExtraAt = new Float32Array(bboxW * (vj1 - vj0 + 1))
+          .fill(rec.pitch_mm);
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: envelopeBottom,
+          hiMm: topMm + rec.pitch_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          expectedExtraAt,
+          expectedExtraLabel: "thread helical ridge residual",
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
     } else if (l.operation === "roundover") {
       // Flown roundover (v428roundoverfly top,
       // v428bottomedgesideb bottom,

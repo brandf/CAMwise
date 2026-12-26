@@ -154,6 +154,32 @@ export interface DogboneReliefConfig {
   max_overcut_mm?: number;
 }
 
+/** Internal thread milling (v428threadmilling):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the drilled hole stands, threading
+ * unnamed hand-tap work). fly=true with a named metric
+ * thread (e.g. "M6x1.0" — pitch always named, never a
+ * guessed coarse pitch) asks the classifier to census
+ * holes matching the tap-drill diameter and fly a
+ * helical thread-mill pass. The thread mill is NEVER
+ * invented: name it here (tool_dia_mm + tool_pitch_mm
+ * + tool_reach_mm together) or record a thread-mill in
+ * the tool crib; with neither, thread_milling_not_flown.
+ * thread_depth_mm names the full thread depth (absent =
+ * through the part, or the blind depth less runout
+ * clearance); hole_tolerance_mm names how far the
+ * drilled hole may sit from the tap-drill diameter
+ * (default 0.15). */
+export interface ThreadMillingConfig {
+  fly: boolean;
+  thread: string;
+  tool_dia_mm?: number;
+  tool_pitch_mm?: number;
+  tool_reach_mm?: number;
+  thread_depth_mm?: number;
+  hole_tolerance_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -424,6 +450,12 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * inside corners + flies relief with the planned tool. */
   dogbone_relief?: DogboneReliefConfig | false;
+  /** Internal thread milling opt-in
+   * (v428threadmilling): absent/false = prior
+   * classification byte-identical; {fly:true, thread}
+   * censuses tap-drill holes + flies with a config/crib
+   * thread mill. */
+  thread_milling?: ThreadMillingConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -652,6 +684,10 @@ export interface RunConfig {
    * (v428dogbonerelief), same shape as
    * Preferences.dogbone_relief. */
   dogbone_relief?: DogboneReliefConfig | false;
+  /** Internal thread milling opt-in
+   * (v428threadmilling), same shape as
+   * Preferences.thread_milling. */
+  thread_milling?: ThreadMillingConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -758,6 +794,11 @@ export interface ResolvedConfig {
    * byte-identical. Default stays OFF (relief removes
    * material beyond the model). */
   dogbone_relief?: DogboneReliefConfig;
+  /** Internal thread milling (v428threadmilling):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  thread_milling?: ThreadMillingConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

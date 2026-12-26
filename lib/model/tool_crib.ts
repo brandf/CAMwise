@@ -133,6 +133,14 @@ export interface ToolCribEntry {
    * dia_mm is the major diameter and must exceed
    * 2*radius_mm). */
   radius_mm?: number | null;
+  /** Thread-mill tooth pitch (v428threadmilling,
+   * required for kind thread-mill, must match the
+   * P<pitch> in the TM id). */
+  pitch_mm?: number | null;
+  /** Thread-mill reach, tip to holder face
+   * (v428threadmilling, required for kind
+   * thread-mill — reach is never invented). */
+  reach_mm?: number | null;
 }
 
 /** The crib file: {version, tools[]}. */
@@ -204,6 +212,7 @@ const DIA_TOLERANCE_MM = 0.01;
 const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
   "corner_radius_mm", "angle_deg", "radius_mm", "holder",
+  "pitch_mm", "reach_mm",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
@@ -240,13 +249,14 @@ function checkKeys(
 /** The id forms a crib entry may carry, by kind. Returns the
  * diameter encoded in the id plus the kind-specific parameter
  * (bull-nose corner radius / V-bit angle) when present. */
-const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm" | "angle_deg" | "radius_mm" }[] = [
+const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm" | "angle_deg" | "radius_mm" | "pitch_mm" }[] = [
   { re: /^EM(\d+\.\d+)$/, kind: "endmill" },
   { re: /^D(\d+\.\d+)$/, kind: "drill" },
   { re: /^BN(\d+\.\d+)$/, kind: "ball-nose" },
   { re: /^BR(\d+\.\d+)R(\d+\.\d+)$/, kind: "bull-nose", param: "corner_radius_mm" },
   { re: /^VB(\d+(?:\.\d+)?)-(\d+\.\d+)$/, kind: "v-bit", param: "angle_deg" },
   { re: /^RB(\d+\.\d+)R(\d+\.\d+)$/, kind: "radius-bit", param: "radius_mm" },
+  { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
 ];
 
 function parseToolId(
@@ -268,7 +278,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit) or RB<dia>R<radius> (radius-bit), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit) or TM<dia>P<pitch> (thread-mill), e.g. EM6.35`,
   );
 }
 
@@ -388,6 +398,18 @@ export function validateToolCribEntry(
     }
   } else if ("radius_mm" in entry && entry["radius_mm"] !== null && entry["radius_mm"] !== undefined) {
     fail(`${where}: tool ${toolId}: 'radius_mm' is a radius-bit property — a ${expectedKind} has no form radius`);
+  }
+  if (expectedKind === "thread-mill") {
+    const reach = entry["reach_mm"];
+    if (!(isNum(reach) && reach > 0)) {
+      fail(`${where}: tool ${toolId}: 'reach_mm' is required for a thread-mill crib entry (tip to holder face — reach is never invented)`);
+    }
+  } else {
+    for (const k of ["pitch_mm", "reach_mm"] as const) {
+      if (k in entry && entry[k] !== null && entry[k] !== undefined) {
+        fail(`${where}: tool ${toolId}: '${k}' is a thread-mill property — a ${expectedKind} has no thread pitch/reach`);
+      }
+    }
   }
   if ("flute" in entry) {
     const flute = entry["flute"];

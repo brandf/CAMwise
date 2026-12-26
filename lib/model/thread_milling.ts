@@ -1,0 +1,243 @@
+// Internal thread milling (v428threadmilling) — one
+// definition of the thread spec, the measured record,
+// and its validation, consumed by the classifier, the
+// planner, the generator, and the sim alike. Never fork
+// these rules: a record the classifier emits is exactly
+// the record the generator flies and the sim declares,
+// and a hostile record (over-deep past a blind floor,
+// over-wide past the measured hole, pitch/tool
+// mismatch) is no record everywhere — named, never
+// guessed.
+//
+// Thread geometry (ISO metric internal, single-start,
+// right-hand): major_dia is the nominal M size, pitch
+// the named pitch, minor_dia the tap-drill diameter
+// (major - pitch) the drilled hole must match within
+// tolerance. The helical groove envelope the sim
+// declares is the disc to the major diameter down to
+// one pitch below the thread bottom (the lead-in
+// runout); the generator helices one pitch per
+// revolution from that runout bottom to one pitch
+// above the thread top, orbit radius
+// (major - tool dia)/2 so the tool edge reaches the
+// major radius exactly.
+
+export interface ThreadSpec {
+  /** Canonical "M<major>x<pitch>" as named. */
+  thread: string;
+  major_dia_mm: number;
+  pitch_mm: number;
+  /** Tap-drill (nominal minor) diameter: major - pitch. */
+  minor_dia_mm: number;
+}
+
+/** Parse an ISO metric thread spec "M6x1.0" (also
+ * "M6×1", "M6X1.00"). Null on anything else — imperial
+ * TPI, a bare major with no pitch (coarse pitch is
+ * never guessed), a pitch that leaves no minor
+ * diameter, or magnitudes no thread mill flies. */
+export function parseThreadSpec(value: unknown): ThreadSpec | null {
+  if (typeof value !== "string") return null;
+  const m = /^M(\d+(?:\.\d+)?)[xX×](\d+(?:\.\d+)?)$/.exec(value.trim());
+  if (!m) return null;
+  const major = Number.parseFloat(m[1]!);
+  const pitch = Number.parseFloat(m[2]!);
+  if (!Number.isFinite(major) || !Number.isFinite(pitch)) return null;
+  if (major < 1 || major > 100) return null;
+  if (pitch < 0.1 || pitch > 10) return null;
+  // The groove depth is ~0.54*pitch per side; a pitch
+  // at/above the major leaves no minor diameter and no
+  // hole a thread mill enters.
+  if (pitch >= major) return null;
+  const minor = major - pitch;
+  if (minor < 0.5) return null;
+  return {
+    thread: value.trim(),
+    major_dia_mm: major,
+    pitch_mm: pitch,
+    minor_dia_mm: minor,
+  };
+}
+
+/** The measured thread record on a THREAD layer
+ * (est.thread_milling). Every field is measured from
+ * the solid or recorded tool data — never invented. */
+export interface ThreadMillingRecord {
+  thread: string;
+  major_dia_mm: number;
+  pitch_mm: number;
+  minor_dia_mm: number;
+  /** Measured drilled hole diameter. */
+  hole_dia_mm: number;
+  hole_kind: "thru" | "blind";
+  /** Hole depth from the top face (thru = thickness). */
+  hole_depth_mm: number;
+  /** Thread top below the top face (countersink cone
+   * intersection; 0 at the face). */
+  start_depth_mm: number;
+  /** Full thread depth from the thread top. */
+  thread_depth_mm: number;
+  /** Helical revolutions flown, runout included:
+   * (thread_depth + 2*pitch) / pitch. */
+  turns: number;
+  tool_dia_mm: number;
+  tool_pitch_mm: number;
+  tool_reach_mm: number;
+  tool_source: string;
+  /** Countersink on the same hole, when measured: the
+   * cone is flown by its own layer, never double-flown
+   * by the thread pass. */
+  countersink_top_dia_mm?: number;
+  countersink_depth_mm?: number;
+}
+
+const finite = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
+
+/** Validate a stored thread record. Returns the record
+ * or an error sentence naming the defect. Consistency
+ * is exact: spec parses and matches major/pitch/minor,
+ * hole matches the tap-drill within the recorded
+ * tolerance window (0.5 mm absolute cap — a wider
+ * claim is hostile), tool pitch equals thread pitch,
+ * tool enters the hole and orbits inside the major,
+ * reach covers the envelope bottom, thread depth fits
+ * the hole (blind: depth + pitch runout stays above
+ * the floor; thru: depth within the thickness), turns
+ * is the derived helix count. */
+export function validateThreadMillingRecord(
+  raw: unknown,
+): { record: ThreadMillingRecord } | { error: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { error: "no est.thread_milling record" };
+  }
+  const r = raw as Record<string, unknown>;
+  const spec = parseThreadSpec(r.thread);
+  if (!spec) {
+    return { error: `thread spec ${JSON.stringify(r.thread)} is not a metric M<major>x<pitch> spec` };
+  }
+  for (const key of [
+    "major_dia_mm", "pitch_mm", "minor_dia_mm", "hole_dia_mm",
+    "hole_depth_mm", "start_depth_mm", "thread_depth_mm", "turns",
+    "tool_dia_mm", "tool_pitch_mm", "tool_reach_mm",
+  ] as const) {
+    if (!finite(r[key])) return { error: `${key} is not a finite number` };
+  }
+  const major = r.major_dia_mm as number;
+  const pitch = r.pitch_mm as number;
+  const minor = r.minor_dia_mm as number;
+  const holeDia = r.hole_dia_mm as number;
+  const holeDepth = r.hole_depth_mm as number;
+  const start = r.start_depth_mm as number;
+  const depth = r.thread_depth_mm as number;
+  const turns = r.turns as number;
+  const toolDia = r.tool_dia_mm as number;
+  const toolPitch = r.tool_pitch_mm as number;
+  const toolReach = r.tool_reach_mm as number;
+  if (Math.abs(major - spec.major_dia_mm) > 0.01 ||
+      Math.abs(pitch - spec.pitch_mm) > 0.01 ||
+      Math.abs(minor - spec.minor_dia_mm) > 0.01) {
+    return {
+      error:
+        `major/pitch/minor D${major}x${pitch}/D${minor} do not match the ` +
+        `${spec.thread} spec (D${spec.major_dia_mm}x${spec.pitch_mm}/D${spec.minor_dia_mm})`,
+    };
+  }
+  if (r.hole_kind !== "thru" && r.hole_kind !== "blind") {
+    return { error: `hole_kind ${JSON.stringify(r.hole_kind)} is not thru/blind` };
+  }
+  if (!(holeDia > 0) || Math.abs(holeDia - minor) > 0.5) {
+    return {
+      error:
+        `hole dia D${holeDia} is not the ${spec.thread} tap-drill ` +
+        `D${minor} (oversize/undersize hole — the groove would not form the thread)`,
+    };
+  }
+  if (!(holeDepth > 0) || holeDepth > 1000) {
+    return { error: `hole depth ${holeDepth} mm is not a measured hole depth` };
+  }
+  if (start < 0 || start > holeDepth) {
+    return { error: `start depth ${start} mm is outside the hole depth ${holeDepth} mm` };
+  }
+  if (!(depth >= 2 * pitch) || depth > 1000) {
+    return { error: `thread depth ${depth} mm is below two pitches (${2 * pitch} mm) — no full thread forms` };
+  }
+  if (r.hole_kind === "blind" && start + depth + pitch > holeDepth - 0.1) {
+    return {
+      error:
+        `thread depth ${depth} mm from start ${start} mm plus one pitch ` +
+        `runout reaches ${start + depth + pitch} mm, past the blind hole ` +
+        `floor at ${holeDepth} mm — over-deep record, the tool would gouge the floor`,
+    };
+  }
+  if (r.hole_kind === "thru" && start + depth > holeDepth + 0.01) {
+    return {
+      error:
+        `thread depth ${depth} mm from start ${start} mm exceeds the ` +
+        `through hole depth ${holeDepth} mm — over-deep record`,
+    };
+  }
+  if (Math.abs(toolPitch - pitch) > 0.01) {
+    return {
+      error:
+        `tool pitch ${toolPitch} mm does not match the ${spec.thread} ` +
+        `pitch ${pitch} mm — pitch mismatch, the groove would cross-thread`,
+    };
+  }
+  if (!(toolDia > 0) || toolDia >= holeDia || toolDia >= major) {
+    return {
+      error:
+        `tool dia ${toolDia} mm cannot enter the D${holeDia} hole / orbit ` +
+        `inside the D${major} major — diameter mismatch`,
+    };
+  }
+  if (!(toolReach > 0) || toolReach < start + depth + pitch - 0.01) {
+    return {
+      error:
+        `tool reach ${toolReach} mm does not cover the envelope bottom ` +
+        `${start + depth + pitch} mm below the top face — reach short, ` +
+        `the holder would collide with the face`,
+    };
+  }
+  const wantTurns = (depth + 2 * pitch) / pitch;
+  if (Math.abs(turns - wantTurns) > 0.01) {
+    return {
+      error:
+        `turns ${turns} is not the derived helix count ${wantTurns} ` +
+        `(depth ${depth} mm + runout at pitch ${pitch} mm)`,
+    };
+  }
+  const csTop = r.countersink_top_dia_mm;
+  const csDepth = r.countersink_depth_mm;
+  if ((csTop === undefined) !== (csDepth === undefined)) {
+    return { error: "countersink top/depth must be recorded together" };
+  }
+  if (csTop !== undefined &&
+      (!finite(csTop) || !finite(csDepth) || csTop <= holeDia || csDepth <= 0)) {
+    return { error: "countersink top/depth is not a measured cone over the hole" };
+  }
+  return {
+    record: {
+      thread: spec.thread,
+      major_dia_mm: major,
+      pitch_mm: pitch,
+      minor_dia_mm: minor,
+      hole_dia_mm: holeDia,
+      hole_kind: r.hole_kind,
+      hole_depth_mm: holeDepth,
+      start_depth_mm: start,
+      thread_depth_mm: depth,
+      turns,
+      tool_dia_mm: toolDia,
+      tool_pitch_mm: toolPitch,
+      tool_reach_mm: toolReach,
+      tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
+      ...(csTop !== undefined
+        ? {
+            countersink_top_dia_mm: csTop as number,
+            countersink_depth_mm: csDepth as number,
+          }
+        : {}),
+    },
+  };
+}

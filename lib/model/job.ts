@@ -29,6 +29,8 @@ import type { ClampContactType, ClampEntry, GrainDirection, Machine, PartGrain, 
 import type { FluteDirection } from "./tools.ts";
 import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
+import type { ThreadMillingRecord } from "./thread_milling.ts";
+export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
@@ -331,7 +333,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "thread_milling";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2806,6 +2808,15 @@ export interface LayerEstimate {
    * validate the plan record back against it. Absent on
    * every layer when the opt-in is off (byte-identical). */
   dogbone?: DogboneCensus;
+  /** Internal thread milling (v428threadmilling):
+   * present only on a THREAD layer the opt-in
+   * classifier emitted — measured hole (dia/kind/depth),
+   * named thread (major/pitch/minor), thread start/
+   * depth/turns, and the recorded config/crib thread
+   * mill (dia/pitch/reach/source, never invented). The
+   * layer loops are the major-diameter circles; centres
+   * are the hole axes. Absent on every other layer. */
+  thread_milling?: ThreadMillingRecord;
   /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm
    * of the flat endmill that clears the flat region — the largest
    * standard endmill no wider than the V-bit, so the strip it
@@ -3218,7 +3229,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3331,7 +3342,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3342,6 +3353,10 @@ export interface PlanTool {
   corner_radius_mm?: number | null;
   /** Radius-bit form radius (v428radiusbitroute). */
   radius_mm?: number | null;
+  /** Thread-mill tooth pitch (v428threadmilling). */
+  pitch_mm?: number | null;
+  /** Thread-mill reach (v428threadmilling). */
+  reach_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

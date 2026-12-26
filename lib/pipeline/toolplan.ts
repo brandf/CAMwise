@@ -70,6 +70,7 @@ import type {
 } from "../geometry/index.ts";
 import {
   planTotalSeconds,
+  validateThreadMillingRecord,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
   type ChildOuterRecord,
@@ -1073,6 +1074,45 @@ export function makeRadiusBitPlanTool(
     dia_mm: pyRound(diaMm, 4),
     radius_mm: pyRound(radiusMm, 3),
     name: `Radius Bit R${pyFormatFixed(radiusMm, 2)} ${pyFormatFixed(diaMm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** Thread-mill plan tool (v428threadmilling): id
+ * TM<dia>P<pitch> mirroring the crib id, feeds via
+ * cribRates (recorded crib feeds win), stepover the
+ * conventional 40% for the record (the generator flies
+ * one helical pass, no stepover). Throws unless dia,
+ * pitch and reach are usable recorded data. */
+export function makeThreadMillPlanTool(
+  diaMm: number, pitchMm: number, reachMm: number, st: ToolplanSettings,
+): PlanTool {
+  if (
+    typeof diaMm !== "number" || !Number.isFinite(diaMm) || diaMm <= 0 ||
+    typeof pitchMm !== "number" || !Number.isFinite(pitchMm) || pitchMm <= 0 ||
+    typeof reachMm !== "number" || !Number.isFinite(reachMm) || reachMm <= 0
+  ) {
+    throw new Error(
+      `thread-mill dia/pitch/reach must be positive (got dia ${diaMm} mm, pitch ${pitchMm} mm, reach ${reachMm} mm)`,
+    );
+  }
+  const id = `TM${pyFormatFixed(diaMm, 2)}P${pyFormatFixed(pitchMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
+  return {
+    id,
+    kind: "thread-mill",
+    dia_mm: pyRound(diaMm, 4),
+    pitch_mm: pyRound(pitchMm, 3),
+    reach_mm: pyRound(reachMm, 3),
+    name: `Thread Mill ${pyFormatFixed(diaMm, 2)} mm P${pyFormatFixed(pitchMm, 2)}`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -21948,7 +21988,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, countersink: 1.7, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -21958,7 +21998,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -26813,6 +26853,36 @@ export function estCountersink(L: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   );
 }
 
+/** Thread milling cutting-time estimate
+ * (v428threadmilling): per centre, plunge on axis to
+ * the envelope bottom, radial lead-in, the helical
+ * turns at orbit radius (major - tool dia)/2 priced
+ * at feed, lead-out and rapid back; plus rapid across
+ * centres from the layer bbox spread. Only called
+ * from the thread_milling branch, record validated. */
+export function estThreadMilling(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.thread_milling;
+  const gap = clearanceGapMm(L, st);
+  const envelope = (rec?.start_depth_mm ?? 0) + (rec?.thread_depth_mm ?? 0) +
+    (rec?.pitch_mm ?? 0);
+  const orbit = Math.max(0, ((rec?.major_dia_mm ?? tool.dia_mm) - tool.dia_mm) / 2);
+  const helix = (rec?.turns ?? 1) * 2 * Math.PI * orbit;
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + envelope) / plunge +
+      (2 * orbit + helix) / feed +
+      (gap + envelope) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Roundover cutting-time estimate
  * (v428roundoverfly): the recorded ball-nose contour
  * passes on the arc centre locus — each pass priced as
@@ -27283,6 +27353,19 @@ export function planTools(
         : false;
     if (!radiusOk || !routeOk) {
       return { plans: [], error: `roundover layer ${L.layer} names no usable roundover record (est.roundover radius/ball-or-radius-bit/passes) — the measured radius and recorded tool are part of the design` };
+    }
+  }
+
+  // Thread milling layers (v428threadmilling): the
+  // recorded thread mill is part of the design — the
+  // layer's est carries the measured thread record. A
+  // layer naming no usable record is unplannable:
+  // refuse with a named reason, never a guessed tool.
+  for (const L of layers) {
+    if (L.operation !== "thread_milling") continue;
+    const checked = validateThreadMillingRecord(L.est.thread_milling);
+    if ("error" in checked) {
+      return { plans: [], error: `thread_milling layer ${L.layer} names no usable thread record (${checked.error}) — the measured thread and recorded thread mill are part of the design` };
     }
   }
 
@@ -28203,6 +28286,22 @@ export function planTools(
             `countersink V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
             estMemo(`countersink|${li}|${tool.id}`, () => estCountersink(L, tool, st)),
           ));
+        } else if (op === "thread_milling") {
+          // The thread mill comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess), like the
+          // countersink branch. Rank 1.75: after the
+          // drill/countersink, before the profile.
+          const rec = e.thread_milling!;
+          const tool = makeThreadMillPlanTool(
+            rec.tool_dia_mm, rec.tool_pitch_mm, rec.tool_reach_mm, st,
+          );
+          assigned.push(entry(
+            tool,
+            "thread-mill",
+            `${rec.thread} internal thread, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
+            estMemo(`thread_milling|${li}|${tool.id}`, () => estThreadMilling(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -28539,7 +28638,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "thread_milling" || op === "roundover" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

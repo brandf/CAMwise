@@ -2349,7 +2349,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.operation === "facing" || L.operation === "profile" ||
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
-              L.operation === "roundover";
+              L.operation === "roundover" || L.operation === "thread_milling";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

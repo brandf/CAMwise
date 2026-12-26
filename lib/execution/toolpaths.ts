@@ -118,7 +118,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -981,7 +981,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null; pitch_mm?: number | null; reach_mm?: number | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B"; dogbone_relief?: unknown };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; hole_dia_mm?: number; est?: { dogbone?: unknown } & Record<string, unknown>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
@@ -6019,6 +6019,150 @@ export function buildCountersink(
 }
 
 
+/** Thread milling pass (v428threadmilling): helical
+ * interpolation of the recorded single-form thread
+ * mill inside the drilled tap hole — descend on the
+ * hole axis to one pitch below the thread bottom
+ * (runout), radial lead-in to the orbit radius
+ * (major - tool dia)/2 so the tool edge reaches the
+ * major radius exactly, helix up one pitch per
+ * revolution to one pitch above the thread top,
+ * radial lead-out to the axis, retract. Runs after
+ * the drill/countersink, before the profile
+ * (toolplan rank). Refuses by name when the est
+ * record is missing/hostile/inconsistent (over-deep
+ * past a blind floor, over-wide past the measured
+ * hole, pitch/tool mismatch — the shared record
+ * validation), the plan tool is not the recorded
+ * thread mill, centres do not match the major
+ * circles, or a neighbour/clamp stands inside the
+ * major disc. */
+export function buildThreadMilling(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "thread-mill" ||
+      typeof tool.pitch_mm !== "number" || typeof tool.reach_mm !== "number") {
+    fail("thread_milling_tool_mismatch",
+      `thread_milling layer ${layer.layer} needs a thread-mill tool with pitch_mm/reach_mm (got kind ${tool.kind})`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateThreadMillingRecord(
+    (layer.est as { thread_milling?: unknown } | undefined)?.thread_milling);
+  if ("error" in checked) {
+    fail("thread_milling_record_missing",
+      `thread_milling layer ${layer.layer} carries no usable est.thread_milling record (${checked.error}) — refusing to guess the thread geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.01 ||
+      Math.abs(tool.pitch_mm! - rec.tool_pitch_mm) > 0.01 ||
+      Math.abs(tool.reach_mm! - rec.tool_reach_mm) > 0.01) {
+    fail("thread_milling_tool_mismatch",
+      `thread_milling layer ${layer.layer} was classified for a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm pitch ${tool.pitch_mm} mm reach ${tool.reach_mm} mm`);
+  }
+  if (Math.abs(layer.start_depth - rec.start_depth_mm) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.thread_depth_mm) > 0.01) {
+    fail("thread_milling_record_mismatch",
+      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  const centres = (layer.centres ?? [])
+    .map(([x, y]) => ({ x, y }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (!centres.length) {
+    fail("thread_milling_no_centres", `thread_milling layer ${layer.layer} has no hole centres in job.json`);
+  }
+  if (loops.length && loops.length !== centres.length) {
+    fail("thread_milling_centres_mismatch",
+      `thread_milling layer ${layer.layer} carries ${centres.length} centres but ${loops.length} major circles — refusing to guess which holes fly`);
+  }
+  const majorR = rec.major_dia_mm / 2;
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        centres.some((c) => Math.hypot(pt.x - c.x, pt.y - c.y) < majorR - 1e-9))) {
+        fail("thread_milling_neighbour_collision", `thread_milling layer ${layer.layer}: the ${rec.thread} major disc reaches ${majorR.toFixed(2)} mm from the hole axis and neighbour part ${ko.name} stands inside that disc — move the parts apart or hand tap`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      const hit = centres.some((cen) => {
+        const ex = Math.max(Math.abs(c.x - cen.x) - c.w / 2, 0);
+        const ey = Math.max(Math.abs(c.y - cen.y) - c.d / 2, 0);
+        return Math.hypot(ex, ey) < majorR - 1e-9;
+      });
+      if (hit) {
+        fail("thread_milling_clamp_collision", `thread_milling layer ${layer.layer}: the ${rec.thread} major disc reaches ${majorR.toFixed(2)} mm from the hole axis and clamp ${c.id} at (${c.x},${c.y}) stands inside that disc — move the clamp in guides or hand tap`);
+      }
+    }
+  }
+  const zThreadTop = part.top_z - rec.start_depth_mm;
+  const zEnvelopeBottom = zThreadTop - rec.thread_depth_mm - rec.pitch_mm;
+  // A through thread's runout would dip below the part
+  // bottom (stock bottom in job coords) — the helix
+  // starts AT the part bottom instead; the last pitch
+  // at the exit edge is the physical incomplete thread.
+  const zStart = Math.max(zEnvelopeBottom, part.top_z - rec.hole_depth_mm);
+  const zHelixTop = zThreadTop + rec.pitch_mm;
+  const orbit = (rec.major_dia_mm - tool.dia_mm) / 2;
+  // Half-revolution arcs: rise is exactly one pitch per
+  // revolution over the recorded turns (runout both
+  // ends). A fractional final turn flies its exact
+  // remainder arc.
+  const halfTurns = ((zHelixTop - zStart) / rec.pitch_mm) * 2;
+  const fullHalves = Math.floor(halfTurns + 1e-9);
+  const moves: Move[] = [];
+  for (const c of centres) {
+    moves.push(mvRapid(c.x, c.y, clearanceZ));
+    moves.push(mvFeed(c.x, c.y, zStart));
+    moves.push(mvFeed(c.x + orbit, c.y, zStart));
+    let z = zStart;
+    let side = 1;
+    for (let k = 0; k < fullHalves; k++) {
+      z += rec.pitch_mm / 2;
+      const endX = c.x - side * orbit;
+      moves.push(mvArc(endX, c.y, z, -side * orbit, 0, false));
+      side = -side;
+    }
+    const frac = halfTurns - fullHalves;
+    if (frac > 1e-9) {
+      const a0 = side > 0 ? 0 : Math.PI;
+      const a1 = a0 + frac * Math.PI;
+      const startX = c.x + side * orbit;
+      moves.push(mvArc(
+        c.x + orbit * Math.cos(a1), c.y + orbit * Math.sin(a1),
+        zHelixTop, c.x - startX, 0, false,
+      ));
+      moves.push(mvFeed(c.x, c.y, zHelixTop));
+    } else {
+      moves.push(mvFeed(c.x, c.y, zHelixTop));
+    }
+    moves.push(mvRapid(c.x, c.y, clearanceZ));
+  }
+  return [{
+    operation: "thread_milling",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zThreadTop),
+    z_bottom_mm: r3(zThreadTop - rec.thread_depth_mm),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `${rec.thread} internal thread milling: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
+      `hole D${rec.hole_dia_mm} ${rec.hole_kind} depth ${rec.hole_depth_mm} mm, thread depth ${rec.thread_depth_mm} mm from start depth ${rec.start_depth_mm} mm, ` +
+      `${rec.turns} helical turns at orbit ${orbit.toFixed(2)} mm (tool edge to major D${rec.major_dia_mm}), lead-in/out on the hole axis` +
+      (rec.countersink_top_dia_mm !== undefined
+        ? `; countersink cone top D${rec.countersink_top_dia_mm} depth ${rec.countersink_depth_mm} mm flown by its own layer, never double-flown`
+        : ""),
+    ],
+  }];
+}
+
 /** Dogbone/T-bone relief pass (v428dogbonerelief): one
  * plunge of the host layer's planned tool at each flown
  * corner's relief disc centre, pecked by stepdown from
@@ -9475,6 +9619,34 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         } else {
           made = buildCountersink(jl, pl, tool, part, clearanceZ, cutLoops, csCtx);
         }
+      }
+      else if (pl.operation === "thread_milling") {
+        // Thread milling (v428threadmilling): top-face
+        // holes only, side A — a side-B/bottom pairing
+        // is a stored/hand-edited job refusing by name,
+        // never a thread cut from the wrong setup.
+        // Neighbour/clamp major-disc collisions refuse
+        // in buildThreadMilling from the ctx below.
+        if (jl.side === "bottom" || pl.side === "B") {
+          fail("thread_milling_side_b_unsupported", `thread_milling layer ${jl.layer} is marked side-B/bottom — internal thread milling flies top-face holes from side A only; re-plan from the STEP or hand tap`);
+        }
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const tmCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts
+            .filter((ko) => ko.name !== jl.part)
+            .map((ko) => ({ name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts) })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
+        made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
       }
       else if (pl.operation === "roundover") {
         // Edge roundover (v428roundoverfly top,
