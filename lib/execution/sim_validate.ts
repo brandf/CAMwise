@@ -61,7 +61,7 @@ import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2400,7 +2400,7 @@ export function buildStockOverlay(
         const halfW = rec.width_mm / 2;
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const stroke of rec.strokes) {
-          for (const [x, y] of stroke.points_mm) {
+          for (const [x, y] of engravingStrokeSamplePoints(stroke)) {
             minX = Math.min(minX, x - halfW); maxX = Math.max(maxX, x + halfW);
             minY = Math.min(minY, y - halfW); maxY = Math.max(maxY, y + halfW);
           }

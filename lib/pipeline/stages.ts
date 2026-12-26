@@ -2361,7 +2361,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                   if (!stroke || typeof stroke !== "object" ||
                       !Array.isArray(stroke.points_mm) ||
                       !stroke.points_mm.every(finitePair)) return stroke;
-                  return {
+                  const moved: Record<string, unknown> = {
                     ...stroke,
                     points_mm: (stroke.points_mm as [number, number][]).map(
                       ([x, y]) => {
@@ -2370,6 +2370,34 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                       },
                     ),
                   };
+                  // Arc centreline (v428arcengraving): the
+                  // centre moves with the part and the
+                  // start/end angles rotate by the pack
+                  // rotation (sweep/radius unchanged).
+                  const arc = stroke.arc as
+                    Record<string, unknown> | undefined;
+                  if (arc && typeof arc === "object" &&
+                      finitePair(arc.centre_mm) &&
+                      Number.isFinite(arc.start_deg) &&
+                      Number.isFinite(arc.end_deg)) {
+                    const [mx, my] = pt(
+                      arc.centre_mm[0], arc.centre_mm[1]);
+                    const norm = (d: number) =>
+                      pyRound(((d % 360) + 360) % 360, 3) + 0;
+                    moved.arc = {
+                      ...arc,
+                      centre_mm: [pyRound(mx, 3) + 0, pyRound(my, 3) + 0],
+                      start_deg: norm(
+                        T !== null
+                          ? T.angleDeg(arc.start_deg as number)
+                          : (arc.start_deg as number)),
+                      end_deg: norm(
+                        T !== null
+                          ? T.angleDeg(arc.end_deg as number)
+                          : (arc.end_deg as number)),
+                    };
+                  }
+                  return moved;
                 }),
               } as never,
             };

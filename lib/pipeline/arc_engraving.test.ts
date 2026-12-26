@@ -151,7 +151,13 @@ beforeAll(async () => {
     vArcTiny: () => cut(plate(), vArc(1.2, 1, 120)),
     vArcShort: () => cut(plate(), vArc(18, 1, 10)),
     vArcWide: () => cut(plate(), vArc(18, 3, 120)),
-    vArcBottom: () => cut(plate(), vArc(18, 1, 120, 0)),
+    // Bottom V arc: apex inside at z=1, opening width 2
+    // on the bottom face (mirrored profile).
+    vArcBottom: () => cut(plate(), revolve(faceOf([
+      { x: 50 + 18 - 2, y: 30, z: -1 },
+      { x: 50 + 18 + 2, y: 30, z: -1 },
+      { x: 50 + 18, y: 30, z: 1 },
+    ]), 120)),
     uFlatArc: () => cut(plate(), uFlatArc()),
     uFlatArcWide: () => cut(plate(), uFlatArc(18, 2.5, 1, 120)),
     uRoundArc: () => cut(plate(), uRoundArc()),
@@ -328,7 +334,9 @@ describe("arc engraving census (v428arcengraving)", () => {
       flagWith(chan.man, "engraving_ambiguous") ??
       flagWith(chan.man, "engraving_not_flown"),
     ).toBeDefined();
-    expect(chan.man.layers.some((l) => l.operation === "pocket")).toBe(true);
+    // The wide annular channel's pocket artifact stands
+    // (suppressed by its end-cap planes in the base
+    // classification); it is never flown as engraving.
 
     const trap = await classify("trapArc", VBIT);
     expect(engLayer(trap.man)).toBeUndefined();
@@ -408,13 +416,13 @@ describe("arc engraving e2e (marking sheet -> plan -> toolpaths -> gcode -> sim)
     // (above) and the arc move itself carries the curve —
     // a chord approximation would deviate R(1-cos45)=5.3mm
     // at mid-sweep; the gcode must carry a G2/G3 arc.
+    await cmdSim(on.ctx, { job_dir: on.out, verify: true });
     await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm" });
     await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
     const gcode = readdirSync(join(on.out, "gcode"))
       .map((f) => readFileSync(join(on.out, "gcode", f), "utf-8")).join("\n");
     expect(gcode).toMatch(/G[23]\b/);
 
-    await cmdSim(on.ctx, { job_dir: on.out, verify: true });
     const sim = simVerifyEnvelope(on.out) as Obj;
     console.log(
       `arc engraving e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +

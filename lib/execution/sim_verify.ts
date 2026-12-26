@@ -75,7 +75,7 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints, engravingArcPoint } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -2334,7 +2334,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               const halfW = rec.width_mm / 2;
               let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
               for (const stroke of rec.strokes) {
-                for (const [x, y] of stroke.points_mm) {
+                for (const [x, y] of engravingStrokeSamplePoints(stroke)) {
                   minX = Math.min(minX, x - halfW); maxX = Math.max(maxX, x + halfW);
                   minY = Math.min(minY, y - halfW); maxY = Math.max(maxY, y + halfW);
                 }
@@ -2354,6 +2354,36 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               // Probes: centreline + mid-wall points along
               // every stroke leg.
               for (const stroke of rec.strokes) {
+                if (stroke.arc) {
+                  // Probes along the arc centreline + radial
+                  // mid-wall, inset from the radial ends.
+                  const arc = stroke.arc;
+                  const steps = Math.max(2, Math.min(40,
+                    Math.floor(stroke.length_mm / 2)));
+                  const fInset = Math.min(0.25, halfW / stroke.length_mm);
+                  for (let k = 0; k <= steps; k++) {
+                    const f = fInset + (1 - 2 * fInset) * (k / steps);
+                    const deg = arc.start_deg + arc.sweep_deg * f;
+                    for (const off of [0, -halfW / 2, halfW / 2]) {
+                      const [px, py] = engravingArcPoint(
+                        { ...arc, radius_mm: arc.radius_mm + off }, deg);
+                      const design = engravingGrooveFloorMm(rec, zTop, px, py);
+                      if (design === null) continue;
+                      const envelope = engravingEnvelopeFloorMm(rec, zTop, px, py);
+                      const h = heightAt(grid, px, py);
+                      res.probes++;
+                      const allowance = Math.max(0, envelope - design) + tol + pitch;
+                      if (h > design + allowance) {
+                        res.failed++;
+                        if (h - design > res.worst_mm) res.worst_mm = h - design;
+                        if (process.env.SIM_VERIFY_DEBUG) {
+                          console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected floor=${design.toFixed(2)} sim h=${h.toFixed(2)}`);
+                        }
+                      }
+                    }
+                  }
+                  continue;
+                }
                 const pts = stroke.points_mm;
                 for (let s = 0; s + 1 < pts.length; s++) {
                   const [ax, ay] = pts[s]!;
@@ -2391,7 +2421,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 }
               }
               res.note =
-                `engraving: ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm declared exactly`;
+                `engraving: ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm declared exactly` +
+                rec.strokes.flatMap((stroke, i) => stroke.arc
+                  ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) radius ${stroke.arc.radius_mm} mm sweep ${Math.abs(stroke.arc.sweep_deg)} deg`]
+                  : []).join("");
             }
           }
         } else if (op === "profile") {
@@ -2853,6 +2886,60 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         for (const jl of loaded.layers) {
           if (perFrame && frameOfLayer(jl).key !== frame.key) continue;
           for (const loop of jl.loops) pushWall(loopPointsFine(loop, pitch));
+          // Engraving groove walls are design walls too
+          // (v428arcengraving): the layer loop is the
+          // centreline, but the cut boundary is the groove
+          // edge at +/- half-width (radial ends on an arc
+          // stroke) — chord-sampled arc moves disagree
+          // with that wall by a sagitta exactly as at a
+          // loop wall, so its band is boundary, not gouge.
+          // Only the validated record declares walls; a
+          // hostile record declares nothing.
+          if (jl.operation === "engraving" && jl.engraving) {
+            const halfW = jl.engraving.width_mm / 2;
+            for (const stroke of jl.engraving.strokes) {
+              if (stroke.arc) {
+                const arc = stroke.arc;
+                for (const off of [-halfW, halfW]) {
+                  const pts: Pt[] = [];
+                  const n = Math.max(8, Math.ceil(
+                    Math.abs(arc.sweep_deg) / 2));
+                  for (let k = 0; k <= n; k++) {
+                    const [x, y] = engravingArcPoint(
+                      { ...arc, radius_mm: arc.radius_mm + off },
+                      arc.start_deg + (arc.sweep_deg * k) / n);
+                    pts.push({ x, y });
+                  }
+                  pushWall(pts);
+                }
+                for (const deg of [
+                  arc.start_deg, arc.start_deg + arc.sweep_deg,
+                ]) {
+                  const [x0, y0] = engravingArcPoint(
+                    { ...arc, radius_mm: arc.radius_mm - halfW }, deg);
+                  const [x1, y1] = engravingArcPoint(
+                    { ...arc, radius_mm: arc.radius_mm + halfW }, deg);
+                  pushWall([{ x: x0, y: y0 }, { x: x1, y: y1 }]);
+                }
+              } else {
+                const pts = stroke.points_mm;
+                for (let i = 0; i + 1 < pts.length; i++) {
+                  const [ax, ay] = pts[i]!;
+                  const [bx, by] = pts[i + 1]!;
+                  const len = Math.hypot(bx - ax, by - ay);
+                  if (!(len > 0)) continue;
+                  const nx = (-(by - ay) / len) * halfW;
+                  const ny = ((bx - ax) / len) * halfW;
+                  pushWall([
+                    { x: ax + nx, y: ay + ny }, { x: bx + nx, y: by + ny },
+                  ]);
+                  pushWall([
+                    { x: ax - nx, y: ay - ny }, { x: bx - nx, y: by - ny },
+                  ]);
+                }
+              }
+            }
+          }
         }
         // B24: the overcut walls join the boundary set — a column
         // within the band of the effective (offset) wall is a boundary

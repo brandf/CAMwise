@@ -1,5 +1,6 @@
 // geometry/engraving.ts — modeled engraving groove
-// geometry (v428engraving), shared by the classifier
+// geometry (v428engraving + v428arcengraving arc
+// centrelines), shared by the classifier
 // census, the planner, the generator and both sim legs
 // so the measured groove, the flown centreline passes
 // and the declared sim groove are one definition
@@ -15,21 +16,85 @@
 // with a recorded tool matching the profile (V-bit
 // included angle + reach, ball dia = width, endmill
 // dia <= width; tool data never invented), along the
-// measured centreline at the measured depth. The layer
-// contour is the centreline polyline set itself (open
-// segments), so a hostile record whose strokes leave
-// the contour refuses by name.
+// measured centreline at the measured depth. An arc
+// stroke (curved logo stroke, circular text baseline)
+// carries its measured centre/radius/start/end/sweep
+// and flies as true arc moves, never a silent polyline
+// approximation. The layer contour is the centreline
+// segment set itself (open line/arc segments), so a
+// hostile record whose strokes leave the contour (a
+// wrong radius, an off-centreline arc) refuses by name.
 
 import { segEnd, segStart, type Loop } from "./loops.ts";
 
 export type EngravingProfile = "v" | "u-flat" | "u-round";
 export type EngravingToolKind = "v-bit" | "ball-nose" | "endmill";
 
+/** One measured arc centreline: centre, radius,
+ * start/end angles and signed sweep (deg, CCW
+ * positive, |sweep| <= 360; end = start + sweep). */
+export interface EngravingArc {
+  centre_mm: [number, number];
+  radius_mm: number;
+  start_deg: number;
+  end_deg: number;
+  sweep_deg: number;
+}
+
 /** One measured groove stroke: centreline polyline
- * (endpoints + any bend points) and its length. */
+ * (endpoints + any bend points) and its length; an
+ * arc stroke's points are its two endpoints and the
+ * arc carries the measured curve between them. */
 export interface EngravingStroke {
   points_mm: [number, number][];
   length_mm: number;
+  arc?: EngravingArc;
+}
+
+const normDeg = (d: number): number => ((d % 360) + 360) % 360;
+
+/** Is angle `deg` inside the signed sweep from
+ * `startDeg` (tolerance in deg at both ends)? */
+export function engravingAngleInSweep(
+  deg: number, startDeg: number, sweepDeg: number, tolDeg = 0,
+): boolean {
+  if (Math.abs(sweepDeg) >= 360 - 1e-9) return true;
+  const rel = sweepDeg >= 0
+    ? normDeg(deg - startDeg)
+    : normDeg(startDeg - deg);
+  return rel <= Math.abs(sweepDeg) + tolDeg || rel >= 360 - tolDeg;
+}
+
+export function engravingArcPoint(
+  arc: EngravingArc, deg: number,
+): [number, number] {
+  const a = (deg * Math.PI) / 180;
+  return [
+    arc.centre_mm[0] + arc.radius_mm * Math.cos(a),
+    arc.centre_mm[1] + arc.radius_mm * Math.sin(a),
+  ];
+}
+
+/** Centreline sample points along a stroke (arc:
+ * stepped so the chord sagitta stays <= 0.01 mm —
+ * the proven chord/arc deviation bound for collision
+ * bands, opening proofs and sim probes; the flown
+ * move itself is a true arc, never these chords). */
+export function engravingStrokeSamplePoints(
+  stroke: EngravingStroke,
+): [number, number][] {
+  if (!stroke.arc) return stroke.points_mm.map(([x, y]) => [x, y]);
+  const arc = stroke.arc;
+  const sagStep = arc.radius_mm > 0.01
+    ? 2 * Math.acos(Math.max(-1, 1 - 0.01 / arc.radius_mm)) * 180 / Math.PI
+    : 5;
+  const n = Math.max(2, Math.min(720,
+    Math.ceil(Math.abs(arc.sweep_deg) / Math.max(0.5, sagStep))));
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= n; i++) {
+    pts.push(engravingArcPoint(arc, arc.start_deg + (arc.sweep_deg * i) / n));
+  }
+  return pts;
 }
 
 /** The classifier record on an engraving layer
@@ -64,7 +129,9 @@ const isPair = (v: unknown): v is [number, number] =>
 
 export function engravingStrokeLengthMm(
   points: [number, number][],
+  arc?: EngravingArc,
 ): number {
+  if (arc) return arc.radius_mm * Math.abs(arc.sweep_deg) * Math.PI / 180;
   let len = 0;
   for (let i = 0; i + 1 < points.length; i++) {
     len += Math.hypot(
@@ -81,6 +148,19 @@ export function engravingStrokeDistanceMm(
   x: number,
   y: number,
 ): number {
+  if (stroke.arc) {
+    const arc = stroke.arc;
+    const dx = x - arc.centre_mm[0];
+    const dy = y - arc.centre_mm[1];
+    const rho = Math.hypot(dx, dy);
+    const deg = Math.atan2(dy, dx) * 180 / Math.PI;
+    if (engravingAngleInSweep(deg, arc.start_deg, arc.sweep_deg)) {
+      return Math.abs(rho - arc.radius_mm);
+    }
+    return Math.min(
+      ...stroke.points_mm.map(([px, py]) => Math.hypot(x - px, y - py)),
+    );
+  }
   let best = Infinity;
   const pts = stroke.points_mm;
   for (let i = 0; i + 1 < pts.length; i++) {
@@ -114,7 +194,34 @@ export function engravingGrooveFloorMm(
 ): number | null {
   const half = rec.width_mm / 2;
   let best: number | null = null;
+  const floorAt = (perp: number): number => {
+    if (rec.profile === "v") {
+      // Apex at centreline depth, rising to the face
+      // at the opening edge.
+      return zTopMm - rec.depth_mm * (1 - perp / half);
+    }
+    if (rec.profile === "u-round") {
+      return zTopMm - Math.sqrt(Math.max(0, half * half - perp * perp));
+    }
+    return zTopMm - rec.depth_mm;
+  };
   for (const stroke of rec.strokes) {
+    if (stroke.arc) {
+      // Radial profile about the arc centreline, square
+      // radial ends at the measured start/end angles.
+      const arc = stroke.arc;
+      const dx = x - arc.centre_mm[0];
+      const dy = y - arc.centre_mm[1];
+      const perp = Math.abs(Math.hypot(dx, dy) - arc.radius_mm);
+      if (perp <= half + 1e-9 &&
+          engravingAngleInSweep(
+            Math.atan2(dy, dx) * 180 / Math.PI,
+            arc.start_deg, arc.sweep_deg, 1e-7)) {
+        const floor = floorAt(perp);
+        if (best === null || floor < best) best = floor;
+      }
+      continue;
+    }
     const pts = stroke.points_mm;
     for (let i = 0; i + 1 < pts.length; i++) {
       const [ax, ay] = pts[i]!;
@@ -129,16 +236,7 @@ export function engravingGrooveFloorMm(
       if (along < -1e-9 || along > len + 1e-9) continue;
       const perp = Math.abs((x - ax) * -uy + (y - ay) * ux);
       if (perp > half + 1e-9) continue;
-      let floor: number;
-      if (rec.profile === "v") {
-        // Apex at centreline depth, rising to the face
-        // at the opening edge.
-        floor = zTopMm - rec.depth_mm * (1 - perp / half);
-      } else if (rec.profile === "u-round") {
-        floor = zTopMm - Math.sqrt(Math.max(0, half * half - perp * perp));
-      } else {
-        floor = zTopMm - rec.depth_mm;
-      }
+      const floor = floorAt(perp);
       if (best === null || floor < best) best = floor;
     }
   }
@@ -258,30 +356,130 @@ export function validateEngravingRecord(
     const points = (s.points_mm as [number, number][]).map(
       ([x, y]) => [x, y] as [number, number],
     );
-    const len = engravingStrokeLengthMm(points);
+    let arc: EngravingArc | undefined;
+    if (s.arc !== undefined) {
+      const a = s.arc as Record<string, unknown> | null;
+      if (!a || typeof a !== "object" || Array.isArray(a) ||
+          !isPair(a.centre_mm) || !isNum(a.radius_mm) ||
+          !isNum(a.start_deg) || !isNum(a.end_deg) || !isNum(a.sweep_deg)) {
+        return err(`est.engraving.strokes[${si}].arc is not a measured arc centreline (centre/radius/start/end/sweep) — refusing to guess the curve`);
+      }
+      arc = {
+        centre_mm: [a.centre_mm[0], a.centre_mm[1]],
+        radius_mm: a.radius_mm,
+        start_deg: a.start_deg,
+        end_deg: a.end_deg,
+        sweep_deg: a.sweep_deg,
+      };
+      if (!(arc.radius_mm > 0) || arc.radius_mm > 10000 ||
+          Math.abs(arc.sweep_deg) < 0.5 || Math.abs(arc.sweep_deg) > 360) {
+        return err(
+          `est.engraving.strokes[${si}].arc radius ${arc.radius_mm} mm / sweep ${arc.sweep_deg} deg is outside the measured-arc bound — refusing a guessed curve`,
+        );
+      }
+      const endWant = normDeg(arc.start_deg + arc.sweep_deg);
+      if (Math.abs(normDeg(arc.end_deg) - endWant) > 0.5 &&
+          Math.abs(normDeg(arc.end_deg) - endWant) < 359.5) {
+        return err(
+          `est.engraving.strokes[${si}].arc end ${arc.end_deg} deg does not match start ${arc.start_deg} deg + sweep ${arc.sweep_deg} deg — a stale/hostile record refuses`,
+        );
+      }
+      if (points.length !== 2) {
+        return err(`est.engraving.strokes[${si}] arc stroke carries ${points.length} points, not its two endpoints — refusing to guess the curve`);
+      }
+      const p0 = engravingArcPoint(arc, arc.start_deg);
+      const p1 = engravingArcPoint(arc, arc.start_deg + arc.sweep_deg);
+      if (Math.hypot(points[0]![0] - p0[0], points[0]![1] - p0[1]) > 0.06 ||
+          Math.hypot(points[1]![0] - p1[0], points[1]![1] - p1[1]) > 0.06) {
+        return err(
+          `est.engraving.strokes[${si}] endpoints do not sit on its arc (centre ${arc.centre_mm}, radius ${arc.radius_mm} mm) — an off-centreline record refuses; re-plan from the STEP`,
+        );
+      }
+      // Radius vs the flown tool disc + short sweep: the
+      // disc (groove half-width, or the U-flat endmill
+      // radius) inset at each free end must leave a
+      // flown arc — a radius too small for the disc, or
+      // a sweep too short to engrave, refuses by name
+      // (join ends are re-checked below once every
+      // stroke is parsed; this is the free-end bound).
+      const discR = profile === "u-flat" ? toolDia / 2 : width / 2;
+      if (arc.radius_mm <= discR) {
+        return err(
+          `est.engraving.strokes[${si}] arc radius ${arc.radius_mm} mm is too small for the tool disc (radius ${discR.toFixed(2)} mm at the face) — the disc would cross the arc centre; remodel with a larger radius or engrave by hand`,
+        );
+      }
+    }
+    const len = engravingStrokeLengthMm(points, arc);
     if (!(len > 0.5)) {
       return err(`est.engraving.strokes[${si}] length ${len.toFixed(2)} mm is too short to be a measured stroke`);
+    }
+    if (arc && len < Math.max(3, 2.5 * width) - 0.08) {
+      return err(
+        `est.engraving.strokes[${si}] arc sweep ${Math.abs(arc.sweep_deg).toFixed(1)} deg at radius ${arc.radius_mm} mm is too short to engrave (centreline ${len.toFixed(2)} mm < ${Math.max(3, 2.5 * width).toFixed(2)} mm) — remodel a longer stroke or engrave by hand`,
+      );
     }
     if (!isNum(s.length_mm) || Math.abs(s.length_mm - len) > 0.08) {
       return err(
         `est.engraving.strokes[${si}].length_mm ${JSON.stringify(s.length_mm)} does not match its centreline length ${len.toFixed(2)} mm — a stale/hostile record refuses`,
       );
     }
-    strokes.push({ points_mm: points, length_mm: s.length_mm });
+    strokes.push({
+      points_mm: points, length_mm: s.length_mm,
+      ...(arc ? { arc } : {}),
+    });
+  }
+  // Free-end inset consumption (arc): each free end is
+  // inset by asin(discR/R) so the plunge disc is tangent
+  // to the radial end wall; if the insets meet, no flown
+  // arc remains — radius too small for the tool disc at
+  // this sweep, refused by name. Join ends (endpoint on
+  // another stroke) and closed sweeps take no inset.
+  {
+    const discR = profile === "u-flat" ? toolDia / 2 : width / 2;
+    for (const [si, stroke] of strokes.entries()) {
+      if (!stroke.arc || Math.abs(stroke.arc.sweep_deg) >= 360 - 1e-9) continue;
+      const joins = (pt: [number, number]): boolean =>
+        strokes.some((other, oi) => oi !== si &&
+          engravingStrokeDistanceMm(other, pt[0], pt[1]) <= width / 2 + 0.01);
+      const freeEnds =
+        (joins(stroke.points_mm[0]!) ? 0 : 1) +
+        (joins(stroke.points_mm[1]!) ? 0 : 1);
+      const insetDeg = Math.asin(Math.min(1, discR / stroke.arc.radius_mm)) *
+        180 / Math.PI;
+      if (freeEnds * insetDeg >= Math.abs(stroke.arc.sweep_deg) - 0.5) {
+        return err(
+          `est.engraving.strokes[${si}] arc radius ${stroke.arc.radius_mm} mm / sweep ` +
+          `${Math.abs(stroke.arc.sweep_deg).toFixed(1)} deg is too small for the tool disc ` +
+          `(radius ${discR.toFixed(2)} mm): the free-end insets (${insetDeg.toFixed(1)} deg each) ` +
+          `consume the sweep, leaving no flown arc — remodel with a larger radius/sweep or engrave by hand`,
+        );
+      }
+    }
   }
   if (loops && loops.length) {
     // The layer contour is the centreline set: every
-    // stroke point must sit on a contour segment, and
-    // every contour segment must be claimed by a stroke
-    // (an off-centreline or extra-stroke record refuses).
-    const contourSegs: [number, number, number, number][] = [];
+    // stroke sample must sit on a contour segment (line
+    // or arc — an arc contour is measured radially,
+    // never by its chord), and every contour segment
+    // must be claimed by a stroke (an off-centreline,
+    // wrong-radius or extra-stroke record refuses).
+    const contourSegs = loops.flatMap((loop) => loop.segs);
     const contourPts: [number, number][] = [];
-    for (const loop of loops) {
-      for (const seg of loop.segs) {
-        const a = segStart(seg);
-        const b = segEnd(seg);
-        contourSegs.push([a.x, a.y, b.x, b.y]);
-        contourPts.push([a.x, a.y], [b.x, b.y]);
+    for (const seg of contourSegs) {
+      const a = segStart(seg);
+      const b = segEnd(seg);
+      contourPts.push([a.x, a.y], [b.x, b.y]);
+      if (seg.kind === "arc") {
+        // Mid-arc point: a wrong-radius record whose
+        // endpoints happen to sit on the contour still
+        // leaves the contour mid-sweep.
+        const sweep = seg.ccw
+          ? normDeg((seg.a1 - seg.a0) * 180 / Math.PI) || 360
+          : -(normDeg((seg.a0 - seg.a1) * 180 / Math.PI) || 360);
+        const mid = (seg.a0 * 180 / Math.PI) + sweep / 2;
+        contourPts.push(engravingArcPoint(
+          { centre_mm: [seg.c.x, seg.c.y], radius_mm: seg.r,
+            start_deg: 0, end_deg: 0, sweep_deg: 0 }, mid));
       }
     }
     if (!contourSegs.length) {
@@ -289,7 +487,25 @@ export function validateEngravingRecord(
     }
     const distToContour = (x: number, y: number): number => {
       let best = Infinity;
-      for (const [ax, ay, bx, by] of contourSegs) {
+      for (const seg of contourSegs) {
+        if (seg.kind === "arc") {
+          const sweep = seg.ccw
+            ? normDeg((seg.a1 - seg.a0) * 180 / Math.PI) || 360
+            : -(normDeg((seg.a0 - seg.a1) * 180 / Math.PI) || 360);
+          const dx = x - seg.c.x;
+          const dy = y - seg.c.y;
+          const deg = Math.atan2(dy, dx) * 180 / Math.PI;
+          if (engravingAngleInSweep(deg, seg.a0 * 180 / Math.PI, sweep)) {
+            best = Math.min(best, Math.abs(Math.hypot(dx, dy) - seg.r));
+          } else {
+            const a = segStart(seg);
+            const b = segEnd(seg);
+            best = Math.min(best,
+              Math.hypot(x - a.x, y - a.y), Math.hypot(x - b.x, y - b.y));
+          }
+          continue;
+        }
+        const ax = seg.p1.x, ay = seg.p1.y, bx = seg.p2.x, by = seg.p2.y;
         const dx = bx - ax;
         const dy = by - ay;
         const l2 = dx * dx + dy * dy;
@@ -303,20 +519,26 @@ export function validateEngravingRecord(
     for (const [si, stroke] of strokes.entries()) {
       // Sample along the stroke too: a chord between two
       // on-contour points that leaves the contour (a
-      // guessed shortcut) refuses like an off point.
-      const samples: [number, number][] = [];
-      for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
-        const [ax, ay] = stroke.points_mm[i]!;
-        const [bx, by] = stroke.points_mm[i + 1]!;
-        for (const f of [0, 0.25, 0.5, 0.75, 1]) {
-          samples.push([ax + (bx - ax) * f, ay + (by - ay) * f]);
+      // guessed shortcut), or an arc of the wrong radius
+      // between on-contour endpoints, refuses like an
+      // off point.
+      const samples: [number, number][] = stroke.arc
+        ? engravingStrokeSamplePoints(stroke)
+        : [];
+      if (!stroke.arc) {
+        for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
+          const [ax, ay] = stroke.points_mm[i]!;
+          const [bx, by] = stroke.points_mm[i + 1]!;
+          for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+            samples.push([ax + (bx - ax) * f, ay + (by - ay) * f]);
+          }
         }
       }
       for (const [x, y] of samples) {
         const d = distToContour(x, y);
         if (d > 0.06) {
           return err(
-            `est.engraving.strokes[${si}] point (${x},${y}) sits ${d.toFixed(2)} mm off the layer centreline contour — an off-centreline record refuses; re-plan from the STEP`,
+            `est.engraving.strokes[${si}] point (${x.toFixed(2)},${y.toFixed(2)}) sits ${d.toFixed(2)} mm off the layer centreline contour — an off-centreline/wrong-radius record refuses; re-plan from the STEP`,
           );
         }
       }
@@ -346,17 +568,35 @@ export function validateEngravingRecord(
   };
 }
 
+/** One flown centreline pass: a straight polyline, or
+ * a true arc (centre/radius/start/signed sweep after
+ * free-end insets and U-flat offset passes) with its
+ * flown endpoints. */
+export type EngravingFlownPath =
+  | { kind: "line"; points: [number, number][] }
+  | {
+      kind: "arc";
+      centre_mm: [number, number];
+      radius_mm: number;
+      start_deg: number;
+      sweep_deg: number;
+      points: [[number, number], [number, number]];
+    };
+
 /** The flown centreline passes derived from the record
  * (one definition for generator + sim): each stroke at
  * its pass offset(s) (U-flat narrower endmill offsets
- * covering the width), free ends inset by the tool
- * disc radius at the face so the plunge disc is tangent
- * to the modeled end wall, join ends (endpoint on
- * another stroke) flown to the join. */
+ * covering the width; arc offsets are radial), free
+ * ends inset by the tool disc radius at the face so
+ * the plunge disc is tangent to the modeled end wall
+ * (arc: angular inset asin(discR/R) against the radial
+ * end plane), join ends (endpoint on another stroke)
+ * flown to the join, closed sweeps uninset. */
 export function engravingFlownPaths(
   rec: EngravingRecord,
-): [number, number][][] {
+): EngravingFlownPath[] {
   const halfW = rec.width_mm / 2;
+  const discR = rec.profile === "u-flat" ? rec.tool_dia_mm / 2 : halfW;
   const joinsAnother = (strokeIdx: number, pt: [number, number]): boolean =>
     rec.strokes.some((other, oi) =>
       oi !== strokeIdx &&
@@ -369,10 +609,39 @@ export function engravingFlownPaths(
     passOffsets.length = 0;
     for (let i = 0; i <= n; i++) passOffsets.push(-reach + (2 * reach * i) / n);
   }
-  const paths: [number, number][][] = [];
+  const paths: EngravingFlownPath[] = [];
   rec.strokes.forEach((stroke, si) => {
     const pts = stroke.points_mm;
     for (const off of passOffsets) {
+      if (stroke.arc) {
+        const arc = stroke.arc;
+        const radius = arc.radius_mm + off;
+        if (!(radius > discR)) continue;
+        const dir = Math.sign(arc.sweep_deg) || 1;
+        const closed = Math.abs(arc.sweep_deg) >= 360 - 1e-9;
+        const insetDeg = Math.asin(Math.min(1, discR / radius)) * 180 / Math.PI;
+        const startInset = closed || joinsAnother(si, pts[0]!) ? 0 : insetDeg;
+        const endInset = closed || joinsAnother(si, pts[1]!) ? 0 : insetDeg;
+        const sweep = arc.sweep_deg - dir * (startInset + endInset);
+        if (Math.abs(sweep) <= 0.5) continue;
+        const start = arc.start_deg + dir * startInset;
+        const flownArc: EngravingArc = {
+          centre_mm: arc.centre_mm, radius_mm: radius,
+          start_deg: start, end_deg: start + sweep, sweep_deg: sweep,
+        };
+        paths.push({
+          kind: "arc",
+          centre_mm: arc.centre_mm,
+          radius_mm: radius,
+          start_deg: start,
+          sweep_deg: sweep,
+          points: [
+            engravingArcPoint(flownArc, start),
+            engravingArcPoint(flownArc, start + sweep),
+          ],
+        });
+        continue;
+      }
       const flown: [number, number][] = [];
       for (let i = 0; i + 1 < pts.length; i++) {
         const [ax, ay] = pts[i]!;
@@ -383,7 +652,6 @@ export function engravingFlownPaths(
         if (i === 0) flown.push([ax + nx, ay + ny]);
         flown.push([bx + nx, by + ny]);
       }
-      const inset = rec.profile === "u-flat" ? rec.tool_dia_mm / 2 : halfW;
       const trimEnd = (
         list: [number, number][], atStart: boolean,
       ): [number, number][] => {
@@ -393,26 +661,27 @@ export function engravingFlownPaths(
         const a = atStart ? list[0]! : list[list.length - 1]!;
         const b = atStart ? list[1]! : list[list.length - 2]!;
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (len <= inset) return list;
+        if (len <= discR) return list;
         const moved: [number, number] = [
-          a[0] + ((b[0] - a[0]) / len) * inset,
-          a[1] + ((b[1] - a[1]) / len) * inset,
+          a[0] + ((b[0] - a[0]) / len) * discR,
+          a[1] + ((b[1] - a[1]) / len) * discR,
         ];
         return atStart ? [moved, ...list.slice(1)] : [...list.slice(0, -1), moved];
       };
       const path = trimEnd(trimEnd(flown, true), false);
-      if (path.length >= 2) paths.push(path);
+      if (path.length >= 2) paths.push({ kind: "line", points: path });
     }
   });
   return paths;
 }
 
 /** Flown tool-envelope floor Z at a point (the recorded
- * tool swept along the flown paths, tip at the groove
- * depth), capped at the face. Sim uses it to decompose
- * the free-end corner residual (envelope above design)
- * exactly; material below the design floor is never
- * excused by it. */
+ * tool swept along the flown paths — radially exact on
+ * arc passes, never chord-approximated — tip at the
+ * groove depth), capped at the face. Sim uses it to
+ * decompose the free-end corner residual (envelope
+ * above design) exactly; material below the design
+ * floor is never excused by it. */
 export function engravingEnvelopeFloorMm(
   rec: EngravingRecord,
   zTopMm: number,
@@ -423,16 +692,26 @@ export function engravingEnvelopeFloorMm(
   let best = zTopMm;
   for (const path of engravingFlownPaths(rec)) {
     let d = Infinity;
-    for (let i = 0; i + 1 < path.length; i++) {
-      const [ax, ay] = path[i]!;
-      const [bx, by] = path[i + 1]!;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const l2 = dx * dx + dy * dy;
-      const t = l2 > 0
-        ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2))
-        : 0;
-      d = Math.min(d, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+    if (path.kind === "arc") {
+      const dx = x - path.centre_mm[0];
+      const dy = y - path.centre_mm[1];
+      const deg = Math.atan2(dy, dx) * 180 / Math.PI;
+      d = engravingAngleInSweep(deg, path.start_deg, path.sweep_deg)
+        ? Math.abs(Math.hypot(dx, dy) - path.radius_mm)
+        : Math.min(...path.points.map(
+            ([px, py]) => Math.hypot(x - px, y - py)));
+    } else {
+      for (let i = 0; i + 1 < path.points.length; i++) {
+        const [ax, ay] = path.points[i]!;
+        const [bx, by] = path.points[i + 1]!;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2))
+          : 0;
+        d = Math.min(d, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+      }
     }
     let floor: number;
     if (rec.profile === "v") {

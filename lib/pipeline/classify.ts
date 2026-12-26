@@ -113,8 +113,11 @@ import {
   assemble,
   measureDogboneCorners,
   engravingStrokeLengthMm,
+  engravingStrokeDistanceMm,
+  engravingStrokeSamplePoints,
   ENGRAVING_MAX_WIDTH_MM,
   ENGRAVING_MAX_DEPTH_MM,
+  type EngravingArc,
   type EngravingProfile,
   type EngravingRecord,
   type EngravingToolKind,
@@ -9269,6 +9272,7 @@ async function classifySolid(
     included?: number;
     face: "top" | "bottom";
     points: [number, number][];
+    arc?: EngravingArc;
     faces: FaceRec[];
     pocket?: PocketRec;
   }
@@ -9574,6 +9578,296 @@ async function classifySolid(
       });
     }
 
+    // -- Arc strokes (v428arcengraving): the same V/U
+    // groove swept along a circular centreline. V walls
+    // are paired vertical-axis cones apex-adjacent at
+    // the centreline radius; U-round is a torus centred
+    // on the face; U-flat is an annular-sector pocket
+    // floor. A single cone (circular chamfer ring,
+    // countersink, tapered pocket) never pairs, so
+    // chamfer rings/countersinks stay their own work;
+    // a cone pair leaving a flat annular floor is the
+    // trapezoid channel — ambiguous, pocket/v-carve
+    // territory, never double-flown.
+    const normDegE = (d: number): number => ((d % 360) + 360) % 360;
+    // Angular span of a face about (cx,cy) from dense
+    // wire samples: the exterior gap is the largest
+    // gap between consecutive sample angles.
+    const faceArcSpan = (
+      face: FaceRec, cx: number, cy: number,
+    ): { start: number; sweep: number } => {
+      const angles = wireSamplePoints(kernel, face.outer, 72)
+        .map((q) => normDegE(Math.atan2(q.y - cy, q.x - cx) * 180 / Math.PI))
+        .sort((a, b) => a - b);
+      let bestGap = -1;
+      let start = angles[0] ?? 0;
+      for (let i = 0; i < angles.length; i++) {
+        const cur = angles[i]!;
+        const next = angles[(i + 1) % angles.length]!;
+        const gap = normDegE(next - cur);
+        if (gap > bestGap) {
+          bestGap = gap;
+          start = next;
+        }
+      }
+      // A gap no larger than the sample spacing is a
+      // closed ring.
+      if (bestGap <= 6) return { start: 0, sweep: 360 };
+      return { start, sweep: 360 - bestGap };
+    };
+    const arcStrokeOf = (
+      cx: number, cy: number, radius: number,
+      start: number, sweep: number,
+    ): { arc: EngravingArc; points: [number, number][] } => {
+      const arc: EngravingArc = {
+        centre_mm: [r3e(cx), r3e(cy)],
+        radius_mm: r3e(radius),
+        start_deg: r3e(normDegE(start)),
+        end_deg: r3e(normDegE(start + sweep)),
+        sweep_deg: r3e(sweep),
+      };
+      const pt = (deg: number): [number, number] => [
+        r3e(cx + radius * Math.cos(deg * Math.PI / 180)),
+        r3e(cy + radius * Math.sin(deg * Math.PI / 180)),
+      ];
+      return { arc, points: [pt(start), pt(start + sweep)] };
+    };
+    // Radial end-cap planes of an arc groove (their
+    // tangential normals read as chamfer post entries):
+    // small plane faces inside the groove band + Z span
+    // whose every wire sample sits in the band.
+    const arcEndCaps = (
+      cx: number, cy: number, radius: number, halfW: number,
+      start: number, sweep: number, zLo: number, zHi: number,
+    ): FaceRec[] => faces.filter((f) => {
+      if (f.kind !== "plane") return false;
+      if (f.bbox.zmin < zLo - 0.06 || f.bbox.zmax > zHi + 0.06) return false;
+      if (f.area > (2 * halfW + 0.5) * (zHi - zLo + 0.5) * 2) return false;
+      const pts = wireSamplePoints(kernel, f.outer);
+      return pts.length > 0 && pts.every((q) => {
+        const rho = Math.hypot(q.x - cx, q.y - cy);
+        if (Math.abs(rho - radius) > halfW + 0.06) return false;
+        if (sweep >= 360) return true;
+        const rel = normDegE(
+          Math.atan2(q.y - cy, q.x - cx) * 180 / Math.PI - start);
+        return rel <= sweep + 3 || rel >= 357;
+      });
+    });
+
+    // V arc: paired vertical-axis cones.
+    interface ConeCand {
+      face: FaceRec;
+      cx: number; cy: number;
+      side: "top" | "bottom";
+      zLo: number; zHi: number; depth: number;
+      rFace: number; rApex: number; semiDeg: number;
+      start: number; sweep: number;
+    }
+    const coneCands: ConeCand[] = [];
+    for (const info of nonprismInfo) {
+      if (info.kind !== "taper") continue;
+      const f = info.face;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cone") continue;
+      if (Math.abs(Math.abs(data.axis.z) - 1) > 0.02) continue;
+      const zLo = f.bbox.zmin;
+      const zHi = f.bbox.zmax;
+      const depth = zHi - zLo;
+      if (!(depth > 0.05) || depth > 4) continue;
+      const top = Math.abs(zHi - zmax) <= 0.06;
+      const bottom = Math.abs(zLo - zmin) <= 0.06;
+      if (!top && !bottom) continue;
+      const radiusAt = (z: number): number =>
+        data.refRadius +
+        (z - data.location.z) * data.axis.z * Math.tan(data.semiAngle);
+      const rFace = radiusAt(top ? zmax : zmin);
+      const rApex = radiusAt(top ? zLo : zHi);
+      if (!(rFace > 0.05) || !(rApex > 0.05)) continue;
+      const span = faceArcSpan(f, data.location.x, data.location.y);
+      coneCands.push({
+        face: f, cx: data.location.x, cy: data.location.y,
+        side: top ? "top" : "bottom",
+        zLo, zHi, depth, rFace, rApex,
+        semiDeg: Math.abs(data.semiAngle * 180 / Math.PI),
+        start: span.start, sweep: span.sweep,
+      });
+    }
+    const pairedCones = new Set<ConeCand>();
+    for (let i = 0; i < coneCands.length; i++) {
+      for (let j = i + 1; j < coneCands.length; j++) {
+        const A = coneCands[i]!;
+        const B = coneCands[j]!;
+        if (pairedCones.has(A) || pairedCones.has(B)) continue;
+        if (A.side !== B.side) continue;
+        if (Math.hypot(A.cx - B.cx, A.cy - B.cy) > 0.06) continue;
+        if (Math.abs(A.depth - B.depth) > 0.06) continue;
+        if (Math.abs(A.zLo - B.zLo) > 0.06 ||
+            Math.abs(A.zHi - B.zHi) > 0.06) continue;
+        const startDiff = Math.min(
+          normDegE(A.start - B.start), normDegE(B.start - A.start));
+        if (A.sweep < 360 && (startDiff > 2 ||
+            Math.abs(A.sweep - B.sweep) > 2)) continue;
+        const width = Math.abs(A.rFace - B.rFace);
+        if (!(width > 0.1) || width > 8) continue;
+        const depth = (A.depth + B.depth) / 2;
+        const gap = Math.abs(A.rApex - B.rApex);
+        const radius = (A.rApex + B.rApex) / 2;
+        const start = A.start;
+        const sweep = Math.min(A.sweep, B.sweep);
+        if (gap > 0.08) {
+          // Flat annular floor between the walls:
+          // trapezoid channel, ambiguous pocket-vs-
+          // engraving — named only with the floor face
+          // proven at the apex Z between the wall radii
+          // (two unrelated chamfer rings leave their land
+          // at the face, not a floor at the apex Z).
+          const apexZ = A.side === "top" ? A.zLo : A.zHi;
+          const r0 = Math.min(A.rApex, B.rApex);
+          const r1 = Math.max(A.rApex, B.rApex);
+          const floor = planarZ.some(({ z, face }) =>
+            Math.abs(z - apexZ) <= 0.06 &&
+            wireSamplePoints(kernel, face.outer).some((q) => {
+              const rho = Math.hypot(q.x - A.cx, q.y - A.cy);
+              return rho >= r0 - 0.06 && rho <= r1 + 0.06;
+            }));
+          if (floor &&
+              width <= ENGRAVING_MAX_WIDTH_MM + 0.5 &&
+              depth <= ENGRAVING_MAX_DEPTH_MM + 0.5) {
+            nameOnce(
+              `arc-trap-${r3e(A.cx)},${r3e(A.cy)},${r3e(radius)}`,
+              `engraving_ambiguous: tapered flat-floor arc channel width ${fmt(width)} mm depth ${fmt(depth)} mm ` +
+              `centre (${fmt(A.cx)},${fmt(A.cy)}) radius ${fmt(radius)} mm sweep ${fmt(sweep)} deg on the ${A.side} face — ` +
+              `pocket/v-carve geometry, not a V/U engraving stroke; NOT FLOWN as engraving (named, not guessed; ` +
+              `the v-carve/pocket classification stands, never double-flown)`,
+            );
+            pairedCones.add(A);
+            pairedCones.add(B);
+          }
+          continue;
+        }
+        const included = 2 * Math.atan2(width / 2, depth) * 180 / Math.PI;
+        const wallIncluded = 2 * (90 - A.semiDeg);
+        if (Math.abs(wallIncluded - included) > 4) continue;
+        pairedCones.add(A);
+        pairedCones.add(B);
+        const { arc, points } = arcStrokeOf(A.cx, A.cy, radius, start, sweep);
+        cands.push({
+          profile: "v",
+          width: r3e(width),
+          depth: r3e(depth),
+          included: r3e(included),
+          face: A.side,
+          points,
+          arc,
+          faces: [A.face, B.face, ...arcEndCaps(
+            A.cx, A.cy, radius, width / 2, start, sweep, A.zLo, A.zHi)],
+        });
+      }
+    }
+
+    // U-round arc: torus centred on the face (a
+    // roundover torus centres one minor radius below
+    // the face; a pocket-floor fillet torus centres at
+    // the floor — neither matches).
+    for (const info of nonprismInfo) {
+      if (info.kind !== "fillet" || info.majorRadius === undefined) continue;
+      const f = info.face;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "torus") continue;
+      if (Math.abs(Math.abs(data.axis.z) - 1) > 0.02) continue;
+      const r = data.minorRadius;
+      if (!(r > 0.05) || r > 4) continue;
+      const top = Math.abs(data.location.z - zmax) <= 0.06 &&
+        Math.abs(f.bbox.zmin - (zmax - r)) <= 0.08;
+      const bottom = Math.abs(data.location.z - zmin) <= 0.06 &&
+        Math.abs(f.bbox.zmax - (zmin + r)) <= 0.08;
+      if (!top && !bottom) continue;
+      const span = faceArcSpan(f, data.location.x, data.location.y);
+      const { arc, points } = arcStrokeOf(
+        data.location.x, data.location.y, data.majorRadius,
+        span.start, span.sweep);
+      cands.push({
+        profile: "u-round",
+        width: r3e(2 * r),
+        depth: r3e(r),
+        face: top ? "top" : "bottom",
+        points,
+        arc,
+        faces: [f, ...arcEndCaps(
+          data.location.x, data.location.y, data.majorRadius, r,
+          span.start, span.sweep, f.bbox.zmin, f.bbox.zmax)],
+      });
+    }
+
+    // U-flat arc: annular-sector (or full annulus)
+    // pocket floor — two concentric arc/circle segs.
+    for (const p of pockets) {
+      // A suppressed annular floor still censuses: the
+      // radial end-cap planes read as non-vertical walls
+      // and suppress the pocket (the artifact this slice
+      // consumes when flown) — but a v-carve-detected
+      // pocket is v-carve-owned, never double-flown, and
+      // the vertical cylinder walls at both ring radii
+      // must prove the U-flat profile (a trapezoid floor
+      // between cone walls has none).
+      if (p.start > 0.01 || !(p.depth > 0.05) || p.depth > 4) continue;
+      if (vcarveDetectedPockets.has(p)) continue;
+      const rings = [...p.segs, ...p.inner.flat()]
+        .filter((seg) => seg.kind === "arc" || seg.kind === "circle");
+      if (rings.length !== 2) continue;
+      if (p.segs.some((seg) => seg.kind === "poly")) continue;
+      const ringOf = (seg: (typeof rings)[number]):
+        { c: Pt; r: number; a0?: number; a1?: number } =>
+        seg.kind === "arc"
+          ? { c: seg.c, r: seg.r, a0: seg.a0, a1: seg.a1 }
+          : { c: seg.c, r: seg.r };
+      const rA = ringOf(rings[0]!);
+      const rB = ringOf(rings[1]!);
+      if (Math.hypot(rA.c.x - rB.c.x, rA.c.y - rB.c.y) > 0.06) continue;
+      const width = Math.abs(rA.r - rB.r);
+      if (!(width > 0.1) || width > 8) continue;
+      const radius = (rA.r + rB.r) / 2;
+      const sweepOf = (seg: { a0?: number; a1?: number }): number =>
+        seg.a0 === undefined || seg.a1 === undefined
+          ? 360
+          : normDegE(seg.a1 - seg.a0) || 360;
+      const sweep = Math.min(sweepOf(rA), sweepOf(rB));
+      if (Math.abs(sweepOf(rA) - sweepOf(rB)) > 2) continue;
+      const wallAt = (r: number): boolean => cylZ.some((c) =>
+        Math.hypot(c.cx - rA.c.x, c.cy - rA.c.y) <= 0.06 &&
+        Math.abs(c.r - r) <= 0.06 &&
+        Math.abs(c.z0 - p.z) <= 0.06 && Math.abs(c.z1 - zmax) <= 0.06);
+      if (!wallAt(rA.r) || !wallAt(rB.r)) continue;
+      const start = (rA.r > rB.r ? rA : rB).a0 ?? 0;
+      const arcLen = radius * sweep * Math.PI / 180;
+      if (width > ENGRAVING_MAX_WIDTH_MM ||
+          p.depth > ENGRAVING_MAX_DEPTH_MM) {
+        if (arcLen >= Math.max(6, 3 * width)) {
+          nameOnce(
+            `arc-wide-${r3e(rA.c.x)},${r3e(rA.c.y)},${r3e(radius)}`,
+            `engraving_ambiguous: shallow arc channel width ${fmt(width)} mm depth ${fmt(p.depth)} mm ` +
+            `centre (${fmt(rA.c.x)},${fmt(rA.c.y)}) radius ${fmt(radius)} mm sweep ${fmt(sweep)} deg — ` +
+            `wider/deeper than an engraving stroke (bound width ${ENGRAVING_MAX_WIDTH_MM} mm, depth ${ENGRAVING_MAX_DEPTH_MM} mm), ` +
+            `ambiguous pocket-vs-engraving geometry; NOT FLOWN as engraving, the pocket classification stands (named, not guessed)`,
+          );
+        }
+        continue;
+      }
+      const { arc, points } = arcStrokeOf(rA.c.x, rA.c.y, radius, start, sweep);
+      cands.push({
+        profile: "u-flat",
+        width: r3e(width),
+        depth: r3e(p.depth),
+        face: "top",
+        points,
+        arc,
+        faces: [p.face, ...arcEndCaps(
+          rA.c.x, rA.c.y, radius, width / 2, start, sweep,
+          p.z, p.z + p.depth)],
+        pocket: p,
+      });
+    }
+
     // -- Group strokes by spec, select the recorded
     // tool, fly or name not-flown.
     const specKey = (c: EngStrokeCand): string =>
@@ -9587,9 +9881,12 @@ async function classifySolid(
     let layerSeq = 0;
     for (const lst of bySpec.values()) {
       const c0 = lst[0]!;
-      const strokeText = lst.map((c, i) =>
-        `stroke ${i + 1} (${fmt(c.points[0]![0])},${fmt(c.points[0]![1])})-` +
-        `(${fmt(c.points[c.points.length - 1]![0])},${fmt(c.points[c.points.length - 1]![1])})`,
+      const strokeText = lst.map((c, i) => c.arc
+        ? `arc stroke ${i + 1} centre (${fmt(c.arc.centre_mm[0])},${fmt(c.arc.centre_mm[1])}) ` +
+          `radius ${fmt(c.arc.radius_mm)} mm start ${fmt(c.arc.start_deg)} deg ` +
+          `end ${fmt(c.arc.end_deg)} deg sweep ${fmt(Math.abs(c.arc.sweep_deg))} deg`
+        : `stroke ${i + 1} (${fmt(c.points[0]![0])},${fmt(c.points[0]![1])})-` +
+          `(${fmt(c.points[c.points.length - 1]![0])},${fmt(c.points[c.points.length - 1]![1])})`,
       ).join("; ");
       const measured =
         `${lst.length} ${c0.profile === "v" ? "V" : c0.profile} groove stroke(s) ` +
@@ -9617,28 +9914,26 @@ async function classifySolid(
         );
         continue;
       }
+      const shortArc = lst.find((c) => c.arc &&
+        engravingStrokeLengthMm(c.points, c.arc) <
+          Math.max(3, 2.5 * c0.width) - 0.08);
+      if (shortArc?.arc) {
+        notFlown(
+          `arc sweep ${fmt(Math.abs(shortArc.arc.sweep_deg))} deg at radius ${fmt(shortArc.arc.radius_mm)} mm is too short to engrave ` +
+          `(centreline ${fmt(engravingStrokeLengthMm(shortArc.points, shortArc.arc))} mm) — ` +
+          `remodel a longer stroke or engrave it by hand`,
+        );
+        continue;
+      }
       // Opening-wire proof: a top inner wire that partly
       // follows these strokes and partly leaves them
       // (groove merged into a pocket/profile opening)
       // is ambiguous — never flown over the merge.
       const halfW = c0.width / 2;
-      const distToStrokes = (x: number, y: number): number => {
-        let best = Infinity;
-        for (const c of lst) {
-          for (let i = 0; i + 1 < c.points.length; i++) {
-            const [ax, ay] = c.points[i]!;
-            const [bx, by] = c.points[i + 1]!;
-            const dx = bx - ax;
-            const dy = by - ay;
-            const l2 = dx * dx + dy * dy;
-            const t = l2 > 0
-              ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2))
-              : 0;
-            best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
-          }
-        }
-        return best;
-      };
+      const distToStrokes = (x: number, y: number): number =>
+        Math.min(...lst.map((c) => engravingStrokeDistanceMm(
+          { points_mm: c.points, length_mm: 0, ...(c.arc ? { arc: c.arc } : {}) },
+          x, y)));
       let mergedOpening = false;
       for (const w of topInner) {
         const poly = wireSamplePoints(kernel, w);
@@ -9733,9 +10028,42 @@ async function classifySolid(
         notFlown(toolWhy ?? "no recorded tool matches the groove");
         continue;
       }
+      // Radius vs the flown tool disc: each free end is
+      // inset by asin(discR/R) against the radial end
+      // wall; a radius at/below the disc, or insets that
+      // consume the sweep, leaves no flown arc — named,
+      // never polyline-approximated or guessed.
+      {
+        const discR = c0.profile === "u-flat" ? tool.dia / 2 : c0.width / 2;
+        const tiny = lst.find((c) => {
+          if (!c.arc || Math.abs(c.arc.sweep_deg) >= 360 - 1e-9) return false;
+          if (c.arc.radius_mm <= discR) return true;
+          const joins = (pt: [number, number]): boolean =>
+            lst.some((other) => other !== c &&
+              engravingStrokeDistanceMm(
+                { points_mm: other.points, length_mm: 0,
+                  ...(other.arc ? { arc: other.arc } : {}) },
+                pt[0], pt[1]) <= c0.width / 2 + 0.01);
+          const freeEnds =
+            (joins(c.points[0]!) ? 0 : 1) +
+            (joins(c.points[c.points.length - 1]!) ? 0 : 1);
+          const insetDeg = Math.asin(
+            Math.min(1, discR / c.arc.radius_mm)) * 180 / Math.PI;
+          return freeEnds * insetDeg >= Math.abs(c.arc.sweep_deg) - 0.5;
+        });
+        if (tiny?.arc) {
+          notFlown(
+            `arc radius ${fmt(tiny.arc.radius_mm)} mm / sweep ${fmt(Math.abs(tiny.arc.sweep_deg))} deg is too small for the tool disc ` +
+            `(radius ${fmt(discR)} mm at the face): the free-end insets consume the sweep, leaving no flown arc — ` +
+            `remodel with a larger radius/sweep or engrave it by hand`,
+          );
+          continue;
+        }
+      }
       const strokes = lst.map((c) => ({
         points_mm: c.points,
-        length_mm: r3e(engravingStrokeLengthMm(c.points)),
+        length_mm: r3e(engravingStrokeLengthMm(c.points, c.arc)),
+        ...(c.arc ? { arc: c.arc } : {}),
       }));
       const record: EngravingRecord = {
         profile: c0.profile,
@@ -9758,7 +10086,16 @@ async function classifySolid(
       const faces = [...new Set(lst.flatMap((c) => c.faces))];
       const pocketsHit = lst.flatMap((c) => (c.pocket ? [c.pocket] : []));
       for (const f of faces) engravingFaces.add(f);
-      for (const p of pocketsHit) p.suppressed = true;
+      for (const p of pocketsHit) {
+        p.suppressed = true;
+        // The arc end-cap suppression flag is consumed
+        // with the pocket artifact when the groove flies.
+        const supPrefix =
+          `POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z ${fmt(p.z)}, depth ${fmt(p.depth)}`;
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith(supPrefix)) flags.splice(i, 1);
+        }
+      }
       engravingDetections.push({ layerName, record, faces, pockets: pocketsHit });
       flags.push(
         `engraving_detected: ${measured} — flown along the measured centreline(s) at depth ${fmt(c0.depth)} mm ` +
@@ -11995,21 +12332,9 @@ async function classifySolid(
     // a through slot — consumed by the ENGRAVING layer.
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
-        det.record.strokes.some((stroke) => {
-          let best = Infinity;
-          for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
-            const [ax, ay] = stroke.points_mm[i]!;
-            const [bx, by] = stroke.points_mm[i + 1]!;
-            const dx = bx - ax;
-            const dy = by - ay;
-            const l2 = dx * dx + dy * dy;
-            const t = l2 > 0
-              ? Math.max(0, Math.min(1, ((q.x - ax) * dx + (q.y - ay) * dy) / l2))
-              : 0;
-            best = Math.min(best, Math.hypot(q.x - (ax + t * dx), q.y - (ay + t * dy)));
-          }
-          return best <= det.record.width_mm / 2 + 0.06;
-        })))) {
+        det.record.strokes.some((stroke) =>
+          engravingStrokeDistanceMm(stroke, q.x, q.y) <=
+            det.record.width_mm / 2 + 0.06)))) {
       continue;
     }
     const { explained, pocket, farFrac } = explainedByPocket(poly);
@@ -19090,12 +19415,24 @@ async function classifySolid(
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
     for (const stroke of rec.strokes) {
       totalLen += stroke.length_mm;
-      for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
-        const [ax, ay] = stroke.points_mm[i]!;
-        const [bx, by] = stroke.points_mm[i + 1]!;
-        segs.push({ kind: "line", p1: { x: ax, y: ay }, p2: { x: bx, y: by } });
+      if (stroke.arc) {
+        // The contour IS the measured arc centreline
+        // (ClassSeg arc angles are degrees, CCW span).
+        segs.push({
+          kind: "arc",
+          c: { x: stroke.arc.centre_mm[0], y: stroke.arc.centre_mm[1] },
+          r: stroke.arc.radius_mm,
+          a0: stroke.arc.start_deg,
+          a1: stroke.arc.end_deg,
+        });
+      } else {
+        for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
+          const [ax, ay] = stroke.points_mm[i]!;
+          const [bx, by] = stroke.points_mm[i + 1]!;
+          segs.push({ kind: "line", p1: { x: ax, y: ay }, p2: { x: bx, y: by } });
+        }
       }
-      for (const [x, y] of stroke.points_mm) {
+      for (const [x, y] of engravingStrokeSamplePoints(stroke)) {
         bx0 = Math.min(bx0, x); by0 = Math.min(by0, y);
         bx1 = Math.max(bx1, x); by1 = Math.max(by1, y);
       }

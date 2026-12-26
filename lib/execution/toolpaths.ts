@@ -104,7 +104,7 @@ import {
   validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
   validatePartialRoundoverSpan, partialRoundoverContourError,
   validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, dogboneNeighbourHit,
-  validateEngravingRecord, engravingFlownPaths,
+  validateEngravingRecord, engravingFlownPaths, engravingStrokeSamplePoints,
   partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
   partialRoundoverWedgeStockMm,
 } from "../geometry/index.ts";
@@ -6223,10 +6223,13 @@ export function buildEngraving(
   // depth reaches it.
   const strokeSegs: [Pt, Pt][] = [];
   for (const stroke of rec.strokes) {
-    for (let i = 0; i + 1 < stroke.points_mm.length; i++) {
+    // Arc strokes sample at sagitta <= 0.01 mm for the
+    // collision band (the flown move is a true arc).
+    const pts = engravingStrokeSamplePoints(stroke);
+    for (let i = 0; i + 1 < pts.length; i++) {
       strokeSegs.push([
-        { x: stroke.points_mm[i]![0], y: stroke.points_mm[i]![1] },
-        { x: stroke.points_mm[i + 1]![0], y: stroke.points_mm[i + 1]![1] },
+        { x: pts[i]![0], y: pts[i]![1] },
+        { x: pts[i + 1]![0], y: pts[i + 1]![1] },
       ]);
     }
   }
@@ -6267,10 +6270,44 @@ export function buildEngraving(
   const zTip = zTop - rec.depth_mm;
   const moves: Move[] = [];
   for (const path of engravingFlownPaths(rec)) {
-    moves.push(mvRapid(path[0]![0], path[0]![1], clearanceZ));
-    moves.push(mvFeed(path[0]![0], path[0]![1], zTip));
-    for (const [x, y] of path.slice(1)) moves.push(mvFeed(x, y, zTip));
-    const last = path[path.length - 1]!;
+    const start = path.points[0]!;
+    moves.push(mvRapid(start[0], start[1], clearanceZ));
+    moves.push(mvFeed(start[0], start[1], zTip));
+    if (path.kind === "arc") {
+      // True arc moves along the measured centreline,
+      // never a chord polyline approximation. Segmented
+      // so each move spans at most the angle whose
+      // half-chord sagitta is 0.005 mm (and never over
+      // 180 deg, so no move is ambiguous): the sim
+      // sweeps arc moves as sampled chords, and an
+      // unsegmented flat-floor arc would read as a
+      // chord-sagitta gouge strip on the inner wall.
+      const chunkDeg = Math.min(180, Math.max(1,
+        4 * Math.acos(Math.max(-1, 1 - 0.005 / path.radius_mm)) *
+          180 / Math.PI));
+      const chunks = Math.max(1,
+        Math.ceil(Math.abs(path.sweep_deg) / chunkDeg));
+      for (let k = 1; k <= chunks; k++) {
+        const deg = path.start_deg + (path.sweep_deg * k) / chunks;
+        const a = (deg * Math.PI) / 180;
+        const ex = path.centre_mm[0] + path.radius_mm * Math.cos(a);
+        const ey = path.centre_mm[1] + path.radius_mm * Math.sin(a);
+        const prevDeg = path.start_deg + (path.sweep_deg * (k - 1)) / chunks;
+        const pa = (prevDeg * Math.PI) / 180;
+        const px = path.centre_mm[0] + path.radius_mm * Math.cos(pa);
+        const py = path.centre_mm[1] + path.radius_mm * Math.sin(pa);
+        moves.push(mvArc(
+          ex, ey, zTip,
+          path.centre_mm[0] - px, path.centre_mm[1] - py,
+          path.sweep_deg < 0,
+        ));
+      }
+    } else {
+      for (const [x, y] of path.points.slice(1)) {
+        moves.push(mvFeed(x, y, zTip));
+      }
+    }
+    const last = path.points[path.points.length - 1]!;
     moves.push(mvRapid(last[0], last[1], clearanceZ));
   }
   if (!moves.length) {
@@ -6297,7 +6334,12 @@ export function buildEngraving(
       `engraving ${rec.strokes.length} ${rec.profile} groove stroke(s) width ${rec.width_mm} mm depth ${rec.depth_mm} mm ` +
       `on the top face with ${rec.tool_source} ${rec.tool_kind}` +
       `${rec.tool_angle_deg !== undefined ? ` ${rec.tool_angle_deg}°` : ""} dia ${rec.tool_dia_mm} mm ` +
-      `along the measured centreline(s) before profile; free ends inset by the groove half-width, joins flown to the join`,
+      `along the measured centreline(s) before profile; free ends inset by the groove half-width, joins flown to the join` +
+      rec.strokes.flatMap((stroke, i) => stroke.arc
+        ? [`; arc stroke ${i + 1} centre (${stroke.arc.centre_mm[0]},${stroke.arc.centre_mm[1]}) ` +
+           `radius ${stroke.arc.radius_mm} mm start ${stroke.arc.start_deg} deg ` +
+           `end ${stroke.arc.end_deg} deg sweep ${Math.abs(stroke.arc.sweep_deg)} deg flown as true arc moves`]
+        : []).join(""),
     ],
   }];
 }
