@@ -718,7 +718,7 @@ export function fillRoundover(
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   if (!(radiusMm > 0)) return;
-  const floorEdge = edge === "pocket_floor";
+  const floorEdge = edge === "pocket_floor" || edge === "island_base";
   if (!radiusBit && (!(ballDiaMm > 0) || passes < (floorEdge ? 1 : 2))) return;
   const bandMm = radiusBit
     ? (roundoverGrooveReachMm({
@@ -1558,7 +1558,8 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // ball/bull-nose shapes it after clearing, so
           // inset past the fillet radius.
           const floorRo = loaded.layers.find((x) =>
-            x.roundover?.edge === "pocket_floor" &&
+            (x.roundover?.edge === "pocket_floor" ||
+              x.roundover?.edge === "island_base") &&
             Math.abs(x.z_bottom_mm - floor) <= 0.01);
           const inset = Math.max(
             rMin, jl.floor_fillet_radius_mm ?? 0,
@@ -2041,6 +2042,8 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             const internal = rec.edge === "pocket_top" || rec.edge === "hole" ||
               rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole" ||
               rec.edge === "pocket_floor";
+            const concave = rec.edge === "pocket_floor" ||
+              rec.edge === "island_base";
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillRoundover(
@@ -2094,7 +2097,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 // corner sphere fully (round join would
                 // gouge the top face); corner residual is
                 // decomposed extra, not a probe failure.
-                if (internal && jl.loops.some((loop) =>
+                if ((internal || concave) && jl.loops.some((loop) =>
                   loop.segs.some((sg) =>
                     sg.kind === "line" &&
                     Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
@@ -2105,7 +2108,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 if (rec.partial && rec.partial.endpoints_mm.some((e) =>
                   Math.hypot(p.x - e[0], p.y - e[1]) <
                     rec.radius_mm + (rec.ball_dia_mm ?? 0) / 2)) continue;
-                const expFloor = rec.edge === "pocket_floor"
+                const expFloor = concave
                   ? zTop - Math.sqrt(Math.max(0,
                       rec.radius_mm * rec.radius_mm -
                         (rec.radius_mm - dMin) * (rec.radius_mm - dMin)))
@@ -2125,8 +2128,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               // slope x 0.75-pitch (fillRoundover's
               // horizontal sampling allowance) above the
               // probe point's exact floor.
-              const slope = dMin / Math.max(0.05,
-                Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin)));
+              const slope = (concave ? rec.radius_mm - dMin : dMin) / Math.max(0.05,
+                Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm -
+                  (concave ? rec.radius_mm - dMin : dMin) ** 2)));
               if (h > expFloor + tol + slope * pitch * 0.75) {
                 res.failed++;
                 if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;

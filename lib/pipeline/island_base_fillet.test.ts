@@ -56,7 +56,8 @@
 // design arc/envelope from the measured record,
 // never moves; hostile wrong-R record fails by name.
 //
-// E2E LEG: floor+base part -> plan (pocket, then
+// E2E LEG: top+base part (sharp pocket wall, so
+// per-boundary stock finishes it to the floor) -> plan (pocket, then
 // roundovers, then profile) -> toolpaths -> gcode
 // verified -> sim ok gouge 0 failed_probes 0 oopsie 0,
 // post consumed; hostile narrow/no-tool named;
@@ -441,9 +442,9 @@ describe("island-base generator (direct)", () => {
 
 describe("island-base e2e (plan -> toolpaths -> gcode -> sim)", () => {
   test(
-    "floor + island-base flown after pocket before profile, sim clean; flag-off none",
+    "island-top + island-base flown after pocket before profile, sim clean; flag-off none",
     async () => {
-      const step = steps.get("floorPlusBase")!;
+      const step = steps.get("topPlusBase")!;
       const run = async (name: string, cfg: Obj) => {
         const cfgPath = join(root, `${name}-config.json`);
         writeFileSync(cfgPath, JSON.stringify(cfg));

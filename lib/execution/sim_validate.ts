@@ -1542,10 +1542,71 @@ export function buildStockOverlay(
             }, [Infinity, Infinity, -Infinity, -Infinity]);
           return qb.every((v, i) => Math.abs(v - lb[i]!) <= 0.05);
         })());
+      // Flown island-base roundover(s)
+      // (v428islandbasefillet): wall contour matches an
+      // island loop of this pocket + floor. Ball-route
+      // pockets (no bull-nose record) raise the void
+      // floor along each flown ring's own boundary
+      // only — outer arc from the floor ring, island
+      // arc from each base ring — so a sharp opposite
+      // boundary keeps its flat intended floor. A
+      // bull-nose record keeps the scalar all-boundary
+      // surface (pre-slice form, byte-identical).
+      const loopBbox = (loop: (typeof l.loops)[number]): number[] =>
+        loop.segs.reduce(
+          (b, sg) => {
+            const pts = sg.kind === "line" ? [sg.p1, sg.p2]
+              : [{ x: sg.c.x - sg.r, y: sg.c.y - sg.r }, { x: sg.c.x + sg.r, y: sg.c.y + sg.r }];
+            for (const pt of pts) {
+              b[0] = Math.min(b[0]!, pt.x); b[1] = Math.min(b[1]!, pt.y);
+              b[2] = Math.max(b[2]!, pt.x); b[3] = Math.max(b[3]!, pt.y);
+            }
+            return b;
+          }, [Infinity, Infinity, -Infinity, -Infinity]);
+      const baseRos = loaded.layers.filter((q) =>
+        q.operation === "roundover" &&
+        q.roundover?.edge === "island_base" &&
+        Math.abs(q.z_bottom_mm - l.z_bottom_mm) <= 0.01 &&
+        q.loops.length === 1 &&
+        l.loops.slice(1).some((isl) =>
+          loopBbox(q.loops[0]!).every((v, i) => Math.abs(v - loopBbox(isl)[i]!) <= 0.05)));
       const rc = l.floor_fillet_radius_mm ?? floorRo?.roundover?.radius_mm ?? null;
-      const loAt = rc !== null && Number.isFinite(rc) && rc > 0
-        ? filletLoAtCropped(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc)
-        : null;
+      let loAt: Float32Array | null = null;
+      if (l.floor_fillet_radius_mm == null && baseRos.length) {
+        const w = vi1 - vi0 + 1;
+        loAt = new Float32Array(w * (vj1 - vj0 + 1)).fill(l.z_bottom_mm);
+        const bands: { loop: (typeof l.loops)[number]; radius: number }[] = [];
+        if (floorRo?.roundover) {
+          bands.push({ loop: l.loops[0]!, radius: floorRo.roundover.radius_mm });
+        }
+        for (const q of baseRos) {
+          const isl = l.loops.slice(1).find((cand) =>
+            loopBbox(q.loops[0]!).every((v, i) => Math.abs(v - loopBbox(cand)[i]!) <= 0.05));
+          if (isl && q.roundover) bands.push({ loop: isl, radius: q.roundover.radius_mm });
+        }
+        const indexes = bands.map((b) => simLoopIndex(b.loop.segs, b.radius));
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            if (!m[j * nx + i]) continue;
+            const cx = x0 + (i + 0.5) * pitchMm;
+            let lo = l.z_bottom_mm;
+            bands.forEach((b, bi) => {
+              const d = indexes[bi]?.capped({ x: cx, y: cy }, b.radius) ??
+                distToLoopExact({ x: cx, y: cy }, b.loop);
+              if (d < b.radius) {
+                const ss = Math.min(b.radius, d + pitchMm * 0.75);
+                lo = Math.max(lo, l.z_bottom_mm + b.radius -
+                  Math.sqrt(Math.max(0, b.radius * b.radius -
+                    (b.radius - ss) * (b.radius - ss))));
+              }
+            });
+            loAt[(j - vj0) * w + (i - vi0)] = lo;
+          }
+        }
+      } else if (rc !== null && Number.isFinite(rc) && rc > 0) {
+        loAt = filletLoAtCropped(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc);
+      }
       const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
       voids.push({
         mask: cropMask(m, nx, bbox),
@@ -1995,7 +2056,7 @@ export function buildStockOverlay(
           rec.edge === "pocket_top" || rec.edge === "hole" ||
           rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole" ||
           rec.edge === "pocket_floor";
-        const floorVoid = rec.edge === "pocket_floor";
+        const floorVoid = rec.edge === "pocket_floor" || rec.edge === "island_base";
         const m = new Uint8Array(nx * ny);
         const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
           .fill(bottomVoid ? 0 : l.z_top_mm);
@@ -2121,7 +2182,7 @@ export function buildStockOverlay(
               // sphere residual (bounded by R) near sharp
               // opening corners — decomposed expected
               // extra, like the scallop residual.
-              const cornerResidual = (internalVoid || rec.edge === "island_top") && l.loops.some((loop) =>
+              const cornerResidual = (internalVoid || rec.edge === "island_base" || rec.edge === "island_top") && l.loops.some((loop) =>
                 loop.segs.some((sg) =>
                   sg.kind === "line" &&
                   Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
@@ -2174,7 +2235,9 @@ export function buildStockOverlay(
           ...(hiMap ? { hiMap } : {}),
           expectedExtraAt,
           expectedExtraLabel: floorVoid
-            ? "roundover floor-fillet scallop residual"
+            ? rec.edge === "island_base"
+              ? "roundover island-base scallop residual"
+              : "roundover floor-fillet scallop residual"
             : internalVoid
               ? "roundover scallop/corner residual"
             : isBit

@@ -21951,6 +21951,12 @@ export interface AssignedEntry {
    * rough stops at — the fillet zone for a bull-nose finish.
    * Carried onto the PlanLayer by planTools. */
   floor_stock_mm?: number;
+  /** Per-boundary floor stock (v428islandbasefillet):
+   * outer-wall / island-wall tangent heights when they
+   * differ from floor_stock_mm (the max); carried onto
+   * the PlanLayer when set. */
+  floor_stock_outer_mm?: number;
+  floor_stock_island_mm?: number;
   /** Rough-only per-loop wall allowance
    * (v426loopislandroughallow): carried onto the PlanLayer
    * when set; absent keeps plans byte-identical. */
@@ -22120,7 +22126,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // grouping pulling the unique ball tool first.
     const roEdge = (e as { est?: { roundover?: { edge?: string } } }).est?.roundover?.edge ??
       (e as { _L?: { est?: { roundover?: { edge?: string } } } })._L?.est?.roundover?.edge;
-    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole" || roEdge === "bottom_pocket_top" || roEdge === "bottom_hole" || roEdge === "pocket_floor" || roEdge === "island_top")) {
+    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole" || roEdge === "bottom_pocket_top" || roEdge === "bottom_hole" || roEdge === "pocket_floor" || roEdge === "island_top" || roEdge === "island_base")) {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -26648,14 +26654,16 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   const rb = (rec?.ball_dia_mm ?? tool.dia_mm) / 2;
   const passes = Math.max(1, Math.trunc(rec?.passes ?? 1));
   const gap = clearanceGapMm(L, st);
-  if (rec?.edge === "pocket_floor") {
-    // Concave locus inset from the wall contour
-    // (v428pocketfloorfillet): mean inset
-    // R-(R-rb)*2/pi shrinks the perimeter; tip depth
-    // below the part top averages start_depth +
-    // R-(R-rb)*2/pi.
+  if (rec?.edge === "pocket_floor" || rec?.edge === "island_base") {
+    // Concave locus offset from the wall contour
+    // (v428pocketfloorfillet inset from the pocket
+    // wall; v428islandbasefillet outward from the
+    // island wall): mean offset R-(R-rb)*2/pi shrinks
+    // / grows the perimeter; tip depth below the part
+    // top averages start_depth + R-(R-rb)*2/pi.
     const meanInset = R - ((R - rb) * 2) / Math.PI;
-    const meanPerim = Math.max(0, perim - 2 * Math.PI * meanInset);
+    const meanPerim = Math.max(0, perim +
+      (rec.edge === "island_base" ? 1 : -1) * 2 * Math.PI * meanInset);
     const meanTipDepth = (L.start_depth ?? 0) + meanInset;
     return (
       passes * (meanPerim / feed +
@@ -27051,6 +27059,7 @@ export function planTools(
     const routeOk = rec?.route === "radius-bit"
       ? rec.edge !== "pocket_top" && rec.edge !== "hole" &&
         rec.edge !== "pocket_floor" && rec.edge !== "island_top" &&
+        rec.edge !== "island_base" &&
         !!rec.radius_bit &&
         typeof rec.radius_bit.radius_mm === "number" &&
         Number.isFinite(rec.radius_bit.radius_mm) && rec.radius_bit.radius_mm > 0 &&
@@ -27147,6 +27156,7 @@ export function planTools(
         (e) =>
           `${layerIndex.get(e._L)}:${e.operation}:${e.kind}:${e.tool_id}:${e.note}:${e.seconds}:` +
           `${e.allowance_mm}:${e.overcut_mm_per_side}:${e.floor_stock_mm ?? ""}:` +
+          `${e.floor_stock_outer_mm ?? ""}:${e.floor_stock_island_mm ?? ""}:` +
           `${e.rest ? e.rest.residual_after_mm3 : ""}:${e.rest_not_flown?.reason ?? ""}:` +
           `${e.depends_on ?? ""}:${e.depends_on_entry ?? ""}`,
       )
@@ -27369,25 +27379,57 @@ export function planTools(
               ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
               : "largest endmill that fits";
           const filletRc0 = plausibleFloorFilletRc(L);
-          // Ball route (v428pocketfloorfillet): a flown
-          // pocket-floor roundover on this pocket (same
-          // part + floor) shapes the fillet with ball
-          // passes, so the pair is rough floor-stock +
-          // flat wall finish stopping at the fillet
-          // tangent — never a bull-nose finish too
-          // (double-flown). Exactly one match or the
-          // bull-nose form stands.
+          // Ball route (v428pocketfloorfillet floor,
+          // v428islandbasefillet island-base): flown
+          // concave roundover(s) on this pocket shape
+          // the fillet(s) with ball passes, so the pair
+          // is rough floor-stock + flat finish stopping
+          // at each boundary's fillet tangent (a sharp
+          // boundary finishes to the floor) — never a
+          // bull-nose finish too (double-flown). The
+          // floor ring matches by part + floor (exactly
+          // one, as before); island-base rings also
+          // match an island bbox on this pocket, so a
+          // sibling pocket's island never prices here.
           const ballMatches = layers.filter((x) =>
             x.operation === "roundover" &&
             x.est.roundover?.edge === "pocket_floor" &&
             typeof x.floor_z === "number" && typeof L.floor_z === "number" &&
             Math.abs(x.floor_z - L.floor_z) <= 0.01 &&
             (x.part ?? null) === (L.part ?? null));
-          const ballRoute = ballMatches.length === 1 &&
-            typeof ballMatches[0]!.est.roundover?.radius_mm === "number";
+          const baseMatches = layers.filter((x) =>
+            x.operation === "roundover" &&
+            x.est.roundover?.edge === "island_base" &&
+            typeof x.floor_z === "number" && typeof L.floor_z === "number" &&
+            Math.abs(x.floor_z - L.floor_z) <= 0.01 &&
+            (x.part ?? null) === (L.part ?? null) &&
+            typeof x.est.roundover?.radius_mm === "number" &&
+            Array.isArray(x.est.bbox_mm) &&
+            (L.est.islands ?? []).some((isl) =>
+              Array.isArray(isl.bbox_mm) &&
+              isl.bbox_mm.every((v, i) =>
+                Math.abs(v - (x.est.bbox_mm as number[])[i]!) <= 0.05)));
+          const ballRoute = ballMatches.length <= 1 &&
+            (ballMatches.length === 1 || baseMatches.length >= 1) &&
+            ballMatches.every((x) =>
+              typeof x.est.roundover?.radius_mm === "number");
+          const outerStock = ballRoute && ballMatches.length === 1
+            ? ballMatches[0]!.est.roundover!.radius_mm : 0;
+          const islandStock = ballRoute && baseMatches.length
+            ? Math.max(...baseMatches.map((x) => x.est.roundover!.radius_mm))
+            : ballRoute && !(L.est.islands?.length)
+              ? outerStock
+              : 0;
           const filletRc = ballRoute
-            ? ballMatches[0]!.est.roundover!.radius_mm
+            ? Math.max(outerStock, islandStock)
             : filletRc0;
+          const ballStockFields = ballRoute &&
+              (outerStock !== filletRc || islandStock !== filletRc)
+            ? {
+                floor_stock_outer_mm: outerStock,
+                floor_stock_island_mm: islandStock,
+              }
+            : {};
           // v426notchgap: a bull-nose finish the true
           // island-wall gap clips on every loop never flies
           // (finish_clipped_by_island) — no pair, the fillet
@@ -27451,6 +27493,7 @@ export function planTools(
               // away by the wall allowance, and the finish
               // cannot put material back.
               floor_stock_mm: filletRc,
+              ...ballStockFields,
             });
             // Sharp plan corners (v427sharpplanthirdpass): the
             // bull-nose finish rides at the rough diameter, so a
@@ -27485,11 +27528,27 @@ export function planTools(
             // (disc edge R from every wall) must fit the
             // island-wall clearance, else both rings clip
             // in the overlap and a floor strip stands.
-            const ballClearance = ballRoute
-              ? ballMatches[0]!.est.roundover?.clearance_mm : undefined;
-            const finishDia = ballRoute && typeof ballClearance === "number"
+            // Floor ring bound: disc edge at each
+            // boundary's tangent must fit the clearance
+            // run (floor ring: the pre-slice d <=
+            // clearance - 2R form; island-base: d <=
+            // clearance - island stock, clearance being
+            // the run to the opposite tangent).
+            const ballDiaBound = ballRoute
+              ? Math.min(
+                  ...(ballMatches.length === 1 &&
+                      typeof ballMatches[0]!.est.roundover?.clearance_mm === "number"
+                    ? [ballMatches[0]!.est.roundover!.clearance_mm! - 2 * outerStock]
+                    : []),
+                  ...baseMatches
+                    .filter((x) => typeof x.est.roundover?.clearance_mm === "number")
+                    .map((x) => x.est.roundover!.clearance_mm! - islandStock),
+                  Infinity,
+                )
+              : Infinity;
+            const finishDia = ballRoute && Number.isFinite(ballDiaBound)
               ? (emSizes.filter((d) => d <= tool.dia_mm &&
-                  d / 2.0 + filletRc <= ballClearance / 2.0 + 1e-9)
+                  d <= ballDiaBound + 1e-9)
                   .sort((a, b) => b - a)[0] ?? tool.dia_mm)
               : tool.dia_mm;
             const cornerR = L.est.corner_radius_mm ?? null;
@@ -27595,7 +27654,7 @@ export function planTools(
                   (restNotFlown ? `; ${restNotFlown.detail}` : ""),
                 estMemo(`finish|${li}|${finishTool.id}`, () => estFinish(L, finishTool, st, layers)),
               ),
-              ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
+              ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
               ...(clip?.partial
                 ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
                 : {}),
@@ -27634,7 +27693,7 @@ export function planTools(
                       ),
                     }
                   : {}),
-                ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
+                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
@@ -27653,11 +27712,20 @@ export function planTools(
                   estMemo(`restcorner|${li}|${bnRest.id}|${tool.dia_mm / 2.0}`, () => estRestCornerSeconds(L, bnRest, st, tool.dia_mm / 2.0, layers)),
                 ),
                 rest: rec,
-                ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
+                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
             }
+          } else if (ballRoute) {
+            // Ball route: a single flat pass to the floor
+            // would cut the fillet wedge away before the
+            // ball passes fly (they cannot put material
+            // back) — this candidate cannot make the
+            // part, whatever its tool-change saving. A
+            // smaller-tool candidate carries the pair.
+            ok = false;
+            break;
           } else {
             let singleNote = note;
             if (filletRc !== null && filletRc > 0) {
@@ -28139,6 +28207,13 @@ export function planTools(
             // (V4.17 bull-nose) — absent keeps other plans
             // byte-identical.
             ...(e.floor_stock_mm ? { floor_stock_mm: pyRoundMemo(e.floor_stock_mm, 3) } : {}),
+            // Per-boundary floor stock (v428islandbase-
+            // fillet): only when set (ball route with
+            // differing tangents; 0 is a sharp boundary).
+            ...(e.floor_stock_outer_mm !== undefined
+              ? { floor_stock_outer_mm: pyRoundMemo(e.floor_stock_outer_mm, 3) } : {}),
+            ...(e.floor_stock_island_mm !== undefined
+              ? { floor_stock_island_mm: pyRoundMemo(e.floor_stock_island_mm, 3) } : {}),
             // Per-loop rough allowance (v426loopislandroughallow):
             // only when set — absent keeps plans byte-identical.
             ...(e.allowance_by_loop_mm

@@ -230,7 +230,17 @@ function validateToolpaths(
         for (const l of p.layers) {
           if (isObj(l) && typeof l.layer === "string" && typeof l.kind === "string"
             && isFiniteNumber(l.floor_stock_mm) && l.floor_stock_mm > 0) {
-            planFloorStock.set(`${l.layer}|${l.kind}`, l.floor_stock_mm);
+            // Per-boundary stock (v428islandbasefillet):
+            // a finish entry's bottom is its lowest
+            // contour (min tangent; 0 = sharp boundary
+            // finishes to the floor), a rough stops at
+            // the scalar max.
+            const stock = l.kind === "finish" &&
+                isFiniteNumber(l.floor_stock_outer_mm) &&
+                isFiniteNumber(l.floor_stock_island_mm)
+              ? Math.min(l.floor_stock_outer_mm, l.floor_stock_island_mm)
+              : l.floor_stock_mm;
+            planFloorStock.set(`${l.layer}|${l.kind}`, stock);
           }
         }
       }

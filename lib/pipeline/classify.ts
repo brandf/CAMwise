@@ -11158,7 +11158,8 @@ async function classifySolid(
   // guessed.
   interface RoundoverDetection {
     edge: "top" | "bottom" | "pocket_top" | "hole" |
-      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top";
+      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top" |
+      "island_base";
     segs: ClassSeg[];
     poly: Pt[];
     radiusMm: number;
@@ -11193,6 +11194,10 @@ async function classifySolid(
     /** Partial internal span (v428partialinternal-
      * roundover): measured span flown exactly. */
     partial?: PartialRoundoverSpan;
+    /** Internal only: containing pocket (post-plan
+     * bull-nose annotation suppression when a flown
+     * floor/island-base ball route owns the pocket). */
+    pocketRef?: PocketRec;
   }
   const roundoverDetections: RoundoverDetection[] = [];
   const roundoverFaces = new Set<FaceRec>();
@@ -13149,6 +13154,12 @@ async function classifySolid(
           ? 0 : radius);
       return expandPocketOutline(segs, poly, dists);
     };
+    // Measured pocket-floor ring per pocket (flown or
+    // not): the island-base loop prices clearance to
+    // the opposite fillet from it and never flies a
+    // base ring over a measured-but-unflown floor ring
+    // (the bull-nose finish owns both — never double).
+    const floorRingByPocket = new Map<PocketRec, { radius: number; flown: boolean }>();
     // -- pocket floor-fillet rings, anchored on pocket
     // floor faces (suppressed ones included: sphere
     // corners read freeform and suppress the pocket).
@@ -13164,6 +13175,7 @@ async function classifySolid(
       const wall = expandRingWall(p.segs, p.poly, rGuess, cands);
       const R = ringRadius(loc, cands, bspline, wall?.segs ?? null);
       if (R === null || wall === null) continue;
+      floorRingByPocket.set(p, { radius: R, flown: false });
       const wallBbox = segsBbox(wall.segs);
       if (p.depth <= R + 0.2) {
         ambiguous(
@@ -13287,7 +13299,9 @@ async function classifySolid(
         layerName,
         internalDepthMm: p.depth,
         clearanceMm: clearance,
+        pocketRef: p,
       });
+      floorRingByPocket.get(p)!.flown = true;
       for (const c of cands) roundoverFaces.add(c.face);
       // Pocket outline to the wall; claiming the faces
       // above keeps the bull-nose record unrecorded —
@@ -13303,6 +13317,256 @@ async function classifySolid(
           `scallop residual decomposed in sim extra/envelope ` +
           `(opt out with config roundover.fly=false)`,
       );
+    }
+
+    // -- island/boss-base rings (v428islandbasefillet),
+    // anchored on the pocket floor face's inner wires:
+    // the inner wire is the fillet tangent outline, the
+    // island wall is that outline shrunk by R, and the
+    // concave fillet faces sit INSIDE the tangent
+    // outline (centre R/sqrt2 from it, lower half of
+    // the band) — the mirror of the pocket-floor ring.
+    // Runs after the floor loop (clearance prices the
+    // opposite fillet; a measured-but-unflown floor
+    // ring keeps the bull-nose finish owning both) and
+    // before island-top (the tangent-ring pocket at
+    // floor+R is consumed here, not read as a top
+    // anchor's tangent strip).
+    for (const p of [...pockets]) {
+      if (p.suppressed || !p.poly.length) continue;
+      for (let wi = 0; wi < p.inner.length; wi++) {
+        const tangentSegs = p.inner[wi]!;
+        const tangentPoly = p.innerPolys[wi]!;
+        if (!tangentPoly?.length || tangentSegs.some((sg) => sg.kind === "poly")) continue;
+        const cands: RingCand[] = [];
+        const bspline: RingCand[] = [];
+        for (const info of nonprismInfo) {
+          const f = info.face;
+          if (outerCandFaces.has(f) || claimedInternal.has(f)) continue;
+          if (Math.abs(f.bbox.zmin - p.z) > 0.06) continue;
+          const cx = f.center.x, cy = f.center.y;
+          if (!pointInPolygon(cx, cy, tangentPoly)) continue;
+          const d = distToClassSegs({ x: cx, y: cy }, tangentSegs);
+          const cand = ringCandOf(info);
+          // Concave disposition, as collectRing: centre
+          // in the lower half of the band.
+          if (cand && f.center.z > f.bbox.zmin + cand.radius / 2) continue;
+          if (cand) {
+            if (Math.abs(d - cand.radius / Math.SQRT2) <=
+                Math.max(0.35, 0.3 * cand.radius)) {
+              cands.push(cand);
+            }
+          } else if (info.kind === "freeform" && d <= 3.0) {
+            const prof = measureBsplineProfile(f, zmin, zmax);
+            if (prof.kind === "roundover") {
+              bspline.push({ face: f, radius: prof.radius });
+            }
+          }
+        }
+        if (!cands.length && !bspline.length) continue;
+        const loc = "island-base";
+        const radii0 = cands.map((c) => c.radius);
+        const rGuess = radii0.length
+          ? radii0.reduce((a, b) => a + b, 0) / radii0.length
+          : bspline[0]!.radius;
+        const wall = expandPocketOutline(tangentSegs, tangentPoly, -rGuess);
+        // A partial ring's tangent outline often cannot
+        // shrink by R (corner arcs collapse): price its
+        // coverage against the tangent perimeter so it
+        // names partial, not a spline contour. A full
+        // ring whose wall cannot form keeps the
+        // outline-ambiguous naming below.
+        const tangentCoverage = cands.length
+          ? cands.reduce((acc, c) => acc + c.face.area, 0) /
+            Math.max(1e-9, segsPerimeter(tangentSegs) * ((Math.PI / 2) * rGuess))
+          : 1;
+        const R = ringRadius(loc, cands, bspline,
+          wall?.segs ?? (tangentCoverage < 0.7 || tangentCoverage > 1.4
+            ? tangentSegs : null));
+        if (R === null) continue;
+        if (wall === null) {
+          ambiguous(
+            `island-base fillet R${fmt(R)} mm: tangent outline shrunk by the radius does not form an island wall outline ` +
+              `(spline/poly contour the roundover offset cannot fly)`,
+          );
+          continue;
+        }
+        const wallBbox = segsBbox(wall.segs);
+        const wallCx = (wallBbox[0] + wallBbox[2]) / 2;
+        const wallCy = (wallBbox[1] + wallBbox[3]) / 2;
+        // Island height from the island top face: the
+        // highest planar face above the floor whose
+        // outline contains the island centre and sits
+        // inside the wall bbox (sharp top = wall outline,
+        // top fillet = inset outline, flush boss = part
+        // top). The tangent-ring face at floor+R sits
+        // OUTSIDE the wall bbox and never qualifies.
+        let topZ: number | null = null;
+        for (const lvl of zLevels) {
+          if (!(lvl.z > p.z + 0.06)) continue;
+          if (topZ !== null && lvl.z <= topZ) continue;
+          for (const f of lvl.faces) {
+            const fb = f.bbox;
+            if (fb.xmin < wallBbox[0] - 0.15 || fb.xmax > wallBbox[2] + 0.15 ||
+                fb.ymin < wallBbox[1] - 0.15 || fb.ymax > wallBbox[3] + 0.15) continue;
+            const poly = wireSamplePoints(kernel, f.outer);
+            if (poly.length >= 3 && pointInPolygon(wallCx, wallCy, poly)) {
+              topZ = lvl.z;
+              break;
+            }
+          }
+        }
+        if (topZ === null) {
+          ambiguous(
+            `island-base fillet R${fmt(R)} mm at floor Z ${fmt(p.z)}: no island top face ` +
+              `decomposed inside the island wall (island height unmeasured — the fillet ` +
+              `may consume the whole wall band)`,
+          );
+          continue;
+        }
+        const height = topZ - p.z;
+        if (height <= R + 0.2) {
+          ambiguous(
+            `island-base fillet R${fmt(R)} mm over island height ${fmt(height)} mm: radius reaches the island top, ` +
+              `no vertical wall band above the fillet — not an island-base roundover a contour family flies; redesign or hand work`,
+          );
+          continue;
+        }
+        // Clearance run from the island wall to the
+        // obstruction the ball groove must clear: the
+        // pocket wall (less the opposite floor fillet's
+        // tangent run when that ring is measured — the
+        // floor outline already carries it when the
+        // floor ring did not fly) or a neighbour
+        // island's tangent outline, whichever binds.
+        const floorRing = floorRingByPocket.get(p);
+        let clearance = segSetDist(wall.segs, wall.poly, p.segs, p.poly) -
+          (floorRing?.flown ? floorRing.radius : 0);
+        for (let wj = 0; wj < p.inner.length; wj++) {
+          if (wj === wi || !p.innerPolys[wj]?.length) continue;
+          clearance = Math.min(clearance,
+            segSetDist(wall.segs, wall.poly, p.inner[wj]!, p.innerPolys[wj]!));
+        }
+        // Corrections where the ring owns the artifacts,
+        // whether flown or not: the tangent-ring pocket
+        // at floor+R (outline inside the tangent bbox)
+        // and the circular island-wall hole census.
+        const notes: string[] = [];
+        const tangentBbox = bboxOfPoly(tangentPoly);
+        let tangentStrips = 0;
+        for (const q of pockets) {
+          if (q === p || q.suppressed || !q.poly.length) continue;
+          if (Math.abs(q.z - (p.z + R)) > 0.06) continue;
+          const qb = bboxOfPoly(q.poly);
+          if (qb[0] < tangentBbox[0] - 0.15 || qb[2] > tangentBbox[2] + 0.15 ||
+              qb[1] < tangentBbox[1] - 0.15 || qb[3] > tangentBbox[3] + 0.15) continue;
+          // A real pocket whose floor is the tangent z
+          // but whose outline is the island top (inside
+          // the wall) is island-top clearing, not the
+          // tangent ring: only strips reaching outside
+          // the wall bbox are the fillet band.
+          if (qb[0] >= wallBbox[0] - 0.15 && qb[2] <= wallBbox[2] + 0.15 &&
+              qb[1] >= wallBbox[1] - 0.15 && qb[3] <= wallBbox[3] + 0.15) continue;
+          q.suppressed = true;
+          tangentStrips++;
+        }
+        if (tangentStrips) {
+          notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+        }
+        if (wall.segs.length === 1 && wall.segs[0]!.kind === "circle") {
+          const wc = wall.segs[0]!;
+          const hi = holes.findIndex((h) =>
+            Math.abs(h.cx - wc.c.x) < 0.1 && Math.abs(h.cy - wc.c.y) < 0.1 &&
+            Math.abs(h.dia - 2 * wc.r) <= 0.15 &&
+            Math.abs(h.z0 - (p.z + R)) <= 0.1);
+          if (hi >= 0) {
+            holes.splice(hi, 1);
+            notes.push("island-wall hole census consumed (island outline restored on the pocket)");
+          }
+        }
+        const measured =
+          `island-base fillet R${fmt(R)} mm (${cands.length} fillet face(s)), ` +
+          `island wall ${fmt(wallBbox[2] - wallBbox[0])}x${fmt(wallBbox[3] - wallBbox[1])} mm, ` +
+          `floor Z ${fmt(p.z)}, island height ${fmt(height)} mm, ` +
+          `clearance run ${fmt(clearance)} mm` +
+          (notes.length ? `, ${notes.join(", ")}` : "");
+        if (floorRing && !floorRing.flown) {
+          notFlown(measured,
+            `the pocket-floor fillet R${fmt(floorRing.radius)} mm on the same pocket is measured but not flown, ` +
+              `so the bull-nose floor finish owns both rings — flying the island-base ball route alone would ` +
+              `suppress it and strand the floor fillet (never double-flown); fly both rings or finish by hand`);
+          continue;
+        }
+        const ball = selectBall();
+        if (ball === null) {
+          notFlown(measured,
+            `no ball-nose named in config and none in the tool crib — name one in config ` +
+              `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
+              `a V-bit cannot fly a radius)`);
+          continue;
+        }
+        const rb = ball.dia / 2;
+        if (rb > R + 1e-9) {
+          notFlown(measured,
+            `ball dia ${fmt(ball.dia)} mm does not fit the concave island-base fillet R${fmt(R)} mm — ` +
+              `use a smaller ball (dia <= ${fmt(2 * R)} mm) or finish the fillet by hand`);
+          continue;
+        }
+        if (clearance < R + rb - 1e-9) {
+          notFlown(measured,
+            `narrow island-to-pocket-wall gap: the ball groove reaches the pocket wall/opposite fillet ` +
+              `(clearance run ${fmt(clearance)} mm < R${fmt(R)} + ball radius ${fmt(rb)} mm) — ` +
+              `use a smaller ball (dia <= ${fmt(2 * Math.max(0, clearance - R))} mm) or finish the fillet by hand`);
+          continue;
+        }
+        const priced = pocketFloorPassCount(R, ball.dia, scallopMm);
+        if (priced === null || priced.passes > 361) {
+          notFlown(measured,
+            `scallop target ${fmt(scallopMm)} mm prices ${priced?.passes ?? "an unusable number of"} passes ` +
+              `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`);
+          continue;
+        }
+        const layerName = uniqueLayerName(`ROUNDOVER_ISLAND_BASE_R${fmt(R)}`, wallBbox);
+        roundoverDetections.push({
+          edge: "island_base",
+          segs: wall.segs,
+          poly: wall.poly,
+          radiusMm: R,
+          route: "ball-nose",
+          ballDiaMm: ball.dia,
+          bitRadiusMm: 0,
+          bitDiaMm: 0,
+          radiusTolMm: radiusTol,
+          depthMm: R,
+          startDepthMm: zmax - (p.z + R),
+          floorZMm: p.z,
+          scallopMm,
+          passes: priced.passes,
+          stepoverMm: priced.stepoverMm,
+          toolSource: ball.source,
+          layerName,
+          internalDepthMm: height,
+          clearanceMm: clearance,
+          pocketRef: p,
+        });
+        for (const c of cands) roundoverFaces.add(c.face);
+        // Island outline to the wall; claiming the faces
+        // above keeps the bull-nose record unrecorded
+        // for this ring — the ball route flies the
+        // fillet, never both. Not-flown leaves the
+        // tangent outline for bull-nose attribution.
+        p.inner[wi] = wall.segs;
+        p.innerPolys[wi] = wall.poly;
+        flags.push(
+          `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
+            `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
+            `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), ` +
+            `offset outward from the island wall on the concave arc centre locus after the pocket and before the profile; ` +
+            `bull-nose floor-fillet finish suppressed for this ring (never double-flown); ` +
+            `scallop residual decomposed in sim extra/envelope ` +
+            `(opt out with config roundover.fly=false)`,
+        );
+      }
     }
 
     // -- island/boss-top rings, anchored on island top
@@ -13965,6 +14229,14 @@ async function classifySolid(
       grooveFace === null &&
       floorFilletRecorded &&
       pocket !== null &&
+      // A flown pocket-floor/island-base ball route on
+      // this pocket suppresses the bull-nose finish in
+      // the plan, so a remaining recorded ring (e.g. a
+      // partial island-base beside a flown floor ring)
+      // is hand post work, never bull-nose-covered.
+      !roundoverDetections.some((d) =>
+        (d.edge === "pocket_floor" || d.edge === "island_base") &&
+        d.pocketRef === pocket) &&
       !pocket.suppressed &&
       typeof info.radius === "number" &&
       info.radius <= pocket.cut + 1e-9 &&
@@ -15874,6 +16146,8 @@ async function classifySolid(
                         ? "pocket floor outline expanded by radius (wall)"
                         : det.edge === "island_top"
                           ? "island top face outline"
+                          : det.edge === "island_base"
+                            ? "pocket floor inner wire shrunk by radius (island wall)"
                       : `${det.edge} face outer wire`,
             tool_source: det.toolSource,
             edge: det.edge,

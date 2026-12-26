@@ -575,11 +575,12 @@ export function roundoverGrooveReachMm(rec: {
   if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
     return null;
   }
-  // Pocket floor fillet (v428pocketfloorfillet): the
-  // contour is the pocket wall; the ball reaches
-  // R+rb inward from it (floor-tangent pass centre
-  // inset R, ball surface rb further), not R+dia.
-  if (rec.edge === "pocket_floor") {
+  // Pocket floor / island-base fillet
+  // (v428pocketfloorfillet, v428islandbasefillet): the
+  // contour is the pocket/island wall; the ball reaches
+  // R+rb from it (floor-tangent pass centre offset R,
+  // ball surface rb further), not R+dia.
+  if (rec.edge === "pocket_floor" || rec.edge === "island_base") {
     return rec.radius_mm + rec.ball_dia_mm / 2;
   }
   return rec.radius_mm + rec.ball_dia_mm;
@@ -609,10 +610,11 @@ export function roundoverTipDepthMm(rec: {
   if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
     return null;
   }
-  // Pocket floor fillet: tip depth below the arc-centre
-  // reference plane (floor+R, the layer z_top) is R —
-  // the tip reaches the floor exactly, never below.
-  if (rec.edge === "pocket_floor") return rec.radius_mm;
+  // Pocket floor / island-base fillet: tip depth below
+  // the arc-centre reference plane (floor+R, the layer
+  // z_top) is R — the tip reaches the floor exactly,
+  // never below.
+  if (rec.edge === "pocket_floor" || rec.edge === "island_base") return rec.radius_mm;
   return rec.radius_mm + rec.ball_dia_mm / 2;
 }
 
@@ -2700,6 +2702,13 @@ export interface LayerEstimate {
    * "island_top" is the convex island/boss-top ring
    * inside a pocket (contour = island top outline,
    * passes offset outward into the pocket air);
+   * "island_base" is the concave island/boss-base ring
+   * where the island wall meets the pocket floor
+   * (contour = island wall, passes offset outward from
+   * it on the concave locus, layer z_top = floor+R,
+   * tip reaches the floor; depth_mm = island height,
+   * clearance_mm = run to the pocket wall / opposite
+   * fillet tangent / neighbour island);
    * absent on pre-slice records = top). The layer
    * contour is the roundover's edge-face outline;
    * the wall outline is that contour expanded by
@@ -2722,7 +2731,7 @@ export interface LayerEstimate {
     contour_source: string;
     tool_source: string;
     edge?: "top" | "bottom" | "pocket_top" | "hole" |
-      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top";
+      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top" | "island_base";
     depth_mm?: number;
     clearance_mm?: number;
     through?: boolean;
@@ -3218,6 +3227,17 @@ export interface PlanLayer {
    * allowance, and the finish cannot put material back.
    * 0 / absent = cut to the floor. */
   floor_stock_mm?: number;
+  /** Per-boundary floor stock (v428islandbasefillet):
+   * the fillet tangent height at the pocket outer wall
+   * / at island walls when they differ (ball route:
+   * pocket-floor ring only, island-base ring only, or
+   * differing radii). floor_stock_mm carries the max
+   * (the rough stop); absent = both boundaries carry
+   * floor_stock_mm (bull-nose / pre-slice plans,
+   * byte-identical). 0 = that boundary is sharp and
+   * finishes to the floor. */
+  floor_stock_outer_mm?: number;
+  floor_stock_island_mm?: number;
   /** Cut direction for this layer (F11 hook, V4.21c): the layer
    * default the per-loop grain rule overrides — a loop whose
    * critical edges run with the grain cuts conventional, every

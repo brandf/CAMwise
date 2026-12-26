@@ -980,7 +980,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -2667,7 +2667,22 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // the fillet band below belongs to the ball passes. A
   // bull-nose finish carries no floor stock (descends to
   // the floor, shapes the fillet itself): unchanged.
-  const zBot = zBotBase + (plan.floor_stock_mm ?? 0);
+  // Per-boundary floor stock (v428islandbasefillet):
+  // outer-wall vs island-wall fillet tangent heights
+  // when they differ (ball route); absent/bogus reads
+  // as the scalar on both boundaries (bull-nose and
+  // pre-slice plans byte-identical). The rough stops
+  // at the max; a finish entry's bottom is the min
+  // (each contour stops at its own tangent, a sharp
+  // boundary finishes to the floor).
+  const stockScalar = plan.floor_stock_mm ?? 0;
+  const stockOf = (v: number | undefined): number =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : stockScalar;
+  const outerStock = stockOf(plan.floor_stock_outer_mm);
+  const islandStock = stockOf(plan.floor_stock_island_mm);
+  const zBot = zBotBase + (isFinish
+    ? Math.min(outerStock, islandStock)
+    : Math.max(outerStock, islandStock));
   const geom = pocketGeometry(loops);
   // Per-loop rough allowance (v426loopislandroughallow): a
   // partial island finish flies only the clean loops, so the
@@ -2998,14 +3013,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // stock, so both fillet zones are the finish's alone.
   // A pocket with no inner ring needs no extra level — the
   // finish's disc spans a single-ring pocket's floor.
-  const floorStock = !isFinish ? (plan.floor_stock_mm ?? 0) : 0;
+  const floorStock = !isFinish ? Math.max(outerStock, islandStock) : 0;
   // Floor-level island clearance (v427bullnoseislandbase): an
   // inner ring clipped by an island passes at the clip distance
   // (toolR + allowance) from the island wall, so its flat disc
   // at the floor cuts the island-base fillet zone (disc edge
   // allowance from the wall, inside the fillet). On the floor
   // level only, rings/runs re-clip to keep the centre path at
-  // least toolR + floorStock from every island (disc edge
+  // least toolR + islandStock from every island (disc edge
   // floorStock from the wall, outside the fillet zone); the
   // strip left is the bull-nose finish contour's. Returns null
   // when the whole ring/run already clears (traverse as today),
@@ -3017,8 +3032,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     islands: PocketGeom["outers"][number]["islands"],
     closed: boolean,
   ): Seg[][] | null => {
-    if (!islands.length || floorStock <= 0) return null;
-    const clear = toolR + floorStock;
+    if (!islands.length || islandStock <= 0) return null;
+    const clear = toolR + islandStock;
     if (ringIslandGap(segs, islands, clear, closed) >= clear - 0.01) return null;
     const keep = (p: Pt): boolean =>
       islands.every(
@@ -3240,7 +3255,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // Floor level: the feed chord itself must keep the
               // island fillet clearance, else re-enter below.
               (!innerOnly || !rs.outer.islands.length ||
-                ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + floorStock) >= toolR + floorStock - 0.01) &&
+                ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + islandStock) >= toolR + islandStock - 0.01) &&
               // Disc-safe chord (v428em1cavityrest): the link
               // feed between rings must keep the disc off
               // islands and wall, else re-enter from clearance.
@@ -3307,8 +3322,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
                 (!innerOnly ||
                   ringIslandGap(
                     [{ kind: "line", p1: runEnd, p2: chordTo }],
-                    rs.outer.islands, toolR + floorStock,
-                  ) >= toolR + floorStock - 0.01) &&
+                    rs.outer.islands, toolR + islandStock,
+                  ) >= toolR + islandStock - 0.01) &&
                 chordBoundaryGap(runEnd, chordTo, rs.outer.loop) >=
                   toolR + allowance - 0.01;
               if (chordSafe) {
@@ -3341,7 +3356,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // fillet zone — v427bullnoseislandbase measured oopsie
         // 22.6 mm3, max depth 0.68, on the R2 island fixture).
         // The bull-nose finish contour shapes the island base.
-        for (const ic of innerOnly ? [] : rs.islandContours) {
+        for (const ic of innerOnly && islandStock > 0 ? [] : rs.islandContours) {
           // Island contour offset = the wall ring's wallOff
           // (v428v25test16sim B24 overcut rule), precomputed
           // disc-safe-clipped (v428em1cavityrest): a contour
@@ -3433,8 +3448,9 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           : rs.runs;
         for (const { k, run } of allRuns) {
           // V4.17: the floor level (innerOnly) skips the wall
-          // ring's runs — they never descend below the stock.
-          if (innerOnly && k === 0) continue;
+          // ring's runs — they never descend below the stock
+          // (sharp outer wall: outer stock 0 flies it).
+          if (innerOnly && k === 0 && outerStock > 0) continue;
           const start = segStart(run[0]);
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
@@ -3458,8 +3474,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               dist(runEnd, start) < 1e-9 ||
               ringIslandGap(
                 [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
-                rs.outer.islands, toolR + floorStock,
-              ) >= toolR + floorStock - 0.01);
+                rs.outer.islands, toolR + islandStock,
+              ) >= toolR + islandStock - 0.01);
           if (chordSafe) {
             entry.moves.push(...contourMoves(run, levelZ, levelZ));
             cur = runEnd;
@@ -3480,7 +3496,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // branch: the island contour is the island's wall ring and
       // stops at the floor stock; the bull-nose finish shapes
       // the island-base fillet.
-      for (const ic of innerOnly ? [] : rs.islandContours) {
+      for (const ic of innerOnly && islandStock > 0 ? [] : rs.islandContours) {
         // Island contour offset = wallOff, disc-safe-clipped
         // precomputed, as in the unfilled branch
         // (v428em1cavityrest).
@@ -3572,6 +3588,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       contour: Seg[],
       roughContours: Seg[][],
       insideVoid: (q: Pt) => boolean,
+      // Per-boundary tangent (v428islandbasefillet):
+      // wall contours stop at the outer stock, island
+      // contours at the island stock; equal stocks (the
+      // pre-slice form) fly the scalar bottom.
+      zBotContour: number = zBot,
     ): void => {
       if (typeof restCorner === "number") {
         const res = restCornerRuns(
@@ -3596,9 +3617,9 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
             // Plunge in the cleared column (entry extension
             // sits in rough-swept stock) to the floor, then
             // the corner run once at the floor.
-            entry.moves.push(mvFeed(start.x, start.y, zBot));
+            entry.moves.push(mvFeed(start.x, start.y, zBotContour));
             for (let i = 1; i < run.length; i++)
-              entry.moves.push(mvFeed(run[i]!.x, run[i]!.y, zBot));
+              entry.moves.push(mvFeed(run[i]!.x, run[i]!.y, zBotContour));
           }
           return;
         }
@@ -3611,8 +3632,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
       entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
       entry.moves.push(mvFeed(start.x, start.y, zTop));
-      entry.moves.push(...contourMoves(contour, zTop, zBot));
-      entry.moves.push(...contourMoves(contour, zBot, zBot));
+      entry.moves.push(...contourMoves(contour, zTop, zBotContour));
+      entry.moves.push(...contourMoves(contour, zBotContour, zBotContour));
     };
     // Zero-depth finish (v426finishzerodepth): zLevels empty
     // means no wall exists — fly nothing, like the rough
@@ -3700,6 +3721,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           (q) =>
             pointInLoop(q, rs.outer.pts) &&
             rs.outer.islands.every((isl) => !pointInLoop(q, isl.pts)),
+          zBotBase + outerStock,
         );
       }
       for (const isl of rs.outer.islands) {
@@ -3715,6 +3737,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
             : [],
           (q) =>
             pointInLoop(q, rs.outer.pts) && !pointInLoop(q, isl.pts),
+          zBotBase + islandStock,
         );
       }
     }
@@ -3727,7 +3750,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     // clip away from sharp corners, where the disc would
     // gouge the corner sphere (that residual is the ball
     // passes' decomposed corner extra).
-    const finishStock = plan.floor_stock_mm ?? 0;
+    const finishStock = Math.max(outerStock, islandStock);
     if (finishStock > 0 && levels.length) {
       const floorEntry: ToolpathEntry = {
         operation: "pocket", layer: layer.layer, tool_id: tool.id,
@@ -3737,32 +3760,38 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         tabs: null, moves: [], skipped: [], notes: [],
       };
       let floorRingRuns = 0;
+      let cornerRingRuns = 0;
       for (const rs of ringSets) {
-        const corners: Pt[] = [];
-        for (const loop of [rs.outer.loop, ...rs.outer.islands.map((i) => i.loop)])
-          for (const sg of loop.segs) if (sg.kind === "line") corners.push(sg.p1);
-        const clear = toolR + finishStock;
+        const outerCorners: Pt[] = [];
+        for (const sg of rs.outer.loop.segs) if (sg.kind === "line") outerCorners.push(sg.p1);
+        const islandCorners: Pt[] = [];
+        for (const isl of rs.outer.islands)
+          for (const sg of isl.loop.segs) if (sg.kind === "line") islandCorners.push(sg.p1);
+        const clearOuter = toolR + outerStock;
+        const clearIsland = toolR + islandStock;
         const keep = (p: Pt): boolean =>
           pointInLoop(p, rs.outer.pts) &&
-          distToLoopExact(p, rs.outer.loop) >= clear - 0.01 &&
+          distToLoopExact(p, rs.outer.loop) >= clearOuter - 0.01 &&
           rs.outer.islands.every((isl) =>
             !pointInLoop(p, isl.pts) &&
-            distToLoopExact(p, isl.loop) >= clear - 0.01) &&
-          corners.every((c) => Math.hypot(p.x - c.x, p.y - c.y) >= clear - 0.01);
+            distToLoopExact(p, isl.loop) >= clearIsland - 0.01) &&
+          outerCorners.every((c) => Math.hypot(p.x - c.x, p.y - c.y) >= clearOuter - 0.01) &&
+          islandCorners.every((c) => Math.hypot(p.x - c.x, p.y - c.y) >= clearIsland - 0.01);
         const rings: Seg[][] = [];
-        const outerRing = offsetLoop(cleanLoop(rs.outer.loop), -clear, { join: "miter" });
+        const outerRing = offsetLoop(cleanLoop(rs.outer.loop), -clearOuter, { join: "miter" });
         if (outerRing) rings.push(outerRing);
         for (const isl of rs.outer.islands) {
-          const ir = offsetLoop(cleanLoop(isl.loop), clear);
+          const ir = offsetLoop(cleanLoop(isl.loop), clearIsland);
           if (ir) rings.push(ir);
         }
-        for (const ring of rings) {
-          for (const run of clipRing(ring, keep, 0.25)) {
+        const flyRing = (ring: Seg[], keepPt: (p: Pt) => boolean): number => {
+          let flown = 0;
+          for (const run of clipRing(ring, keepPt, 0.25)) {
             const pts: Pt[] = [];
             for (const sg of run) pts.push(...segPoints(sg, 2).slice(0, -1));
             if (run.length) pts.push(segEnd(run[run.length - 1]!));
             if (pts.length < 2) continue;
-            floorRingRuns++;
+            flown++;
             const at = lastXY(floorEntry.moves);
             if (at) floorEntry.moves.push(mvRapid(at.x, at.y, clearanceZ));
             floorEntry.moves.push(mvRapid(pts[0]!.x, pts[0]!.y, clearanceZ));
@@ -3770,14 +3799,55 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
             for (let i = 1; i < pts.length; i++)
               floorEntry.moves.push(mvFeed(pts[i]!.x, pts[i]!.y, zBotBase));
           }
+          return flown;
+        };
+        for (const ring of rings) floorRingRuns += flyRing(ring, keep);
+        // Sharp outer boundary beside a flown island-base
+        // ring (v428islandbasefillet): the finish disc and
+        // the small third disc leave a diagonal strip at
+        // each sharp pocket corner neither sweep covers
+        // (the floor-fillet route decomposes that strip as
+        // its corner residual; a sharp corner has no such
+        // residual — the strip is uncut stock). Intermediate
+        // corner rings at disc-edge steps of half a tool dia
+        // clear it, disc edge never inside the wall and
+        // never inside the island fillet tangent.
+        if (outerStock === 0 && islandStock > 0 && tool.dia_mm <= islandStock + 1e-9) {
+          for (
+            let edge = tool.dia_mm / 2;
+            edge <= islandStock + tool.dia_mm + 1e-9;
+            edge += tool.dia_mm / 2
+          ) {
+            const ring = offsetLoop(cleanLoop(rs.outer.loop), -(edge + toolR));
+            if (!ring) continue;
+            const keepCorner = (p: Pt): boolean =>
+              pointInLoop(p, rs.outer.pts) &&
+              distToLoopExact(p, rs.outer.loop) >= edge + toolR - 0.01 &&
+              rs.outer.islands.every((isl) =>
+                !pointInLoop(p, isl.pts) &&
+                distToLoopExact(p, isl.loop) >= clearIsland - 0.01) &&
+              outerCorners.some((c) =>
+                Math.hypot(p.x - c.x, p.y - c.y) <= edge + toolR + 4 * tool.dia_mm) &&
+              islandCorners.every((c) =>
+                Math.hypot(p.x - c.x, p.y - c.y) >= clearIsland - 0.01);
+            cornerRingRuns += flyRing(ring, keepCorner);
+          }
         }
       }
+      if (cornerRingRuns)
+        floorEntry.notes.push(
+          `sharp-corner rings: ${cornerRingRuns} run(s) at the floor clearing the corner strip between the finish and third discs (disc edge steps of ${(tool.dia_mm / 2).toFixed(2)} mm from the pocket wall)`,
+        );
       if (floorRingRuns) {
         const at = lastXY(floorEntry.moves);
         if (at) floorEntry.moves.push(mvRapid(at.x, at.y, clearanceZ));
         floorEntry.notes.push(
-          `floor ring: ${floorRingRuns} run(s) at the floor, disc edge ${finishStock.toFixed(2)} mm from the walls (tangent to the floor outline), clipped from sharp corners`,
+          outerStock === islandStock
+            ? `floor ring: ${floorRingRuns} run(s) at the floor, disc edge ${finishStock.toFixed(2)} mm from the walls (tangent to the floor outline), clipped from sharp corners`
+            : `floor ring: ${floorRingRuns} run(s) at the floor, disc edge ${outerStock.toFixed(2)} mm from the pocket wall / ${islandStock.toFixed(2)} mm from island walls (tangent to the floor outlines), clipped from sharp corners`,
         );
+        entries.push(floorEntry);
+      } else if (cornerRingRuns) {
         entries.push(floorEntry);
       }
     }
@@ -5789,7 +5859,8 @@ export function buildRoundover(
     rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
     rec.edge !== "pocket_top" && rec.edge !== "hole" &&
     rec.edge !== "bottom_pocket_top" && rec.edge !== "bottom_hole" &&
-    rec.edge !== "pocket_floor" && rec.edge !== "island_top"
+    rec.edge !== "pocket_floor" && rec.edge !== "island_top" &&
+    rec.edge !== "island_base"
   ) {
     fail(
       "roundover_record_missing",
@@ -5906,10 +5977,11 @@ export function buildRoundover(
       );
     }
     if ((internalEdge && !bottomInternalEdge) ||
-        rec?.edge === "pocket_floor" || rec?.edge === "island_top") {
+        rec?.edge === "pocket_floor" || rec?.edge === "island_top" ||
+        rec?.edge === "island_base") {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — internal pocket-top/hole/floor/island-top roundovers fly ball-nose only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — internal pocket-top/hole/floor/island-top/island-base roundovers fly ball-nose only; re-plan from the STEP`,
       );
     }
     if (tool.kind !== "radius-bit" || typeof tool.radius_mm !== "number") {
@@ -6010,7 +6082,7 @@ export function buildRoundover(
     typeof ballDia !== "number" || !Number.isFinite(ballDia) || ballDia <= 0 || ballDia > 1000 ||
     typeof scallop !== "number" || !Number.isFinite(scallop) || scallop < 0.001 || scallop > 0.5 ||
     typeof passes !== "number" || !Number.isInteger(passes) ||
-    passes < (rec?.edge === "pocket_floor" ? 1 : 2) || passes > 721 ||
+    passes < (rec?.edge === "pocket_floor" || rec?.edge === "island_base" ? 1 : 2) || passes > 721 ||
     typeof stepover !== "number" || !Number.isFinite(stepover) || stepover <= 0
   ) {
     fail(
@@ -6024,7 +6096,7 @@ export function buildRoundover(
       `Roundover layer ${layer.layer} was classified for a ${ballDia} mm ball-nose, plan tool ${tool.id} is ${tool.dia_mm} mm`,
     );
   }
-  const priced = rec?.edge === "pocket_floor"
+  const priced = rec?.edge === "pocket_floor" || rec?.edge === "island_base"
     ? pocketFloorPassCount(radius, ballDia, scallop)
     : roundoverPassCount(radius, ballDia, scallop);
   if (!priced || priced.passes !== passes) {
@@ -6041,8 +6113,10 @@ export function buildRoundover(
   const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" ||
     bottomInternalEdge;
   const floorEdge = rec?.edge === "pocket_floor";
+  const baseEdge = rec?.edge === "island_base";
+  const concaveEdge = floorEdge || baseEdge;
   const islandEdge = rec?.edge === "island_top";
-  if (internal || floorEdge || islandEdge) {
+  if (internal || concaveEdge || islandEdge) {
     const depth = rec?.depth_mm;
     const clearance = rec?.clearance_mm;
     if (
@@ -6055,25 +6129,25 @@ export function buildRoundover(
         `Roundover layer ${layer.layer} is an internal ${rec?.edge} edge but carries no usable measured depth/clearance record — refusing to guess the groove geometry; re-plan from the STEP`,
       );
     }
-    if (floorEdge && rb > radius + 1e-9) {
+    if (concaveEdge && rb > radius + 1e-9) {
       fail(
         "roundover_groove_collision",
-        `Roundover layer ${layer.layer}: ball radius ${rb.toFixed(2)} mm does not fit the concave pocket-floor fillet R${radius.toFixed(2)} mm — use a smaller ball (dia <= ${(2 * radius).toFixed(2)} mm) or finish the fillet by hand`,
+        `Roundover layer ${layer.layer}: ball radius ${rb.toFixed(2)} mm does not fit the concave ${baseEdge ? "island-base" : "pocket-floor"} fillet R${radius.toFixed(2)} mm — use a smaller ball (dia <= ${(2 * radius).toFixed(2)} mm) or finish the fillet by hand`,
       );
     }
-    if (!floorEdge && rec?.through !== true && depth < radius + rb - 1e-9) {
+    if (!concaveEdge && rec?.through !== true && depth < radius + rb - 1e-9) {
       fail(
         "roundover_groove_collision",
         `Roundover layer ${layer.layer}: the ball groove reaches the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or round over by hand`,
       );
     }
-    if (floorEdge && clearance < radius + rb - 1e-9) {
+    if (concaveEdge && clearance < radius + rb - 1e-9) {
       fail(
         "roundover_groove_collision",
-        `Roundover layer ${layer.layer}: the ball groove reaches the opposite wall/island obstruction (clearance run ${clearance.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or finish the fillet by hand`,
+        `Roundover layer ${layer.layer}: the ball groove reaches the ${baseEdge ? "pocket wall/opposite fillet" : "opposite wall/island obstruction"} (clearance run ${clearance.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or finish the fillet by hand`,
       );
     }
-    if (!floorEdge && clearance <= ballDia + 1e-9) {
+    if (!concaveEdge && clearance <= ballDia + 1e-9) {
       fail(
         "roundover_groove_collision",
         `Roundover layer ${layer.layer}: the ball groove reaches the ${islandEdge ? "pocket wall" : "opposite wall"} (interior clearance ${clearance.toFixed(2)} mm <= ball dia ${ballDia.toFixed(2)} mm) — use a smaller ball or round over by hand`,
@@ -6081,7 +6155,7 @@ export function buildRoundover(
     }
     if (
       !bottomInternalEdge &&
-      !floorEdge &&
+      !concaveEdge &&
       typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
       typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
       layer.start_depth + radius + rb >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
@@ -6194,20 +6268,24 @@ export function buildRoundover(
       moves.push(mvRapid(last.x, last.y, clearanceZ));
       continue;
     }
-    if (floorEdge) {
-      // Concave locus (v428pocketfloorfillet): centre
-      // inset R-(R-rb)cos(phi) from the wall contour,
-      // tip zTop-(R-rb)sin(phi)-rb with zTop = floor+R
-      // — wall-tangent pass first, floor-tangent last
-      // (tip exactly on the floor). Miter joins: a round
-      // join arc around the sharp wall corner flies the
-      // ball centre toward the corner, where the ball
-      // gouges the corner material outside the pocket;
-      // the miter centre stays tangent to both walls.
+    if (concaveEdge) {
+      // Concave locus (v428pocketfloorfillet floor,
+      // v428islandbasefillet island-base): centre offset
+      // R-(R-rb)cos(phi) from the wall contour — inset
+      // from the pocket wall, outward from the island
+      // wall — tip zTop-(R-rb)sin(phi)-rb with
+      // zTop = floor+R; wall-tangent pass first,
+      // floor-tangent last (tip exactly on the floor).
+      // Miter joins: a round join arc around a sharp
+      // corner flies the ball centre toward the corner
+      // material (pocket corner / island corner sphere
+      // centre sits at the miter point); the miter
+      // centre stays tangent to both walls.
       const inset = radius - (radius - rb) * Math.cos(phi);
       const zTip = zTop - (radius - rb) * Math.sin(phi) - rb;
       moves.push(...contourPass(
-        -inset, zTip, `pass ${i + 1}/${passes} centre-locus`, "miter",
+        baseEdge ? inset : -inset, zTip,
+        `pass ${i + 1}/${passes} centre-locus`, "miter",
       ));
       continue;
     }
@@ -6237,16 +6315,16 @@ export function buildRoundover(
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
     z_top_mm: r3(zTop),
-    z_bottom_mm: r3(floorEdge ? zTop - radius : zTop - radius - rb),
+    z_bottom_mm: r3(concaveEdge ? zTop - radius : zTop - radius - rb),
     tabs: null,
     moves,
     skipped: [],
     notes: [
       `roundover R${radius} mm ball-nose dia ${ballDia} mm; ${passes} contour passes at scallop target ${scallop} mm ` +
       `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; ` +
-      (floorEdge
-        ? `passes inset from the pocket wall on the concave arc centre locus, tip reaching the pocket floor; ` +
-          `ball reaches ${(radius + rb).toFixed(2)} mm inward from the wall over the floor (decomposed in sim extra/envelope)`
+      (concaveEdge
+        ? `passes ${baseEdge ? "offset outward from the island wall" : "inset from the pocket wall"} on the concave arc centre locus, tip reaching the pocket floor; ` +
+          `ball reaches ${(radius + rb).toFixed(2)} mm ${baseEdge ? "outward from the island wall" : "inward from the wall"} over the floor (decomposed in sim extra/envelope)`
         : islandEdge
           ? `passes offset outward from the island top contour into the pocket air, groove reaches ${(2 * rb).toFixed(2)} mm ` +
             `beyond the island wall (decomposed in sim extra/envelope)`
