@@ -451,6 +451,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       const internalRo = kind === "roundover" &&
         (l.est?.roundover?.edge === "bottom_pocket_top" ||
           l.est?.roundover?.edge === "bottom_hole");
+      const pocketChamfer = kind === "chamfer" &&
+        l.est?.chamfer_edge?.ring === "pocket";
       flagOnce(
         `${kind}_not_flown: [${l.part}] bottom-edge ` +
           (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
@@ -462,8 +464,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? l.est?.roundover?.edge === "bottom_hole"
               ? "break the bottom hole edge by hand after the CNC cut"
               : "round over the bottom pocket edge with a handheld router after the CNC cut"
-            : `${kind === "roundover" ? "round over" : "chamfer"} the ` +
-              "bottom outer edge on the router table after the CNC cut"),
+            : pocketChamfer
+              ? "chamfer the bottom pocket rim with a handheld router after the CNC cut"
+              : `${kind === "roundover" ? "round over" : "chamfer"} the ` +
+                "bottom outer edge on the router table after the CNC cut"),
       );
     }
   };

@@ -101,7 +101,7 @@ import {
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
-  validatePartialSpan, partialAxisPoints, partialSpanDistanceMm,
+  validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths, finishBoundarySummary, finishConstantScallopSummary, validateFinishBoundary, validateFinishConstantScallop, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
@@ -5451,6 +5451,21 @@ export function buildChamfer(
           `Chamfer layer ${layer.layer}: partial span endpoint ${i} (${e[0]},${e[1]}) sits ${d.toFixed(2)} mm off the layer contour — the span is over-extended or stale; re-plan from the STEP`,
         );
       }
+    }
+    // Interior span points on the contour too
+    // (v428bottompocketrimpartialarc): a wrongly-mirrored
+    // arc record can land both endpoints on the contour
+    // arc while its sweep crosses the sharp remainder —
+    // the sim loader already drops such a record
+    // (partialSpanContourError); the generator refuses
+    // it by the same name before it can cut.
+    const contourError = partialSpanContourError(
+      partialSpan, partialGeom, contour);
+    if (contourError) {
+      fail(
+        "chamfer_partial_span_mismatch",
+        `Chamfer layer ${layer.layer}: ${contourError} — refusing to fly a guessed partial span; re-plan from the STEP`,
+      );
     }
     if (partialSpan.kind === "straight") {
       const [e1, e2] = partialSpan.endpoints_mm;

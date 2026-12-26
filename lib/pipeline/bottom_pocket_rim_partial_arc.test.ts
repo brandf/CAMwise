@@ -543,6 +543,13 @@ describe("bottom pocket-rim partial synthesis hostile (unit)", () => {
           type: "pocket", side: "bottom",
           footprint_mm: [55, 35, 85, 65], depth_mm: 6,
           floor_z_mm: 6, area_mm2: 706.858,
+          outline_mm: {
+            outer: Array.from({ length: 64 }, (_, i) => {
+              const a = (i / 64) * 2 * Math.PI;
+              return [70 + 15 * Math.cos(a), 50 + 15 * Math.sin(a)];
+            }),
+            inners: [],
+          },
         }],
       }],
       layout: [{ name: "P01", sheet: 0 }],
@@ -623,12 +630,15 @@ describe("bottom pocket-rim partial synthesis hostile (unit)", () => {
 });
 
 describe("bottom pocket-rim partial side-B e2e", () => {
-  async function runJob(name: string, cfg: Obj, guides: boolean) {
+  async function runJob(name: string, cfg: Obj, guides: boolean, material: string | null = "240x140x12", stepName = "sheet") {
     const cfgPath = join(root, `${name}-config.json`);
     writeFileSync(cfgPath, JSON.stringify(cfg));
     const out = join(root, name);
     const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
-    await cmdPlan(ctx, { step: steps.get("sheet")!, out, mode: "full", material: "240x140x12" });
+    await cmdPlan(ctx, {
+      step: steps.get(stepName)!, out, mode: "full",
+      ...(material ? { material } : {}),
+    });
     if (guides) await cmdGuides(ctx, { job_dir: out });
     return { out, ctx };
   }
@@ -652,7 +662,9 @@ describe("bottom pocket-rim partial side-B e2e", () => {
     expect(jobCh.est.chamfer_edge.edge).toBe("bottom");
     expect(jobCh.est.chamfer_edge.ring).toBe("pocket");
     expect(jobCh.est.chamfer_edge.partial).toBeDefined();
-    expect(job.post_process.some((p: Obj) => p.feature === "chamfer")).toBe(false);
+    const postEntries = (job.post_process ??
+      (job.parts ?? []).flatMap((p: Obj) => p.post_process ?? [])) as Obj[];
+    expect(postEntries.some((p: Obj) => p.feature === "chamfer")).toBe(false);
     const ops = job.toolpaths.operations as Obj[];
     const pocketIdx = ops.findIndex(
       (o) => o.layer.includes("SIDE_B_POCKET") && o.side === "B");
@@ -703,9 +715,12 @@ describe("bottom pocket-rim partial side-B e2e", () => {
   }, 900_000);
 
   test("hostile no ready flip: named not flown with remedy, no chamfer cut", async () => {
+    // Stock too tight for a registration-hole pair:
+    // flip registration is refused, so no ready flip
+    // setup exists to expose the bottom rim.
     const { out, ctx } = await runJob("e2e-noflip", {
       toolplan: { tool_change_seconds: 120 }, ...FLY90,
-    }, false);
+    }, false, "115x95x12", "flatClip");
     const job = readJob(out);
     const flag = (job.flags as string[]).find(
       (f) => f.includes("chamfer_not_flown") && f.toLowerCase().includes("bottom"),
