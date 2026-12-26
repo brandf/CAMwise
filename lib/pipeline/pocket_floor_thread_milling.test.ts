@@ -4,7 +4,10 @@
 // Verify-first census on base v4 ecb81563 (probe,
 // TMPDIR=tmp-scratch, node_modules copied arcengraving
 // sibling, never bun install; raw-kernel plate
-// 100x60x12, pocket x20..80 y15..45 floor Z8 depth 4,
+// 100x60x12, pocket x20..80 y15..45 floor Z8 depth 4
+// (M2 e2e fixture uses a round D40 pocket — sharp
+// pocket corners leave an endmill wedge stock_extra
+// unrelated to the thread),
 // M6x1.0 tap-drill D5):
 // - pocketBlind (blind D5 depth 7 from pocket floor):
 //   POCKET + DRILL_D5_D7_START4 + PROFILE; fly =>
@@ -129,8 +132,9 @@ beforeAll(async () => {
     for (const c of cutters) p = raw.getSubShapes(raw.cut(p, c), "solid")[0]!;
     return p;
   };
-  // Pocket x20..80 y15..45, floor Z8, depth 4.
-  const pocket = () => box(20, 15, 8, 60, 30, 5);
+  // Round pocket D40 at (50,30), floor Z8, depth 4
+  // (no sharp-corner endmill wedge in sim).
+  const pocket = () => cyl(50, 30, 8, 20, 5);
   const variants: Record<string, () => ShapeHandle> = {
     pocketBlind: () => cutAll([pocket(), cyl(50, 30, 1, 2.5, 7)]),
     pocketThru: () => cutAll([pocket(), cyl(50, 30, -1, 2.5, 9)]),
@@ -142,7 +146,7 @@ beforeAll(async () => {
     // Flat D10 counterbore depth 2 in the floor over D5.
     pocketCbore: () =>
       cutAll([pocket(), cyl(50, 30, 6, 5, 2), cyl(50, 30, 1, 2.5, 5)]),
-    pocketWallClose: () => cutAll([pocket(), cyl(23, 30, 1, 2.5, 7)]),
+    pocketWallClose: () => cutAll([pocket(), cyl(66.8, 30, 1, 2.5, 7)]),
     pocketShallow: () => cutAll([pocket(), cyl(50, 30, 5.5, 2.5, 2.5)]),
     pocketNeighbour: () =>
       cutAll([pocket(), cyl(50, 30, 1, 2.5, 7), cyl(55.5, 30, 1, 2.5, 7)]),
@@ -227,7 +231,7 @@ describe("pocket-floor thread milling detection", () => {
     expect(rec.handedness).toBe("right");
     expect(rec.opening_z_mm).toBeCloseTo(8, 3);
     expect(rec.pocket_depth_mm).toBeCloseTo(4, 3);
-    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(15, 2);
+    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(20, 2);
     expect(rec.hole_kind).toBe("blind");
     expect(rec.hole_depth_mm).toBeCloseTo(7, 3);
     expect(rec.start_depth_mm).toBeCloseTo(0, 3);

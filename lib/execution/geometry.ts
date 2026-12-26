@@ -959,7 +959,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // the sim fails the layer by name instead of
     // declaring a groove in the wrong setup/frame.
     const threadRec = tmChecked && "record" in tmChecked &&
-        Math.abs(startDepth - tmChecked.record.start_depth_mm) <= 0.01 &&
+        Math.abs(startDepth - ((tmChecked.record.edge === "pocket_floor"
+          ? tmChecked.record.pocket_depth_mm!
+          : 0) + tmChecked.record.start_depth_mm)) <= 0.01 &&
         Math.abs(cutDepth - tmChecked.record.thread_depth_mm) <= 0.01 &&
         (tmChecked.record.edge === "bottom") === (side === "B")
       ? tmChecked.record

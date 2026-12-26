@@ -6063,10 +6063,12 @@ export function buildThreadMilling(
     fail("thread_milling_tool_mismatch",
       `thread_milling layer ${layer.layer} was classified for a thread mill dia ${rec.tool_dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm pitch ${tool.pitch_mm} mm reach ${tool.reach_mm} mm`);
   }
-  if (Math.abs(layer.start_depth - rec.start_depth_mm) > 0.01 ||
+  const pocketDepth = rec.edge === "pocket_floor"
+    ? rec.pocket_depth_mm! : 0;
+  if (Math.abs(layer.start_depth - (pocketDepth + rec.start_depth_mm)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.thread_depth_mm) > 0.01) {
     fail("thread_milling_record_mismatch",
-      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm — refusing to fly a guessed depth; re-plan from the STEP`);
+      `thread_milling layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record start/thread depth ${rec.start_depth_mm}/${rec.thread_depth_mm} mm${rec.edge === "pocket_floor" ? ` below the pocket floor (pocket depth ${pocketDepth} mm)` : ""} — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = (layer.centres ?? [])
     .map(([x, y]) => ({ x, y }))
@@ -6107,13 +6109,18 @@ export function buildThreadMilling(
   // machine coordinates — right-hand, never the
   // left-hand thread a naive mirror would cut.
   const bottom = rec.edge === "bottom";
-  const zThreadTop = part.top_z - rec.start_depth_mm;
+  // Pocket-floor thread (v428pocketfloorthread): depths
+  // measure from the pocket floor, pocketDepth below
+  // the part top; the helix is the same right-hand
+  // side-A helix, entered through the pocket.
+  const zThreadTop = part.top_z - pocketDepth - rec.start_depth_mm;
   const zEnvelopeBottom = zThreadTop - rec.thread_depth_mm - rec.pitch_mm;
   // A through thread's runout would dip below the part
   // bottom (stock bottom in job coords) — the helix
   // starts AT the part bottom instead; the last pitch
   // at the exit edge is the physical incomplete thread.
-  const zStart = Math.max(zEnvelopeBottom, part.top_z - rec.hole_depth_mm);
+  const zStart = Math.max(
+    zEnvelopeBottom, part.top_z - pocketDepth - rec.hole_depth_mm);
   const zHelixTop = zThreadTop + rec.pitch_mm;
   const orbit = (rec.major_dia_mm - tool.dia_mm) / 2;
   // Half-revolution arcs: rise is exactly one pitch per
@@ -6165,7 +6172,7 @@ export function buildThreadMilling(
     moves,
     skipped: [],
     notes: [
-      `${rec.thread} internal thread milling${bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
+      `${rec.thread} internal thread milling${bottom ? " (bottom opening, side-B flip setup, right-hand helix mirrored through the flip datum)" : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${pocketDepth} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm, right-hand helix after the pocket and drill from the pocket floor)` : ""}: thread mill dia ${tool.dia_mm} mm pitch ${rec.tool_pitch_mm} mm reach ${rec.tool_reach_mm} mm from ${rec.tool_source}; ` +
       `hole D${rec.hole_dia_mm} ${rec.hole_kind} depth ${rec.hole_depth_mm} mm, thread depth ${rec.thread_depth_mm} mm from start depth ${rec.start_depth_mm} mm, ` +
       `${rec.turns} helical turns at orbit ${orbit.toFixed(2)} mm (tool edge to major D${rec.major_dia_mm}), lead-in/out on the hole axis` +
       (rec.countersink_top_dia_mm !== undefined
@@ -9836,7 +9843,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           fail("thread_milling_bottom_not_side_b", `Bottom thread_milling layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand tap`);
         }
         if (edge !== "bottom" && pl.side === "B") {
-          fail("thread_milling_side_b_unsupported", `Top thread_milling layer ${jl.layer} is marked side-B — a top-face thread flies from side A only; re-plan from the STEP or hand tap`);
+          fail("thread_milling_side_b_unsupported", `${edge === "pocket_floor" ? "Pocket-floor" : "Top"} thread_milling layer ${jl.layer} is marked side-B — a ${edge === "pocket_floor" ? "pocket-floor" : "top-face"} thread flies from side A only; re-plan from the STEP or hand tap`);
         }
         const wh = (job.workholding ?? null) as {
           clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];

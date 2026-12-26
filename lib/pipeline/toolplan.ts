@@ -22200,6 +22200,21 @@ export function orderEntries<T extends { layer: string; operation: string; depen
         if (op === "pocket" || op === "drill" || op === "bore") deps[i]!.add(j);
       }
     }
+    // Thread milling (v428pocketfloorthread): the helix
+    // flies in the drilled tap hole, in the pocket air
+    // for a pocket-floor thread, below the countersink
+    // cone — pocket/drill/countersink of the same part
+    // are hard dependencies; rank 1.75 alone does not
+    // stop tool grouping pulling the unique thread mill
+    // before the countersink V-bit.
+    if (e.operation === "thread_milling") {
+      for (let j = 0; j < n; j++) {
+        if (j === i || partArr[j] !== partArr[i]) continue;
+        const op = entries[j]!.operation;
+        if (op === "pocket" || op === "drill" || op === "bore" ||
+            op === "countersink") deps[i]!.add(j);
+      }
+    }
   }
   const indeg = deps.map((s) => s.size);
   const dependents: number[][] = Array.from({ length: n }, () => []);
@@ -26869,7 +26884,9 @@ export function estThreadMilling(L: PlanInputLayer, tool: PlanTool, st: Toolplan
   const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
   const rec = L.est.thread_milling;
   const gap = clearanceGapMm(L, st);
-  const envelope = (rec?.start_depth_mm ?? 0) + (rec?.thread_depth_mm ?? 0) +
+  const envelope = (rec?.edge === "pocket_floor"
+      ? rec.pocket_depth_mm ?? 0 : 0) +
+    (rec?.start_depth_mm ?? 0) + (rec?.thread_depth_mm ?? 0) +
     (rec?.pitch_mm ?? 0);
   const orbit = Math.max(0, ((rec?.major_dia_mm ?? tool.dia_mm) - tool.dia_mm) / 2);
   const helix = (rec?.turns ?? 1) * 2 * Math.PI * orbit;
@@ -28342,7 +28359,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "thread-mill",
-            `${rec.thread} internal thread${rec.edge === "bottom" ? " (bottom opening, side-B flip setup)" : ""}, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
+            `${rec.thread} internal thread${rec.edge === "bottom" ? " (bottom opening, side-B flip setup)" : rec.edge === "pocket_floor" ? ` (pocket floor opening, pocket depth ${pyFormatFixed(rec.pocket_depth_mm!, 2)} mm, pocket wall clearance ${pyFormatFixed(rec.pocket_wall_clearance_mm!, 2)} mm, after pocket + drill from the pocket floor)` : ""}, thread mill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm pitch ${pyFormatFixed(rec.tool_pitch_mm, 2)} mm reach ${pyFormatFixed(rec.tool_reach_mm, 2)} mm from ${rec.tool_source}, ${pyFormatFixed(rec.turns, 1)} helical turns, thread depth ${pyFormatFixed(rec.thread_depth_mm, 2)} mm`,
             estMemo(`thread_milling|${li}|${tool.id}`, () => estThreadMilling(L, tool, st)),
           ));
         } else if (op === "roundover") {

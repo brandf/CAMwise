@@ -2162,7 +2162,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             });
             if (!res.probes) res.note = "no probe point fits (thread annulus too narrow)";
-            else res.note = `thread_milling: ${rec.thread} groove envelope to major D${rec.major_dia_mm} declared from the validated record`;
+            else res.note = `thread_milling: ${rec.thread} groove envelope to major D${rec.major_dia_mm} declared from the validated record${rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${rec.pocket_depth_mm} mm)` : ""}`;
           }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended

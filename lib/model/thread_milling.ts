@@ -37,6 +37,20 @@
 // or any record naming a left-hand thread, is hostile
 // everywhere (classifier never emits one; generator,
 // synthesis, and sim refuse it by name).
+//
+// Pocket-floor opening (v428pocketfloorthread): the
+// record carries edge="pocket_floor" + handedness=
+// "right" + opening_z_mm (the measured pocket floor)
+// + pocket_depth_mm (top face to that floor) +
+// pocket_wall_clearance_mm (axis to the nearest pocket
+// wall/island); depths are measured from the pocket
+// floor exactly as a top record measures from the top
+// face, the layer start_depth is pocket depth + start
+// depth, and tool reach is priced from the top face
+// (pocket depth + envelope — the holder stands at the
+// pocket rim). A pocket record without the measured
+// floor/clearance, or with clearance inside the major
+// disc + 0.5 mm, is hostile everywhere.
 
 export interface ThreadSpec {
   /** Canonical "M<major>x<pitch>" as named. */
@@ -105,19 +119,28 @@ export interface ThreadMillingRecord {
    * by the thread pass. */
   countersink_top_dia_mm?: number;
   countersink_depth_mm?: number;
-  /** Bottom-face opening (v428bottomthreadmilling):
-   * absent = top-face thread flown side A; "bottom" =
-   * the hole opens on the bottom face and the layer
-   * flies only in the side-B flip setup, depths
-   * measured from that face. */
-  edge?: "bottom";
+  /** Opening face (v428bottomthreadmilling bottom,
+   * v428pocketfloorthread pocket_floor): absent =
+   * top-face thread flown side A; "bottom" = the hole
+   * opens on the bottom face and the layer flies only
+   * in the side-B flip setup, depths measured from
+   * that face; "pocket_floor" = the hole opens in a
+   * measured top pocket floor and flies side A after
+   * the pocket, depths measured from that floor. */
+  edge?: "bottom" | "pocket_floor";
   /** Thread handedness. Bottom records must declare
    * "right" (the mirror would otherwise silently cut
    * left-hand); a "left" claim anywhere is hostile —
    * left-hand thread milling is not flown. */
   handedness?: "right";
-  /** Measured opening-face Z for a bottom record. */
+  /** Measured opening-face Z for a bottom/pocket-floor
+   * record. */
   opening_z_mm?: number;
+  /** Pocket-floor record: top face to pocket floor. */
+  pocket_depth_mm?: number;
+  /** Pocket-floor record: axis to nearest pocket
+   * wall/island, measured from the solid. */
+  pocket_wall_clearance_mm?: number;
 }
 
 const finite = (v: unknown): v is number =>
@@ -220,11 +243,16 @@ export function validateThreadMillingRecord(
         `inside the D${major} major — diameter mismatch`,
     };
   }
-  if (!(toolReach > 0) || toolReach < start + depth + pitch - 0.01) {
+  const pocketDepthRaw = r.pocket_depth_mm;
+  const envelopeFromTop =
+    (r.edge === "pocket_floor" && finite(pocketDepthRaw)
+      ? pocketDepthRaw
+      : 0) + start + depth + pitch;
+  if (!(toolReach > 0) || toolReach < envelopeFromTop - 0.01) {
     return {
       error:
         `tool reach ${toolReach} mm does not cover the envelope bottom ` +
-        `${start + depth + pitch} mm below the top face — reach short, ` +
+        `${envelopeFromTop} mm below the top face — reach short, ` +
         `the holder would collide with the face`,
     };
   }
@@ -236,11 +264,13 @@ export function validateThreadMillingRecord(
         `(depth ${depth} mm + runout at pitch ${pitch} mm)`,
     };
   }
-  if (r.edge !== undefined && r.edge !== "bottom") {
+  if (r.edge !== undefined && r.edge !== "bottom" &&
+      r.edge !== "pocket_floor") {
     return {
       error:
         `edge ${JSON.stringify(r.edge)} is not a measured opening face ` +
-        `(absent = top face, "bottom" = bottom face side-B) — refusing ` +
+        `(absent = top face, "bottom" = bottom face side-B, ` +
+        `"pocket_floor" = measured top pocket floor) — refusing ` +
         `to guess which setup flies the thread`,
     };
   }
@@ -266,6 +296,48 @@ export function validateThreadMillingRecord(
       error:
         `bottom thread record carries no measured opening_z_mm — ` +
         `the bottom face the depths measure from is part of the design`,
+    };
+  }
+  if (r.edge === "pocket_floor") {
+    if (r.handedness !== "right") {
+      return {
+        error:
+          `pocket-floor thread record carries no handedness declaration — ` +
+          `the pocket-floor helix must be proven right-hand; re-plan from the STEP`,
+      };
+    }
+    if (!finite(r.opening_z_mm)) {
+      return {
+        error:
+          `pocket-floor thread record carries no measured opening_z_mm — ` +
+          `the pocket floor the depths measure from is part of the design`,
+      };
+    }
+    if (!finite(pocketDepthRaw) || pocketDepthRaw <= 0 ||
+        pocketDepthRaw > 1000) {
+      return {
+        error:
+          `pocket_depth_mm ${JSON.stringify(pocketDepthRaw)} is not a ` +
+          `measured pocket depth — the holder reach from the top face ` +
+          `cannot be priced; re-plan from the STEP`,
+      };
+    }
+    const clearance = r.pocket_wall_clearance_mm;
+    if (!finite(clearance) || clearance < major / 2 + 0.5 - 0.01) {
+      return {
+        error:
+          `pocket_wall_clearance_mm ${JSON.stringify(clearance)} does not ` +
+          `clear the ${spec.thread} major disc R${major / 2} mm plus 0.5 mm ` +
+          `to the pocket wall — pocket-wall clearance short, the groove ` +
+          `would break into the pocket wall`,
+      };
+    }
+  } else if (r.pocket_depth_mm !== undefined ||
+      r.pocket_wall_clearance_mm !== undefined) {
+    return {
+      error:
+        `pocket_depth_mm/pocket_wall_clearance_mm on a non-pocket-floor ` +
+        `record — refusing to guess which opening face flies the thread`,
     };
   }
   if (r.edge === undefined && r.opening_z_mm !== undefined &&
@@ -309,7 +381,16 @@ export function validateThreadMillingRecord(
             handedness: "right" as const,
             opening_z_mm: r.opening_z_mm as number,
           }
-        : {}),
+        : r.edge === "pocket_floor"
+          ? {
+              edge: "pocket_floor" as const,
+              handedness: "right" as const,
+              opening_z_mm: r.opening_z_mm as number,
+              pocket_depth_mm: pocketDepthRaw as number,
+              pocket_wall_clearance_mm:
+                r.pocket_wall_clearance_mm as number,
+            }
+          : {}),
     },
   };
 }
