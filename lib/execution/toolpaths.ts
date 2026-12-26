@@ -114,7 +114,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -2659,7 +2659,13 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // finish cannot restore it), leaving a gouged band. The
   // finish entry carries no floor stock: it descends to the
   // floor and shapes the fillet + the wall in one revolution.
-  const zBot = zBotBase + (!isFinish ? (plan.floor_stock_mm ?? 0) : 0);
+  // Finish floor_stock (v428pocketfloorfillet ball route):
+  // a flat finish contour stopping floor_stock above the
+  // floor — the wall above the fillet tangent is finished,
+  // the fillet band below belongs to the ball passes. A
+  // bull-nose finish carries no floor stock (descends to
+  // the floor, shapes the fillet itself): unchanged.
+  const zBot = zBotBase + (plan.floor_stock_mm ?? 0);
   const geom = pocketGeometry(loops);
   // Per-loop rough allowance (v426loopislandroughallow): a
   // partial island finish flies only the clean loops, so the
@@ -3708,6 +3714,69 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           (q) =>
             pointInLoop(q, rs.outer.pts) && !pointInLoop(q, isl.pts),
         );
+      }
+    }
+    // Floor ring (v428pocketfloorfillet ball route): the
+    // wall/island contours stop at the fillet tangent, so
+    // the flat floor strip between the rough discs and
+    // the ball groove reach would stand high. A ring at
+    // the floor, disc edge floor_stock from every wall
+    // (tangent to the floor outline), clears it; runs
+    // clip away from sharp corners, where the disc would
+    // gouge the corner sphere (that residual is the ball
+    // passes' decomposed corner extra).
+    const finishStock = plan.floor_stock_mm ?? 0;
+    if (finishStock > 0 && levels.length) {
+      const floorEntry: ToolpathEntry = {
+        operation: "pocket", layer: layer.layer, tool_id: tool.id,
+        feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+        pass: { kind: "finish", stepdown_index: null }, z_mm: null,
+        z_top_mm: r3(zTop), z_bottom_mm: r3(zBotBase),
+        tabs: null, moves: [], skipped: [], notes: [],
+      };
+      let floorRingRuns = 0;
+      for (const rs of ringSets) {
+        const corners: Pt[] = [];
+        for (const loop of [rs.outer.loop, ...rs.outer.islands.map((i) => i.loop)])
+          for (const sg of loop.segs) if (sg.kind === "line") corners.push(sg.p1);
+        const clear = toolR + finishStock;
+        const keep = (p: Pt): boolean =>
+          pointInLoop(p, rs.outer.pts) &&
+          distToLoopExact(p, rs.outer.loop) >= clear - 0.01 &&
+          rs.outer.islands.every((isl) =>
+            !pointInLoop(p, isl.pts) &&
+            distToLoopExact(p, isl.loop) >= clear - 0.01) &&
+          corners.every((c) => Math.hypot(p.x - c.x, p.y - c.y) >= clear - 0.01);
+        const rings: Seg[][] = [];
+        const outerRing = offsetLoop(cleanLoop(rs.outer.loop), -clear, { join: "miter" });
+        if (outerRing) rings.push(outerRing);
+        for (const isl of rs.outer.islands) {
+          const ir = offsetLoop(cleanLoop(isl.loop), clear);
+          if (ir) rings.push(ir);
+        }
+        for (const ring of rings) {
+          for (const run of clipRing(ring, keep, 0.25)) {
+            const pts: Pt[] = [];
+            for (const sg of run) pts.push(...segPoints(sg, 2).slice(0, -1));
+            if (run.length) pts.push(segEnd(run[run.length - 1]!));
+            if (pts.length < 2) continue;
+            floorRingRuns++;
+            const at = lastXY(floorEntry.moves);
+            if (at) floorEntry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+            floorEntry.moves.push(mvRapid(pts[0]!.x, pts[0]!.y, clearanceZ));
+            floorEntry.moves.push(mvFeed(pts[0]!.x, pts[0]!.y, zBotBase));
+            for (let i = 1; i < pts.length; i++)
+              floorEntry.moves.push(mvFeed(pts[i]!.x, pts[i]!.y, zBotBase));
+          }
+        }
+      }
+      if (floorRingRuns) {
+        const at = lastXY(floorEntry.moves);
+        if (at) floorEntry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+        floorEntry.notes.push(
+          `floor ring: ${floorRingRuns} run(s) at the floor, disc edge ${finishStock.toFixed(2)} mm from the walls (tangent to the floor outline), clipped from sharp corners`,
+        );
+        entries.push(floorEntry);
       }
     }
     if (restRunCount > 0)
@@ -5702,7 +5771,8 @@ export function buildRoundover(
   if (
     rec?.edge !== undefined && rec.edge !== "top" && rec.edge !== "bottom" &&
     rec.edge !== "pocket_top" && rec.edge !== "hole" &&
-    rec.edge !== "bottom_pocket_top" && rec.edge !== "bottom_hole"
+    rec.edge !== "bottom_pocket_top" && rec.edge !== "bottom_hole" &&
+    rec.edge !== "pocket_floor" && rec.edge !== "island_top"
   ) {
     fail(
       "roundover_record_missing",
@@ -5758,8 +5828,13 @@ export function buildRoundover(
   // Top internal groove is inside the opening (exempt);
   // a bottom internal groove in the flipped setup
   // prices neighbour/clamp reach from the opening
-  // contour like a bottom outer edge.
-  if ((!internalEdge || bottomInternalEdge) && grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
+  // contour like a bottom outer edge. Pocket floor /
+  // island-top (v428pocketfloorfillet): the groove
+  // flies in the pocket air, so a neighbour outline
+  // or clamp footprint inside its reach from the
+  // contour would be cut — same refusal as outer.
+  if (rec?.edge !== "pocket_top" && rec?.edge !== "hole" &&
+      grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
     const contour = loops[0]!;
     const routeWord = rec?.route === "radius-bit" ? "radius-bit" : "ball";
     const remedy = rec?.route === "radius-bit"
@@ -5807,10 +5882,11 @@ export function buildRoundover(
     return moves;
   };
   if (rec?.route === "radius-bit") {
-    if (internalEdge && !bottomInternalEdge) {
+    if ((internalEdge && !bottomInternalEdge) ||
+        rec?.edge === "pocket_floor" || rec?.edge === "island_top") {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — top internal pocket-top/hole roundovers fly ball-nose only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} pairs an internal ${rec.edge} edge with the radius-bit route — internal pocket-top/hole/floor/island-top roundovers fly ball-nose only; re-plan from the STEP`,
       );
     }
     if (tool.kind !== "radius-bit" || typeof tool.radius_mm !== "number") {
@@ -5910,7 +5986,8 @@ export function buildRoundover(
   if (
     typeof ballDia !== "number" || !Number.isFinite(ballDia) || ballDia <= 0 || ballDia > 1000 ||
     typeof scallop !== "number" || !Number.isFinite(scallop) || scallop < 0.001 || scallop > 0.5 ||
-    typeof passes !== "number" || !Number.isInteger(passes) || passes < 2 || passes > 721 ||
+    typeof passes !== "number" || !Number.isInteger(passes) ||
+    passes < (rec?.edge === "pocket_floor" ? 1 : 2) || passes > 721 ||
     typeof stepover !== "number" || !Number.isFinite(stepover) || stepover <= 0
   ) {
     fail(
@@ -5924,7 +6001,9 @@ export function buildRoundover(
       `Roundover layer ${layer.layer} was classified for a ${ballDia} mm ball-nose, plan tool ${tool.id} is ${tool.dia_mm} mm`,
     );
   }
-  const priced = roundoverPassCount(radius, ballDia, scallop);
+  const priced = rec?.edge === "pocket_floor"
+    ? pocketFloorPassCount(radius, ballDia, scallop)
+    : roundoverPassCount(radius, ballDia, scallop);
   if (!priced || priced.passes !== passes) {
     fail(
       "roundover_record_mismatch",
@@ -5938,7 +6017,9 @@ export function buildRoundover(
   // neither refuses by name, never a guessed groove.
   const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" ||
     bottomInternalEdge;
-  if (internal) {
+  const floorEdge = rec?.edge === "pocket_floor";
+  const islandEdge = rec?.edge === "island_top";
+  if (internal || floorEdge || islandEdge) {
     const depth = rec?.depth_mm;
     const clearance = rec?.clearance_mm;
     if (
@@ -5951,33 +6032,63 @@ export function buildRoundover(
         `Roundover layer ${layer.layer} is an internal ${rec?.edge} edge but carries no usable measured depth/clearance record — refusing to guess the groove geometry; re-plan from the STEP`,
       );
     }
-    if (rec?.through !== true && depth < radius + rb - 1e-9) {
+    if (floorEdge && rb > radius + 1e-9) {
+      fail(
+        "roundover_groove_collision",
+        `Roundover layer ${layer.layer}: ball radius ${rb.toFixed(2)} mm does not fit the concave pocket-floor fillet R${radius.toFixed(2)} mm — use a smaller ball (dia <= ${(2 * radius).toFixed(2)} mm) or finish the fillet by hand`,
+      );
+    }
+    if (!floorEdge && rec?.through !== true && depth < radius + rb - 1e-9) {
       fail(
         "roundover_groove_collision",
         `Roundover layer ${layer.layer}: the ball groove reaches the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole bottom" : "pocket floor"} (depth ${depth.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or round over by hand`,
       );
     }
-    if (clearance <= ballDia + 1e-9) {
+    if (floorEdge && clearance < radius + rb - 1e-9) {
       fail(
         "roundover_groove_collision",
-        `Roundover layer ${layer.layer}: the ball groove reaches the opposite wall (interior clearance ${clearance.toFixed(2)} mm <= ball dia ${ballDia.toFixed(2)} mm) — use a smaller ball or round over by hand`,
+        `Roundover layer ${layer.layer}: the ball groove reaches the opposite wall/island obstruction (clearance run ${clearance.toFixed(2)} mm < R${radius.toFixed(2)} + ball radius ${rb.toFixed(2)} mm) — use a smaller ball or finish the fillet by hand`,
+      );
+    }
+    if (!floorEdge && clearance <= ballDia + 1e-9) {
+      fail(
+        "roundover_groove_collision",
+        `Roundover layer ${layer.layer}: the ball groove reaches the ${islandEdge ? "pocket wall" : "opposite wall"} (interior clearance ${clearance.toFixed(2)} mm <= ball dia ${ballDia.toFixed(2)} mm) — use a smaller ball or round over by hand`,
       );
     }
     if (
       !bottomInternalEdge &&
+      !floorEdge &&
       typeof ctx?.tabThicknessMm === "number" && ctx.tabThicknessMm > 0 &&
       typeof ctx?.partThicknessMm === "number" && ctx.partThicknessMm > 0 &&
-      radius + rb >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
+      layer.start_depth + radius + rb >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9
     ) {
       fail(
         "roundover_tab_collision",
-        `Roundover layer ${layer.layer}: groove tip depth ${(radius + rb).toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band of a ${ctx.partThicknessMm} mm part — flying it before the profile would sever the tabs; shrink the roundover or round over by hand`,
+        `Roundover layer ${layer.layer}: groove tip depth ${(layer.start_depth + radius + rb).toFixed(2)} mm reaches the ${ctx.tabThicknessMm} mm tab band of a ${ctx.partThicknessMm} mm part — flying it before the profile would sever the tabs; shrink the roundover or round over by hand`,
       );
     }
   }
   const moves: Move[] = [];
   for (let i = 0; i < passes; i++) {
-    const phi = (i / (passes - 1)) * (Math.PI / 2);
+    const phi = passes === 1 ? Math.PI / 4 : (i / (passes - 1)) * (Math.PI / 2);
+    if (floorEdge) {
+      // Concave locus (v428pocketfloorfillet): centre
+      // inset R-(R-rb)cos(phi) from the wall contour,
+      // tip zTop-(R-rb)sin(phi)-rb with zTop = floor+R
+      // — wall-tangent pass first, floor-tangent last
+      // (tip exactly on the floor). Miter joins: a round
+      // join arc around the sharp wall corner flies the
+      // ball centre toward the corner, where the ball
+      // gouges the corner material outside the pocket;
+      // the miter centre stays tangent to both walls.
+      const inset = radius - (radius - rb) * Math.cos(phi);
+      const zTip = zTop - (radius - rb) * Math.sin(phi) - rb;
+      moves.push(...contourPass(
+        -inset, zTip, `pass ${i + 1}/${passes} centre-locus`, "miter",
+      ));
+      continue;
+    }
     const offset = (radius + rb) * Math.sin(phi);
     const zTip = zTop - radius + (radius + rb) * Math.cos(phi) - rb;
     // Internal passes join miter, not round: a round
@@ -5986,6 +6097,8 @@ export function buildRoundover(
     // sphere dips below the top face outside the
     // opening (gouge). The miter corner leaves a
     // decomposed corner-sphere residual instead.
+    // Island-top passes offset outward from the top
+    // contour with round joins, like the outer edge.
     moves.push(...contourPass(
       internal ? -offset : offset, zTip,
       `pass ${i + 1}/${passes} centre-locus`,
@@ -6002,18 +6115,24 @@ export function buildRoundover(
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
     z_top_mm: r3(zTop),
-    z_bottom_mm: r3(zTop - radius - rb),
+    z_bottom_mm: r3(floorEdge ? zTop - radius : zTop - radius - rb),
     tabs: null,
     moves,
     skipped: [],
     notes: [
       `roundover R${radius} mm ball-nose dia ${ballDia} mm; ${passes} contour passes at scallop target ${scallop} mm ` +
       `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; ` +
-      (internal
-        ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
-          `from the wall into the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
-        : `groove reaches ${(2 * rb).toFixed(2)} mm ` +
-          `beyond the wall and removes corner-ledge material in the waste band (decomposed in sim extra/envelope)`),
+      (floorEdge
+        ? `passes inset from the pocket wall on the concave arc centre locus, tip reaching the pocket floor; ` +
+          `ball reaches ${(radius + rb).toFixed(2)} mm inward from the wall over the floor (decomposed in sim extra/envelope)`
+        : islandEdge
+          ? `passes offset outward from the island top contour into the pocket air, groove reaches ${(2 * rb).toFixed(2)} mm ` +
+            `beyond the island wall (decomposed in sim extra/envelope)`
+          : internal
+            ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
+              `from the wall into the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
+            : `groove reaches ${(2 * rb).toFixed(2)} mm ` +
+              `beyond the wall and removes corner-ledge material in the waste band (decomposed in sim extra/envelope)`),
     ],
   }];
 }

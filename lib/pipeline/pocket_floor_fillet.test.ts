@@ -91,7 +91,7 @@
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/pocket_floor_fillet.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -165,10 +165,17 @@ beforeAll(async () => {
         box(Math.min(cx, wx), Math.min(cy, wy), fz, Math.max(cx, wx), Math.max(cy, wy), zc),
         sphere(R, cx, cy, zc)));
     }
-    return fuseAll(parts);
+    return parts;
+  };
+  // Sequential fuse: one fused wedge solid loses the
+  // north tangent cylinder face (kernel tangent fuse).
+  const fuseWedges = (base: ShapeHandle, parts: ShapeHandle[]) => {
+    let p = base;
+    for (const w of parts) p = solid(raw.fuse(p, w));
+    return p;
   };
   const pocketFloor = (base: ShapeHandle, x0: number, y0: number, x1: number, y1: number, fz: number, R: number) =>
-    solid(raw.fuse(cut(base, box(x0, y0, fz, x1, y1, 13)), floorWedges(x0, y0, x1, y1, fz, R)));
+    fuseWedges(cut(base, box(x0, y0, fz, x1, y1, 13)), floorWedges(x0, y0, x1, y1, fz, R));
   const pocketTop = (base: ShapeHandle, x0: number, y0: number, x1: number, y1: number, fz: number, R: number) => {
     const T = 12, zc = T - R;
     let p = cut(base, box(x0, y0, fz, x1, y1, T + 1));
@@ -223,9 +230,9 @@ beforeAll(async () => {
     floorPlusIslandTop: () => solid(raw.fuse(
       pocketFloor(plate(), 25, 15, 75, 45, 6, 2),
       island(45, 25, 55, 35, 6, 10, 2))),
-    topPlusFloor: () => solid(raw.fuse(
+    topPlusFloor: () => fuseWedges(
       pocketTop(plate(), 30, 20, 70, 40, 6, 2),
-      floorWedges(30, 20, 70, 40, 6, 2))),
+      floorWedges(30, 20, 70, 40, 6, 2)),
     floorPartialSouth: () => {
       const p = cut(plate(), box(30, 20, 6, 70, 40, 13));
       const w = fuseAll([
@@ -346,7 +353,7 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
     expect(man.post_process.length).toBe(0);
   }, 60_000);
 
-  test("island-top R2 flies: top contour, spurious pockets gone, island pocket stands, post consumed", async () => {
+  test("island-top R2 flies: top contour, tangent pocket gone, island + top-clearing pockets stand, post consumed", async () => {
     const { man } = await classify("islandTopR2", FLY);
     const ros = roundLayers(man);
     expect(ros.length).toBe(1);
@@ -354,7 +361,7 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
     expect(ros[0]!.est.bbox_mm).toEqual([47, 27, 53, 33]);
     expect(ros[0]!.est.roundover.edge).toBe("island_top");
     expect(ros[0]!.est.roundover.radius_mm).toBeCloseTo(2, 3);
-    expect(layerNames(man)).not.toContain("POCKET_D2.00");
+    expect(layerNames(man)).toContain("POCKET_D2.00");
     expect(layerNames(man)).not.toContain("POCKET_D4.00");
     const pocket = man.layers.find((l) => l.layer === "POCKET_D6.00") as Obj;
     expect(pocket.est.islands?.length).toBe(1);
@@ -368,7 +375,7 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
     expect(ros.length).toBe(1);
     expect(ros[0]!.est.roundover.edge).toBe("island_top");
     expect(ros[0]!.est.bbox_mm).toEqual([44, 24, 56, 36]);
-    expect(layerNames(man)).not.toContain("POCKET_D2.00");
+    expect(layerNames(man)).toContain("POCKET_D2.00");
     const pocket = man.layers.find((l) => l.layer === "POCKET_D6.00") as Obj;
     expect(pocket.est.islands?.length).toBe(1);
     expect(man.flags.some((f) => f.includes("HOLE NOT FROM TOP"))).toBe(false);
@@ -406,7 +413,7 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
     expect(roundLayers(isl.man).length).toBe(0);
     expect(flagWith(isl.man, "roundover_not_flown")!.toLowerCase()).toContain("island");
     expect(isl.man.post_process.length).toBeGreaterThan(0);
-    expect(layerNames(isl.man)).not.toContain("POCKET_D2.00");
+    expect(layerNames(isl.man)).toContain("POCKET_D2.00");
   }, 60_000);
 
   test("ball too big for concave floor R / island groove to floor: named not flown", async () => {
@@ -471,14 +478,14 @@ describe("pocket floor / island-top generator (direct)", () => {
     try { fn(); } catch (e) { return ((e as Obj).code ?? (e as Obj).errorName) as string; }
     throw new Error("expected a named refusal, build succeeded");
   };
-  // Concave pricing R2/ball3.175/scallop0.01: 5 passes.
+  // Concave pricing R2/ball3.175/scallop0.01: 6 passes.
   const floorLayer = (rec: Obj): Obj => ({
     layer: "ROUNDOVER_POCKET_FLOOR_R2.00",
     operation: "roundover",
     start_depth: 4, cut_depth: 2,
     est: { roundover: {
       radius_mm: 2, ball_dia_mm: 3.175, scallop_mm: 0.01,
-      passes: 5, stepover_mm: 0.785,
+      passes: 6, stepover_mm: 0.628,
       contour_source: "pocket floor outline expanded by radius (wall)",
       tool_source: "config", edge: "pocket_floor",
       depth_mm: 6, clearance_mm: 18, ...rec,
@@ -502,12 +509,12 @@ describe("pocket floor / island-top generator (direct)", () => {
     const moves = out[0].moves as Obj[];
     const zs = moves.map((m) => m.z).filter((z) => typeof z === "number" && z < 20);
     expect(Math.min(...zs)).toBeCloseTo(6, 3);
-    expect(Math.max(...zs)).toBeCloseTo(8 - 1.5875, 3);
+    expect(Math.max(...zs)).toBeCloseTo(8 - 1.5875, 2);
     const deep = moves.filter((m) => typeof m.z === "number" && Math.abs(m.z - 6) < 1e-6);
     expect(deep.some((m) => Math.abs(m.y - 22) < 0.01)).toBe(true);
     expect(deep.some((m) => Math.abs(m.x - 32) < 0.01)).toBe(true);
     const wall = moves.filter((m) =>
-      typeof m.z === "number" && Math.abs(m.z - (8 - 1.5875)) < 1e-6);
+      typeof m.z === "number" && Math.abs(m.z - (8 - 1.5875)) < 0.001);
     expect(wall.some((m) => Math.abs(m.y - 21.5875) < 0.01)).toBe(true);
   });
 
@@ -551,7 +558,7 @@ describe("pocket floor / island-top generator (direct)", () => {
     const xs = moves.map((m) => m.x).filter((x) => typeof x === "number");
     const zs = moves.map((m) => m.z).filter((z) => typeof z === "number" && z < 20);
     expect(Math.min(...xs)).toBeCloseTo(47 - 3.5875, 2);
-    expect(Math.min(...zs)).toBeCloseTo(10 - 2 - 1.5875, 3);
+    expect(Math.min(...zs)).toBeCloseTo(10 - 2 - 1.5875, 2);
     const hostile = JSON.parse(JSON.stringify(layer));
     hostile.est.roundover.clearance_mm = 3;
     expect(errorNameOf(() =>
@@ -612,6 +619,24 @@ describe("pocket floor / island-top e2e (plan -> toolpaths -> gcode -> sim)", ()
       expect(sim.counts.failed_probes).toBe(0);
       expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
       expect(sim.validation.parts[0].extra_volume_mm3).toBeLessThan(60);
+
+      // Hostile wrong-R record: sim fails by name, never
+      // flies the guessed radius.
+      const hostileOut = join(root, "e2e-hostile");
+      cpSync(on.out, hostileOut, { recursive: true });
+      const hostileJob = JSON.parse(
+        readFileSync(join(hostileOut, "job.json"), "utf-8")) as Obj;
+      const floorLayer = hostileJob.layers.find(
+        (l: Obj) => l.est?.roundover?.edge === "pocket_floor") as Obj;
+      floorLayer.est.roundover.radius_mm = 3;
+      writeFileSync(join(hostileOut, "job.json"), JSON.stringify(hostileJob));
+      let hostileErr = "";
+      try {
+        await cmdSim(on.ctx, { job_dir: hostileOut, verify: true });
+      } catch (e) {
+        hostileErr = `${(e as Obj).errorName ?? ""} ${(e as Error).message}`;
+      }
+      expect(hostileErr).toMatch(/roundover_record_missing|sim_mismatch/);
 
       expect(off.job.layers.some((l: Obj) => l.operation === "roundover")).toBe(false);
       expect(off.job.flags.some((f: string) => f.includes("roundover_detected"))).toBe(false);

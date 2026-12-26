@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -1508,7 +1508,41 @@ export function buildStockOverlay(
       // intended solid keeps the fillet material, so the
       // bull-nose finish that cuts it reads as clean, not as
       // extra stock above a sharp floor.
-      const rc = l.floor_fillet_radius_mm ?? null;
+      // Flown pocket-floor roundover (v428pocketfloor-
+      // fillet): the classifier suppresses the bull-nose
+      // floor-fillet record so the fillet is never
+      // double-flown; the intended fillet surface then
+      // comes from the roundover record whose wall
+      // contour matches this pocket outline + floor.
+      const floorRo = loaded.layers.find((q) =>
+        q.operation === "roundover" &&
+        q.roundover?.edge === "pocket_floor" &&
+        Math.abs(q.z_bottom_mm - l.z_bottom_mm) <= 0.01 &&
+        q.loops.length === 1 && l.loops.length >= 1 &&
+        (() => {
+          const qb = q.loops[0]!.segs.reduce(
+            (b, sg) => {
+              const pts = sg.kind === "line" ? [sg.p1, sg.p2]
+                : [{ x: sg.c.x - sg.r, y: sg.c.y - sg.r }, { x: sg.c.x + sg.r, y: sg.c.y + sg.r }];
+              for (const pt of pts) {
+                b[0] = Math.min(b[0], pt.x); b[1] = Math.min(b[1], pt.y);
+                b[2] = Math.max(b[2], pt.x); b[3] = Math.max(b[3], pt.y);
+              }
+              return b;
+            }, [Infinity, Infinity, -Infinity, -Infinity]);
+          const lb = l.loops[0]!.segs.reduce(
+            (b, sg) => {
+              const pts = sg.kind === "line" ? [sg.p1, sg.p2]
+                : [{ x: sg.c.x - sg.r, y: sg.c.y - sg.r }, { x: sg.c.x + sg.r, y: sg.c.y + sg.r }];
+              for (const pt of pts) {
+                b[0] = Math.min(b[0], pt.x); b[1] = Math.min(b[1], pt.y);
+                b[2] = Math.max(b[2], pt.x); b[3] = Math.max(b[3], pt.y);
+              }
+              return b;
+            }, [Infinity, Infinity, -Infinity, -Infinity]);
+          return qb.every((v, i) => Math.abs(v - lb[i]!) <= 0.05);
+        })());
+      const rc = l.floor_fillet_radius_mm ?? floorRo?.roundover?.radius_mm ?? null;
       const loAt = rc !== null && Number.isFinite(rc) && rc > 0
         ? filletLoAtCropped(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc)
         : null;
@@ -1959,7 +1993,9 @@ export function buildStockOverlay(
           l.z_top_mm <= tipDepth + 0.01;
         const internalVoid =
           rec.edge === "pocket_top" || rec.edge === "hole" ||
-          rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole";
+          rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole" ||
+          rec.edge === "pocket_floor";
+        const floorVoid = rec.edge === "pocket_floor";
         const m = new Uint8Array(nx * ny);
         const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1))
           .fill(bottomVoid ? 0 : l.z_top_mm);
@@ -1980,6 +2016,21 @@ export function buildStockOverlay(
                 inside = true;
                 break;
               }
+            }
+            if (rec.edge === "island_top" && inside) {
+              // Island top face interior: intended height
+              // is the island top, not stock top.
+              m[j * nx + i] = 1;
+              loMap[(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm;
+              // Top-clearing corner wedge near sharp top
+              // corners: decomposed corner residual.
+              expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
+                l.loops.some((loop) => loop.segs.some((sg) =>
+                  sg.kind === "line" &&
+                  Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
+                    rec.radius_mm + (rec.ball_dia_mm ?? 0)))
+                  ? rec.radius_mm : rec.scallop_mm;
+              continue;
             }
             if (inside !== internalVoid) continue;
             const p = { x: cx, y: cy };
@@ -2003,10 +2054,25 @@ export function buildStockOverlay(
                   ss, rec.radius_mm,
                   rec.radius_bit!.radius_mm, rec.radius_bit!.dia_mm, zTop,
                 )
-              : roundoverBallEnvelopeMm(
-                  ss, rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
-                );
+              : floorVoid
+                ? pocketFloorBallEnvelopeMm(
+                    ss, rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes,
+                    zTop - rec.radius_mm,
+                  )
+                : roundoverBallEnvelopeMm(
+                    ss, rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
+                  );
             const surface = (ss: number): number => {
+              if (floorVoid) {
+                // Concave design arc inward from the wall
+                // (z_top = floor+R); ball envelope over
+                // the flat floor beyond it.
+                return ss <= rec.radius_mm
+                  ? l.z_top_mm - Math.sqrt(Math.max(0,
+                      rec.radius_mm * rec.radius_mm -
+                        (rec.radius_mm - ss) * (rec.radius_mm - ss)))
+                  : envelope(ss, l.z_top_mm);
+              }
               if (bottomVoid) {
                 // Ceiling = tipDepth - flipped-frame floor
                 // (flipped face plane at tipDepth: ball
@@ -2049,15 +2115,23 @@ export function buildStockOverlay(
               // sphere residual (bounded by R) near sharp
               // opening corners — decomposed expected
               // extra, like the scallop residual.
-              const cornerResidual = internalVoid && l.loops.some((loop) =>
+              const cornerResidual = (internalVoid || rec.edge === "island_top") && l.loops.some((loop) =>
                 loop.segs.some((sg) =>
                   sg.kind === "line" &&
                   Math.hypot(cx - sg.p1.x, cy - sg.p1.y) <
                     rec.radius_mm + (rec.ball_dia_mm ?? 0)))
                 ? rec.radius_mm
                 : 0;
+              // Island-top groove envelope beyond the wall
+              // stands above the pocket floor (z_top -
+              // island height): that residual is the ball
+              // groove shape, decomposed like the scallop.
+              const grooveResidual = rec.edge === "island_top" &&
+                  typeof rec.depth_mm === "number"
+                ? Math.max(0, lo - (l.z_top_mm - rec.depth_mm))
+                : 0;
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
-                0, sLo - lo + rec.scallop_mm) + cornerResidual;
+                0, sLo - lo + rec.scallop_mm, grooveResidual) + cornerResidual;
             }
           }
         }
@@ -2065,15 +2139,17 @@ export function buildStockOverlay(
           mask: cropMask(m, nx, bbox),
           bbox,
           loMm: bottomVoid ? 0 : l.z_top_mm - tipDepth,
-          hiMm: l.z_top_mm,
+          hiMm: rec.edge === "island_top" ? topMm : l.z_top_mm,
           layer: l.layer,
           part: p,
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           loMap,
           ...(hiMap ? { hiMap } : {}),
           expectedExtraAt,
-          expectedExtraLabel: internalVoid
-            ? "roundover scallop/corner residual"
+          expectedExtraLabel: floorVoid
+            ? "roundover floor-fillet scallop residual"
+            : internalVoid
+              ? "roundover scallop/corner residual"
             : isBit
               ? "roundover radius-bit sampling residual"
             : "roundover scallop/sampling residual",

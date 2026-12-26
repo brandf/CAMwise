@@ -484,7 +484,13 @@ function validateToolpaths(
                 // stops there (the wall ring never descends below
                 // the fillet zone). Without floor stock both are
                 // the floor, so the rule is unchanged.
-                const reachesFloor = isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001;
+                // Finish floor ring (v428pocketfloorfillet
+                // ball route): a finish entry whose bottom
+                // is the floor itself is the floor ring; the
+                // wall finish stops at floor + stock.
+                const reachesFloor = (isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001) ||
+                  (isObj(passObj) && passObj.kind === "finish" && isFiniteNumber(entry.z_bottom_mm) &&
+                    Math.abs(entry.z_bottom_mm - floorZ) <= 0.001);
                 const expBot = floorZ + (reachesFloor ? 0 : floorStock);
                 // Same stock-bottom bound as the vcarve range: a
                 // depth deeper than the part is inconsistent even

@@ -401,6 +401,79 @@ export function roundoverBallEnvelopeMm(
   return Math.min(zTopMm, best);
 }
 
+/** Pocket floor-fillet ball-nose pass count
+ * (v428pocketfloorfillet): contour levels at equal phi
+ * steps on the concave arc centre locus (ball centre
+ * R-rb from the fillet arc centre). Adjacent ball
+ * passes on a concave arc leave a cusp of
+ * step^2/8 * (1/rb - 1/R) (ball curvature less arc
+ * curvature), so the arc step meeting the scallop
+ * target is sqrt(8*scallop / (1/rb - 1/R)); intervals
+ * cover the quarter arc, passes = intervals + 1. A
+ * ball that does not fit the fillet (rb > R) prices
+ * null — it would gouge the concave arc; rb = R is
+ * the form case, one pass on the arc centre locus.
+ * One rule for classifier, estimator, generator and
+ * sim plausibility — never forked. */
+export function pocketFloorPassCount(
+  radiusMm: number,
+  ballDiaMm: number,
+  scallopMm: number,
+): { passes: number; stepoverMm: number } | null {
+  const rb = ballDiaMm / 2;
+  if (
+    !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    !Number.isFinite(rb) || rb <= 0 || rb > radiusMm + 1e-9 ||
+    !Number.isFinite(scallopMm) || scallopMm <= 0
+  ) {
+    return null;
+  }
+  const arc = (Math.PI / 2) * radiusMm;
+  if (rb >= radiusMm - 1e-9) return { passes: 1, stepoverMm: arc };
+  const step = Math.sqrt((8 * scallopMm) / (1 / rb - 1 / radiusMm));
+  const intervals = Math.max(1, Math.ceil(arc / step));
+  return { passes: intervals + 1, stepoverMm: arc / intervals };
+}
+
+/** Pocket floor-fillet ball envelope
+ * (v428pocketfloorfillet): lowest ball surface at plan
+ * distance s inward from the pocket wall, over the
+ * recorded contour passes on the concave arc centre
+ * locus (centre inset R-(R-rb)cos(phi) from the wall,
+ * centre z floorZ+R-(R-rb)sin(phi)). Infinity where
+ * no pass reaches. Design surface for s<=R is
+ * floorZ+R-sqrt(R^2-(R-s)^2); the envelope sits
+ * scallop-high above it in-band and forms the groove
+ * surface over the flat floor for s>R. One rule for
+ * sim intended-floor and void — never forked. */
+export function pocketFloorBallEnvelopeMm(
+  sMm: number,
+  radiusMm: number,
+  ballDiaMm: number,
+  passes: number,
+  floorZMm: number,
+): number {
+  const rb = ballDiaMm / 2;
+  if (
+    !Number.isFinite(sMm) || sMm < 0 ||
+    !Number.isFinite(radiusMm) || radiusMm <= 0 ||
+    !Number.isFinite(rb) || rb <= 0 || rb > radiusMm + 1e-9 ||
+    !Number.isInteger(passes) || passes < 1 ||
+    !Number.isFinite(floorZMm)
+  ) return Infinity;
+  let best = Infinity;
+  for (let i = 0; i < passes; i++) {
+    const phi = passes === 1 ? Math.PI / 4 : (i / (passes - 1)) * (Math.PI / 2);
+    const dc = radiusMm - (radiusMm - rb) * Math.cos(phi);
+    const ds = sMm - dc;
+    if (Math.abs(ds) >= rb) continue;
+    const zc = floorZMm + radiusMm - (radiusMm - rb) * Math.sin(phi);
+    const z = zc - Math.sqrt(rb * rb - ds * ds);
+    if (z < best) best = z;
+  }
+  return best;
+}
+
 /** Roundover radius-bit placement (v428radiusbitroute):
  * one contour pass of a recorded form bit (form radius
  * Rb, major dia D, minor radius D/2-Rb) against a
@@ -484,6 +557,7 @@ export function roundoverRadiusBitEnvelopeMm(
 export function roundoverGrooveReachMm(rec: {
   radius_mm?: unknown;
   ball_dia_mm?: unknown;
+  edge?: unknown;
   route?: unknown;
   radius_bit?: { radius_mm?: unknown; dia_mm?: unknown } | null;
 } | null | undefined): number | null {
@@ -501,6 +575,13 @@ export function roundoverGrooveReachMm(rec: {
   if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
     return null;
   }
+  // Pocket floor fillet (v428pocketfloorfillet): the
+  // contour is the pocket wall; the ball reaches
+  // R+rb inward from it (floor-tangent pass centre
+  // inset R, ball surface rb further), not R+dia.
+  if (rec.edge === "pocket_floor") {
+    return rec.radius_mm + rec.ball_dia_mm / 2;
+  }
   return rec.radius_mm + rec.ball_dia_mm;
 }
 
@@ -510,6 +591,7 @@ export function roundoverGrooveReachMm(rec: {
 export function roundoverTipDepthMm(rec: {
   radius_mm?: unknown;
   ball_dia_mm?: unknown;
+  edge?: unknown;
   route?: unknown;
   radius_bit?: { radius_mm?: unknown; dia_mm?: unknown } | null;
 } | null | undefined): number | null {
@@ -527,6 +609,10 @@ export function roundoverTipDepthMm(rec: {
   if (typeof rec.ball_dia_mm !== "number" || !Number.isFinite(rec.ball_dia_mm)) {
     return null;
   }
+  // Pocket floor fillet: tip depth below the arc-centre
+  // reference plane (floor+R, the layer z_top) is R —
+  // the tip reaches the floor exactly, never below.
+  if (rec.edge === "pocket_floor") return rec.radius_mm;
   return rec.radius_mm + rec.ball_dia_mm / 2;
 }
 
@@ -2608,6 +2694,12 @@ export interface LayerEstimate {
    * internal edges (v428bottominternalroundover),
    * flown only side B, passes inward from the
    * bottom-face opening, ball-nose or radius-bit;
+   * "pocket_floor" is the concave floor-fillet ring
+   * (contour = pocket wall, passes inset from it, layer
+   * z_top = floor+R, tip reaches the floor);
+   * "island_top" is the convex island/boss-top ring
+   * inside a pocket (contour = island top outline,
+   * passes offset outward into the pocket air);
    * absent on pre-slice records = top). The layer
    * contour is the roundover's edge-face outline;
    * the wall outline is that contour expanded by
@@ -2630,7 +2722,7 @@ export interface LayerEstimate {
     contour_source: string;
     tool_source: string;
     edge?: "top" | "bottom" | "pocket_top" | "hole" |
-      "bottom_pocket_top" | "bottom_hole";
+      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top";
     depth_mm?: number;
     clearance_mm?: number;
     through?: boolean;

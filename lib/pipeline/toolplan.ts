@@ -22120,7 +22120,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // grouping pulling the unique ball tool first.
     const roEdge = (e as { est?: { roundover?: { edge?: string } } }).est?.roundover?.edge ??
       (e as { _L?: { est?: { roundover?: { edge?: string } } } })._L?.est?.roundover?.edge;
-    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole" || roEdge === "bottom_pocket_top" || roEdge === "bottom_hole")) {
+    if (e.operation === "roundover" && (roEdge === "pocket_top" || roEdge === "hole" || roEdge === "bottom_pocket_top" || roEdge === "bottom_hole" || roEdge === "pocket_floor" || roEdge === "island_top")) {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -26647,13 +26647,29 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   }
   const rb = (rec?.ball_dia_mm ?? tool.dia_mm) / 2;
   const passes = Math.max(1, Math.trunc(rec?.passes ?? 1));
-  const meanOffset = ((R + rb) * 2) / Math.PI;
-  const meanTipDepth = R + rb - meanOffset;
   const gap = clearanceGapMm(L, st);
+  if (rec?.edge === "pocket_floor") {
+    // Concave locus inset from the wall contour
+    // (v428pocketfloorfillet): mean inset
+    // R-(R-rb)*2/pi shrinks the perimeter; tip depth
+    // below the part top averages start_depth +
+    // R-(R-rb)*2/pi.
+    const meanInset = R - ((R - rb) * 2) / Math.PI;
+    const meanPerim = Math.max(0, perim - 2 * Math.PI * meanInset);
+    const meanTipDepth = (L.start_depth ?? 0) + meanInset;
+    return (
+      passes * (meanPerim / feed +
+        (gap + meanTipDepth) / plunge +
+        (gap + meanTipDepth) / 50)
+    );
+  }
+  const meanOffset = ((R + rb) * 2) / Math.PI;
+  const meanTipDepth = (L.start_depth ?? 0) + R + rb - meanOffset;
   // Internal edge (v428pocketholeroundover): passes
   // offset inward from the opening, so the centre
   // locus perimeter shrinks by the Steiner term
   // instead of growing (floored at a point pass).
+  // Island-top offsets outward like the outer edge.
   const internal = rec?.edge === "pocket_top" || rec?.edge === "hole" || rec?.edge === "bottom_pocket_top" || rec?.edge === "bottom_hole";
   const meanPerim = Math.max(
     0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
@@ -27026,6 +27042,7 @@ export function planTools(
       typeof rec.passes === "number" && Number.isFinite(rec.passes) && rec.passes >= 1;
     const routeOk = rec?.route === "radius-bit"
       ? rec.edge !== "pocket_top" && rec.edge !== "hole" &&
+        rec.edge !== "pocket_floor" && rec.edge !== "island_top" &&
         !!rec.radius_bit &&
         typeof rec.radius_bit.radius_mm === "number" &&
         Number.isFinite(rec.radius_bit.radius_mm) && rec.radius_bit.radius_mm > 0 &&
@@ -27343,7 +27360,26 @@ export function planTools(
             overcut > 0
               ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
               : "largest endmill that fits";
-          const filletRc = plausibleFloorFilletRc(L);
+          const filletRc0 = plausibleFloorFilletRc(L);
+          // Ball route (v428pocketfloorfillet): a flown
+          // pocket-floor roundover on this pocket (same
+          // part + floor) shapes the fillet with ball
+          // passes, so the pair is rough floor-stock +
+          // flat wall finish stopping at the fillet
+          // tangent — never a bull-nose finish too
+          // (double-flown). Exactly one match or the
+          // bull-nose form stands.
+          const ballMatches = layers.filter((x) =>
+            x.operation === "roundover" &&
+            x.est.roundover?.edge === "pocket_floor" &&
+            typeof x.floor_z === "number" && typeof L.floor_z === "number" &&
+            Math.abs(x.floor_z - L.floor_z) <= 0.01 &&
+            (x.part ?? null) === (L.part ?? null));
+          const ballRoute = ballMatches.length === 1 &&
+            typeof ballMatches[0]!.est.roundover?.radius_mm === "number";
+          const filletRc = ballRoute
+            ? ballMatches[0]!.est.roundover!.radius_mm
+            : filletRc0;
           // v426notchgap: a bull-nose finish the true
           // island-wall gap clips on every loop never flies
           // (finish_clipped_by_island) — no pair, the fillet
@@ -27355,12 +27391,12 @@ export function planTools(
           // whole, a provable sibling step-edge rescue
           // (rect-fill or shared-step record, unioned in
           // islandFinishClip) admits the pair instead.
-          const bnCandidate = filletRc !== null && filletRc > 0 &&
+          const bnCandidate = !ballRoute && filletRc !== null && filletRc > 0 &&
               filletRc < tool.dia_mm / 2.0
             ? makeBullNosePlanTool(tool.dia_mm, filletRc, st)
             : null;
           const clip = islandFinishClip(
-            L, tool.dia_mm, layers, bnCandidate?.stepover_mm,
+            L, tool.dia_mm, layers, bnCandidate?.stepover_mm ?? tool.stepover_mm,
           );
           const clipGap = clip !== null && !clip.partial &&
               clip.rescuedBy === undefined
@@ -27369,7 +27405,7 @@ export function planTools(
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
-          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && (ballRoute || filletRc < tool.dia_mm / 2.0) && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
             // a bull-nose finish (same diameter, corner radius =
@@ -27387,7 +27423,7 @@ export function planTools(
               ...entry(
                 tool,
                 "rough",
-                `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
+                `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the ${ballRoute ? "ball-nose roundover passes" : "bull-nose finish"})`,
                 estMemo(
                   `pocket|${li}|${tool.id}|${Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow))}|${meanAllowance(partialAllowanceByLoop(clip, allow), allow)}|${overcut}`,
                   () => estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut, layers),
@@ -27437,6 +27473,17 @@ export function planTools(
             // (finish_corners off, or no smaller standard
             // bull-nose carries the fillet), the finish note
             // names the corner radius left — never silent.
+            // Ball-route finish tool sizing: its floor ring
+            // (disc edge R from every wall) must fit the
+            // island-wall clearance, else both rings clip
+            // in the overlap and a floor strip stands.
+            const ballClearance = ballRoute
+              ? ballMatches[0]!.est.roundover?.clearance_mm : undefined;
+            const finishDia = ballRoute && typeof ballClearance === "number"
+              ? (emSizes.filter((d) => d <= tool.dia_mm &&
+                  d / 2.0 + filletRc <= ballClearance / 2.0 + 1e-9)
+                  .sort((a, b) => b - a)[0] ?? tool.dia_mm)
+              : tool.dia_mm;
             const cornerR = L.est.corner_radius_mm ?? null;
             const cornersLeft =
               clip === null &&
@@ -27446,7 +27493,7 @@ export function planTools(
               cornerR < tool.dia_mm / 2.0;
             const thirdDia = cornersLeft && wantFinish
               ? emSizes
-                  .filter((d) => d < tool.dia_mm && filletRc < d / 2.0)
+                  .filter((d) => d < finishDia && (ballRoute || filletRc < d / 2.0))
                   .sort((a, b) => a - b)[0]
               : undefined;
             // Rest-machining corners (v428restcorners, REa):
@@ -27492,13 +27539,13 @@ export function planTools(
                 };
               } else {
                 const candidates = emSizes.filter(
-                  (d) => d < tool.dia_mm && filletRc < d / 2.0,
+                  (d) => d < finishDia && (ballRoute || filletRc < d / 2.0),
                 );
                 const pref = restDiaPreference(
                   candidates, cornerR as number, restDepth, restThr,
                 );
                 for (const d of pref) {
-                  const bn = makeBullNosePlanTool(d, filletRc, st);
+                  const bn = ballRoute ? (emTools.get(d) ?? makeEndmill(d, st)) : makeBullNosePlanTool(d, filletRc, st);
                   if (islandFinishClip(L, d, layers, bn.stepover_mm) === null) {
                     restDia = d;
                     break;
@@ -27524,19 +27571,23 @@ export function planTools(
               : !wantFinish
                 ? `; corners left R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm (finish_corners off)`
                 : `; corners left R${pyFormatFixed(tool.dia_mm / 2.0, 2)} mm (no smaller bull-nose carries the R${pyFormatFixed(filletRc, 2)} mm fillet — needs dia > ${pyFormatFixed(2 * filletRc, 2)} mm)`;
+            const finishTool = ballRoute ? (emTools.get(finishDia) ?? makeEndmill(finishDia, st)) : bnTool;
             assigned.push({
               ...entry(
-                bnTool,
+                finishTool,
                 "finish",
-                `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
+                (ballRoute
+                  ? `finish pass — wall above the R${pyFormatFixed(filletRc, 2)} mm floor-fillet tangent (flat, stops at the tangent; ball-nose roundover shapes the fillet)`
+                  : `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)`) +
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
                     : "") +
                   (clip !== null ? rescuedNote(clip) : "") +
                   cornerNote +
                   (restNotFlown ? `; ${restNotFlown.detail}` : ""),
-                estMemo(`finish|${li}|${bnTool.id}`, () => estFinish(L, bnTool, st, layers)),
+                estMemo(`finish|${li}|${finishTool.id}`, () => estFinish(L, finishTool, st, layers)),
               ),
+              ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
               ...(clip?.partial
                 ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
                 : {}),
@@ -27545,7 +27596,7 @@ export function planTools(
               depends_on: undefined,
             });
             if (thirdDia !== undefined) {
-              const bnSmall = makeBullNosePlanTool(thirdDia, filletRc, st);
+              const bnSmall = ballRoute ? (emTools.get(thirdDia) ?? makeEndmill(thirdDia, st)) : makeBullNosePlanTool(thirdDia, filletRc, st);
               // Rest record present (REc): the third pass
               // flies corner-only like any rest pass and
               // prices the corner runs; without the record
@@ -27557,7 +27608,7 @@ export function planTools(
                 ...entry(
                   bnSmall,
                   "finish",
-                  `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)` +
+                  ballRoute ? `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller flat, stops at the R${pyFormatFixed(filletRc, 2)} mm fillet tangent)` : `third pass — plan corners to R${pyFormatFixed(thirdDia / 2.0, 2)} mm (smaller bull-nose, same R${pyFormatFixed(filletRc, 2)} mm floor fillet)` +
                     (thirdRest ? ", corner-only rest" : ""),
                   thirdRest
                     ? estMemo(
@@ -27575,12 +27626,13 @@ export function planTools(
                       ),
                     }
                   : {}),
+                ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
             }
             if (restDia !== undefined && residualBefore !== null) {
-              const bnRest = makeBullNosePlanTool(restDia, filletRc, st);
+              const bnRest = ballRoute ? (emTools.get(restDia) ?? makeEndmill(restDia, st)) : makeBullNosePlanTool(restDia, filletRc, st);
               const rec = restRecord(
                 tool.dia_mm / 2.0, restDia,
                 cornerR as number, restDepth, restThr,
@@ -27593,6 +27645,7 @@ export function planTools(
                   estMemo(`restcorner|${li}|${bnRest.id}|${tool.dia_mm / 2.0}`, () => estRestCornerSeconds(L, bnRest, st, tool.dia_mm / 2.0, layers)),
                 ),
                 rest: rec,
+                ...(ballRoute ? { floor_stock_mm: filletRc } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });

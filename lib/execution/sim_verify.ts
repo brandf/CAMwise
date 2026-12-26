@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, throwIfCancelled } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -713,15 +713,19 @@ export function fillRoundover(
   radiusMm: number, ballDiaMm: number, passes: number, zTopMm: number,
   inside = false,
   radiusBit?: { radius_mm: number; dia_mm: number },
+  edge?: string,
 ): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
   if (!(radiusMm > 0)) return;
-  if (!radiusBit && (!(ballDiaMm > 0) || passes < 2)) return;
+  const floorEdge = edge === "pocket_floor";
+  if (!radiusBit && (!(ballDiaMm > 0) || passes < (floorEdge ? 1 : 2))) return;
   const bandMm = radiusBit
     ? (roundoverGrooveReachMm({
         radius_mm: radiusMm, route: "radius-bit", radius_bit: radiusBit,
       }) ?? radiusMm)
-    : radiusMm + ballDiaMm;
+    : floorEdge
+      ? radiusMm + ballDiaMm / 2
+      : radiusMm + ballDiaMm;
   const index = simLoopIndex(loop.segs, bandMm);
   let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
   for (const p of finePts) {
@@ -737,6 +741,15 @@ export function fillRoundover(
     for (let i = i0; i <= i1; i++) {
       if (i < 0 || i >= nx) continue;
       const x = x0 + (i + 0.5) * pitch;
+      if (edge === "island_top" && insideCrossings(crossings, x)) {
+        // Island top face interior: intended floor is the
+        // island top (below stock top) — no other layer
+        // fills it (the pocket fill treats the island as
+        // a hole).
+        const idx = row + i;
+        if (zTopMm < F[idx]) F[idx] = zTopMm;
+        continue;
+      }
       if (insideCrossings(crossings, x) !== inside) continue;
       const d = index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
       if (d > bandMm) continue;
@@ -749,6 +762,35 @@ export function fillRoundover(
       // over that horizontal band, else sampled columns
       // at the wall tangent read as gouge.
       const delta = pitch * 0.75;
+      if (floorEdge) {
+        // Concave floor fillet (v428pocketfloorfillet):
+        // contour is the pocket wall, s inward from it,
+        // zTopMm = floor+R. Design arc in-band rises
+        // from the floor to the wall tangent; intended
+        // floor there is the arc (material below it is
+        // the fillet — RAISE F over the pocket's sharp
+        // floor fill, else a gouged fillet is invisible).
+        // Beyond the arc the ball envelope over the flat
+        // floor lowers F like any groove. Sampling
+        // allowance: arc minimum over +/-0.75 pitch
+        // (arc falls as s grows, so s+delta).
+        const floorZ = zTopMm - radiusMm;
+        const arc = (ss: number): number => ss <= radiusMm
+          ? zTopMm - Math.sqrt(Math.max(0,
+              radiusMm * radiusMm - (radiusMm - ss) * (radiusMm - ss)))
+          : floorZ;
+        const idx = row + i;
+        if (d <= radiusMm) {
+          const fl = arc(d + delta);
+          if (fl > F[idx]) F[idx] = fl;
+        } else {
+          const env = Math.min(
+            pocketFloorBallEnvelopeMm(Math.max(0, d - delta), radiusMm, ballDiaMm, passes, floorZ),
+            pocketFloorBallEnvelopeMm(d + delta, radiusMm, ballDiaMm, passes, floorZ));
+          if (Number.isFinite(env) && env < F[idx]) F[idx] = env;
+        }
+        continue;
+      }
       const surface = (ss: number): number => ss <= radiusMm
         ? zTopMm - radiusMm + Math.sqrt(Math.max(0, radiusMm * radiusMm - ss * ss))
         : radiusBit
@@ -1503,7 +1545,20 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // Probes: interior points inset by R + 2*pitch from every
           // wall (outer + islands) — the tool centre can reach there,
           // so the floor must be reached. Cap 2000 per layer.
-          const inset = rMin + 2 * pitch;
+          // Floor-fillet band (bull-nose record or flown
+          // pocket-floor roundover): probes inside the
+          // band expect the arc, not the flat floor — the
+          // ball/bull-nose shapes it after clearing, so
+          // inset past the fillet radius.
+          const floorRo = loaded.layers.find((x) =>
+            x.roundover?.edge === "pocket_floor" &&
+            Math.abs(x.z_bottom_mm - floor) <= 0.01);
+          const inset = Math.max(
+            rMin, jl.floor_fillet_radius_mm ?? 0,
+            floorRo?.roundover
+              ? floorRo.roundover.radius_mm +
+                (floorRo.roundover.ball_dia_mm ?? 0) / 2
+              : 0) + 2 * pitch;
           const cand: Pt[] = [];
           let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
           for (const poly of polys) for (const p of poly) {
@@ -1977,13 +2032,14 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           } else {
             const zTop = toolEntry.z_top_mm;
             const internal = rec.edge === "pocket_top" || rec.edge === "hole" ||
-              rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole";
+              rec.edge === "bottom_pocket_top" || rec.edge === "bottom_hole" ||
+              rec.edge === "pocket_floor";
             jl.loops.forEach((loop, li) => {
               if (!loop.closed || skipped.has(li)) return;
               fillRoundover(
                 grid, F, loop, loopPtsFineList[li]!,
                 rec.radius_mm, rec.ball_dia_mm ?? 0, rec.passes, zTop,
-                internal, isBit ? rec.radius_bit : undefined,
+                internal, isBit ? rec.radius_bit : undefined, rec.edge,
               );
             });
             const cand: { p: Pt; floor: number; dMin: number }[] = [];
@@ -2032,8 +2088,12 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     Math.hypot(p.x - sg.p1.x, p.y - sg.p1.y) <
                       rec.radius_mm +
                         (rec.ball_dia_mm ?? rec.radius_bit?.dia_mm ?? 0) / 2))) continue;
-                const expFloor = zTop - rec.radius_mm +
-                  Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
+                const expFloor = rec.edge === "pocket_floor"
+                  ? zTop - Math.sqrt(Math.max(0,
+                      rec.radius_mm * rec.radius_mm -
+                        (rec.radius_mm - dMin) * (rec.radius_mm - dMin)))
+                  : zTop - rec.radius_mm +
+                    Math.sqrt(Math.max(0, rec.radius_mm * rec.radius_mm - dMin * dMin));
                 cand.push({ p, floor: expFloor, dMin });
               }
             }

@@ -52,7 +52,7 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan } from "../geometry/index.ts";
 import { mirrorPartialChamferSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, roundoverRadiusBitPlacement } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement } from "../model/index.ts";
 import type { BottomOutline } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
@@ -180,7 +180,7 @@ export type JobLayerGeometry = {
     radius_mm: number; ball_dia_mm?: number;
     scallop_mm: number; passes: number;
     edge?: "top" | "bottom" | "pocket_top" | "hole" |
-      "bottom_pocket_top" | "bottom_hole";
+      "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top";
     depth_mm?: number; clearance_mm?: number;
     through?: boolean;
     route?: "ball-nose" | "radius-bit";
@@ -691,6 +691,16 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       roRaw?.edge === "bottom_pocket_top" || roRaw?.edge === "bottom_hole";
     const roBottomInternal = roRaw?.edge === "bottom_pocket_top" ||
       roRaw?.edge === "bottom_hole";
+    // Pocket floor / island-top (v428pocketfloorfillet):
+    // ball-only internal rings with measured depth/
+    // clearance; the floor ring is concave (ball must
+    // fit R, clearance run >= R+rb, passes priced by
+    // the concave rule), the island-top ring convex
+    // (groove clears floor + pocket wall, convex
+    // pricing). A wrong-R / mispriced record drops —
+    // the sim fails roundover_record_missing by name.
+    const roFloor = roRaw?.edge === "pocket_floor";
+    const roIsland = roRaw?.edge === "island_top";
     const roRadiusOk =
       jl.operation === "roundover" &&
       typeof roRaw?.radius_mm === "number" && Number.isFinite(roRaw.radius_mm) &&
@@ -703,10 +713,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       typeof roRaw?.scallop_mm === "number" && Number.isFinite(roRaw.scallop_mm) &&
       roRaw.scallop_mm >= 0.001 && roRaw.scallop_mm <= 0.5 &&
       typeof roRaw?.passes === "number" && Number.isInteger(roRaw.passes) &&
-      roRaw.passes >= 2 && roRaw.passes <= 721;
+      roRaw.passes >= (roFloor ? 1 : 2) && roRaw.passes <= 721;
     const roBit = roRaw?.radius_bit;
     const roBitOk =
-      (!roInternal || roBottomInternal) &&
+      (!roInternal || roBottomInternal) && !roFloor && !roIsland &&
       roRaw?.route === "radius-bit" &&
       typeof roBit?.radius_mm === "number" && Number.isFinite(roBit.radius_mm) &&
       roBit.radius_mm > 0 && roBit.radius_mm <= 1000 &&
@@ -721,11 +731,33 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       roRaw?.passes === 1;
     const roEdgeOk =
       roRaw?.edge === undefined || roRaw.edge === "top" ||
-      roRaw.edge === "bottom" || roInternal;
+      roRaw.edge === "bottom" || roInternal || roFloor || roIsland;
     const roBitPlace = roBitOk && typeof roRaw?.radius_mm === "number"
       ? roundoverRadiusBitPlacement(
           roRaw.radius_mm, roBit!.radius_mm as number, roBit!.dia_mm as number)
       : null;
+    const roPriced = roFloor || roIsland
+      ? (typeof roRaw?.radius_mm === "number" &&
+         typeof roRaw?.ball_dia_mm === "number" &&
+         typeof roRaw?.scallop_mm === "number"
+          ? (roFloor ? pocketFloorPassCount : roundoverPassCount)(
+              roRaw.radius_mm, roRaw.ball_dia_mm, roRaw.scallop_mm)
+          : null)
+      : null;
+    const roFloorIslandOk = !(roFloor || roIsland) || (
+      typeof roRaw?.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
+      typeof roRaw?.radius_mm === "number" &&
+      roRaw.depth_mm > roRaw.radius_mm && roRaw.depth_mm <= 1000 &&
+      typeof roRaw?.clearance_mm === "number" && Number.isFinite(roRaw.clearance_mm) &&
+      roRaw.clearance_mm > 0 && roRaw.clearance_mm <= 1000 &&
+      typeof roRaw?.ball_dia_mm === "number" &&
+      (roFloor
+        ? roRaw.ball_dia_mm <= 2 * roRaw.radius_mm + 1e-9 &&
+          roRaw.clearance_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9
+        : roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9 &&
+          roRaw.clearance_mm > roRaw.ball_dia_mm) &&
+      roPriced !== null && roPriced.passes === roRaw.passes
+    );
     const roInternalOk = !roInternal || (
       typeof roRaw?.depth_mm === "number" && Number.isFinite(roRaw.depth_mm) &&
       typeof roRaw?.radius_mm === "number" &&
@@ -745,7 +777,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             (roRaw.through === undefined &&
               roRaw.depth_mm >= roRaw.radius_mm + roRaw.ball_dia_mm / 2 - 1e-9)))
     );
-    const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && (roBallOk || roBitOk)
+    const roundoverRec = roRadiusOk && roEdgeOk && roInternalOk && roFloorIslandOk && (roBallOk || roBitOk)
       ? {
           radius_mm: roRaw!.radius_mm as number,
           ...(roBitOk
@@ -764,10 +796,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
                 scallop_mm: roRaw!.scallop_mm as number,
                 passes: roRaw!.passes as number,
               }),
-          ...(roRaw!.edge === "bottom" || roRaw!.edge === "top" || roInternal
-            ? { edge: roRaw!.edge as "bottom" | "top" | "pocket_top" | "hole" | "bottom_pocket_top" | "bottom_hole" }
+          ...(roRaw!.edge === "bottom" || roRaw!.edge === "top" || roInternal || roFloor || roIsland
+            ? { edge: roRaw!.edge as "bottom" | "top" | "pocket_top" | "hole" | "bottom_pocket_top" | "bottom_hole" | "pocket_floor" | "island_top" }
             : {}),
-          ...(roInternal
+          ...(roInternal || roFloor || roIsland
             ? {
                 depth_mm: roRaw!.depth_mm as number,
                 clearance_mm: roRaw!.clearance_mm as number,
