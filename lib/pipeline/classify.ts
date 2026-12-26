@@ -13306,6 +13306,514 @@ async function classifySolid(
           ? 0 : radius);
       return expandPocketOutline(segs, poly, dists);
     };
+    // ---- partial floor/island spans
+    // (v428partialfloorisland): one straight cylinder
+    // (+ <=2 sphere corners) or one torus arc covering
+    // part of a pocket-floor / island-top / island-base
+    // ring is measured from the solid and flown exactly
+    // the span; multiple/mixed/ledge forms name
+    // ambiguous, short/narrow/no-ball/ball-too-big name
+    // not-flown with the binding remedy. The span record
+    // is the single definition generator/sim validate.
+    const infoOfFace = (f: FaceRec) =>
+      nonprismInfo.find((i) => i.face === f);
+    const rayClearance = (
+      origin: Pt, dir: Pt, polys: Pt[][],
+    ): number => {
+      let best = Infinity;
+      for (const poly of polys) {
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i]!;
+          const b = poly[(i + 1) % poly.length]!;
+          const ex = b.x - a.x, ey = b.y - a.y;
+          const den = dir.x * ey - dir.y * ex;
+          if (Math.abs(den) < 1e-12) continue;
+          const t = ((a.x - origin.x) * ey - (a.y - origin.y) * ex) / den;
+          const u = ((a.x - origin.x) * dir.y - (a.y - origin.y) * dir.x) / den;
+          if (t > 0.05 && u >= -1e-9 && u <= 1 + 1e-9 && t < best) best = t;
+        }
+      }
+      return Number.isFinite(best) ? best : 100;
+    };
+    interface PartialMeasure {
+      span: PartialRoundoverSpan;
+      wallSegs: ClassSeg[];
+      wallPoly: Pt[];
+    }
+    const measureStraightPartial = (
+      loc: string,
+      edge: "pocket_floor" | "island_base" | "island_top",
+      anchorSegs: ClassSeg[], anchorPoly: Pt[],
+      cyl: RingCand, spheres: RingCand[], R: number,
+    ): PartialMeasure | { why: string } => {
+      const info = infoOfFace(cyl.face);
+      const ax = info?.axis;
+      const axLen = ax ? Math.hypot(ax[0]!, ax[1]!) : 0;
+      if (!ax || axLen < 0.5) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: cylinder axis does not measure a straight span — not flown` };
+      }
+      const ux0 = ax[0]! / axLen, uy0 = ax[1]! / axLen;
+      const fb = cyl.face.bbox;
+      const fcx = (fb.xmin + fb.xmax) / 2, fcy = (fb.ymin + fb.ymax) / 2;
+      // Tangent segment on the anchor outline: parallel
+      // to the cylinder axis, R/2 from the fillet face
+      // centre, overlapping the face along the axis.
+      let tangentIdx = -1;
+      let bestErr = Infinity;
+      let bestTangentErr = Infinity;
+      const collinearNeighbour = (idx: number, pt: Pt): boolean =>
+        anchorSegs.some((other, k) => {
+          if (k === idx || other.kind !== "line") return false;
+          const sharesPt = [other.p1, other.p2].some((q) =>
+            Math.hypot(q.x - pt.x, q.y - pt.y) <= 0.15);
+          if (!sharesPt) return false;
+          const dx = other.p2.x - other.p1.x, dy = other.p2.y - other.p1.y;
+          const len = Math.hypot(dx, dy);
+          return len > 0 && Math.abs((dx * ux0 + dy * uy0) / len) > 0.98;
+        });
+      anchorSegs.forEach((sg, i) => {
+        if (sg.kind !== "line") return;
+        const dx = sg.p2.x - sg.p1.x, dy = sg.p2.y - sg.p1.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) return;
+        if (Math.abs((dx * uy0 - dy * ux0) / len) > 0.02) return;
+        const mx = (sg.p1.x + sg.p2.x) / 2, my = (sg.p1.y + sg.p2.y) / 2;
+        const err = Math.abs(Math.hypot(mx - fcx, my - fcy) - R / 2);
+        const overlap = Math.min(
+          Math.max(sg.p1.x * ux0 + sg.p1.y * uy0, sg.p2.x * ux0 + sg.p2.y * uy0),
+          Math.max(fb.xmin * ux0 + fb.ymin * uy0, fb.xmax * ux0 + fb.ymax * uy0,
+            fb.xmin * ux0 + fb.ymax * uy0, fb.xmax * ux0 + fb.ymin * uy0),
+        ) - Math.max(
+          Math.min(sg.p1.x * ux0 + sg.p1.y * uy0, sg.p2.x * ux0 + sg.p2.y * uy0),
+          Math.min(fb.xmin * ux0 + fb.ymin * uy0, fb.xmax * ux0 + fb.ymax * uy0,
+            fb.xmin * ux0 + fb.ymax * uy0, fb.xmax * ux0 + fb.ymin * uy0),
+        );
+        if (overlap < 0.5 * len) return;
+        // The wall segment mirrors the tangent segment
+        // at R/2 on the other side of the face centre;
+        // its neighbours run collinear along the wall,
+        // the tangent segment's neighbours step/corner
+        // away. Prefer the clean-termination segment,
+        // then the longer one (split tangent outlines).
+        const penalty =
+          (collinearNeighbour(i, sg.p1) ? 10 : 0) +
+          (collinearNeighbour(i, sg.p2) ? 10 : 0);
+        const score = Math.floor(err / 0.35) * 100 + penalty - len * 0.001;
+        if (score < bestErr) { bestErr = score; bestTangentErr = err; tangentIdx = i; }
+      });
+      if (tangentIdx < 0 || bestTangentErr > 0.35) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: no anchor contour segment measures the straight span (ledge/blend termination or another feature moves the outline) — not flown` };
+      }
+      const tangent = anchorSegs[tangentIdx] as { kind: "line"; p1: Pt; p2: Pt };
+      const nSegs = anchorSegs.length;
+      const segStartPt = (sg: ClassSeg): Pt | null =>
+        sg.kind === "line" ? sg.p1 : null;
+      const segEndPt = (sg: ClassSeg): Pt | null =>
+        sg.kind === "line" ? sg.p2 : null;
+      const shares = (sg: ClassSeg, pt: Pt): boolean => {
+        const pts: Pt[] = [];
+        if (sg.kind === "line") pts.push(sg.p1, sg.p2);
+        else if (sg.kind === "arc") {
+          for (const a of [sg.a0, sg.a1]) {
+            pts.push({ x: sg.c.x + sg.r * Math.cos(a * Math.PI / 180),
+              y: sg.c.y + sg.r * Math.sin(a * Math.PI / 180) });
+          }
+        }
+        return pts.some((q) => Math.hypot(q.x - pt.x, q.y - pt.y) <= 0.15);
+      };
+      const neighbourAt = (pt: Pt): { sg: ClassSeg; idx: number } | null => {
+        // Sphere-corner arc: its centre IS the tangent
+        // segment endpoint (the arc endpoints sit R
+        // away on the wall/tangent lines).
+        for (let k = 0; k < nSegs; k++) {
+          if (k === tangentIdx) continue;
+          const sg = anchorSegs[k]!;
+          if (sg.kind === "arc" && Math.abs(sg.r - R) <= 0.1 &&
+              Math.hypot(sg.c.x - pt.x, sg.c.y - pt.y) <= 0.15) {
+            return { sg, idx: k };
+          }
+        }
+        for (let k = 0; k < nSegs; k++) {
+          if (k === tangentIdx) continue;
+          if (shares(anchorSegs[k]!, pt)) return { sg: anchorSegs[k]!, idx: k };
+        }
+        return null;
+      };
+      let e1t = tangent.p1, e2t = tangent.p2;
+      let nb1 = neighbourAt(e1t), nb2 = neighbourAt(e2t);
+      let ux = e2t.x - e1t.x, uy = e2t.y - e1t.y;
+      const tangentLen = Math.hypot(ux, uy);
+      ux /= tangentLen; uy /= tangentLen;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) {
+        [e1t, e2t] = [e2t, e1t];
+        [nb1, nb2] = [nb2, nb1];
+        ux = -ux; uy = -uy;
+      }
+      const terminationAt = (
+        nb: { sg: ClassSeg; idx: number } | null, pt: Pt,
+      ): string | { why: string } => {
+        if (!nb) {
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: span termination does not measure on the anchor contour (ledge/blend termination) — not flown` };
+        }
+        const sg = nb.sg;
+        if (sg.kind === "arc") {
+          if (Math.abs(sg.r - R) <= 0.1) return "corner";
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: span terminates in an arc of R${fmt(sg.r)} mm, not the fillet radius (blend termination) — not flown` };
+        }
+        if (sg.kind !== "line") {
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: span termination is a spline/poly segment (ledge/blend termination) — not flown` };
+        }
+        const dx = sg.p2.x - sg.p1.x, dy = sg.p2.y - sg.p1.y;
+        const len = Math.hypot(dx, dy);
+        const dot = len > 0 ? Math.abs((dx * ux + dy * uy) / len) : 1;
+        if (dot > 0.98) {
+          // Collinear tangent-line piece over a sphere
+          // corner: the span terminates at the corner.
+          const sphereNear = spheres.some((c) =>
+            Math.hypot((c.face.bbox.xmin + c.face.bbox.xmax) / 2 - pt.x,
+              (c.face.bbox.ymin + c.face.bbox.ymax) / 2 - pt.y) <= R + 0.5);
+          if (len <= R + 0.35 && sphereNear) return "corner";
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: span runs into a collinear contour segment (ledge/blend termination the span cannot bound) — not flown` };
+        }
+        if (dot > 0.05) {
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: span terminates in a diagonal ledge face (ledge/blend termination) — not flown; hand post work stands` };
+        }
+        if (len <= R + 0.35) return "step";
+        const sphereNear = spheres.some((c) =>
+          Math.hypot((c.face.bbox.xmin + c.face.bbox.xmax) / 2 - pt.x,
+            (c.face.bbox.ymin + c.face.bbox.ymax) / 2 - pt.y) <= R + 0.5);
+        return sphereNear ? "corner" : "step";
+      };
+      const term1 = terminationAt(nb1, e1t);
+      const term2 = terminationAt(nb2, e2t);
+      if (typeof term1 !== "string") return term1;
+      if (typeof term2 !== "string") return term2;
+      const corners = [term1, term2].filter((t) => t === "corner").length;
+      if (spheres.length !== corners) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: ${spheres.length} sphere corner face(s) against ${corners} corner termination(s) — the span does not measure cleanly (blend termination) — not flown` };
+      }
+      // Groove normal: island-top tangent segment IS
+      // the span contour (centre groove-side); floor/
+      // base tangent segment sits R groove-side of the
+      // wall contour (centre back toward the wall).
+      let nx = -uy, ny = ux;
+      const tmx = (e1t.x + e2t.x) / 2, tmy = (e1t.y + e2t.y) / 2;
+      const towardCentre = (fcx - tmx) * nx + (fcy - tmy) * ny > 0;
+      if (towardCentre !== (edge === "island_top")) { nx = -nx; ny = -ny; }
+      const endpoint = (pt: Pt, term: string, side: 1 | -1): Pt => {
+        if (edge === "island_top") return { x: pt.x, y: pt.y };
+        const along = term === "corner" && edge === "pocket_floor"
+          ? side * R
+          : 0;
+        return {
+          x: pt.x - nx * R + ux * along,
+          y: pt.y - ny * R + uy * along,
+        };
+      };
+      const e1 = endpoint(e1t, term1, -1);
+      const e2 = endpoint(e2t, term2, 1);
+      const spanLen = Math.hypot(e2.x - e1.x, e2.y - e1.y);
+      // Wall contour by chain surgery: the anchor chain
+      // through the fillet band (tangent segment, step
+      // lines, sphere-corner tangent pieces) is replaced
+      // by the straight wall segment between the span
+      // endpoints; the sharp remainder chain stands.
+      const removed = new Set<number>([tangentIdx]);
+      const projOf = (pt: Pt): number => pt.x * ux + pt.y * uy;
+      const pMin = Math.min(projOf(e1), projOf(e2));
+      const pMax = Math.max(projOf(e1), projOf(e2));
+      for (const dir of [-1, 1] as const) {
+        const term = dir < 0 ? term1 : term2;
+        // Chain direction vs canonical span direction:
+        // tangent segment may run either way in the chain.
+        const chainSide = (tangent.p2.x - tangent.p1.x) * ux +
+          (tangent.p2.y - tangent.p1.y) * uy > 0 ? dir : -dir;
+        const sideTerm = chainSide < 0 ? term1 : term2;
+        void term;
+        let idx = tangentIdx;
+        for (let guard = 0; guard < nSegs; guard++) {
+          idx = ((idx + dir) % nSegs + nSegs) % nSegs;
+          if (removed.has(idx)) break;
+          const sg = anchorSegs[idx]!;
+          if (sg.kind !== "line") break;
+          const band = [sg.p1, sg.p2].map((pt) =>
+            (pt.x - tmx) * nx + (pt.y - tmy) * ny);
+          if (!band.every((c) => c >= -R - 0.1 && c <= 0.1)) break;
+          const projs = [projOf(sg.p1), projOf(sg.p2)];
+          const onWallLine = band.every((c) => Math.abs(c + R) <= 0.1);
+          const outsideSpan =
+            Math.max(...projs) <= pMin + 0.1 || Math.min(...projs) >= pMax - 0.1;
+          if (onWallLine && outsideSpan &&
+              !(edge === "island_base" && sideTerm === "corner")) break;
+          removed.add(idx);
+        }
+      }
+      const wallSeg: ClassSeg = Math.hypot(tangent.p1.x - e1.x, tangent.p1.y - e1.y) <=
+          Math.hypot(tangent.p1.x - e2.x, tangent.p1.y - e2.y)
+        ? { kind: "line", p1: e1, p2: e2 }
+        : { kind: "line", p1: e2, p2: e1 };
+      let wallSegs: ClassSeg[] = [];
+      anchorSegs.forEach((sg, i) => {
+        if (i === tangentIdx) wallSegs.push(wallSeg);
+        else if (!removed.has(i)) wallSegs.push(sg);
+      });
+      // Kept neighbours meeting the wall segment at a
+      // corner extend to the span endpoint (floor west
+      // wall stops at the tangent line, R short).
+      wallSegs = wallSegs.map((sg) => {
+        if (sg.kind !== "line" || sg === wallSeg) return sg;
+        const fix = (pt: Pt): Pt => {
+          for (const e of [e1, e2]) {
+            const d = Math.hypot(pt.x - e.x, pt.y - e.y);
+            if (d > 0.01 && d <= R + 0.15) return e;
+          }
+          return pt;
+        };
+        return { kind: "line", p1: fix(sg.p1), p2: fix(sg.p2) };
+      });
+      const wallPoly: Pt[] = [];
+      for (const sg of wallSegs) {
+        if (sg.kind === "line") wallPoly.push(sg.p1);
+        else if (sg.kind === "arc") {
+          const ext = ((sg.a1 - sg.a0) % 360 + 360) % 360 || 360;
+          for (let k = 0; k < 8; k++) {
+            const a = (sg.a0 + (ext * k) / 8) * Math.PI / 180;
+            wallPoly.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+          }
+        }
+      }
+      if (wallSegs.length < 3 || wallPoly.length < 3) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: span boundary does not form a wall outline — not flown` };
+      }
+      const contourSegs = edge === "island_top" ? anchorSegs : wallSegs;
+      for (const e of [e1, e2]) {
+        if (distToClassSegs(e, contourSegs) > 0.2) {
+          return { why: `partial ${loc} fillet R${fmt(R)} mm: measured span endpoint (${fmt(e.x)},${fmt(e.y)}) does not lie on the wall contour — not flown` };
+        }
+      }
+      const roundPt = (pt: Pt): [number, number] =>
+        [pyRound(pt.x, 3), pyRound(pt.y, 3)];
+      return {
+        span: {
+          kind: "straight",
+          span_length_mm: pyRound(spanLen, 3),
+          endpoints_mm: [roundPt(e1), roundPt(e2)],
+          normal_mm: [pyRound(nx, 6) + 0, pyRound(ny, 6) + 0],
+          termination: [term1, term2],
+        },
+        wallSegs,
+        wallPoly,
+      };
+    };
+    const measureArcPartial = (
+      loc: string, info: NonPrismInfo, R: number,
+      contourR: number, wallR: number,
+    ): { span: PartialRoundoverSpan; centre: Pt } | { why: string } => {
+      const major = info.majorRadius!;
+      const wire = wireSegments(kernel, info.face.outer);
+      const arcs = wire.filter((sg) => sg.kind === "arc" || sg.kind === "circle");
+      if (!arcs.length) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: torus face wire carries no arc measuring the span — not flown` };
+      }
+      const centre = (arcs.reduce((a, b) =>
+        ((b as { r: number }).r > (a as { r: number }).r ? b : a)) as { c: Pt }).c;
+      let sweep = 0;
+      let start = 0;
+      for (const sg of arcs) {
+        if (sg.kind === "circle") { sweep = 360; continue; }
+        if (sg.kind !== "arc") continue;
+        if (Math.hypot(sg.c.x - centre.x, sg.c.y - centre.y) > 0.15) continue;
+        const ext = ((sg.a1 - sg.a0) % 360 + 360) % 360 || 360;
+        if (ext > sweep) { sweep = ext; start = ((sg.a0 % 360) + 360) % 360; }
+      }
+      if (!(sweep > 0) || sweep >= 330) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: torus sweep ${fmt(sweep)} deg does not measure a partial span — not flown` };
+      }
+      const lines = wire.filter((sg) => sg.kind === "line");
+      const radialLines = lines.filter((sg) => {
+        if (sg.kind !== "line") return false;
+        const mx = (sg.p1.x + sg.p2.x) / 2 - centre.x;
+        const my = (sg.p1.y + sg.p2.y) / 2 - centre.y;
+        const ml = Math.hypot(mx, my) || 1;
+        const dx = sg.p2.x - sg.p1.x, dy = sg.p2.y - sg.p1.y;
+        const dl = Math.hypot(dx, dy) || 1;
+        return Math.abs((dx * mx + dy * my) / (dl * ml)) > 0.9 &&
+          Math.abs(dl - R) <= 0.35;
+      });
+      // Flat radial termination faces project to plan
+      // arcs of radius R centred on the tangent circle.
+      const radialArcs = wire.filter((sg) =>
+        sg.kind === "arc" && Math.abs(sg.r - R) <= 0.1 &&
+        Math.abs(Math.hypot(sg.c.x - centre.x, sg.c.y - centre.y) - major) <= R);
+      if (radialLines.length + radialArcs.length < 2) {
+        return { why: `partial ${loc} fillet R${fmt(R)} mm: torus span terminations are not flat radial faces (ledge/blend termination) — not flown` };
+      }
+      const end = start + sweep;
+      const ptAt = (deg: number): [number, number] => [
+        pyRound(centre.x + contourR * Math.cos(deg * Math.PI / 180), 3),
+        pyRound(centre.y + contourR * Math.sin(deg * Math.PI / 180), 3),
+      ];
+      return {
+        centre,
+        span: {
+          kind: "arc",
+          span_length_mm: pyRound(contourR * sweep * Math.PI / 180, 3),
+          endpoints_mm: [ptAt(start), ptAt(end)],
+          termination: ["flat", "flat"],
+          centre_mm: [pyRound(centre.x, 3), pyRound(centre.y, 3)],
+          contour_radius_mm: pyRound(contourR, 3),
+          wall_radius_mm: pyRound(wallR, 3),
+          start_angle_deg: pyRound(start, 3),
+          end_angle_deg: pyRound(end % 360, 3),
+          sweep_deg: pyRound(sweep, 3),
+          ccw: true,
+        },
+      };
+    };
+    // Shared partial-span disposition: ball gates (no
+    // recorded ball / ball too big / narrow clearance /
+    // island groove reaches floor / short span / pass
+    // pricing), detection + flag. Corrections and the
+    // outline rewrite stay with the caller; returns
+    // whether the span flies.
+    const disposePartialSpan = (args: {
+      edge: "pocket_floor" | "island_base" | "island_top";
+      loc: string;
+      R: number;
+      span: PartialRoundoverSpan;
+      segs: ClassSeg[];
+      poly: Pt[];
+      cands: RingCand[];
+      measured: string;
+      clearance: number;
+      heightMm: number;
+      startDepthMm: number;
+      floorZMm: number;
+      layerBase: string;
+      pocketRef?: PocketRec;
+    }): boolean => {
+      const { edge, loc, R, span, measured, clearance } = args;
+      const concave = edge !== "island_top";
+      const ball = selectBall();
+      if (ball === null) {
+        notFlown(measured,
+          `no ball-nose named in config and none in the tool crib — name one in config ` +
+            `roundover.ball_dia_mm or record a ball-nose in the tool crib (tool data is never invented; ` +
+            `a V-bit cannot fly a radius)`);
+        return false;
+      }
+      const rb = ball.dia / 2;
+      if (concave && rb > R + 1e-9) {
+        notFlown(measured,
+          `ball dia ${fmt(ball.dia)} mm does not fit the concave ${loc} fillet R${fmt(R)} mm — ` +
+            `use a smaller ball (dia <= ${fmt(2 * R)} mm) or finish the fillet by hand`);
+        return false;
+      }
+      if (!concave && args.heightMm < R + rb - 1e-9) {
+        notFlown(measured,
+          `the ball groove reaches the pocket floor: island height ${fmt(args.heightMm)} mm < ` +
+            `R${fmt(R)} + ball radius ${fmt(rb)} mm — use a smaller ball ` +
+            `(dia <= ${fmt(2 * Math.max(0, args.heightMm - R))} mm) or round over by hand`);
+        return false;
+      }
+      if (concave && clearance < R + rb - 1e-9) {
+        notFlown(measured,
+          `narrow clearance: the ball groove reaches the opposite wall/island obstruction ` +
+            `(clearance run ${fmt(clearance)} mm < R${fmt(R)} + ball radius ${fmt(rb)} mm) — ` +
+            `use a smaller ball (dia <= ${fmt(2 * Math.max(0, clearance - R))} mm) or finish the fillet by hand`);
+        return false;
+      }
+      if (!concave && clearance <= ball.dia + 1e-9) {
+        notFlown(measured,
+          `narrow island-to-pocket-wall gap: the ball groove reaches the pocket wall ` +
+            `(clearance ${fmt(clearance)} mm <= ball dia ${fmt(ball.dia)} mm) — ` +
+            `use a smaller ball (dia < ${fmt(clearance)} mm) or round over by hand`);
+        return false;
+      }
+      const minSpan = partialRoundoverMinSpanMm({ radiusMm: R, ballDiaMm: ball.dia });
+      if (span.span_length_mm < minSpan - 1e-9) {
+        notFlown(measured,
+          `span ${fmt(span.span_length_mm)} mm is too short for both feather zones ` +
+            `(needs >= ${fmt(minSpan)} mm = 2x(R + ball radius)) — short span, round over by hand`);
+        return false;
+      }
+      const priced = concave
+        ? pocketFloorPassCount(R, ball.dia, scallopMm)
+        : roundoverPassCount(R, ball.dia, scallopMm);
+      if (priced === null || priced.passes > 361) {
+        notFlown(measured,
+          `scallop target ${fmt(scallopMm)} mm prices ${priced?.passes ?? "an unusable number of"} passes ` +
+            `for R${fmt(R)} mm with a ${fmt(ball.dia)} mm ball — name a coarser roundover.scallop_mm`);
+        return false;
+      }
+      const wallBbox = segsBbox(args.segs);
+      const layerName = uniqueLayerName(args.layerBase, wallBbox);
+      roundoverDetections.push({
+        edge,
+        segs: args.segs,
+        poly: args.poly,
+        radiusMm: R,
+        route: "ball-nose",
+        ballDiaMm: ball.dia,
+        bitRadiusMm: 0,
+        bitDiaMm: 0,
+        radiusTolMm: radiusTol,
+        depthMm: concave ? R : R + rb,
+        startDepthMm: args.startDepthMm,
+        floorZMm: args.floorZMm,
+        scallopMm,
+        passes: priced.passes,
+        stepoverMm: priced.stepoverMm,
+        toolSource: ball.source,
+        layerName,
+        internalDepthMm: args.heightMm,
+        clearanceMm: clearance,
+        partial: span,
+        ...(args.pocketRef ? { pocketRef: args.pocketRef } : {}),
+      });
+      for (const c of args.cands) roundoverFaces.add(c.face);
+      flags.push(
+        `roundover_detected: ${measured} — ${layerName} layer proposed with ball-nose dia ` +
+          `${fmt(ball.dia)} mm from ${ball.source}, ${priced.passes} contour passes at scallop target ` +
+          `${fmt(scallopMm)} mm (arc stepover ${fmt(priced.stepoverMm)} mm), ` +
+          `partial ${span.kind} span ${fmt(span.span_length_mm)} mm flown exactly ` +
+          `${concave ? "on the concave arc centre locus to the span endpoints" : "with feathered entry/exit"}, ` +
+          `sharp remainder uncut, after the pocket and before the profile; ` +
+          `${concave ? "bull-nose floor-fillet finish suppressed for this span (never double-flown); " : ""}` +
+          `scallop residual decomposed in sim extra/envelope ` +
+          `(opt out with config roundover.fly=false)`,
+      );
+      return true;
+    };
+    // Partial shape verdict for one anchor's candidates:
+    // "partial" (one cylinder + <=2 spheres), "multiple"
+    // (several span faces at partial coverage), or null
+    // (full-ring / mixed / bspline path names it).
+    const partialShape = (
+      cands: RingCand[], bspline: RingCand[], wallSegs: ClassSeg[] | null,
+    ): "partial" | "multiple" | null => {
+      if (bspline.length || !cands.length) return null;
+      const radii = cands.map((c) => c.radius);
+      if (Math.max(...radii) - Math.min(...radii) > radiusTol) return null;
+      const cyls = cands.filter((c) =>
+        !c.sphere && infoOfFace(c.face)?.majorRadius === undefined);
+      const toruses = cands.filter((c) =>
+        !c.sphere && infoOfFace(c.face)?.majorRadius !== undefined);
+      const spheres = cands.filter((c) => c.sphere);
+      if (cyls.length === 1 && !toruses.length && spheres.length <= 2) {
+        return "partial";
+      }
+      if (cyls.length + toruses.length > 1 && wallSegs) {
+        const R = radii.reduce((a, b) => a + b, 0) / radii.length;
+        const expectArea = segsPerimeter(wallSegs) * ((Math.PI / 2) * R);
+        const faceArea = cands.reduce((a, c) => a + c.face.area, 0);
+        if (expectArea > 0 && faceArea < 0.7 * expectArea) return "multiple";
+      }
+      return null;
+    };
+    const claimRingCands = (cands: RingCand[]): void => {
+      for (const c of cands) claimedInternal.add(c.face);
+    };
     // Measured pocket-floor ring per pocket (flown or
     // not): the island-base loop prices clearance to
     // the opposite fillet from it and never flies a
@@ -13325,6 +13833,98 @@ async function classifySolid(
         ? radii0.reduce((a, b) => a + b, 0) / radii0.length
         : bspline[0]!.radius;
       const wall = expandRingWall(p.segs, p.poly, rGuess, cands);
+      const shape = partialShape(cands, bspline, wall?.segs ?? null);
+      if (shape === "multiple") {
+        claimRingCands(cands);
+        ambiguous(
+          `pocket-floor fillet R${fmt(rGuess)} mm: multiple partial spans on one ring ` +
+            `(${cands.length} fillet face(s) at partial coverage) — multiple spans are not flown; hand post work stands`,
+        );
+        continue;
+      }
+      if (shape === "partial") {
+        claimRingCands(cands);
+        const cyl = cands.find((c) => !c.sphere)!;
+        const spheres = cands.filter((c) => c.sphere);
+        const R = cyl.radius;
+        const meas = measureStraightPartial(loc, "pocket_floor", p.segs, p.poly, cyl, spheres, R);
+        if ("why" in meas) { ambiguous(meas.why); continue; }
+        floorRingByPocket.set(p, { radius: R, flown: false });
+        const wallBbox = segsBbox(meas.wallSegs);
+        if (p.depth <= R + 0.2) {
+          ambiguous(
+            `partial pocket-floor fillet R${fmt(R)} mm over pocket depth ${fmt(p.depth)} mm: radius reaches the pocket top, ` +
+              `no vertical wall band above the fillet — not a floor roundover a contour family flies; redesign or hand work`,
+          );
+          continue;
+        }
+        const spanMid = {
+          x: (meas.span.endpoints_mm[0][0] + meas.span.endpoints_mm[1][0]) / 2,
+          y: (meas.span.endpoints_mm[0][1] + meas.span.endpoints_mm[1][1]) / 2,
+        };
+        const clearance = rayClearance(spanMid,
+          { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
+          [meas.wallPoly, ...p.innerPolys.filter((poly) => poly?.length)]);
+        const notes: string[] = [];
+        if (p.suppressed) {
+          p.suppressed = false;
+          const supPrefix =
+            `POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z ${fmt(p.z)}, depth ${fmt(p.depth)}`;
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (flags[i]!.startsWith(supPrefix)) flags.splice(i, 1);
+          }
+          notes.push("suppressed pocket restored at full depth (sphere corners are the fillet span)");
+        }
+        let tangentStrips = 0;
+        const tangentPockets = new Set<PocketRec>();
+        for (const q of pockets) {
+          if (q === p || q.suppressed || !q.poly.length) continue;
+          if (Math.abs(q.z - (p.z + R)) > 0.06) continue;
+          const qb = bboxOfPoly(q.poly);
+          if (qb[0] < wallBbox[0] - 0.15 || qb[2] > wallBbox[2] + 0.15 ||
+              qb[1] < wallBbox[1] - 0.15 || qb[3] > wallBbox[3] + 0.15) continue;
+          q.suppressed = true;
+          tangentStrips++;
+          tangentPockets.add(q);
+          if (p.parent === q) {
+            p.parent = null;
+            p.start = 0;
+            p.cut = p.depth;
+          }
+        }
+        if (tangentStrips) {
+          notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+        }
+        for (const cand of mergedCandidates) {
+          if (cand.recovered || (cand.pocket !== p && !tangentPockets.has(cand.pocket))) continue;
+          const fi = flags.findIndex(
+            (f) => f.startsWith("THROUGH FEATURE MERGED WITH POCKET:") &&
+              f.includes(fmtPct(cand.farFrac)),
+          );
+          if (fi >= 0) flags.splice(fi, 1);
+          cand.recovered = true;
+          notes.push("merged-opening flag consumed (opening expansion is the fillet span)");
+        }
+        const measured =
+          `partial pocket-floor fillet R${fmt(R)} mm (${cands.length} fillet face(s)), ` +
+          `straight span ${fmt(meas.span.span_length_mm)} mm, ` +
+          `wall ${fmt(wallBbox[2] - wallBbox[0])}x${fmt(wallBbox[3] - wallBbox[1])} mm, ` +
+          `floor Z ${fmt(p.z)}, pocket depth ${fmt(p.depth)} mm, clearance run ${fmt(clearance)} mm` +
+          (notes.length ? `, ${notes.join(", ")}` : "");
+        const flown = disposePartialSpan({
+          edge: "pocket_floor", loc, R, span: meas.span,
+          segs: meas.wallSegs, poly: meas.wallPoly, cands, measured,
+          clearance, heightMm: p.depth,
+          startDepthMm: zmax - (p.z + R), floorZMm: p.z,
+          layerBase: `ROUNDOVER_POCKET_FLOOR_R${fmt(R)}`, pocketRef: p,
+        });
+        if (flown) {
+          floorRingByPocket.get(p)!.flown = true;
+          p.segs = meas.wallSegs;
+          p.poly = meas.wallPoly;
+        }
+        continue;
+      }
       const R = ringRadius(loc, cands, bspline, wall?.segs ?? null);
       if (R === null || wall === null) continue;
       floorRingByPocket.set(p, { radius: R, flown: false });
@@ -13532,6 +14132,109 @@ async function classifySolid(
           ? cands.reduce((acc, c) => acc + c.face.area, 0) /
             Math.max(1e-9, segsPerimeter(tangentSegs) * ((Math.PI / 2) * rGuess))
           : 1;
+        const shape = partialShape(cands, bspline, tangentSegs);
+        if (shape === "multiple") {
+          claimRingCands(cands);
+          ambiguous(
+            `island-base fillet R${fmt(rGuess)} mm: multiple partial spans on one ring ` +
+              `(${cands.length} fillet face(s) at partial coverage) — multiple spans are not flown; hand post work stands`,
+          );
+          continue;
+        }
+        if (shape === "partial") {
+          claimRingCands(cands);
+          const cyl = cands.find((c) => !c.sphere)!;
+          const spheres = cands.filter((c) => c.sphere);
+          const R = cyl.radius;
+          const meas = measureStraightPartial(loc, "island_base", tangentSegs, tangentPoly, cyl, spheres, R);
+          if ("why" in meas) { ambiguous(meas.why); continue; }
+          const wallBbox = segsBbox(meas.wallSegs);
+          const wallCx = (wallBbox[0] + wallBbox[2]) / 2;
+          const wallCy = (wallBbox[1] + wallBbox[3]) / 2;
+          let topZ: number | null = null;
+          for (const lvl of zLevels) {
+            if (!(lvl.z > p.z + 0.06)) continue;
+            if (topZ !== null && lvl.z <= topZ) continue;
+            for (const f of lvl.faces) {
+              const fb = f.bbox;
+              if (fb.xmin < wallBbox[0] - 0.15 || fb.xmax > wallBbox[2] + 0.15 ||
+                  fb.ymin < wallBbox[1] - 0.15 || fb.ymax > wallBbox[3] + 0.15) continue;
+              const poly = wireSamplePoints(kernel, f.outer);
+              if (poly.length >= 3 && pointInPolygon(wallCx, wallCy, poly)) {
+                topZ = lvl.z;
+                break;
+              }
+            }
+          }
+          if (topZ === null) {
+            ambiguous(
+              `partial island-base fillet R${fmt(R)} mm at floor Z ${fmt(p.z)}: no island top face ` +
+                `decomposed inside the island wall (island height unmeasured — the fillet ` +
+                `may consume the whole wall band)`,
+            );
+            continue;
+          }
+          const height = topZ - p.z;
+          if (height <= R + 0.2) {
+            ambiguous(
+              `partial island-base fillet R${fmt(R)} mm over island height ${fmt(height)} mm: radius reaches the island top, ` +
+                `no vertical wall band above the fillet — not an island-base roundover a contour family flies; redesign or hand work`,
+            );
+            continue;
+          }
+          const floorRing = floorRingByPocket.get(p);
+          const spanMid = {
+            x: (meas.span.endpoints_mm[0][0] + meas.span.endpoints_mm[1][0]) / 2,
+            y: (meas.span.endpoints_mm[0][1] + meas.span.endpoints_mm[1][1]) / 2,
+          };
+          const clearance = rayClearance(spanMid,
+            { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
+            [p.poly, ...p.innerPolys.filter((poly, wj) => wj !== wi && poly?.length)]) -
+            (floorRing?.flown ? floorRing.radius : 0);
+          const notes: string[] = [];
+          const tangentBbox = bboxOfPoly(tangentPoly);
+          let tangentStrips = 0;
+          for (const q of pockets) {
+            if (q === p || q.suppressed || !q.poly.length) continue;
+            if (Math.abs(q.z - (p.z + R)) > 0.06) continue;
+            const qb = bboxOfPoly(q.poly);
+            if (qb[0] < tangentBbox[0] - 0.15 || qb[2] > tangentBbox[2] + 0.15 ||
+                qb[1] < tangentBbox[1] - 0.15 || qb[3] > tangentBbox[3] + 0.15) continue;
+            if (qb[0] >= wallBbox[0] - 0.15 && qb[2] <= wallBbox[2] + 0.15 &&
+                qb[1] >= wallBbox[1] - 0.15 && qb[3] <= wallBbox[3] + 0.15) continue;
+            q.suppressed = true;
+            tangentStrips++;
+          }
+          if (tangentStrips) {
+            notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+          }
+          const measured =
+            `partial island-base fillet R${fmt(R)} mm (${cands.length} fillet face(s)), ` +
+            `straight span ${fmt(meas.span.span_length_mm)} mm, ` +
+            `island wall ${fmt(wallBbox[2] - wallBbox[0])}x${fmt(wallBbox[3] - wallBbox[1])} mm, ` +
+            `floor Z ${fmt(p.z)}, island height ${fmt(height)} mm, ` +
+            `clearance run ${fmt(clearance)} mm` +
+            (notes.length ? `, ${notes.join(", ")}` : "");
+          if (floorRing && !floorRing.flown) {
+            notFlown(measured,
+              `the pocket-floor fillet R${fmt(floorRing.radius)} mm on the same pocket is measured but not flown, ` +
+                `so the bull-nose floor finish owns both rings — flying the island-base ball route alone would ` +
+                `suppress it and strand the floor fillet (never double-flown); fly both rings or finish by hand`);
+            continue;
+          }
+          const flown = disposePartialSpan({
+            edge: "island_base", loc, R, span: meas.span,
+            segs: meas.wallSegs, poly: meas.wallPoly, cands, measured,
+            clearance, heightMm: height,
+            startDepthMm: zmax - (p.z + R), floorZMm: p.z,
+            layerBase: `ROUNDOVER_ISLAND_BASE_R${fmt(R)}`, pocketRef: p,
+          });
+          if (flown) {
+            p.inner[wi] = meas.wallSegs;
+            p.innerPolys[wi] = meas.wallPoly;
+          }
+          continue;
+        }
         const R = ringRadius(loc, cands, bspline,
           wall?.segs ?? (tangentCoverage < 0.7 || tangentCoverage > 1.4
             ? tangentSegs : null));
@@ -13758,6 +14461,99 @@ async function classifySolid(
         ? radii0.reduce((a, b) => a + b, 0) / radii0.length
         : bspline[0]!.radius;
       const wall = expandRingWall(anchor.segs, anchor.poly, rGuess, cands);
+      const shape = partialShape(cands, bspline, wall?.segs ?? null);
+      if (shape === "multiple") {
+        claimRingCands(cands);
+        ambiguous(
+          `island/boss-top fillet R${fmt(rGuess)} mm: multiple partial spans on one ring ` +
+            `(${cands.length} fillet face(s) at partial coverage) — multiple spans are not flown; hand post work stands`,
+        );
+        continue;
+      }
+      if (shape === "partial") {
+        claimRingCands(cands);
+        const cyl = cands.find((c) => !c.sphere)!;
+        const spheres = cands.filter((c) => c.sphere);
+        const R = cyl.radius;
+        const meas = measureStraightPartial(loc, "island_top", anchor.segs, anchor.poly, cyl, spheres, R);
+        if ("why" in meas) { ambiguous(meas.why); continue; }
+        const wallBbox = segsBbox(meas.wallSegs);
+        const wallCx = (wallBbox[0] + wallBbox[2]) / 2;
+        const wallCy = (wallBbox[1] + wallBbox[3]) / 2;
+        let containing: PocketRec | null = null;
+        let clearance = Infinity;
+        const spanMid = {
+          x: (meas.span.endpoints_mm[0][0] + meas.span.endpoints_mm[1][0]) / 2,
+          y: (meas.span.endpoints_mm[0][1] + meas.span.endpoints_mm[1][1]) / 2,
+        };
+        for (const p of pockets) {
+          if (p === anchor.pocket || !p.poly.length) continue;
+          if (!(p.z < anchor.topZ - R + 0.06)) continue;
+          if (!pointInPolygon(wallCx, wallCy, p.poly)) continue;
+          const pb = bboxOfPoly(p.poly);
+          if (wallBbox[0] < pb[0] - R - 0.15 || wallBbox[2] > pb[2] + R + 0.15 ||
+              wallBbox[1] < pb[1] - R - 0.15 || wallBbox[3] > pb[3] + R + 0.15) continue;
+          const gap = rayClearance(spanMid,
+            { x: meas.span.normal_mm![0], y: meas.span.normal_mm![1] },
+            [p.poly]) - R;
+          if (gap < clearance) {
+            clearance = gap;
+            containing = p;
+          }
+        }
+        if (containing === null) {
+          ambiguous(
+            `partial island/boss-top fillet R${fmt(R)} mm at top Z ${fmt(anchor.topZ)}: no containing pocket floor ` +
+              `decomposed below the island wall (boss on a face the pocket census does not own)`,
+          );
+          continue;
+        }
+        const height = anchor.topZ - containing.z;
+        const notes: string[] = [];
+        if (anchor.pocket && !anchor.pocket.suppressed) {
+          notes.push("island-top clearing pocket stands (stock above the island top face)");
+        }
+        let tangentStrips = 0;
+        for (const q of pockets) {
+          if (q === containing || q === anchor.pocket || q.suppressed || !q.poly.length) continue;
+          if (Math.abs(q.z - (anchor.topZ - R)) > 0.06) continue;
+          const qb = bboxOfPoly(q.poly);
+          if (qb[0] < wallBbox[0] - 0.15 || qb[2] > wallBbox[2] + 0.15 ||
+              qb[1] < wallBbox[1] - 0.15 || qb[3] > wallBbox[3] + 0.15) continue;
+          q.suppressed = true;
+          tangentStrips++;
+        }
+        if (tangentStrips) {
+          notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+        }
+        let vcarveArtifacts = 0;
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith(
+            `vcarve_ambiguous: tapered-wall pocket floor Z ${fmt(anchor.topZ - R)}`,
+          )) {
+            flags.splice(i, 1);
+            vcarveArtifacts++;
+          }
+        }
+        if (vcarveArtifacts) {
+          notes.push(`${vcarveArtifacts} tapered-wall v-carve artifact(s) at the fillet band consumed (sphere corners)`);
+        }
+        const measured =
+          `partial island/boss-top fillet R${fmt(R)} mm (${cands.length} fillet face(s)), ` +
+          `straight span ${fmt(meas.span.span_length_mm)} mm, ` +
+          `island wall ${fmt(wallBbox[2] - wallBbox[0])}x${fmt(wallBbox[3] - wallBbox[1])} mm, ` +
+          `top Z ${fmt(anchor.topZ)}, island height ${fmt(height)} mm, ` +
+          `pocket-wall clearance ${fmt(clearance)} mm` +
+          (notes.length ? `, ${notes.join(", ")}` : "");
+        disposePartialSpan({
+          edge: "island_top", loc, R, span: meas.span,
+          segs: anchor.segs, poly: anchor.poly, cands, measured,
+          clearance, heightMm: height,
+          startDepthMm: zmax - anchor.topZ, floorZMm: anchor.topZ - R,
+          layerBase: `ROUNDOVER_ISLAND_TOP_R${fmt(R)}`,
+        });
+        continue;
+      }
       const R = ringRadius(loc, cands, bspline, wall?.segs ?? null);
       if (R === null || wall === null) continue;
       const wallBbox = segsBbox(wall.segs);
@@ -13902,6 +14698,361 @@ async function classifySolid(
           `scallop residual decomposed in sim extra/envelope ` +
           `(opt out with config roundover.fly=false)`,
       );
+    }
+    // -- partial arc spans (v428partialfloorisland):
+    // a torus covering part of a circular pocket-floor
+    // / island-top / island-base ring. The straight
+    // anchors above collect by face centre outside the
+    // outline, which a partial torus centroid fails —
+    // census unclaimed torus faces directly, measure
+    // sweep/terminations from the face wire, and fly
+    // exactly the arc. Full tori (sweep ~360) belong to
+    // the ring paths above and are claimed there.
+    {
+      const torusInfos = nonprismInfo.filter((info) =>
+        info.kind === "fillet" && info.majorRadius !== undefined &&
+        typeof info.radius === "number" &&
+        !outerCandFaces.has(info.face) && !claimedInternal.has(info.face) &&
+        // Pocket-top/hole and bottom internal tori sit
+        // in the part top/bottom band and belong to the
+        // internal partial paths below, never claimed
+        // here; floor/island tori sit strictly inside.
+        info.face.bbox.zmax < zmax - 0.06 &&
+        info.face.bbox.zmin > zmin + 0.06 &&
+        Math.abs((info.face.bbox.zmax - info.face.bbox.zmin) - info.radius) <=
+          Math.max(0.1, 0.1 * info.radius));
+      const circleSegs = (c: Pt, r: number): ClassSeg[] =>
+        [{ kind: "circle", c, r }];
+      const circlePoly = (c: Pt, r: number): Pt[] =>
+        Array.from({ length: 64 }, (_, i) => ({
+          x: c.x + r * Math.cos((i / 64) * 2 * Math.PI),
+          y: c.y + r * Math.sin((i / 64) * 2 * Math.PI),
+        }));
+      // Group by centre + z band: several partial tori
+      // on one ring are multiple spans, named.
+      const groups = new Map<string, NonPrismInfo[]>();
+      for (const info of torusInfos) {
+        const wire = wireSegments(kernel, info.face.outer);
+        const arc = wire.find((sg) => sg.kind === "arc" || sg.kind === "circle");
+        if (!arc || (arc.kind !== "arc" && arc.kind !== "circle")) continue;
+        const key = `${pyRound(arc.c.x, 2)},${pyRound(arc.c.y, 2)},` +
+          `${pyRound(info.face.bbox.zmin, 2)},${pyRound(info.face.bbox.zmax, 2)}`;
+        const g = groups.get(key) ?? [];
+        g.push(info);
+        groups.set(key, g);
+      }
+      for (const group of groups.values()) {
+        const info = group[0]!;
+        const R = info.radius!;
+        const major = info.majorRadius!;
+        const zLo = info.face.bbox.zmin;
+        const zHi = info.face.bbox.zmax;
+        // Probe sweep with floor radii; edge assignment
+        // below re-measures with its own contour radius.
+        const probe = measureArcPartial("pocket-floor", info, R, major + R, major);
+        if ("why" in probe) continue; // full torus / unmeasurable: ring paths own it
+        const centre = probe.centre;
+        if (group.length > 1) {
+          for (const g of group) claimedInternal.add(g.face);
+          ambiguous(
+            `partial arc fillet R${fmt(R)} mm at (${fmt(centre.x)},${fmt(centre.y)}): multiple partial arc spans on one ring ` +
+              `(${group.length} torus face(s)) — multiple spans are not flown; hand post work stands`,
+          );
+          continue;
+        }
+        const cands: RingCand[] = [{ face: info.face, radius: R }];
+        // Island-base: pocket floor inner wire carries
+        // the tangent arc (radius = major) at this centre.
+        let basePocket: PocketRec | null = null;
+        let baseWire = -1;
+        for (const p of pockets) {
+          if (p.suppressed || !p.poly.length) continue;
+          if (Math.abs(p.z - zLo) > 0.06) continue;
+          for (let wi = 0; wi < p.inner.length; wi++) {
+            const hit = p.inner[wi]!.some((sg) =>
+              (sg.kind === "arc" || sg.kind === "circle") &&
+              Math.abs(sg.r - major) <= 0.1 &&
+              Math.hypot(sg.c.x - centre.x, sg.c.y - centre.y) <= 0.15);
+            if (hit) { basePocket = p; baseWire = wi; break; }
+          }
+          if (basePocket) break;
+        }
+        if (basePocket) {
+          const p = basePocket;
+          const loc = "island-base";
+          claimedInternal.add(info.face);
+          const meas = measureArcPartial(loc, info, R, major - R, major);
+          if ("why" in meas) { ambiguous(meas.why); continue; }
+          const wallSegs = circleSegs(centre, major - R);
+          const wallPoly = circlePoly(centre, major - R);
+          const wallBbox = segsBbox(wallSegs);
+          let topZ: number | null = null;
+          for (const lvl of zLevels) {
+            if (!(lvl.z > p.z + 0.06)) continue;
+            if (topZ !== null && lvl.z <= topZ) continue;
+            for (const f of lvl.faces) {
+              const fb = f.bbox;
+              if (fb.xmin < wallBbox[0] - 0.15 || fb.xmax > wallBbox[2] + 0.15 ||
+                  fb.ymin < wallBbox[1] - 0.15 || fb.ymax > wallBbox[3] + 0.15) continue;
+              const poly = wireSamplePoints(kernel, f.outer);
+              if (poly.length >= 3 && pointInPolygon(centre.x, centre.y, poly)) {
+                topZ = lvl.z;
+                break;
+              }
+            }
+          }
+          if (topZ === null) {
+            ambiguous(
+              `partial island-base arc fillet R${fmt(R)} mm at floor Z ${fmt(p.z)}: no island top face decomposed inside the island wall — not flown`,
+            );
+            continue;
+          }
+          const height = topZ - p.z;
+          if (height <= R + 0.2) {
+            ambiguous(
+              `partial island-base arc fillet R${fmt(R)} mm over island height ${fmt(height)} mm: radius reaches the island top — not flown; redesign or hand work`,
+            );
+            continue;
+          }
+          const floorRing = floorRingByPocket.get(p);
+          const clearance = segSetDist(wallSegs, wallPoly, p.segs, p.poly) -
+            (floorRing?.flown ? floorRing.radius : 0);
+          const notes: string[] = [];
+          const tangentBbox: [number, number, number, number] = [
+            centre.x - major, centre.y - major, centre.x + major, centre.y + major];
+          let tangentStrips = 0;
+          for (const q of pockets) {
+            if (q === p || q.suppressed || !q.poly.length) continue;
+            if (Math.abs(q.z - (p.z + R)) > 0.06) continue;
+            const qb = bboxOfPoly(q.poly);
+            if (qb[0] < tangentBbox[0] - 0.15 || qb[2] > tangentBbox[2] + 0.15 ||
+                qb[1] < tangentBbox[1] - 0.15 || qb[3] > tangentBbox[3] + 0.15) continue;
+            if (qb[0] >= wallBbox[0] - 0.15 && qb[2] <= wallBbox[2] + 0.15 &&
+                qb[1] >= wallBbox[1] - 0.15 && qb[3] <= wallBbox[3] + 0.15) continue;
+            q.suppressed = true;
+            tangentStrips++;
+          }
+          if (tangentStrips) {
+            notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+          }
+          const hi = holes.findIndex((h) =>
+            Math.abs(h.cx - centre.x) < 0.1 && Math.abs(h.cy - centre.y) < 0.1 &&
+            Math.abs(h.dia - 2 * (major - R)) <= 0.15 &&
+            h.z0 >= p.z - 0.1 && h.z0 <= p.z + R + 0.1);
+          if (hi >= 0) {
+            holes.splice(hi, 1);
+            notes.push("island-wall hole census consumed (island outline restored on the pocket)");
+          }
+          const measured =
+            `partial island-base fillet R${fmt(R)} mm (1 fillet face(s)), ` +
+            `arc span ${fmt(meas.span.span_length_mm)} mm sweep ${fmt(meas.span.sweep_deg!)} deg, ` +
+            `island wall dia ${fmt(2 * (major - R))} mm, floor Z ${fmt(p.z)}, ` +
+            `island height ${fmt(height)} mm, clearance run ${fmt(clearance)} mm` +
+            (notes.length ? `, ${notes.join(", ")}` : "");
+          if (floorRing && !floorRing.flown) {
+            notFlown(measured,
+              `the pocket-floor fillet R${fmt(floorRing.radius)} mm on the same pocket is measured but not flown, ` +
+                `so the bull-nose floor finish owns both rings — flying the island-base ball route alone would ` +
+                `suppress it and strand the floor fillet (never double-flown); fly both rings or finish by hand`);
+            continue;
+          }
+          const flown = disposePartialSpan({
+            edge: "island_base", loc, R, span: meas.span,
+            segs: wallSegs, poly: wallPoly, cands, measured,
+            clearance, heightMm: height,
+            startDepthMm: zmax - (p.z + R), floorZMm: p.z,
+            layerBase: `ROUNDOVER_ISLAND_BASE_R${fmt(R)}`, pocketRef: p,
+          });
+          if (flown) {
+            p.inner[baseWire] = wallSegs;
+            p.innerPolys[baseWire] = wallPoly;
+          }
+          continue;
+        }
+        // Pocket-floor: pocket floor at the torus bottom,
+        // centre inside its outline.
+        let floorPocket: PocketRec | null = null;
+        for (const p of pockets) {
+          if (!p.poly.length) continue;
+          if (Math.abs(p.z - zLo) > 0.06) continue;
+          if (!pointInPolygon(centre.x, centre.y, p.poly)) continue;
+          floorPocket = p;
+          break;
+        }
+        if (floorPocket) {
+          const p = floorPocket;
+          const loc = "pocket-floor";
+          claimedInternal.add(info.face);
+          const meas = measureArcPartial(loc, info, R, major + R, major);
+          if ("why" in meas) { ambiguous(meas.why); continue; }
+          floorRingByPocket.set(p, { radius: R, flown: false });
+          const wallSegs = circleSegs(centre, major + R);
+          const wallPoly = circlePoly(centre, major + R);
+          const wallBbox = segsBbox(wallSegs);
+          if (p.depth <= R + 0.2) {
+            ambiguous(
+              `partial pocket-floor arc fillet R${fmt(R)} mm over pocket depth ${fmt(p.depth)} mm: radius reaches the pocket top — not flown; redesign or hand work`,
+            );
+            continue;
+          }
+          const clearance = 2 * major;
+          const notes: string[] = [];
+          if (p.suppressed) {
+            p.suppressed = false;
+            const supPrefix =
+              `POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z ${fmt(p.z)}, depth ${fmt(p.depth)}`;
+            for (let i = flags.length - 1; i >= 0; i--) {
+              if (flags[i]!.startsWith(supPrefix)) flags.splice(i, 1);
+            }
+            notes.push("suppressed pocket restored at full depth (torus arc is the fillet span)");
+          }
+          let tangentStrips = 0;
+          const tangentPockets = new Set<PocketRec>();
+          for (const q of pockets) {
+            if (q === p || q.suppressed || !q.poly.length) continue;
+            if (Math.abs(q.z - (p.z + R)) > 0.06) continue;
+            const qb = bboxOfPoly(q.poly);
+            if (qb[0] < wallBbox[0] - 0.15 || qb[2] > wallBbox[2] + 0.15 ||
+                qb[1] < wallBbox[1] - 0.15 || qb[3] > wallBbox[3] + 0.15) continue;
+            q.suppressed = true;
+            tangentStrips++;
+            tangentPockets.add(q);
+            if (p.parent === q) {
+              p.parent = null;
+              p.start = 0;
+              p.cut = p.depth;
+            }
+          }
+          if (tangentStrips) {
+            notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+          }
+          for (const cand of mergedCandidates) {
+            if (cand.recovered || (cand.pocket !== p && !tangentPockets.has(cand.pocket))) continue;
+            const fi = flags.findIndex(
+              (f) => f.startsWith("THROUGH FEATURE MERGED WITH POCKET:") &&
+                f.includes(fmtPct(cand.farFrac)),
+            );
+            if (fi >= 0) flags.splice(fi, 1);
+            cand.recovered = true;
+            notes.push("merged-opening flag consumed (opening expansion is the fillet span)");
+          }
+          const measured =
+            `partial pocket-floor fillet R${fmt(R)} mm (1 fillet face(s)), ` +
+            `arc span ${fmt(meas.span.span_length_mm)} mm sweep ${fmt(meas.span.sweep_deg!)} deg, ` +
+            `wall dia ${fmt(2 * (major + R))} mm, floor Z ${fmt(p.z)}, ` +
+            `pocket depth ${fmt(p.depth)} mm, clearance run ${fmt(clearance)} mm` +
+            (notes.length ? `, ${notes.join(", ")}` : "");
+          const flown = disposePartialSpan({
+            edge: "pocket_floor", loc, R, span: meas.span,
+            segs: wallSegs, poly: wallPoly, cands, measured,
+            clearance, heightMm: p.depth,
+            startDepthMm: zmax - (p.z + R), floorZMm: p.z,
+            layerBase: `ROUNDOVER_POCKET_FLOOR_R${fmt(R)}`, pocketRef: p,
+          });
+          if (flown) {
+            floorRingByPocket.get(p)!.flown = true;
+            p.segs = wallSegs;
+            p.poly = wallPoly;
+          }
+          continue;
+        }
+        // Island-top: clearing pocket floor at the torus
+        // top, centre inside its outline; containing
+        // pocket floor below.
+        let anchorPocket: PocketRec | null = null;
+        for (const q of pockets) {
+          if (!q.poly.length) continue;
+          if (Math.abs(q.z - zHi) > 0.06) continue;
+          if (!pointInPolygon(centre.x, centre.y, q.poly)) continue;
+          anchorPocket = q;
+          break;
+        }
+        if (anchorPocket) {
+          const loc = "island/boss-top";
+          claimedInternal.add(info.face);
+          const meas = measureArcPartial(loc, info, R, major, major + R);
+          if ("why" in meas) { ambiguous(meas.why); continue; }
+          const wallSegs = circleSegs(centre, major + R);
+          const wallPoly = circlePoly(centre, major + R);
+          const wallBbox = segsBbox(wallSegs);
+          let containing: PocketRec | null = null;
+          let clearance = Infinity;
+          for (const p of pockets) {
+            if (p === anchorPocket || !p.poly.length) continue;
+            if (!(p.z < zHi - R + 0.06)) continue;
+            if (!pointInPolygon(centre.x, centre.y, p.poly)) continue;
+            const gap = segSetDist(wallSegs, wallPoly, p.segs, p.poly);
+            if (gap < clearance) {
+              clearance = gap;
+              containing = p;
+            }
+          }
+          if (containing === null) {
+            ambiguous(
+              `partial island/boss-top arc fillet R${fmt(R)} mm at top Z ${fmt(zHi)}: no containing pocket floor decomposed below the island wall — not flown`,
+            );
+            continue;
+          }
+          const height = zHi - containing.z;
+          const notes: string[] = [];
+          if (!anchorPocket.suppressed) {
+            notes.push("island-top clearing pocket stands (stock above the island top face)");
+          }
+          let tangentStrips = 0;
+          for (const q of pockets) {
+            if (q === containing || q === anchorPocket || q.suppressed || !q.poly.length) continue;
+            if (Math.abs(q.z - (zHi - R)) > 0.06) continue;
+            const qb = bboxOfPoly(q.poly);
+            if (qb[0] < wallBbox[0] - 0.15 || qb[2] > wallBbox[2] + 0.15 ||
+                qb[1] < wallBbox[1] - 0.15 || qb[3] > wallBbox[3] + 0.15) continue;
+            q.suppressed = true;
+            tangentStrips++;
+          }
+          if (tangentStrips) {
+            notes.push(`${tangentStrips} tangent-ring pocket(s) suppressed (fillet band, not a pocket)`);
+          }
+          const hi = holes.findIndex((h) =>
+            Math.abs(h.cx - centre.x) < 0.1 && Math.abs(h.cy - centre.y) < 0.1 &&
+            Math.abs(h.dia - 2 * (major + R)) <= 0.15 &&
+            Math.abs(h.z0 - containing!.z) <= 0.1);
+          if (hi >= 0) {
+            holes.splice(hi, 1);
+            notes.push("island-wall hole census consumed (island outline restored on the pocket)");
+          }
+          let vcarveArtifacts = 0;
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (flags[i]!.startsWith(
+              `vcarve_ambiguous: tapered-wall pocket floor Z ${fmt(zHi - R)}`,
+            )) {
+              flags.splice(i, 1);
+              vcarveArtifacts++;
+            }
+          }
+          if (vcarveArtifacts) {
+            notes.push(`${vcarveArtifacts} tapered-wall v-carve artifact(s) at the fillet band consumed (sphere corners)`);
+          }
+          const measured =
+            `partial island/boss-top fillet R${fmt(R)} mm (1 fillet face(s)), ` +
+            `arc span ${fmt(meas.span.span_length_mm)} mm sweep ${fmt(meas.span.sweep_deg!)} deg, ` +
+            `island wall dia ${fmt(2 * (major + R))} mm, top Z ${fmt(zHi)}, ` +
+            `island height ${fmt(height)} mm, pocket-wall clearance ${fmt(clearance)} mm` +
+            (notes.length ? `, ${notes.join(", ")}` : "");
+          disposePartialSpan({
+            edge: "island_top", loc, R, span: meas.span,
+            segs: circleSegs(centre, major), poly: circlePoly(centre, major),
+            cands, measured,
+            clearance, heightMm: height,
+            startDepthMm: zmax - zHi, floorZMm: zHi - R,
+            layerBase: `ROUNDOVER_ISLAND_TOP_R${fmt(R)}`,
+          });
+          continue;
+        }
+        ambiguous(
+          `partial arc fillet R${fmt(R)} mm at (${fmt(centre.x)},${fmt(centre.y)}) Z ${fmt(zLo)}..${fmt(zHi)}: ` +
+            `no pocket floor / island anchor measures the span ownership — not flown`,
+        );
+        claimedInternal.add(info.face);
+      }
     }
     measureInternal("top");
     measureInternal("bottom");
@@ -16336,7 +17487,7 @@ async function classifySolid(
             stepover_mm: pyRound(det.stepoverMm, 3),
             contour_source:
               det.partial
-                ? `partial ${det.partial.kind} ${det.edge === "hole" ? "hole-edge" : "pocket-top"} span measured from the solid`
+                ? `partial ${det.partial.kind} ${det.edge === "hole" ? "hole-edge" : det.edge === "pocket_floor" ? "pocket-floor" : det.edge === "island_top" ? "island-top" : det.edge === "island_base" ? "island-base" : "pocket-top"} span measured from the solid`
                 : det.edge === "pocket_top"
                 ? "top face inner wire (pocket opening)"
                 : det.edge === "hole"

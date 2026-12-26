@@ -61,7 +61,7 @@ import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -1572,17 +1572,28 @@ export function buildStockOverlay(
           loopBbox(q.loops[0]!).every((v, i) => Math.abs(v - loopBbox(isl)[i]!) <= 0.05)));
       const rc = l.floor_fillet_radius_mm ?? floorRo?.roundover?.radius_mm ?? null;
       let loAt: Float32Array | null = null;
-      if (l.floor_fillet_radius_mm == null && baseRos.length) {
+      // Partial concave span (v428partialfloorisland):
+      // the arc raises the void floor only along the
+      // measured span strip; the sharp remainder keeps
+      // its flat intended floor.
+      const partialBand = floorRo?.roundover?.partial !== undefined ||
+        baseRos.some((q) => q.roundover?.partial !== undefined);
+      if (l.floor_fillet_radius_mm == null && (baseRos.length || partialBand)) {
         const w = vi1 - vi0 + 1;
         loAt = new Float32Array(w * (vj1 - vj0 + 1)).fill(l.z_bottom_mm);
-        const bands: { loop: (typeof l.loops)[number]; radius: number }[] = [];
+        const bands: { loop: (typeof l.loops)[number]; radius: number;
+          partial?: NonNullable<(typeof floorRo)>["roundover"] extends infer R
+            ? R extends { partial?: infer P } ? P : never : never }[] = [];
         if (floorRo?.roundover) {
-          bands.push({ loop: l.loops[0]!, radius: floorRo.roundover.radius_mm });
+          bands.push({ loop: l.loops[0]!, radius: floorRo.roundover.radius_mm,
+            ...(floorRo.roundover.partial
+              ? { partial: floorRo.roundover.partial } : {}) });
         }
         for (const q of baseRos) {
           const isl = l.loops.slice(1).find((cand) =>
             loopBbox(q.loops[0]!).every((v, i) => Math.abs(v - loopBbox(cand)[i]!) <= 0.05));
-          if (isl && q.roundover) bands.push({ loop: isl, radius: q.roundover.radius_mm });
+          if (isl && q.roundover) bands.push({ loop: isl, radius: q.roundover.radius_mm,
+            ...(q.roundover.partial ? { partial: q.roundover.partial } : {}) });
         }
         const indexes = bands.map((b) => simLoopIndex(b.loop.segs, b.radius));
         for (let j = vj0; j <= vj1; j++) {
@@ -1592,8 +1603,13 @@ export function buildStockOverlay(
             const cx = x0 + (i + 0.5) * pitchMm;
             let lo = l.z_bottom_mm;
             bands.forEach((b, bi) => {
-              const d = indexes[bi]?.capped({ x: cx, y: cy }, b.radius) ??
-                distToLoopExact({ x: cx, y: cy }, b.loop);
+              const coord = b.partial
+                ? partialRoundoverSpanCoordMm(b.partial, { x: cx, y: cy })
+                : null;
+              const d = coord
+                ? (coord.inSpan ? Math.max(0, coord.sMm) : Infinity)
+                : indexes[bi]?.capped({ x: cx, y: cy }, b.radius) ??
+                  distToLoopExact({ x: cx, y: cy }, b.loop);
               if (d < b.radius) {
                 const ss = Math.min(b.radius, d + pitchMm * 0.75);
                 lo = Math.max(lo, l.z_bottom_mm + b.radius -
@@ -2193,7 +2209,15 @@ export function buildStockOverlay(
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] =
                 Math.abs(sHi - sLo) + rec.scallop_mm + cornerResidual;
             } else {
-              const lo = Math.min(sLo, sHi);
+              // Concave partial past a termination
+              // (v428partialfloorisland): sharp floor
+              // stands — void floor is the pocket floor,
+              // ball-envelope residual decomposed below.
+              const pastTerm = floorVoid && rec.partial &&
+                !partialRoundoverSpanCoordMm(rec.partial, p).inSpan;
+              const lo = pastTerm
+                ? l.z_top_mm - rec.radius_mm
+                : Math.min(sLo, sHi);
               loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
               // Internal miter locus leaves a corner-
               // sphere residual (bounded by R) near sharp
@@ -2233,6 +2257,9 @@ export function buildStockOverlay(
               const partialEnvResidual = rec.partial
                 ? Math.max(0, envelope(dMin, l.z_top_mm) - lo)
                 : 0;
+              // Past-termination concave feather: envelope
+              // above the sharp floor (partialEnvResidual
+              // with lo = floor already prices it).
               expectedExtraAt[(j - vj0) * bboxW + (i - vi0)] = Math.max(
                 0, sLo - lo + rec.scallop_mm, grooveResidual,
                 partialEnvResidual) +

@@ -3244,6 +3244,14 @@ export interface PlanLayer {
    * finishes to the floor. */
   floor_stock_outer_mm?: number;
   floor_stock_island_mm?: number;
+  /** Span-aware floor stock (v428partialfloorisland):
+   * partial pocket-floor / island-base roundover spans
+   * flown on this pocket — the wedge stock stands only
+   * along each measured span; the sharp remainder
+   * finishes to the floor. Carried on rough + finish
+   * (+ third/rest) entries of the ball route. Absent =
+   * full-ring / bull-nose stock, byte-identical. */
+  floor_stock_partial?: { radius_mm: number; partial: PartialRoundoverSpan }[];
   /** Cut direction for this layer (F11 hook, V4.21c): the layer
    * default the per-loop grain rule overrides — a loop whose
    * critical edges run with the grain cuts conventional, every

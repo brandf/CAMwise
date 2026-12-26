@@ -1,32 +1,39 @@
-// geometry/partial_roundover.ts — partial internal
-// roundover span geometry (v428partialinternalroundover),
+// geometry/partial_roundover.ts — partial roundover
+// span geometry (v428partialinternalroundover
+// pocket-top/hole, v428partialfloorisland pocket-
+// floor/island-top/island-base),
 // shared by classifier, generator, geometry plausibility
 // and both sim legs so the flown axis, the design arc
 // and the groove envelope are one definition derived
 // from the measured span record + plan tool — never
 // from the moves.
 //
-// A partial span is the measured filleted portion of a
-// pocket-top / hole-edge ring: a straight segment of
-// the opening contour (endpoints + inward normal, the
-// direction passes offset into the pocket/hole air) or
-// a circular arc of the opening ring (centre, contour
-// radius = opening, wall radius = contour - R,
-// endpoint angles + sweep). Ball passes fly the usual
-// arc-centre locus offset inward from the opening, but
-// only over the span — never extended past the measured
-// endpoints. Entry/exit feather: a straight axis
-// segment is shortened by each pass offset at both
-// ends (miter-like, exactly as a full ring's corner
-// locus), so the ball never dips into the sharp
-// remainder past a termination; the corner/step
-// residual is decomposed in sim extra/envelope. An arc
-// axis flies to the endpoint angles: the ball centre
-// locus is tangent to the wall circle everywhere, so
-// the sphere past a flat radial termination stays in
-// the pocket/hole air. A span too short for both
-// feather zones (2*(R+rb)) is named not flown, never
-// guessed.
+// A partial span is the measured filleted portion of
+// a roundover ring: a straight segment of the layer
+// contour (endpoints + groove normal, the direction
+// passes offset from the contour — into the opening
+// air for pocket-top/hole, into the pocket for a
+// floor fillet, outward from the island wall/top for
+// island-base/top) or a circular arc of the contour
+// ring (centre, contour radius = the layer contour,
+// wall radius = the other tangent radius, |contour -
+// wall| = R, endpoint angles + sweep; the groove
+// side is the sign of wall - contour). Ball passes
+// fly the usual arc-centre locus offset from the
+// contour, but only over the span — never extended
+// past the measured endpoints. Entry/exit feather:
+// a convex straight axis segment is shortened by
+// each pass offset at both ends (miter-like, exactly
+// as a full ring's corner locus) and lifted near the
+// terminations, so the ball never dips into the
+// sharp remainder; a concave floor/base axis flies
+// to the endpoints exactly (the sphere stays tangent
+// to the wall and floor planes, so it cannot gouge
+// the sharp remainder). An arc axis flies to the
+// endpoint angles: the ball centre locus is tangent
+// to the wall circle everywhere. A span too short
+// for both feather zones (2*(R+rb)) is named not
+// flown, never guessed.
 
 import type { Loop, Pt } from "./loops.ts";
 import { distToLoopExact } from "./offset.ts";
@@ -35,13 +42,15 @@ export interface PartialRoundoverSpan {
   kind: "straight" | "arc";
   span_length_mm: number;
   endpoints_mm: [[number, number], [number, number]];
-  /** Straight only: unit inward normal (from the
-   * opening contour toward the wall / pocket air). */
+  /** Straight only: unit groove normal (from the
+   * layer contour toward the groove side). */
   normal_mm?: [number, number];
   /** Termination kind per endpoint, in endpoint order:
    * "corner" | "step" | "flat". */
   termination: [string, string];
-  /** Arc only: ring centre + opening/wall radii. */
+  /** Arc only: ring centre + contour/wall radii
+   * (|contour - wall| = R; groove side is the sign
+   * of wall - contour). */
   centre_mm?: [number, number];
   contour_radius_mm?: number;
   wall_radius_mm?: number;
@@ -146,7 +155,7 @@ export function validatePartialRoundoverSpan(
         !finite(o.wall_radius_mm) || !(o.wall_radius_mm > 0)) {
       return { error: "partial roundover arc span carries no usable centre/contour/wall radii" };
     }
-    if (Math.abs((o.contour_radius_mm - o.wall_radius_mm) - g.radiusMm) > 0.2) {
+    if (Math.abs(Math.abs(o.contour_radius_mm - o.wall_radius_mm) - g.radiusMm) > 0.2) {
       return {
         error: `partial roundover arc radii contour R${o.contour_radius_mm} / wall R${o.wall_radius_mm} do not bracket the measured R${g.radiusMm} mm — wrong-R span record`,
       };
@@ -278,16 +287,135 @@ export function partialRoundoverSpanDistanceMm(
   );
 }
 
+/** Span coordinate of a point: sMm is the signed
+ * distance from the span contour toward the groove
+ * side (straight: along the normal; arc: radial sign
+ * of wall - contour), inSpan whether the projection
+ * falls inside the measured span (straight t in
+ * [0, L], arc angle in sweep) rather than past a
+ * termination in the sharp remainder. The concave
+ * design arc exists only inSpan; past a termination
+ * the sharp floor/wall stands. */
+export function partialRoundoverSpanCoordMm(
+  span: PartialRoundoverSpan,
+  p: Pt,
+): { sMm: number; inSpan: boolean } {
+  if (span.kind === "straight") {
+    const [e1, e2] = span.endpoints_mm;
+    const [nx, ny] = span.normal_mm!;
+    const L = span.span_length_mm;
+    const ux = (e2[0] - e1[0]) / L;
+    const uy = (e2[1] - e1[1]) / L;
+    const t = (p.x - e1[0]) * ux + (p.y - e1[1]) * uy;
+    return {
+      sMm: (p.x - e1[0]) * nx + (p.y - e1[1]) * ny,
+      inSpan: t >= 0 && t <= L,
+    };
+  }
+  const [cx, cy] = span.centre_mm!;
+  const r = Math.hypot(p.x - cx, p.y - cy);
+  const sign = Math.sign(span.wall_radius_mm! - span.contour_radius_mm!) || 1;
+  const ang = ((Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 360) % 360;
+  return {
+    sMm: sign * (r - span.contour_radius_mm!),
+    inSpan: partialRoundoverArcInSweep(span, ang),
+  };
+}
+
+/** Concave fillet wedge height above the floor at
+ * groove-side distance s from the wall contour
+ * (0 at the tangent s=R, R at the wall s=0). */
+export function partialRoundoverWedgeHeightMm(
+  radiusMm: number,
+  sMm: number,
+): number {
+  if (sMm >= radiusMm) return 0;
+  if (sMm <= 0) return radiusMm;
+  return radiusMm - Math.sqrt(Math.max(0,
+    radiusMm * radiusMm - (radiusMm - sMm) * (radiusMm - sMm)));
+}
+
+/** Highest concave wedge stock a flat disc at
+ * `centre` radius `discRadiusMm` would cut into,
+ * over the measured span strip only (s in [0, R],
+ * projection inSpan): the pocket finish contour
+ * stops this high above the floor so the wedge
+ * survives for the ball passes along the span while
+ * the sharp remainder finishes to the floor.
+ * Straight is exact (closest strip point to the disc
+ * centre along the span); arc samples the disc
+ * boundary + strip boundaries (the minimum-s point
+ * of disc∩strip lies on one of them). */
+export function partialRoundoverWedgeStockMm(
+  span: PartialRoundoverSpan,
+  radiusMm: number,
+  centre: Pt,
+  discRadiusMm: number,
+): number {
+  if (span.kind === "straight") {
+    const [e1, e2] = span.endpoints_mm;
+    const [nx, ny] = span.normal_mm!;
+    const L = span.span_length_mm;
+    const ux = (e2[0] - e1[0]) / L;
+    const uy = (e2[1] - e1[1]) / L;
+    const t = (centre.x - e1[0]) * ux + (centre.y - e1[1]) * uy;
+    const s = (centre.x - e1[0]) * nx + (centre.y - e1[1]) * ny;
+    const dt = Math.abs(t - Math.max(0, Math.min(L, t)));
+    if (dt > discRadiusMm) return 0;
+    const sMin = s - Math.sqrt(Math.max(0,
+      discRadiusMm * discRadiusMm - dt * dt));
+    return partialRoundoverWedgeHeightMm(radiusMm, sMin);
+  }
+  let sMin = Infinity;
+  const consider = (q: Pt): void => {
+    const c = partialRoundoverSpanCoordMm(span, q);
+    if (c.inSpan && c.sMm < sMin) sMin = c.sMm;
+  };
+  const n = 720;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 2 * Math.PI;
+    consider({
+      x: centre.x + discRadiusMm * Math.cos(a),
+      y: centre.y + discRadiusMm * Math.sin(a),
+    });
+  }
+  consider(centre);
+  // Strip radial edges + tangent arc, sampled: a disc
+  // overlapping only a strip corner attains its
+  // minimum s on the strip boundary.
+  const [cx, cy] = span.centre_mm!;
+  const sign = Math.sign(span.wall_radius_mm! - span.contour_radius_mm!) || 1;
+  const sweep = span.sweep_deg!;
+  const m = Math.max(8, Math.ceil(sweep / 0.5));
+  for (let i = 0; i <= m; i++) {
+    const ang = (span.start_angle_deg! +
+      (span.ccw ? 1 : -1) * (sweep * i) / m) * (Math.PI / 180);
+    for (const sOff of [0, radiusMm]) {
+      const r = span.contour_radius_mm! + sign * sOff;
+      const q = { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) };
+      if (Math.hypot(q.x - centre.x, q.y - centre.y) <= discRadiusMm) {
+        consider(q);
+      }
+    }
+  }
+  if (!Number.isFinite(sMin)) return 0;
+  return partialRoundoverWedgeHeightMm(radiusMm, sMin);
+}
+
 /** Ball-centre axis points for one pass at centre
- * offset `offsetMm` inward from the opening span
- * (offset = (R+rb) sin(phi)), tip Z supplied by the
- * caller. Straight: segment shortened by the offset at
- * both ends (feather). Arc: axis arc at contour
- * radius - offset, endpoint angles exact, sampled so
- * chord sagitta stays small. */
+ * offset `offsetMm` from the span contour toward
+ * the groove side, tip Z supplied by the caller.
+ * Straight convex (default): segment shortened by
+ * the offset at both ends (feather). Straight
+ * concave (`exact`): to the endpoints exactly — the
+ * sphere is tangent to the wall/floor planes.
+ * Arc: axis arc at contour radius + groove-sign x
+ * offset, endpoint angles exact, sampled so chord
+ * sagitta stays small. */
 export function partialRoundoverAxisPoints(
   span: PartialRoundoverSpan,
   offsetMm: number,
+  opts?: { exact?: boolean },
 ): Pt[] {
   if (span.kind === "straight") {
     const [e1, e2] = span.endpoints_mm;
@@ -295,7 +423,7 @@ export function partialRoundoverAxisPoints(
     const L = span.span_length_mm;
     const ux = (e2[0] - e1[0]) / L;
     const uy = (e2[1] - e1[1]) / L;
-    const inset = Math.min(offsetMm, L / 2);
+    const inset = opts?.exact ? 0 : Math.min(offsetMm, L / 2);
     // Sampled fine in the feather zones (the generator
     // lifts the ball there by its distance to the sharp
     // remainder), coarser mid-span.
@@ -312,7 +440,8 @@ export function partialRoundoverAxisPoints(
     }));
   }
   const [cx, cy] = span.centre_mm!;
-  const ra = span.contour_radius_mm! - offsetMm;
+  const sign = Math.sign(span.wall_radius_mm! - span.contour_radius_mm!) || 1;
+  const ra = span.contour_radius_mm! + sign * offsetMm;
   const sweep = span.sweep_deg!;
   const stepDeg = Math.max(0.25, Math.min(2, (0.25 / Math.max(ra, 0.5)) * (180 / Math.PI)));
   const n = Math.max(2, Math.ceil(sweep / stepDeg));

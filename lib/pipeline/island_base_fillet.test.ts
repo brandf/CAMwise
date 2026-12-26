@@ -352,11 +352,13 @@ describe("island-base fillet detection (v428islandbasefillet)", () => {
     expect(man.post_process.length).toBeGreaterThan(0);
   }, 60_000);
 
-  test("partial / mixed / height=R: ambiguous named, no layer guessed", async () => {
+  test("partial flown (v428partialfloorisland) / mixed / height=R: ambiguous named, no layer guessed", async () => {
     const partial = await classify("basePartialSouth", FLY);
-    expect(roundLayers(partial.man).length).toBe(0);
-    expect(flagWith(partial.man, "roundover_ambiguous")!.toLowerCase())
-      .toMatch(/island-base.*(partial|ring)|(partial|ring).*island-base/);
+    const pro = roundLayers(partial.man);
+    expect(pro.length).toBe(1);
+    expect(pro[0].est.roundover.partial).toBeDefined();
+    expect(flagWith(partial.man, "roundover_detected")!.toLowerCase())
+      .toMatch(/partial/);
     const mixed = await classify("baseMixed", FLY);
     expect(roundLayers(mixed.man).length).toBe(0);
     const mf = flagWith(mixed.man, "roundover_ambiguous") ??

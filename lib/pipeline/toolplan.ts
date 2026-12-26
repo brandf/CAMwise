@@ -21957,6 +21957,10 @@ export interface AssignedEntry {
    * the PlanLayer when set. */
   floor_stock_outer_mm?: number;
   floor_stock_island_mm?: number;
+  /** Span-aware floor stock (v428partialfloorisland):
+   * partial concave roundover spans on this pocket;
+   * carried onto the PlanLayer when set. */
+  floor_stock_partial?: { radius_mm: number; partial: NonNullable<NonNullable<PlanInputLayer["est"]["roundover"]>["partial"]> }[];
   /** Rough-only per-loop wall allowance
    * (v426loopislandroughallow): carried onto the PlanLayer
    * when set; absent keeps plans byte-identical. */
@@ -26662,8 +26666,17 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
     // / grows the perimeter; tip depth below the part
     // top averages start_depth + R-(R-rb)*2/pi.
     const meanInset = R - ((R - rb) * 2) / Math.PI;
-    const meanPerim = Math.max(0, perim +
-      (rec.edge === "island_base" ? 1 : -1) * 2 * Math.PI * meanInset);
+    // Partial span (v428partialfloorisland):
+    // perimeter_mm is the span length; straight axis
+    // flies endpoint to endpoint, arc axis radius
+    // moves by the mean inset toward the groove.
+    const meanPerim = rec.partial
+      ? Math.max(0, perim + (rec.partial.kind === "arc"
+          ? ((rec.partial.sweep_deg ?? 0) * Math.PI / 180) * meanInset *
+            (rec.edge === "island_base" ? 1 : -1)
+          : 0))
+      : Math.max(0, perim +
+        (rec.edge === "island_base" ? 1 : -1) * 2 * Math.PI * meanInset);
     const meanTipDepth = (L.start_depth ?? 0) + meanInset;
     return (
       passes * (meanPerim / feed +
@@ -26684,9 +26697,10 @@ export function estRoundover(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   // shortens by the offset at both feather ends, arc
   // axis shrinks by sweep x offset.
   const meanPerim = rec?.partial
-    ? Math.max(0, perim - (rec.partial.kind === "arc"
-        ? ((rec.partial.sweep_deg ?? 0) * Math.PI / 180) * meanOffset
-        : 2 * meanOffset))
+    ? Math.max(0, perim + (rec.partial.kind === "arc"
+        ? ((rec.partial.sweep_deg ?? 0) * Math.PI / 180) * meanOffset *
+          (internal ? -1 : 1)
+        : -2 * meanOffset))
     : Math.max(
         0, perim + (internal ? -1 : 1) * 2 * Math.PI * meanOffset);
   return (
@@ -27157,6 +27171,7 @@ export function planTools(
           `${layerIndex.get(e._L)}:${e.operation}:${e.kind}:${e.tool_id}:${e.note}:${e.seconds}:` +
           `${e.allowance_mm}:${e.overcut_mm_per_side}:${e.floor_stock_mm ?? ""}:` +
           `${e.floor_stock_outer_mm ?? ""}:${e.floor_stock_island_mm ?? ""}:` +
+          `${e.floor_stock_partial?.length ?? ""}:` +
           `${e.rest ? e.rest.residual_after_mm3 : ""}:${e.rest_not_flown?.reason ?? ""}:` +
           `${e.depends_on ?? ""}:${e.depends_on_entry ?? ""}`,
       )
@@ -27430,6 +27445,23 @@ export function planTools(
                 floor_stock_island_mm: islandStock,
               }
             : {};
+          // Span-aware stock (v428partialfloorisland):
+          // partial concave spans on this pocket ride
+          // the rough/finish/third entries so the
+          // generator leaves wedge stock only along the
+          // measured span(s); sharp remainder to floor.
+          const partialStock = ballRoute
+            ? [...ballMatches, ...baseMatches]
+                .flatMap((x) => x.est.roundover?.partial !== undefined
+                  ? [{
+                      radius_mm: x.est.roundover.radius_mm,
+                      partial: x.est.roundover.partial,
+                    }]
+                  : [])
+            : [];
+          const partialStockFields = partialStock.length
+            ? { floor_stock_partial: partialStock }
+            : {};
           // v426notchgap: a bull-nose finish the true
           // island-wall gap clips on every loop never flies
           // (finish_clipped_by_island) — no pair, the fillet
@@ -27494,6 +27526,7 @@ export function planTools(
               // cannot put material back.
               floor_stock_mm: filletRc,
               ...ballStockFields,
+              ...partialStockFields,
             });
             // Sharp plan corners (v427sharpplanthirdpass): the
             // bull-nose finish rides at the rough diameter, so a
@@ -27654,7 +27687,7 @@ export function planTools(
                   (restNotFlown ? `; ${restNotFlown.detail}` : ""),
                 estMemo(`finish|${li}|${finishTool.id}`, () => estFinish(L, finishTool, st, layers)),
               ),
-              ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
+              ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields, ...partialStockFields } : {}),
               ...(clip?.partial
                 ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
                 : {}),
@@ -27693,7 +27726,7 @@ export function planTools(
                       ),
                     }
                   : {}),
-                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
+                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields, ...partialStockFields } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
@@ -27712,7 +27745,7 @@ export function planTools(
                   estMemo(`restcorner|${li}|${bnRest.id}|${tool.dia_mm / 2.0}`, () => estRestCornerSeconds(L, bnRest, st, tool.dia_mm / 2.0, layers)),
                 ),
                 rest: rec,
-                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields } : {}),
+                ...(ballRoute ? { floor_stock_mm: filletRc, ...ballStockFields, ...partialStockFields } : {}),
                 depends_on_entry: assigned.length - 1, // after the bull-nose finish
                 depends_on: undefined,
               });
@@ -28214,6 +28247,10 @@ export function planTools(
               ? { floor_stock_outer_mm: pyRoundMemo(e.floor_stock_outer_mm, 3) } : {}),
             ...(e.floor_stock_island_mm !== undefined
               ? { floor_stock_island_mm: pyRoundMemo(e.floor_stock_island_mm, 3) } : {}),
+            // Span-aware floor stock (v428partialfloor-
+            // island): only when set.
+            ...(e.floor_stock_partial?.length
+              ? { floor_stock_partial: e.floor_stock_partial } : {}),
             // Per-loop rough allowance (v426loopislandroughallow):
             // only when set — absent keeps plans byte-identical.
             ...(e.allowance_by_loop_mm

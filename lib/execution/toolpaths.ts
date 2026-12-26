@@ -104,6 +104,7 @@ import {
   validatePartialSpan, partialAxisPoints, partialSpanDistanceMm, partialSpanContourError,
   validatePartialRoundoverSpan, partialRoundoverContourError,
   partialRoundoverSpanDistanceMm, partialRoundoverAxisPoints,
+  partialRoundoverWedgeStockMm,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths, finishBoundarySummary, finishConstantScallopSummary, validateFinishBoundary, validateFinishConstantScallop, nurbsSurfacePointOriented, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
@@ -980,7 +981,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B" };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -2680,8 +2681,39 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : stockScalar;
   const outerStock = stockOf(plan.floor_stock_outer_mm);
   const islandStock = stockOf(plan.floor_stock_island_mm);
+  // Span-aware floor stock (v428partialfloorisland):
+  // partial pocket-floor / island-base spans flown on
+  // this pocket — wedge stock stands only along each
+  // measured span, the sharp remainder finishes to
+  // the floor. A present-but-bogus record reads as no
+  // span stock (the full-boundary stock stands, safe)
+  // and is named in the entry notes, never silent.
+  const spanStockRaw = plan.floor_stock_partial;
+  const spanStock: { radius_mm: number; partial: PartialRoundoverSpan }[] = [];
+  let spanStockBogusNote: string | null = null;
+  if (spanStockRaw !== undefined) {
+    const okEntry = (v: unknown): v is { radius_mm: number; partial: PartialRoundoverSpan } =>
+      v !== null && typeof v === "object" &&
+      typeof (v as { radius_mm?: unknown }).radius_mm === "number" &&
+      Number.isFinite((v as { radius_mm: number }).radius_mm) &&
+      (v as { radius_mm: number }).radius_mm > 0 &&
+      (v as { radius_mm: number }).radius_mm <= stockScalar + 0.01 &&
+      "span" in validatePartialRoundoverSpan(
+        (v as { partial: PartialRoundoverSpan }).partial,
+        { radiusMm: (v as { radius_mm: number }).radius_mm, ballDiaMm: 0.01 });
+    if (Array.isArray(spanStockRaw) && spanStockRaw.length > 0 &&
+        spanStockRaw.every(okEntry)) {
+      spanStock.push(...spanStockRaw);
+    } else {
+      spanStockBogusNote =
+        "floor_stock_partial ignored (bogus span stock record): full-boundary floor stock stands on every wall";
+    }
+  }
+  const spanStockNote: string | null = spanStock.length
+    ? `partial floor stock: wedge stock only along ${spanStock.length} measured roundover span(s) (${spanStock.map((x) => `R${x.radius_mm.toFixed(2)} ${x.partial.kind} ${x.partial.span_length_mm.toFixed(1)} mm`).join(", ")}); sharp remainder finishes to the floor`
+    : null;
   const zBot = zBotBase + (isFinish
-    ? Math.min(outerStock, islandStock)
+    ? (spanStock.length ? 0 : Math.min(outerStock, islandStock))
     : Math.max(outerStock, islandStock));
   const geom = pocketGeometry(loops);
   // Per-loop rough allowance (v426loopislandroughallow): a
@@ -3043,6 +3075,52 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       (run) => ringIslandGap(run, islands, clear) >= clear - 0.01,
     );
   };
+  // Span-aware floor level (v428partialfloorisland):
+  // inner floor-level rings/runs re-clip so the flat
+  // disc never enters a partial span's wedge strip
+  // (centre at least toolR + R from the span capsule);
+  // the sharp remainder's strip clears to the floor
+  // in the finish contour. Null = already clear.
+  const sampleSegPts = (sg: Seg, stepMm: number): Pt[] => {
+    if (sg.kind === "line") {
+      const len = Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+      const n = Math.max(1, Math.ceil(len / stepMm));
+      return Array.from({ length: n + 1 }, (_, i) => ({
+        x: sg.p1.x + ((sg.p2.x - sg.p1.x) * i) / n,
+        y: sg.p1.y + ((sg.p2.y - sg.p1.y) * i) / n,
+      }));
+    }
+    const spanRad = Math.abs(sg.ccw
+      ? ((sg.a1 - sg.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+      : ((sg.a0 - sg.a1) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) ||
+      2 * Math.PI;
+    const n = Math.max(2, Math.ceil((spanRad * sg.r) / stepMm));
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const a = sg.a0 + ((sg.ccw ? spanRad : -spanRad) * i) / n;
+      return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+    });
+  };
+  const spanGapMargin = (segs: Seg[]): number => {
+    let m = Infinity;
+    for (const sg of segs)
+      for (const q of sampleSegPts(sg, 0.25))
+        for (const x of spanStock)
+          m = Math.min(m,
+            partialRoundoverSpanDistanceMm(x.partial, q) -
+            (toolR + x.radius_mm));
+    return m;
+  };
+  const floorSpanRuns = (segs: Seg[], closed: boolean): Seg[][] | null => {
+    if (!spanStock.length) return null;
+    if (spanGapMargin(segs) >= -0.01) return null;
+    const keep = (p: Pt): boolean =>
+      spanStock.every((x) =>
+        partialRoundoverSpanDistanceMm(x.partial, p) >=
+        toolR + x.radius_mm + 0.1);
+    return clipRing(segs, keep, 0.25).filter(
+      (run) => spanGapMargin(run) >= -0.01,
+    );
+  };
   const hasInnerRing = ringSets.some((rs) => rs.rough.rings.some((item) => item.k >= 1));
   // Cavity rest / island-clip entry notes (v428em1cavityrest).
   const cavityRestNote = cavityRestValid
@@ -3073,7 +3151,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
-      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote, cavityRestFallbackNote, cavityRestNote, islandClipNote, ...adaptiveNotes].filter((n): n is string => n !== null) : [],
+      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote, spanStockBogusNote, spanStockNote, cavityRestFallbackNote, cavityRestNote, islandClipNote, ...adaptiveNotes].filter((n): n is string => n !== null) : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
@@ -3218,11 +3296,21 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           // whole ring that fails it traverses as its clear
           // sub-runs, exactly like an island-clipped ring.
           const floorRuns = innerOnly
-            ? item.segs
-              ? floorIslandRuns(item.segs, rs.outer.islands, true)
-              : item.runs.flatMap(
-                  (run) => floorIslandRuns(run, rs.outer.islands, false) ?? [run],
-                )
+            ? (() => {
+                const base = item.segs
+                  ? floorIslandRuns(item.segs, rs.outer.islands, true)
+                  : item.runs.flatMap(
+                      (run) => floorIslandRuns(run, rs.outer.islands, false) ?? [run],
+                    );
+                if (!spanStock.length) return base;
+                const inputs = base ?? (item.segs ? [item.segs] : item.runs);
+                const clipped = inputs.flatMap((run) =>
+                  floorSpanRuns(run, base === null && !!item.segs) ?? [run]);
+                return base === null && clipped.length === 1 &&
+                    clipped[0] === inputs[0]
+                  ? null
+                  : clipped;
+              })()
             : null;
           const itemSegs = floorRuns === null ? item.segs : null;
           const itemRuns = floorRuns ?? item.runs;
@@ -3256,6 +3344,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // island fillet clearance, else re-enter below.
               (!innerOnly || !rs.outer.islands.length ||
                 ringIslandGap([{ kind: "line", p1: cur, p2: start }], rs.outer.islands, toolR + islandStock) >= toolR + islandStock - 0.01) &&
+              (!innerOnly || spanGapMargin([{ kind: "line", p1: cur, p2: start }]) >= -0.01) &&
               // Disc-safe chord (v428em1cavityrest): the link
               // feed between rings must keep the disc off
               // islands and wall, else re-enter from clearance.
@@ -3324,6 +3413,8 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
                     [{ kind: "line", p1: runEnd, p2: chordTo }],
                     rs.outer.islands, toolR + islandStock,
                   ) >= toolR + islandStock - 0.01) &&
+                (!innerOnly ||
+                  spanGapMargin([{ kind: "line", p1: runEnd, p2: chordTo }]) >= -0.01) &&
                 chordBoundaryGap(runEnd, chordTo, rs.outer.loop) >=
                   toolR + allowance - 0.01;
               if (chordSafe) {
@@ -3441,9 +3532,9 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // island fillet clearance, as in the unfilled branch.
         const allRuns = innerOnly
           ? rs.runs.flatMap(({ k, run }) =>
-              (floorIslandRuns(run, rs.outer.islands, false) ?? [run]).map(
-                (r) => ({ k, run: r }),
-              ),
+              (floorIslandRuns(run, rs.outer.islands, false) ?? [run])
+                .flatMap((r) => floorSpanRuns(r, false) ?? [r])
+                .map((r) => ({ k, run: r })),
             )
           : rs.runs;
         for (const { k, run } of allRuns) {
@@ -3475,7 +3566,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               ringIslandGap(
                 [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
                 rs.outer.islands, toolR + islandStock,
-              ) >= toolR + islandStock - 0.01);
+              ) >= toolR + islandStock - 0.01) &&
+            (!innerOnly || dist(runEnd, start) < 1e-9 ||
+              spanGapMargin(
+                [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
+              ) >= -0.01);
           if (chordSafe) {
             entry.moves.push(...contourMoves(run, levelZ, levelZ));
             cur = runEnd;
@@ -3538,7 +3633,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass", stepOvercutNote, byLoopBogusNote, ...(clearingRaw === "adaptive" ? ["adaptive clearing fallback (conventional rings): finish pass is a wall contour, not clearing"] : [])].filter((n): n is string => n !== null),
+      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass", stepOvercutNote, byLoopBogusNote, spanStockBogusNote, spanStockNote, ...(clearingRaw === "adaptive" ? ["adaptive clearing fallback (conventional rings): finish pass is a wall contour, not clearing"] : [])].filter((n): n is string => n !== null),
     };
     // A finish entry ends at the bottom of its last contour, and
     // the next operation starts at clearance — without a retract
@@ -3594,7 +3689,26 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // pre-slice form) fly the scalar bottom.
       zBotContour: number = zBot,
     ): void => {
-      if (typeof restCorner === "number") {
+      // Span-aware finish (v428partialfloorisland): a
+      // contour whose boundary carries a partial span
+      // flies a sampled Z profile — wedge stock height
+      // over the disc footprint along the span, floor
+      // on the sharp remainder. Corner-only rest runs
+      // at the floor would cut the wedge, so a rest
+      // record falls back to the whole contour, named.
+      const ownSpan = spanStock.length > 0 && spanStock.some((x) => {
+        const probePts = x.partial.kind === "straight"
+          ? (x.partial.endpoints_mm ?? []).map(([px, py]) => ({ x: px, y: py }))
+          : partialRoundoverAxisPoints(x.partial, 0);
+        return probePts.some((q) =>
+          contour.some((sg) => distToSegFull(q, sg) <= toolR + x.radius_mm + 0.5));
+      });
+      if (ownSpan && typeof restCorner === "number") {
+        entry.notes.push(
+          "rest corner-only fallback: partial floor-stock span on this boundary — whole wall contour flown at span-aware Z",
+        );
+      }
+      if (typeof restCorner === "number" && !ownSpan) {
         const res = restCornerRuns(
           contour, roughContours, insideVoid, restCorner, toolR,
           zTop - zBot, tool.feed_mm_s, tool.plunge_mm_s,
@@ -3632,6 +3746,28 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
       entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
       entry.moves.push(mvFeed(start.x, start.y, zTop));
+      if (ownSpan) {
+        const pts: Pt[] = [];
+        for (const sg of contour) pts.push(...sampleSegPts(sg, 0.25).slice(0, -1));
+        if (!pts.length) pts.push(start);
+        const zAt = (q: Pt): number =>
+          Math.max(zBotBase, ...spanStock.map((x) =>
+            zBotBase + partialRoundoverWedgeStockMm(
+              x.partial, x.radius_mm, q, toolR + 0.13)));
+        const n = pts.length;
+        // Helical first revolution never below the span
+        // Z profile; second revolution at the profile.
+        for (let i = 1; i <= n; i++) {
+          const q = pts[i % n]!;
+          const helixZ = zTop - ((zTop - zBotBase) * i) / n;
+          entry.moves.push(mvFeed(q.x, q.y, Math.max(zAt(q), helixZ)));
+        }
+        for (let i = 1; i <= n; i++) {
+          const q = pts[i % n]!;
+          entry.moves.push(mvFeed(q.x, q.y, zAt(q)));
+        }
+        return;
+      }
       entry.moves.push(...contourMoves(contour, zTop, zBotContour));
       entry.moves.push(...contourMoves(contour, zBotContour, zBotContour));
     };
@@ -5987,6 +6123,7 @@ export function buildRoundover(
   // or clamp footprint inside its reach from the
   // contour would be cut — same refusal as outer.
   if (rec?.edge !== "pocket_top" && rec?.edge !== "hole" &&
+      rec?.partial === undefined &&
       grooveReach !== null && (ctx?.keepOuts?.length || ctx?.clamps?.length)) {
     const contour = loops[0]!;
     const routeWord = rec?.route === "radius-bit" ? "radius-bit" : "ball";
@@ -6038,7 +6175,7 @@ export function buildRoundover(
     if (rec?.partial !== undefined) {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} pairs a partial internal span with the radius-bit route — a partial internal roundover flies ball-nose only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} pairs a partial span with the radius-bit route — a partial roundover flies ball-nose only (span feathering needs the ball); re-plan from the STEP`,
       );
     }
     if ((internalEdge && !bottomInternalEdge) ||
@@ -6231,19 +6368,24 @@ export function buildRoundover(
       );
     }
   }
-  // Partial internal span (v428partialinternal-
-  // roundover): validate the measured span against the
-  // record + opening contour, price neighbour/clamp
-  // groove reach from the span itself (a neighbour by
-  // the sharp remainder is safe; one inside the span
-  // groove reach would be cut), then fly each pass over
-  // exactly the span, feathered at the terminations.
+  // Partial span (v428partialinternalroundover
+  // pocket-top/hole, v428partialfloorisland pocket-
+  // floor/island-top/island-base): validate the
+  // measured span against the record + layer contour,
+  // price neighbour/clamp groove reach from the span
+  // itself (a neighbour by the sharp remainder is
+  // safe; one inside the span groove reach would be
+  // cut), then fly each pass over exactly the span,
+  // feathered at the terminations (convex) or to the
+  // endpoints on the concave locus (floor/base).
   let partialSpan: PartialRoundoverSpan | null = null;
   if (rec?.partial !== undefined) {
-    if (rec?.edge !== "pocket_top" && rec?.edge !== "hole") {
+    if (rec?.edge !== "pocket_top" && rec?.edge !== "hole" &&
+        rec?.edge !== "pocket_floor" && rec?.edge !== "island_top" &&
+        rec?.edge !== "island_base") {
       fail(
         "roundover_record_mismatch",
-        `Roundover layer ${layer.layer} carries a partial span on a ${JSON.stringify(rec?.edge)} edge — partial spans fly pocket-top/hole-edge only; re-plan from the STEP`,
+        `Roundover layer ${layer.layer} carries a partial span on a ${JSON.stringify(rec?.edge)} edge — partial spans fly pocket-top/hole/pocket-floor/island-top/island-base only; re-plan from the STEP`,
       );
     }
     const checked = validatePartialRoundoverSpan(rec.partial, {
@@ -6270,10 +6412,16 @@ export function buildRoundover(
       const contourPts = loopPoints(loops[0]!);
       const inPt = { x: mid.x + nx * (radius / 2), y: mid.y + ny * (radius / 2) };
       const outPt = { x: mid.x - nx * (radius / 2), y: mid.y - ny * (radius / 2) };
-      if (!pointInLoop(inPt, contourPts) || pointInLoop(outPt, contourPts)) {
+      // Groove side: inside the contour loop for
+      // pocket-top/hole opening + pocket-floor wall,
+      // outside it for island wall/top contours.
+      const grooveInside = rec?.edge !== "island_top" &&
+        rec?.edge !== "island_base";
+      if (pointInLoop(inPt, contourPts) !== grooveInside ||
+          pointInLoop(outPt, contourPts) === grooveInside) {
         fail(
           "roundover_partial_span_mismatch",
-          `Roundover layer ${layer.layer}: partial span normal (${nx},${ny}) does not point into the opening — the ball axis would fly into the sharp remainder; refusing`,
+          `Roundover layer ${layer.layer}: partial span normal (${nx},${ny}) does not point to the groove side of the ${rec?.edge} contour — the ball axis would fly into the sharp remainder; refusing`,
         );
       }
     }
@@ -6305,20 +6453,39 @@ export function buildRoundover(
   for (let i = 0; i < passes; i++) {
     const phi = passes === 1 ? Math.PI / 4 : (i / (passes - 1)) * (Math.PI / 2);
     if (partialSpan) {
-      const offset = (radius + rb) * Math.sin(phi);
-      const zTipNominal = zTop - radius + (radius + rb) * Math.cos(phi) - rb;
-      const pts = partialRoundoverAxisPoints(partialSpan, offset);
-      // Entry/exit feather: lift the ball centre so its
-      // distance to the sharp-remainder solid (outside
-      // the opening, at/below the top face) stays >= rb
-      // — cap centre height at zTop+sqrt(rb^2-d^2) where
-      // d is the plan distance to the opening boundary.
-      // Mid-span the nominal locus already clears; near
-      // a termination the pass feathers out instead of
-      // gouging the sharp remainder.
+      // Concave floor/base span (v428partialfloor-
+      // island): centre offset R-(R-rb)cos(phi) from
+      // the wall contour along the groove normal, tip
+      // zTop-(R-rb)sin(phi)-rb (zTop = floor+R), axis
+      // to the span endpoints exactly — the sphere
+      // stays tangent to the wall and floor planes, so
+      // the sharp remainder is never gouged and no
+      // feather lift applies. Convex span (pocket-top/
+      // hole/island-top): offset (R+rb)sin(phi),
+      // shortened + lifted feather below.
+      const offset = concaveEdge
+        ? radius - (radius - rb) * Math.cos(phi)
+        : (radius + rb) * Math.sin(phi);
+      const zTipNominal = concaveEdge
+        ? zTop - (radius - rb) * Math.sin(phi) - rb
+        : zTop - radius + (radius + rb) * Math.cos(phi) - rb;
+      const pts = partialRoundoverAxisPoints(partialSpan, offset,
+        concaveEdge ? { exact: true } : undefined);
+      // Entry/exit feather (convex): lift the ball
+      // centre so its distance to the sharp-remainder
+      // solid (outside the opening / inside the island
+      // top contour, at/below the edge face) stays
+      // >= rb — cap centre height at
+      // zTop+sqrt(rb^2-d^2) where d is the plan
+      // distance to the contour boundary on the groove
+      // side. Mid-span the nominal locus already
+      // clears; near a termination the pass feathers
+      // out instead of gouging the sharp remainder.
       const contourPts = loopPoints(loops[0]!);
+      const grooveInside = !islandEdge;
       const zTipAt = (q: Pt): number => {
-        const d = pointInLoop(q, contourPts)
+        if (concaveEdge) return zTipNominal;
+        const d = pointInLoop(q, contourPts) === grooveInside
           ? distToLoopExact(q, loops[0]!)
           : 0;
         if (d >= rb) return zTipNominal;
@@ -6387,15 +6554,15 @@ export function buildRoundover(
     notes: [
       `roundover R${radius} mm ball-nose dia ${ballDia} mm; ${passes} contour passes at scallop target ${scallop} mm ` +
       `(arc stepover ${stepover} mm) on the arc centre locus, before the profile; ` +
-      (concaveEdge
+      (partialSpan
+        ? `partial ${partialSpan.kind} span ${partialSpan.span_length_mm.toFixed(2)} mm flown exactly ${concaveEdge ? "on the concave arc centre locus to the span endpoints, tip reaching the pocket floor" : "with feathered entry/exit"}, sharp remainder uncut ` +
+          `(decomposed in sim extra/envelope)`
+        : concaveEdge
         ? `passes ${baseEdge ? "offset outward from the island wall" : "inset from the pocket wall"} on the concave arc centre locus, tip reaching the pocket floor; ` +
           `ball reaches ${(radius + rb).toFixed(2)} mm ${baseEdge ? "outward from the island wall" : "inward from the wall"} over the floor (decomposed in sim extra/envelope)`
         : islandEdge
           ? `passes offset outward from the island top contour into the pocket air, groove reaches ${(2 * rb).toFixed(2)} mm ` +
             `beyond the island wall (decomposed in sim extra/envelope)`
-          : partialSpan
-            ? `partial ${partialSpan.kind} span ${partialSpan.span_length_mm.toFixed(2)} mm flown exactly with feathered entry/exit, sharp remainder uncut, groove reaches ${(2 * rb).toFixed(2)} mm ` +
-              `from the wall into the ${rec?.edge === "hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`
             : internal
             ? `passes offset inward from the opening, groove reaches ${(2 * rb).toFixed(2)} mm ` +
               `from the wall into the ${rec?.edge === "hole" || rec?.edge === "bottom_hole" ? "hole" : "pocket"} air (decomposed in sim extra/envelope)`

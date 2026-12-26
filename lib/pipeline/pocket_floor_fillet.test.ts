@@ -445,11 +445,13 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
       .toMatch(/floor|groove|smaller ball/);
   }, 120_000);
 
-  test("partial / mixed / depth=R: ambiguous named, no layer guessed", async () => {
+  test("partial flown (v428partialfloorisland) / mixed / depth=R: ambiguous named, no layer guessed", async () => {
     const partial = await classify("floorPartialSouth", FLY);
-    expect(roundLayers(partial.man).length).toBe(0);
-    expect(flagWith(partial.man, "roundover_ambiguous")!.toLowerCase())
-      .toMatch(/partial|ring/);
+    const pro = roundLayers(partial.man);
+    expect(pro.length).toBe(1);
+    expect(pro[0].est.roundover.partial).toBeDefined();
+    expect(flagWith(partial.man, "roundover_detected")!.toLowerCase())
+      .toMatch(/partial/);
     const mixed = await classify("floorMixed", FLY);
     expect(roundLayers(mixed.man).length).toBe(0);
     const mf = flagWith(mixed.man, "roundover_ambiguous") ??
@@ -462,9 +464,9 @@ describe("pocket floor / island-top fillet detection (v428pocketfloorfillet)", (
       flagWith(eq.man, "roundover_not_flown");
     expect(ef!.toLowerCase()).toMatch(/depth|wall band|floor/);
     const islPartial = await classify("islandPartialSouth", FLY);
-    expect(roundLayers(islPartial.man).length).toBe(0);
-    expect(flagWith(islPartial.man, "roundover_ambiguous")!.toLowerCase())
-      .toMatch(/partial|ring/);
+    const iro = roundLayers(islPartial.man);
+    expect(iro.length).toBe(1);
+    expect(iro[0].est.roundover.partial).toBeDefined();
   }, 120_000);
 });
 

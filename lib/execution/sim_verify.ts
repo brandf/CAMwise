@@ -75,7 +75,7 @@ import { join } from "node:path";
 import { sampleMove, clampBoxes } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { checkClampCollisions, checkHolderCollisions } from "./clamp_check.ts";
-import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialSpanDistanceMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateFinishBoundary, pointInFinishBoundary } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
@@ -760,9 +760,22 @@ export function fillRoundover(
       // design/envelope coordinate is distance to the
       // measured span, never the whole ring — the sharp
       // remainder keeps its intended floor.
-      const d = partial
-        ? partialRoundoverSpanDistanceMm(partial, { x, y })
-        : index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
+      // Concave partial span (v428partialfloorisland):
+      // design arc only inside the measured span —
+      // past a termination the sharp floor/wall stands
+      // (pocket fill governs; the ball envelope there
+      // never dips below the floor), so raising F to
+      // the arc capsule would read the sharp floor as
+      // gouge.
+      const spanCoord = partial && floorEdge
+        ? partialRoundoverSpanCoordMm(partial, { x, y })
+        : null;
+      if (spanCoord && !spanCoord.inSpan) continue;
+      const d = spanCoord
+        ? Math.max(0, spanCoord.sMm)
+        : partial
+          ? partialRoundoverSpanDistanceMm(partial, { x, y })
+          : index?.capped({ x, y }, bandMm) ?? distToLoopExact({ x, y }, loop);
       if (d > bandMm) continue;
       // Horizontal sampling allowance: design arc and
       // ball envelope are near-vertical at s=R / groove
