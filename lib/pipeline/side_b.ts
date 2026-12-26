@@ -914,7 +914,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < majorR - 1e-9)) {
           tabWhy =
-            `thread groove envelope ${fmt(envelope)} mm from the bottom face${rec.edge === "bottom_pocket_floor" ? " (pocket depth included)" : rec.counterbore_depth_mm !== undefined ? " (counterbore depth included)" : ""} reaches the ` +
+            `thread groove envelope ${fmt(envelope)} mm from the bottom face${rec.edge === "bottom_pocket_floor" && rec.counterbore_depth_mm !== undefined ? " (pocket + counterbore depth included)" : rec.edge === "bottom_pocket_floor" ? " (pocket depth included)" : rec.counterbore_depth_mm !== undefined ? " (counterbore depth included)" : ""} reaches the ` +
             `${fmt(Math.min(...tabThicksTm))} mm tab band and the major disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1174,9 +1174,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         flagOnce(
           `[${l.part}] SIDE-B THREAD MILLING FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${rec.thread} ` +
             `internal thread in ${rec.hole_kind} hole D${fmt(rec.hole_dia_mm)} ` +
-            `${rec.counterbore_dia_mm !== undefined ? `under a bottom counterbore D${fmt(rec.counterbore_dia_mm)} depth ${fmt(rec.counterbore_depth_mm!)} mm ` : ""}` +
+            `${rec.counterbore_dia_mm !== undefined ? `under a ${rec.edge === "bottom_pocket_floor" ? "bottom pocket-floor" : "bottom"} counterbore D${fmt(rec.counterbore_dia_mm)} depth ${fmt(rec.counterbore_depth_mm!)} mm ` : ""}` +
             `depth ${fmt(rec.thread_depth_mm)} mm flies as ${l.layer} in the ` +
-            "flipped side-B frame after the side-B pocket/drill/countersink and " +
+            "flipped side-B frame after the side-B pocket/counterbore/drill/countersink and " +
             "before the side-B profile, right-hand in machine coordinates",
         );
       } else if (kind === "countersink") {
@@ -1321,11 +1321,16 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       },
     });
   }
-  // Pockets shallow -> deep, then drills (a drill opening
-  // on a pocket ceiling cuts after its pocket).
+  // Pockets shallow -> deep, then drills by opening
+  // start depth (a drill opening on a pocket ceiling
+  // cuts after its pocket; a tap drill opening on a
+  // counterbore ceiling cuts after the counterbore
+  // drill opening on the pocket floor).
   const orderedFlown = [
     ...flown.filter((x) => x.feature.type === "pocket").sort((a, b) => a.feature.depth_mm - b.feature.depth_mm),
-    ...flown.filter((x) => x.feature.type === "drill"),
+    ...flown.filter((x) => x.feature.type === "drill")
+      .sort((a, b) =>
+        (a.feature.start_depth_mm ?? 0) - (b.feature.start_depth_mm ?? 0)),
   ];
   for (const x of orderedFlown) {
     const f = x.feature;

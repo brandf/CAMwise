@@ -25,7 +25,9 @@
 //   depth4.50 ignoring the pocket cone.
 // - bpCbore (flat D10 depth 2 in floor over D5):
 //   not_flown intermediate, counterbore unnamed,
-//   D10 censused side-B drill, D5 no drill.
+//   D10 censused side-B drill, D5 no drill (flown
+//   since v428bottompocketcbore — see
+//   bottom_pocket_counterbore_thread_milling).
 // - bothCones (bottom pocket cone + top cone):
 //   fly => top THREAD from the top cone ignoring
 //   the pocket cone (both-face ambiguity unnamed).
@@ -63,9 +65,10 @@
 // tap, never side A. No tool, pitch mismatch,
 // cannot-enter, reach short incl. pocket depth,
 // shallow blind, blind runout, pocket wall/island
-// clearance, profile/neighbour clearance,
-// counterbore-over-thread in the floor, both-face
+// clearance, profile/neighbour clearance, both-face
 // cones, internal hole on no measured floor: named
+// (counterbore-over-thread in the floor flies since
+// v428bottompocketcbore)
 // not flown/ambiguous with binding reason + remedy,
 // drill census stands, never guessed, never
 // top/bottom/top-pocket-flown. Hostile/wrong-handed/
@@ -332,7 +335,7 @@ describe("bottom pocket-floor thread milling detection", () => {
     expect(tmT[0]!.est.thread_milling.thread_depth_mm).toBeCloseTo(6.5, 2);
   }, 60_000);
 
-  test("hostile classify: no tool/pitch/cannot-enter/reach/shallow/wall/neighbour/cbore/both-cones/no-pocket named, never flown", async () => {
+  test("hostile classify: no tool/pitch/cannot-enter/reach/shallow/wall/neighbour/both-cones/no-pocket named, never flown", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["bpBlind", { thread_milling: { fly: true, thread: "M6x1.0" } }, /tool|crib/],
       ["bpBlind", {
@@ -364,7 +367,6 @@ describe("bottom pocket-floor thread milling detection", () => {
       }, /clearance|runout|blind/],
       ["bpWallClose", FLY, /pocket wall|clearance/],
       ["bpNeighbour", FLY, /neighbour|clearance/],
-      ["bpCbore", FLY, /counterbore/],
       ["bothCones", FLYCS, /both|ambiguous/],
       ["internalNoPocket", FLY, /pocket floor|intermediate|internal/],
     ];

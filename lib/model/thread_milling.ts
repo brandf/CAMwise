@@ -38,26 +38,28 @@
 // everywhere (classifier never emits one; generator,
 // synthesis, and sim refuse it by name).
 //
-// Counterbore opening (v428counterborethread): the
-// record carries counterbore_dia_mm/counterbore_depth_mm
-// (measured coaxial flat counterbore over the thread,
-// on the top face, the bottom face with edge="bottom",
-// or in a pocket floor with edge="pocket_floor") +
-// handedness="right" + opening_z_mm (the counterbore
-// floor); depths measure from that floor, layer
-// start_depth is the opening offset (counterbore depth,
-// plus pocket depth in a pocket), and tool reach is
-// priced through the counterbore from the opening face.
-// The groove disc must clear the counterbore wall
-// (counterbore dia >= major + 1 mm) or the helix runout
-// above the floor would cut the wall — a narrower
-// counterbore is hostile everywhere (cannot enter).
-// A counterbore in a bottom pocket floor
-// (edge="bottom_pocket_floor" + counterbore fields) is
-// named not flown everywhere — bottom-pocket-floor
-// counterbore-over-thread is a future slice, and the
-// validator rejects the combination by name so no
-// hostile record can fly it from either setup.
+// Counterbore opening (v428counterborethread top/
+// bottom/pocket floor, v428bottompocketcbore bottom
+// pocket floor): the record carries
+// counterbore_dia_mm/counterbore_depth_mm (measured
+// coaxial flat counterbore over the thread, on the
+// top face, the bottom face with edge="bottom", in
+// a pocket floor with edge="pocket_floor", or in a
+// bottom pocket floor with
+// edge="bottom_pocket_floor") + handedness="right" +
+// opening_z_mm (the counterbore floor/ceiling);
+// depths measure from that plane, layer start_depth
+// is the opening offset (counterbore depth, plus
+// pocket depth in a pocket), and tool reach is
+// priced through the counterbore (and pocket) from
+// the opening-side face. The groove disc must clear
+// the counterbore wall (counterbore dia >= major +
+// 1 mm) or the helix runout past the floor would
+// cut the wall — a narrower counterbore is hostile
+// everywhere (cannot enter). In a pocket floor the
+// recorded pocket wall clearance must also clear
+// the counterbore disc itself, or the counterbore
+// crosses the pocket wall.
 //
 // Pocket-floor opening (v428pocketfloorthread): the
 // record carries edge="pocket_floor" + handedness=
@@ -184,8 +186,9 @@ export interface ThreadMillingRecord {
    * disc must clear its wall (dia >= major + 1). */
   counterbore_dia_mm?: number;
   /** Counterbore depth from its opening face (top face,
-   * bottom face, or pocket floor) to the floor the
-   * thread depths measure from. */
+   * bottom face, pocket floor, or bottom pocket
+   * floor) to the floor/ceiling the thread depths
+   * measure from. */
   counterbore_depth_mm?: number;
 }
 
@@ -420,14 +423,6 @@ export function validateThreadMillingRecord(
     return { error: "counterbore dia/depth must be recorded together" };
   }
   if (cboreDia !== undefined) {
-    if (r.edge === "bottom_pocket_floor") {
-      return {
-        error:
-          `counterbore recorded over a bottom pocket-floor thread — ` +
-          `bottom-pocket-floor counterbore-over-thread is not flown ` +
-          `from either setup; hand tap or re-plan from the STEP`,
-      };
-    }
     if (r.handedness !== "right") {
       return {
         error:
@@ -457,6 +452,16 @@ export function validateThreadMillingRecord(
           `counterbore_depth_mm ${JSON.stringify(cboreDepthRaw)} is not a ` +
           `measured counterbore depth — the holder reach through the ` +
           `counterbore cannot be priced; re-plan from the STEP`,
+      };
+    }
+    if (pocketEdge && finite(cboreDia) &&
+        (r.pocket_wall_clearance_mm as number) < cboreDia / 2 - 0.01) {
+      return {
+        error:
+          `pocket_wall_clearance_mm ${r.pocket_wall_clearance_mm} does not ` +
+          `clear the counterbore disc R${cboreDia / 2} mm to the pocket ` +
+          `wall — pocket-wall clearance short, the counterbore crosses ` +
+          `the pocket wall; move the hole, enlarge the pocket, or hand tap`,
       };
     }
     if (r.countersink_top_dia_mm !== undefined ||

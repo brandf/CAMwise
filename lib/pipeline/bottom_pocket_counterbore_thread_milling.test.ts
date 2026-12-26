@@ -638,7 +638,12 @@ describe("bottom pocket counterbore thread milling e2e", () => {
     expect(ops[tmIdx]!.side).toBe("B");
     expect(profIdx).toBeGreaterThan(tmIdx);
     expect(ops.filter((o) => o.layer.includes("SIDE_B_DRILL_D10")).length).toBe(1);
-    expect(ops.filter((o) => o.layer.includes("SIDE_B_POCKET")).length).toBe(1);
+    expect(ops.filter((o) =>
+      o.operation === "pocket" && o.layer.includes("SIDE_B_POCKET_D")).length)
+      .toBeGreaterThanOrEqual(1);
+    expect(new Set(ops.filter((o) =>
+      o.operation === "pocket" && o.layer.includes("SIDE_B_POCKET_D"))
+      .map((o) => o.layer)).size).toBe(1);
     // Blind depth 3.5 + runout pitch both ends.
     expectRightHandHelix(ops[tmIdx]!, 5.5);
     expect(ops[tmIdx]!.notes.join(" ")).toContain("M6x1.0");
