@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -311,6 +311,11 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config keyhole in
    * classifySolids. */
   keyholeFly?: KeyholeFlyConfig | null;
+  /** Modeled T-slot groove fly (v428tslotgroove): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * tslot in classifySolids. */
+  tslotFly?: TslotFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -13175,6 +13180,748 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled T-slot groove (v428tslotgroove):
+  // opt-in only (config tslot.fly=true; default off
+  // byte-identical). A T-slot groove is a narrow top
+  // slot over a wider undercut with retaining lips both
+  // sides and a modeled entry widening at one end.
+  // Census reads it as a floor-union pocket (pocket-
+  // clearing destroys both lips) or bottom fragments —
+  // here the entry widening/slot/lips/undercut are
+  // MEASURED from the solid faces (slot/undercut end
+  // cylinders sharing the groove end centre, slot/
+  // undercut side walls, entry pad walls + corner
+  // cylinders, lip underside + floor planes) and flown
+  // only with a recorded config/crib T-slot bit whose
+  // cutter dia, neck dia and cutter height match the
+  // measured undercut (tool data never invented). The
+  // entry/slot opening is cleared by a straight tool
+  // on the OPENING outline to the floor (lip strips
+  // both sides stand); the tslot layer then plunges
+  // the cutter in the entry widening, traverses the
+  // centreline at undercut depth, returns and
+  // retracts. A bottom groove flies only side-B in a
+  // ready flip. No tool / mismatch / no entry widening
+  // / small entry / thin or thick lip / narrow slot /
+  // neighbour or profile-edge clearance / merged
+  // opening with no lip are named tslot_not_flown /
+  // tslot_ambiguous with the binding reason + remedy
+  // and the census artifacts stand — never guessed,
+  // never plunged through a lip. A candidate is only a
+  // T-slot groove when an entry pad or a flat closed
+  // groove start measures beside the slot/undercut
+  // walls: a keyhole slot (entry hole, no pad, no flat
+  // start) is not claimed here, and a claimed groove
+  // end is skipped by the keyhole scan below, so the
+  // two never double-fly the same undercut.
+  interface TslotDetection {
+    layerName: string;
+    record: TslotGrooveRecord;
+    dependsOn?: string;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const tslotDetections: TslotDetection[] = [];
+  const tslotClaimedEnds = new Set<string>();
+  if (opts.tslotFly?.fly) {
+    const tsCfg = opts.tslotFly;
+    const tsTol = 0.06;
+    interface TsCyl { cx: number; cy: number; r: number; z0: number; z1: number; span: number }
+    const tsGroups = new Map<string, TsCyl>();
+    for (const c of cylZ) {
+      const key = `${pyRound(c.cx, 2)},${pyRound(c.cy, 2)},${pyRound(c.r, 3)},${pyRound(c.z0, 2)},${pyRound(c.z1, 2)}`;
+      const g = tsGroups.get(key);
+      if (g) g.span += c.span;
+      else tsGroups.set(key, { cx: c.cx, cy: c.cy, r: c.r, z0: c.z0, z1: c.z1, span: c.span });
+    }
+    const tsCyls = [...tsGroups.values()]
+      .filter((c) => c.span > 0.5 && c.span < Math.PI * 2 - 0.2)
+      .sort((a, b) => a.cx - b.cx || a.cy - b.cy || a.r - b.r || a.z0 - b.z0);
+    const tsRemedy =
+      "remedy: record a matching T-slot bit (config " +
+      "tslot.cutter_dia_mm/neck_dia_mm/cutter_height_mm together, or a " +
+      "t-slot in the tool crib), remodel the groove/entry widening to " +
+      "the recorded bit, or hand-cut the T-slot groove with a T-slot " +
+      "bit/router after the CNC cut";
+    const tsSeen = new Set<string>();
+    for (const slotC of tsCyls) {
+      for (const underC of tsCyls) {
+        if (underC === slotC) continue;
+        if (Math.hypot(underC.cx - slotC.cx, underC.cy - slotC.cy) > 0.05) continue;
+        const edge: "top" | "bottom" | null =
+          Math.abs(slotC.z1 - zmax) <= tsTol &&
+          Math.abs(slotC.z0 - underC.z1) <= tsTol &&
+          underC.z0 > zmin + tsTol
+            ? "top"
+            : Math.abs(slotC.z0 - zmin) <= tsTol &&
+                Math.abs(slotC.z1 - underC.z0) <= tsTol &&
+                underC.z1 < zmax - tsTol
+              ? "bottom"
+              : null;
+        if (edge === null) continue;
+        const sx = pyRound(slotC.cx, 3), sy = pyRound(slotC.cy, 3);
+        const seenKey = `${edge},${pyRound(slotC.cx, 2)},${pyRound(slotC.cy, 2)}`;
+        if (tsSeen.has(seenKey)) continue;
+        const floorZ = edge === "top" ? underC.z0 : underC.z1;
+        const lipZ = edge === "top" ? slotC.z0 : slotC.z1;
+        const slotW = pyRound(slotC.r * 2, 3);
+        const underW = pyRound(underC.r * 2, 3);
+        const lip = pyRound(Math.abs(lipZ - (edge === "top" ? zmax : zmin)), 3);
+        const underH = pyRound(Math.abs(underC.z1 - underC.z0), 3);
+        const floorDepth = pyRound(lip + underH, 3);
+        const lipBand: [number, number] = edge === "top"
+          ? [lipZ, zmax] : [zmin, lipZ];
+        const underBand: [number, number] = edge === "top"
+          ? [floorZ, lipZ] : [lipZ, floorZ];
+        const entryBand: [number, number] = edge === "top"
+          ? [floorZ, zmax] : [zmin, floorZ];
+        // Groove axis from a slot side wall: a vertical
+        // plane in the lip band whose distance from the
+        // end centre is the slot radius. Its centre sits
+        // entry-side of the end, which orients u
+        // entry -> end.
+        const slotWall = faces.find((f) => {
+          if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) return false;
+          if (Math.abs(f.bbox.zmin - lipBand[0]) > tsTol ||
+              Math.abs(f.bbox.zmax - lipBand[1]) > tsTol) return false;
+          const nl = Math.hypot(f.normal.x, f.normal.y);
+          if (nl < 0.9) return false;
+          const dist = Math.abs(
+            ((f.center.x - sx) * f.normal.x +
+             (f.center.y - sy) * f.normal.y) / nl);
+          return Math.abs(dist - slotC.r) <= tsTol &&
+            Math.hypot(f.center.x - sx, f.center.y - sy) > slotC.r + 1;
+        });
+        if (!slotWall) continue;
+        const nl0 = Math.hypot(slotWall.normal.x, slotWall.normal.y);
+        let ux = -slotWall.normal.y / nl0;
+        let uy = slotWall.normal.x / nl0;
+        if ((slotWall.center.x - sx) * ux +
+            (slotWall.center.y - sy) * uy > 0) {
+          ux = -ux; uy = -uy;
+        }
+        const nx = -uy, ny = ux;
+        const alongOf = (x: number, y: number): number =>
+          (x - sx) * ux + (y - sy) * uy;
+        const perpOf = (x: number, y: number): number =>
+          (x - sx) * nx + (y - sy) * ny;
+        const faceRange = (f: FaceRec): {
+          a0: number; a1: number; p0: number; p1: number;
+          ac: number; pc: number;
+        } => {
+          const pts: [number, number][] = [
+            [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+            [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+          ];
+          const as = pts.map(([x, y]) => alongOf(x, y));
+          const ps = pts.map(([x, y]) => perpOf(x, y));
+          return {
+            a0: Math.min(...as), a1: Math.max(...as),
+            p0: Math.min(...ps), p1: Math.max(...ps),
+            ac: alongOf(f.center.x, f.center.y),
+            pc: perpOf(f.center.x, f.center.y),
+          };
+        };
+        const verticalPlane = (
+          f: FaceRec, band: [number, number],
+        ): boolean =>
+          f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
+          Math.abs(f.bbox.zmin - band[0]) <= tsTol &&
+          Math.abs(f.bbox.zmax - band[1]) <= tsTol;
+        const normalAlong = (f: FaceRec, vx: number, vy: number): boolean => {
+          const nl = Math.hypot(f.normal.x, f.normal.y);
+          return nl > 0.9 &&
+            Math.abs((f.normal.x * vx + f.normal.y * vy) / nl) > 0.9;
+        };
+        // Entry widening pad: side walls wider than the
+        // undercut spanning floor to opening face, both
+        // sides at one offset and one along-centre.
+        const padWalls = faces
+          .filter((f) => verticalPlane(f, entryBand) && normalAlong(f, nx, ny))
+          .map((f) => ({ f, ...faceRange(f) }))
+          .filter((w) => Math.abs(w.pc) > underC.r + 0.05 && w.ac < -1);
+        let pad: {
+          width: number; length: number; cornerR: number;
+          entryAlong: number;
+        } | null = null;
+        let padAmbiguous = "";
+        for (const neg of padWalls.filter((w) => w.pc < 0)) {
+          for (const pos of padWalls.filter((w) => w.pc > 0)) {
+            if (Math.abs(Math.abs(neg.pc) - Math.abs(pos.pc)) > tsTol) continue;
+            if (Math.abs(neg.ac - pos.ac) > 1) continue;
+            const width = Math.abs(neg.pc) + Math.abs(pos.pc);
+            const entryAlong = (neg.ac + pos.ac) / 2;
+            if (entryAlong > -(underC.r + 1)) continue;
+            // Pad end + shoulder walls (normal along u,
+            // floor..opening): westmost wall inside the
+            // pad width is the pad end, eastmost shoulder
+            // segment beside the slot is the pad's groove-
+            // side edge.
+            const crossWalls = faces
+              .filter((f) => verticalPlane(f, entryBand) && normalAlong(f, ux, uy))
+              .map((f) => ({ f, ...faceRange(f) }))
+              .filter((w) => Math.abs(w.pc) <= width / 2 + tsTol &&
+                w.ac < -0.5);
+            const endWalls = crossWalls.filter((w) => w.ac < entryAlong - 0.5);
+            // The shoulder segment beside the slot is a
+            // lip-band face (below the lip the undercut
+            // void meets the pad, and the corner arc eats
+            // the entry-band segment), so shoulder walls
+            // measure in either band.
+            const shoulderWalls = faces
+              .filter((f) =>
+                (verticalPlane(f, entryBand) || verticalPlane(f, lipBand)) &&
+                normalAlong(f, ux, uy))
+              .map((f) => ({ f, ...faceRange(f) }))
+              .filter((w) => Math.abs(w.pc) <= width / 2 + tsTol &&
+                w.ac > entryAlong + 0.5 && w.ac < -0.5 &&
+                Math.abs(w.pc) > slotC.r - tsTol);
+            if (!endWalls.length || !shoulderWalls.length) {
+              padAmbiguous =
+                "the entry widening side walls measure but its end/" +
+                "shoulder walls do not, so the entry length is ambiguous";
+              continue;
+            }
+            const endAlong = Math.min(...endWalls.map((w) => w.ac));
+            const shoulderAlong = Math.max(...shoulderWalls.map((w) => w.ac));
+            const length = shoulderAlong - endAlong;
+            const centreAlong = (endAlong + shoulderAlong) / 2;
+            if (Math.abs(centreAlong - entryAlong) > 1) {
+              padAmbiguous =
+                "the entry widening end/shoulder walls do not centre " +
+                "on its side walls, so the entry centre is ambiguous";
+              continue;
+            }
+            // Corner radius from corner cylinders inset
+            // from the pad corners (0 = sharp modeled).
+            let cornerR = 0;
+            for (const c of tsCyls) {
+              if (Math.abs(c.z0 - entryBand[0]) > tsTol ||
+                  Math.abs(c.z1 - entryBand[1]) > tsTol) continue;
+              const ca = alongOf(c.cx, c.cy);
+              const cp = perpOf(c.cx, c.cy);
+              const rFromPerp = width / 2 - Math.abs(cp);
+              const rFromAlong = length / 2 - Math.abs(ca - centreAlong);
+              if (Math.abs(rFromPerp - c.r) <= tsTol &&
+                  Math.abs(rFromAlong - c.r) <= tsTol &&
+                  c.r <= Math.min(width, length) / 2 + tsTol) {
+                cornerR = Math.max(cornerR, c.r);
+              }
+            }
+            const cand = {
+              width: pyRound(width, 3),
+              length: pyRound(length, 3),
+              cornerR: pyRound(cornerR, 3),
+              entryAlong: centreAlong,
+            };
+            if (!pad || cand.entryAlong > pad.entryAlong) pad = cand;
+          }
+        }
+        // Flat closed groove start (no entry widening):
+        // perpendicular slot-band + undercut-band walls
+        // at one along position entry-side of the end.
+        let flatStartAlong: number | null = null;
+        if (!pad && !padAmbiguous) {
+          const slotStarts = faces
+            .filter((f) => verticalPlane(f, lipBand) && normalAlong(f, ux, uy))
+            .map((f) => ({ f, ...faceRange(f) }))
+            .filter((w) => w.ac < -(underC.r + 1) &&
+              Math.abs(w.pc) < slotC.r &&
+              w.p1 - w.p0 <= slotW + tsTol);
+          const underStarts = faces
+            .filter((f) => verticalPlane(f, underBand) && normalAlong(f, ux, uy))
+            .map((f) => ({ f, ...faceRange(f) }))
+            .filter((w) => w.ac < -(underC.r + 1) &&
+              Math.abs(w.pc) < underC.r &&
+              w.p1 - w.p0 <= underW + tsTol);
+          for (const s of slotStarts) {
+            if (underStarts.some((w) => Math.abs(w.ac - s.ac) <= tsTol)) {
+              if (flatStartAlong === null || s.ac > flatStartAlong) {
+                flatStartAlong = s.ac;
+              }
+            }
+          }
+        }
+        if (!pad && flatStartAlong === null && !padAmbiguous) {
+          // No entry pad and no flat start: not a T-slot
+          // groove candidate (keyhole/plain ownership).
+          continue;
+        }
+        tsSeen.add(seenKey);
+        tslotClaimedEnds.add(seenKey);
+        const entryAlong = pad ? pad.entryAlong : (flatStartAlong ?? 0);
+        const grooveLen = -entryAlong;
+        const ex = pyRound(sx + ux * entryAlong, 3);
+        const ey = pyRound(sy + uy * entryAlong, 3);
+        const entryW = pad ? pad.width : slotW;
+        const entryL = pad ? pad.length : 0;
+        const measured =
+          `${edge} T-slot groove entry widening ${fmt(entryW)}x` +
+          `${fmt(entryL)} mm at (${fmt(ex)},${fmt(ey)}) slot width ` +
+          `${fmt(slotW)} mm groove length ${fmt(grooveLen)} mm end ` +
+          `(${fmt(sx)},${fmt(sy)}) lip ${fmt(lip)} mm undercut width ` +
+          `${fmt(underW)} mm height ${fmt(underH)} mm floor depth ` +
+          `${fmt(floorDepth)} mm`;
+        const notFlown = (why: string): void => {
+          flags.push(
+            `tslot_not_flown: ${measured} — NOT FLOWN: ${why}; ${tsRemedy}; ` +
+              `the census pocket/profile artifacts stand (pocket-clearing ` +
+              `them would destroy the retaining lips)`,
+          );
+        };
+        if (padAmbiguous && !pad) {
+          flags.push(
+            `tslot_ambiguous: ${measured} — ${padAmbiguous}; no tslot ` +
+              `layer proposed (named, not guessed); ${tsRemedy}`,
+          );
+          continue;
+        }
+        if (grooveLen <= underC.r + 1) {
+          flags.push(
+            `tslot_ambiguous: ${measured} — groove end centre is inside ` +
+              `the entry widening, so the groove centreline is ambiguous; ` +
+              `no tslot layer proposed (named, not guessed); ${tsRemedy}`,
+          );
+          continue;
+        }
+        if (pad && pad.width / 2 - pad.cornerR < slotC.r - tsTol) {
+          flags.push(
+            `tslot_ambiguous: ${measured} — entry corner radius ` +
+              `${fmt(pad.cornerR)} mm leaves no straight entry edge ` +
+              `beside the slot, so the opening outline is ambiguous; ` +
+              `no tslot layer proposed (named, not guessed); ${tsRemedy}`,
+          );
+          continue;
+        }
+        // Side walls + lip/floor planes must measure as
+        // modeled, or the candidate is not a T-slot.
+        const wallAt = (
+          offset: number, band: [number, number], sign: number,
+        ): boolean =>
+          faces.some((f) => {
+            if (!verticalPlane(f, band) || !normalAlong(f, nx, ny)) return false;
+            const r = faceRange(f);
+            return Math.abs(r.pc - sign * offset) <= tsTol &&
+              r.ac > entryAlong - entryL / 2 - 1 && r.ac < underC.r;
+          });
+        const wallsOk =
+          wallAt(slotC.r, lipBand, 1) && wallAt(slotC.r, lipBand, -1) &&
+          wallAt(underC.r, underBand, 1) && wallAt(underC.r, underBand, -1);
+        const planeAt = (z: number, nzSign: number): FaceRec | undefined =>
+          planarZ.find(({ z: fz, face }) =>
+            Math.abs(fz - z) <= tsTol &&
+            Math.sign(face.normal.z) === nzSign &&
+            face.bbox.xmin <= Math.max(ex, sx) + underC.r &&
+            face.bbox.xmax >= Math.min(ex, sx) - underC.r &&
+            face.bbox.ymin <= Math.max(ey, sy) + underC.r &&
+            face.bbox.ymax >= Math.min(ey, sy) - underC.r)?.face;
+        const lipFace = planeAt(lipZ, edge === "top" ? -1 : 1);
+        const floorFace = planeAt(floorZ, edge === "top" ? 1 : -1);
+        if (!wallsOk || !lipFace || !floorFace) {
+          flags.push(
+            `tslot_ambiguous: ${measured} — the slot/undercut side ` +
+              `walls or lip/floor planes do not measure as a T-slot ` +
+              `groove (walls ${wallsOk ? "ok" : "missing"}, lip plane ` +
+              `${lipFace ? "ok" : "missing"}, floor plane ` +
+              `${floorFace ? "ok" : "missing"}), so the opening is ` +
+              `ambiguous; no tslot layer proposed (named, not ` +
+              `guessed); ${tsRemedy}`,
+          );
+          continue;
+        }
+        if (underW <= slotW + 0.01) {
+          flags.push(
+            `tslot_ambiguous: ${measured} — merged opening: the slot ` +
+              `width ${fmt(slotW)} mm is not narrower than the undercut ` +
+              `width ${fmt(underW)} mm, so there are no retaining lips ` +
+              `for a bolt head to capture behind; no tslot layer ` +
+              `proposed (named, not guessed); ${tsRemedy}`,
+          );
+          continue;
+        }
+        if (!pad) {
+          notFlown(
+            "no entry widening: the groove start is a flat closed end " +
+              "with no modeled entry/widening the cutter can plunge " +
+              "through — plunging at the slot end would cut through " +
+              "both retaining lips; remodel an entry widening at one " +
+              "groove end",
+          );
+          continue;
+        }
+        const hostPocket = pockets.find((p) =>
+          !p.suppressed && p.poly.length &&
+          Math.abs(p.z - floorZ) > tsTol &&
+          p.depth < floorDepth - tsTol &&
+          pointInPolygon(ex, ey, p.poly));
+        if (hostPocket) {
+          notFlown(
+            `the entry opens in the ${pocketLayerName(hostPocket)} ` +
+              `pocket floor (depth ${fmt(hostPocket.depth)} mm), not the ` +
+              `${edge} face — pocket-floor T-slot grooves are not flown`,
+          );
+          continue;
+        }
+        // Recorded tool: config bit wins, else a crib
+        // t-slot. Never invented.
+        interface TsTool {
+          cutter: number; neck: number; height: number;
+          neckLength?: number; source: string;
+        }
+        let tsTool: TsTool | null = null;
+        if (tsCfg.cutter_dia_mm !== undefined &&
+            tsCfg.neck_dia_mm !== undefined &&
+            tsCfg.cutter_height_mm !== undefined) {
+          tsTool = {
+            cutter: tsCfg.cutter_dia_mm,
+            neck: tsCfg.neck_dia_mm,
+            height: tsCfg.cutter_height_mm,
+            ...(tsCfg.neck_length_mm !== undefined
+              ? { neckLength: tsCfg.neck_length_mm } : {}),
+            source: "config tslot bit",
+          };
+        } else {
+          const cribSlots = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "t-slot")
+            .sort((a, b) => a.id.localeCompare(b.id));
+          const match = cribSlots.find((t) =>
+            Math.abs(t.dia_mm - underW) <= TSLOT_MATCH_TOL_MM &&
+            Math.abs((t.head_height_mm ?? -1) - underH) <= TSLOT_MATCH_TOL_MM &&
+            (t.head_bottom_mm ?? -1) === 0);
+          const chosen = match ?? cribSlots[0];
+          if (chosen) {
+            if ((chosen.head_bottom_mm ?? 0) !== 0) {
+              notFlown(
+                `crib t-slot ${chosen.id} head bottom ` +
+                  `${fmt(chosen.head_bottom_mm ?? 0)} mm is raised above ` +
+                  `the tip — a T-slot cutter must sit at the tip ` +
+                  `(head_bottom_mm 0) or the tip would gouge the floor`,
+              );
+              continue;
+            }
+            tsTool = {
+              cutter: chosen.dia_mm,
+              neck: chosen.neck_dia_mm ?? 0,
+              height: chosen.head_height_mm ?? 0,
+              ...(chosen.neck_length_mm != null
+                ? { neckLength: chosen.neck_length_mm } : {}),
+              source: `tool crib ${chosen.id}`,
+            };
+          }
+        }
+        if (!tsTool) {
+          notFlown(
+            "no recorded T-slot bit: config names no " +
+              "cutter_dia_mm/neck_dia_mm/cutter_height_mm and the tool " +
+              "crib records no t-slot — tool data is never invented",
+          );
+          continue;
+        }
+        const record: TslotGrooveRecord = {
+          entry_centre_mm: [ex, ey],
+          entry_width_mm: entryW,
+          entry_length_mm: entryL,
+          entry_corner_radius_mm: pad.cornerR,
+          groove_end_mm: [sx, sy],
+          slot_width_mm: slotW,
+          groove_length_mm: pyRound(grooveLen, 3),
+          lip_thickness_mm: lip,
+          undercut_width_mm: underW,
+          undercut_height_mm: underH,
+          floor_depth_mm: floorDepth,
+          tool_cutter_dia_mm: tsTool.cutter,
+          tool_neck_dia_mm: tsTool.neck,
+          tool_cutter_height_mm: tsTool.height,
+          ...(tsTool.neckLength !== undefined
+            ? { tool_neck_length_mm: tsTool.neckLength } : {}),
+          tool_source: tsTool.source,
+          ...(edge === "bottom"
+            ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+            : {}),
+        };
+        const validated = validateTslotGrooveRecord(record);
+        if ("error" in validated) {
+          notFlown(validated.error);
+          continue;
+        }
+        const segDist = (px: number, py: number): number =>
+          tslotCentrelineDistanceMm(record, px, py);
+        const inPad = (px: number, py: number): boolean => {
+          const a = (px - ex) * ux + (py - ey) * uy;
+          const p = (px - ex) * nx + (py - ey) * ny;
+          return Math.abs(a) <= entryL / 2 + tsTol &&
+            Math.abs(p) <= entryW / 2 + tsTol;
+        };
+        const neighbourHole = holes.find((h) =>
+          segDist(h.cx, h.cy) < underC.r + h.dia / 2 + 0.5);
+        if (neighbourHole) {
+          notFlown(
+            `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+              `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+              `intersects the undercut capsule (centreline distance ` +
+              `${fmt(segDist(neighbourHole.cx, neighbourHole.cy))} mm < ` +
+              `undercut radius ${fmt(underC.r)} + hole radius ` +
+              `${fmt(neighbourHole.dia / 2)} + 0.5 mm clearance) — ` +
+              `the traverse would break into the neighbour`,
+          );
+          continue;
+        }
+        const neighbourTs = tslotDetections.find((det) => {
+          const o = det.record;
+          return segDist(o.entry_centre_mm[0], o.entry_centre_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5 ||
+            segDist(o.groove_end_mm[0], o.groove_end_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5;
+        });
+        if (neighbourTs) {
+          notFlown(
+            `neighbour T-slot groove ${neighbourTs.layerName} undercut ` +
+              `capsule intersects this undercut — the traverses ` +
+              `would break into each other`,
+          );
+          continue;
+        }
+        if (profilePoly.length) {
+          let edgeClear = Infinity;
+          for (const p of profilePoly) {
+            const a = (p.x - ex) * ux + (p.y - ey) * uy;
+            const q = (p.x - ex) * nx + (p.y - ey) * ny;
+            const padDist = Math.hypot(
+              Math.max(Math.abs(a) - entryL / 2, 0),
+              Math.max(Math.abs(q) - entryW / 2, 0),
+            );
+            edgeClear = Math.min(
+              edgeClear,
+              segDist(p.x, p.y) - underC.r,
+              padDist,
+            );
+          }
+          if (edgeClear < 1.5) {
+            notFlown(
+              `profile edge clearance ${fmt(edgeClear)} mm is below ` +
+                `1.5 mm — the undercut/entry widening would break out ` +
+                `of the part edge or leave no retaining wall`,
+            );
+            continue;
+          }
+        }
+        // Analytic outlines: opening (entry pad union
+        // slot capsule) and undercut capsule.
+        const thetaDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
+        const ptAt = (along: number, perp: number): Pt => ({
+          x: ex + along * ux + perp * nx,
+          y: ey + along * uy + perp * ny,
+        });
+        const a0 = -entryL / 2, a1 = entryL / 2;
+        const w2 = entryW / 2, cr = pad.cornerR;
+        const line = (
+          al0: number, p0: number, al1: number, p1: number,
+        ): ClassSeg => ({ kind: "line", p1: ptAt(al0, p0), p2: ptAt(al1, p1) });
+        const arc = (
+          al: number, p: number, r: number, l0: number, l1: number,
+        ): ClassSeg => ({
+          kind: "arc", c: ptAt(al, p), r,
+          a0: thetaDeg + l0, a1: thetaDeg + l1,
+        });
+        const openingSegs: ClassSeg[] = cr > 0.01
+          ? [
+              line(a0 + cr, -w2, a1 - cr, -w2),
+              arc(a1 - cr, -w2 + cr, cr, -90, 0),
+              line(a1, -w2 + cr, a1, -slotC.r),
+              line(a1, -slotC.r, grooveLen, -slotC.r),
+              arc(grooveLen, 0, slotC.r, -90, 90),
+              line(grooveLen, slotC.r, a1, slotC.r),
+              line(a1, slotC.r, a1, w2 - cr),
+              arc(a1 - cr, w2 - cr, cr, 0, 90),
+              line(a1 - cr, w2, a0 + cr, w2),
+              arc(a0 + cr, w2 - cr, cr, 90, 180),
+              line(a0, w2 - cr, a0, -w2 + cr),
+              arc(a0 + cr, -w2 + cr, cr, 180, 270),
+            ]
+          : [
+              line(a0, -w2, a1, -w2),
+              line(a1, -w2, a1, -slotC.r),
+              line(a1, -slotC.r, grooveLen, -slotC.r),
+              arc(grooveLen, 0, slotC.r, -90, 90),
+              line(grooveLen, slotC.r, a1, slotC.r),
+              line(a1, slotC.r, a1, w2),
+              line(a1, w2, a0, w2),
+              line(a0, w2, a0, -w2),
+            ];
+        const capsuleSegs: ClassSeg[] = [
+          arc(0, 0, underC.r, 90, 270),
+          line(0, -underC.r, grooveLen, -underC.r),
+          arc(grooveLen, 0, underC.r, -90, 90),
+          line(grooveLen, underC.r, 0, underC.r),
+        ];
+        const sampleSegs = (segs: ClassSeg[]): Pt[] => {
+          const out: Pt[] = [];
+          for (const s of segs) {
+            if (s.kind === "line") out.push(s.p1);
+            else if (s.kind === "arc") {
+              const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+              const steps = Math.max(4, Math.ceil(sweep / 10));
+              for (let i = 0; i < steps; i++) {
+                const a = ((s.a0 + (sweep * i) / steps) * Math.PI) / 180;
+                out.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+              }
+            }
+          }
+          return out;
+        };
+        const openingPoly = sampleSegs(openingSegs);
+        const capsulePoly = sampleSegs(capsuleSegs);
+        const tsBase =
+          `TSLOT${edge === "bottom" ? "_SIDE_B" : ""}` +
+          `_D${fmt(underW)}_L${fmt(grooveLen)}`;
+        const tsSame = tslotDetections.filter(
+          (d) => d.layerName === tsBase ||
+            d.layerName.startsWith(`${tsBase}_`)).length;
+        const layerName = tsSame === 0 ? tsBase : `${tsBase}_${tsSame + 1}`;
+        const bboxPts = [
+          ...capsulePoly, ...openingPoly,
+        ];
+        const grooveBbox: [number, number, number, number] = [
+          Math.min(...bboxPts.map((p) => p.x)),
+          Math.min(...bboxPts.map((p) => p.y)),
+          Math.max(...bboxPts.map((p) => p.x)),
+          Math.max(...bboxPts.map((p) => p.y)),
+        ];
+        const spatial = (p: PocketRec): boolean =>
+          p.poly.length > 0 &&
+          (pointInPolygon(ex, ey, p.poly) ||
+           pointInPolygon(sx, sy, p.poly) ||
+           segDist(p.face.center.x, p.face.center.y) <= underC.r + 1 ||
+           inPad(p.face.center.x, p.face.center.y) ||
+           p.poly.some((q) => segDist(q.x, q.y) <= underC.r + 0.5 ||
+             inPad(q.x, q.y)));
+        const removedBottom: BottomFeature[] = [];
+        let dependsOn: string | undefined;
+        if (edge === "top") {
+          for (let i = pockets.length - 1; i >= 0; i--) {
+            const p = pockets[i]!;
+            if (Math.abs(p.z - floorZ) <= tsTol && spatial(p)) {
+              pockets.splice(i, 1);
+            }
+          }
+          const synth: PocketRec = {
+            z: floorZ,
+            depth: floorDepth,
+            face: floorFace,
+            segs: openingSegs,
+            poly: openingPoly,
+            inner: [],
+            innerPolys: [],
+            start: 0,
+            parent: null,
+            cut: floorDepth,
+            suppressed: false,
+          };
+          pockets.push(synth);
+          dependsOn = pocketLayerName(synth);
+        } else {
+          // Top artifacts: the lip band read from the top
+          // as a pocket floor at lipZ, and floor fragments
+          // at floorZ — both inside the groove spatial
+          // footprint are census artifacts, not pockets
+          // to clear from side A (that destroys the lips).
+          for (let i = pockets.length - 1; i >= 0; i--) {
+            const p = pockets[i]!;
+            if (p.z >= lipZ - tsTol && p.z <= floorZ + tsTol && spatial(p)) {
+              pockets.splice(i, 1);
+            }
+          }
+          for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+            const bf = bottomFeatures[i]!;
+            if (bf.type !== "pocket") continue;
+            const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+            const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
+            const overlaps =
+              fx0 <= grooveBbox[2] && fx1 >= grooveBbox[0] &&
+              fy0 <= grooveBbox[3] && fy1 >= grooveBbox[1];
+            if (overlaps &&
+                (segDist(cx, cy) <= underC.r + 1 || inPad(cx, cy) ||
+                 Math.abs(bf.floor_z_mm - floorZ) <= tsTol)) {
+              removedBottom.push(bf);
+              bottomFeatures.splice(i, 1);
+            }
+          }
+          const oxs = openingPoly.map((p) => p.x);
+          const oys = openingPoly.map((p) => p.y);
+          bottomFeatures.push({
+            type: "pocket",
+            side: "bottom",
+            footprint_mm: [
+              pyRound(Math.min(...oxs), 3), pyRound(Math.min(...oys), 3),
+              pyRound(Math.max(...oxs), 3), pyRound(Math.max(...oys), 3),
+            ],
+            depth_mm: floorDepth,
+            floor_z_mm: pyRound(floorZ, 3),
+            area_mm2: pyRound(Math.abs(polyArea(openingPoly)), 3),
+            min_width_mm: slotW,
+            outline_mm: {
+              outer: openingPoly.map(
+                (p) => [pyRound(p.x, 3), pyRound(p.y, 3)] as [number, number]),
+              inners: [],
+            },
+          });
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          const f = flags[i]!;
+          const foot = /footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+            .exec(f);
+          const footCentreInGroove = foot !== null && (() => {
+            const cx = (Number(foot[1]) + Number(foot[3])) / 2;
+            const cy = (Number(foot[2]) + Number(foot[4])) / 2;
+            return segDist(cx, cy) <= underC.r + 2 || inPad(cx, cy);
+          })();
+          const cylCentre = /centre \((-?[\d.]+),(-?[\d.]+)\)/.exec(f);
+          if ((f.startsWith("POCKET NOT FROM TOP (UNDERCUT CEILING") &&
+              (f.includes(`ceiling Z ${fmt(lipZ)}`) ||
+               f.includes(`ceiling Z ${fmt(floorZ)}`)) &&
+              footCentreInGroove) ||
+              (edge === "bottom" &&
+               f.startsWith("POCKET NOT FROM TOP") &&
+               footCentreInGroove &&
+               removedBottom.some((bf) =>
+                 f.includes(
+                   `footprint (${fmt(bf.footprint_mm[0])},${fmt(bf.footprint_mm[1])})..` +
+                   `(${fmt(bf.footprint_mm[2])},${fmt(bf.footprint_mm[3])})`)))) {
+            flags.splice(i, 1);
+          } else if (f.startsWith("PARTIAL CYLINDER") && cylCentre &&
+              ((Math.abs(Number(cylCentre[1]) - sx) <= tsTol &&
+                Math.abs(Number(cylCentre[2]) - sy) <= tsTol) ||
+               inPad(Number(cylCentre[1]), Number(cylCentre[2])))) {
+            flags.splice(i, 1);
+          }
+        }
+        tslotDetections.push({
+          layerName,
+          record,
+          ...(dependsOn ? { dependsOn } : {}),
+          segs: capsuleSegs,
+          poly: capsulePoly,
+          bbox: grooveBbox,
+        });
+        flags.push(
+          `tslot_detected: ${layerName} ${measured} — flies the ` +
+            `recorded ${tsTool.source} cutter D${fmt(tsTool.cutter)} ` +
+            `neck D${fmt(tsTool.neck)} cutter height ` +
+            `${fmt(tsTool.height)} mm: entry/slot opening cleared on ` +
+            `the opening outline to the floor (lip strips both sides ` +
+            `stand), then entry plunge + groove traverse at undercut ` +
+            `depth + return, retaining lips preserved` +
+            (edge === "bottom"
+              ? `; bottom T-slot groove flies side-B in a ready flip ` +
+                `after the side-B entry/slot pocket, before the ` +
+                `side-B profile`
+              : `; after the entry/slot pocket, before the profile`),
+        );
+      }
+    }
+  }
+
   // ---- modeled keyhole hanging slot (v428keyholeslot,
   // pocket-floor v428pocketfloorkeyhole):
   // opt-in only (config keyhole.fly=true; default off
@@ -13274,6 +14021,9 @@ async function classifySolid(
           : 0;
         const seenKey = `${edge},${pyRound(slotC.cx, 2)},${pyRound(slotC.cy, 2)}`;
         if (khSeen.has(seenKey)) continue;
+        // A groove end claimed by the T-slot scan above
+        // is never double-flown as a keyhole.
+        if (tslotClaimedEnds.has(seenKey)) continue;
         // Entry cylinder: distinct centre, wider than the
         // slot, spanning floor to opening face/pocket
         // floor.
@@ -13703,6 +14453,21 @@ async function classifySolid(
             );
             continue;
           }
+        }
+        const neighbourTsKh = tslotDetections.find((det) => {
+          const o = det.record;
+          return segDist(o.entry_centre_mm[0], o.entry_centre_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5 ||
+            segDist(o.groove_end_mm[0], o.groove_end_mm[1]) <
+              underC.r + o.undercut_width_mm / 2 + 0.5;
+        });
+        if (neighbourTsKh) {
+          notFlown(
+            `neighbour T-slot groove ${neighbourTsKh.layerName} ` +
+              `undercut capsule intersects this undercut — the ` +
+              `traverses would break into each other`,
+          );
+          continue;
         }
         if (profilePoly.length) {
           let edgeClear = Infinity;
@@ -21119,6 +21884,46 @@ async function classifySolid(
     );
   }
 
+  // T-slot layers (v428tslotgroove): undercut capsule
+  // outline + entry centre; the generator plunges the
+  // recorded T-slot bit in the entry widening and
+  // traverses the groove centreline at undercut depth
+  // after the entry/slot pocket, before the profile —
+  // a bottom layer mirrored in the side-B flip setup.
+  // Each groove is its own layer (the record carries
+  // absolute entry/end centres).
+  for (const det of tslotDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "tslot",
+      0,
+      rec.floor_depth_mm,
+      det.segs,
+      {
+        centre: rec.entry_centre_mm,
+        diameter: pyRound(rec.entry_width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.floor_depth_mm
+            : zmax - rec.floor_depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.floor_depth_mm, 3),
+        ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.undercut_width_mm, 3),
+          depth_mm: pyRound(rec.floor_depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          tslot: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -22681,6 +23486,7 @@ export async function classifySolids(
     threadMilling: opts.threadMilling ?? config.thread_milling ?? null,
     engravingFly: opts.engravingFly ?? config.engraving_fly ?? null,
     keyholeFly: opts.keyholeFly ?? config.keyhole_fly ?? null,
+    tslotFly: opts.tslotFly ?? config.tslot_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -791,6 +791,7 @@ const THREAD_MILLING_KEYS = new Set([
 ]);
 const ENGRAVING_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "ball_dia_mm", "endmill_dia_mm"]);
 const KEYHOLE_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
+const TSLOT_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1534,7 +1535,7 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
-    } else if (key === "keyhole") {
+    } else if (key === "keyhole" || key === "tslot") {
       // Modeled keyhole slot fly (v428keyholeslot):
       // opt-in only, sibling of engraving. false = off;
       // an object must name fly true/false; a config
@@ -1546,41 +1547,41 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       if (value !== false) {
         if (!isObj(value)) {
           configFail(
-            `${where}: keyhole_invalid: 'keyhole' must be false or an object {fly, cutter_dia_mm?, neck_dia_mm?, cutter_height_mm?, neck_length_mm?}, got ${JSON.stringify(value)}`,
+            `${where}: ${key}_invalid: '${key}' must be false or an object {fly, cutter_dia_mm?, neck_dia_mm?, cutter_height_mm?, neck_length_mm?}, got ${JSON.stringify(value)}`,
           );
         }
-        checkKeys(value, KEYHOLE_KEYS, new Set(["fly"]), `${where}: keyhole`);
+        checkKeys(value, key === "keyhole" ? KEYHOLE_KEYS : TSLOT_KEYS, new Set(["fly"]), `${where}: ${key}`);
         if (typeof value["fly"] !== "boolean") {
           configFail(
-            `${where}: keyhole_fly_invalid: 'keyhole.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+            `${where}: ${key}_fly_invalid: '${key}.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
           );
         }
         const toolKeys = ["cutter_dia_mm", "neck_dia_mm", "cutter_height_mm"]
           .filter((k) => k in value);
         if (toolKeys.length !== 0 && toolKeys.length !== 3) {
           configFail(
-            `${where}: keyhole_tool_incomplete: 'keyhole.cutter_dia_mm', 'neck_dia_mm' and 'cutter_height_mm' must be named together (a half-named keyhole bit would invent tool data)`,
+            `${where}: ${key}_tool_incomplete: '${key}.cutter_dia_mm', 'neck_dia_mm' and 'cutter_height_mm' must be named together (a half-named ${key} bit would invent tool data)`,
           );
         }
         for (const k of toolKeys) {
           const t = value[k];
           if (!isNum(t) || t <= 0 || t > 1000) {
             configFail(
-              `${where}: keyhole_tool_invalid: 'keyhole.${k}' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+              `${where}: ${key}_tool_invalid: '${key}.${k}' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
             );
           }
         }
         if (toolKeys.length === 3 &&
             (value["cutter_dia_mm"] as number) <= (value["neck_dia_mm"] as number)) {
           configFail(
-            `${where}: keyhole_tool_invalid: 'keyhole.cutter_dia_mm' must exceed 'keyhole.neck_dia_mm' (a keyhole cutter is wider than its neck), got cutter ${JSON.stringify(value["cutter_dia_mm"])} neck ${JSON.stringify(value["neck_dia_mm"])}`,
+            `${where}: ${key}_tool_invalid: '${key}.cutter_dia_mm' must exceed '${key}.neck_dia_mm' (a ${key} cutter is wider than its neck), got cutter ${JSON.stringify(value["cutter_dia_mm"])} neck ${JSON.stringify(value["neck_dia_mm"])}`,
           );
         }
         if ("neck_length_mm" in value) {
           const t = value["neck_length_mm"];
           if (!isNum(t) || t <= 0 || t > 1000) {
             configFail(
-              `${where}: keyhole_neck_length_invalid: 'keyhole.neck_length_mm' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
+              `${where}: ${key}_neck_length_invalid: '${key}.neck_length_mm' must be a number in (0, 1000], got ${JSON.stringify(t)}`,
             );
           }
         }
@@ -1810,6 +1811,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["keyhole"] !== undefined) {
     config.keyhole = validated["keyhole"] as RunConfig["keyhole"];
+  }
+  if (validated["tslot"] !== undefined) {
+    config.tslot = validated["tslot"] as RunConfig["tslot"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2170,6 +2174,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.keyhole.fly
   ) {
     base.keyhole_fly = { ...prefs.keyhole };
+  }
+  // Modeled T-slot groove fly (v428tslotgroove): same
+  // opt-in resolution as keyhole — config file wins
+  // over preferences, absent carries no key.
+  const fileTslot = file?.tslot;
+  if (fileTslot !== undefined) {
+    if (fileTslot !== false && fileTslot.fly) {
+      base.tslot_fly = { ...fileTslot };
+    }
+  } else if (
+    prefs?.tslot !== undefined &&
+    prefs.tslot !== false &&
+    prefs.tslot.fly
+  ) {
+    base.tslot_fly = { ...prefs.tslot };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

@@ -231,6 +231,30 @@ export interface KeyholeFlyConfig {
   neck_length_mm?: number;
 }
 
+/** Modeled T-slot groove fly (v428tslotgroove):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the slot/undercut read as pocket/
+ * profile geometry and the retaining lips are pocket-
+ * cleared or unnamed post work). fly=true asks the
+ * classifier to measure the modeled T-slot groove
+ * (entry widening, narrow top slot, undercut lips)
+ * from the solid and fly it with a recorded T-slot
+ * bit whose cutter dia, neck dia and cutter height
+ * match the measured undercut: name it here
+ * (cutter_dia_mm + neck_dia_mm + cutter_height_mm
+ * together, neck_length_mm optional recorded neck
+ * length the lip must fit) or record a t-slot in the
+ * tool crib; with neither matching, the groove is
+ * named tslot_not_flown and its census artifacts
+ * stand. Tool data is NEVER invented. */
+export interface TslotFlyConfig {
+  fly: boolean;
+  cutter_dia_mm?: number;
+  neck_dia_mm?: number;
+  cutter_height_mm?: number;
+  neck_length_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -517,6 +541,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib keyhole bit. */
   keyhole?: KeyholeFlyConfig | false;
+  /** Modeled T-slot groove fly opt-in
+   * (v428tslotgroove): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib T-slot bit. */
+  tslot?: TslotFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -757,6 +786,10 @@ export interface RunConfig {
    * (v428keyholeslot), same shape as
    * Preferences.keyhole. */
   keyhole?: KeyholeFlyConfig | false;
+  /** Modeled T-slot groove fly opt-in
+   * (v428tslotgroove), same shape as
+   * Preferences.tslot. */
+  tslot?: TslotFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -878,6 +911,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   keyhole_fly?: KeyholeFlyConfig;
+  /** Modeled T-slot groove fly (v428tslotgroove):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  tslot_fly?: TslotFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -243,6 +243,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile keyhole record: the sim fails
    * the layer by this name, never guesses. */
   keyhole_hostile?: string;
+  /** Modeled T-slot groove (v428tslotgroove): the
+   * validated measured record on a tslot layer,
+   * entry/end centres mirrored into the flipped frame
+   * for a bottom groove on side B. The sim declares
+   * exactly the undercut capsule band as intended
+   * removal; the lips above it stay intended material. */
+  tslot?: TslotGrooveRecord;
+  /** Present-but-hostile tslot record: the sim fails
+   * the layer by this name, never guesses. */
+  tslot_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -529,7 +539,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && jl.operation === "keyhole" && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -605,6 +615,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       };
       thread_milling?: unknown;
       keyhole?: unknown;
+      tslot?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -1174,6 +1185,54 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         keyholeRec = checked.record;
       }
     }
+    // T-slot validation (v428tslotgroove): same form
+    // as keyhole above — shared record validation plus
+    // layer depths, edge/setup pairing, bottom record
+    // mirrored into the flipped frame; hostile stands
+    // as tslot_hostile so the sim fails by name.
+    let tslotRec: TslotGrooveRecord | undefined;
+    let tslotHostile: string | undefined;
+    if (jl.operation === "tslot") {
+      const checked = validateTslotGrooveRecord(est?.tslot);
+      if ("error" in checked) {
+        tslotHostile = `tslot_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.floor_depth_mm) > 0.01) {
+        tslotHostile =
+          `tslot_record_missing: tslot layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record floor ` +
+          `depth ${checked.record.floor_depth_mm} mm — refusing to ` +
+          "declare a guessed undercut";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        tslotHostile =
+          `tslot_record_missing: tslot layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom T-slot groove flies only in the ` +
+          "side-B flip setup and a top groove only from side A; " +
+          "refusing to declare an undercut in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        tslotHostile =
+          "tslot_record_missing: bottom tslot layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        tslotRec = {
+          ...checked.record,
+          entry_centre_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.entry_centre_mm[0],
+            checked.record.entry_centre_mm[1],
+          ),
+          groove_end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.groove_end_mm[0],
+            checked.record.groove_end_mm[1],
+          ),
+        };
+      } else {
+        tslotRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1195,6 +1254,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(engravingHostile ? { engraving_hostile: engravingHostile } : {}),
       ...(keyholeRec ? { keyhole: keyholeRec } : {}),
       ...(keyholeHostile ? { keyhole_hostile: keyholeHostile } : {}),
+      ...(tslotRec ? { tslot: tslotRec } : {}),
+      ...(tslotHostile ? { tslot_hostile: tslotHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

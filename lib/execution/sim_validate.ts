@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2138,7 +2138,7 @@ export function buildStockOverlay(
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
-    } else if (l.operation === "keyhole") {
+    } else if (l.operation === "keyhole" || l.operation === "tslot") {
       // Keyhole slot (v428keyholeslot): exactly the
       // validated undercut capsule band from the
       // measured record — never the moves. Top /
@@ -2152,7 +2152,7 @@ export function buildStockOverlay(
       // entry/slot opening column is the preceding
       // pocket's void. No record = no void: the flown
       // undercut then reads as unexpected removal.
-      const rec = l.keyhole;
+      const rec = l.operation === "tslot" ? l.tslot : l.keyhole;
       if (rec) {
         const bottomVoid =
           (rec.edge === "bottom" ||
@@ -2165,10 +2165,11 @@ export function buildStockOverlay(
           ? l.z_top_mm
           : l.z_top_mm - rec.lip_thickness_mm;
         const underR = rec.undercut_width_mm / 2;
-        const minX = Math.min(rec.entry_centre_mm[0], rec.slot_end_mm[0]) - underR;
-        const maxX = Math.max(rec.entry_centre_mm[0], rec.slot_end_mm[0]) + underR;
-        const minY = Math.min(rec.entry_centre_mm[1], rec.slot_end_mm[1]) - underR;
-        const maxY = Math.max(rec.entry_centre_mm[1], rec.slot_end_mm[1]) + underR;
+        const endMm = l.operation === "tslot" ? (rec as { groove_end_mm: [number, number] }).groove_end_mm : (rec as { slot_end_mm: [number, number] }).slot_end_mm;
+        const minX = Math.min(rec.entry_centre_mm[0], endMm[0]) - underR;
+        const maxX = Math.max(rec.entry_centre_mm[0], endMm[0]) + underR;
+        const minY = Math.min(rec.entry_centre_mm[1], endMm[1]) - underR;
+        const maxY = Math.max(rec.entry_centre_mm[1], endMm[1]) + underR;
         const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
         const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
         const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
@@ -2177,7 +2178,9 @@ export function buildStockOverlay(
           const cy = y0 + (j + 0.5) * pitchMm;
           for (let i = vi0; i <= vi1; i++) {
             const cx = x0 + (i + 0.5) * pitchMm;
-            if (keyholeCentrelineDistanceMm(rec, cx, cy) <= underR) {
+            if ((l.operation === "tslot"
+                ? tslotCentrelineDistanceMm(rec as never, cx, cy)
+                : keyholeCentrelineDistanceMm(rec as never, cx, cy)) <= underR) {
               m[j * nx + i] = 1;
             }
           }

@@ -31,6 +31,7 @@ import type { ToolDefaultsSource, ToolHolder } from "./tool_crib.ts";
 import type { FeedsDerivation } from "./feeds_speeds.ts";
 import type { ThreadMillingRecord } from "./thread_milling.ts";
 import type { KeyholeSlotRecord } from "./keyhole_slot.ts";
+import type { TslotGrooveRecord } from "./tslot_groove.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -341,7 +342,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2843,6 +2844,17 @@ export interface LayerEstimate {
    * are the entry centres. Absent on every other
    * layer. */
   keyhole?: KeyholeSlotRecord;
+  /** Modeled T-slot groove (v428tslotgroove):
+   * present only on a TSLOT layer the opt-in
+   * classifier emitted — measured entry widening/
+   * slot/lips/undercut/floor and the recorded
+   * config/crib T-slot bit (cutter/neck/height,
+   * never invented); a bottom record carries
+   * edge="bottom" + opening_z_mm and flies only
+   * side-B. The layer loops are the undercut capsule
+   * outline; centres are the entry centres. Absent
+   * on every other layer. */
+  tslot?: TslotGrooveRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the

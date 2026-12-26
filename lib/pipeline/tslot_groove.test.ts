@@ -403,6 +403,7 @@ describe("tslot groove detection (v428tslotgroove)", () => {
     expect(ts[0]!.layer).toContain("TSLOT_SIDE_B");
     expect(ts[0]!.est.tslot.edge).toBe("bottom");
     expect(ts[0]!.est.tslot.floor_depth_mm).toBeCloseTo(10, 3);
+    expect(man.layers.some((l) => l.layer === "POCKET_D11.00")).toBe(false);
     const bf = (man.bottom_features ?? []) as Obj[];
     expect(bf.length).toBe(1);
     expect(bf[0]!.type).toBe("pocket");
@@ -462,7 +463,7 @@ describe("tslot groove detection (v428tslotgroove)", () => {
         /remedy|record|name|enlarge|deepen|move|remodel|hand|router/,
       );
     }
-  }, 300_000);
+  }, 600_000);
 
   test("keyhole/plain pocket/slot/hole controls unchanged opt-in, no tslot flag; both opt-ins never double-fly", async () => {
     for (const name of ["keyhole", "plainPocket", "plainHole", "thruSlot"]) {

@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6334,6 +6334,152 @@ export function buildKeyhole(
   }];
 }
 
+/** Modeled T-slot groove pass (v428tslotgroove): the
+ * recorded T-slot bit plunges its cutter in the
+ * entry widening to the undercut floor, traverses
+ * the groove centreline at undercut depth (neck in
+ * the narrow slot, head cutting the undercut under
+ * both retaining lips), returns to the entry — the
+ * head is wider than the slot, so it can never
+ * retract at the groove end — and retracts through
+ * the entry widening, never plunged through a lip.
+ * The entry/slot opening itself is cleared by the
+ * preceding pocket on the opening outline; this
+ * pass cuts only the undercut. A bottom groove
+ * builds in the pre-mirror frame against the flipped
+ * stock top and the dispatch mirrors the moves
+ * through the flip datum. Refuses by name when the
+ * record is missing/hostile, the plan tool is not the
+ * recorded bit, depths/centres disagree with the
+ * record, or a neighbour/clamp/tab stands inside the
+ * undercut capsule. */
+export function buildTslot(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "t-slot" ||
+      typeof tool.neck_dia_mm !== "number" ||
+      typeof tool.head_dia_mm !== "number" ||
+      typeof tool.head_height_mm !== "number" ||
+      typeof tool.head_bottom_mm !== "number") {
+    fail("tslot_tool_mismatch",
+      `tslot layer ${layer.layer} needs a t-slot tool with neck_dia_mm/head_dia_mm/head_height_mm/head_bottom_mm (got kind ${tool.kind})`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateTslotGrooveRecord(
+    (layer.est as { tslot?: unknown } | undefined)?.tslot);
+  if ("error" in checked) {
+    fail("tslot_record_missing",
+      `tslot layer ${layer.layer} carries no usable est.tslot record (${checked.error}) — refusing to guess the T-slot groove geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_cutter_dia_mm) > 0.01 ||
+      Math.abs(tool.head_dia_mm! - rec.tool_cutter_dia_mm) > 0.01 ||
+      Math.abs(tool.neck_dia_mm! - rec.tool_neck_dia_mm) > 0.01 ||
+      Math.abs(tool.head_height_mm! - rec.tool_cutter_height_mm) > 0.01 ||
+      Math.abs(tool.head_bottom_mm!) > 0.01) {
+    fail("tslot_tool_mismatch",
+      `tslot layer ${layer.layer} was classified for a T-slot bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm at the tip, plan tool ${tool.id} is dia ${tool.dia_mm} mm head D${tool.head_dia_mm} neck D${tool.neck_dia_mm} head height ${tool.head_height_mm} mm head bottom ${tool.head_bottom_mm} mm`);
+  }
+  if (Math.abs(layer.start_depth) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.floor_depth_mm) > 0.01) {
+    fail("tslot_record_mismatch",
+      `tslot layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record floor depth ${rec.floor_depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - rec.entry_centre_mm[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - rec.entry_centre_mm[1]) > 0.05) {
+    fail("tslot_centres_mismatch",
+      `tslot layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record entry centre (${rec.entry_centre_mm[0]},${rec.entry_centre_mm[1]}) — refusing to guess which groove flies; re-plan from the STEP`);
+  }
+  if (loops.length !== 1) {
+    fail("tslot_centres_mismatch",
+      `tslot layer ${layer.layer} carries ${loops.length} undercut capsule loops — exactly one measured groove per layer; re-plan from the STEP`);
+  }
+  const underR = rec.undercut_width_mm / 2;
+  const segDist = (px: number, py: number): number =>
+    tslotCentrelineDistanceMm(rec, px, py);
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => segDist(pt.x, pt.y) < underR - 1e-9)) {
+        fail("tslot_neighbour_collision", `tslot layer ${layer.layer}: the undercut capsule reaches ${underR.toFixed(2)} mm from the groove centreline and neighbour part ${ko.name} stands inside that capsule — move the parts apart or hand-cut the T-slot groove`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      // Distance from the centreline segment to the
+      // clamp rectangle (0 when they intersect).
+      const corners: [number, number][] = [
+        [c.x - c.w / 2, c.y - c.d / 2], [c.x + c.w / 2, c.y - c.d / 2],
+        [c.x + c.w / 2, c.y + c.d / 2], [c.x - c.w / 2, c.y + c.d / 2],
+      ];
+      const inRect = ([px, py]: [number, number]): boolean =>
+        Math.abs(px - c.x) <= c.w / 2 && Math.abs(py - c.y) <= c.d / 2;
+      let dRect = Math.min(...corners.map(([px, py]) => segDist(px, py)));
+      for (const p of [rec.entry_centre_mm, rec.groove_end_mm]) {
+        if (inRect(p)) dRect = 0;
+        else {
+          const ex = Math.max(Math.abs(p[0] - c.x) - c.w / 2, 0);
+          const ey = Math.max(Math.abs(p[1] - c.y) - c.d / 2, 0);
+          dRect = Math.min(dRect, Math.hypot(ex, ey));
+        }
+      }
+      // Segment crossing the rectangle with both ends
+      // outside: a corner distance alone misses it, so
+      // sample the centreline against the rectangle.
+      for (let i = 0; i <= 40 && dRect > 0; i++) {
+        const t = i / 40;
+        const px = rec.entry_centre_mm[0] +
+          t * (rec.groove_end_mm[0] - rec.entry_centre_mm[0]);
+        const py = rec.entry_centre_mm[1] +
+          t * (rec.groove_end_mm[1] - rec.entry_centre_mm[1]);
+        if (inRect([px, py])) dRect = 0;
+      }
+      if (dRect < underR - 1e-9) {
+        fail("tslot_clamp_collision", `tslot layer ${layer.layer}: the undercut capsule reaches ${underR.toFixed(2)} mm from the groove centreline and clamp ${c.id} at (${c.x},${c.y}) stands inside that capsule — move the clamp in guides or hand-cut the T-slot groove`);
+      }
+    }
+  }
+  if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
+      rec.floor_depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+    fail("tslot_tab_collision",
+      `tslot layer ${layer.layer}: floor depth ${rec.floor_depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the T-slot groove or remodel shallower`);
+  }
+  const [ex, ey] = rec.entry_centre_mm;
+  const [sx, sy] = rec.groove_end_mm;
+  const zFloor = part.top_z - rec.floor_depth_mm;
+  const moves: Move[] = [
+    mvRapid(ex, ey, clearanceZ),
+    mvFeed(ex, ey, zFloor),
+    mvFeed(sx, sy, zFloor),
+    mvFeed(ex, ey, zFloor),
+    mvRapid(ex, ey, clearanceZ),
+  ];
+  return [{
+    operation: "tslot",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zFloor),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `T-slot groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B entry/slot pocket and before the side-B profile)" : " (after the entry/slot pocket, before the profile)"}: ` +
+      `entry widening ${rec.entry_width_mm}x${rec.entry_length_mm} mm at (${ex},${ey}), slot width ${rec.slot_width_mm} mm groove length ${rec.groove_length_mm} mm end (${sx},${sy}), ` +
+      `retaining lips ${rec.lip_thickness_mm} mm preserved, undercut width ${rec.undercut_width_mm} mm height ${rec.undercut_height_mm} mm, ` +
+      `floor depth ${rec.floor_depth_mm} mm; T-slot bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} ` +
+      `cutter height ${rec.tool_cutter_height_mm} mm from ${rec.tool_source}; entry plunge + groove traverse at undercut depth + return + retract through the entry widening (head wider than the slot, never retract at the groove end, never plunge through a lip)`,
+    ],
+  }];
+}
+
 /** Modeled engraving groove pass (v428engraving top,
  * v428bottomengraving bottom): the recorded tool
  * flown along each measured stroke centreline at the
@@ -10032,26 +10178,28 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole") {
-        // Modeled keyhole slot (v428keyholeslot): a top
-        // keyhole flies side A only, a bottom keyhole
-        // flies side B only (mirrored through the flip
-        // datum). Any other pairing refuses by name —
-        // never a slot cut from the wrong setup.
-        // Neighbour/clamp/tab capsule collisions refuse
-        // in buildKeyhole from the ctx below (side-A
-        // frame; flipped capsule vs mirrored re-clamp
-        // is the same isometry).
-        const edge = (jl.est?.keyhole as unknown as { edge?: string } | undefined)?.edge;
+      else if (pl.operation === "keyhole" || pl.operation === "tslot") {
+        // Modeled keyhole slot (v428keyholeslot) /
+        // T-slot groove (v428tslotgroove): a top layer
+        // flies side A only, a bottom layer flies side
+        // B only (mirrored through the flip datum). Any
+        // other pairing refuses by name — never a slot
+        // cut from the wrong setup. Neighbour/clamp/tab
+        // capsule collisions refuse in the builder from
+        // the ctx below (side-A frame; flipped capsule
+        // vs mirrored re-clamp is the same isometry).
+        const khOp = pl.operation;
+        const khName = khOp === "tslot" ? "T-slot groove" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
-          fail("keyhole_side_b_unsupported", `keyhole layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom keyhole carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the keyhole`);
+          fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
         if (edge === "bottom" && pl.side !== "B") {
-          fail("keyhole_bottom_not_side_b", `Bottom keyhole layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand-cut the keyhole`);
+          fail(`${khOp}_bottom_not_side_b`, `Bottom ${khOp} layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand-cut the ${khName}`);
         }
         if (edge !== "bottom" && edge !== "bottom_pocket_floor" &&
             pl.side === "B") {
-          fail("keyhole_side_b_unsupported", `Top keyhole layer ${jl.layer} is marked side-B — a top-face/pocket-floor keyhole flies from side A only; re-plan from the STEP or hand-cut the keyhole`);
+          fail(`${khOp}_side_b_unsupported`, `Top ${khOp} layer ${jl.layer} is marked side-B — a top-face/pocket-floor ${khName} flies from side A only; re-plan from the STEP or hand-cut the ${khName}`);
         }
         const wh = (job.workholding ?? null) as {
           clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
@@ -10080,19 +10228,23 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         if (edge === "bottom" || edge === "bottom_pocket_floor") {
           if (!sheet) {
-            fail("keyhole_bottom_no_flip", `Bottom keyhole layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or hand-cut the keyhole`);
+            fail(`${khOp}_bottom_no_flip`, `Bottom ${khOp} layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or hand-cut the ${khName}`);
           }
-          made = buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
+          made = khOp === "tslot"
+            ? buildTslot(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+            : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
-              `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} keyhole in the flipped side-B frame (slot centreline ` +
+              `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${khName} in the flipped side-B frame (centreline ` +
                 "mirrored through the flip datum), after the side-B " +
                 `${edge === "bottom_pocket_floor" ? "host pocket and " : ""}entry/slot pocket and before the side-B profile`,
             );
           }
         } else {
-          made = buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
+          made = khOp === "tslot"
+            ? buildTslot(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+            : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
         }
       }
       else if (pl.operation === "roundover") {

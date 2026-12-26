@@ -215,6 +215,23 @@ function mirrorEngravingBack(
  * back, so the record transforms back with them and
  * the validator's bottom void keys on the side-A
  * centreline. */
+/** Mirror a side-B T-slot record back to the side-A
+ * frame (v428tslotgroove): same form as keyhole. */
+function mirrorTslotBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["tslot"] {
+  if (!l.tslot) return l.tslot;
+  return {
+    ...l.tslot,
+    entry_centre_mm: mirrorPoint(
+      sheet, l.tslot.entry_centre_mm[0], l.tslot.entry_centre_mm[1],
+    ),
+    groove_end_mm: mirrorPoint(
+      sheet, l.tslot.groove_end_mm[0], l.tslot.groove_end_mm[1],
+    ),
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -747,6 +764,7 @@ function verifySideBSimFrame(
           roundover: mirrorRoundoverBack(l, sheet),
           engraving: mirrorEngravingBack(l, sheet),
           keyhole: mirrorKeyholeBack(l, sheet),
+          tslot: mirrorTslotBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -765,6 +783,7 @@ function verifySideBSimFrame(
           roundover: mirrorRoundoverBack(l, sheet),
           engraving: mirrorEngravingBack(l, sheet),
           keyhole: mirrorKeyholeBack(l, sheet),
+          tslot: mirrorTslotBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

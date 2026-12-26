@@ -2164,7 +2164,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             if (!res.probes) res.note = "no probe point fits (thread annulus too narrow)";
             else res.note = `thread_milling: ${rec.thread} groove envelope to major D${rec.major_dia_mm} declared from the validated record${rec.counterbore_dia_mm !== undefined ? ` (counterbore D${rec.counterbore_dia_mm} depth ${rec.counterbore_depth_mm} mm, counterbore ${rec.edge === "bottom" || rec.edge === "bottom_pocket_floor" ? "ceiling" : "floor"} opening Z ${rec.opening_z_mm}${rec.edge === "pocket_floor" || rec.edge === "bottom_pocket_floor" ? `, ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor, " : ""}pocket depth ${rec.pocket_depth_mm} mm` : ""})` : rec.edge === "pocket_floor" ? ` (pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${rec.pocket_depth_mm} mm)` : rec.edge === "bottom_pocket_floor" ? ` (bottom pocket floor opening Z ${rec.opening_z_mm}, pocket depth ${rec.pocket_depth_mm} mm from the bottom face)` : ""}`;
           }
-        } else if (op === "keyhole") {
+        } else if (op === "keyhole" || op === "tslot") {
           // Flown keyhole slot (v428keyholeslot): the
           // intended undercut capsule band is declared
           // in sim_validate from the validated record —
@@ -2177,15 +2177,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // and reads gouge against the intended top).
           // A missing/hostile record or wrong tool fails
           // by name rather than passing uncut.
-          const rec = jl.keyhole;
+          const rec = op === "tslot" ? jl.tslot : jl.keyhole;
           const khEntry = entries.find((e) => {
             const t = tools.get(e.tool_id);
             return !!t && t.kind === "t-slot";
           });
           const tool = khEntry ? tools.get(khEntry.tool_id) : undefined;
-          if (jl.keyhole_hostile || !rec) {
-            fail("keyhole_record_missing",
-              `keyhole layer ${jl.layer}: ${jl.keyhole_hostile ?? "no usable est.keyhole record"} — refusing to declare a guessed undercut; re-plan from the STEP`);
+          if ((op === "tslot" ? jl.tslot_hostile : jl.keyhole_hostile) || !rec) {
+            fail(`${op}_record_missing`,
+              `${op} layer ${jl.layer}: ${(op === "tslot" ? jl.tslot_hostile : jl.keyhole_hostile) ?? `no usable est.${op} record`} — refusing to declare a guessed undercut; re-plan from the STEP`);
           } else if (!khEntry || !tool ||
               Math.abs(tool.diameterMm - rec.tool_cutter_dia_mm) > 0.01 ||
               Math.abs((tool.headRadiusMm ?? -1) * 2 - rec.tool_cutter_dia_mm) > 0.01 ||
@@ -2193,16 +2193,16 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               Math.abs(((tool.headTopMm ?? 0) - (tool.headBottomMm ?? 0)) -
                 rec.tool_cutter_height_mm) > 0.01 ||
               Math.abs(tool.headBottomMm ?? -1) > 0.01) {
-            fail("keyhole_tool_mismatch",
-              `layer ${jl.layer} keyhole record names a keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
+            fail(`${op}_tool_mismatch`,
+              `layer ${jl.layer} ${op} record names a ${op === "tslot" ? "T-slot" : "keyhole"} bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
           } else {
             // Entry z_top is the opening face (pocket
             // floor for a pocket-floor slot).
             const zOpening = khEntry.z_top_mm;
             const zFloor = zOpening - rec.floor_depth_mm;
             const [ex, ey] = rec.entry_centre_mm;
-            const [sx, sy] = rec.slot_end_mm;
-            const len = Math.max(rec.slot_length_mm, 1e-9);
+            const [sx, sy] = op === "tslot" ? (rec as { groove_end_mm: [number, number] }).groove_end_mm : (rec as { slot_end_mm: [number, number] }).slot_end_mm;
+            const len = Math.max(op === "tslot" ? (rec as { groove_length_mm: number }).groove_length_mm : (rec as { slot_length_mm: number }).slot_length_mm, 1e-9);
             const ux = (sx - ex) / len, uy = (sy - ey) / len;
             const nx = -uy, ny = ux;
             // Centreline probes: opening cleared to floor.
@@ -2238,12 +2238,17 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 }
               }
             }
-            res.note =
-              `keyhole: entry D${rec.entry_dia_mm} slot width ${rec.slot_width_mm} mm ` +
-              `length ${rec.slot_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
-              `undercut width ${rec.undercut_width_mm} mm height ` +
-              `${rec.undercut_height_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} declared exactly from the ` +
-              `validated record; retaining lip preserved in sim stock`;
+            res.note = op === "tslot"
+              ? `tslot: entry widening ${(rec as { entry_width_mm: number }).entry_width_mm}x${(rec as { entry_length_mm: number }).entry_length_mm} mm slot width ${rec.slot_width_mm} mm ` +
+                `groove length ${(rec as { groove_length_mm: number }).groove_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
+                `undercut width ${rec.undercut_width_mm} mm height ` +
+                `${rec.undercut_height_mm} mm declared exactly from the ` +
+                `validated record; retaining lips preserved in sim stock`
+              : `keyhole: entry D${(rec as { entry_dia_mm: number }).entry_dia_mm} slot width ${rec.slot_width_mm} mm ` +
+                `length ${(rec as { slot_length_mm: number }).slot_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
+                `undercut width ${rec.undercut_width_mm} mm height ` +
+                `${rec.undercut_height_mm} mm${(rec as { pocket_depth_mm?: number }).pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${(rec as { pocket_depth_mm?: number }).pocket_depth_mm} mm, pocket wall clearance ${(rec as { pocket_wall_clearance_mm?: number }).pocket_wall_clearance_mm} mm)` : ""} declared exactly from the ` +
+                `validated record; retaining lip preserved in sim stock`;
           }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended
