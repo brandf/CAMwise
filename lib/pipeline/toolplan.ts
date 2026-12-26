@@ -26972,7 +26972,7 @@ export function estKeyhole(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
   const rec = L.est.keyhole;
   const gap = clearanceGapMm(L, st);
-  const depth = rec?.floor_depth_mm ?? L.est.depth_mm ?? 0;
+  const depth = rec ? (rec.pocket_depth_mm ?? 0) + rec.floor_depth_mm : L.est.depth_mm ?? 0;
   const slotLen = rec?.slot_length_mm ?? 0;
   const bb = L.est.bbox_mm;
   const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;

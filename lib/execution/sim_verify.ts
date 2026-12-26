@@ -2196,8 +2196,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             fail("keyhole_tool_mismatch",
               `layer ${jl.layer} keyhole record names a keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one`);
           } else {
-            const zTop = khEntry.z_top_mm;
-            const zFloor = zTop - rec.floor_depth_mm;
+            // Entry z_top is the opening face (pocket
+            // floor for a pocket-floor slot).
+            const zOpening = khEntry.z_top_mm;
+            const zFloor = zOpening - rec.floor_depth_mm;
             const [ex, ey] = rec.entry_centre_mm;
             const [sx, sy] = rec.slot_end_mm;
             const len = Math.max(rec.slot_length_mm, 1e-9);
@@ -2228,11 +2230,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               };
               const h = heightAt(grid, p.x, p.y);
               res.probes++;
-              if (h < zTop - tol) {
+              if (h < zOpening - tol) {
                 res.failed++;
-                if (zTop - h > res.worst_mm) res.worst_mm = zTop - h;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
                 if (process.env.SIM_VERIFY_DEBUG) {
-                  console.error(`[debug] failed lip probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected lip top=${zTop.toFixed(2)} sim h=${h.toFixed(2)}`);
+                  console.error(`[debug] failed lip probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected lip top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
                 }
               }
             }
@@ -2240,7 +2242,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `keyhole: entry D${rec.entry_dia_mm} slot width ${rec.slot_width_mm} mm ` +
               `length ${rec.slot_length_mm} mm lip ${rec.lip_thickness_mm} mm ` +
               `undercut width ${rec.undercut_width_mm} mm height ` +
-              `${rec.undercut_height_mm} mm declared exactly from the ` +
+              `${rec.undercut_height_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} declared exactly from the ` +
               `validated record; retaining lip preserved in sim stock`;
           }
         } else if (op === "roundover") {

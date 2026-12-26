@@ -2155,7 +2155,8 @@ export function buildStockOverlay(
       const rec = l.keyhole;
       if (rec) {
         const bottomVoid =
-          rec.edge === "bottom" &&
+          (rec.edge === "bottom" ||
+            rec.edge === "bottom_pocket_floor") &&
           l.transformed_from_side_b === true;
         const loMm = bottomVoid
           ? l.z_bottom_mm + rec.lip_thickness_mm

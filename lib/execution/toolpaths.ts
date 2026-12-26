@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6229,10 +6229,10 @@ export function buildKeyhole(
     fail("keyhole_tool_mismatch",
       `keyhole layer ${layer.layer} was classified for a keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} cutter height ${rec.tool_cutter_height_mm} mm at the tip, plan tool ${tool.id} is dia ${tool.dia_mm} mm head D${tool.head_dia_mm} neck D${tool.neck_dia_mm} head height ${tool.head_height_mm} mm head bottom ${tool.head_bottom_mm} mm`);
   }
-  if (Math.abs(layer.start_depth) > 0.01 ||
+  if (Math.abs(layer.start_depth - keyholeOpeningOffsetMm(rec)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.floor_depth_mm) > 0.01) {
     fail("keyhole_record_mismatch",
-      `keyhole layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record floor depth ${rec.floor_depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+      `keyhole layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record pocket depth ${keyholeOpeningOffsetMm(rec)} mm + floor depth ${rec.floor_depth_mm} mm from the opening face/pocket floor — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = layer.centres ?? [];
   if (centres.length !== 1 ||
@@ -6289,13 +6289,18 @@ export function buildKeyhole(
     }
   }
   if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
-      rec.floor_depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+      // Strictly into the tab band: a floor tangent to
+      // the band top (pocket + floor == thickness -
+      // tabs) leaves the tabs standing.
+      keyholeOpeningOffsetMm(rec) + rec.floor_depth_mm >
+        ctx.partThicknessMm - ctx.tabThicknessMm + 1e-9) {
     fail("keyhole_tab_collision",
-      `keyhole layer ${layer.layer}: floor depth ${rec.floor_depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the keyhole or remodel shallower`);
+      `keyhole layer ${layer.layer}: pocket + floor depth ${keyholeOpeningOffsetMm(rec) + rec.floor_depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the keyhole or remodel shallower`);
   }
   const [ex, ey] = rec.entry_centre_mm;
   const [sx, sy] = rec.slot_end_mm;
-  const zFloor = part.top_z - rec.floor_depth_mm;
+  const zFloor = part.top_z - keyholeOpeningOffsetMm(rec) -
+    rec.floor_depth_mm;
   const moves: Move[] = [
     mvRapid(ex, ey, clearanceZ),
     mvFeed(ex, ey, zFloor),
@@ -6312,16 +6317,18 @@ export function buildKeyhole(
     spindle_rpm: tool.spindle_rpm,
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
-    z_top_mm: r3(part.top_z),
+    // Model z_top is the opening face (part top -
+    // start_depth): pocket floor for a pocket-floor slot.
+    z_top_mm: r3(part.top_z - keyholeOpeningOffsetMm(rec)),
     z_bottom_mm: r3(zFloor),
     tabs: null,
     moves,
     skipped: [],
     notes: [
-      `keyhole hanging slot${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B entry/slot pocket and before the side-B profile)" : " (after the entry/slot pocket, before the profile)"}: ` +
+      `keyhole hanging slot${rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B host pocket and entry/slot pocket and before the side-B profile)" : rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B entry/slot pocket and before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket and entry/slot opening pocket, before the profile)" : " (after the entry/slot pocket, before the profile)"}: ` +
       `entry D${rec.entry_dia_mm} at (${ex},${ey}), slot width ${rec.slot_width_mm} mm length ${rec.slot_length_mm} mm end (${sx},${sy}), ` +
       `retaining lip ${rec.lip_thickness_mm} mm preserved, undercut width ${rec.undercut_width_mm} mm height ${rec.undercut_height_mm} mm, ` +
-      `floor depth ${rec.floor_depth_mm} mm; keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} ` +
+      `floor depth ${rec.floor_depth_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""}; keyhole bit cutter D${rec.tool_cutter_dia_mm} neck D${rec.tool_neck_dia_mm} ` +
       `cutter height ${rec.tool_cutter_height_mm} mm from ${rec.tool_source}; entry plunge + slot traverse at undercut depth + return + retract through the entry (head wider than the slot, never retract at the slot end)`,
     ],
   }];
@@ -9864,7 +9871,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (jl.side === "bottom") {
           fail("chamfer_side_b_unsupported", `Chamfer layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom chamfer carries its contour in the DXF and flies as a plan side-B layer; re-plan from the STEP`);
         }
-        if (edge === "bottom" && pl.side !== "B") {
+        if ((edge === "bottom" || edge === "bottom_pocket_floor") &&
+            pl.side !== "B") {
           fail("chamfer_bottom_not_side_b", `Bottom-edge chamfer layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it`);
         }
         if (edge !== "bottom" && pl.side === "B") {
@@ -10041,8 +10049,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         if (edge === "bottom" && pl.side !== "B") {
           fail("keyhole_bottom_not_side_b", `Bottom keyhole layer ${jl.layer} is planned on side ${pl.side ?? "A"} — it flies only in the side-B flip setup, never from side A; re-plan so synthesis dispositions it or hand-cut the keyhole`);
         }
-        if (edge !== "bottom" && pl.side === "B") {
-          fail("keyhole_side_b_unsupported", `Top keyhole layer ${jl.layer} is marked side-B — a top-face keyhole flies from side A only; re-plan from the STEP or hand-cut the keyhole`);
+        if (edge !== "bottom" && edge !== "bottom_pocket_floor" &&
+            pl.side === "B") {
+          fail("keyhole_side_b_unsupported", `Top keyhole layer ${jl.layer} is marked side-B — a top-face/pocket-floor keyhole flies from side A only; re-plan from the STEP or hand-cut the keyhole`);
         }
         const wh = (job.workholding ?? null) as {
           clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
@@ -10069,7 +10078,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           khCtx.tabThicknessMm = profilePlan.tabs.thickness_mm;
           khCtx.partThicknessMm = thickness;
         }
-        if (edge === "bottom") {
+        if (edge === "bottom" || edge === "bottom_pocket_floor") {
           if (!sheet) {
             fail("keyhole_bottom_no_flip", `Bottom keyhole layer ${jl.layer} has no ready flip datum for its sheet — the mirrored side-B frame cannot register; re-run guides or hand-cut the keyhole`);
           }
@@ -10077,9 +10086,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
-              "bottom keyhole in the flipped side-B frame (slot centreline " +
+              `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} keyhole in the flipped side-B frame (slot centreline ` +
                 "mirrored through the flip datum), after the side-B " +
-                "entry/slot pocket and before the side-B profile",
+                `${edge === "bottom_pocket_floor" ? "host pocket and " : ""}entry/slot pocket and before the side-B profile`,
             );
           }
         } else {

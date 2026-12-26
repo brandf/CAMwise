@@ -13175,7 +13175,8 @@ async function classifySolid(
     }
   }
 
-  // ---- modeled keyhole hanging slot (v428keyholeslot):
+  // ---- modeled keyhole hanging slot (v428keyholeslot,
+  // pocket-floor v428pocketfloorkeyhole):
   // opt-in only (config keyhole.fly=true; default off
   // byte-identical). A keyhole is a large entry hole
   // opening into a narrow slot with an undercut wider
@@ -13194,7 +13195,13 @@ async function classifySolid(
   // the slot stand); the keyhole layer then plunges the
   // cutter through the entry, traverses the centreline
   // at undercut depth, returns and retracts. A bottom
-  // keyhole flies only side-B in a ready flip. No tool /
+  // keyhole flies only side-B in a ready flip. A
+  // pocket-floor keyhole (opening in a measured top /
+  // bottom pocket floor) flies after the host pocket
+  // clearing (bottom: side-B host + opening pockets),
+  // depths from the pocket floor, pocket wall clearance
+  // measured; an opening on no measured face/pocket
+  // floor is ambiguous, named. No tool /
   // mismatch / small entry / thin or thick lip / narrow
   // slot / neighbour or profile-edge clearance / merged
   // opening with no lip are named keyhole_not_flown /
@@ -13235,30 +13242,50 @@ async function classifySolid(
       for (const underC of khCyls) {
         if (underC === slotC) continue;
         if (Math.hypot(underC.cx - slotC.cx, underC.cy - slotC.cy) > 0.05) continue;
-        const edge: "top" | "bottom" | null =
-          Math.abs(slotC.z1 - zmax) <= khTol &&
+        // Direction: undercut below the slot band opens
+        // upward (top face / top pocket floor); undercut
+        // above opens downward (bottom face / bottom
+        // pocket floor). The opening plane is the slot
+        // band's outer face, measured — never assumed to
+        // be the part face.
+        const down =
           Math.abs(slotC.z0 - underC.z1) <= khTol &&
-          underC.z0 > zmin + khTol
-            ? "top"
-            : Math.abs(slotC.z0 - zmin) <= khTol &&
-                Math.abs(slotC.z1 - underC.z0) <= khTol &&
-                underC.z1 < zmax - khTol
-              ? "bottom"
-              : null;
-        if (edge === null) continue;
+          underC.z0 > zmin + khTol;
+        const up =
+          Math.abs(slotC.z1 - underC.z0) <= khTol &&
+          underC.z1 < zmax - khTol;
+        if (down === up) continue;
+        const openingZ = down ? slotC.z1 : slotC.z0;
+        const floorZ = down ? underC.z0 : underC.z1;
+        const lipZ = down ? slotC.z0 : slotC.z1;
+        const edge: "top" | "bottom" | "pocket_floor" |
+          "bottom_pocket_floor" =
+          down
+            ? Math.abs(openingZ - zmax) <= khTol
+              ? "top" : "pocket_floor"
+            : Math.abs(openingZ - zmin) <= khTol
+              ? "bottom" : "bottom_pocket_floor";
+        const pocketEdge = edge === "pocket_floor" ||
+          edge === "bottom_pocket_floor";
+        const bottomEdge = edge === "bottom" ||
+          edge === "bottom_pocket_floor";
+        const pocketDepth = pocketEdge
+          ? pyRound(down ? zmax - openingZ : openingZ - zmin, 3)
+          : 0;
         const seenKey = `${edge},${pyRound(slotC.cx, 2)},${pyRound(slotC.cy, 2)}`;
         if (khSeen.has(seenKey)) continue;
         // Entry cylinder: distinct centre, wider than the
-        // slot, spanning floor to opening face.
-        const floorZ = edge === "top" ? underC.z0 : underC.z1;
-        const lipZ = edge === "top" ? slotC.z0 : slotC.z1;
+        // slot, spanning floor to opening face/pocket
+        // floor.
         const entryC = khCyls
           .filter((c) =>
             Math.hypot(c.cx - slotC.cx, c.cy - slotC.cy) > 1 &&
             c.r >= slotC.r - 0.05 &&
-            (edge === "top"
-              ? Math.abs(c.z0 - floorZ) <= khTol && Math.abs(c.z1 - zmax) <= khTol
-              : Math.abs(c.z0 - zmin) <= khTol && Math.abs(c.z1 - floorZ) <= khTol))
+            (down
+              ? Math.abs(c.z0 - floorZ) <= khTol &&
+                Math.abs(c.z1 - openingZ) <= khTol
+              : Math.abs(c.z0 - openingZ) <= khTol &&
+                Math.abs(c.z1 - floorZ) <= khTol))
           .sort((a, b) =>
             Math.hypot(a.cx - slotC.cx, a.cy - slotC.cy) -
             Math.hypot(b.cx - slotC.cx, b.cy - slotC.cy))[0];
@@ -13270,15 +13297,23 @@ async function classifySolid(
         const entryDia = pyRound(entryC.r * 2, 3);
         const slotW = pyRound(slotC.r * 2, 3);
         const underW = pyRound(underC.r * 2, 3);
-        const lip = pyRound(Math.abs(lipZ - (edge === "top" ? zmax : zmin)), 3);
+        const lip = pyRound(Math.abs(openingZ - lipZ), 3);
         const underH = pyRound(Math.abs(underC.z1 - underC.z0), 3);
         const floorDepth = pyRound(lip + underH, 3);
+        const edgeLabel = edge === "pocket_floor"
+          ? "pocket floor"
+          : edge === "bottom_pocket_floor"
+            ? "bottom pocket floor" : edge;
         const measured =
-          `${edge} keyhole entry D${fmt(entryDia)} at (${fmt(ex)},${fmt(ey)}) ` +
+          `${edgeLabel} keyhole entry D${fmt(entryDia)} at (${fmt(ex)},${fmt(ey)}) ` +
           `slot width ${fmt(slotW)} mm length ${fmt(slotLen)} mm end ` +
           `(${fmt(sx)},${fmt(sy)}) lip ${fmt(lip)} mm undercut width ` +
           `${fmt(underW)} mm height ${fmt(underH)} mm floor depth ` +
-          `${fmt(floorDepth)} mm`;
+          `${fmt(floorDepth)} mm` +
+          (pocketEdge
+            ? ` from the pocket floor Z ${fmt(openingZ)} (pocket depth ` +
+              `${fmt(pocketDepth)} mm)`
+            : "");
         const notFlown = (why: string): void => {
           flags.push(
             `keyhole_not_flown: ${measured} — NOT FLOWN: ${why}; ${khRemedy}; ` +
@@ -13286,7 +13321,47 @@ async function classifySolid(
               `them would destroy the retaining lip)`,
           );
         };
+        // Host pocket ownership (pocket-floor edges): the
+        // measured pocket whose floor is the opening
+        // plane and whose outline contains the entry or
+        // slot end. No such pocket = the opening is on
+        // an internal/merged face, ambiguous by name.
+        const hostPocket = edge === "pocket_floor"
+          ? pockets
+              .filter((p) =>
+                !p.suppressed && p.poly.length &&
+                Math.abs(p.z - openingZ) <= khTol &&
+                (pointInPolygon(ex, ey, p.poly) ||
+                 pointInPolygon(sx, sy, p.poly)))
+              .sort((a, b) =>
+                Math.abs(polyArea(b.poly)) - Math.abs(polyArea(a.poly)))[0]
+          : undefined;
+        const hostBottom = edge === "bottom_pocket_floor"
+          ? bottomFeatures
+              .filter((bf) =>
+                bf.type === "pocket" &&
+                Math.abs(bf.floor_z_mm - openingZ) <= khTol &&
+                (bf.outline_mm
+                  ? pointInOutlinePolygon(ex, ey, bf.outline_mm.outer) ||
+                    pointInOutlinePolygon(sx, sy, bf.outline_mm.outer)
+                  : ex >= bf.footprint_mm[0] && ex <= bf.footprint_mm[2] &&
+                    ey >= bf.footprint_mm[1] && ey <= bf.footprint_mm[3]))
+              .sort((a, b) =>
+                Math.abs((b.footprint_mm[2] - b.footprint_mm[0]) *
+                  (b.footprint_mm[3] - b.footprint_mm[1])) -
+                Math.abs((a.footprint_mm[2] - a.footprint_mm[0]) *
+                  (a.footprint_mm[3] - a.footprint_mm[1])))[0]
+          : undefined;
+        // A pocket-edge candidate with no measured host
+        // pocket is not yet a keyhole: the swapped
+        // slot/undercut pair of a real keyhole reads as
+        // an internal opening in the opposite direction
+        // and must stay silent; only a candidate whose
+        // walls/lip/floor measure as a keyhole (below)
+        // earns the ambiguous name.
+        const noHost = pocketEdge && !hostPocket && !hostBottom;
         if (slotLen <= slotC.r + 1) {
+          if (noHost) continue;
           flags.push(
             `keyhole_ambiguous: ${measured} — slot end centre is inside ` +
               `the entry hole, so the slot centreline is ambiguous; no ` +
@@ -13309,9 +13384,9 @@ async function classifySolid(
             return Math.abs(perp - sign * offset) <= khTol &&
               along > -entryC.r && along < slotLen + underC.r;
           });
-        const lipBand: [number, number] = edge === "top"
-          ? [lipZ, zmax] : [zmin, lipZ];
-        const underBand: [number, number] = edge === "top"
+        const lipBand: [number, number] = down
+          ? [lipZ, openingZ] : [openingZ, lipZ];
+        const underBand: [number, number] = down
           ? [floorZ, lipZ] : [lipZ, floorZ];
         const wallsOk =
           wallAt(slotC.r, lipBand[0], lipBand[1], 1) &&
@@ -13326,9 +13401,10 @@ async function classifySolid(
             face.bbox.xmax >= Math.min(ex, sx) - underC.r &&
             face.bbox.ymin <= Math.max(ey, sy) + underC.r &&
             face.bbox.ymax >= Math.min(ey, sy) - underC.r)?.face;
-        const lipFace = planeAt(lipZ, edge === "top" ? -1 : 1);
-        const floorFace = planeAt(floorZ, edge === "top" ? 1 : -1);
+        const lipFace = planeAt(lipZ, down ? -1 : 1);
+        const floorFace = planeAt(floorZ, down ? 1 : -1);
         if (!wallsOk || !lipFace || !floorFace) {
+          if (noHost) continue;
           flags.push(
             `keyhole_ambiguous: ${measured} — the slot/undercut side ` +
               `walls or lip/floor planes do not measure as a keyhole ` +
@@ -13350,21 +13426,145 @@ async function classifySolid(
           );
           continue;
         }
-        // A shallower pocket containing the entry means
-        // the keyhole opens in a pocket floor — not flown
-        // in this slice, named.
-        const hostPocket = pockets.find((p) =>
-          !p.suppressed && p.poly.length &&
-          Math.abs(p.z - floorZ) > khTol &&
-          p.depth < floorDepth - khTol &&
-          pointInPolygon(ex, ey, p.poly));
-        if (hostPocket) {
-          notFlown(
-            `the entry opens in the ${pocketLayerName(hostPocket)} ` +
-              `pocket floor (depth ${fmt(hostPocket.depth)} mm), not the ` +
-              `${edge} face — pocket-floor keyholes are not flown`,
+        if (pocketEdge && !hostPocket && !hostBottom) {
+          flags.push(
+            `keyhole_ambiguous: ${measured} — the opening plane ` +
+              `Z ${fmt(openingZ)} is not a measured ` +
+              `${edge === "pocket_floor" ? "top" : "bottom"} pocket ` +
+              `floor containing the entry/slot (internal or merged ` +
+              `opening), so the pocket ownership is ambiguous; no ` +
+              `keyhole layer proposed (named, not guessed); ${khRemedy}`,
           );
           continue;
+        }
+        // A face keyhole whose entry sits inside a
+        // shallower pocket: the pocket wall cuts the lip
+        // band — named, census stands.
+        if (!pocketEdge) {
+          const shallower = pockets.find((p) =>
+            !p.suppressed && p.poly.length &&
+            Math.abs(p.z - floorZ) > khTol &&
+            p.depth < floorDepth - khTol &&
+            pointInPolygon(ex, ey, p.poly));
+          if (shallower) {
+            notFlown(
+              `the entry sits inside the ${pocketLayerName(shallower)} ` +
+                `pocket (depth ${fmt(shallower.depth)} mm) whose wall ` +
+                `cuts the lip band below the ${edge} face — pocket ` +
+                `wall collision`,
+            );
+            continue;
+          }
+        }
+        // Pocket wall clearance (pocket-floor edges):
+        // entry disc / undercut capsule to the host
+        // pocket boundary (outer + island inners except
+        // the keyhole's own opening wire). Segment-to-
+        // segment distance, measured from the outlines.
+        const openingBbox: [number, number, number, number] = [
+          Math.min(ex - entryC.r, sx - slotC.r),
+          Math.min(ey - entryC.r, sy - slotC.r),
+          Math.max(ex + entryC.r, sx + slotC.r),
+          Math.max(ey + entryC.r, sy + slotC.r),
+        ];
+        const ownOpeningBbox = (
+          bb: [number, number, number, number],
+        ): boolean =>
+          bb.every((v, i) => Math.abs(v - openingBbox[i]!) <= 0.6);
+        let pocketWallClearance = 0;
+        if (pocketEdge) {
+          const ptSeg = (
+            px: number, py: number,
+            ax: number, ay: number, bx: number, by: number,
+          ): number => {
+            const dx = bx - ax, dy = by - ay;
+            const t = dx * dx + dy * dy > 0
+              ? Math.max(0, Math.min(1,
+                  ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+              : 0;
+            return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+          };
+          const segSeg = (
+            ax: number, ay: number, bx: number, by: number,
+          ): number => Math.min(
+            ptSeg(ex, ey, ax, ay, bx, by),
+            ptSeg(sx, sy, ax, ay, bx, by),
+            ptSeg(ax, ay, ex, ey, sx, sy),
+            ptSeg(bx, by, ex, ey, sx, sy),
+          );
+          const boundary: Pt[][] = [];
+          if (hostPocket) {
+            // Exact wall segs (arc-sampled polys can
+            // carry wrong-quadrant arc points): sample
+            // each seg on its true span.
+            const segPts = (sg: ClassSeg): Pt[] => {
+              if (sg.kind === "line") return [sg.p1, sg.p2];
+              if (sg.kind === "poly") return sg.pts;
+              const a0 = sg.kind === "circle" ? 0 : sg.a0;
+              const sweep = sg.kind === "circle"
+                ? 360
+                : (sg as { ccw?: boolean }).ccw === false
+                  ? -(pyMod(sg.a0 - sg.a1, 360) || 360)
+                  : pyMod(sg.a1 - sg.a0, 360) || 360;
+              const steps = Math.max(4, Math.ceil(Math.abs(sweep)));
+              const pts: Pt[] = [];
+              for (let i = 0; i <= steps; i++) {
+                const a = ((a0 + (sweep * i) / steps) * Math.PI) / 180;
+                pts.push({
+                  x: sg.c.x + sg.r * Math.cos(a),
+                  y: sg.c.y + sg.r * Math.sin(a),
+                });
+              }
+              return pts;
+            };
+            boundary.push(hostPocket.segs.flatMap(segPts));
+            hostPocket.innerPolys.forEach((ip, ii) => {
+              if (!ip.length) return;
+              const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+              if (!ownOpeningBbox([
+                Math.min(...xs), Math.min(...ys),
+                Math.max(...xs), Math.max(...ys),
+              ])) {
+                boundary.push(
+                  (hostPocket.inner[ii] ?? []).flatMap(segPts));
+              }
+            });
+          } else if (hostBottom?.outline_mm) {
+            boundary.push(hostBottom.outline_mm.outer.map(
+              ([x, y]) => ({ x, y })));
+            for (const ip of hostBottom.outline_mm.inners) {
+              if (!ip.length) continue;
+              const xs = ip.map((q) => q[0]), ys = ip.map((q) => q[1]);
+              if (!ownOpeningBbox([
+                Math.min(...xs), Math.min(...ys),
+                Math.max(...xs), Math.max(...ys),
+              ])) boundary.push(ip.map(([x, y]) => ({ x, y })));
+            }
+          } else if (hostBottom) {
+            const [fx0, fy0, fx1, fy1] = hostBottom.footprint_mm;
+            boundary.push([
+              { x: fx0, y: fy0 }, { x: fx1, y: fy0 },
+              { x: fx1, y: fy1 }, { x: fx0, y: fy1 },
+            ]);
+          }
+          let clear = Infinity;
+          for (const poly of boundary) {
+            for (let i = 0; i < poly.length; i++) {
+              const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+              clear = Math.min(
+                clear,
+                segSeg(a.x, a.y, b.x, b.y) - underC.r,
+                ptSeg(ex, ey, a.x, a.y, b.x, b.y) - entryC.r,
+              );
+            }
+          }
+          const outer = boundary[0] ?? [];
+          if (outer.length &&
+              (!pointInPolygon(ex, ey, outer) ||
+               !pointInPolygon(sx, sy, outer))) {
+            clear = Math.min(clear, -1);
+          }
+          pocketWallClearance = pyRound(clear, 3);
         }
         // Recorded tool: config bit wins, else a crib
         // t-slot. Never invented.
@@ -13437,8 +13637,17 @@ async function classifySolid(
           ...(khTool.neckLength !== undefined
             ? { tool_neck_length_mm: khTool.neckLength } : {}),
           tool_source: khTool.source,
-          ...(edge === "bottom"
-            ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+          ...(edge !== "top"
+            ? {
+                edge,
+                opening_z_mm: pyRound(openingZ, 3),
+                ...(pocketEdge
+                  ? {
+                      pocket_depth_mm: pocketDepth,
+                      pocket_wall_clearance_mm: pocketWallClearance,
+                    }
+                  : {}),
+              }
             : {}),
         };
         const validated = validateKeyholeSlotRecord(record);
@@ -13479,6 +13688,21 @@ async function classifySolid(
               `would break into each other`,
           );
           continue;
+        }
+        if (down) {
+          const neighbourPocket = pockets.find((p) =>
+            p !== hostPocket && !p.suppressed && p.poly.length &&
+            p.z < openingZ - khTol && p.z > floorZ + khTol &&
+            segDist(p.face.center.x, p.face.center.y) <= underC.r);
+          if (neighbourPocket) {
+            notFlown(
+              `neighbour pocket ${pocketLayerName(neighbourPocket)} ` +
+                `floor Z ${fmt(neighbourPocket.z)} stands inside the ` +
+                `undercut capsule — pocket wall collision, the ` +
+                `traverse would break into it`,
+            );
+            continue;
+          }
         }
         if (profilePoly.length) {
           let edgeClear = Infinity;
@@ -13546,7 +13770,8 @@ async function classifySolid(
         // compares names); identical-spec slots on one
         // part take an index suffix in detection order.
         const khBase =
-          `KEYHOLE${edge === "bottom" ? "_SIDE_B" : ""}` +
+          `KEYHOLE${bottomEdge ? "_SIDE_B" : ""}` +
+          `${pocketEdge ? "_POCKET" : ""}` +
           `_D${fmt(underW)}_L${fmt(slotLen)}`;
         const khSame = keyholeDetections.filter(
           (d) => d.layerName === khBase ||
@@ -13562,7 +13787,7 @@ async function classifySolid(
         ];
         const removedBottom: BottomFeature[] = [];
         let dependsOn: string | undefined;
-        if (edge === "top") {
+        if (down) {
           for (let i = pockets.length - 1; i >= 0; i--) {
             const p = pockets[i]!;
             // The census floor face splits into fragments
@@ -13579,16 +13804,35 @@ async function classifySolid(
               pockets.splice(i, 1);
             }
           }
+          // Host pocket stands; its own-opening inner
+          // wire is the keyhole opening, consumed (the
+          // opening pocket below tools it; leaving it
+          // would flag POCKET INNER WIRE and island the
+          // opening in the host clearing).
+          if (hostPocket) {
+            for (let i = hostPocket.innerPolys.length - 1; i >= 0; i--) {
+              const ip = hostPocket.innerPolys[i]!;
+              if (!ip.length) continue;
+              const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+              if (ownOpeningBbox([
+                Math.min(...xs), Math.min(...ys),
+                Math.max(...xs), Math.max(...ys),
+              ])) {
+                hostPocket.innerPolys.splice(i, 1);
+                hostPocket.inner.splice(i, 1);
+              }
+            }
+          }
           const synth: PocketRec = {
             z: floorZ,
-            depth: floorDepth,
+            depth: pocketDepth + floorDepth,
             face: floorFace,
             segs: openingSegs,
             poly: openingPoly,
             inner: [],
             innerPolys: [],
-            start: 0,
-            parent: null,
+            start: pocketDepth,
+            parent: hostPocket ?? null,
             cut: floorDepth,
             suppressed: false,
           };
@@ -13617,6 +13861,11 @@ async function classifySolid(
               bottomFeatures.splice(i, 1);
             }
           }
+          // Host bottom pocket stands with its
+          // own-opening inner wire: side-B clearing
+          // islands the opening, the opening pocket
+          // below tools it, and residual probes exclude
+          // the opening columns.
           const oxs = openingPoly.map((p) => p.x);
           const oys = openingPoly.map((p) => p.y);
           bottomFeatures.push({
@@ -13626,7 +13875,7 @@ async function classifySolid(
               pyRound(Math.min(...oxs), 3), pyRound(Math.min(...oys), 3),
               pyRound(Math.max(...oxs), 3), pyRound(Math.max(...oys), 3),
             ],
-            depth_mm: floorDepth,
+            depth_mm: pocketDepth + floorDepth,
             floor_z_mm: pyRound(floorZ, 3),
             area_mm2: pyRound(Math.abs(polyArea(openingPoly)), 3),
             // The slot is the narrowest passage: the
@@ -13643,7 +13892,7 @@ async function classifySolid(
         for (let i = flags.length - 1; i >= 0; i--) {
           const f = flags[i]!;
           if (f.startsWith("POCKET NOT FROM TOP (UNDERCUT CEILING") &&
-              f.includes(`ceiling Z ${fmt(edge === "top" ? lipZ : floorZ)}`)) {
+              f.includes(`ceiling Z ${fmt(down ? lipZ : floorZ)}`)) {
             flags.splice(i, 1);
           } else if (f.startsWith("PARTIAL CYLINDER") &&
               (f.includes(`centre (${fmt(ex)},${fmt(ey)})`) ||
@@ -13671,10 +13920,17 @@ async function classifySolid(
             `the opening outline to the floor (lip strips stand), ` +
             `then entry plunge + slot traverse at undercut depth + ` +
             `return, retaining lip preserved` +
-            (edge === "bottom"
-              ? `; bottom keyhole flies side-B in a ready flip after ` +
-                `the side-B entry/slot pocket, before the side-B profile`
-              : `; after the entry/slot pocket, before the profile`),
+            (pocketEdge
+              ? `; pocket wall clearance ${fmt(pocketWallClearance)} mm`
+              : "") +
+            (bottomEdge
+              ? `; ${edgeLabel} keyhole flies side-B in a ready flip ` +
+                `after the side-B ${pocketEdge ? "host pocket and " : ""}` +
+                `entry/slot pocket, before the side-B profile`
+              : pocketEdge
+                ? `; after the host pocket and entry/slot opening ` +
+                  `pocket, before the profile`
+                : `; after the entry/slot pocket, before the profile`),
         );
       }
     }
@@ -20830,22 +21086,25 @@ async function classifySolid(
   for (const det of keyholeDetections) {
     const rec = det.record;
     const ob = segsBbox(det.segs);
+    const khOffset = rec.pocket_depth_mm ?? 0;
     addLayer(
       det.layerName,
       "keyhole",
-      0,
+      khOffset,
       rec.floor_depth_mm,
       det.segs,
       {
         centre: rec.entry_centre_mm,
         diameter: pyRound(rec.entry_dia_mm, 3),
         floor_z: pyRound(
-          rec.edge === "bottom"
+          rec.edge === "bottom" || rec.edge === "bottom_pocket_floor"
             ? (rec.opening_z_mm ?? zmin) + rec.floor_depth_mm
-            : zmax - rec.floor_depth_mm,
+            : rec.edge === "pocket_floor"
+              ? (rec.opening_z_mm ?? zmax) - rec.floor_depth_mm
+              : zmax - rec.floor_depth_mm,
           3,
         ),
-        depth_total: pyRound(rec.floor_depth_mm, 3),
+        depth_total: pyRound(khOffset + rec.floor_depth_mm, 3),
         ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
         est: {
           area_mm2: Math.abs(polyArea(det.poly)),

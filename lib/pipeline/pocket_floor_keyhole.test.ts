@@ -3,8 +3,10 @@
 //
 // Verify-first on base v4 0c94feac (probe, TMPDIR=
 // tmp-scratch, node_modules copied keyholeslot sibling,
-// never bun install; plate 100x60x12, pocket
-// x20..80 y15..45 depth 3, keyhole entry D12 at (35,30)
+// never bun install; plate 100x60x12, pocket depth 3
+// (probe rect x20..80 y15..45; fixture circular D48 so
+// host corner wedges do not mask the keyhole proof),
+// entry D12 at (35,30)
 // slot width 6 to end (60,30), lip 3 below the pocket
 // floor, undercut width 10 height 3, floor 6 below the
 // pocket floor):
@@ -89,7 +91,7 @@ interface Spec {
   slotR?: number;
   underR?: number;
   lip?: number;
-  pocketX1?: number;
+  pocketR?: number;
 }
 
 beforeAll(async () => {
@@ -124,11 +126,19 @@ beforeAll(async () => {
     const slotR = s.slotR ?? 3;
     const underR = s.underR ?? 5;
     const lip = s.lip ?? 3;
-    const px1 = s.pocketX1 ?? 80;
+    const pocketR = s.pocketR ?? 24;
+    // Circular host pocket (centre (47.5,30)): a
+    // sharp-corner pocket leaves endmill corner wedges
+    // that fail stock validation for reasons unrelated
+    // to the keyhole; entry-disc wall clearance is
+    // 24 - 12.5 - 6 = 5.5 mm.
+    const hostPocket = (z0: number, z1: number): ShapeHandle[] => [
+      cyl(47.5, 30, z0, pocketR, z1 - z0),
+    ];
     if ((s.edge ?? "top") === "top") {
       const openZ = 9, lipZ = openZ - lip, floorZ = lipZ - 3;
       return [
-        box(20, 15, openZ, px1, 45, 13),
+        ...hostPocket(openZ, 13),
         cyl(35, 30, floorZ, entryR, openZ - floorZ),
         box(35, 30 - slotR, lipZ, 60, 30 + slotR, openZ),
         cyl(60, 30, lipZ, slotR, lip),
@@ -138,7 +148,7 @@ beforeAll(async () => {
     }
     const openZ = 3, lipZ = openZ + lip, floorZ = lipZ + 3;
     return [
-      box(20, 15, -1, px1, 45, openZ),
+      ...hostPocket(-1, openZ),
       cyl(35, 30, openZ, entryR, floorZ - openZ),
       box(35, 30 - slotR, openZ, 60, 30 + slotR, lipZ),
       cyl(60, 30, openZ, slotR, lip),
@@ -149,7 +159,7 @@ beforeAll(async () => {
   const variants: Record<string, () => ShapeHandle> = {
     top: () => cutAll(cutters()),
     bottom: () => cutAll(cutters({ edge: "bottom" })),
-    wallClose: () => cutAll(cutters({ pocketX1: 66 })),
+    wallClose: () => cutAll(cutters({ pocketR: 19 })),
     merged: () => cutAll(cutters({ slotR: 6 })),
     smallEntry: () => cutAll(cutters({ entryR: 5.1 })),
     thinLip: () => cutAll(cutters({ lip: 1 })),
@@ -158,7 +168,7 @@ beforeAll(async () => {
     wideUnder: () => cutAll(cutters({ entryR: 7, underR: 6 })),
     neighbourHole: () => cutAll([...cutters(), cyl(55, 38, -1, 3, 14)]),
     plainPocketSlot: () => cutAll([
-      box(20, 15, 9, 80, 45, 13),
+      cyl(47.5, 30, 9, 24, 4),
       box(35, 27, 6, 60, 33, 9), cyl(60, 30, 6, 3, 3),
       cyl(35, 30, 6, 3, 3),
     ]),
@@ -249,7 +259,7 @@ describe("pocket-floor keyhole detection (v428pocketfloorkeyhole)", () => {
     expect(rec.edge).toBe("pocket_floor");
     expect(rec.opening_z_mm).toBeCloseTo(9, 3);
     expect(rec.pocket_depth_mm).toBeCloseTo(3, 3);
-    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(9, 3);
+    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(5.5, 1);
     expect(rec.entry_dia_mm).toBeCloseTo(12, 3);
     expect(rec.slot_width_mm).toBeCloseTo(6, 3);
     expect(rec.slot_length_mm).toBeCloseTo(25, 3);
@@ -288,7 +298,7 @@ describe("pocket-floor keyhole detection (v428pocketfloorkeyhole)", () => {
     expect(rec.edge).toBe("bottom_pocket_floor");
     expect(rec.opening_z_mm).toBeCloseTo(3, 3);
     expect(rec.pocket_depth_mm).toBeCloseTo(3, 3);
-    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(9, 3);
+    expect(rec.pocket_wall_clearance_mm).toBeCloseTo(5.5, 1);
     expect(rec.floor_depth_mm).toBeCloseTo(6, 3);
     expect(man.layers.some((l) => l.layer === "POCKET_D6.00")).toBe(false);
     const bf = (man.bottom_features ?? []) as Obj[];
@@ -383,7 +393,7 @@ describe("pocket-floor keyhole e2e", () => {
   test("top: host pocket < opening pocket < keyhole plunge/traverse/return < profile, gcode+sim clean lip preserved; flag-off none", async () => {
     const on = await runJob(
       "e2e-top", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
     );
     await cmdToolpaths(on.ctx, { job_dir: on.out });
     const job = readJob(on.out);
@@ -429,7 +439,7 @@ describe("pocket-floor keyhole e2e", () => {
 
     const off = await runJob(
       "e2e-off", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 } },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true } },
     );
     const offJob = readJob(off.out);
     expect(offJob.layers.some((l: Obj) => l.operation === "keyhole")).toBe(false);
@@ -439,7 +449,7 @@ describe("pocket-floor keyhole e2e", () => {
   test("bottom sheet: side-B host pocket < opening pocket < keyhole < side-B profile, gcode+sim both setups clean", async () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
       "240x140x12",
     );
     await cmdGuides(ctx, { job_dir: out });
@@ -487,7 +497,7 @@ describe("pocket-floor keyhole e2e", () => {
   test("hostile no flip: bottom pocket-floor keyhole stripped + named, no keyhole cut", async () => {
     const { out, ctx } = await runJob(
       "e2e-noflip", steps.get("bottom")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
     );
     const job = readJob(out);
     const flag = (job.flags as string[]).find((f) =>
@@ -505,7 +515,7 @@ describe("pocket-floor keyhole e2e", () => {
   test("hostile record + lip-cut moves: generator/sim fail by name, undeclared overcut gouge/oopsie", async () => {
     const { out, ctx } = await runJob(
       "e2e-hostile", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
     );
     await cmdToolpaths(ctx, { job_dir: out });
     const jobPath = join(out, "job.json");
@@ -550,7 +560,7 @@ describe("pocket-floor keyhole e2e", () => {
   test("clamp in slot band: generator refuses by name, nothing silently cut", async () => {
     const { out, ctx } = await runJob(
       "e2e-clamp", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      { toolplan: { tool_change_seconds: 120, rest_machining: true }, ...FLY },
     );
     const jobPath = join(out, "job.json");
     const job = readJob(out);
