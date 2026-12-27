@@ -172,7 +172,7 @@ beforeAll(async () => {
       raw.makeFace(raw.makeWire(edges)), 122, 0, 0));
   };
   // Thumbnail control (ellipse crown + shoulder).
-  const astragalTop = (): ShapeHandle => {
+  const thumbnailTop = (): ShapeHandle => {
     const P = (y: number, z: number) => ({ x: -1, y, z });
     const edges = [
       raw.makeArcEdge(P(0, 12), P(1.41421356, 12.58578644), P(2, 14)),
@@ -244,7 +244,7 @@ beforeAll(async () => {
     bottomSheetPart: () => cut(
       southBottom(), box(85, 30, -1, 110, 55, 4)),
     bead: () => beadTop(),
-    astragal: () => astragalTop(),
+    thumbnail: () => thumbnailTop(),
     cove: () => coveTop(),
     ogee: () => ogeeTop(),
     chamfer: () => {
@@ -410,7 +410,7 @@ describe("astragal edge detection (v428astragaledge)", () => {
     expect(rec.width_mm).toBeCloseTo(7, 3);
   }, 120_000);
 
-  test("crib astragal bit flies without config tool data; roundover/bead/cove/ogee/core-box bits never substituted", async () => {
+  test("crib astragal bit flies without config tool data; roundover/bead/thumbnail/cove/ogee/core-box bits never substituted", async () => {
     const crib = validateToolCrib({
       version: 1,
       tools: [
@@ -437,19 +437,19 @@ describe("astragal edge detection (v428astragaledge)", () => {
           native_label: "31.75 mm", radius_mm: 4,
         },
         {
-          id: "BD31.75W12.00H8.00", kind: "bead", dia_mm: 31.75,
+          id: "BD31.75W7.00H14.00", kind: "bead", dia_mm: 31.75,
           native_label: "31.75 mm",
           profile_width_mm: 7, profile_height_mm: 14,
           bead_radius_mm: 4, quirk_radius_mm: 2,
         },
         {
-          id: "CV31.75W12.00H8.00", kind: "cove", dia_mm: 31.75,
+          id: "CV31.75W7.00H14.00", kind: "cove", dia_mm: 31.75,
           native_label: "31.75 mm",
           profile_width_mm: 7, profile_height_mm: 14,
           radius_mm: 4,
         },
         {
-          id: "OG31.75W12.00H8.00", kind: "ogee", dia_mm: 31.75,
+          id: "OG31.75W7.00H14.00", kind: "ogee", dia_mm: 31.75,
           native_label: "31.75 mm",
           profile_width_mm: 7, profile_height_mm: 14,
           concave_radius_mm: 2, convex_radius_mm: 4,

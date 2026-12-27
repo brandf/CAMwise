@@ -18,6 +18,7 @@ export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";
 export * from "./thumbnail_edge.ts";
+export * from "./astragal_edge.ts";
 export * from "./feeds_speeds.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";

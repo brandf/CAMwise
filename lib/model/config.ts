@@ -378,6 +378,35 @@ export interface ThumbnailFlyConfig {
   fillet_radius_mm?: number;
 }
 
+/** Modeled astragal edge fly (v428astragaledge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the astragal reads as a rebate
+ * pocket + post-process fillets and is unnamed post
+ * work). fly=true asks the classifier to measure
+ * each modeled astragal edge (span/terminations,
+ * profile width/height, half-round radius + centre,
+ * both quirk radii + centres, ledge, face top/
+ * bottom) from the solid and fly it in one contour
+ * pass with a recorded astragal bit whose profile
+ * matches the measured edge: name it here (dia_mm +
+ * profile_width_mm + profile_height_mm +
+ * bead_radius_mm + top_quirk_radius_mm +
+ * bottom_quirk_radius_mm together) or record an
+ * astragal bit in the tool crib; a bead/roundover/
+ * cove/ogee/thumbnail/core-box bit is never silently
+ * substituted, and with neither matching, the edge
+ * is named astragal_not_flown and its census
+ * artifacts stand. Tool data is NEVER invented. */
+export interface AstragalFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  bead_radius_mm?: number;
+  top_quirk_radius_mm?: number;
+  bottom_quirk_radius_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -727,6 +756,12 @@ export interface Preferences {
    * measures + flies with a config/crib thumbnail
    * bit. */
   thumbnail?: ThumbnailFlyConfig | false;
+  /** Modeled astragal edge fly opt-in
+   * (v428astragaledge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib astragal
+   * bit. */
+  astragal?: AstragalFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -992,6 +1027,10 @@ export interface RunConfig {
    * (v428thumbnailedge), same shape as
    * Preferences.thumbnail. */
   thumbnail?: ThumbnailFlyConfig | false;
+  /** Modeled astragal edge fly opt-in
+   * (v428astragaledge), same shape as
+   * Preferences.astragal. */
+  astragal?: AstragalFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1148,6 +1187,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   thumbnail_fly?: ThumbnailFlyConfig;
+  /** Modeled astragal edge fly (v428astragaledge):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  astragal_fly?: AstragalFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -348,6 +348,11 @@ export interface ClassifyOptions {
    * off and classification byte-identical. Resolved
    * from config thumbnail in classifySolids. */
   thumbnailFly?: ThumbnailFlyConfig | null;
+  /** Modeled astragal edge fly (v428astragaledge):
+   * the opt-in config when fly=true, null/absent =
+   * off and classification byte-identical. Resolved
+   * from config astragal in classifySolids. */
+  astragalFly?: AstragalFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -18647,6 +18652,539 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled astragal edge profile
+  // (v428astragaledge): opt-in only (config
+  // astragal.fly=true; default off byte-identical).
+  // An astragal edge is a straight outer edge whose
+  // profile is a convex half-round flanked by concave
+  // quirk/fillet arcs on BOTH sides: below, a bottom
+  // quirk rolling from an inset ledge plane up to the
+  // half-round foot; above, a top quirk rolling from
+  // the half-round crown to the face. Census reads it
+  // as a rebate pocket + post-process fillets — here
+  // span/terminations, profile width/height,
+  // half-round radius + centre, both quirk radii +
+  // centres, ledge and face top/bottom are MEASURED
+  // from the solid faces (three horizontal-axis
+  // cylinders sharing the centre offset, ledge plane
+  // — never assumed) and flown in ONE contour pass
+  // before profile only with a recorded config/crib
+  // astragal bit whose profile matches the measured
+  // edge (tool data never invented, bead/thumbnail/
+  // roundover/cove/ogee/core-box bits never silently
+  // substituted). A bottom astragal flies only
+  // side-B in a ready flip. No tool / profile
+  // mismatch / partial step span / adjacent
+  // perpendicular corner / neighbour clearance are
+  // named astragal_not_flown / astragal_ambiguous
+  // with the binding reason + remedy and the census
+  // artifacts stand — never guessed. Distinct from
+  // bead ownership (verify-first: bead opt-in does
+  // not claim it — a bead foot sits on its ledge at
+  // the wall point with a single top quirk; the
+  // astragal's second concave quirk below the
+  // half-round into an inset ledge is a different
+  // form-bit profile): bead/thumbnail/roundover/
+  // cove/ogee keep their ownership, never
+  // double-flown.
+  interface AstragalDetection {
+    layerName: string;
+    record: AstragalEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const astragalDetections: AstragalDetection[] = [];
+  if (opts.astragalFly?.fly) {
+    const asCfg = opts.astragalFly;
+    const asTol = 0.08;
+    const asRemedy =
+      "remedy: record a matching astragal bit (config " +
+      "astragal.dia_mm + profile_width_mm + " +
+      "profile_height_mm + bead_radius_mm + " +
+      "top_quirk_radius_mm + bottom_quirk_radius_mm, " +
+      "or an AS<dia>W<width>H<height> astragal bit in " +
+      "the tool crib — a bead/thumbnail/roundover/" +
+      "cove/ogee/core-box bit is never silently " +
+      "substituted), remodel the edge to the recorded " +
+      "bit, or hand-cut the astragal on a router " +
+      "table after the CNC cut";
+    interface AsGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      convex: boolean;
+      faces: FaceRec[];
+      along0: number; along1: number;
+      across0: number; across1: number;
+      z0: number; z1: number;
+    }
+    const asGroups = new Map<string, AsGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      const R = data.radius;
+      if (!(R >= 0.5) || R > 100) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      const radial = f.normal.x * wx + f.normal.y * wy + f.normal.z * wz;
+      if (Math.abs(radial) <= 0.1) continue;
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z, radial > 0 ? 1 : 0]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = asGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z,
+        convex: radial > 0,
+        faces: [], along0: Infinity, along1: -Infinity,
+        across0: Infinity, across1: -Infinity,
+        z0: Infinity, z1: -Infinity,
+      };
+      g.faces.push(f);
+      for (const q of wireSamplePoints(kernel, f.outer)) {
+        const a = q.x * ux + q.y * uy;
+        const p = q.x * vx + q.y * vy;
+        g.along0 = Math.min(g.along0, a);
+        g.along1 = Math.max(g.along1, a);
+        g.across0 = Math.min(g.across0, p);
+        g.across1 = Math.max(g.across1, p);
+      }
+      g.z0 = Math.min(g.z0, f.bbox.zmin);
+      g.z1 = Math.max(g.z1, f.bbox.zmax);
+      asGroups.set(key, g);
+    }
+    interface AsCand {
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      beadR: number;
+      beadCentre: [number, number];
+      topQuirkR: number;
+      topQuirkCentre: [number, number];
+      bottomQuirkR: number;
+      bottomQuirkCentre: [number, number];
+      ledge: number;
+      span: number;
+      faceZ: number;
+      faces: FaceRec[];
+    }
+    const asCands: AsCand[] = [];
+    for (const g of asGroups.values()) {
+      if (!g.convex) continue;
+      const span = g.along1 - g.along0;
+      if (!(span >= 8)) continue;
+      // Half-round: z extent 2R, across extent R,
+      // centre offset R from the wall outline.
+      if (Math.abs((g.z1 - g.z0) - 2 * g.R) > 0.15) continue;
+      if (Math.abs((g.across1 - g.across0) - g.R) > 0.15) continue;
+      if (Math.abs(g.axisZ - (g.z0 + g.z1) / 2) > 0.15) continue;
+      const vx = -g.uy, vy = g.ux;
+      let solidAlong0 = Infinity, solidAlong1 = -Infinity;
+      let solidAcross0 = Infinity, solidAcross1 = -Infinity;
+      for (const f of faces) {
+        for (const [px, py] of [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ] as const) {
+          const a = px * g.ux + py * g.uy;
+          const p = px * vx + py * vy;
+          solidAlong0 = Math.min(solidAlong0, a);
+          solidAlong1 = Math.max(solidAlong1, a);
+          solidAcross0 = Math.min(solidAcross0, p);
+          solidAcross1 = Math.max(solidAcross1, p);
+        }
+      }
+      let wallAcross: number;
+      let s: number;
+      if (Math.abs(g.across0 - solidAcross0) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across1) <= 0.15) {
+        wallAcross = g.across0; s = 1;
+      } else if (Math.abs(g.across1 - solidAcross1) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across0) <= 0.15) {
+        wallAcross = g.across1; s = -1;
+      } else {
+        continue;
+      }
+      const hypotheses: AsCand[] = [];
+      for (const edge of ["top", "bottom"] as const) {
+        const atTop = edge === "top";
+        const faceZ = atTop ? zmax : zmin;
+        // Face-side (top) quirk: concave cylinder,
+        // same axis direction + centre offset, axis on
+        // the face plane, quarter arc from the
+        // half-round crown to the face point.
+        const crownZ = atTop ? g.z1 : g.z0;
+        const footZ = atTop ? g.z0 : g.z1;
+        let topQ: AsGroup | undefined;
+        let botQ: AsGroup | undefined;
+        for (const q of asGroups.values()) {
+          if (q.convex) continue;
+          if (Math.abs(q.ux - g.ux) > 0.02 ||
+              Math.abs(q.uy - g.uy) > 0.02) continue;
+          if (Math.abs(q.centreAcross - g.centreAcross) > 0.15) {
+            continue;
+          }
+          if (q.along0 < g.along0 - 0.2 ||
+              q.along1 > g.along1 + 0.2 ||
+              q.along0 > g.along0 + g.R + q.R + 0.2 ||
+              q.along1 < g.along1 - g.R - q.R - 0.2) continue;
+          if (Math.abs((q.z1 - q.z0) - q.R) > 0.15) continue;
+          if (Math.abs((q.across1 - q.across0) - q.R) > 0.15) {
+            continue;
+          }
+          const qNear = s > 0 ? q.across0 : q.across1;
+          if (Math.abs(qNear - g.centreAcross) > 0.15) continue;
+          if (Math.abs(q.axisZ - faceZ) <= 0.15 &&
+              Math.abs((atTop ? q.z0 : q.z1) - crownZ) <= 0.15) {
+            topQ = q;
+          } else if (Math.abs((atTop ? q.z1 : q.z0) - footZ) <=
+              0.15) {
+            botQ = q;
+          }
+        }
+        if (!topQ || !botQ) continue;
+        const qt = topQ.R;
+        const qb = botQ.R;
+        const ledgeZ = botQ.axisZ;
+        const height = Math.abs(faceZ - ledgeZ);
+        if (Math.abs(height - (qb + 2 * g.R + qt)) > 0.2) continue;
+        if (height > (zmax - zmin) + asTol) continue;
+        // Wall continues past the ledge to the
+        // opposite face.
+        if (atTop ? ledgeZ <= zmin + asTol
+            : ledgeZ >= zmax - asTol) {
+          continue;
+        }
+        // Ledge plane at ledgeZ from the wall outline
+        // to the bottom-quirk ledge point.
+        const ledgeAcross = g.centreAcross + s * qb;
+        const ledgePlane = faces.some((f) => {
+          if (f.kind !== "plane" ||
+              Math.abs(f.normal.z) < 0.9) return false;
+          if (Math.abs(f.center.z - ledgeZ) > 0.15) return false;
+          const across = f.center.x * vx + f.center.y * vy;
+          const along = f.center.x * g.ux + f.center.y * g.uy;
+          const lo = Math.min(wallAcross, ledgeAcross);
+          const hi = Math.max(wallAcross, ledgeAcross);
+          return across >= lo - 0.15 && across <= hi + 0.15 &&
+            along >= g.along0 - 0.15 && along <= g.along1 + 0.15;
+        });
+        if (!ledgePlane) continue;
+        const width = pyRound(g.R + Math.max(qt, qb), 3);
+        const ptAt = (along: number, across: number): [number, number] => [
+          pyRound(g.ux * along + vx * across, 3) + 0,
+          pyRound(g.uy * along + vy * across, 3) + 0,
+        ];
+        const termAt = (along: number): "corner" | "step" =>
+          Math.abs(along - solidAlong0) <= 0.15 ||
+            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        hypotheses.push({
+          edge,
+          ux: g.ux, uy: g.uy,
+          start: ptAt(g.along0, wallAcross),
+          end: ptAt(g.along1, wallAcross),
+          normal: [
+            pyRound(-s * vx, 3) + 0, pyRound(-s * vy, 3) + 0,
+          ],
+          termination: [termAt(g.along0), termAt(g.along1)],
+          width,
+          height: pyRound(height, 3),
+          beadR: pyRound(g.R, 3),
+          beadCentre: [
+            pyRound(g.R, 3), pyRound(qb + g.R, 3),
+          ],
+          topQuirkR: pyRound(qt, 3),
+          topQuirkCentre: [pyRound(g.R, 3), pyRound(height, 3)],
+          bottomQuirkR: pyRound(qb, 3),
+          bottomQuirkCentre: [pyRound(g.R, 3), 0],
+          ledge: pyRound(g.R + qb, 3),
+          span: pyRound(span, 3),
+          faceZ: pyRound(faceZ, 3),
+          faces: [...g.faces, ...topQ.faces, ...botQ.faces],
+        });
+      }
+      if (hypotheses.length === 1) asCands.push(hypotheses[0]!);
+    }
+    const asSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    for (const cand of asCands) {
+      const measured =
+        `${cand.edge} astragal edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} profile ` +
+        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `half-round R${fmt(cand.beadR)} mm centre offset ` +
+        `${fmt(cand.beadCentre[0])} mm height ` +
+        `${fmt(cand.beadCentre[1])} mm top quirk ` +
+        `R${fmt(cand.topQuirkR)} mm centre offset ` +
+        `${fmt(cand.topQuirkCentre[0])} mm height ` +
+        `${fmt(cand.topQuirkCentre[1])} mm bottom quirk ` +
+        `R${fmt(cand.bottomQuirkR)} mm centre offset ` +
+        `${fmt(cand.bottomQuirkCentre[0])} mm height ` +
+        `${fmt(cand.bottomQuirkCentre[1])} mm ledge ` +
+        `${fmt(cand.ledge)} mm span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `astragal_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${asRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const adjacent = asCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          asSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          asSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          asSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          asSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < Math.max(cand.width, o.width));
+      if (adjacent) {
+        flags.push(
+          `astragal_ambiguous: ${measured} — adjacent ` +
+            `perpendicular astragal edge span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this edge at a corner and neither straight contour ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour band; no astragal layer proposed (named, ` +
+            `not guessed); ${asRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          "partial astragal span with a step termination into " +
+            "a sharp remainder — the astragal form-bit " +
+            "envelope would overcut the remainder past the " +
+            "measured span end",
+        );
+        continue;
+      }
+      let asTool: AstragalBitRecord | null = null;
+      let asSource = "";
+      if (asCfg.dia_mm !== undefined) {
+        asTool = {
+          dia_mm: asCfg.dia_mm,
+          profile_width_mm: asCfg.profile_width_mm!,
+          profile_height_mm: asCfg.profile_height_mm!,
+          bead_radius_mm: asCfg.bead_radius_mm!,
+          top_quirk_radius_mm: asCfg.top_quirk_radius_mm!,
+          bottom_quirk_radius_mm: asCfg.bottom_quirk_radius_mm!,
+        };
+        asSource = "config astragal bit";
+      } else {
+        const cribAs = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "astragal")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribAs.find((t) =>
+          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+            ASTRAGAL_MATCH_TOL_MM &&
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            ASTRAGAL_MATCH_TOL_MM &&
+          Math.abs((t.bead_radius_mm ?? -1) - cand.beadR) <=
+            ASTRAGAL_MATCH_TOL_MM &&
+          Math.abs((t.top_quirk_radius_mm ?? -1) - cand.topQuirkR) <=
+            ASTRAGAL_MATCH_TOL_MM &&
+          Math.abs((t.bottom_quirk_radius_mm ?? -1) -
+            cand.bottomQuirkR) <= ASTRAGAL_MATCH_TOL_MM);
+        const chosen = match ?? cribAs[0];
+        if (chosen) {
+          asTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            bead_radius_mm: chosen.bead_radius_mm ?? 0,
+            top_quirk_radius_mm: chosen.top_quirk_radius_mm ?? 0,
+            bottom_quirk_radius_mm:
+              chosen.bottom_quirk_radius_mm ?? 0,
+          };
+          asSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!asTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded astragal bit: config names no astragal " +
+            "bit and the tool crib records no astragal bit" +
+            (wrong
+              ? " (a bead/thumbnail/roundover/cove/ogee/" +
+                "core-box/ball-nose bit is recorded but is " +
+                "never silently substituted for an astragal bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: AstragalEdgeRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        bead_radius_mm: cand.beadR,
+        bead_centre_mm: cand.beadCentre,
+        top_quirk_radius_mm: cand.topQuirkR,
+        top_quirk_centre_mm: cand.topQuirkCentre,
+        bottom_quirk_radius_mm: cand.bottomQuirkR,
+        bottom_quirk_centre_mm: cand.bottomQuirkCentre,
+        ledge_mm: cand.ledge,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool: asTool,
+        tool_source: asSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateAstragalEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = astragalBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + ASTRAGAL_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the astragal band is below ` +
+            `${ASTRAGAL_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const asBase =
+        `ASTRAGAL${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const asSame = astragalDetections.filter(
+        (d) => d.layerName === asBase ||
+          d.layerName.startsWith(`${asBase}_`)).length;
+      const layerName = asSame === 0 ? asBase : `${asBase}_${asSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      let rebate = 0;
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (p.suppressed) continue;
+          const proj = astragalBandProjectionMm(
+            record, p.face.center.x, p.face.center.y);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1 &&
+              p.z >= cand.faceZ - cand.height - 0.1 &&
+              p.z <= cand.faceZ + 0.1) {
+            p.suppressed = true;
+            rebate++;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const proj = astragalBandProjectionMm(
+            record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            bottomFeatures.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i]!.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+        }
+      }
+      astragalDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `astragal_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded astragal bit ` +
+          `dia ${fmt(asTool.dia_mm)} mm profile width ` +
+          `${fmt(asTool.profile_width_mm)} mm height ` +
+          `${fmt(asTool.profile_height_mm)} mm half-round ` +
+          `R${fmt(asTool.bead_radius_mm)} mm top quirk ` +
+          `R${fmt(asTool.top_quirk_radius_mm)} mm bottom quirk ` +
+          `R${fmt(asTool.bottom_quirk_radius_mm)} mm from ` +
+          `${asSource} before the profile, profile corrected ` +
+          `to the wall outline, half-round surface preserved` +
+          (rebate
+            ? `, ${rebate} rebate pocket artifact(s) at the astragal band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom astragal edge flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -27986,6 +28524,47 @@ async function classifySolid(
     );
   }
 
+  // Astragal layers (v428astragaledge): band
+  // outline + span midpoint; the generator flies the
+  // recorded astragal bit along the wall contour at
+  // profile height before the profile — a bottom
+  // layer mirrored in the side-B flip setup. Each
+  // edge is its own layer (the record carries
+  // absolute span endpoints).
+  for (const det of astragalDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "astragal",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          astragal: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -29555,6 +30134,7 @@ export async function classifySolids(
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
     thumbnailFly: opts.thumbnailFly ?? config.thumbnail_fly ?? null,
+    astragalFly: opts.astragalFly ?? config.astragal_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

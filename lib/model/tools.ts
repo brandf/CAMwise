@@ -52,8 +52,12 @@ import {
   thumbnailHeightAtOffsetMm, thumbnailOffsetAtHeightMm,
   type ThumbnailEdgeRecord,
 } from "./thumbnail_edge.ts";
+import {
+  astragalOffsetAtHeightMm, astragalUpperHeightAtOffsetMm,
+  type AstragalEdgeRecord,
+} from "./astragal_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -83,6 +87,7 @@ export interface ToolProfile {
    * removal bands (void above the bead + recess below
    * it) — heightAt alone is the upper envelope. */
   beadShape?: BeadProfileShape;
+  astragalShape?: AstragalProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -99,7 +104,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -173,6 +178,11 @@ export interface PlanToolEntry {
   crown_centre_mm?: [number, number] | null;
   fillet_radius_mm?: number | null;
   fillet_centre_mm?: [number, number] | null;
+  /** Astragal bit form profile (v428astragaledge). */
+  top_quirk_radius_mm?: number | null;
+  top_quirk_centre_mm?: [number, number] | null;
+  bottom_quirk_radius_mm?: number | null;
+  bottom_quirk_centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -671,6 +681,88 @@ export function makeThumbnail(
   };
 }
 
+/** Astragal bit (v428astragaledge): the form bit
+ * whose rotating envelope is the measured bottom
+ * quirk + half-round + top quirk profile — radius at
+ * height z above the tip (the ledge plane) is
+ * bearing radius (dia/2 - profile width) + profile
+ * offset(z): dia/2-class at the ledge point, dipping
+ * to the bearing radius at the half-round centre
+ * height, rising to the face point; above the
+ * profile the shank continues at dia/2. Re-entrant
+ * like bead: heightAt is the upper void floor, the
+ * sim removes both void bands from astragalShape
+ * exactly. The kind stays distinct from bead/
+ * thumbnail/roundover/cove/ogee/core-box: those bits
+ * are never silently substituted. Shape fields come
+ * from the validated measured record — never
+ * invented. */
+export interface AstragalProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  bead_radius_mm: number;
+  bead_centre_mm: [number, number];
+  top_quirk_radius_mm: number;
+  top_quirk_centre_mm: [number, number];
+  bottom_quirk_radius_mm: number;
+  bottom_quirk_centre_mm: [number, number];
+}
+export function makeAstragal(
+  diameterMm: number, shape: AstragalProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.bead_radius_mm > 0) ||
+      !(shape.top_quirk_radius_mm > 0) ||
+      !(shape.bottom_quirk_radius_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `astragal bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm half-round radius ` +
+      `${shape.bead_radius_mm} mm top quirk ` +
+      `${shape.top_quirk_radius_mm} mm bottom quirk ` +
+      `${shape.bottom_quirk_radius_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    AstragalEdgeRecord,
+    "width_mm" | "height_mm" | "bead_radius_mm" |
+    "top_quirk_radius_mm" | "bottom_quirk_radius_mm" |
+    "ledge_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    bead_radius_mm: shape.bead_radius_mm,
+    top_quirk_radius_mm: shape.top_quirk_radius_mm,
+    bottom_quirk_radius_mm: shape.bottom_quirk_radius_mm,
+    ledge_mm: shape.bead_radius_mm + shape.bottom_quirk_radius_mm,
+  };
+  return {
+    kind: "astragal",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    astragalShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + astragalOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) {
+        return shape.bottom_quirk_radius_mm + shape.bead_radius_mm;
+      }
+      if (r >= R) return shape.profile_height_mm;
+      return astragalUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -954,6 +1046,24 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "astragal" && profile.astragalShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // grooves that leave the half-round standing are
+    // part of the cross-section, not the heightAt
+    // envelope.
+    const shape = profile.astragalShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -1130,6 +1240,34 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         crown_centre_mm: tool.crown_centre_mm,
         fillet_radius_mm: tool.fillet_radius_mm,
         fillet_centre_mm: tool.fillet_centre_mm,
+      });
+    }
+    case "astragal": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.bead_radius_mm !== "number" ||
+          typeof tool.top_quirk_radius_mm !== "number" ||
+          typeof tool.bottom_quirk_radius_mm !== "number" ||
+          !Array.isArray(tool.bead_centre_mm) ||
+          !Array.isArray(tool.top_quirk_centre_mm) ||
+          !Array.isArray(tool.bottom_quirk_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is an astragal bit with missing ` +
+          `form profile — needs profile_width_mm, ` +
+          `profile_height_mm, half-round radius, both quirk ` +
+          `radii and centres from the measured record`,
+        );
+      }
+      return makeAstragal(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        bead_radius_mm: tool.bead_radius_mm,
+        bead_centre_mm: tool.bead_centre_mm,
+        top_quirk_radius_mm: tool.top_quirk_radius_mm,
+        top_quirk_centre_mm: tool.top_quirk_centre_mm,
+        bottom_quirk_radius_mm: tool.bottom_quirk_radius_mm,
+        bottom_quirk_centre_mm: tool.bottom_quirk_centre_mm,
       });
     }
     case "v-bit": {

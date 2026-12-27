@@ -38,6 +38,7 @@ import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
 import type { ThumbnailEdgeRecord } from "./thumbnail_edge.ts";
+import type { AstragalEdgeRecord } from "./astragal_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -348,7 +349,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2930,6 +2931,19 @@ export interface LayerEstimate {
    * (wall line to face contour); centres are the span
    * midpoint. Absent on every other layer. */
   thumbnail?: ThumbnailEdgeRecord;
+  /** Modeled astragal edge (v428astragaledge):
+   * present only on an ASTRAGAL layer the opt-in
+   * classifier emitted — measured span/terminations,
+   * profile width/height, half-round radius + centre,
+   * both quirk radii + centres, ledge, face and the
+   * recorded config/crib astragal bit (never
+   * invented, bead/thumbnail/roundover/cove/ogee/
+   * core-box bits never substituted); a bottom record
+   * carries edge="bottom" + face_z_mm and flies only
+   * side-B. The layer loops are the astragal band
+   * outline (wall line to face contour); centres are
+   * the span midpoint. Absent on every other layer. */
+  astragal?: AstragalEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3350,7 +3364,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3463,7 +3477,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3519,6 +3533,15 @@ export interface PlanTool {
   crown_centre_mm?: [number, number] | null;
   fillet_radius_mm?: number | null;
   fillet_centre_mm?: [number, number] | null;
+  /** Astragal bit form profile (v428astragaledge):
+   * half-round radius + centre (bead_radius_mm /
+   * bead_centre_mm above) and both quirk radii +
+   * centres of the measured edge; profile_width/
+   * height carry the form. */
+  top_quirk_radius_mm?: number | null;
+  top_quirk_centre_mm?: [number, number] | null;
+  bottom_quirk_radius_mm?: number | null;
+  bottom_quirk_centre_mm?: [number, number] | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

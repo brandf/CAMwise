@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -798,6 +798,7 @@ const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
 const THUMBNAIL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm"]);
+const ASTRAGAL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1873,6 +1874,55 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "astragal") {
+      // Modeled astragal edge fly (v428astragaledge):
+      // opt-in only, sibling of bead/thumbnail. false = off; an
+      // object must name fly true/false; a config
+      // astragal bit names dia + profile width/height
+      // + half-round radius + both quirk radii together (a
+      // half-named form bit would invent tool data; a
+      // ball-nose/roundover/bead/cove/ogee/core-box dia
+      // is not an astragal bit — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: astragal_invalid: 'astragal' must be false or an object {fly, dia_mm?, profile_width_mm?, profile_height_mm?, bead_radius_mm?, top_quirk_radius_mm?, bottom_quirk_radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, ASTRAGAL_KEYS, new Set(["fly"]), `${where}: astragal`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: astragal_fly_invalid: 'astragal.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "bead_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: astragal_tool_incomplete: 'astragal.dia_mm', 'profile_width_mm', 'profile_height_mm', 'bead_radius_mm', 'top_quirk_radius_mm' and 'bottom_quirk_radius_mm' must be named together (a half-named astragal bit would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: astragal_tool_invalid: 'astragal.${k}' must be a number in (0, 1000] (the recorded astragal bit), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              (value["profile_width_mm"] as number)) {
+          configFail(
+            `${where}: astragal_tool_invalid: astragal bit dia ${value["dia_mm"]} mm leaves no bearing radius against profile width ${value["profile_width_mm"]} mm — record the real bit`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2118,6 +2168,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["thumbnail"] !== undefined) {
     config.thumbnail = validated["thumbnail"] as RunConfig["thumbnail"];
+  }
+  if (validated["astragal"] !== undefined) {
+    config.astragal = validated["astragal"] as RunConfig["astragal"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2583,6 +2636,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.thumbnail.fly
   ) {
     base.thumbnail_fly = { ...prefs.thumbnail };
+  }
+  // Modeled astragal edge fly (v428astragaledge):
+  // same opt-in resolution as bead — config file wins
+  // over preferences, absent carries no key.
+  const fileAstragal = file?.astragal;
+  if (fileAstragal !== undefined) {
+    if (fileAstragal !== false && fileAstragal.fly) {
+      base.astragal_fly = { ...fileAstragal };
+    }
+  } else if (
+    prefs?.astragal !== undefined &&
+    prefs.astragal !== false &&
+    prefs.astragal.fly
+  ) {
+    base.astragal_fly = { ...prefs.astragal };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {
