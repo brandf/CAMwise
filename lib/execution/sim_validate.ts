@@ -2645,9 +2645,14 @@ export function buildStockOverlay(
         markMaskEdges(mUpper, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "ovolo") {
-      // Ovolo edge (v428ovoloedge): exactly the
+      // Ovolo edge (v428ovoloedge, miter corner
+      // v428ovolomitercorner): exactly the
       // validated ovolo void volume from the
-      // measured record — never the moves. At inward
+      // measured record — at a miter corner the two
+      // adjacent bands union to exactly the modeled
+      // corner square (upper void above the minimum
+      // upper surface, monotonic profile, no lower
+      // recess) — never the moves. At inward
       // offset o from the wall outline there is ONE
       // void: above the bottom-fillet/crown/top-fillet
       // surface upper(o) (the monotonic profile has no

@@ -518,7 +518,7 @@ describe("ovolo edge detection (v428ovoloedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands (adjacent corner miters, see ovolo_miter_corner)", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { ovolo: { fly: true } }, /tool|crib|ovolo bit/],
       ["top", { ovolo: { fly: true, ...BIT, profile_width_mm: 12 } }, /width|profile|mismatch/],
@@ -528,7 +528,6 @@ describe("ovolo edge detection (v428ovoloedge)", () => {
       ["top", { ovolo: { fly: true, ...BIT, bottom_fillet_radius_mm: 3 } }, /fillet|radius|mismatch/],
       ["top", { ovolo: { fly: true, ...BIT, dia_mm: 24 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {

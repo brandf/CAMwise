@@ -52,7 +52,7 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem } from "../model/index.ts";
 import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
@@ -1877,6 +1877,29 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             checked.record.end_mm[1],
           ),
           normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+          ...(checked.record.miters ? {
+            miters: checked.record.miters.map((m) => {
+              const pStartM = mirrorPoint(
+                sheetPlan, m.partner_start_mm[0], m.partner_start_mm[1]);
+              const pTipM = mirrorPoint(
+                sheetPlan,
+                m.partner_start_mm[0] + m.partner_normal_mm[0],
+                m.partner_start_mm[1] + m.partner_normal_mm[1]);
+              return {
+                ...m,
+                corner_mm: mirrorPoint(
+                  sheetPlan, m.corner_mm[0], m.corner_mm[1]),
+                seam_end_mm: mirrorPoint(
+                  sheetPlan, m.seam_end_mm[0], m.seam_end_mm[1]),
+                partner_start_mm: pStartM,
+                partner_end_mm: mirrorPoint(
+                  sheetPlan, m.partner_end_mm[0], m.partner_end_mm[1]),
+                partner_normal_mm: [
+                  pTipM[0] - pStartM[0], pTipM[1] - pStartM[1],
+                ] as [number, number],
+              };
+            }),
+          } : {}),
         };
       } else {
         ovoloRec = checked.record;
@@ -2081,6 +2104,38 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         }
         l.astragal_hostile = `astragal_miter_unpaired: ${problem}`;
         delete l.astragal;
+      }
+    }
+  }
+  // Ovolo miter pairing (v428ovolomitercorner): a miter
+  // record whose partner is missing/asymmetric/
+  // mismatched is hostile in the sim — the pair
+  // declares together or not at all, never a guessed
+  // one-sided corner.
+  {
+    const groups = new Map<string, typeof outLayers>();
+    for (const l of outLayers) {
+      if (l.operation !== "ovolo" || !l.ovolo) continue;
+      const key = `${l.part ?? ""}|${l.side ?? "A"}`;
+      groups.set(key, [...(groups.get(key) ?? []), l]);
+    }
+    for (const group of groups.values()) {
+      const problem = ovoloMiterPairingProblem(
+        group.map((l) => l.ovolo!));
+      if (!problem) continue;
+      for (const l of group) {
+        if (!l.ovolo?.miters?.length &&
+            !group.some((o) => o.ovolo?.miters?.some((m) =>
+              Math.hypot(
+                m.partner_start_mm[0] - l.ovolo!.start_mm[0],
+                m.partner_start_mm[1] - l.ovolo!.start_mm[1]) <= 0.05 ||
+              Math.hypot(
+                m.partner_start_mm[0] - l.ovolo!.end_mm[0],
+                m.partner_start_mm[1] - l.ovolo!.end_mm[1]) <= 0.05))) {
+          continue;
+        }
+        l.ovolo_hostile = `ovolo_miter_unpaired: ${problem}`;
+        delete l.ovolo;
       }
     }
   }

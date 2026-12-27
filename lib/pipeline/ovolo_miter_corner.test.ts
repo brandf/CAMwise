@@ -527,8 +527,8 @@ describe("ovolo miter corner e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 58, web_min_mm: 48, ...FLY },
-      "380x220x20",
+        clamp_margin_mm: 50, web_min_mm: 40, ...FLY },
+      "330x190x20",
     );
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);
