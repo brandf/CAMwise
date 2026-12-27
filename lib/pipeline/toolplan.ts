@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -28094,6 +28094,26 @@ export function planTools(
     const checked = validateThumbnailEdgeRecord(L.est.thumbnail);
     if ("error" in checked) {
       return { plans: [], error: `thumbnail layer ${L.layer} names no usable thumbnail record (${checked.error}) — the measured bead+quirk profile and recorded thumbnail bit are part of the design` };
+    }
+  }
+
+  // Adjacent miter pair (v428thumbnailmitercorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, ThumbnailEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "thumbnail") continue;
+      const checked = validateThumbnailEdgeRecord(L.est.thumbnail);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = thumbnailMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `thumbnail miter pair unplannable: ${problem}` };
+      }
     }
   }
 

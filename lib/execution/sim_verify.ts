@@ -2784,7 +2784,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `${rec.crown_centre_mm[1]} mm shoulder ` +
               `${rec.shoulder_mm} mm fillet R${rec.fillet_radius_mm} mm ` +
               `declared exactly from ` +
-              `the validated record; crown surface preserved in sim stock`;
+              `the validated record${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; crown surface preserved in sim stock`;
           }
         } else if (op === "bead") {
           // Flown bead edge (v428beadedge): the intended

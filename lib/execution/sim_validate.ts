@@ -2479,9 +2479,13 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "thumbnail") {
-      // Thumbnail edge (v428thumbnailedge): exactly the
+      // Thumbnail edge (v428thumbnailedge, miter
+      // corner v428thumbnailmitercorner): exactly the
       // validated thumbnail void volume from the
-      // measured record — never the moves. At inward
+      // measured record — at a miter corner the two
+      // adjacent bands union to exactly the modeled
+      // corner square (void above the min profile
+      // surface) — never the moves. At inward
       // offset o from the wall outline the void surface
       // rises h(o) (the measured fillet/shoulder/crown
       // profile height above the wall point); the

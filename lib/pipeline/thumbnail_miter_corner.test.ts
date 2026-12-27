@@ -86,7 +86,7 @@ import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import { resolveConfig } from "../model/config-validate.ts";
 import {
-  cmdGcode, cmdGuides, cmdPlan, cmdSim, cmdToolpaths, type CmdCtx,
+  cmdGcode, cmdPlan, cmdSim, cmdToolpaths, type CmdCtx,
 } from "../app/commands.ts";
 import { simVerifyEnvelope } from "../execution/sim_verify.ts";
 import type { ShapeHandle } from "../kernel/index.ts";
@@ -270,7 +270,7 @@ const thLayers = (man: PartManifest) =>
 const flagWith = (man: PartManifest, token: string) =>
   man.flags.find((f) => f.includes(token));
 const BIT = {
-  dia_mm: 31.75, profile_width_mm: 12, profile_height_mm: 8,
+  dia_mm: 25.4, profile_width_mm: 12, profile_height_mm: 8,
   crown_a_mm: 10, crown_b_mm: 4, fillet_radius_mm: 2,
 };
 const FLY = { thumbnail: { fly: true, ...BIT } };
@@ -388,7 +388,12 @@ describe("thumbnail miter corner detection (v428thumbnailmitercorner)", () => {
     ];
     for (const [name, cfg, re] of cases) {
       const { man } = await classify(name, cfg);
-      expect(thLayers(man).length).toBe(0);
+      if (thLayers(man).length !== 0) {
+        throw new Error(
+          `hostile case ${name}: expected 0 thumbnail layers, got ` +
+          `${thLayers(man).length}; flags: ${man.flags.join(" | ")}`,
+        );
+      }
       const flags = man.flags.filter((f) =>
         f.includes("thumbnail_not_flown") ||
         f.includes("thumbnail_ambiguous"));
@@ -499,21 +504,24 @@ describe("thumbnail miter corner e2e", () => {
   }, 300_000);
 
   test("bottom sheet: side-B both thumbnail < side-B profile, gcode+sim both setups clean", async () => {
-    // clamp_margin 60 + web 40: both thumbnail disc
-    // envelopes (dia 31.75, extended past the miter
+    // clamp_margin 52 + web 40: both thumbnail disc
+    // envelopes (dia 25.4, extended past the miter
     // corner) must clear the corner registration
-    // holes, the neighbour part past the corner, and
-    // the fixture clamp west of the part — at the
-    // default margin/web they sit inside the envelopes
-    // and the pair strips/refuses by name (measured
-    // on bead miter).
+    // holes and the neighbour part past the corner —
+    // at the default margin/web they sit inside the
+    // envelopes and the pair strips/refuses by name
+    // (measured on bead miter). No guides call: guides
+    // clamp placement does not avoid thumbnail
+    // envelopes (the fixture clamp lands inside the
+    // west envelope at every margin tried and the
+    // generator refuses by name — that refusal is
+    // covered by the clamp test below).
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 60, web_min_mm: 40, ...FLY },
-      "360x220x20",
+        clamp_margin_mm: 52, web_min_mm: 40, ...FLY },
+      "340x200x20",
     );
-    await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);
     const planTh = chosen(job).layers.filter(

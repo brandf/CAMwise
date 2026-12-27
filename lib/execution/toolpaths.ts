@@ -120,8 +120,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -7350,7 +7350,7 @@ export function buildThumbnail(
     notes: [
       `Thumbnail edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup, span mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
       `span (${rec.start_mm[0]},${rec.start_mm[1]})-(${rec.end_mm[0]},${rec.end_mm[1]}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${rec.width_mm} mm height ${rec.height_mm} mm ellipse crown a ${rec.crown_a_mm} mm b ${rec.crown_b_mm} mm centre offset ${rec.crown_centre_mm[0]} mm height ${rec.crown_centre_mm[1]} mm shoulder ${rec.shoulder_mm} mm fillet R${rec.fillet_radius_mm} mm centre offset ${rec.fillet_centre_mm[0]} mm height ${rec.fillet_centre_mm[1]} mm, ` +
-      `crown surface preserved; thumbnail bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
+      `crown surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) with adjacent perpendicular thumbnail partner span (${m.partner_start_mm[0]},${m.partner_start_mm[1]})-(${m.partner_end_mm[0]},${m.partner_end_mm[1]}) — both contour passes meet at the measured miter`).join("; ") : ``}; thumbnail bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
       `corner entry + single contour traverse at tip height + retract`,
     ],
   }];
@@ -10251,6 +10251,25 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       for (const recs of byPart.values()) {
         const problem = beadMiterPairingProblem(recs);
         if (problem) fail("bead_miter_unpaired", problem);
+      }
+    }
+    // Thumbnail miter pairing (v428thumbnailmitercorner): an
+    // adjacent miter pair flies together or not at
+    // all — a missing/asymmetric/mismatched partner
+    // record refuses by name before any thumbnail pass.
+    {
+      const byPart = new Map<string, ThumbnailEdgeRecord[]>();
+      for (const l of layers) {
+        if (l.operation !== "thumbnail") continue;
+        const checked = validateThumbnailEdgeRecord(
+          (l.est as { thumbnail?: unknown } | undefined)?.thumbnail);
+        if ("error" in checked) continue; // buildThumbnail names it
+        const key = l.part ?? "__single__";
+        byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+      }
+      for (const recs of byPart.values()) {
+        const problem = thumbnailMiterPairingProblem(recs);
+        if (problem) fail("thumbnail_miter_unpaired", problem);
       }
     }
     const partByName = new Map(parts.map((p) => [p.name, p]));

@@ -159,7 +159,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord } from "../model/index.ts";
 import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
@@ -17777,9 +17777,17 @@ async function classifySolid(
   // edge (tool data never invented,
   // roundover/bead/cove/ogee/core-box bits never
   // silently substituted). A bottom thumbnail flies
-  // only side-B in a ready flip. No tool / profile
-  // mismatch / partial step span / adjacent
-  // perpendicular corner / neighbour clearance are
+  // only side-B in a ready flip. Adjacent
+  // perpendicular thumbnail edges with matching
+  // profiles sharing a corner miter
+  // (v428thumbnailmitercorner): both spans measure
+  // to the shared corner, both contour passes fly
+  // before profile and cap the corner square at
+  // their own profile (the modeled miter surface),
+  // pair-atomic. No tool / profile mismatch (incl.
+  // mismatched profiles at a corner) /
+  // non-perpendicular adjacent edge / partial step
+  // span / neighbour clearance are
   // named thumbnail_not_flown / thumbnail_ambiguous
   // with the binding reason + remedy and the census
   // artifacts stand — never guessed. The ellipse
@@ -17861,6 +17869,25 @@ async function classifySolid(
         g.across0 = Math.min(g.across0, p);
         g.across1 = Math.max(g.across1, p);
       }
+      // Exact wire edge endpoints too: wire sampling
+      // excludes each edge's last point, so where two
+      // fillet surfaces intersect at a miter corner
+      // the sampled span stops short of the corner
+      // vertex (measured 0.26 mm) and reads as a
+      // partial step — the endpoint is the measured
+      // span end (v428thumbnailmitercorner).
+      for (const e of wireEdgesOrdered(kernel, f.outer)) {
+        try {
+          for (const q of edgeOrientedEnds(kernel, e)) {
+            const a = q.x * ux + q.y * uy;
+            const p = q.x * vx + q.y * vy;
+            g.along0 = Math.min(g.along0, a);
+            g.along1 = Math.max(g.along1, a);
+            g.across0 = Math.min(g.across0, p);
+            g.across1 = Math.max(g.across1, p);
+          }
+        } catch { /* sampled extent stands */ }
+      }
       g.z0 = Math.min(g.z0, f.bbox.zmin);
       g.z1 = Math.max(g.z1, f.bbox.zmax);
       thGroups.set(key, g);
@@ -17907,15 +17934,45 @@ async function classifySolid(
           solidAcross1 = Math.max(solidAcross1, p);
         }
       }
+      // Wall side: the fillet centre sits on the wall
+      // plane at one across extreme; inward sign s
+      // points from wall to shoulder offset. The wall
+      // must sit on the solid boundary: a bbox-across
+      // extreme (axis-aligned edge) or a vertical wall
+      // plane at the wall across ending at the wall
+      // point (diagonal edge — its wall across is no
+      // bbox extreme; the wall continues past the wall
+      // point away from the face).
       let wallAcross: number;
       let s: number;
-      if (Math.abs(g.across0 - solidAcross0) <= 0.15 &&
-          Math.abs(g.centreAcross - g.across0) <= 0.15) {
+      if (Math.abs(g.centreAcross - g.across0) <= 0.15) {
         wallAcross = g.across0; s = 1;
-      } else if (Math.abs(g.across1 - solidAcross1) <= 0.15 &&
-          Math.abs(g.centreAcross - g.across1) <= 0.15) {
+      } else if (Math.abs(g.centreAcross - g.across1) <= 0.15) {
         wallAcross = g.across1; s = -1;
       } else {
+        continue;
+      }
+      const thOutward: [number, number] = [-s * vx, -s * vy];
+      const thWallBoundary = s > 0 ? solidAcross0 : solidAcross1;
+      const thWallPlane = faces.some((f) => {
+        if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+          return false;
+        }
+        if (f.normal.x * thOutward[0] +
+            f.normal.y * thOutward[1] < 0.98) return false;
+        if (Math.abs(f.center.x * vx + f.center.y * vy -
+            wallAcross) > 0.15) return false;
+        const zAdjacent =
+          (Math.abs(f.bbox.zmax - g.z0) <= 0.15 &&
+            f.bbox.zmin < g.z0 - 0.5) ||
+          (Math.abs(f.bbox.zmin - g.z1) <= 0.15 &&
+            f.bbox.zmax > g.z1 + 0.5);
+        if (!zAdjacent) return false;
+        const alongC = f.center.x * g.ux + f.center.y * g.uy;
+        return alongC >= g.along0 - 1 && alongC <= g.along1 + 1;
+      });
+      if (Math.abs(wallAcross - thWallBoundary) > 0.15 &&
+          !thWallPlane) {
         continue;
       }
       const shoulderAcross = wallAcross + s * g.R;
@@ -17949,12 +18006,24 @@ async function classifySolid(
           if (engravingFaces.has(f)) continue;
           let fAlong0 = Infinity, fAlong1 = -Infinity;
           let fAcross0 = Infinity, fAcross1 = -Infinity;
-          for (const [px, py] of [
-            [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
-            [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
-          ] as const) {
-            const a = px * g.ux + py * g.uy;
-            const p = px * vx + py * vy;
+          // Crown extent from the face wire itself
+          // (samples + exact edge endpoints), never
+          // bbox corners: projecting bbox corners onto
+          // a diagonal edge's across direction
+          // overestimates the crown width and the
+          // diagonal candidate vanishes instead of
+          // refusing by name (v428thumbnailmitercorner).
+          const crownPts = wireSamplePoints(kernel, f.outer);
+          for (const e of wireEdgesOrdered(kernel, f.outer)) {
+            try {
+              for (const q of edgeOrientedEnds(kernel, e)) {
+                crownPts.push({ x: q.x, y: q.y });
+              }
+            } catch { /* sampled extent stands */ }
+          }
+          for (const q of crownPts) {
+            const a = q.x * g.ux + q.y * g.uy;
+            const p = q.x * vx + q.y * vy;
             fAlong0 = Math.min(fAlong0, a);
             fAlong1 = Math.max(fAlong1, a);
             fAcross0 = Math.min(fAcross0, p);
@@ -18047,9 +18116,38 @@ async function classifySolid(
           pyRound(g.ux * along + vx * across, 3) + 0,
           pyRound(g.uy * along + vy * across, 3) + 0,
         ];
-        const termAt = (along: number): "corner" | "step" =>
-          Math.abs(along - solidAlong0) <= 0.15 ||
-            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        const termAt = (along: number): "corner" | "step" => {
+          if (Math.abs(along - solidAlong0) <= 0.15 ||
+              Math.abs(along - solidAlong1) <= 0.15) return "corner";
+          // Diagonal edge: a span endpoint lying in
+          // another vertical wall plane (the adjacent
+          // edge's wall below its wall point) is a
+          // corner, not a step.
+          const pt = ptAt(along, wallAcross);
+          const onOtherWall = faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+              return false;
+            }
+            if (Math.abs(f.normal.x * thOutward[0] +
+                f.normal.y * thOutward[1]) > 0.98) return false;
+            const dist = Math.abs(
+              (pt[0] - f.center.x) * f.normal.x +
+              (pt[1] - f.center.y) * f.normal.y);
+            return dist <= 0.15 &&
+              pt[0] >= f.bbox.xmin - 0.15 &&
+              pt[0] <= f.bbox.xmax + 0.15 &&
+              pt[1] >= f.bbox.ymin - 0.15 &&
+              pt[1] <= f.bbox.ymax + 0.15 &&
+              wallPointZ >= f.bbox.zmin - 0.15 &&
+              wallPointZ <= f.bbox.zmax + 0.15 &&
+              // The adjacent wall extends away from the
+              // face past the wall point; a partial step
+              // end face extends toward the face instead.
+              (atTop ? f.bbox.zmax <= wallPointZ + 0.15
+                : f.bbox.zmin >= wallPointZ - 0.15);
+          });
+          return onOtherWall ? "corner" : "step";
+        };
         hypotheses.push({
           edge,
           ux: g.ux, uy: g.uy,
@@ -18087,6 +18185,317 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
+    // ---- adjacent miter pairing (v428thumbnail-
+    // mitercorner): pair-atomic. Adjacent candidates
+    // (same face, non-parallel, spans near) miter only
+    // when perpendicular, profiles match, the wall
+    // lines meet at a shared corner that is a measured
+    // span endpoint of each (the fillet wall point
+    // reaches the corner along the wall; a span
+    // stopping short is a partial step into a sharp
+    // remainder, never extended), and the corner
+    // quadrant is convex. Any other adjacency refuses
+    // BOTH edges by name. A refusal of either partner
+    // for any reason (partial step, no/mismatched
+    // tool, neighbour clearance) refuses the pair —
+    // one pass alone cannot form the miter.
+    interface ThMiterPlan {
+      partner: ThCand;
+      corner: [number, number];
+      endIdx: 0 | 1;
+    }
+    const thMiterPlans = new Map<ThCand, ThMiterPlan[]>();
+    const thRefused = new Map<
+      ThCand, { kind: "ambiguous" | "not_flown"; why: string }
+    >();
+    const thRefuse = (
+      cand: ThCand, kind: "ambiguous" | "not_flown", why: string,
+    ): void => {
+      if (!thRefused.has(cand)) thRefused.set(cand, { kind, why });
+    };
+    const thSpanText = (cand: ThCand): string =>
+      `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+      `(${fmt(cand.end[0])},${fmt(cand.end[1])}) profile width ` +
+      `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+      `crown a ${fmt(cand.crownA)} mm b ${fmt(cand.crownB)} mm ` +
+      `fillet R${fmt(cand.filletR)} mm`;
+    for (let i = 0; i < thCands.length; i++) {
+      for (let j = i + 1; j < thCands.length; j++) {
+        const a = thCands[i]!;
+        const b = thCands[j]!;
+        if (a.edge !== b.edge) continue;
+        const dot = a.ux * b.ux + a.uy * b.uy;
+        if (Math.abs(dot) > 0.999) continue; // parallel
+        const near = Math.min(
+          thSegDist(a.start, a.end, b.start[0], b.start[1]),
+          thSegDist(a.start, a.end, b.end[0], b.end[1]),
+          thSegDist(b.start, b.end, a.start[0], a.start[1]),
+          thSegDist(b.start, b.end, a.end[0], a.end[1]),
+        );
+        if (near >= Math.max(a.width, b.width)) continue;
+        const pairRefuse = (
+          kind: "ambiguous" | "not_flown", why: string,
+        ): void => {
+          thRefuse(a, kind,
+            `adjacent thumbnail edge ${thSpanText(b)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+          thRefuse(b, kind,
+            `adjacent thumbnail edge ${thSpanText(a)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+        };
+        if (Math.abs(dot) > 0.02) {
+          pairRefuse("ambiguous",
+            `the adjacent edges are non-perpendicular ` +
+            `(span directions ${fmt(a.ux)},${fmt(a.uy)} and ` +
+            `${fmt(b.ux)},${fmt(b.uy)}) and only a perpendicular ` +
+            `adjacent thumbnail corner miters without overcutting ` +
+            `the neighbour band`);
+          continue;
+        }
+        if (Math.abs(a.width - b.width) > thTol ||
+            Math.abs(a.height - b.height) > thTol ||
+            Math.abs(a.crownA - b.crownA) > thTol ||
+            Math.abs(a.crownB - b.crownB) > thTol ||
+            Math.abs(a.filletR - b.filletR) > thTol) {
+          pairRefuse("ambiguous",
+            `mismatched thumbnail profiles at the corner (width ` +
+            `${fmt(a.width)}/${fmt(b.width)} mm height ` +
+            `${fmt(a.height)}/${fmt(b.height)} mm crown a ` +
+            `${fmt(a.crownA)}/${fmt(b.crownA)} mm b ` +
+            `${fmt(a.crownB)}/${fmt(b.crownB)} mm fillet ` +
+            `R${fmt(a.filletR)}/${fmt(b.filletR)} mm) — ` +
+            `mismatched profiles cannot miter, either contour ` +
+            `pass would overcut the neighbour band; remodel ` +
+            `both edges to one profile`);
+          continue;
+        }
+        // Shared corner: wall-line intersection, at a
+        // measured span endpoint of each candidate.
+        const cross = a.ux * b.uy - a.uy * b.ux;
+        const qpx = b.start[0] - a.start[0];
+        const qpy = b.start[1] - a.start[1];
+        const tA = (qpx * b.uy - qpy * b.ux) / cross;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * tA, 3) + 0,
+          pyRound(a.start[1] + a.uy * tA, 3) + 0,
+        ];
+        const endOf = (
+          cand: ThCand,
+        ): { endIdx: 0 | 1; ext: number } | null => {
+          const t = (corner[0] - cand.start[0]) * cand.ux +
+            (corner[1] - cand.start[1]) * cand.uy;
+          if (t < -0.15) return { endIdx: 0, ext: -t };
+          if (t > cand.span + 0.15) {
+            return { endIdx: 1, ext: t - cand.span };
+          }
+          if (t <= 0.15) return { endIdx: 0, ext: 0 };
+          if (t >= cand.span - 0.15) return { endIdx: 1, ext: 0 };
+          return null;
+        };
+        const endA = endOf(a);
+        const endB = endOf(b);
+        if (!endA || !endB || endA.ext > 0.15 || endB.ext > 0.15) {
+          pairRefuse("not_flown",
+            `partial thumbnail span at the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}): a span ` +
+            `stops short of the shared corner (step ` +
+            `termination into a sharp remainder, not a ` +
+            `mitered thumbnail reaching the corner) — ` +
+            `the form-bit envelope would overcut the ` +
+            `remainder`);
+          continue;
+        }
+        // Convex quadrant: each inward runs along the
+        // partner span away from the corner.
+        const dirFrom = (
+          cand: ThCand, endIdx: 0 | 1,
+        ): [number, number] => endIdx === 0
+          ? [cand.ux, cand.uy] : [-cand.ux, -cand.uy];
+        const dA = dirFrom(a, endA.endIdx);
+        const dB = dirFrom(b, endB.endIdx);
+        if ((-b.normal[0]) * dA[0] + (-b.normal[1]) * dA[1] < 0.98 ||
+            (-a.normal[0]) * dB[0] + (-a.normal[1]) * dB[1] < 0.98) {
+          pairRefuse("ambiguous",
+            `the adjacent spans do not leave the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) into a convex ` +
+            `material quadrant — no measured miter corner`);
+          continue;
+        }
+        const plansA = thMiterPlans.get(a) ?? [];
+        const plansB = thMiterPlans.get(b) ?? [];
+        if (plansA.some((p) => p.endIdx === endA.endIdx) ||
+            plansB.some((p) => p.endIdx === endB.endIdx)) {
+          pairRefuse("ambiguous",
+            `two adjacent thumbnail partners claim the same corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) endpoint — ` +
+            `ambiguous miter, neither pair is flown`);
+          continue;
+        }
+        plansA.push({ partner: b, corner, endIdx: endA.endIdx });
+        plansB.push({ partner: a, corner, endIdx: endB.endIdx });
+        thMiterPlans.set(a, plansA);
+        thMiterPlans.set(b, plansB);
+      }
+    }
+    // Recorded tool per candidate: config thumbnail
+    // bit wins, else a crib thumbnail bit. Roundover/
+    // bead/cove/ogee/core-box bits never substitute.
+    const thToolFor = (
+      cand: ThCand,
+    ): { tool: ThumbnailBitRecord; source: string } | null => {
+      if (thCfg.dia_mm !== undefined) {
+        return {
+          tool: {
+            dia_mm: thCfg.dia_mm,
+            profile_width_mm: thCfg.profile_width_mm!,
+            profile_height_mm: thCfg.profile_height_mm!,
+            crown_a_mm: thCfg.crown_a_mm!,
+            crown_b_mm: thCfg.crown_b_mm!,
+            fillet_radius_mm: thCfg.fillet_radius_mm!,
+          },
+          source: "config thumbnail bit",
+        };
+      }
+      const cribTh = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "thumbnail")
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const match = cribTh.find((t) =>
+        Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+          THUMBNAIL_MATCH_TOL_MM &&
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          THUMBNAIL_MATCH_TOL_MM &&
+        Math.abs((t.crown_a_mm ?? -1) - cand.crownA) <=
+          THUMBNAIL_MATCH_TOL_MM &&
+        Math.abs((t.crown_b_mm ?? -1) - cand.crownB) <=
+          THUMBNAIL_MATCH_TOL_MM &&
+        Math.abs((t.fillet_radius_mm ?? -1) - cand.filletR) <=
+          THUMBNAIL_MATCH_TOL_MM);
+      const chosen = match ?? cribTh[0];
+      if (!chosen) return null;
+      return {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          crown_a_mm: chosen.crown_a_mm ?? 0,
+          crown_b_mm: chosen.crown_b_mm ?? 0,
+          fillet_radius_mm: chosen.fillet_radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      };
+    };
+    const thRecordFor = (
+      cand: ThCand, tool: ThumbnailBitRecord, source: string,
+    ): ThumbnailEdgeRecord => {
+      const plans = thMiterPlans.get(cand) ?? [];
+      const miters: ThumbnailMiterRecord[] = plans.map((p) => ({
+        corner_mm: p.corner,
+        seam_end_mm: [
+          pyRound(p.corner[0] - cand.normal[0] * cand.width -
+            p.partner.normal[0] * p.partner.width, 3) + 0,
+          pyRound(p.corner[1] - cand.normal[1] * cand.width -
+            p.partner.normal[1] * p.partner.width, 3) + 0,
+        ],
+        partner_start_mm: p.partner.start,
+        partner_end_mm: p.partner.end,
+        partner_normal_mm: p.partner.normal,
+        partner_width_mm: p.partner.width,
+        partner_height_mm: p.partner.height,
+        partner_crown_a_mm: p.partner.crownA,
+        partner_crown_b_mm: p.partner.crownB,
+        partner_fillet_radius_mm: p.partner.filletR,
+      }));
+      return {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        crown_a_mm: cand.crownA,
+        crown_b_mm: cand.crownB,
+        crown_centre_mm: cand.crownCentre,
+        fillet_radius_mm: cand.filletR,
+        fillet_centre_mm: cand.filletCentre,
+        shoulder_mm: cand.shoulder,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(miters.length ? { miters } : {}),
+      };
+    };
+    // Per-candidate refusals (step, tool, neighbour),
+    // then pair-atomic propagation.
+    for (const cand of thCands) {
+      if (thRefused.has(cand)) continue;
+      if (cand.termination.includes("step")) {
+        thRefuse(cand, "not_flown",
+          "partial thumbnail span with a step termination into " +
+            "a sharp remainder — the thumbnail form-bit " +
+            "envelope would overcut the remainder past the " +
+            "measured span end");
+        continue;
+      }
+      const picked = thToolFor(cand);
+      if (!picked) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "cove" || t.kind === "ogee" ||
+          t.kind === "core-box" || t.kind === "ball-nose");
+        thRefuse(cand, "not_flown",
+          "no recorded thumbnail bit: config names no thumbnail " +
+            "bit and the tool crib records no thumbnail bit" +
+            (wrong
+              ? " (a roundover/bead/cove/ogee/core-box/ball-nose " +
+                "bit is recorded but is never silently " +
+                "substituted for a thumbnail bit)"
+              : "") +
+            " — tool data is never invented");
+        continue;
+      }
+      const record = thRecordFor(cand, picked.tool, picked.source);
+      const validated = validateThumbnailEdgeRecord(record);
+      if ("error" in validated) {
+        thRefuse(cand, "not_flown", validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = thumbnailBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + THUMBNAIL_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        thRefuse(cand, "not_flown",
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the thumbnail band is below ` +
+            `${THUMBNAIL_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`);
+      }
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const cand of thCands) {
+        if (thRefused.has(cand)) continue;
+        for (const p of thMiterPlans.get(cand) ?? []) {
+          const partnerRefusal = thRefused.get(p.partner);
+          if (!partnerRefusal) continue;
+          thRefuse(cand, partnerRefusal.kind,
+            `adjacent miter partner ${thSpanText(p.partner)} at ` +
+            `corner (${fmt(p.corner[0])},${fmt(p.corner[1])}) is ` +
+            `not flown: ${partnerRefusal.why}; the miter pair ` +
+            `flies together or not at all`);
+          changed = true;
+          break;
+        }
+      }
+    }
     for (const cand of thCands) {
       const measured =
         `${cand.edge} thumbnail edge span (${fmt(cand.start[0])},` +
@@ -18107,135 +18516,25 @@ async function classifySolid(
             `${thRemedy}; the census sculpted/post artifacts stand`,
         );
       };
-      const adjacent = thCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          thSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          thSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          thSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          thSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < Math.max(cand.width, o.width));
-      if (adjacent) {
-        flags.push(
-          `thumbnail_ambiguous: ${measured} — adjacent ` +
-            `perpendicular thumbnail edge span ` +
-            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
-            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
-            `this edge at a corner and neither straight contour ` +
-            `pass can form the corner without overcutting the ` +
-            `neighbour band; no thumbnail layer proposed (named, ` +
-            `not guessed); ${thRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          "partial thumbnail span with a step termination into " +
-            "a sharp remainder — the thumbnail form-bit " +
-            "envelope would overcut the remainder past the " +
-            "measured span end",
-        );
-        continue;
-      }
-      let thTool: ThumbnailBitRecord | null = null;
-      let thSource = "";
-      if (thCfg.dia_mm !== undefined) {
-        thTool = {
-          dia_mm: thCfg.dia_mm,
-          profile_width_mm: thCfg.profile_width_mm!,
-          profile_height_mm: thCfg.profile_height_mm!,
-          crown_a_mm: thCfg.crown_a_mm!,
-          crown_b_mm: thCfg.crown_b_mm!,
-          fillet_radius_mm: thCfg.fillet_radius_mm!,
-        };
-        thSource = "config thumbnail bit";
-      } else {
-        const cribTh = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "thumbnail")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribTh.find((t) =>
-          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
-            THUMBNAIL_MATCH_TOL_MM &&
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            THUMBNAIL_MATCH_TOL_MM &&
-          Math.abs((t.crown_a_mm ?? -1) - cand.crownA) <=
-            THUMBNAIL_MATCH_TOL_MM &&
-          Math.abs((t.crown_b_mm ?? -1) - cand.crownB) <=
-            THUMBNAIL_MATCH_TOL_MM &&
-          Math.abs((t.fillet_radius_mm ?? -1) - cand.filletR) <=
-            THUMBNAIL_MATCH_TOL_MM);
-        const chosen = match ?? cribTh[0];
-        if (chosen) {
-          thTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            crown_a_mm: chosen.crown_a_mm ?? 0,
-            crown_b_mm: chosen.crown_b_mm ?? 0,
-            fillet_radius_mm: chosen.fillet_radius_mm ?? 0,
-          };
-          thSource = `tool crib ${chosen.id}`;
+      const refusal = thRefused.get(cand);
+      if (refusal) {
+        if (refusal.kind === "ambiguous") {
+          flags.push(
+            `thumbnail_ambiguous: ${measured} — ${refusal.why}; no ` +
+              `thumbnail layer proposed (named, not guessed); ${thRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
         }
-      }
-      if (!thTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "radius-bit" || t.kind === "bead" ||
-          t.kind === "cove" || t.kind === "ogee" ||
-          t.kind === "core-box" || t.kind === "ball-nose");
-        notFlown(
-          "no recorded thumbnail bit: config names no thumbnail " +
-            "bit and the tool crib records no thumbnail bit" +
-            (wrong
-              ? " (a roundover/bead/cove/ogee/core-box/ball-nose " +
-                "bit is recorded but is never silently " +
-                "substituted for a thumbnail bit)"
-              : "") +
-            " — tool data is never invented",
-        );
         continue;
       }
-      const record: ThumbnailEdgeRecord = {
-        start_mm: cand.start,
-        end_mm: cand.end,
-        normal_mm: cand.normal,
-        termination: cand.termination,
-        width_mm: cand.width,
-        height_mm: cand.height,
-        crown_a_mm: cand.crownA,
-        crown_b_mm: cand.crownB,
-        crown_centre_mm: cand.crownCentre,
-        fillet_radius_mm: cand.filletR,
-        fillet_centre_mm: cand.filletCentre,
-        shoulder_mm: cand.shoulder,
-        span_length_mm: cand.span,
-        face_z_mm: cand.faceZ,
-        tool: thTool,
-        tool_source: thSource,
-        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
-      };
-      const validated = validateThumbnailEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
-      }
-      const neighbourHole = holes.find((h) => {
-        const proj = thumbnailBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + THUMBNAIL_MIN_LAND_MM - 0.01;
-      });
-      if (neighbourHole) {
-        notFlown(
-          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the thumbnail band is below ` +
-            `${THUMBNAIL_MIN_LAND_MM} mm — the contour pass ` +
-            `would break into the neighbour`,
-        );
-        continue;
-      }
+      // Refusals (adjacent pairing, partial step, tool,
+      // neighbour) were decided pair-atomically above;
+      // a candidate reaching here flies.
+      const picked = thToolFor(cand)!;
+      const thTool = picked.tool;
+      const thSource = picked.source;
+      const record = thRecordFor(cand, thTool, thSource);
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
         { x: cand.start[0], y: cand.start[1] },
@@ -18323,6 +18622,19 @@ async function classifySolid(
           `${fmt(thTool.fillet_radius_mm)} mm from ${thSource} ` +
           `before the profile, profile corrected to the wall ` +
           `outline, crown surface preserved` +
+          (record.miters?.length
+            ? `; miter corner ` + record.miters.map((m) =>
+                `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                `seam to (${fmt(m.seam_end_mm[0])},` +
+                `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                `perpendicular thumbnail partner span ` +
+                `(${fmt(m.partner_start_mm[0])},` +
+                `${fmt(m.partner_start_mm[1])})-` +
+                `(${fmt(m.partner_end_mm[0])},` +
+                `${fmt(m.partner_end_mm[1])}) — both contour ` +
+                `passes meet at the measured miter, crown ` +
+                `surface preserved around the corner`).join("; ")
+            : ``) +
           (rebate
             ? `, ${rebate} rebate pocket artifact(s) at the thumbnail band suppressed (not a pocket)`
             : "") +

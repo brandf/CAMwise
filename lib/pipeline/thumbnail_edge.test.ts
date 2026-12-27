@@ -60,7 +60,9 @@
 // flag+plan+op note. Bottom thumbnail flies side-B
 // only in a ready flip, mirrored; no-flip strip+name,
 // never side A. No tool / profile mismatch / partial
-// step span / adjacent perpendicular corner /
+// step span / (adjacent perpendicular thumbnail
+// corners miter since v428thumbnailmitercorner,
+// covered there) /
 // neighbour clearance / clamp-tab-registration
 // collision / hostile record: thumbnail_not_flown /
 // thumbnail_ambiguous named with binding
@@ -472,7 +474,7 @@ describe("thumbnail edge detection (v428thumbnailedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { thumbnail: { fly: true } }, /tool|crib|thumbnail bit/],
       ["top", { thumbnail: { fly: true, ...BIT, profile_width_mm: 11 } }, /width|profile|mismatch/],
@@ -482,7 +484,6 @@ describe("thumbnail edge detection (v428thumbnailedge)", () => {
       ["top", { thumbnail: { fly: true, ...BIT, fillet_radius_mm: 3 } }, /fillet|radius|mismatch/],
       ["top", { thumbnail: { fly: true, ...BIT, dia_mm: 20 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {
