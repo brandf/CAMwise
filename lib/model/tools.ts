@@ -68,8 +68,13 @@ import {
   cavettoOffsetAtHeightMm, cavettoUpperHeightAtOffsetMm,
   type CavettoEdgeRecord,
 } from "./cavetto_edge.ts";
+import {
+  tonguegrooveOffsetAtHeightMm,
+  tonguegrooveUpperHeightAtOffsetMm,
+  type TonguegrooveEdgeRecord,
+} from "./tonguegroove_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -103,6 +108,7 @@ export interface ToolProfile {
   ovoloShape?: OvoloProfileShape;
   scotiaShape?: ScotiaProfileShape;
   cavettoShape?: CavettoProfileShape;
+  tonguegrooveShape?: TonguegrooveProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -119,7 +125,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -213,6 +219,19 @@ export interface PlanToolEntry {
   ledge_mm?: number | null;
   top_ledge_mm?: number | null;
   top_band_mm?: number | null;
+  /** Tonguegroove bit-set form (v428tonguegrooveedge):
+   * joint kind + tongue thickness / groove width /
+   * protrusion / depth / centre offset / cheeks of
+   * the measured edge; profile_width/height carry
+   * the form. */
+  joint?: "tongue" | "groove" | null;
+  tongue_thickness_mm?: number | null;
+  groove_width_mm?: number | null;
+  tongue_protrusion_mm?: number | null;
+  groove_depth_mm?: number | null;
+  centre_offset_mm?: number | null;
+  face_cheek_mm?: number | null;
+  tip_cheek_mm?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -1040,6 +1059,92 @@ export function makeCavetto(
   };
 }
 
+/** Tonguegroove bit set (v428tonguegrooveedge):
+ * tongue bit = two discs at the cheek bands,
+ * groove bit = one disc at the channel band; the
+ * rotating envelope radius at height z above the
+ * tip plane is bearing radius (dia/2 - width) +
+ * profile offset(z): dia/2 inside a void band
+ * (disc reaches the shoulder/groove bottom),
+ * bearing outside it (shaft tangent at the wall
+ * outline preserves tongue/lips); above the profile
+ * the shank continues at dia/2. heightAt is the
+ * upper void floor; the sim removes exactly the
+ * validated void intervals from tonguegrooveShape.
+ * The kind stays distinct from scotia/cove/bead/
+ * roundover/core-box: those bits are never silently
+ * substituted. Shape fields come from the validated
+ * measured record — never invented. */
+export interface TonguegrooveProfileShape {
+  joint: "tongue" | "groove";
+  profile_width_mm: number;
+  profile_height_mm: number;
+  band_thickness_mm: number;
+  centre_offset_mm: number;
+  face_cheek_mm: number;
+  tip_cheek_mm: number;
+  tongue_thickness_mm: number;
+  groove_width_mm: number;
+  tongue_protrusion_mm: number;
+  groove_depth_mm: number;
+}
+export function makeTonguegroove(
+  diameterMm: number, shape: TonguegrooveProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.band_thickness_mm > 0) ||
+      !(shape.face_cheek_mm > 0) ||
+      !(shape.tip_cheek_mm > 0) ||
+      !(shape.tongue_thickness_mm > 0) ||
+      !(shape.groove_width_mm > 0) ||
+      !(shape.tongue_protrusion_mm > 0) ||
+      !(shape.groove_depth_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `tonguegroove bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm band thickness ` +
+      `${shape.band_thickness_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit set`,
+    );
+  }
+  const rec: Pick<
+    TonguegrooveEdgeRecord,
+    "joint" | "width_mm" | "height_mm" |
+    "band_thickness_mm" | "centre_offset_mm" |
+    "face_cheek_mm" | "tip_cheek_mm"
+  > = {
+    joint: shape.joint,
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    band_thickness_mm: shape.band_thickness_mm,
+    centre_offset_mm: shape.centre_offset_mm,
+    face_cheek_mm: shape.face_cheek_mm,
+    tip_cheek_mm: shape.tip_cheek_mm,
+  };
+  return {
+    kind: "tonguegroove",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    tonguegrooveShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + tonguegrooveOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return tonguegrooveUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1395,6 +1500,24 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "tonguegroove" && profile.tonguegrooveShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // grooves that leave the arc standing are
+    // part of the cross-section, not the heightAt
+    // envelope.
+    const shape = profile.tonguegrooveShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -1686,6 +1809,41 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         ledge_mm: tool.ledge_mm,
         top_ledge_mm: tool.top_ledge_mm,
         top_band_mm: tool.top_band_mm,
+      });
+    }
+    case "tonguegroove": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          (tool.joint !== "tongue" && tool.joint !== "groove") ||
+          typeof tool.tongue_thickness_mm !== "number" ||
+          typeof tool.groove_width_mm !== "number" ||
+          typeof tool.tongue_protrusion_mm !== "number" ||
+          typeof tool.groove_depth_mm !== "number" ||
+          typeof tool.centre_offset_mm !== "number" ||
+          typeof tool.face_cheek_mm !== "number" ||
+          typeof tool.tip_cheek_mm !== "number") {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a tonguegroove bit with missing ` +
+          `joint form — needs joint, profile_width_mm, ` +
+          `profile_height_mm, tongue thickness, groove width, ` +
+          `protrusion, depth, centre offset and cheeks from ` +
+          `the measured record`,
+        );
+      }
+      return makeTonguegroove(dia, {
+        joint: tool.joint,
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        band_thickness_mm: tool.joint === "tongue"
+          ? tool.tongue_thickness_mm : tool.groove_width_mm,
+        centre_offset_mm: tool.centre_offset_mm,
+        face_cheek_mm: tool.face_cheek_mm,
+        tip_cheek_mm: tool.tip_cheek_mm,
+        tongue_thickness_mm: tool.tongue_thickness_mm,
+        groove_width_mm: tool.groove_width_mm,
+        tongue_protrusion_mm: tool.tongue_protrusion_mm,
+        groove_depth_mm: tool.groove_depth_mm,
       });
     }
     case "v-bit": {

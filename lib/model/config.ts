@@ -498,6 +498,38 @@ export interface CavettoFlyConfig {
   top_band_mm?: number;
 }
 
+/** Modeled tongue-and-groove edge joint fly
+ * (v428tonguegrooveedge): opt-in only — absent/false
+ * = prior classification byte-identical (the groove
+ * reads as a pocket destroying its lip, the tongue
+ * bottom cheek as unnamed second-side work, mating
+ * clearance unmeasured). fly=true asks the
+ * classifier to measure each modeled tongue/groove
+ * edge (span/terminations, protrusion/depth, tongue
+ * thickness/groove width, cheeks/lips, centre
+ * offset, mating clearance when both edges measure
+ * on the part, face top/bottom) from the solid and
+ * fly it in one contour pass with a recorded
+ * tonguegroove bit set whose joint form matches the
+ * measured joint: name it here (dia_mm +
+ * profile_height_mm + tongue_thickness_mm +
+ * groove_width_mm + tongue_protrusion_mm +
+ * groove_depth_mm together) or record a
+ * tonguegroove bit set in the tool crib; a scotia/
+ * cove/bead/roundover/core-box bit is never silently
+ * substituted, and with neither matching, the edge
+ * is named tonguegroove_not_flown and its census
+ * artifacts stand. Tool data is NEVER invented. */
+export interface TonguegrooveFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_height_mm?: number;
+  tongue_thickness_mm?: number;
+  groove_width_mm?: number;
+  tongue_protrusion_mm?: number;
+  groove_depth_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -871,6 +903,12 @@ export interface Preferences {
    * measures + flies with a config/crib cavetto
    * bit. */
   cavetto?: CavettoFlyConfig | false;
+  /** Modeled tongue-and-groove joint fly opt-in
+   * (v428tonguegrooveedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib
+   * tonguegroove bit set. */
+  tonguegroove?: TonguegrooveFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1152,6 +1190,10 @@ export interface RunConfig {
    * (v428cavettoedge), same shape as
    * Preferences.cavetto. */
   cavetto?: CavettoFlyConfig | false;
+  /** Modeled tongue-and-groove joint fly opt-in
+   * (v428tonguegrooveedge), same shape as
+   * Preferences.tonguegroove. */
+  tonguegroove?: TonguegrooveFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1328,6 +1370,12 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   cavetto_fly?: CavettoFlyConfig;
+  /** Modeled tongue-and-groove joint fly
+   * (v428tonguegrooveedge): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default OFF. */
+  tonguegroove_fly?: TonguegrooveFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

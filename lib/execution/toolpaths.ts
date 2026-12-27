@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -983,7 +983,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null; pitch_mm?: number | null; reach_mm?: number | null; profile_width_mm?: number | null; profile_height_mm?: number | null; concave_radius_mm?: number | null; convex_radius_mm?: number | null; inflection_offset_mm?: number | null; inflection_height_mm?: number | null; concave_centre_mm?: [number, number] | null; convex_centre_mm?: [number, number] | null; centre_mm?: [number, number] | null; bead_radius_mm?: number | null; quirk_radius_mm?: number | null; bead_centre_mm?: [number, number] | null; quirk_centre_mm?: [number, number] | null; crown_a_mm?: number | null; crown_b_mm?: number | null; crown_centre_mm?: [number, number] | null; fillet_radius_mm?: number | null; fillet_centre_mm?: [number, number] | null; top_quirk_radius_mm?: number | null; top_quirk_centre_mm?: [number, number] | null; bottom_quirk_radius_mm?: number | null; bottom_quirk_centre_mm?: [number, number] | null; crown_radius_mm?: number | null; scoop_radius_mm?: number | null; scoop_centre_mm?: [number, number] | null; arc_radius_mm?: number | null; arc_centre_mm?: [number, number] | null; ledge_mm?: number | null; top_ledge_mm?: number | null; top_band_mm?: number | null; top_fillet_radius_mm?: number | null; top_fillet_centre_mm?: [number, number] | null; bottom_fillet_radius_mm?: number | null; bottom_fillet_centre_mm?: [number, number] | null };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null; pitch_mm?: number | null; reach_mm?: number | null; profile_width_mm?: number | null; profile_height_mm?: number | null; concave_radius_mm?: number | null; convex_radius_mm?: number | null; inflection_offset_mm?: number | null; inflection_height_mm?: number | null; concave_centre_mm?: [number, number] | null; convex_centre_mm?: [number, number] | null; centre_mm?: [number, number] | null; bead_radius_mm?: number | null; quirk_radius_mm?: number | null; bead_centre_mm?: [number, number] | null; quirk_centre_mm?: [number, number] | null; crown_a_mm?: number | null; crown_b_mm?: number | null; crown_centre_mm?: [number, number] | null; fillet_radius_mm?: number | null; fillet_centre_mm?: [number, number] | null; top_quirk_radius_mm?: number | null; top_quirk_centre_mm?: [number, number] | null; bottom_quirk_radius_mm?: number | null; bottom_quirk_centre_mm?: [number, number] | null; crown_radius_mm?: number | null; scoop_radius_mm?: number | null; scoop_centre_mm?: [number, number] | null; arc_radius_mm?: number | null; arc_centre_mm?: [number, number] | null; ledge_mm?: number | null; top_ledge_mm?: number | null; top_band_mm?: number | null; joint?: "tongue" | "groove" | null; tongue_thickness_mm?: number | null; groove_width_mm?: number | null; tongue_protrusion_mm?: number | null; groove_depth_mm?: number | null; centre_offset_mm?: number | null; face_cheek_mm?: number | null; tip_cheek_mm?: number | null; top_fillet_radius_mm?: number | null; top_fillet_centre_mm?: [number, number] | null; bottom_fillet_radius_mm?: number | null; bottom_fillet_centre_mm?: [number, number] | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B"; dogbone_relief?: unknown };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; hole_dia_mm?: number; est?: { dogbone?: unknown } & Record<string, unknown>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
@@ -1561,7 +1561,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
   // Keyed on the plan kind, not the profile kind: bull-nose
   // rc == R normalises to a ball-nose profile but flies per
   // the bullfacingclamp decision pin above.
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail" || tool.kind === "core-box" || tool.kind === "ogee" || tool.kind === "cove" || tool.kind === "bead" || tool.kind === "thumbnail" || tool.kind === "astragal" || tool.kind === "ovolo" || tool.kind === "scotia" || tool.kind === "cavetto") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail" || tool.kind === "core-box" || tool.kind === "ogee" || tool.kind === "cove" || tool.kind === "bead" || tool.kind === "thumbnail" || tool.kind === "astragal" || tool.kind === "ovolo" || tool.kind === "scotia" || tool.kind === "cavetto" || tool.kind === "tonguegroove") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -7968,6 +7968,167 @@ export function buildCavetto(
   }];
 }
 
+/** Modeled tongue-and-groove edge pass
+ * (v428tonguegrooveedge): the recorded tonguegroove
+ * bit (tongue: two discs at the cheek bands; groove:
+ * one disc at the channel band) enters outside the
+ * span corner at tip height (tip plane), traverses
+ * the edge contour in ONE pass with its axis offset
+ * outside the wall outline by the bearing radius
+ * (dia/2 - width) cutting exactly the modeled
+ * cheeks/channel, and retracts past the far corner
+ * — before the profile. A bottom joint builds in
+ * the pre-mirror frame against the flipped stock
+ * top and the dispatch mirrors the moves through
+ * the flip datum. No tab refusal: the disc bands
+ * cut only cheek/channel waste, the tongue band /
+ * groove lips retain the tab bridge. Refuses by
+ * name when the record is missing/hostile, the plan
+ * tool is not the recorded tonguegroove bit
+ * (scotia/cove/bead/roundover/core-box bits never
+ * substitute), depths/centres disagree with the
+ * record, or a neighbour/clamp stands inside the
+ * bit envelope band. */
+export function buildTonguegroove(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "tonguegroove") {
+    fail("tonguegroove_tool_mismatch",
+      `tonguegroove layer ${layer.layer} needs a tonguegroove tool (got kind ${tool.kind}) — a scotia/cove/bead/astragal/thumbnail/ovolo/ogee/roundover/core-box bit is never silently substituted for a tonguegroove bit set`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateTonguegrooveEdgeRecord(
+    (layer.est as { tonguegroove?: unknown } | undefined)?.tonguegroove);
+  if ("error" in checked) {
+    fail("tonguegroove_record_missing",
+      `tonguegroove layer ${layer.layer} carries no usable est.tonguegroove record (${checked.error}) — refusing to guess the tongue/groove joint geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool.dia_mm) > 0.01 ||
+      (tool.joint != null && tool.joint !== rec.joint) ||
+      (tool.profile_width_mm != null &&
+        Math.abs(tool.profile_width_mm - rec.width_mm) > 0.01) ||
+      (tool.profile_height_mm != null &&
+        Math.abs(tool.profile_height_mm - rec.tool.profile_height_mm) > 0.01) ||
+      (tool.tongue_thickness_mm != null &&
+        Math.abs(tool.tongue_thickness_mm - rec.tool.tongue_thickness_mm) > 0.01) ||
+      (tool.groove_width_mm != null &&
+        Math.abs(tool.groove_width_mm - rec.tool.groove_width_mm) > 0.01) ||
+      (tool.tongue_protrusion_mm != null &&
+        Math.abs(tool.tongue_protrusion_mm - rec.tool.tongue_protrusion_mm) > 0.01) ||
+      (tool.groove_depth_mm != null &&
+        Math.abs(tool.groove_depth_mm - rec.tool.groove_depth_mm) > 0.01) ||
+      (tool.centre_offset_mm != null &&
+        Math.abs(tool.centre_offset_mm - rec.centre_offset_mm) > 0.01) ||
+      (tool.face_cheek_mm != null &&
+        Math.abs(tool.face_cheek_mm - rec.face_cheek_mm) > 0.01) ||
+      (tool.tip_cheek_mm != null &&
+        Math.abs(tool.tip_cheek_mm - rec.tip_cheek_mm) > 0.01)) {
+    fail("tonguegroove_tool_mismatch",
+      `tonguegroove layer ${layer.layer} was classified for a tonguegroove bit set dia ${rec.tool.dia_mm} mm profile height ${rec.tool.profile_height_mm} mm tongue thickness ${rec.tool.tongue_thickness_mm} groove width ${rec.tool.groove_width_mm} tongue protrusion ${rec.tool.tongue_protrusion_mm} groove depth ${rec.tool.groove_depth_mm}, plan tool ${tool.id} is dia ${tool.dia_mm} mm joint ${tool.joint} profile ${tool.profile_width_mm}x${tool.profile_height_mm} mm tongue thickness ${tool.tongue_thickness_mm} groove width ${tool.groove_width_mm} tongue protrusion ${tool.tongue_protrusion_mm} groove depth ${tool.groove_depth_mm}`);
+  }
+  if (Math.abs(layer.start_depth) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.height_mm) > 0.01) {
+    fail("tonguegroove_record_mismatch",
+      `tonguegroove layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record profile height ${rec.height_mm} mm from the face — refusing to fly a guessed height; re-plan from the STEP`);
+  }
+  const mid: [number, number] = [
+    (rec.start_mm[0] + rec.end_mm[0]) / 2,
+    (rec.start_mm[1] + rec.end_mm[1]) / 2,
+  ];
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - mid[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - mid[1]) > 0.05) {
+    fail("tonguegroove_centres_mismatch",
+      `tonguegroove layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record span midpoint (${mid[0]},${mid[1]}) — refusing to guess which edge flies; re-plan from the STEP`);
+  }
+  if (loops.length !== 1) {
+    fail("tonguegroove_centres_mismatch",
+      `tonguegroove layer ${layer.layer} carries ${loops.length} band loops — exactly one measured tongue/groove edge per layer; re-plan from the STEP`);
+  }
+  const reach = rec.tool.dia_mm / 2;
+  // Exact disc envelope: capsule around the bit centre
+  // traverse (offset outward by the bearing radius,
+  // extended past both corners), radius dia/2. A
+  // rectangle band under-approximates the capsule ends
+  // and misses a neighbour part standing past the
+  // corner inside the disc sweep (measured bottom
+  // sheet: neighbour corner 4.7 mm from the centre
+  // traverse, disc radius 12.7).
+  const inBand = (px: number, py: number): boolean => {
+    const proj = tonguegrooveBandProjectionMm(rec, px, py);
+    const ext = reach + 2;
+    const bearing = reach - rec.width_mm;
+    const alongC = Math.max(-ext,
+      Math.min(rec.span_length_mm + ext, proj.along));
+    return Math.hypot(proj.along - alongC,
+      proj.offset + bearing) < reach - 1e-9;
+  };
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => inBand(pt.x, pt.y))) {
+        fail("tonguegroove_neighbour_collision", `tonguegroove layer ${layer.layer}: the tonguegroove bit envelope band reaches ${rec.width_mm.toFixed(2)} mm inside the wall outline and ${reach.toFixed(2)} mm outside it and neighbour part ${ko.name} stands inside that band — move the parts apart or hand-cut the tongue/groove edge on a router table`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      let hit = false;
+      for (let i = 0; i <= 20 && !hit; i++) {
+        for (let j = 0; j <= 20 && !hit; j++) {
+          const px = c.x - c.w / 2 + (c.w * i) / 20;
+          const py = c.y - c.d / 2 + (c.d * j) / 20;
+          if (inBand(px, py)) hit = true;
+        }
+      }
+      if (hit) {
+        fail("tonguegroove_clamp_collision", `tonguegroove layer ${layer.layer}: the tonguegroove bit envelope band reaches ${rec.width_mm.toFixed(2)} mm inside the wall outline and ${reach.toFixed(2)} mm outside it and clamp ${c.id} at (${c.x},${c.y}) stands inside that band — move the clamp in guides or hand-cut the tongue/groove edge on a router table`);
+      }
+    }
+  }
+  const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+  const len = Math.max(rec.span_length_mm, 1e-9);
+  const ux = (rec.end_mm[0] - rec.start_mm[0]) / len;
+  const uy = (rec.end_mm[1] - rec.start_mm[1]) / len;
+  const ext = reach + 2;
+  const sx = rec.start_mm[0] - ux * ext + rec.normal_mm[0] * bearing;
+  const sy = rec.start_mm[1] - uy * ext + rec.normal_mm[1] * bearing;
+  const ex = rec.end_mm[0] + ux * ext + rec.normal_mm[0] * bearing;
+  const ey = rec.end_mm[1] + uy * ext + rec.normal_mm[1] * bearing;
+  const zTip = part.top_z - rec.height_mm;
+  const moves: Move[] = [
+    mvRapid(sx, sy, clearanceZ),
+    mvFeed(sx, sy, zTip),
+    mvFeed(ex, ey, zTip),
+    mvRapid(ex, ey, clearanceZ),
+  ];
+  return [{
+    operation: "tonguegroove",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zTip),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `Tonguegroove ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup, span mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
+      `span (${rec.start_mm[0]},${rec.start_mm[1]})-(${rec.end_mm[0]},${rec.end_mm[1]}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "tongue" ? "protrusion" : "depth"} ${rec.width_mm} mm height ${rec.height_mm} mm ${rec.joint === "tongue" ? "tongue thickness" : "groove width"} ${rec.band_thickness_mm} mm centre offset ${rec.centre_offset_mm} mm face cheek/lip ${rec.face_cheek_mm} mm tip cheek/lip ${rec.tip_cheek_mm} mm, ` +
+      (rec.mating
+        ? `mating clearance ${rec.mating.clearance_mm} mm depth clearance ${rec.mating.depth_clearance_mm} mm centre mismatch ${rec.mating.centre_mismatch_mm} mm, `
+        : "mating clearance unmeasured (no partner edge), ") +
+      `${rec.joint} surface preserved; tonguegroove bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
+      `corner entry + single contour traverse at tip height + retract`,
+    ],
+  }];
+}
+
 /** Modeled engraving groove pass (v428engraving top,
  * v428bottomengraving bottom): the recorded tool
  * flown along each measured stroke centreline at the
@@ -11818,7 +11979,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail" || pl.operation === "astragal" || pl.operation === "ovolo" || pl.operation === "scotia" || pl.operation === "cavetto") {
+      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail" || pl.operation === "astragal" || pl.operation === "ovolo" || pl.operation === "scotia" || pl.operation === "cavetto" || pl.operation === "tonguegroove") {
         // Modeled keyhole slot (v428keyholeslot) /
         // T-slot groove (v428tslotgroove): a top layer
         // flies side A only, a bottom layer flies side
@@ -11829,8 +11990,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // the ctx below (side-A frame; flipped capsule
         // vs mirrored re-clamp is the same isometry).
         const khOp = pl.operation;
-        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : khOp === "thumbnail" ? "thumbnail edge" : khOp === "astragal" ? "astragal edge" : khOp === "ovolo" ? "ovolo edge" : khOp === "scotia" ? "scotia edge" : khOp === "cavetto" ? "cavetto edge" : "keyhole";
-        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : khOp === "thumbnail" ? jl.est?.thumbnail : khOp === "astragal" ? jl.est?.astragal : khOp === "ovolo" ? jl.est?.ovolo : khOp === "scotia" ? jl.est?.scotia : khOp === "cavetto" ? jl.est?.cavetto : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
+        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : khOp === "thumbnail" ? "thumbnail edge" : khOp === "astragal" ? "astragal edge" : khOp === "ovolo" ? "ovolo edge" : khOp === "scotia" ? "scotia edge" : khOp === "cavetto" ? "cavetto edge" : khOp === "tonguegroove" ? "tongue/groove edge" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : khOp === "thumbnail" ? jl.est?.thumbnail : khOp === "astragal" ? jl.est?.astragal : khOp === "ovolo" ? jl.est?.ovolo : khOp === "scotia" ? jl.est?.scotia : khOp === "cavetto" ? jl.est?.cavetto : khOp === "tonguegroove" ? jl.est?.tonguegroove : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
@@ -11893,6 +12054,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildScotia(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                 : khOp === "cavetto"
                   ? buildCavetto(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+                : khOp === "tonguegroove"
+                  ? buildTonguegroove(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                   : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
@@ -11925,6 +12088,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildScotia(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                 : khOp === "cavetto"
                   ? buildCavetto(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+                : khOp === "tonguegroove"
+                  ? buildTonguegroove(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                   : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
         }
       }

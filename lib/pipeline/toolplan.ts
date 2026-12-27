@@ -93,6 +93,8 @@ import {
   type ScotiaEdgeRecord,
   validateCavettoEdgeRecord,
   type CavettoEdgeRecord,
+  validateTonguegrooveEdgeRecord,
+  type TonguegrooveEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1574,6 +1576,55 @@ export function makeCavettoPlanTool(
     top_ledge_mm: pyRound(t.top_ledge_mm, 3),
     top_band_mm: pyRound(t.top_band_mm, 3),
     name: `Cavetto Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Arc R${pyFormatFixed(t.arc_radius_mm, 2)} Bottom fillet R${pyFormatFixed(t.bottom_fillet_radius_mm, 2)} Ledge ${pyFormatFixed(t.ledge_mm, 2)} Top ledge ${pyFormatFixed(t.top_ledge_mm, 2)} Top band ${pyFormatFixed(t.top_band_mm, 2)}`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A tonguegroove plan tool, from the layer's est
+ * record (v428tonguegrooveedge): id
+ * TG<dia>W<width>H<height> mirroring the crib form;
+ * the joint form fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * tongue/groove profile. The kind stays
+ * tonguegroove — a scotia/cove/bead/roundover/
+ * core-box bit is never silently substituted. */
+export function makeTonguegroovePlanTool(
+  rec: TonguegrooveEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const cribId =
+    `TG${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  // Tongue and groove bits are distinct tools in
+  // the set: distinct plan ids, crib rates by the
+  // set id.
+  const id = `${rec.joint === "tongue" ? "TGT" : "TGG"}` +
+    `${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(rec.width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id, cribId], t.dia_mm);
+  return {
+    id,
+    kind: "tonguegroove",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(rec.width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    joint: rec.joint,
+    tongue_thickness_mm: pyRound(t.tongue_thickness_mm, 3),
+    groove_width_mm: pyRound(t.groove_width_mm, 3),
+    tongue_protrusion_mm: pyRound(t.tongue_protrusion_mm, 3),
+    groove_depth_mm: pyRound(t.groove_depth_mm, 3),
+    centre_offset_mm: pyRound(rec.centre_offset_mm, 3),
+    face_cheek_mm: pyRound(rec.face_cheek_mm, 3),
+    tip_cheek_mm: pyRound(rec.tip_cheek_mm, 3),
+    name: `Tonguegroove ${rec.joint === "tongue" ? "Tongue" : "Groove"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Tongue thickness ${pyFormatFixed(t.tongue_thickness_mm, 2)} mm Groove width ${pyFormatFixed(t.groove_width_mm, 2)} mm Tongue protrusion ${pyFormatFixed(t.tongue_protrusion_mm, 2)} mm Groove depth ${pyFormatFixed(t.groove_depth_mm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22449,7 +22500,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22459,7 +22510,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22680,7 +22731,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27671,6 +27722,33 @@ export function estCavetto(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Tonguegroove edge cutting-time estimate (v428tonguegrooveedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the tonguegroove branch,
+ * record validated. */
+export function estTonguegroove(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.tonguegroove;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -28526,6 +28604,19 @@ export function planTools(
     const checked = validateCavettoEdgeRecord(L.est.cavetto);
     if ("error" in checked) {
       return { plans: [], error: `cavetto layer ${L.layer} names no usable cavetto record (${checked.error}) — the measured arc/fillet/ledge profile and recorded cavetto bit are part of the design` };
+    }
+  }
+
+  // Tonguegroove layers (v428tonguegrooveedge): the
+  // measured joint + recorded bit set are part of
+  // the design — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed
+  // tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "tonguegroove") continue;
+    const checked = validateTonguegrooveEdgeRecord(L.est.tonguegroove);
+    if ("error" in checked) {
+      return { plans: [], error: `tonguegroove layer ${L.layer} names no usable tonguegroove record (${checked.error}) — the measured tongue/groove joint, mating clearance and recorded tonguegroove bit set are part of the design` };
     }
   }
 
@@ -29648,6 +29739,21 @@ export function planTools(
             `Cavetto edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm arc R${pyFormatFixed(rec.arc_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.arc_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.arc_centre_mm[1], 2)} mm top ledge ${pyFormatFixed(rec.top_ledge_mm, 2)} mm top band ${pyFormatFixed(rec.top_band_mm, 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; cavetto bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, arc surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${pyFormatFixed(m.corner_mm[0], 2)},${pyFormatFixed(m.corner_mm[1], 2)}) seam to (${pyFormatFixed(m.seam_end_mm[0], 2)},${pyFormatFixed(m.seam_end_mm[1], 2)}) with adjacent perpendicular cavetto partner — both contour passes meet at the measured miter`).join("; ") : ``}`,
             estMemo(`cavetto|${li}|${tool.id}`, () => estCavetto(L, tool, st)),
           ));
+        } else if (op === "tonguegroove") {
+          // The tonguegroove bit set comes from the
+          // layer's est record (config/crib data the
+          // classifier recorded — never a planner
+          // guess, scotia/cove/bead/roundover/core-box
+          // bits never substituted). Rank 1.72: before
+          // profile.
+          const rec = e.tonguegroove!;
+          const tool = makeTonguegroovePlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "tonguegroove",
+            `Tonguegroove ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "tongue" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tongue" ? "tongue thickness" : "groove width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; tonguegroove bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved`,
+            estMemo(`tonguegroove|${li}|${tool.id}`, () => estTonguegroove(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -30010,7 +30116,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

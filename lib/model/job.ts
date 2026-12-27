@@ -42,6 +42,7 @@ import type { AstragalEdgeRecord } from "./astragal_edge.ts";
 import type { OvoloEdgeRecord } from "./ovolo_edge.ts";
 import type { ScotiaEdgeRecord } from "./scotia_edge.ts";
 import type { CavettoEdgeRecord } from "./cavetto_edge.ts";
+import type { TonguegrooveEdgeRecord } from "./tonguegroove_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -352,7 +353,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "tonguegroove";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2987,6 +2988,15 @@ export interface LayerEstimate {
    * (wall line to face contour); centres are the span
    * midpoint. Absent on every other layer. */
   cavetto?: CavettoEdgeRecord;
+  /** Modeled tongue-and-groove edge
+   * (v428tonguegrooveedge): present only on a
+   * TONGUE/GROOVE layer the opt-in classifier
+   * proposed — the measured joint (span, width,
+   * band thickness, centre offset, cheeks/lips,
+   * mating clearance when paired) and the recorded
+   * tonguegroove bit set (never invented). The layer
+   * loops are the joint band outline. */
+  tonguegroove?: TonguegrooveEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3407,7 +3417,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3520,7 +3530,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3610,6 +3620,19 @@ export interface PlanTool {
   ledge_mm?: number | null;
   top_ledge_mm?: number | null;
   top_band_mm?: number | null;
+  /** Tonguegroove bit-set form (v428tonguegrooveedge):
+   * joint kind + tongue thickness / groove width /
+   * protrusion / depth / centre offset / cheeks of
+   * the measured edge; profile_width/height carry
+   * the form. */
+  joint?: "tongue" | "groove" | null;
+  tongue_thickness_mm?: number | null;
+  groove_width_mm?: number | null;
+  tongue_protrusion_mm?: number | null;
+  groove_depth_mm?: number | null;
+  centre_offset_mm?: number | null;
+  face_cheek_mm?: number | null;
+  tip_cheek_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

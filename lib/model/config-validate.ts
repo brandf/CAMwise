@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -802,6 +802,7 @@ const ASTRAGAL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_hei
 const OVOLO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
 const SCOTIA_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "scoop_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
 const CAVETTO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "arc_radius_mm", "bottom_fillet_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm"]);
+const TONGUEGROOVE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -2074,6 +2075,58 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "tonguegroove") {
+      // Modeled tongue-and-groove joint fly
+      // (v428tonguegrooveedge): opt-in only. false =
+      // off; an object must name fly true/false; a
+      // config tonguegroove bit set names dia +
+      // profile height + tongue thickness + groove
+      // width + tongue protrusion + groove depth
+      // together (a half-named bit set would invent
+      // tool data; a scotia/cove/bead/core-box dia is
+      // not a tonguegroove bit set — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: tonguegroove_invalid: 'tonguegroove' must be false or an object {fly, dia_mm?, profile_height_mm?, tongue_thickness_mm?, groove_width_mm?, tongue_protrusion_mm?, groove_depth_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, TONGUEGROOVE_KEYS, new Set(["fly"]), `${where}: tonguegroove`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: tonguegroove_fly_invalid: 'tonguegroove.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_height_mm",
+          "tongue_thickness_mm", "groove_width_mm",
+          "tongue_protrusion_mm", "groove_depth_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: tonguegroove_tool_incomplete: 'tonguegroove.dia_mm', 'profile_height_mm', 'tongue_thickness_mm', 'groove_width_mm', 'tongue_protrusion_mm' and 'groove_depth_mm' must be named together (a half-named tonguegroove bit set would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: tonguegroove_tool_invalid: 'tonguegroove.${k}' must be a number in (0, 1000] (the recorded tonguegroove bit set), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              Math.max(value["tongue_protrusion_mm"] as number,
+                value["groove_depth_mm"] as number)) {
+          configFail(
+            `${where}: tonguegroove_tool_invalid: tonguegroove bit dia ${value["dia_mm"]} mm leaves no bearing radius against tongue protrusion ${value["tongue_protrusion_mm"]} mm / groove depth ${value["groove_depth_mm"]} mm — record the real bit set`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2331,6 +2384,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["cavetto"] !== undefined) {
     config.cavetto = validated["cavetto"] as RunConfig["cavetto"];
+  }
+  if (validated["tonguegroove"] !== undefined) {
+    config.tonguegroove =
+      validated["tonguegroove"] as RunConfig["tonguegroove"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2856,6 +2913,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.cavetto.fly
   ) {
     base.cavetto_fly = { ...prefs.cavetto };
+  }
+  // Modeled tongue-and-groove joint fly (v428tonguegrooveedge):
+  // same opt-in resolution as bead — config file wins
+  // over preferences, absent carries no key.
+  const fileTonguegroove = file?.tonguegroove;
+  if (fileTonguegroove !== undefined) {
+    if (fileTonguegroove !== false && fileTonguegroove.fly) {
+      base.tonguegroove_fly = { ...fileTonguegroove };
+    }
+  } else if (
+    prefs?.tonguegroove !== undefined &&
+    prefs.tonguegroove !== false &&
+    prefs.tonguegroove.fly
+  ) {
+    base.tonguegroove_fly = { ...prefs.tonguegroove };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

@@ -134,6 +134,9 @@ export const GPU_PROFILE_SCOTIA = 13;
 /** Cavetto form bit (v428cavettoedge): sampled
  * profile table (single upper band). */
 export const GPU_PROFILE_CAVETTO = 14;
+/** Tonguegroove bit set (v428tonguegrooveedge):
+ * sampled profile table (disc bands). */
+export const GPU_PROFILE_TONGUEGROOVE = 15;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -169,6 +172,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // Cavetto (v428cavettoedge): same sampled-table
     // form as cove; kind 14 keys the table apart.
     case "cavetto": return GPU_PROFILE_CAVETTO;
+    // Tonguegroove (v428tonguegrooveedge): same
+    // sampled-table form; kind 15 keys it apart.
+    case "tonguegroove": return GPU_PROFILE_TONGUEGROOVE;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

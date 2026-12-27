@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -364,6 +364,12 @@ export interface ClassifyOptions {
    * off and classification byte-identical. Resolved
    * from config cavetto in classifySolids. */
   cavettoFly?: CavettoFlyConfig | null;
+  /** Modeled tongue-and-groove joint fly
+   * (v428tonguegrooveedge): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config
+   * tonguegroove in classifySolids. */
+  tonguegrooveFly?: TonguegrooveFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -22379,6 +22385,647 @@ async function classifySolid(
       );
     }
   }
+
+  // ---- modeled tongue-and-groove edge joint
+  // (v428tonguegrooveedge): opt-in only (config
+  // tonguegroove.fly=true; default off
+  // byte-identical). A tongue/groove edge is a
+  // straight outer board edge whose stepped profile
+  // is two horizontal planar faces sharing one
+  // footprint at the wall outline: tongue = band
+  // material between them (lower face normal -Z
+  // underside, upper +Z top, cheeks void either
+  // side), groove = channel void between them
+  // (lower +Z floor, upper -Z ceiling, lips solid
+  // either side). Census reads the groove as a
+  // pocket destroying its lip and the tongue bottom
+  // cheek as unnamed second-side work, mating
+  // clearance unmeasured — here span/terminations,
+  // protrusion/depth, tongue thickness/groove width,
+  // cheeks/lips, centre offset and face top/bottom
+  // are MEASURED from the solid faces, a tongue +
+  // groove pair on the same part/face measures
+  // mating clearance (interference/bottoming/centre
+  // mismatch beyond clearance refused by name), and
+  // each edge flies ONE contour pass before profile
+  // only with a recorded config/crib tonguegroove
+  // bit set matching the measured joint (tool data
+  // never invented, scotia/cove/bead/astragal/
+  // thumbnail/ovolo/ogee/roundover/core-box bits
+  // never silently substituted). A bottom joint
+  // flies only side-B in a ready flip. No tool /
+  // profile mismatch / partial step span / adjacent
+  // perpendicular corner / neighbour clearance /
+  // mating interference are named
+  // tonguegroove_not_flown / tonguegroove_ambiguous
+  // with the binding reason + remedy and the census
+  // artifacts stand — never guessed. Distinct from
+  // rebate/step ownership (one cheek face only, no
+  // band pair), scotia/cove/bead form edges
+  // (cylindrical profiles — verify-first they do
+  // not claim this planar joint) and tslot/dovetail
+  // pocket grooves (closed face groove, not an open
+  // board-edge channel): those keep their ownership,
+  // never double-flown.
+  interface TonguegrooveDetection {
+    layerName: string;
+    record: TonguegrooveEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const tonguegrooveDetections: TonguegrooveDetection[] = [];
+  if (opts.tonguegrooveFly?.fly) {
+    const tgCfg = opts.tonguegrooveFly;
+    const tgTol = 0.08;
+    const tgRemedy =
+      "remedy: record a matching tonguegroove bit set (config " +
+      "tonguegroove.dia_mm + profile_height_mm + " +
+      "tongue_thickness_mm + groove_width_mm + " +
+      "tongue_protrusion_mm + groove_depth_mm, " +
+      "or a TG<dia>W<width>H<height> tonguegroove bit set in " +
+      "the tool crib — a scotia/cove/bead/astragal/" +
+      "thumbnail/ovolo/ogee/roundover/core-box bit is never " +
+      "silently substituted), remodel the joint to the " +
+      "recorded bit set, or hand-cut the tongue/groove on a " +
+      "router table after the CNC cut";
+    interface TgCand {
+      joint: "tongue" | "groove";
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      band: number; centreOffset: number;
+      faceCheek: number; tipCheek: number;
+      span: number; faceZ: number;
+      faces: FaceRec[];
+    }
+    const tgCands: TgCand[] = [];
+    // Horizontal planar faces strictly inside the
+    // thickness, grouped by footprint: a joint band
+    // is exactly a pair sharing one footprint whose
+    // long side sits on the solid boundary.
+    const tgHoriz = faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+      f.center.z > zmin + tgTol && f.center.z < zmax - tgTol);
+    const tgSeen = new Set<string>();
+    for (const lo of tgHoriz) {
+      for (const hi of tgHoriz) {
+        if (hi.center.z <= lo.center.z + tgTol) continue;
+        const a = lo.bbox, b = hi.bbox;
+        if (Math.abs(a.xmin - b.xmin) > tgTol ||
+            Math.abs(a.xmax - b.xmax) > tgTol ||
+            Math.abs(a.ymin - b.ymin) > tgTol ||
+            Math.abs(a.ymax - b.ymax) > tgTol) continue;
+        const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+        const span = Math.max(dx, dy), width = Math.min(dx, dy);
+        if (!(span >= 8) || !(width > 0.5)) continue;
+        // Joint kind from face normals: tongue band
+        // material (lo -Z, hi +Z), groove channel
+        // void (lo +Z, hi -Z). Anything else is not
+        // a joint band pair.
+        const joint = lo.normal.z < -0.9 && hi.normal.z > 0.9
+          ? "tongue" as const
+          : lo.normal.z > 0.9 && hi.normal.z < -0.9
+            ? "groove" as const : null;
+        if (!joint) continue;
+        const alongX = dx >= dy;
+        // Wall outline: the footprint long side on
+        // the solid boundary; the opposite long side
+        // is the shoulder / groove bottom, where a
+        // vertical plane face must measure.
+        let normal: [number, number] | null = null;
+        let start: [number, number], end: [number, number];
+        let innerAcross: number;
+        if (alongX) {
+          if (Math.abs(a.ymin - bb.ymin) <= tgTol) {
+            normal = [0, -1]; innerAcross = a.ymax;
+            start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
+          } else if (Math.abs(a.ymax - bb.ymax) <= tgTol) {
+            normal = [0, 1]; innerAcross = a.ymin;
+            start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
+          } else continue;
+        } else {
+          if (Math.abs(a.xmin - bb.xmin) <= tgTol) {
+            normal = [-1, 0]; innerAcross = a.xmax;
+            start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
+          } else if (Math.abs(a.xmax - bb.xmax) <= tgTol) {
+            normal = [1, 0]; innerAcross = a.xmin;
+            start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
+          } else continue;
+        }
+        const key = `${joint},${start},${end},${lo.center.z},${hi.center.z}`;
+        if (tgSeen.has(key)) continue;
+        // Shoulder / groove-bottom vertical plane at
+        // the inner across line, overlapping the span.
+        const shoulder = faces.some((f) => {
+          if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) {
+            return false;
+          }
+          const across = alongX ? f.center.y : f.center.x;
+          if (Math.abs(across - innerAcross) > tgTol) return false;
+          const fAlong0 = alongX ? f.bbox.xmin : f.bbox.ymin;
+          const fAlong1 = alongX ? f.bbox.xmax : f.bbox.ymax;
+          const sAlong0 = alongX ? a.xmin : a.ymin;
+          const sAlong1 = alongX ? a.xmax : a.ymax;
+          return fAlong0 < sAlong1 - tgTol && fAlong1 > sAlong0 + tgTol &&
+            f.bbox.zmax > zmin + tgTol && f.bbox.zmin < zmax - tgTol;
+        });
+        if (!shoulder) continue;
+        tgSeen.add(key);
+        const height = zmax - zmin;
+        const band = hi.center.z - lo.center.z;
+        const centreZ = (lo.center.z + hi.center.z) / 2;
+        // Face: centre offset toward the face the
+        // joint references; exactly centred flies
+        // side A (the bit set cuts both cheeks /
+        // the channel from the top setup).
+        const edge = centreZ >= (zmin + zmax) / 2 - tgTol
+          ? "top" as const : "bottom" as const;
+        const faceCheek = edge === "top"
+          ? zmax - hi.center.z : lo.center.z - zmin;
+        const tipCheek = edge === "top"
+          ? lo.center.z - zmin : zmax - hi.center.z;
+        if (!(faceCheek > 0.05) || !(tipCheek > 0.05)) continue;
+        const centreOffset = tipCheek + band / 2;
+        const solidAlong0 = alongX ? bb.xmin : bb.ymin;
+        const solidAlong1 = alongX ? bb.xmax : bb.ymax;
+        const spanAlong0 = alongX ? a.xmin : a.ymin;
+        const spanAlong1 = alongX ? a.xmax : a.ymax;
+        const termAt = (v: number): "corner" | "step" =>
+          Math.abs(v - solidAlong0) <= 0.15 ||
+            Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
+        tgCands.push({
+          joint, edge,
+          ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
+          start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
+          end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
+          normal,
+          termination: [termAt(spanAlong0), termAt(spanAlong1)],
+          width: pyRound(width, 3),
+          height: pyRound(height, 3),
+          band: pyRound(band, 3),
+          centreOffset: pyRound(centreOffset, 3),
+          faceCheek: pyRound(faceCheek, 3),
+          tipCheek: pyRound(tipCheek, 3),
+          span: pyRound(span, 3),
+          faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
+          faces: [lo, hi],
+        });
+      }
+    }
+    // Mating pairing: exactly one tongue + one
+    // groove on the same face measure clearance
+    // against each other; otherwise clearance is
+    // unmeasured and named as such per edge.
+    const tgMating = new Map<TgCand, {
+      clearance: number; depthClearance: number;
+      centreMismatch: number; problem?: string;
+      partnerBand: number; partnerWidth: number;
+      partnerCentre: number;
+    }>();
+    for (const edge of ["top", "bottom"] as const) {
+      const tongues = tgCands.filter(
+        (c) => c.joint === "tongue" && c.edge === edge);
+      const grooves = tgCands.filter(
+        (c) => c.joint === "groove" && c.edge === edge);
+      if (tongues.length !== 1 || grooves.length !== 1) continue;
+      const t = tongues[0]!, g = grooves[0]!;
+      const clearance = pyRound(g.band - t.band, 3);
+      const depthClearance = pyRound(g.width - t.width, 3);
+      const centreMismatch = pyRound(
+        Math.abs(g.centreOffset - t.centreOffset), 3);
+      const problem = !(clearance > 0)
+        ? `mating interference: groove width ${fmt(g.band)} mm ` +
+          `does not clear tongue thickness ${fmt(t.band)} mm ` +
+          `(clearance ${fmt(clearance)} mm) — the boards cannot mate`
+        : depthClearance < 0
+          ? `mating bottoming: groove depth ${fmt(g.width)} mm ` +
+            `is shallower than tongue protrusion ${fmt(t.width)} mm ` +
+            `(depth clearance ${fmt(depthClearance)} mm) — the ` +
+            `tongue bottoms before the shoulders close`
+          : centreMismatch > clearance / 2 + 0.01
+            ? `mating centre mismatch ${fmt(centreMismatch)} mm ` +
+              `exceeds half the clearance ${fmt(clearance)} mm ` +
+              `(tongue centre offset ${fmt(t.centreOffset)} mm, ` +
+              `groove centre offset ${fmt(g.centreOffset)} mm) — ` +
+              `the tongue cannot enter the groove centred`
+            : undefined;
+      tgMating.set(t, {
+        clearance, depthClearance, centreMismatch, problem,
+        partnerBand: g.band, partnerWidth: g.width,
+        partnerCentre: g.centreOffset,
+      });
+      tgMating.set(g, {
+        clearance, depthClearance, centreMismatch, problem,
+        partnerBand: t.band, partnerWidth: t.width,
+        partnerCentre: t.centreOffset,
+      });
+    }
+    const tgSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    // Pair-atomic refusal: a measured tongue+groove
+    // pair flies together or not at all — a tool
+    // mismatch / partial / adjacent / neighbour
+    // refusal on one half refuses both by name, so
+    // half a joint is never flown on a bit set that
+    // does not match the mating half.
+    const tgPairRefusal = new Map<TgCand, string>();
+    {
+      const paired = tgCands.filter((c) => tgMating.has(c));
+      if (paired.length === 2) {
+        let why: string | undefined;
+        const toolOf = (): TonguegrooveBitRecord | null => {
+          if (tgCfg.dia_mm !== undefined) {
+            return {
+              dia_mm: tgCfg.dia_mm,
+              profile_width_mm: Math.max(
+                tgCfg.tongue_protrusion_mm!, tgCfg.groove_depth_mm!),
+              profile_height_mm: tgCfg.profile_height_mm!,
+              tongue_thickness_mm: tgCfg.tongue_thickness_mm!,
+              groove_width_mm: tgCfg.groove_width_mm!,
+              tongue_protrusion_mm: tgCfg.tongue_protrusion_mm!,
+              groove_depth_mm: tgCfg.groove_depth_mm!,
+            };
+          }
+          const cribTg = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "tonguegroove")
+            .sort((a, b) => a.id.localeCompare(b.id));
+          const chosen = cribTg[0];
+          return chosen ? {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            tongue_thickness_mm: chosen.tongue_thickness_mm ?? 0,
+            groove_width_mm: chosen.groove_width_mm ?? 0,
+            tongue_protrusion_mm: chosen.tongue_protrusion_mm ?? 0,
+            groove_depth_mm: chosen.groove_depth_mm ?? 0,
+          } : null;
+        };
+        const tool = toolOf();
+        for (const c of paired) {
+          if (c.termination.includes("step")) {
+            why = `partial ${c.joint} span with a step termination ` +
+              `into a sharp remainder — the tonguegroove disc ` +
+              `envelope would overcut the remainder past the ` +
+              `measured span end (pair-atomic: neither half flies)`;
+          }
+          const hole = holes.find((h) => {
+            const dx = c.end[0] - c.start[0];
+            const dy = c.end[1] - c.start[1];
+            const len = Math.max(c.span, 1e-9);
+            const along = ((h.cx - c.start[0]) * dx +
+              (h.cy - c.start[1]) * dy) / len;
+            const offset = -((h.cx - c.start[0]) * c.normal[0] +
+              (h.cy - c.start[1]) * c.normal[1]);
+            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
+              offset - h.dia / 2 < c.width + TONGUEGROOVE_MIN_LAND_MM - 0.01 &&
+              offset + h.dia / 2 > 0;
+          });
+          if (hole) {
+            why = `neighbour hole D${fmt(hole.dia)} at ` +
+              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
+              `${c.joint} band is below ${TONGUEGROOVE_MIN_LAND_MM} mm ` +
+              `— the contour pass would break into the neighbour ` +
+              `(pair-atomic: neither half flies)`;
+          }
+          if (tool) {
+            const rec: TonguegrooveEdgeRecord = {
+              joint: c.joint, start_mm: c.start, end_mm: c.end,
+              normal_mm: c.normal, termination: c.termination,
+              width_mm: c.width, height_mm: c.height,
+              band_thickness_mm: c.band,
+              centre_offset_mm: c.centreOffset,
+              face_cheek_mm: c.faceCheek, tip_cheek_mm: c.tipCheek,
+              span_length_mm: c.span, face_z_mm: c.faceZ,
+              tool, tool_source: "pair check",
+              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
+            };
+            const v = validateTonguegrooveEdgeRecord(rec);
+            if ("error" in v && !v.error.includes("partial")) {
+              why = `${v.error} (pair-atomic: neither half flies)`;
+            }
+          }
+        }
+        if (why) for (const c of paired) tgPairRefusal.set(c, why);
+      }
+    }
+    for (const cand of tgCands) {
+      const cheekWord = cand.joint === "tongue" ? "cheek" : "lip";
+      const measured =
+        `${cand.edge} ${cand.joint} edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `${cand.joint === "tongue" ? "protrusion" : "depth"} ` +
+        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `${cand.joint === "tongue" ? "tongue thickness" : "groove width"} ` +
+        `${fmt(cand.band)} mm centre offset ` +
+        `${fmt(cand.centreOffset)} mm face ${cheekWord} ` +
+        `${fmt(cand.faceCheek)} mm tip ${cheekWord} ` +
+        `${fmt(cand.tipCheek)} mm span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `tonguegroove_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${tgRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const mating = tgMating.get(cand);
+      if (mating?.problem) {
+        notFlown(mating.problem);
+        continue;
+      }
+      const pairWhy = tgPairRefusal.get(cand);
+      if (pairWhy) {
+        notFlown(pairWhy);
+        continue;
+      }
+      const adjacent = tgCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          tgSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          tgSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          tgSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          tgSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        flags.push(
+          `tonguegroove_ambiguous: ${measured} — adjacent ` +
+            `perpendicular ${adjacent.joint} edge span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this edge at a corner and neither straight contour ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour band; no tonguegroove layer proposed ` +
+            `(named, not guessed); ${tgRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          `partial ${cand.joint} span with a step termination ` +
+            `into a sharp remainder — the tonguegroove disc ` +
+            `envelope would overcut the remainder past the ` +
+            `measured span end`,
+        );
+        continue;
+      }
+      let tgTool: TonguegrooveBitRecord | null = null;
+      let tgSource = "";
+      if (tgCfg.dia_mm !== undefined) {
+        tgTool = {
+          dia_mm: tgCfg.dia_mm,
+          profile_width_mm: Math.max(
+            tgCfg.tongue_protrusion_mm!, tgCfg.groove_depth_mm!),
+          profile_height_mm: tgCfg.profile_height_mm!,
+          tongue_thickness_mm: tgCfg.tongue_thickness_mm!,
+          groove_width_mm: tgCfg.groove_width_mm!,
+          tongue_protrusion_mm: tgCfg.tongue_protrusion_mm!,
+          groove_depth_mm: tgCfg.groove_depth_mm!,
+        };
+        tgSource = "config tonguegroove bit set";
+      } else {
+        const cribTg = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "tonguegroove")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribTg.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            TONGUEGROOVE_MATCH_TOL_MM &&
+          Math.abs((t.tongue_thickness_mm ?? -1) -
+            (cand.joint === "tongue" ? cand.band : t.tongue_thickness_mm!)) <=
+            TONGUEGROOVE_MATCH_TOL_MM &&
+          Math.abs((t.groove_width_mm ?? -1) -
+            (cand.joint === "groove" ? cand.band : t.groove_width_mm!)) <=
+            TONGUEGROOVE_MATCH_TOL_MM &&
+          Math.abs((t.tongue_protrusion_mm ?? -1) -
+            (cand.joint === "tongue" ? cand.width : t.tongue_protrusion_mm!)) <=
+            TONGUEGROOVE_MATCH_TOL_MM &&
+          Math.abs((t.groove_depth_mm ?? -1) -
+            (cand.joint === "groove" ? cand.width : t.groove_depth_mm!)) <=
+            TONGUEGROOVE_MATCH_TOL_MM);
+        const chosen = match ?? cribTg[0];
+        if (chosen) {
+          tgTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            tongue_thickness_mm: chosen.tongue_thickness_mm ?? 0,
+            groove_width_mm: chosen.groove_width_mm ?? 0,
+            tongue_protrusion_mm: chosen.tongue_protrusion_mm ?? 0,
+            groove_depth_mm: chosen.groove_depth_mm ?? 0,
+          };
+          tgSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!tgTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded tonguegroove bit set: config names no " +
+            "tonguegroove bit set and the tool crib records no " +
+            "tonguegroove bit set" +
+            (wrong
+              ? " (a scotia/cove/bead/astragal/thumbnail/" +
+                "ovolo/ogee/cavetto/core-box/ball-nose bit is " +
+                "recorded but is never silently substituted for " +
+                "a tonguegroove bit set)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: TonguegrooveEdgeRecord = {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        band_thickness_mm: cand.band,
+        centre_offset_mm: cand.centreOffset,
+        face_cheek_mm: cand.faceCheek,
+        tip_cheek_mm: cand.tipCheek,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            depth_clearance_mm: mating.depthClearance,
+            centre_mismatch_mm: mating.centreMismatch,
+            partner_band_mm: mating.partnerBand,
+            partner_width_mm: mating.partnerWidth,
+            partner_centre_offset_mm: mating.partnerCentre,
+          },
+        } : {}),
+        tool: tgTool,
+        tool_source: tgSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateTonguegrooveEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = tonguegrooveBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + TONGUEGROOVE_MIN_LAND_MM - 0.01 &&
+          proj.offset + h.dia / 2 > 0;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the ${cand.joint} band is below ` +
+            `${TONGUEGROOVE_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const tgBase =
+        `${cand.joint === "tongue" ? "TONGUE" : "GROOVE"}` +
+        `${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const tgSame = tonguegrooveDetections.filter(
+        (d) => d.layerName === tgBase ||
+          d.layerName.startsWith(`${tgBase}_`)).length;
+      const layerName = tgSame === 0 ? tgBase : `${tgBase}_${tgSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume census artifacts at the flown band:
+      // rebate/groove pockets, bottom-feature cheek
+      // census, NOT-FROM-TOP flags at the band
+      // footprint, outline-differs post flag.
+      let rebate = 0;
+      for (const p of pockets) {
+        if (p.suppressed) continue;
+        const proj = tonguegrooveBandProjectionMm(
+          record, p.face.center.x, p.face.center.y);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          p.suppressed = true;
+          rebate++;
+        }
+      }
+      for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+        const bf = bottomFeatures[i]!;
+        if (bf.type !== "pocket") continue;
+        const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+        const proj = tonguegrooveBandProjectionMm(
+          record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          bottomFeatures.splice(i, 1);
+          rebate++;
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        if (f.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+          continue;
+        }
+        const m = /^POCKET NOT FROM TOP.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        if (m) {
+          const cx = (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2;
+          const cy = (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2;
+          const proj = tonguegrooveBandProjectionMm(record, cx, cy);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            flags.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      tonguegrooveDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `tonguegroove_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded tonguegroove ` +
+          `bit set dia ${fmt(tgTool.dia_mm)} mm profile height ` +
+          `${fmt(tgTool.profile_height_mm)} mm tongue thickness ` +
+          `${fmt(tgTool.tongue_thickness_mm)} mm groove width ` +
+          `${fmt(tgTool.groove_width_mm)} mm tongue protrusion ` +
+          `${fmt(tgTool.tongue_protrusion_mm)} mm groove depth ` +
+          `${fmt(tgTool.groove_depth_mm)} mm from ` +
+          `${tgSource} before the profile, profile corrected ` +
+          `to the wall outline, ${cand.joint} surface preserved; ` +
+          (mating
+            ? `mating clearance ${fmt(mating.clearance)} mm ` +
+              `depth clearance ${fmt(mating.depthClearance)} mm ` +
+              `centre mismatch ${fmt(mating.centreMismatch)} mm ` +
+              `measured against the partner edge`
+            : `mating clearance unmeasured (no partner ` +
+              `${cand.joint === "tongue" ? "groove" : "tongue"} ` +
+              `edge measured on this part/face — clearance is ` +
+              `named unmeasured, never assumed)`) +
+          (rebate
+            ? `, ${rebate} pocket/bottom/post artifact(s) at the ${cand.joint} band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom ${cand.joint} edge flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -31882,6 +32529,47 @@ async function classifySolid(
     );
   }
 
+  // Tonguegroove layers (v428tonguegrooveedge):
+  // band outline + span midpoint; the generator
+  // flies the recorded tonguegroove bit set along
+  // the wall contour at profile height before the
+  // profile — a bottom layer mirrored in the side-B
+  // flip setup. Each edge is its own layer (the
+  // record carries absolute span endpoints).
+  for (const det of tonguegrooveDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "tonguegroove",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          tonguegroove: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -33455,6 +34143,7 @@ export async function classifySolids(
     ovoloFly: opts.ovoloFly ?? config.ovolo_fly ?? null,
     scotiaFly: opts.scotiaFly ?? config.scotia_fly ?? null,
     cavettoFly: opts.cavettoFly ?? config.cavetto_fly ?? null,
+    tonguegrooveFly: opts.tonguegrooveFly ?? config.tonguegroove_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;
