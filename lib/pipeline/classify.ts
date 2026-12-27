@@ -157,7 +157,7 @@ import type {
   OrientationChoiceRecord,
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -20451,9 +20451,18 @@ async function classifySolid(
   // edge (tool data never invented, roundover/bead/
   // astragal/thumbnail/cove/ogee/core-box bits never
   // silently substituted). A bottom scotia flies only
-  // side-B in a ready flip. No tool / profile
-  // mismatch / partial step span / adjacent
-  // perpendicular corner / neighbour clearance are
+  // side-B in a ready flip. Adjacent perpendicular
+  // scotia edges with matching profiles sharing a
+  // corner miter (v428scotiamitercorner): both spans
+  // measure to the shared corner (scoop/bottom-fillet
+  // face truncation extents = partner scoop-foot/
+  // ledge offsets), both contour passes fly before
+  // profile and cap the corner square at their own
+  // profile (the modeled miter surface), pair-atomic.
+  // No tool / profile mismatch (incl. mismatched
+  // profiles at a corner) / non-perpendicular
+  // adjacent edge / partial step span / neighbour
+  // clearance are
   // named scotia_not_flown / scotia_ambiguous with the
   // binding reason + remedy and the census artifacts
   // stand — never guessed. Distinct from roundover
@@ -20542,6 +20551,26 @@ async function classifySolid(
         g.across0 = Math.min(g.across0, p);
         g.across1 = Math.max(g.across1, p);
       }
+      // Exact wire edge endpoints too: wire sampling
+      // excludes each edge's last point, so where two
+      // scotia surfaces intersect at a miter corner the
+      // sampled scoop/bottom-fillet span stops short
+      // of the corner vertex (measured 0.05 mm) and
+      // the truncation extent mismeasures — the
+      // endpoint is the measured span end
+      // (v428scotiamitercorner).
+      for (const e of wireEdgesOrdered(kernel, f.outer)) {
+        try {
+          for (const q of edgeOrientedEnds(kernel, e)) {
+            const a = q.x * ux + q.y * uy;
+            const p = q.x * vx + q.y * vy;
+            g.along0 = Math.min(g.along0, a);
+            g.along1 = Math.max(g.along1, a);
+            g.across0 = Math.min(g.across0, p);
+            g.across1 = Math.max(g.across1, p);
+          }
+        } catch { /* sampled extent stands */ }
+      }
       g.z0 = Math.min(g.z0, f.bbox.zmin);
       g.z1 = Math.max(g.z1, f.bbox.zmax);
       asGroups.set(key, g);
@@ -20563,6 +20592,12 @@ async function classifySolid(
       span: number;
       faceZ: number;
       faces: FaceRec[];
+      /** Bottom-fillet face along extent relative to
+       * the scoop span start: at a miter corner it is
+       * truncated by the partner profile at the
+       * partner ledge offset, the measured evidence
+       * the span reaches the corner. */
+      botRel: [number, number];
     }
     const asCands: AsCand[] = [];
     for (const g of asGroups.values()) {
@@ -20615,11 +20650,19 @@ async function classifySolid(
           if (Math.abs(q.ux - g.ux) > 0.02 ||
               Math.abs(q.uy - g.uy) > 0.02) continue;
           // Along overlap only: at an adjacent corner
-          // the fillet faces reach closer to the corner
-          // than the scoop face, so a fillet span may
-          // extend past the scoop span ends.
-          if (q.along0 > g.along0 + g.R + q.R + 0.2 ||
-              q.along1 < g.along1 - g.R - q.R - 0.2) continue;
+          // the fillet faces are truncated by the
+          // partner profile — the bottom fillet reaches
+          // closer to the corner than the scoop face,
+          // the top fillet stops further from it (up to
+          // the partner width, measured on the
+          // mismatched-corner fixture: a smaller west
+          // scotia vanished and the south edge flew alone
+          // over its corner) — require substantial
+          // overlap with the scoop span, never a
+          // disjoint fillet (v428scotiamitercorner).
+          const qOverlap = Math.min(q.along1, g.along1) -
+            Math.max(q.along0, g.along0);
+          if (qOverlap < Math.min(8, span / 2)) continue;
           if (Math.abs((q.z1 - q.z0) - q.R) > 0.15) continue;
           if (Math.abs((q.across1 - q.across0) - q.R) > 0.15) {
             continue;
@@ -20698,16 +20741,73 @@ async function classifySolid(
         }
         if (wallAcross === undefined) continue;
         const solidOuter = s > 0 ? solidAcross0 : solidAcross1;
-        if (Math.abs(wallAcross - solidOuter) > 0.15) continue;
+        // The wall outline must sit on the solid
+        // boundary: a bbox-across extreme (axis-aligned
+        // edge) or a vertical wall plane at the wall
+        // across ending at the ledge (diagonal edge —
+        // its wall across is no bbox extreme; the wall
+        // continues past the ledge away from the face,
+        // v428scotiamitercorner).
+        const asOutward: [number, number] = [-s * vx, -s * vy];
+        const asWallPlane = faces.some((f) => {
+          if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+            return false;
+          }
+          if (f.normal.x * asOutward[0] +
+              f.normal.y * asOutward[1] < 0.98) return false;
+          if (Math.abs(f.center.x * vx + f.center.y * vy -
+              wallAcross) > 0.15) return false;
+          const zAdjacent =
+            (f.bbox.zmax <= ledgeZ + 0.15 &&
+              f.bbox.zmin < ledgeZ - 0.5) ||
+            (f.bbox.zmin >= ledgeZ - 0.15 &&
+              f.bbox.zmax > ledgeZ + 0.5);
+          if (!zAdjacent) return false;
+          const alongC = f.center.x * g.ux + f.center.y * g.uy;
+          return alongC >= g.along0 - 1 && alongC <= g.along1 + 1;
+        });
+        if (Math.abs(wallAcross - solidOuter) > 0.15 &&
+            !asWallPlane) {
+          continue;
+        }
         const ledge = (botQ.centreAcross - wallAcross) * s;
         const width = pyRound(ledge + qb + g.R + qt, 3);
         const ptAt = (along: number, across: number): [number, number] => [
           pyRound(g.ux * along + vx * across, 3) + 0,
           pyRound(g.uy * along + vy * across, 3) + 0,
         ];
-        const termAt = (along: number): "corner" | "step" =>
-          Math.abs(along - solidAlong0) <= 0.15 ||
-            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        const termAt = (along: number): "corner" | "step" => {
+          if (Math.abs(along - solidAlong0) <= 0.15 ||
+              Math.abs(along - solidAlong1) <= 0.15) return "corner";
+          // Diagonal edge: a span endpoint lying in
+          // another vertical wall plane (the adjacent
+          // edge's wall below its ledge) is a corner,
+          // not a step (v428scotiamitercorner).
+          const pt = ptAt(along, wallAcross);
+          const onOtherWall = faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+              return false;
+            }
+            if (Math.abs(f.normal.x * asOutward[0] +
+                f.normal.y * asOutward[1]) > 0.98) return false;
+            const dist = Math.abs(
+              (pt[0] - f.center.x) * f.normal.x +
+              (pt[1] - f.center.y) * f.normal.y);
+            return dist <= 0.15 &&
+              pt[0] >= f.bbox.xmin - 0.15 &&
+              pt[0] <= f.bbox.xmax + 0.15 &&
+              pt[1] >= f.bbox.ymin - 0.15 &&
+              pt[1] <= f.bbox.ymax + 0.15 &&
+              ledgeZ >= f.bbox.zmin - 0.15 &&
+              ledgeZ <= f.bbox.zmax + 0.15 &&
+              // The adjacent wall extends away from the
+              // face past the ledge; a partial step end
+              // face extends toward the face instead.
+              (atTop ? f.bbox.zmax <= ledgeZ + 0.15
+                : f.bbox.zmin >= ledgeZ - 0.15);
+          });
+          return onOtherWall ? "corner" : "step";
+        };
         hypotheses.push({
           edge,
           ux: g.ux, uy: g.uy,
@@ -20733,6 +20833,10 @@ async function classifySolid(
           span: pyRound(span, 3),
           faceZ: pyRound(faceZ, 3),
           faces: [...g.faces, ...topQ.faces, ...botQ.faces],
+          botRel: [
+            pyRound(botQ.along0 - g.along0, 3),
+            pyRound(botQ.along1 - g.along0, 3),
+          ],
         });
       }
       if (hypotheses.length === 1) asCands.push(hypotheses[0]!);
@@ -20748,6 +20852,370 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
+    // ---- adjacent miter pairing (v428scotia-
+    // mitercorner): pair-atomic. Adjacent candidates
+    // (same face, non-parallel, spans near) miter
+    // only when perpendicular, profiles match, the
+    // wall lines meet at a shared corner each span
+    // measurably reaches: the scoop face is corner-
+    // truncated by the partner profile at the partner
+    // scoop-foot offset (ledge+bottom fillet) and the
+    // bottom-fillet face at the partner ledge offset,
+    // so the span extends to the corner only when
+    // both truncation extents measure exactly those
+    // partner offsets (a span stopping short of that
+    // is a partial step into a sharp remainder, never
+    // extended on a guess), and
+    // the corner quadrant is convex. Any other
+    // adjacency refuses BOTH edges by name. A refusal
+    // of either partner for any reason (partial
+    // step, no/mismatched tool, neighbour clearance)
+    // refuses the pair — one pass alone cannot form
+    // the miter.
+    interface AsMiterPlan {
+      partner: AsCand;
+      corner: [number, number];
+      endIdx: 0 | 1;
+    }
+    const asMiterPlans = new Map<AsCand, AsMiterPlan[]>();
+    const asRefused = new Map<
+      AsCand, { kind: "ambiguous" | "not_flown"; why: string }
+    >();
+    const asRefuse = (
+      cand: AsCand, kind: "ambiguous" | "not_flown", why: string,
+    ): void => {
+      if (!asRefused.has(cand)) asRefused.set(cand, { kind, why });
+    };
+    const asSpanText = (cand: AsCand): string =>
+      `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+      `(${fmt(cand.end[0])},${fmt(cand.end[1])}) profile width ` +
+      `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+      `scoop R${fmt(cand.beadR)} mm top fillet ` +
+      `R${fmt(cand.topQuirkR)} mm bottom fillet ` +
+      `R${fmt(cand.bottomQuirkR)} mm ledge ${fmt(cand.ledge)} mm`;
+    for (let i = 0; i < asCands.length; i++) {
+      for (let j = i + 1; j < asCands.length; j++) {
+        const a = asCands[i]!;
+        const b = asCands[j]!;
+        if (a.edge !== b.edge) continue;
+        const dot = a.ux * b.ux + a.uy * b.uy;
+        if (Math.abs(dot) > 0.999) continue; // parallel
+        const near = Math.min(
+          asSegDist(a.start, a.end, b.start[0], b.start[1]),
+          asSegDist(a.start, a.end, b.end[0], b.end[1]),
+          asSegDist(b.start, b.end, a.start[0], a.start[1]),
+          asSegDist(b.start, b.end, a.end[0], a.end[1]),
+        );
+        if (near >= Math.max(a.width, b.width)) continue;
+        const pairRefuse = (
+          kind: "ambiguous" | "not_flown", why: string,
+        ): void => {
+          asRefuse(a, kind,
+            `adjacent scotia edge ${asSpanText(b)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+          asRefuse(b, kind,
+            `adjacent scotia edge ${asSpanText(a)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+        };
+        if (Math.abs(dot) > 0.02) {
+          pairRefuse("ambiguous",
+            `the adjacent edges are non-perpendicular ` +
+            `(span directions ${fmt(a.ux)},${fmt(a.uy)} and ` +
+            `${fmt(b.ux)},${fmt(b.uy)}) and only a perpendicular ` +
+            `adjacent scotia corner miters without overcutting ` +
+            `the neighbour band`);
+          continue;
+        }
+        if (Math.abs(a.width - b.width) > asTol ||
+            Math.abs(a.height - b.height) > asTol ||
+            Math.abs(a.beadR - b.beadR) > asTol ||
+            Math.abs(a.topQuirkR - b.topQuirkR) > asTol ||
+            Math.abs(a.bottomQuirkR - b.bottomQuirkR) > asTol ||
+            Math.abs(a.ledge - b.ledge) > asTol) {
+          pairRefuse("ambiguous",
+            `mismatched scotia profiles at the corner (width ` +
+            `${fmt(a.width)}/${fmt(b.width)} mm height ` +
+            `${fmt(a.height)}/${fmt(b.height)} mm scoop ` +
+            `R${fmt(a.beadR)}/${fmt(b.beadR)} mm top fillet ` +
+            `R${fmt(a.topQuirkR)}/${fmt(b.topQuirkR)} mm bottom ` +
+            `fillet R${fmt(a.bottomQuirkR)}/` +
+            `${fmt(b.bottomQuirkR)} mm ledge ` +
+            `${fmt(a.ledge)}/${fmt(b.ledge)} mm) — ` +
+            `mismatched profiles cannot miter, either contour ` +
+            `pass would overcut the neighbour band; remodel ` +
+            `both edges to one profile`);
+          continue;
+        }
+        // Shared corner: wall-line intersection, at a
+        // measured span endpoint of each candidate.
+        const cross = a.ux * b.uy - a.uy * b.ux;
+        const qpx = b.start[0] - a.start[0];
+        const qpy = b.start[1] - a.start[1];
+        const tA = (qpx * b.uy - qpy * b.ux) / cross;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * tA, 3) + 0,
+          pyRound(a.start[1] + a.uy * tA, 3) + 0,
+        ];
+        const endOf = (
+          cand: AsCand,
+        ): { endIdx: 0 | 1; ext: number } | null => {
+          const t = (corner[0] - cand.start[0]) * cand.ux +
+            (corner[1] - cand.start[1]) * cand.uy;
+          if (t < -0.15) return { endIdx: 0, ext: -t };
+          if (t > cand.span + 0.15) {
+            return { endIdx: 1, ext: t - cand.span };
+          }
+          if (t <= 0.15) return { endIdx: 0, ext: 0 };
+          if (t >= cand.span - 0.15) return { endIdx: 1, ext: 0 };
+          return null;
+        };
+        const endA = endOf(a);
+        const endB = endOf(b);
+        // Measured corner truncation: scoop-face ext
+        // = partner scoop-foot offset and bottom-
+        // fillet-face ext = partner ledge offset (or
+        // the span already reaches the corner).
+        const truncOk = (
+          cand: AsCand, partner: AsCand,
+          end: { endIdx: 0 | 1; ext: number } | null,
+        ): boolean => {
+          if (!end) return false;
+          if (end.ext <= 0.15) return true;
+          const foot = partner.ledge + partner.bottomQuirkR;
+          if (Math.abs(end.ext - foot) > 0.2) return false;
+          const tC = end.endIdx === 0
+            ? -end.ext : cand.span + end.ext;
+          const botExt = end.endIdx === 0
+            ? cand.botRel[0] - tC : tC - cand.botRel[1];
+          return Math.abs(botExt - partner.ledge) <= 0.2;
+        };
+        if (!truncOk(a, b, endA) || !truncOk(b, a, endB)) {
+          pairRefuse("not_flown",
+            `partial scotia span at the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}): a span ` +
+            `stops short of the shared corner (step ` +
+            `termination into a sharp remainder, not a ` +
+            `mitered scotia reaching the corner) — ` +
+            `the form-bit envelope would overcut the ` +
+            `remainder`);
+          continue;
+        }
+        // Convex quadrant: each inward runs along the
+        // partner span away from the corner.
+        const dirFrom = (
+          cand: AsCand, endIdx: 0 | 1,
+        ): [number, number] => endIdx === 0
+          ? [cand.ux, cand.uy] : [-cand.ux, -cand.uy];
+        const dA = dirFrom(a, endA!.endIdx);
+        const dB = dirFrom(b, endB!.endIdx);
+        if ((-b.normal[0]) * dA[0] + (-b.normal[1]) * dA[1] < 0.98 ||
+            (-a.normal[0]) * dB[0] + (-a.normal[1]) * dB[1] < 0.98) {
+          pairRefuse("ambiguous",
+            `the adjacent spans do not leave the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) into a convex ` +
+            `material quadrant — no measured miter corner`);
+          continue;
+        }
+        const plansA = asMiterPlans.get(a) ?? [];
+        const plansB = asMiterPlans.get(b) ?? [];
+        if (plansA.some((pl) => pl.endIdx === endA!.endIdx) ||
+            plansB.some((pl) => pl.endIdx === endB!.endIdx)) {
+          pairRefuse("ambiguous",
+            `two adjacent scotia partners claim the same corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) endpoint — ` +
+            `ambiguous miter, neither pair is flown`);
+          continue;
+        }
+        // Extend both spans to the measured shared
+        // corner (truncation extents proven above).
+        const extend = (
+          cand: AsCand, end: { endIdx: 0 | 1; ext: number },
+        ): void => {
+          if (end.endIdx === 0) {
+            cand.start = [corner[0], corner[1]];
+            cand.botRel = [
+              cand.botRel[0] + end.ext, cand.botRel[1] + end.ext,
+            ];
+          } else {
+            cand.end = [corner[0], corner[1]];
+          }
+          cand.span = pyRound(cand.span + end.ext, 3);
+          cand.termination[end.endIdx] = "corner";
+        };
+        extend(a, endA!);
+        extend(b, endB!);
+        plansA.push({ partner: b, corner, endIdx: endA!.endIdx });
+        plansB.push({ partner: a, corner, endIdx: endB!.endIdx });
+        asMiterPlans.set(a, plansA);
+        asMiterPlans.set(b, plansB);
+      }
+    }
+    // Recorded tool per candidate: config scotia
+    // bit wins, else a crib scotia bit. Bead/
+    // thumbnail/roundover/cove/ogee/core-box bits
+    // never substitute.
+    const asToolFor = (
+      cand: AsCand,
+    ): { tool: ScotiaBitRecord; source: string } | null => {
+      if (asCfg.dia_mm !== undefined) {
+        return {
+          tool: {
+            dia_mm: asCfg.dia_mm,
+            profile_width_mm: asCfg.profile_width_mm!,
+            profile_height_mm: asCfg.profile_height_mm!,
+            scoop_radius_mm: asCfg.scoop_radius_mm!,
+            top_fillet_radius_mm: asCfg.top_fillet_radius_mm!,
+            bottom_fillet_radius_mm: asCfg.bottom_fillet_radius_mm!,
+          },
+          source: "config scotia bit",
+        };
+      }
+      const cribAs = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "scotia")
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const match = cribAs.find((t) =>
+        Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+          SCOTIA_MATCH_TOL_MM &&
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          SCOTIA_MATCH_TOL_MM &&
+        Math.abs((t.scoop_radius_mm ?? -1) - cand.beadR) <=
+          SCOTIA_MATCH_TOL_MM &&
+        Math.abs((t.top_fillet_radius_mm ?? -1) - cand.topQuirkR) <=
+          SCOTIA_MATCH_TOL_MM &&
+        Math.abs((t.bottom_fillet_radius_mm ?? -1) -
+          cand.bottomQuirkR) <= SCOTIA_MATCH_TOL_MM);
+      const chosen = match ?? cribAs[0];
+      if (!chosen) return null;
+      return {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          scoop_radius_mm: chosen.scoop_radius_mm ?? 0,
+          top_fillet_radius_mm: chosen.top_fillet_radius_mm ?? 0,
+          bottom_fillet_radius_mm:
+            chosen.bottom_fillet_radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      };
+    };
+    const asRecordFor = (
+      cand: AsCand, tool: ScotiaBitRecord, source: string,
+    ): ScotiaEdgeRecord => {
+      const plans = asMiterPlans.get(cand) ?? [];
+      const miters: ScotiaMiterRecord[] = plans.map((pl) => ({
+        corner_mm: pl.corner,
+        seam_end_mm: [
+          pyRound(pl.corner[0] - cand.normal[0] * cand.width -
+            pl.partner.normal[0] * pl.partner.width, 3) + 0,
+          pyRound(pl.corner[1] - cand.normal[1] * cand.width -
+            pl.partner.normal[1] * pl.partner.width, 3) + 0,
+        ],
+        partner_start_mm: pl.partner.start,
+        partner_end_mm: pl.partner.end,
+        partner_normal_mm: pl.partner.normal,
+        partner_width_mm: pl.partner.width,
+        partner_height_mm: pl.partner.height,
+        partner_scoop_radius_mm: pl.partner.beadR,
+        partner_top_fillet_radius_mm: pl.partner.topQuirkR,
+        partner_bottom_fillet_radius_mm: pl.partner.bottomQuirkR,
+        partner_ledge_mm: pl.partner.ledge,
+      }));
+      return {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        scoop_radius_mm: cand.beadR,
+        scoop_centre_mm: cand.beadCentre,
+        top_fillet_radius_mm: cand.topQuirkR,
+        top_fillet_centre_mm: cand.topQuirkCentre,
+        bottom_fillet_radius_mm: cand.bottomQuirkR,
+        bottom_fillet_centre_mm: cand.bottomQuirkCentre,
+        ledge_mm: cand.ledge,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(miters.length ? { miters } : {}),
+      };
+    };
+    // Per-candidate refusals (step, tool, neighbour),
+    // then pair-atomic propagation.
+    for (const cand of asCands) {
+      if (asRefused.has(cand)) continue;
+      if (cand.termination.includes("step")) {
+        asRefuse(cand, "not_flown",
+          "partial scotia span with a step termination into " +
+            "a sharp remainder — the scotia form-bit " +
+            "envelope would overcut the remainder past the " +
+            "measured span end");
+        continue;
+      }
+      const picked = asToolFor(cand);
+      if (!picked) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        asRefuse(cand, "not_flown",
+          "no recorded scotia bit: config names no scotia " +
+            "bit and the tool crib records no scotia bit" +
+            (wrong
+              ? " (a roundover/bead/astragal/thumbnail/cove/ogee/" +
+                "core-box/ball-nose bit is recorded but is " +
+                "never silently substituted for an scotia bit)"
+              : "") +
+            " — tool data is never invented");
+        continue;
+      }
+      const record = asRecordFor(cand, picked.tool, picked.source);
+      const validated = validateScotiaEdgeRecord(record);
+      if ("error" in validated) {
+        asRefuse(cand, "not_flown", validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = scotiaBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + SCOTIA_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        asRefuse(cand, "not_flown",
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the scotia band is below ` +
+            `${SCOTIA_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`);
+      }
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const cand of asCands) {
+        if (asRefused.has(cand)) continue;
+        for (const pl of asMiterPlans.get(cand) ?? []) {
+          const partnerRefusal = asRefused.get(pl.partner);
+          if (!partnerRefusal) continue;
+          asRefuse(cand, partnerRefusal.kind,
+            `adjacent miter partner ${asSpanText(pl.partner)} at ` +
+            `corner (${fmt(pl.corner[0])},${fmt(pl.corner[1])}) is ` +
+            `not flown: ${partnerRefusal.why}; the miter pair ` +
+            `flies together or not at all`);
+          changed = true;
+          break;
+        }
+      }
+    }
     for (const cand of asCands) {
       const measured =
         `${cand.edge} scotia edge span (${fmt(cand.start[0])},` +
@@ -20771,140 +21239,25 @@ async function classifySolid(
             `${asRemedy}; the census pocket/post artifacts stand`,
         );
       };
-      const adjacent = asCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          asSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          asSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          asSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          asSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < Math.max(cand.width, o.width));
-      if (adjacent) {
-        flags.push(
-          `scotia_ambiguous: ${measured} — adjacent ` +
-            `perpendicular scotia edge span ` +
-            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
-            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
-            `this edge at a corner and neither straight contour ` +
-            `pass can form the corner without overcutting the ` +
-            `neighbour band; no scotia layer proposed (named, ` +
-            `not guessed); ${asRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          "partial scotia span with a step termination into " +
-            "a sharp remainder — the scotia form-bit " +
-            "envelope would overcut the remainder past the " +
-            "measured span end",
-        );
-        continue;
-      }
-      let asTool: ScotiaBitRecord | null = null;
-      let asSource = "";
-      if (asCfg.dia_mm !== undefined) {
-        asTool = {
-          dia_mm: asCfg.dia_mm,
-          profile_width_mm: asCfg.profile_width_mm!,
-          profile_height_mm: asCfg.profile_height_mm!,
-          scoop_radius_mm: asCfg.scoop_radius_mm!,
-          top_fillet_radius_mm: asCfg.top_fillet_radius_mm!,
-          bottom_fillet_radius_mm: asCfg.bottom_fillet_radius_mm!,
-        };
-        asSource = "config scotia bit";
-      } else {
-        const cribAs = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "scotia")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribAs.find((t) =>
-          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
-            SCOTIA_MATCH_TOL_MM &&
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            SCOTIA_MATCH_TOL_MM &&
-          Math.abs((t.scoop_radius_mm ?? -1) - cand.beadR) <=
-            SCOTIA_MATCH_TOL_MM &&
-          Math.abs((t.top_fillet_radius_mm ?? -1) - cand.topQuirkR) <=
-            SCOTIA_MATCH_TOL_MM &&
-          Math.abs((t.bottom_fillet_radius_mm ?? -1) -
-            cand.bottomQuirkR) <= SCOTIA_MATCH_TOL_MM);
-        const chosen = match ?? cribAs[0];
-        if (chosen) {
-          asTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            scoop_radius_mm: chosen.scoop_radius_mm ?? 0,
-            top_fillet_radius_mm: chosen.top_fillet_radius_mm ?? 0,
-            bottom_fillet_radius_mm:
-              chosen.bottom_fillet_radius_mm ?? 0,
-          };
-          asSource = `tool crib ${chosen.id}`;
+      const refusal = asRefused.get(cand);
+      if (refusal) {
+        if (refusal.kind === "ambiguous") {
+          flags.push(
+            `scotia_ambiguous: ${measured} — ${refusal.why}; no ` +
+              `scotia layer proposed (named, not guessed); ${asRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
         }
-      }
-      if (!asTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "radius-bit" || t.kind === "bead" ||
-          t.kind === "astragal" ||
-          t.kind === "thumbnail" || t.kind === "cove" ||
-          t.kind === "ogee" || t.kind === "core-box" ||
-          t.kind === "ball-nose");
-        notFlown(
-          "no recorded scotia bit: config names no scotia " +
-            "bit and the tool crib records no scotia bit" +
-            (wrong
-              ? " (a roundover/bead/astragal/thumbnail/" +
-                "cove/ogee/" +
-                "core-box/ball-nose bit is recorded but is " +
-                "never silently substituted for a scotia bit)"
-              : "") +
-            " — tool data is never invented",
-        );
         continue;
       }
-      const record: ScotiaEdgeRecord = {
-        start_mm: cand.start,
-        end_mm: cand.end,
-        normal_mm: cand.normal,
-        termination: cand.termination,
-        width_mm: cand.width,
-        height_mm: cand.height,
-        scoop_radius_mm: cand.beadR,
-        scoop_centre_mm: cand.beadCentre,
-        top_fillet_radius_mm: cand.topQuirkR,
-        top_fillet_centre_mm: cand.topQuirkCentre,
-        bottom_fillet_radius_mm: cand.bottomQuirkR,
-        bottom_fillet_centre_mm: cand.bottomQuirkCentre,
-        ledge_mm: cand.ledge,
-        span_length_mm: cand.span,
-        face_z_mm: cand.faceZ,
-        tool: asTool,
-        tool_source: asSource,
-        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
-      };
-      const validated = validateScotiaEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
-      }
-      const neighbourHole = holes.find((h) => {
-        const proj = scotiaBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + SCOTIA_MIN_LAND_MM - 0.01;
-      });
-      if (neighbourHole) {
-        notFlown(
-          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the scotia band is below ` +
-            `${SCOTIA_MIN_LAND_MM} mm — the contour pass ` +
-            `would break into the neighbour`,
-        );
-        continue;
-      }
+      // Refusals (adjacent pairing, partial step, tool,
+      // neighbour) were decided pair-atomically above;
+      // a candidate reaching here flies.
+      const picked = asToolFor(cand)!;
+      const asTool = picked.tool;
+      const asSource = picked.source;
+      const record = asRecordFor(cand, asTool, asSource);
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
         { x: cand.start[0], y: cand.start[1] },
@@ -20992,6 +21345,19 @@ async function classifySolid(
           `R${fmt(asTool.bottom_fillet_radius_mm)} mm from ` +
           `${asSource} before the profile, profile corrected ` +
           `to the wall outline, scoop surface preserved` +
+          (record.miters?.length
+            ? `; miter corner ` + record.miters.map((m) =>
+                `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                `seam to (${fmt(m.seam_end_mm[0])},` +
+                `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                `perpendicular scotia partner span ` +
+                `(${fmt(m.partner_start_mm[0])},` +
+                `${fmt(m.partner_start_mm[1])})-` +
+                `(${fmt(m.partner_end_mm[0])},` +
+                `${fmt(m.partner_end_mm[1])}) — both contour ` +
+                `passes meet at the measured miter, scoop ` +
+                `surface preserved around the corner`).join("; ")
+            : ``) +
           (rebate
             ? `, ${rebate} rebate pocket artifact(s) at the scotia band suppressed (not a pocket)`
             : "") +

@@ -539,7 +539,7 @@ describe("scotia edge detection (v428scotiaedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands (adjacent corner miters, see scotia_miter_corner)", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { scotia: { fly: true } }, /tool|crib|scotia bit/],
       ["top", { scotia: { fly: true, ...BIT, profile_width_mm: 12 } }, /width|profile|mismatch/],
@@ -549,7 +549,6 @@ describe("scotia edge detection (v428scotiaedge)", () => {
       ["top", { scotia: { fly: true, ...BIT, bottom_fillet_radius_mm: 3 } }, /fillet|radius|mismatch/],
       ["top", { scotia: { fly: true, ...BIT, dia_mm: 24 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {

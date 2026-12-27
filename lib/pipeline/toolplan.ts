@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -28393,6 +28393,26 @@ export function planTools(
     }
   }
 
+  // Adjacent miter pair (v428scotiamitercorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, ScotiaEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "scotia") continue;
+      const checked = validateScotiaEdgeRecord(L.est.scotia);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = scotiaMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `scotia miter pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Scotia layers (v428scotiaedge): the measured scoop
   // curve + recorded scotia bit are part of the design —
   // a layer naming no usable record is unplannable,
@@ -29508,7 +29528,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "scotia",
-            `Scotia edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm scoop R${pyFormatFixed(rec.scoop_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.scoop_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.scoop_centre_mm[1], 2)} mm top fillet R${pyFormatFixed(rec.top_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.top_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.top_fillet_centre_mm[1], 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; scotia bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, scoop surface preserved`,
+            `Scotia edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm scoop R${pyFormatFixed(rec.scoop_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.scoop_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.scoop_centre_mm[1], 2)} mm top fillet R${pyFormatFixed(rec.top_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.top_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.top_fillet_centre_mm[1], 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; scotia bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, scoop surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${pyFormatFixed(m.corner_mm[0], 2)},${pyFormatFixed(m.corner_mm[1], 2)}) seam to (${pyFormatFixed(m.seam_end_mm[0], 2)},${pyFormatFixed(m.seam_end_mm[1], 2)}) with adjacent perpendicular scotia partner — both contour passes meet at the measured miter`).join("; ") : ``}`,
             estMemo(`scotia|${li}|${tool.id}`, () => estScotia(L, tool, st)),
           ));
         } else if (op === "roundover") {
