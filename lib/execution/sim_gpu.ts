@@ -118,6 +118,9 @@ export const GPU_PROFILE_COVE = 8;
  * (upper envelope; the lower recess band is CPU
  * interval-sweep only). */
 export const GPU_PROFILE_BEAD = 9;
+/** Thumbnail form bit (v428thumbnailedge): sampled
+ * profile table. */
+export const GPU_PROFILE_THUMBNAIL = 10;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -138,6 +141,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // Bead (v428beadedge): same sampled-table form as
     // cove (upper envelope); kind 9 keys the table apart.
     case "bead": return GPU_PROFILE_BEAD;
+    // Thumbnail (v428thumbnailedge): same sampled-
+    // table form as cove; kind 10 keys the table apart.
+    case "thumbnail": return GPU_PROFILE_THUMBNAIL;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

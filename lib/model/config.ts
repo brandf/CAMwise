@@ -349,6 +349,35 @@ export interface CoveFlyConfig {
   radius_mm?: number;
 }
 
+/** Modeled thumbnail edge fly (v428thumbnailedge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the thumbnail reads as a sculpted
+ * extrusion surface + post-process fillet and is
+ * unnamed post work). fly=true asks the classifier
+ * to measure each modeled thumbnail edge
+ * (span/terminations, profile width/height, crown
+ * ellipse semi-axes + centre, fillet radius +
+ * centre, shoulder, face) from the solid and fly it
+ * in one contour pass with a recorded thumbnail bit
+ * whose profile matches the measured edge: name it
+ * here (dia_mm + profile_width_mm +
+ * profile_height_mm + crown_a_mm + crown_b_mm +
+ * fillet_radius_mm together) or record a thumbnail
+ * bit in the tool crib; a roundover/bead/cove/ogee/
+ * core-box bit is never silently substituted, and
+ * with neither matching, the edge is named
+ * thumbnail_not_flown and its census artifacts
+ * stand. Tool data is NEVER invented. */
+export interface ThumbnailFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  crown_a_mm?: number;
+  crown_b_mm?: number;
+  fillet_radius_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -692,6 +721,12 @@ export interface Preferences {
    * {fly:true} measures + flies with a config/crib
    * bead bit. */
   bead?: BeadFlyConfig | false;
+  /** Modeled thumbnail edge fly opt-in
+   * (v428thumbnailedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib thumbnail
+   * bit. */
+  thumbnail?: ThumbnailFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -953,6 +988,10 @@ export interface RunConfig {
   /** Modeled bead edge fly opt-in (v428beadedge),
    * same shape as Preferences.bead. */
   bead?: BeadFlyConfig | false;
+  /** Modeled thumbnail edge fly opt-in
+   * (v428thumbnailedge), same shape as
+   * Preferences.thumbnail. */
+  thumbnail?: ThumbnailFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1104,6 +1143,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   bead_fly?: BeadFlyConfig;
+  /** Modeled thumbnail edge fly (v428thumbnailedge):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  thumbnail_fly?: ThumbnailFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

@@ -48,8 +48,12 @@ import {
   beadOffsetAtHeightMm, beadUpperHeightAtOffsetMm,
   type BeadEdgeRecord,
 } from "./bead_edge.ts";
+import {
+  thumbnailHeightAtOffsetMm, thumbnailOffsetAtHeightMm,
+  type ThumbnailEdgeRecord,
+} from "./thumbnail_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -95,7 +99,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -163,6 +167,12 @@ export interface PlanToolEntry {
   quirk_radius_mm?: number | null;
   bead_centre_mm?: [number, number] | null;
   quirk_centre_mm?: [number, number] | null;
+  /** Thumbnail bit form profile (v428thumbnailedge). */
+  crown_a_mm?: number | null;
+  crown_b_mm?: number | null;
+  crown_centre_mm?: [number, number] | null;
+  fillet_radius_mm?: number | null;
+  fillet_centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -584,6 +594,79 @@ export function makeBead(
       if (r <= bearing) return shape.bead_radius_mm;
       if (r >= R) return shape.profile_height_mm;
       return beadUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
+/** Thumbnail bit (v428thumbnailedge): the form bit
+ * whose rotating envelope is the measured ellipse-
+ * crown + shoulder + fillet profile — radius at
+ * height z above the tip (the wall point) is bearing
+ * radius (dia/2 - profile width) + profile offset(z),
+ * rising from the bearing radius at the tip through
+ * the fillet and shoulder to dia/2 at the profile top
+ * (face point); above the profile the shank continues
+ * at dia/2. heightAt is the exact inverse through the
+ * measured fillet/crown curves (the plain shoulder is
+ * a vertical segment at one radius). The kind stays
+ * distinct from roundover/bead/cove/ogee/core-box:
+ * those bits are never silently substituted for a
+ * recorded thumbnail bit. Shape fields come from the
+ * validated measured record — never invented. */
+export interface ThumbnailProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  crown_a_mm: number;
+  crown_b_mm: number;
+  crown_centre_mm: [number, number];
+  fillet_radius_mm: number;
+  fillet_centre_mm: [number, number];
+}
+export function makeThumbnail(
+  diameterMm: number, shape: ThumbnailProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.crown_a_mm > 0) || !(shape.crown_b_mm > 0) ||
+      !(shape.fillet_radius_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `thumbnail bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm crown a ` +
+      `${shape.crown_a_mm} mm b ${shape.crown_b_mm} mm ` +
+      `fillet radius ${shape.fillet_radius_mm} mm leaves ` +
+      `no positive bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    ThumbnailEdgeRecord,
+    "width_mm" | "height_mm" | "crown_a_mm" | "crown_b_mm" |
+    "fillet_radius_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    crown_a_mm: shape.crown_a_mm,
+    crown_b_mm: shape.crown_b_mm,
+    fillet_radius_mm: shape.fillet_radius_mm,
+  };
+  return {
+    kind: "thumbnail",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z <= 0) return bearing;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + thumbnailOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return thumbnailHeightAtOffsetMm(rec, r - bearing);
     },
   };
 }
@@ -1021,6 +1104,32 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         quirk_radius_mm: tool.quirk_radius_mm,
         bead_centre_mm: tool.bead_centre_mm,
         quirk_centre_mm: tool.quirk_centre_mm,
+      });
+    }
+    case "thumbnail": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.crown_a_mm !== "number" ||
+          typeof tool.crown_b_mm !== "number" ||
+          typeof tool.fillet_radius_mm !== "number" ||
+          !Array.isArray(tool.crown_centre_mm) ||
+          !Array.isArray(tool.fillet_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a thumbnail bit with missing ` +
+          `form profile — needs profile_width_mm, ` +
+          `profile_height_mm, crown semi-axes, fillet radius ` +
+          `and centres from the measured record`,
+        );
+      }
+      return makeThumbnail(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        crown_a_mm: tool.crown_a_mm,
+        crown_b_mm: tool.crown_b_mm,
+        crown_centre_mm: tool.crown_centre_mm,
+        fillet_radius_mm: tool.fillet_radius_mm,
+        fillet_centre_mm: tool.fillet_centre_mm,
       });
     }
     case "v-bit": {

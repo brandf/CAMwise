@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -343,6 +343,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * bead in classifySolids. */
   beadFly?: BeadFlyConfig | null;
+  /** Modeled thumbnail edge fly (v428thumbnailedge):
+   * the opt-in config when fly=true, null/absent =
+   * off and classification byte-identical. Resolved
+   * from config thumbnail in classifySolids. */
+  thumbnailFly?: ThumbnailFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -17747,6 +17752,589 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled thumbnail edge profile
+  // (v428thumbnailedge): opt-in only (config
+  // thumbnail.fly=true; default off byte-identical).
+  // A thumbnail edge is a straight outer edge whose
+  // profile is a convex quarter-ellipse crown
+  // (semi-axes a across, b in height, a > b) tangent
+  // to the face and tangent vertical at its foot, a
+  // plain shoulder plane below the crown foot when
+  // modeled, and a concave shoulder fillet arc
+  // centred on the wall plane rolling into the wall
+  // point. Census reads it as a sculpted extrusion
+  // surface + post-process fillet — here the
+  // span/terminations, profile width/height, crown
+  // semi-axes + centre, fillet radius + centre,
+  // shoulder and face are MEASURED from the solid
+  // faces (concave horizontal-axis fillet cylinder
+  // centred on the wall boundary, shoulder plane,
+  // ellipse-extrusion crown face whose sampled
+  // profile points fit the measured ellipse — never
+  // assumed) and flown in ONE contour pass before
+  // profile only with a recorded config/crib
+  // thumbnail bit whose profile matches the measured
+  // edge (tool data never invented,
+  // roundover/bead/cove/ogee/core-box bits never
+  // silently substituted). A bottom thumbnail flies
+  // only side-B in a ready flip. No tool / profile
+  // mismatch / partial step span / adjacent
+  // perpendicular corner / neighbour clearance are
+  // named thumbnail_not_flown / thumbnail_ambiguous
+  // with the binding reason + remedy and the census
+  // artifacts stand — never guessed. The ellipse
+  // crown (a != b, extrusion surface, not a cylinder)
+  // distinguishes it from a roundover quarter-arc, a
+  // bead half-round, a cove concave arc and an ogee
+  // S-curve (all circular arcs): those keep their
+  // ownership, never double-flown.
+  interface ThumbnailDetection {
+    layerName: string;
+    record: ThumbnailEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const thumbnailDetections: ThumbnailDetection[] = [];
+  if (opts.thumbnailFly?.fly) {
+    const thCfg = opts.thumbnailFly;
+    const thTol = 0.08;
+    const thRemedy =
+      "remedy: record a matching thumbnail bit (config " +
+      "thumbnail.dia_mm + profile_width_mm + " +
+      "profile_height_mm + crown_a_mm + crown_b_mm + " +
+      "fillet_radius_mm, or a TH<dia>W<width>H<height> " +
+      "thumbnail bit in the tool crib — a " +
+      "roundover/bead/cove/ogee/core-box bit is never " +
+      "silently substituted), remodel the edge to the " +
+      "recorded bit, or hand-cut the thumbnail on a " +
+      "router table after the CNC cut";
+    interface ThGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      convex: boolean;
+      faces: FaceRec[];
+      along0: number; along1: number;
+      across0: number; across1: number;
+      z0: number; z1: number;
+    }
+    const thGroups = new Map<string, ThGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      const R = data.radius;
+      if (!(R >= 0.5) || R > 100) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      const radial = f.normal.x * wx + f.normal.y * wy + f.normal.z * wz;
+      if (Math.abs(radial) <= 0.1) continue;
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z, radial > 0 ? 1 : 0]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = thGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z,
+        convex: radial > 0,
+        faces: [], along0: Infinity, along1: -Infinity,
+        across0: Infinity, across1: -Infinity,
+        z0: Infinity, z1: -Infinity,
+      };
+      g.faces.push(f);
+      for (const q of wireSamplePoints(kernel, f.outer)) {
+        const a = q.x * ux + q.y * uy;
+        const p = q.x * vx + q.y * vy;
+        g.along0 = Math.min(g.along0, a);
+        g.along1 = Math.max(g.along1, a);
+        g.across0 = Math.min(g.across0, p);
+        g.across1 = Math.max(g.across1, p);
+      }
+      g.z0 = Math.min(g.z0, f.bbox.zmin);
+      g.z1 = Math.max(g.z1, f.bbox.zmax);
+      thGroups.set(key, g);
+    }
+    interface ThCand {
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      crownA: number; crownB: number;
+      crownCentre: [number, number];
+      filletR: number;
+      filletCentre: [number, number];
+      shoulder: number;
+      span: number;
+      faceZ: number;
+      faces: FaceRec[];
+    }
+    const thCands: ThCand[] = [];
+    for (const g of thGroups.values()) {
+      if (g.convex) continue;
+      const span = g.along1 - g.along0;
+      if (!(span >= 8)) continue;
+      // Shoulder fillet: quarter arc, z extent and
+      // across extent both the fillet radius, centre
+      // across on the wall plane.
+      if (Math.abs((g.z1 - g.z0) - g.R) > 0.15) continue;
+      if (Math.abs((g.across1 - g.across0) - g.R) > 0.15) continue;
+      const vx = -g.uy, vy = g.ux;
+      let solidAlong0 = Infinity, solidAlong1 = -Infinity;
+      let solidAcross0 = Infinity, solidAcross1 = -Infinity;
+      for (const f of faces) {
+        for (const [px, py] of [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ] as const) {
+          const a = px * g.ux + py * g.uy;
+          const p = px * vx + py * vy;
+          solidAlong0 = Math.min(solidAlong0, a);
+          solidAlong1 = Math.max(solidAlong1, a);
+          solidAcross0 = Math.min(solidAcross0, p);
+          solidAcross1 = Math.max(solidAcross1, p);
+        }
+      }
+      let wallAcross: number;
+      let s: number;
+      if (Math.abs(g.across0 - solidAcross0) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across0) <= 0.15) {
+        wallAcross = g.across0; s = 1;
+      } else if (Math.abs(g.across1 - solidAcross1) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across1) <= 0.15) {
+        wallAcross = g.across1; s = -1;
+      } else {
+        continue;
+      }
+      const shoulderAcross = wallAcross + s * g.R;
+      const hypotheses: ThCand[] = [];
+      for (const edge of ["top", "bottom"] as const) {
+        const atTop = edge === "top";
+        const faceZ = atTop ? zmax : zmin;
+        const wallPointZ = atTop ? g.z0 : g.z1;
+        const filletTopZ = atTop ? g.z1 : g.z0;
+        // Fillet centre on the fillet-top line.
+        if (Math.abs(g.axisZ - filletTopZ) > 0.15) continue;
+        const height = Math.abs(faceZ - wallPointZ);
+        if (!(height > g.R + thTol) ||
+            height > (zmax - zmin) + thTol) continue;
+        // Wall continues past the wall point to the
+        // opposite face.
+        if (atTop ? wallPointZ <= zmin + thTol
+            : wallPointZ >= zmax - thTol) {
+          continue;
+        }
+        // Crown face: non-plane/non-cylinder extrusion
+        // face over the same span, across from the
+        // shoulder offset to the face contour, z from
+        // the crown foot to the face.
+        let crown: FaceRec | undefined;
+        let crownA = 0;
+        let crownB = 0;
+        let crownFootZ = 0;
+        for (const f of faces) {
+          if (f.kind === "plane" || f.kind === "cylinder") continue;
+          if (engravingFaces.has(f)) continue;
+          let fAlong0 = Infinity, fAlong1 = -Infinity;
+          let fAcross0 = Infinity, fAcross1 = -Infinity;
+          for (const [px, py] of [
+            [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+            [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+          ] as const) {
+            const a = px * g.ux + py * g.uy;
+            const p = px * vx + py * vy;
+            fAlong0 = Math.min(fAlong0, a);
+            fAlong1 = Math.max(fAlong1, a);
+            fAcross0 = Math.min(fAcross0, p);
+            fAcross1 = Math.max(fAcross1, p);
+          }
+          const nearAcross = s > 0 ? fAcross0 : fAcross1;
+          const farAcross = s > 0 ? fAcross1 : fAcross0;
+          if (Math.abs(nearAcross - shoulderAcross) > 0.2) continue;
+          const a = Math.abs(farAcross - nearAcross);
+          // Crown along-extent matches the fillet span,
+          // allowing corner trim up to the profile width
+          // at an adjacent perpendicular edge (the two
+          // crowns intersect at the corner; the pair is
+          // then named ambiguous, never flown).
+          if (fAlong0 < g.along0 - 0.2 ||
+              fAlong0 > g.along0 + a + g.R + 0.2 ||
+              fAlong1 > g.along1 + 0.2 ||
+              fAlong1 < g.along1 - a - g.R - 0.2) continue;
+          const b = f.bbox.zmax - f.bbox.zmin;
+          if (!(a > b + 0.15) || !(b > 0.15)) continue;
+          const faceSideZ = atTop ? f.bbox.zmax : f.bbox.zmin;
+          if (Math.abs(faceSideZ - faceZ) > 0.15) continue;
+          const footZ = atTop ? f.bbox.zmin : f.bbox.zmax;
+          const shoulder = atTop
+            ? footZ - filletTopZ : filletTopZ - footZ;
+          if (shoulder < -0.15) continue;
+          if (Math.abs(height - (g.R + Math.max(0, shoulder) + b)) >
+              0.2) continue;
+          // Sampled crown profile points must fit the
+          // measured ellipse (centre at width offset,
+          // crown-foot height; semi-axes a/b) — a
+          // circular arc or freeform surface that merely
+          // shares the bbox is not claimed.
+          const width0 = g.R + a;
+          let fitPts = 0;
+          let fitOk = true;
+          for (const e of kernel.getSubShapes(f.outer, "edge")) {
+            let first: number, last: number;
+            try {
+              ({ first, last } = kernel.curveParameters(e));
+            } catch {
+              continue;
+            }
+            for (let i = 0; i <= 12; i++) {
+              const v = kernel.curvePointAtParam(
+                e, first + ((last - first) * i) / 12);
+              const along = v.x * g.ux + v.y * g.uy;
+              if (along > g.along0 + 0.2 &&
+                  along < g.along1 - 0.2) continue;
+              const offset = s * ((v.x * vx + v.y * vy) - wallAcross);
+              const h = atTop ? v.z - wallPointZ : wallPointZ - v.z;
+              if (h < height - b + 0.05 || h > height - 0.05) {
+                continue;
+              }
+              const q = ((offset - width0) / a) ** 2 +
+                ((h - (height - b)) / b) ** 2;
+              fitPts++;
+              if (Math.abs(q - 1) > 0.04) fitOk = false;
+            }
+          }
+          if (!fitOk || fitPts < 4) continue;
+          crown = f;
+          crownA = a;
+          crownB = b;
+          crownFootZ = footZ;
+          break;
+        }
+        if (!crown) continue;
+        const shoulder = Math.max(0, atTop
+          ? crownFootZ - filletTopZ
+          : filletTopZ - crownFootZ);
+        if (shoulder > thTol) {
+          // Plain shoulder plane at the shoulder offset
+          // between fillet top and crown foot.
+          const shoulderPlane = faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) {
+              return false;
+            }
+            const across = f.center.x * vx + f.center.y * vy;
+            const along = f.center.x * g.ux + f.center.y * g.uy;
+            return Math.abs(across - shoulderAcross) <= 0.15 &&
+              along >= g.along0 - 0.15 && along <= g.along1 + 0.15 &&
+              f.bbox.zmin <= Math.min(filletTopZ, crownFootZ) + 0.15 &&
+              f.bbox.zmax >= Math.max(filletTopZ, crownFootZ) - 0.15;
+          });
+          if (!shoulderPlane) continue;
+        }
+        const width = pyRound(g.R + crownA, 3);
+        const ptAt = (along: number, across: number): [number, number] => [
+          pyRound(g.ux * along + vx * across, 3) + 0,
+          pyRound(g.uy * along + vy * across, 3) + 0,
+        ];
+        const termAt = (along: number): "corner" | "step" =>
+          Math.abs(along - solidAlong0) <= 0.15 ||
+            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        hypotheses.push({
+          edge,
+          ux: g.ux, uy: g.uy,
+          start: ptAt(g.along0, wallAcross),
+          end: ptAt(g.along1, wallAcross),
+          normal: [
+            pyRound(-s * vx, 3) + 0, pyRound(-s * vy, 3) + 0,
+          ],
+          termination: [termAt(g.along0), termAt(g.along1)],
+          width,
+          height: pyRound(height, 3),
+          crownA: pyRound(crownA, 3),
+          crownB: pyRound(crownB, 3),
+          crownCentre: [
+            width, pyRound(height - crownB, 3),
+          ],
+          filletR: pyRound(g.R, 3),
+          filletCentre: [0, pyRound(g.R, 3)],
+          shoulder: pyRound(shoulder, 3),
+          span: pyRound(span, 3),
+          faceZ: pyRound(faceZ, 3),
+          faces: [...g.faces, crown],
+        });
+      }
+      if (hypotheses.length === 1) thCands.push(hypotheses[0]!);
+    }
+    const thSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    for (const cand of thCands) {
+      const measured =
+        `${cand.edge} thumbnail edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} profile ` +
+        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `ellipse crown a ${fmt(cand.crownA)} mm b ` +
+        `${fmt(cand.crownB)} mm centre offset ` +
+        `${fmt(cand.crownCentre[0])} mm height ` +
+        `${fmt(cand.crownCentre[1])} mm shoulder ` +
+        `${fmt(cand.shoulder)} mm fillet R${fmt(cand.filletR)} mm ` +
+        `centre offset ${fmt(cand.filletCentre[0])} mm height ` +
+        `${fmt(cand.filletCentre[1])} mm span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `thumbnail_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${thRemedy}; the census sculpted/post artifacts stand`,
+        );
+      };
+      const adjacent = thCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          thSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          thSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          thSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          thSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < Math.max(cand.width, o.width));
+      if (adjacent) {
+        flags.push(
+          `thumbnail_ambiguous: ${measured} — adjacent ` +
+            `perpendicular thumbnail edge span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this edge at a corner and neither straight contour ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour band; no thumbnail layer proposed (named, ` +
+            `not guessed); ${thRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          "partial thumbnail span with a step termination into " +
+            "a sharp remainder — the thumbnail form-bit " +
+            "envelope would overcut the remainder past the " +
+            "measured span end",
+        );
+        continue;
+      }
+      let thTool: ThumbnailBitRecord | null = null;
+      let thSource = "";
+      if (thCfg.dia_mm !== undefined) {
+        thTool = {
+          dia_mm: thCfg.dia_mm,
+          profile_width_mm: thCfg.profile_width_mm!,
+          profile_height_mm: thCfg.profile_height_mm!,
+          crown_a_mm: thCfg.crown_a_mm!,
+          crown_b_mm: thCfg.crown_b_mm!,
+          fillet_radius_mm: thCfg.fillet_radius_mm!,
+        };
+        thSource = "config thumbnail bit";
+      } else {
+        const cribTh = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "thumbnail")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribTh.find((t) =>
+          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+            THUMBNAIL_MATCH_TOL_MM &&
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            THUMBNAIL_MATCH_TOL_MM &&
+          Math.abs((t.crown_a_mm ?? -1) - cand.crownA) <=
+            THUMBNAIL_MATCH_TOL_MM &&
+          Math.abs((t.crown_b_mm ?? -1) - cand.crownB) <=
+            THUMBNAIL_MATCH_TOL_MM &&
+          Math.abs((t.fillet_radius_mm ?? -1) - cand.filletR) <=
+            THUMBNAIL_MATCH_TOL_MM);
+        const chosen = match ?? cribTh[0];
+        if (chosen) {
+          thTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            crown_a_mm: chosen.crown_a_mm ?? 0,
+            crown_b_mm: chosen.crown_b_mm ?? 0,
+            fillet_radius_mm: chosen.fillet_radius_mm ?? 0,
+          };
+          thSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!thTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "cove" || t.kind === "ogee" ||
+          t.kind === "core-box" || t.kind === "ball-nose");
+        notFlown(
+          "no recorded thumbnail bit: config names no thumbnail " +
+            "bit and the tool crib records no thumbnail bit" +
+            (wrong
+              ? " (a roundover/bead/cove/ogee/core-box/ball-nose " +
+                "bit is recorded but is never silently " +
+                "substituted for a thumbnail bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: ThumbnailEdgeRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        crown_a_mm: cand.crownA,
+        crown_b_mm: cand.crownB,
+        crown_centre_mm: cand.crownCentre,
+        fillet_radius_mm: cand.filletR,
+        fillet_centre_mm: cand.filletCentre,
+        shoulder_mm: cand.shoulder,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool: thTool,
+        tool_source: thSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateThumbnailEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = thumbnailBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + THUMBNAIL_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the thumbnail band is below ` +
+            `${THUMBNAIL_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const thBase =
+        `THUMBNAIL${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const thSame = thumbnailDetections.filter(
+        (d) => d.layerName === thBase ||
+          d.layerName.startsWith(`${thBase}_`)).length;
+      const layerName = thSame === 0 ? thBase : `${thBase}_${thSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      let rebate = 0;
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (p.suppressed) continue;
+          const proj = thumbnailBandProjectionMm(
+            record, p.face.center.x, p.face.center.y);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1 &&
+              p.z >= cand.faceZ - cand.height - 0.1 &&
+              p.z <= cand.faceZ + 0.1) {
+            p.suppressed = true;
+            rebate++;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const proj = thumbnailBandProjectionMm(
+            record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            bottomFeatures.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i]!.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+        }
+      }
+      thumbnailDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `thumbnail_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded thumbnail bit ` +
+          `dia ${fmt(thTool.dia_mm)} mm profile width ` +
+          `${fmt(thTool.profile_width_mm)} mm height ` +
+          `${fmt(thTool.profile_height_mm)} mm crown a ` +
+          `${fmt(thTool.crown_a_mm)} mm b ` +
+          `${fmt(thTool.crown_b_mm)} mm fillet R` +
+          `${fmt(thTool.fillet_radius_mm)} mm from ${thSource} ` +
+          `before the profile, profile corrected to the wall ` +
+          `outline, crown surface preserved` +
+          (rebate
+            ? `, ${rebate} rebate pocket artifact(s) at the thumbnail band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom thumbnail edge flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -27045,6 +27633,47 @@ async function classifySolid(
     );
   }
 
+  // Thumbnail layers (v428thumbnailedge): band
+  // outline + span midpoint; the generator flies the
+  // recorded thumbnail bit along the wall contour at
+  // profile height before the profile — a bottom
+  // layer mirrored in the side-B flip setup. Each
+  // edge is its own layer (the record carries
+  // absolute span endpoints).
+  for (const det of thumbnailDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "thumbnail",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          thumbnail: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -28613,6 +29242,7 @@ export async function classifySolids(
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
+    thumbnailFly: opts.thumbnailFly ?? config.thumbnail_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

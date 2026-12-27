@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, throwIfCancelled } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -2662,6 +2662,129 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `${rec.centre_mm[0]} mm height ` +
               `${rec.centre_mm[1]} mm declared exactly from ` +
               `the validated record${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; concave curve surface preserved in sim stock`;
+          }
+        } else if (op === "thumbnail") {
+          // Flown thumbnail edge (v428thumbnailedge): the intended
+          // crown/shoulder/fillet void volume is declared in sim_validate
+          // from the validated record — never the moves.
+          // Here the recorded thumbnail bit is checked against
+          // the toolpaths, mid-band probes must read
+          // cleared to the profile surface, and a probe just
+          // inside the face contour must still read the
+          // face (the contour pass never wandered into
+          // the face stock; the crown surface itself is judged
+          // in the interval form against the declared
+          // profile, where cutting it reads gouge/oopsie).
+          // A missing/hostile record or wrong tool
+          // (roundover/bead/cove/ogee substituted) fails by name.
+          const rec = jl.thumbnail;
+          const ogEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "thumbnail";
+          });
+          const tool = ogEntry ? tools.get(ogEntry.tool_id) : undefined;
+          if (jl.thumbnail_hostile || !rec) {
+            fail("thumbnail_record_missing",
+              `thumbnail layer ${jl.layer}: ${jl.thumbnail_hostile ?? "no usable est.thumbnail record"} — refusing to declare a guessed crown/shoulder/fillet profile; re-plan from the STEP`);
+          } else if (!ogEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool.dia_mm) > 0.01) {
+            fail("thumbnail_tool_mismatch",
+              `layer ${jl.layer} thumbnail record names a thumbnail bit dia ${rec.tool.dia_mm} mm profile ${rec.tool.profile_width_mm}x${rec.tool.profile_height_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching thumbnail tool"} — the verifier checks the recorded tool, never a guessed one (roundover/bead/cove/ogee never substituted)`);
+          } else {
+            const zFace = ogEntry.z_top_mm;
+            const zTip = ogEntry.z_bottom_mm;
+            const [sx, sy] = rec.start_mm;
+            const [ex, ey] = rec.end_mm;
+            const inw: [number, number] = [
+              -rec.normal_mm[0], -rec.normal_mm[1],
+            ];
+            for (const t of [0.25, 0.5, 0.75]) {
+              const p = {
+                x: sx + t * (ex - sx) + inw[0] * (rec.width_mm / 2),
+                y: sy + t * (ey - sy) + inw[1] * (rec.width_mm / 2),
+              };
+              const expected = zTip + thumbnailHeightAtOffsetMm(rec, rec.width_mm / 2);
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > expected + tol) {
+                res.failed++;
+                if (h - expected > res.worst_mm) {
+                  res.worst_mm = h - expected;
+                }
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected profile surface=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: exactly the validated
+            // record, never the moves. Inside the band
+            // the profile surface zTip + h(offset) — a contour
+            // pass cutting the crown reads gouge against
+            // it. The disc envelope also sweeps the waste
+            // outside the wall and past both corners
+            // (capsule around the centre traverse, radius
+            // dia/2, profile height at that radius): that
+            // waste removal is declared at its envelope
+            // surface, or every waste column the disc
+            // shaves reads gouge (measured bottom sheet,
+            // margin 45: 239966 columns). A neighbour
+            // part inside the capsule is refused in the
+            // generator, never declared away here — the
+            // validation overlay still judges part stock.
+            {
+              const reach = rec.tool.dia_mm / 2;
+              const pad = reach + 2 + reach + pitch;
+              const i0 = Math.max(0, Math.floor(
+                (Math.min(sx, ex) - pad - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (Math.max(sx, ex) + pad - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (Math.min(sy, ey) - pad - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (Math.max(sy, ey) + pad - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  const proj = thumbnailBandProjectionMm(rec, cx, cy);
+                  const ext = reach + 2;
+                  const bearing = reach - rec.width_mm;
+                  const alongC = Math.max(-ext,
+                    Math.min(rec.span_length_mm + ext, proj.along));
+                  const d = Math.hypot(proj.along - alongC,
+                    proj.offset + bearing);
+                  if (d > reach) continue;
+                  const surf = zTip + thumbnailHeightAtOffsetMm(rec,
+                    Math.max(0, Math.min(rec.width_mm,
+                      d - bearing)));
+                  const idx = j * grid.nx + i;
+                  if (surf < F[idx]!) F[idx] = surf;
+                }
+              }
+            }
+            const faceProbe = {
+              x: sx + 0.5 * (ex - sx) + inw[0] * (rec.width_mm + 1),
+              y: sy + 0.5 * (ey - sy) + inw[1] * (rec.width_mm + 1),
+            };
+            const fh = heightAt(grid, faceProbe.x, faceProbe.y);
+            res.probes++;
+            if (fh < zFace - tol) {
+              res.failed++;
+              if (zFace - fh > res.worst_mm) res.worst_mm = zFace - fh;
+              if (process.env.SIM_VERIFY_DEBUG) {
+                console.error(`[debug] failed face probe ${jl.layer}: (${faceProbe.x.toFixed(2)},${faceProbe.y.toFixed(2)}) expected face=${zFace.toFixed(2)} sim h=${fh.toFixed(2)}`);
+              }
+            }
+            res.note =
+              `thumbnail: span (${sx},${sy})-(${ex},${ey}) profile ` +
+              `width ${rec.width_mm} mm height ${rec.height_mm} mm ` +
+              `ellipse crown a ${rec.crown_a_mm} mm b ` +
+              `${rec.crown_b_mm} mm centre offset ` +
+              `${rec.crown_centre_mm[0]} mm height ` +
+              `${rec.crown_centre_mm[1]} mm shoulder ` +
+              `${rec.shoulder_mm} mm fillet R${rec.fillet_radius_mm} mm ` +
+              `declared exactly from ` +
+              `the validated record; crown surface preserved in sim stock`;
           }
         } else if (op === "bead") {
           // Flown bead edge (v428beadedge): the intended

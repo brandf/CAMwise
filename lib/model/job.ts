@@ -37,6 +37,7 @@ import type { FlutingGrooveRecord } from "./fluting_groove.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
+import type { ThumbnailEdgeRecord } from "./thumbnail_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -347,7 +348,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2916,6 +2917,19 @@ export interface LayerEstimate {
    * line to face contour); centres are the span
    * midpoint. Absent on every other layer. */
   bead?: BeadEdgeRecord;
+  /** Modeled thumbnail edge (v428thumbnailedge):
+   * present only on a THUMBNAIL layer the opt-in
+   * classifier emitted — measured span/terminations,
+   * profile width/height, crown ellipse semi-axes +
+   * centre, fillet radius + centre, shoulder, face
+   * and the recorded config/crib thumbnail bit (never
+   * invented, roundover/bead/cove/ogee/core-box bits
+   * never substituted); a bottom record carries
+   * edge="bottom" + face_z_mm and flies only side-B.
+   * The layer loops are the thumbnail band outline
+   * (wall line to face contour); centres are the span
+   * midpoint. Absent on every other layer. */
+  thumbnail?: ThumbnailEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3336,7 +3350,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3449,7 +3463,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3496,6 +3510,15 @@ export interface PlanTool {
   quirk_radius_mm?: number | null;
   bead_centre_mm?: [number, number] | null;
   quirk_centre_mm?: [number, number] | null;
+  /** Thumbnail bit form profile (v428thumbnailedge):
+   * crown ellipse semi-axes + centre and shoulder
+   * fillet radius + centre of the measured edge;
+   * profile_width/height carry the form. */
+  crown_a_mm?: number | null;
+  crown_b_mm?: number | null;
+  crown_centre_mm?: [number, number] | null;
+  fillet_radius_mm?: number | null;
+  fillet_centre_mm?: [number, number] | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

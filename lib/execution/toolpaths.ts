@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -983,7 +983,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null; pitch_mm?: number | null; reach_mm?: number | null; profile_width_mm?: number | null; profile_height_mm?: number | null; concave_radius_mm?: number | null; convex_radius_mm?: number | null; inflection_offset_mm?: number | null; inflection_height_mm?: number | null; concave_centre_mm?: [number, number] | null; convex_centre_mm?: [number, number] | null; centre_mm?: [number, number] | null; bead_radius_mm?: number | null; quirk_radius_mm?: number | null; bead_centre_mm?: [number, number] | null; quirk_centre_mm?: [number, number] | null };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; radius_mm?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null; pitch_mm?: number | null; reach_mm?: number | null; profile_width_mm?: number | null; profile_height_mm?: number | null; concave_radius_mm?: number | null; convex_radius_mm?: number | null; inflection_offset_mm?: number | null; inflection_height_mm?: number | null; concave_centre_mm?: [number, number] | null; convex_centre_mm?: [number, number] | null; centre_mm?: [number, number] | null; bead_radius_mm?: number | null; quirk_radius_mm?: number | null; bead_centre_mm?: [number, number] | null; quirk_centre_mm?: [number, number] | null; crown_a_mm?: number | null; crown_b_mm?: number | null; crown_centre_mm?: [number, number] | null; fillet_radius_mm?: number | null; fillet_centre_mm?: [number, number] | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; floor_stock_outer_mm?: number; floor_stock_island_mm?: number; floor_stock_partial?: unknown; cut_direction?: CutDirection; clearing?: string; adaptive_engagement_mm?: number; adaptive_feed_up_max?: number; adaptive_max_feed_mm_s?: number; rest?: { corner_radius_before_mm?: unknown } | null; tabs: { count: number; length_mm: number; thickness_mm: number } | null; side?: "A" | "B"; dogbone_relief?: unknown };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; hole_dia_mm?: number; est?: { dogbone?: unknown } & Record<string, unknown>; depends_on?: string | null; surface?: FinishSurface; side?: "bottom"; footprint_mm?: [number, number, number, number]; outline_mm?: BottomOutline };
 // z_top is the part's own height (from job.json); top_z is the
@@ -1536,11 +1536,16 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
     quirk_radius_mm: tool.quirk_radius_mm ?? null,
     bead_centre_mm: tool.bead_centre_mm ?? null,
     quirk_centre_mm: tool.quirk_centre_mm ?? null,
+    crown_a_mm: tool.crown_a_mm ?? null,
+    crown_b_mm: tool.crown_b_mm ?? null,
+    crown_centre_mm: tool.crown_centre_mm ?? null,
+    fillet_radius_mm: tool.fillet_radius_mm ?? null,
+    fillet_centre_mm: tool.fillet_centre_mm ?? null,
   });
   // Keyed on the plan kind, not the profile kind: bull-nose
   // rc == R normalises to a ball-nose profile but flies per
   // the bullfacingclamp decision pin above.
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail" || tool.kind === "core-box" || tool.kind === "ogee" || tool.kind === "cove" || tool.kind === "bead") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail" || tool.kind === "core-box" || tool.kind === "ogee" || tool.kind === "cove" || tool.kind === "bead" || tool.kind === "thumbnail") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -7203,6 +7208,154 @@ export function buildBead(
   }];
 }
 
+/** Modeled thumbnail edge pass (v428thumbnailedge):
+ * the recorded thumbnail bit enters outside the span corner at
+ * tip height (wall point), traverses the edge contour
+ * in ONE pass with its axis offset outside the wall
+ * outline by the bearing radius (dia/2 - profile
+ * width) cutting exactly the modeled crown/shoulder/fillet profile, and
+ * retracts past the far corner — before the profile.
+ * A bottom thumbnail builds in the pre-mirror frame against
+ * the flipped stock top and the dispatch mirrors the
+ * moves through the flip datum. Refuses by name when
+ * the record is missing/hostile, the plan tool is not
+ * the recorded thumbnail bit (roundover/bead/cove/ogee/core-box bits never
+ * substitute), depths/centres disagree with the
+ * record, or a neighbour/clamp/tab stands inside the
+ * bit envelope band. */
+export function buildThumbnail(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "thumbnail") {
+    fail("thumbnail_tool_mismatch",
+      `thumbnail layer ${layer.layer} needs a thumbnail tool (got kind ${tool.kind}) — a roundover/cove/ogee/core-box bit is never silently substituted for a thumbnail bit`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateThumbnailEdgeRecord(
+    (layer.est as { thumbnail?: unknown } | undefined)?.thumbnail);
+  if ("error" in checked) {
+    fail("thumbnail_record_missing",
+      `thumbnail layer ${layer.layer} carries no usable est.thumbnail record (${checked.error}) — refusing to guess the crown/shoulder/fillet profile geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool.dia_mm) > 0.01 ||
+      (tool.profile_width_mm != null &&
+        Math.abs(tool.profile_width_mm - rec.tool.profile_width_mm) > 0.01) ||
+      (tool.profile_height_mm != null &&
+        Math.abs(tool.profile_height_mm - rec.tool.profile_height_mm) > 0.01) ||
+      (tool.crown_a_mm != null &&
+        Math.abs(tool.crown_a_mm - rec.tool.crown_a_mm) > 0.01) ||
+      (tool.crown_b_mm != null &&
+        Math.abs(tool.crown_b_mm - rec.tool.crown_b_mm) > 0.01) ||
+      (tool.fillet_radius_mm != null &&
+        Math.abs(tool.fillet_radius_mm - rec.tool.fillet_radius_mm) > 0.01)) {
+    fail("thumbnail_tool_mismatch",
+      `thumbnail layer ${layer.layer} was classified for a thumbnail bit dia ${rec.tool.dia_mm} mm profile ${rec.tool.profile_width_mm}x${rec.tool.profile_height_mm} mm crown a${rec.tool.crown_a_mm} b${rec.tool.crown_b_mm} fillet R${rec.tool.fillet_radius_mm}, plan tool ${tool.id} is dia ${tool.dia_mm} mm profile ${tool.profile_width_mm}x${tool.profile_height_mm} mm crown a${tool.crown_a_mm} b${tool.crown_b_mm} fillet R${tool.fillet_radius_mm}`);
+  }
+  if (Math.abs(layer.start_depth) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.height_mm) > 0.01) {
+    fail("thumbnail_record_mismatch",
+      `thumbnail layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record profile height ${rec.height_mm} mm from the face — refusing to fly a guessed height; re-plan from the STEP`);
+  }
+  const mid: [number, number] = [
+    (rec.start_mm[0] + rec.end_mm[0]) / 2,
+    (rec.start_mm[1] + rec.end_mm[1]) / 2,
+  ];
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - mid[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - mid[1]) > 0.05) {
+    fail("thumbnail_centres_mismatch",
+      `thumbnail layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record span midpoint (${mid[0]},${mid[1]}) — refusing to guess which edge flies; re-plan from the STEP`);
+  }
+  if (loops.length !== 1) {
+    fail("thumbnail_centres_mismatch",
+      `thumbnail layer ${layer.layer} carries ${loops.length} band loops — exactly one measured thumbnail edge per layer; re-plan from the STEP`);
+  }
+  const reach = rec.tool.dia_mm / 2;
+  // Exact disc envelope: capsule around the bit centre
+  // traverse (offset outward by the bearing radius,
+  // extended past both corners), radius dia/2. A
+  // rectangle band under-approximates the capsule ends
+  // and misses a neighbour part standing past the
+  // corner inside the disc sweep (measured bottom
+  // sheet: neighbour corner 4.7 mm from the centre
+  // traverse, disc radius 12.7).
+  const inBand = (px: number, py: number): boolean => {
+    const proj = thumbnailBandProjectionMm(rec, px, py);
+    const ext = reach + 2;
+    const bearing = reach - rec.width_mm;
+    const alongC = Math.max(-ext,
+      Math.min(rec.span_length_mm + ext, proj.along));
+    return Math.hypot(proj.along - alongC,
+      proj.offset + bearing) < reach - 1e-9;
+  };
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => inBand(pt.x, pt.y))) {
+        fail("thumbnail_neighbour_collision", `thumbnail layer ${layer.layer}: the thumbnail bit envelope band reaches ${rec.width_mm.toFixed(2)} mm inside the wall outline and ${reach.toFixed(2)} mm outside it and neighbour part ${ko.name} stands inside that band — move the parts apart or hand-cut the thumbnail edge on a router table`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      let hit = false;
+      for (let i = 0; i <= 20 && !hit; i++) {
+        for (let j = 0; j <= 20 && !hit; j++) {
+          const px = c.x - c.w / 2 + (c.w * i) / 20;
+          const py = c.y - c.d / 2 + (c.d * j) / 20;
+          if (inBand(px, py)) hit = true;
+        }
+      }
+      if (hit) {
+        fail("thumbnail_clamp_collision", `thumbnail layer ${layer.layer}: the thumbnail bit envelope band reaches ${rec.width_mm.toFixed(2)} mm inside the wall outline and ${reach.toFixed(2)} mm outside it and clamp ${c.id} at (${c.x},${c.y}) stands inside that band — move the clamp in guides or hand-cut the thumbnail edge on a router table`);
+      }
+    }
+  }
+  if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
+      rec.height_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+    fail("thumbnail_tab_collision",
+      `thumbnail layer ${layer.layer}: profile height ${rec.height_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the contour pass would sever the tabs holding the part; hand-cut the thumbnail edge or remodel shallower`);
+  }
+  const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+  const len = Math.max(rec.span_length_mm, 1e-9);
+  const ux = (rec.end_mm[0] - rec.start_mm[0]) / len;
+  const uy = (rec.end_mm[1] - rec.start_mm[1]) / len;
+  const ext = reach + 2;
+  const sx = rec.start_mm[0] - ux * ext + rec.normal_mm[0] * bearing;
+  const sy = rec.start_mm[1] - uy * ext + rec.normal_mm[1] * bearing;
+  const ex = rec.end_mm[0] + ux * ext + rec.normal_mm[0] * bearing;
+  const ey = rec.end_mm[1] + uy * ext + rec.normal_mm[1] * bearing;
+  const zTip = part.top_z - rec.height_mm;
+  const moves: Move[] = [
+    mvRapid(sx, sy, clearanceZ),
+    mvFeed(sx, sy, zTip),
+    mvFeed(ex, ey, zTip),
+    mvRapid(ex, ey, clearanceZ),
+  ];
+  return [{
+    operation: "thumbnail",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zTip),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `Thumbnail edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup, span mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
+      `span (${rec.start_mm[0]},${rec.start_mm[1]})-(${rec.end_mm[0]},${rec.end_mm[1]}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${rec.width_mm} mm height ${rec.height_mm} mm ellipse crown a ${rec.crown_a_mm} mm b ${rec.crown_b_mm} mm centre offset ${rec.crown_centre_mm[0]} mm height ${rec.crown_centre_mm[1]} mm shoulder ${rec.shoulder_mm} mm fillet R${rec.fillet_radius_mm} mm centre offset ${rec.fillet_centre_mm[0]} mm height ${rec.fillet_centre_mm[1]} mm, ` +
+      `crown surface preserved; thumbnail bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
+      `corner entry + single contour traverse at tip height + retract`,
+    ],
+  }];
+}
+
 /** Modeled engraving groove pass (v428engraving top,
  * v428bottomengraving bottom): the recorded tool
  * flown along each measured stroke centreline at the
@@ -10958,7 +11111,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead") {
+      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail") {
         // Modeled keyhole slot (v428keyholeslot) /
         // T-slot groove (v428tslotgroove): a top layer
         // flies side A only, a bottom layer flies side
@@ -10969,8 +11122,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // the ctx below (side-A frame; flipped capsule
         // vs mirrored re-clamp is the same isometry).
         const khOp = pl.operation;
-        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : "keyhole";
-        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
+        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : khOp === "thumbnail" ? "thumbnail edge" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : khOp === "thumbnail" ? jl.est?.thumbnail : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
@@ -11023,6 +11176,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildCove(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                 : khOp === "bead"
                   ? buildBead(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+                : khOp === "thumbnail"
+                  ? buildThumbnail(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                   : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
@@ -11045,6 +11200,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildCove(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                 : khOp === "bead"
                   ? buildBead(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+                : khOp === "thumbnail"
+                  ? buildThumbnail(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                   : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
         }
       }

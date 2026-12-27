@@ -166,7 +166,8 @@ beforeAll(async () => {
       { point: { x: cx, y: cy, z: 0 }, direction: { x: 0, y: 0, z: 1 } },
       (deg * Math.PI) / 180);
   const northCutter = () => rotZ(southCutter(), 180, 60, 35);
-  const westCutter = () => rotZ(southCutter(), -90);
+  const westCutter = () =>
+    raw.translate(rotZ(southCutter(), -90), 0, 70, 0);
   const southBottom = (): ShapeHandle => {
     const P = (y: number, z: number) => ({ x: -1, y, z });
     const edges = [

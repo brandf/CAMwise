@@ -83,6 +83,8 @@ import {
   type CoveEdgeRecord,
   validateBeadEdgeRecord,
   type BeadEdgeRecord,
+  validateThumbnailEdgeRecord,
+  type ThumbnailEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1359,6 +1361,46 @@ export function makeBeadPlanTool(
     bead_centre_mm: rec.bead_centre_mm,
     quirk_centre_mm: rec.quirk_centre_mm,
     name: `Bead Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Bead R${pyFormatFixed(t.bead_radius_mm, 2)} Quirk R${pyFormatFixed(t.quirk_radius_mm, 2)}`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A thumbnail plan tool, from the layer's est
+ * record (v428thumbnailedge): id
+ * TH<dia>W<width>H<height> mirroring the crib form;
+ * the form profile fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * crown/shoulder/fillet profile. The kind stays
+ * thumbnail — a roundover/bead/cove/ogee/core-box
+ * bit is never silently substituted. */
+export function makeThumbnailPlanTool(
+  rec: ThumbnailEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const id =
+    `TH${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id], t.dia_mm);
+  return {
+    id,
+    kind: "thumbnail",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(t.profile_width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    crown_a_mm: pyRound(t.crown_a_mm, 3),
+    crown_b_mm: pyRound(t.crown_b_mm, 3),
+    crown_centre_mm: rec.crown_centre_mm,
+    fillet_radius_mm: pyRound(t.fillet_radius_mm, 3),
+    fillet_centre_mm: rec.fillet_centre_mm,
+    name: `Thumbnail Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Crown a${pyFormatFixed(t.crown_a_mm, 2)} b${pyFormatFixed(t.crown_b_mm, 2)} Fillet R${pyFormatFixed(t.fillet_radius_mm, 2)}`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22234,7 +22276,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22244,7 +22286,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22465,7 +22507,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27322,6 +27364,33 @@ export function estBead(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings)
   );
 }
 
+/** Thumbnail edge cutting-time estimate (v428thumbnailedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the thumbnail branch,
+ * record validated. */
+export function estThumbnail(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.thumbnail;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -28012,6 +28081,19 @@ export function planTools(
       if (problem) {
         return { plans: [], error: `bead miter pair unplannable: ${problem}` };
       }
+    }
+  }
+
+  // Thumbnail layers (v428thumbnailedge): the measured crown
+  // curve + recorded thumbnail bit are part of the design —
+  // a layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "thumbnail") continue;
+    const checked = validateThumbnailEdgeRecord(L.est.thumbnail);
+    if ("error" in checked) {
+      return { plans: [], error: `thumbnail layer ${L.layer} names no usable thumbnail record (${checked.error}) — the measured bead+quirk profile and recorded thumbnail bit are part of the design` };
     }
   }
 
@@ -29064,6 +29146,20 @@ export function planTools(
             `Bead edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm bead R${pyFormatFixed(rec.bead_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bead_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bead_centre_mm[1], 2)} mm quirk R${pyFormatFixed(rec.quirk_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.quirk_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.quirk_centre_mm[1], 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; bead bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, bead surface preserved`,
             estMemo(`bead|${li}|${tool.id}`, () => estBead(L, tool, st)),
           ));
+        } else if (op === "thumbnail") {
+          // The thumbnail bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess,
+          // roundover/bead/cove/ogee/core-box bits never
+          // substituted). Rank 1.72: before profile.
+          const rec = e.thumbnail!;
+          const tool = makeThumbnailPlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "thumbnail",
+            `Thumbnail edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ellipse crown a ${pyFormatFixed(rec.crown_a_mm, 2)} mm b ${pyFormatFixed(rec.crown_b_mm, 2)} mm centre offset ${pyFormatFixed(rec.crown_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.crown_centre_mm[1], 2)} mm shoulder ${pyFormatFixed(rec.shoulder_mm, 2)} mm fillet R${pyFormatFixed(rec.fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.fillet_centre_mm[1], 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; thumbnail bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, crown surface preserved`,
+            estMemo(`thumbnail|${li}|${tool.id}`, () => estThumbnail(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -29426,7 +29522,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

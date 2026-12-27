@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -797,6 +797,7 @@ const FLUTING_KEYS = new Set(["fly", "radius_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
+const THUMBNAIL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1823,6 +1824,55 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "thumbnail") {
+      // Modeled thumbnail edge fly (v428thumbnailedge):
+      // opt-in only, sibling of bead. false = off; an
+      // object must name fly true/false; a config
+      // thumbnail bit names dia + profile width/height
+      // + crown semi-axes + fillet radius together (a
+      // half-named form bit would invent tool data; a
+      // ball-nose/roundover/bead/cove/ogee/core-box dia
+      // is not a thumbnail bit — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: thumbnail_invalid: 'thumbnail' must be false or an object {fly, dia_mm?, profile_width_mm?, profile_height_mm?, crown_a_mm?, crown_b_mm?, fillet_radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, THUMBNAIL_KEYS, new Set(["fly"]), `${where}: thumbnail`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: thumbnail_fly_invalid: 'thumbnail.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "crown_a_mm", "crown_b_mm", "fillet_radius_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: thumbnail_tool_incomplete: 'thumbnail.dia_mm', 'profile_width_mm', 'profile_height_mm', 'crown_a_mm', 'crown_b_mm' and 'fillet_radius_mm' must be named together (a half-named thumbnail bit would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: thumbnail_tool_invalid: 'thumbnail.${k}' must be a number in (0, 1000] (the recorded thumbnail bit), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              (value["profile_width_mm"] as number)) {
+          configFail(
+            `${where}: thumbnail_tool_invalid: thumbnail bit dia ${value["dia_mm"]} mm leaves no bearing radius against profile width ${value["profile_width_mm"]} mm — record the real bit`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2065,6 +2115,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["bead"] !== undefined) {
     config.bead = validated["bead"] as RunConfig["bead"];
+  }
+  if (validated["thumbnail"] !== undefined) {
+    config.thumbnail = validated["thumbnail"] as RunConfig["thumbnail"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2515,6 +2568,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.bead.fly
   ) {
     base.bead_fly = { ...prefs.bead };
+  }
+  // Modeled thumbnail edge fly (v428thumbnailedge):
+  // same opt-in resolution as bead — config file wins
+  // over preferences, absent carries no key.
+  const fileThumbnail = file?.thumbnail;
+  if (fileThumbnail !== undefined) {
+    if (fileThumbnail !== false && fileThumbnail.fly) {
+      base.thumbnail_fly = { ...fileThumbnail };
+    }
+  } else if (
+    prefs?.thumbnail !== undefined &&
+    prefs.thumbnail !== false &&
+    prefs.thumbnail.fly
+  ) {
+    base.thumbnail_fly = { ...prefs.thumbnail };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

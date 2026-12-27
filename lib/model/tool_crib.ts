@@ -180,6 +180,17 @@ export interface ToolCribEntry {
   /** Bead bit quirk radius (required for kind bead;
    * 0 records a plain bead bit with no quirk groove). */
   quirk_radius_mm?: number | null;
+  /** Thumbnail bit crown semi-axis across
+   * (v428thumbnailedge, required for kind thumbnail
+   * — the form profile is recorded, never
+   * invented). */
+  crown_a_mm?: number | null;
+  /** Thumbnail bit crown semi-axis in height
+   * (required for kind thumbnail). */
+  crown_b_mm?: number | null;
+  /** Thumbnail bit shoulder fillet radius (required
+   * for kind thumbnail). */
+  fillet_radius_mm?: number | null;
 }
 
 /** The crib file: {version, tools[]}. */
@@ -252,7 +263,7 @@ const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
   "corner_radius_mm", "angle_deg", "radius_mm", "holder",
   "pitch_mm", "reach_mm", "neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm",
-  "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm",
+  "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
@@ -303,6 +314,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^OG(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "ogee" },
   { re: /^CV(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "cove" },
   { re: /^BD(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "bead" },
+  { re: /^TH(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "thumbnail" },
 ];
 
 function parseToolId(
@@ -330,7 +342,7 @@ function parseToolId(
           },
         };
       }
-      if (form.kind === "ogee" || form.kind === "cove" || form.kind === "bead") {
+      if (form.kind === "ogee" || form.kind === "cove" || form.kind === "bead" || form.kind === "thumbnail") {
         return {
           diaFromId: Number.parseFloat(m[1]!), kind: form.kind,
           ogee: {
@@ -346,7 +358,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail), e.g. EM6.35`,
   );
 }
 
@@ -537,7 +549,7 @@ export function validateToolCribEntry(
       }
     }
   }
-  if (expectedKind === "ogee" || expectedKind === "cove" || expectedKind === "bead") {
+  if (expectedKind === "ogee" || expectedKind === "cove" || expectedKind === "bead" || expectedKind === "thumbnail") {
     // Ogee (v428ogeeedge) / cove (v428coveedge):
     // profile width/height ride the OG/CV id; the form
     // radii are recorded, never invented; dia must leave
@@ -556,7 +568,9 @@ export function validateToolCribEntry(
       ? ["concave_radius_mm", "convex_radius_mm"] as const
       : expectedKind === "bead"
         ? ["bead_radius_mm", "quirk_radius_mm"] as const
-        : ["radius_mm"] as const;
+        : expectedKind === "thumbnail"
+          ? ["crown_a_mm", "crown_b_mm", "fillet_radius_mm"] as const
+          : ["radius_mm"] as const;
     for (const k of radiusKeys) {
       const recorded = entry[k];
       if (!isNum(recorded) || recorded < 0 ||
@@ -568,9 +582,9 @@ export function validateToolCribEntry(
       fail(`${where}: tool ${toolId}: ${expectedKind} dia_mm ${dia} leaves no bearing radius against profile_width_mm ${entry["profile_width_mm"]} (dia/2 must exceed the profile width)`);
     }
   } else {
-    for (const k of ["profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm"] as const) {
+    for (const k of ["profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm"] as const) {
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
-        fail(`${where}: tool ${toolId}: '${k}' is an ogee/cove/bead property — a ${expectedKind} has no ogee/cove/bead form profile`);
+        fail(`${where}: tool ${toolId}: '${k}' is an ogee/cove/bead/thumbnail property — a ${expectedKind} has no ogee/cove/bead/thumbnail form profile`);
       }
     }
   }
