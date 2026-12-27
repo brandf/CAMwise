@@ -2605,6 +2605,35 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               bd.start_mm[0] + bd.normal_mm[0],
               bd.start_mm[1] + bd.normal_mm[1],
             ]);
+            // Miter corners ride the same layout
+            // transform (v428beadmitercorner): corner,
+            // seam end and partner span as points,
+            // partner normal as a vector.
+            const miters = Array.isArray(bd.miters)
+              ? (bd.miters as Record<string, unknown>[]).map((m) => {
+                  if (!finitePair(m.corner_mm) ||
+                      !finitePair(m.seam_end_mm) ||
+                      !finitePair(m.partner_start_mm) ||
+                      !finitePair(m.partner_end_mm) ||
+                      !finitePair(m.partner_normal_mm)) return m;
+                  const pStartMoved = movePt(m.partner_start_mm);
+                  const pTipMoved = movePt([
+                    m.partner_start_mm[0] + m.partner_normal_mm[0],
+                    m.partner_start_mm[1] + m.partner_normal_mm[1],
+                  ]);
+                  return {
+                    ...m,
+                    corner_mm: movePt(m.corner_mm),
+                    seam_end_mm: movePt(m.seam_end_mm),
+                    partner_start_mm: pStartMoved,
+                    partner_end_mm: movePt(m.partner_end_mm),
+                    partner_normal_mm: [
+                      pyRound(pTipMoved[0] - pStartMoved[0], 3) + 0,
+                      pyRound(pTipMoved[1] - pStartMoved[1], 3) + 0,
+                    ],
+                  };
+                })
+              : undefined;
             L.est = {
               ...L.est,
               bead: {
@@ -2615,6 +2644,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                   pyRound(tipMoved[0] - startMoved[0], 3) + 0,
                   pyRound(tipMoved[1] - startMoved[1], 3) + 0,
                 ],
+                ...(miters ? { miters } : {}),
               } as never,
             };
           }

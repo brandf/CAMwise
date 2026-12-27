@@ -159,7 +159,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord } from "../model/index.ts";
 import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
@@ -16949,10 +16949,17 @@ async function classifySolid(
   // whose profile matches the measured bead (tool data
   // never invented, roundover/cove/ogee/core-box bits
   // never silently substituted). A bottom bead flies
-  // only side-B in a ready flip. No tool / profile
-  // mismatch / partial step span / adjacent
-  // perpendicular bead corner / neighbour clearance
-  // are named bead_not_flown / bead_ambiguous with the
+  // only side-B in a ready flip. Adjacent
+  // perpendicular bead edges with matching profiles
+  // sharing a corner miter (v428beadmitercorner):
+  // both spans measure to the shared corner, both
+  // contour passes fly before profile and cap the
+  // corner square at their own profile (the modeled
+  // miter surface), pair-atomic. No tool / profile
+  // mismatch (incl. mismatched profiles at a corner)
+  // / non-perpendicular adjacent edge / partial step
+  // span / neighbour clearance are named
+  // bead_not_flown / bead_ambiguous with the
   // binding reason + remedy and the census artifacts
   // stand — never guessed. The half-round bead tangent
   // to the wall with a ledge at its foot distinguishes
@@ -17084,18 +17091,46 @@ async function classifySolid(
           solidAcross1 = Math.max(solidAcross1, p);
         }
       }
-      // Wall side: the across extreme on the solid
-      // boundary; inward sign s points from wall to
-      // crown/foot offset.
+      // Wall side: the bead centre sits at the
+      // crown/foot across extreme; the wall tangent
+      // across is the other extreme, inward sign s
+      // points from wall to crown/foot offset. The
+      // wall tangent must sit on the solid boundary:
+      // a bbox-across extreme (axis-aligned edge) or a
+      // vertical wall plane at the wall across ending
+      // at the ledge (diagonal edge — its wall across
+      // is no bbox extreme; the wall continues past
+      // the ledge away from the face).
       let wallAcross: number;
       let s: number;
-      if (Math.abs(g.across0 - solidAcross0) <= 0.15 &&
-          Math.abs(g.centreAcross - g.across1) <= 0.15) {
+      if (Math.abs(g.centreAcross - g.across1) <= 0.15) {
         wallAcross = g.across0; s = 1;
-      } else if (Math.abs(g.across1 - solidAcross1) <= 0.15 &&
-          Math.abs(g.centreAcross - g.across0) <= 0.15) {
+      } else if (Math.abs(g.centreAcross - g.across0) <= 0.15) {
         wallAcross = g.across1; s = -1;
       } else {
+        continue;
+      }
+      const bdOutward: [number, number] = [-s * vx, -s * vy];
+      const bdWallBoundary = s > 0 ? solidAcross0 : solidAcross1;
+      const bdWallPlane = faces.some((f) => {
+        if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+          return false;
+        }
+        if (f.normal.x * bdOutward[0] +
+            f.normal.y * bdOutward[1] < 0.98) return false;
+        if (Math.abs(f.center.x * vx + f.center.y * vy -
+            wallAcross) > 0.15) return false;
+        const zAdjacent =
+          (Math.abs(f.bbox.zmax - g.z0) <= 0.15 &&
+            f.bbox.zmin < g.z0 - 0.5) ||
+          (Math.abs(f.bbox.zmin - g.z1) <= 0.15 &&
+            f.bbox.zmax > g.z1 + 0.5);
+        if (!zAdjacent) return false;
+        const alongC = f.center.x * g.ux + f.center.y * g.uy;
+        return alongC >= g.along0 - 1 && alongC <= g.along1 + 1;
+      });
+      if (Math.abs(wallAcross - bdWallBoundary) > 0.15 &&
+          !bdWallPlane) {
         continue;
       }
       const crownAcross = wallAcross + s * g.R;
@@ -17189,9 +17224,38 @@ async function classifySolid(
           pyRound(g.ux * along + vx * across, 3) + 0,
           pyRound(g.uy * along + vy * across, 3) + 0,
         ];
-        const termAt = (along: number): "corner" | "step" =>
-          Math.abs(along - solidAlong0) <= 0.15 ||
-            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        const termAt = (along: number): "corner" | "step" => {
+          if (Math.abs(along - solidAlong0) <= 0.15 ||
+              Math.abs(along - solidAlong1) <= 0.15) return "corner";
+          // Diagonal edge: a span endpoint lying in
+          // another vertical wall plane (the adjacent
+          // edge's wall below its ledge) is a corner,
+          // not a step.
+          const pt = ptAt(along, wallAcross);
+          const onOtherWall = faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+              return false;
+            }
+            if (Math.abs(f.normal.x * bdOutward[0] +
+                f.normal.y * bdOutward[1]) > 0.98) return false;
+            const dist = Math.abs(
+              (pt[0] - f.center.x) * f.normal.x +
+              (pt[1] - f.center.y) * f.normal.y);
+            return dist <= 0.15 &&
+              pt[0] >= f.bbox.xmin - 0.15 &&
+              pt[0] <= f.bbox.xmax + 0.15 &&
+              pt[1] >= f.bbox.ymin - 0.15 &&
+              pt[1] <= f.bbox.ymax + 0.15 &&
+              ledgeZ >= f.bbox.zmin - 0.15 &&
+              ledgeZ <= f.bbox.zmax + 0.15 &&
+              // The adjacent wall extends away from the
+              // face past the ledge; a partial step end
+              // face extends toward the face instead.
+              (atTop ? f.bbox.zmax <= ledgeZ + 0.15
+                : f.bbox.zmin >= ledgeZ - 0.15);
+          });
+          return onOtherWall ? "corner" : "step";
+        };
         hypotheses.push({
           edge,
           ux: g.ux, uy: g.uy,
@@ -17225,6 +17289,307 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
+    // ---- adjacent miter pairing (v428beadmiter-
+    // corner): pair-atomic. Adjacent candidates (same
+    // face, non-parallel, spans near) miter only when
+    // perpendicular, profiles match, the wall lines
+    // meet at a shared corner that is a measured span
+    // endpoint of each (the bead tangent point reaches
+    // the corner along the wall; a span stopping
+    // short is a partial step into a sharp remainder,
+    // never extended), and the corner quadrant is
+    // convex. Any other adjacency refuses BOTH edges
+    // by name. A refusal of either partner for any
+    // reason (partial step, no/mismatched tool,
+    // neighbour clearance) refuses the pair — one
+    // pass alone cannot form the miter.
+    interface BdMiterPlan {
+      partner: BdCand;
+      corner: [number, number];
+      endIdx: 0 | 1;
+    }
+    const bdMiterPlans = new Map<BdCand, BdMiterPlan[]>();
+    const bdRefused = new Map<
+      BdCand, { kind: "ambiguous" | "not_flown"; why: string }
+    >();
+    const bdRefuse = (
+      cand: BdCand, kind: "ambiguous" | "not_flown", why: string,
+    ): void => {
+      if (!bdRefused.has(cand)) bdRefused.set(cand, { kind, why });
+    };
+    const bdSpanText = (cand: BdCand): string =>
+      `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+      `(${fmt(cand.end[0])},${fmt(cand.end[1])}) profile width ` +
+      `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+      `bead R${fmt(cand.beadR)} mm quirk R${fmt(cand.quirkR)} mm`;
+    for (let i = 0; i < bdCands.length; i++) {
+      for (let j = i + 1; j < bdCands.length; j++) {
+        const a = bdCands[i]!;
+        const b = bdCands[j]!;
+        if (a.edge !== b.edge) continue;
+        const dot = a.ux * b.ux + a.uy * b.uy;
+        if (Math.abs(dot) > 0.999) continue; // parallel
+        const near = Math.min(
+          bdSegDist(a.start, a.end, b.start[0], b.start[1]),
+          bdSegDist(a.start, a.end, b.end[0], b.end[1]),
+          bdSegDist(b.start, b.end, a.start[0], a.start[1]),
+          bdSegDist(b.start, b.end, a.end[0], a.end[1]),
+        );
+        if (near >= Math.max(a.width, b.width)) continue;
+        const pairRefuse = (
+          kind: "ambiguous" | "not_flown", why: string,
+        ): void => {
+          bdRefuse(a, kind,
+            `adjacent bead edge ${bdSpanText(b)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+          bdRefuse(b, kind,
+            `adjacent bead edge ${bdSpanText(a)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+        };
+        if (Math.abs(dot) > 0.02) {
+          pairRefuse("ambiguous",
+            `the adjacent edges are non-perpendicular ` +
+            `(span directions ${fmt(a.ux)},${fmt(a.uy)} and ` +
+            `${fmt(b.ux)},${fmt(b.uy)}) and only a perpendicular ` +
+            `adjacent bead corner miters without overcutting ` +
+            `the neighbour band`);
+          continue;
+        }
+        if (Math.abs(a.width - b.width) > bdTol ||
+            Math.abs(a.height - b.height) > bdTol ||
+            Math.abs(a.beadR - b.beadR) > bdTol ||
+            Math.abs(a.quirkR - b.quirkR) > bdTol) {
+          pairRefuse("ambiguous",
+            `mismatched bead profiles at the corner (width ` +
+            `${fmt(a.width)}/${fmt(b.width)} mm height ` +
+            `${fmt(a.height)}/${fmt(b.height)} mm bead ` +
+            `R${fmt(a.beadR)}/${fmt(b.beadR)} mm quirk ` +
+            `R${fmt(a.quirkR)}/${fmt(b.quirkR)} mm) — ` +
+            `mismatched profiles cannot miter, either contour ` +
+            `pass would overcut the neighbour band; remodel ` +
+            `both edges to one profile`);
+          continue;
+        }
+        // Shared corner: wall-line intersection, at a
+        // measured span endpoint of each candidate.
+        const cross = a.ux * b.uy - a.uy * b.ux;
+        const qpx = b.start[0] - a.start[0];
+        const qpy = b.start[1] - a.start[1];
+        const tA = (qpx * b.uy - qpy * b.ux) / cross;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * tA, 3) + 0,
+          pyRound(a.start[1] + a.uy * tA, 3) + 0,
+        ];
+        const endOf = (
+          cand: BdCand,
+        ): { endIdx: 0 | 1; ext: number } | null => {
+          const t = (corner[0] - cand.start[0]) * cand.ux +
+            (corner[1] - cand.start[1]) * cand.uy;
+          if (t < -0.15) return { endIdx: 0, ext: -t };
+          if (t > cand.span + 0.15) {
+            return { endIdx: 1, ext: t - cand.span };
+          }
+          if (t <= 0.15) return { endIdx: 0, ext: 0 };
+          if (t >= cand.span - 0.15) return { endIdx: 1, ext: 0 };
+          return null;
+        };
+        const endA = endOf(a);
+        const endB = endOf(b);
+        if (!endA || !endB || endA.ext > 0.15 || endB.ext > 0.15) {
+          pairRefuse("not_flown",
+            `partial bead span at the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}): a span ` +
+            `stops short of the shared corner (step ` +
+            `termination into a sharp remainder, not a ` +
+            `mitered bead reaching the corner) — ` +
+            `the form-bit envelope would overcut the ` +
+            `remainder`);
+          continue;
+        }
+        // Convex quadrant: each inward runs along the
+        // partner span away from the corner.
+        const dirFrom = (
+          cand: BdCand, endIdx: 0 | 1,
+        ): [number, number] => endIdx === 0
+          ? [cand.ux, cand.uy] : [-cand.ux, -cand.uy];
+        const dA = dirFrom(a, endA.endIdx);
+        const dB = dirFrom(b, endB.endIdx);
+        if ((-b.normal[0]) * dA[0] + (-b.normal[1]) * dA[1] < 0.98 ||
+            (-a.normal[0]) * dB[0] + (-a.normal[1]) * dB[1] < 0.98) {
+          pairRefuse("ambiguous",
+            `the adjacent spans do not leave the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) into a convex ` +
+            `material quadrant — no measured miter corner`);
+          continue;
+        }
+        const plansA = bdMiterPlans.get(a) ?? [];
+        const plansB = bdMiterPlans.get(b) ?? [];
+        if (plansA.some((p) => p.endIdx === endA.endIdx) ||
+            plansB.some((p) => p.endIdx === endB.endIdx)) {
+          pairRefuse("ambiguous",
+            `two adjacent bead partners claim the same corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) endpoint — ` +
+            `ambiguous miter, neither pair is flown`);
+          continue;
+        }
+        plansA.push({ partner: b, corner, endIdx: endA.endIdx });
+        plansB.push({ partner: a, corner, endIdx: endB.endIdx });
+        bdMiterPlans.set(a, plansA);
+        bdMiterPlans.set(b, plansB);
+      }
+    }
+    // Recorded tool per candidate: config bead bit
+    // wins, else a crib bead bit. Roundover/cove/
+    // ogee/core-box bits never substitute.
+    const bdToolFor = (
+      cand: BdCand,
+    ): { tool: BeadBitRecord; source: string } | null => {
+      if (bdCfg.dia_mm !== undefined) {
+        return {
+          tool: {
+            dia_mm: bdCfg.dia_mm,
+            profile_width_mm: bdCfg.profile_width_mm!,
+            profile_height_mm: bdCfg.profile_height_mm!,
+            bead_radius_mm: bdCfg.bead_radius_mm!,
+            quirk_radius_mm: bdCfg.quirk_radius_mm!,
+          },
+          source: "config bead bit",
+        };
+      }
+      const cribBd = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "bead")
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const match = cribBd.find((t) =>
+        Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+          BEAD_MATCH_TOL_MM &&
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          BEAD_MATCH_TOL_MM &&
+        Math.abs((t.bead_radius_mm ?? -1) - cand.beadR) <=
+          BEAD_MATCH_TOL_MM &&
+        Math.abs((t.quirk_radius_mm ?? -1) - cand.quirkR) <=
+          BEAD_MATCH_TOL_MM);
+      const chosen = match ?? cribBd[0];
+      if (!chosen) return null;
+      return {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          bead_radius_mm: chosen.bead_radius_mm ?? 0,
+          quirk_radius_mm: chosen.quirk_radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      };
+    };
+    const bdRecordFor = (
+      cand: BdCand, tool: BeadBitRecord, source: string,
+    ): BeadEdgeRecord => {
+      const plans = bdMiterPlans.get(cand) ?? [];
+      const miters: BeadMiterRecord[] = plans.map((p) => ({
+        corner_mm: p.corner,
+        seam_end_mm: [
+          pyRound(p.corner[0] - cand.normal[0] * cand.width -
+            p.partner.normal[0] * p.partner.width, 3) + 0,
+          pyRound(p.corner[1] - cand.normal[1] * cand.width -
+            p.partner.normal[1] * p.partner.width, 3) + 0,
+        ],
+        partner_start_mm: p.partner.start,
+        partner_end_mm: p.partner.end,
+        partner_normal_mm: p.partner.normal,
+        partner_width_mm: p.partner.width,
+        partner_height_mm: p.partner.height,
+        partner_bead_radius_mm: p.partner.beadR,
+        partner_quirk_radius_mm: p.partner.quirkR,
+      }));
+      return {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        bead_radius_mm: cand.beadR,
+        bead_centre_mm: cand.beadCentre,
+        quirk_radius_mm: cand.quirkR,
+        quirk_centre_mm: cand.quirkCentre,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(miters.length ? { miters } : {}),
+      };
+    };
+    // Per-candidate refusals (step, tool, neighbour),
+    // then pair-atomic propagation.
+    for (const cand of bdCands) {
+      if (bdRefused.has(cand)) continue;
+      if (cand.termination.includes("step")) {
+        bdRefuse(cand, "not_flown",
+          "partial bead span with a step termination into a " +
+            "sharp remainder — the bead form-bit envelope " +
+            "would overcut the remainder past the measured " +
+            "span end");
+        continue;
+      }
+      const picked = bdToolFor(cand);
+      if (!picked) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        bdRefuse(cand, "not_flown",
+          "no recorded bead bit: config names no bead bit and " +
+            "the tool crib records no bead bit" +
+            (wrong
+              ? " (a roundover/cove/ogee/core-box/ball-nose bit " +
+                "is recorded but is never silently substituted " +
+                "for a bead bit)"
+              : "") +
+            " — tool data is never invented");
+        continue;
+      }
+      const record = bdRecordFor(cand, picked.tool, picked.source);
+      const validated = validateBeadEdgeRecord(record);
+      if ("error" in validated) {
+        bdRefuse(cand, "not_flown", validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = beadBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + BEAD_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        bdRefuse(cand, "not_flown",
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the bead band is below ` +
+            `${BEAD_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`);
+      }
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const cand of bdCands) {
+        if (bdRefused.has(cand)) continue;
+        for (const p of bdMiterPlans.get(cand) ?? []) {
+          const partnerRefusal = bdRefused.get(p.partner);
+          if (!partnerRefusal) continue;
+          bdRefuse(cand, partnerRefusal.kind,
+            `adjacent miter partner ${bdSpanText(p.partner)} at ` +
+            `corner (${fmt(p.corner[0])},${fmt(p.corner[1])}) is ` +
+            `not flown: ${partnerRefusal.why}; the miter pair ` +
+            `flies together or not at all`);
+          changed = true;
+          break;
+        }
+      }
+    }
     for (const cand of bdCands) {
       const measured =
         `${cand.edge} bead edge span (${fmt(cand.start[0])},` +
@@ -17248,134 +17613,25 @@ async function classifySolid(
             `${bdRemedy}; the census rebate/post artifacts stand`,
         );
       };
-      // Adjacent perpendicular bead edges meet at a
-      // corner neither straight contour pass can form
-      // without overcutting the other edge's band.
-      const adjacent = bdCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          bdSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          bdSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          bdSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          bdSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < Math.max(cand.width, o.width));
-      if (adjacent) {
-        flags.push(
-          `bead_ambiguous: ${measured} — adjacent perpendicular ` +
-            `bead edge span (${fmt(adjacent.start[0])},` +
-            `${fmt(adjacent.start[1])})-(${fmt(adjacent.end[0])},` +
-            `${fmt(adjacent.end[1])}) meets this edge at a corner ` +
-            `and neither straight contour pass can form the corner ` +
-            `without overcutting the neighbour band; no bead ` +
-            `layer proposed (named, not guessed); ${bdRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          "partial bead span with a step termination into a " +
-            "sharp remainder — the bead form-bit envelope " +
-            "would overcut the remainder past the measured " +
-            "span end",
-        );
-        continue;
-      }
-      // Recorded tool: config bead bit wins, else a
-      // crib bead bit. Roundover/cove/ogee/core-box
-      // bits never substitute.
-      let bdTool: BeadBitRecord | null = null;
-      let bdSource = "";
-      if (bdCfg.dia_mm !== undefined) {
-        bdTool = {
-          dia_mm: bdCfg.dia_mm,
-          profile_width_mm: bdCfg.profile_width_mm!,
-          profile_height_mm: bdCfg.profile_height_mm!,
-          bead_radius_mm: bdCfg.bead_radius_mm!,
-          quirk_radius_mm: bdCfg.quirk_radius_mm!,
-        };
-        bdSource = "config bead bit";
-      } else {
-        const cribBd = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "bead")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribBd.find((t) =>
-          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
-            BEAD_MATCH_TOL_MM &&
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            BEAD_MATCH_TOL_MM &&
-          Math.abs((t.bead_radius_mm ?? -1) - cand.beadR) <=
-            BEAD_MATCH_TOL_MM &&
-          Math.abs((t.quirk_radius_mm ?? -1) - cand.quirkR) <=
-            BEAD_MATCH_TOL_MM);
-        const chosen = match ?? cribBd[0];
-        if (chosen) {
-          bdTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            bead_radius_mm: chosen.bead_radius_mm ?? 0,
-            quirk_radius_mm: chosen.quirk_radius_mm ?? 0,
-          };
-          bdSource = `tool crib ${chosen.id}`;
+      const refusal = bdRefused.get(cand);
+      if (refusal) {
+        if (refusal.kind === "ambiguous") {
+          flags.push(
+            `bead_ambiguous: ${measured} — ${refusal.why}; no ` +
+              `bead layer proposed (named, not guessed); ${bdRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
         }
-      }
-      if (!bdTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "radius-bit" || t.kind === "cove" ||
-          t.kind === "ogee" || t.kind === "core-box" ||
-          t.kind === "ball-nose");
-        notFlown(
-          "no recorded bead bit: config names no bead bit and " +
-            "the tool crib records no bead bit" +
-            (wrong
-              ? " (a roundover/cove/ogee/core-box/ball-nose bit " +
-                "is recorded but is never silently substituted " +
-                "for a bead bit)"
-              : "") +
-            " — tool data is never invented",
-        );
         continue;
       }
-      const record: BeadEdgeRecord = {
-        start_mm: cand.start,
-        end_mm: cand.end,
-        normal_mm: cand.normal,
-        termination: cand.termination,
-        width_mm: cand.width,
-        height_mm: cand.height,
-        bead_radius_mm: cand.beadR,
-        bead_centre_mm: cand.beadCentre,
-        quirk_radius_mm: cand.quirkR,
-        quirk_centre_mm: cand.quirkCentre,
-        span_length_mm: cand.span,
-        face_z_mm: cand.faceZ,
-        tool: bdTool,
-        tool_source: bdSource,
-        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
-      };
-      const validated = validateBeadEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
-      }
-      const neighbourHole = holes.find((h) => {
-        const proj = beadBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + BEAD_MIN_LAND_MM - 0.01;
-      });
-      if (neighbourHole) {
-        notFlown(
-          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the bead band is below ` +
-            `${BEAD_MIN_LAND_MM} mm — the contour pass would ` +
-            `break into the neighbour`,
-        );
-        continue;
-      }
+      // Refusals (adjacent pairing, partial step, tool,
+      // neighbour) were decided pair-atomically above;
+      // a candidate reaching here flies.
+      const picked = bdToolFor(cand)!;
+      const bdTool = picked.tool;
+      const bdSource = picked.source;
+      const record = bdRecordFor(cand, bdTool, bdSource);
       // Band outline: wall line to face contour.
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
@@ -17467,6 +17723,19 @@ async function classifySolid(
           `${fmt(bdTool.quirk_radius_mm)} mm from ${bdSource} ` +
           `before the profile, profile corrected to the wall ` +
           `outline, bead surface preserved` +
+          (record.miters?.length
+            ? `; miter corner ` + record.miters.map((m) =>
+                `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                `seam to (${fmt(m.seam_end_mm[0])},` +
+                `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                `perpendicular bead partner span ` +
+                `(${fmt(m.partner_start_mm[0])},` +
+                `${fmt(m.partner_start_mm[1])})-` +
+                `(${fmt(m.partner_end_mm[0])},` +
+                `${fmt(m.partner_end_mm[1])}) — both contour ` +
+                `passes meet at the measured miter, bead ` +
+                `surface preserved around the corner`).join("; ")
+            : ``) +
           (rebate
             ? `, ${rebate} rebate pocket artifact(s) at the bead band suppressed (not a pocket)`
             : "") +

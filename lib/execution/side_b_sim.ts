@@ -368,6 +368,28 @@ function mirrorBeadBack(
     end_mm: mirrorPoint(
       sheet, l.bead.end_mm[0], l.bead.end_mm[1],
     ),
+    ...(l.bead.miters ? {
+      miters: l.bead.miters.map((m) => {
+        const pStartM = mirrorPoint(
+          sheet, m.partner_start_mm[0], m.partner_start_mm[1]);
+        const pTipM = mirrorPoint(
+          sheet,
+          m.partner_start_mm[0] + m.partner_normal_mm[0],
+          m.partner_start_mm[1] + m.partner_normal_mm[1]);
+        return {
+          ...m,
+          corner_mm: mirrorPoint(sheet, m.corner_mm[0], m.corner_mm[1]),
+          seam_end_mm: mirrorPoint(
+            sheet, m.seam_end_mm[0], m.seam_end_mm[1]),
+          partner_start_mm: pStartM,
+          partner_end_mm: mirrorPoint(
+            sheet, m.partner_end_mm[0], m.partner_end_mm[1]),
+          partner_normal_mm: [
+            pTipM[0] - pStartM[0], pTipM[1] - pStartM[1],
+          ] as [number, number],
+        };
+      }),
+    } : {}),
     normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
   };
 }

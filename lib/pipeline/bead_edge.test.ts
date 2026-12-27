@@ -51,8 +51,10 @@
 // a ready flip, mirrored; no-flip strip+name, never
 // side A. No tool / profile mismatch / partial step
 // span (form-bit envelope would overcut the sharp
-// remainder) / adjacent perpendicular bead corner /
-// neighbour clearance / clamp-tab-registration
+// remainder) / neighbour clearance / (adjacent
+// perpendicular bead corners miter since
+// v428beadmitercorner, covered there) /
+// clamp-tab-registration
 // collision / hostile record: bead_not_flown /
 // bead_ambiguous named with binding reason+remedy,
 // census stands, never guessed;
@@ -464,7 +466,7 @@ describe("bead edge detection (v428beadedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { bead: { fly: true } }, /tool|crib|bead bit/],
       ["top", { bead: { fly: true, ...BIT, profile_width_mm: 6 } }, /width|profile|mismatch/],
@@ -473,7 +475,6 @@ describe("bead edge detection (v428beadedge)", () => {
       ["top", { bead: { fly: true, ...BIT, quirk_radius_mm: 2 } }, /quirk|radius|mismatch/],
       ["top", { bead: { fly: true, ...BIT, dia_mm: 12 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {

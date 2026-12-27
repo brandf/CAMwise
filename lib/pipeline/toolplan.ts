@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -27992,6 +27992,26 @@ export function planTools(
     const checked = validateBeadEdgeRecord(L.est.bead);
     if ("error" in checked) {
       return { plans: [], error: `bead layer ${L.layer} names no usable bead record (${checked.error}) — the measured bead+quirk profile and recorded bead bit are part of the design` };
+    }
+  }
+
+  // Adjacent miter pair (v428beadmitercorner) is
+  // atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, BeadEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "bead") continue;
+      const checked = validateBeadEdgeRecord(L.est.bead);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = beadMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `bead miter pair unplannable: ${problem}` };
+      }
     }
   }
 
