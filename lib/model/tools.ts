@@ -44,8 +44,12 @@ import {
   coveHeightAtOffsetMm, coveOffsetAtHeightMm,
   type CoveEdgeRecord,
 } from "./cove_edge.ts";
+import {
+  beadOffsetAtHeightMm, beadUpperHeightAtOffsetMm,
+  type BeadEdgeRecord,
+} from "./bead_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -70,6 +74,11 @@ export interface ToolProfile {
   /** T-slot only: head top height above the tip, mm.
    * Dovetail: cutter height above the tip. */
   headTopMm?: number | null;
+  /** Bead only (v428beadedge): the measured form
+   * shape, so the CPU interval sweep can apply both
+   * removal bands (void above the bead + recess below
+   * it) — heightAt alone is the upper envelope. */
+  beadShape?: BeadProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -86,7 +95,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -149,6 +158,11 @@ export interface PlanToolEntry {
   convex_centre_mm?: [number, number] | null;
   /** Cove bit arc centre (v428coveedge). */
   centre_mm?: [number, number] | null;
+  /** Bead bit form radii + arc centres (v428beadedge). */
+  bead_radius_mm?: number | null;
+  quirk_radius_mm?: number | null;
+  bead_centre_mm?: [number, number] | null;
+  quirk_centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -500,6 +514,80 @@ export function makeCove(
   };
 }
 
+/** Bead bit (v428beadedge): the form bit whose
+ * rotating envelope is the measured bead+quirk
+ * profile — radius at height z above the tip (the
+ * ledge) is bearing radius (dia/2 - profile width) +
+ * profile offset(z): bearing+bead radius at the tip,
+ * dipping to the bearing radius at the bead tangent
+ * (the groove in the bit leaves the bead standing),
+ * back out through the crown and quirk to dia/2 at
+ * the profile top (face point); above the profile the
+ * shank continues at dia/2. The profile is
+ * re-entrant (offset is not monotone in z), so
+ * heightAt is the UPPER envelope only (void above the
+ * bead/quirk, monotone in radius) for the sampled
+ * profile tables; the CPU interval sweep applies both
+ * removal bands from beadShape exactly. The kind
+ * stays distinct from roundover/cove/ogee/core-box:
+ * those bits are never silently substituted for a
+ * recorded bead bit. Shape fields come from the
+ * validated measured record — never invented. */
+export interface BeadProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  bead_radius_mm: number;
+  quirk_radius_mm: number;
+  bead_centre_mm: [number, number];
+  quirk_centre_mm: [number, number];
+}
+export function makeBead(
+  diameterMm: number, shape: BeadProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.bead_radius_mm > 0) ||
+      !(shape.quirk_radius_mm >= 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `bead bit dia ${d} mm profile width ${shape.profile_width_mm} mm ` +
+      `height ${shape.profile_height_mm} mm bead radius ` +
+      `${shape.bead_radius_mm} mm quirk radius ` +
+      `${shape.quirk_radius_mm} mm leaves no positive ` +
+      `bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    BeadEdgeRecord,
+    "width_mm" | "height_mm" | "bead_radius_mm" | "quirk_radius_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    bead_radius_mm: shape.bead_radius_mm,
+    quirk_radius_mm: shape.quirk_radius_mm,
+  };
+  return {
+    kind: "bead",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    beadShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + beadOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return shape.bead_radius_mm;
+      if (r >= R) return shape.profile_height_mm;
+      return beadUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -766,6 +854,23 @@ export type CrossSectionPoint = { r: number; z: number };
  * representation exists so the interval kernel and F10 share one
  * tool shape. */
 export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
+  if (profile.kind === "bead" && profile.beadShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // groove that leaves the bead standing is part of
+    // the cross-section, not the heightAt envelope.
+    const shape = profile.beadShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -892,6 +997,30 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         profile_height_mm: tool.profile_height_mm,
         radius_mm: tool.radius_mm,
         centre_mm: tool.centre_mm,
+      });
+    }
+    case "bead": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.bead_radius_mm !== "number" ||
+          typeof tool.quirk_radius_mm !== "number" ||
+          !Array.isArray(tool.bead_centre_mm) ||
+          !Array.isArray(tool.quirk_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a bead bit with missing form ` +
+          `profile — needs profile_width_mm, profile_height_mm, ` +
+          `bead/quirk radius and arc centres from the measured ` +
+          `record`,
+        );
+      }
+      return makeBead(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        bead_radius_mm: tool.bead_radius_mm,
+        quirk_radius_mm: tool.quirk_radius_mm,
+        bead_centre_mm: tool.bead_centre_mm,
+        quirk_centre_mm: tool.quirk_centre_mm,
       });
     }
     case "v-bit": {

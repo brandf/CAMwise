@@ -667,7 +667,10 @@ import {
   allocateChunk, chunkIndex, createSimGrid, promoteChunk,
 } from "./sim_grid.ts";
 import type { SimGrid, ChunkPlanes } from "./sim_grid.ts";
-import { isReentrant } from "../model/index.ts";
+import {
+  isReentrant, beadLowerHeightAtOffsetMm,
+  beadUpperHeightAtOffsetMm,
+} from "../model/index.ts";
 
 /** Which side of the stock a segment cuts (the move's side
  * metadata — OpMeta.side). A bottom cut is a top cut on the
@@ -1112,7 +1115,9 @@ function sweepSegmentIntervals(
   const fp0z = grid.topMm - p0.z;
   const fp1z = grid.topMm - p1.z;
   // The tier this segment needs in any chunk it touches.
-  const needTier = Math.max(reentrant ? 2 : 0, side === "bottom" ? 1 : 0);
+  const needTier = Math.max(
+    reentrant || profile.kind === "bead" ? 2 : 0,
+    side === "bottom" ? 1 : 0);
   let changed = 0;
   const applyColumn = (i: number, j: number, cx: number, cy: number): void => {
     // chunkOfColumn's arithmetic inline (v424sweep — the call
@@ -1128,6 +1133,70 @@ function sweepSegmentIntervals(
       chunk = promoteChunk(grid, ccx, ccy, needTier as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
     }
     const gridCol = j * nx + i;
+    if (profile.kind === "bead" && profile.beadShape) {
+      // Bead bit (v428beadedge): re-entrant form profile
+      // — at column offset o from the wall outline
+      // (distance to the centre traverse minus the
+      // bearing radius) the bit removes TWO bands: the
+      // recess below the bead [tip, tip+lower(o)] and
+      // the void above the bead/quirk
+      // [tip+upper(o), tip+height], leaving the bead
+      // standing between them. heightAt alone (the
+      // upper envelope) would leave the recess web.
+      // Bottom side: the profile hangs below the tip
+      // (ledge) in the side-A frame, bands mirrored.
+      // A plunge/retract sweeps the union over the
+      // tip z-range. Band edges f32 like the reentrant
+      // path.
+      const shape = profile.beadShape;
+      const bearing = profile.radiusMm - shape.profile_width_mm;
+      const relx = cx - p0sx;
+      const rely = cy - p0sy;
+      let t = 0;
+      if (dds > 0) {
+        t = (relx * dxs + rely * dys) / dds;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+      const qx = relx - t * dxs;
+      const qy = rely - t * dys;
+      const d = Math.sqrt(qx * qx + qy * qy);
+      const o = d - bearing;
+      if (o > shape.profile_width_mm) return;
+      const recShape = {
+        width_mm: shape.profile_width_mm,
+        height_mm: shape.profile_height_mm,
+        bead_radius_mm: shape.bead_radius_mm,
+        quirk_radius_mm: shape.quirk_radius_mm,
+      };
+      const upper = beadUpperHeightAtOffsetMm(recShape, o);
+      const lower = beadLowerHeightAtOffsetMm(recShape, o);
+      const zMin = Math.min(p0.z, p0.z + dz);
+      const zMax = Math.max(p0.z, p0.z + dz);
+      const bands: [number, number][] = side !== "bottom"
+        ? [
+            ...(lower > 0 ? [[zMin, zMax + lower] as [number, number]] : []),
+            [zMin + upper, zMax + shape.profile_height_mm],
+          ]
+        : [
+            [zMin - shape.profile_height_mm, zMax - upper],
+            ...(lower > 0 ? [[zMin - lower, zMax] as [number, number]] : []),
+          ];
+      for (const [bLo, bHi] of bands) {
+        const cLo = Math.fround(bLo);
+        const cHi = Math.fround(bHi);
+        if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
+          if (chunk.tier >= MAX_INTERVALS) {
+            throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+          }
+          chunk = promoteChunk(grid, ccx, ccy, (chunk.tier + 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+          if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
+            throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+          }
+        }
+      }
+      changed++;
+      return;
+    }
     if (reentrant) {
       const isDovetail = profile.kind === "dovetail";
       if (isDovetail

@@ -349,6 +349,33 @@ export interface CoveFlyConfig {
   radius_mm?: number;
 }
 
+/** Modeled bead edge fly (v428beadedge): opt-in only —
+ * absent/false = prior classification byte-identical
+ * (the bead reads as a rebate pocket + post-process
+ * fillets and is unnamed post work). fly=true asks the
+ * classifier to measure each modeled bead edge
+ * (span/terminations, profile width/height, bead
+ * radius + centre, quirk radius + centre when
+ * modeled, face) from the solid and fly it in one
+ * contour pass with a recorded bead bit whose profile
+ * matches the measured bead: name it here (dia_mm +
+ * profile_width_mm + profile_height_mm +
+ * bead_radius_mm + quirk_radius_mm together,
+ * quirk_radius_mm 0 for a plain bead bit) or record a
+ * bead bit in the tool crib; a
+ * roundover/cove/ogee/core-box bit is never silently
+ * substituted, and with neither matching, the edge is
+ * named bead_not_flown and its census artifacts stand.
+ * Tool data is NEVER invented. */
+export interface BeadFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  bead_radius_mm?: number;
+  quirk_radius_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -660,6 +687,11 @@ export interface Preferences {
    * {fly:true} measures + flies with a config/crib
    * cove bit. */
   cove?: CoveFlyConfig | false;
+  /** Modeled bead edge fly opt-in (v428beadedge):
+   * absent/false = prior classification byte-identical;
+   * {fly:true} measures + flies with a config/crib
+   * bead bit. */
+  bead?: BeadFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -918,6 +950,9 @@ export interface RunConfig {
   /** Modeled cove edge fly opt-in (v428coveedge),
    * same shape as Preferences.cove. */
   cove?: CoveFlyConfig | false;
+  /** Modeled bead edge fly opt-in (v428beadedge),
+   * same shape as Preferences.bead. */
+  bead?: BeadFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1064,6 +1099,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   cove_fly?: CoveFlyConfig;
+  /** Modeled bead edge fly (v428beadedge): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  bead_fly?: BeadFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

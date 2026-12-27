@@ -36,6 +36,7 @@ import type { DovetailGrooveRecord } from "./dovetail_groove.ts";
 import type { FlutingGrooveRecord } from "./fluting_groove.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
+import type { BeadEdgeRecord } from "./bead_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -346,7 +347,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2903,6 +2904,18 @@ export interface LayerEstimate {
    * outline (wall line to face contour); centres are
    * the span midpoint. Absent on every other layer. */
   cove?: CoveEdgeRecord;
+  /** Modeled bead edge (v428beadedge): present only
+   * on a BEAD layer the opt-in classifier emitted —
+   * measured span/terminations, profile width/height,
+   * bead radius + centre, quirk radius + centre, face
+   * and the recorded config/crib bead bit (never
+   * invented, roundover/cove/ogee/core-box bits never
+   * substituted); a bottom record carries
+   * edge="bottom" + face_z_mm and flies only side-B.
+   * The layer loops are the bead band outline (wall
+   * line to face contour); centres are the span
+   * midpoint. Absent on every other layer. */
+  bead?: BeadEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3323,7 +3336,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3436,7 +3449,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3475,6 +3488,14 @@ export interface PlanTool {
    * coordinate centre of the measured concave curve;
    * profile_width/height + radius_mm carry the form. */
   centre_mm?: [number, number] | null;
+  /** Bead bit form radii + arc centres (v428beadedge):
+   * profile-coordinate centres of the measured bead
+   * and quirk curves; profile_width/height +
+   * bead/quirk radius carry the form. */
+  bead_radius_mm?: number | null;
+  quirk_radius_mm?: number | null;
+  bead_centre_mm?: [number, number] | null;
+  quirk_centre_mm?: [number, number] | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -338,6 +338,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * cove in classifySolids. */
   coveFly?: CoveFlyConfig | null;
+  /** Modeled bead edge fly (v428beadedge): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * bead in classifySolids. */
+  beadFly?: BeadFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -16924,6 +16929,555 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled bead edge profile (v428beadedge):
+  // opt-in only (config bead.fly=true; default off
+  // byte-identical). A bead edge is a straight outer
+  // edge whose profile is a convex half-round bead
+  // tangent to the wall outline at mid-height, foot on
+  // a ledge, crown toward the face, separated from the
+  // face by a concave quirk groove arc when modeled or
+  // a plain riser. Census reads it as a rebate pocket
+  // + post-process fillets — here the
+  // span/terminations, profile width/height, bead
+  // radius + centre, quirk radius/width/depth + centre
+  // and face are MEASURED from the solid faces (convex
+  // horizontal-axis half-cylinder tangent to the wall
+  // boundary, ledge plane at its foot, concave quirk
+  // cylinder or riser plane to the face — never
+  // assumed) and flown in ONE contour pass before
+  // profile only with a recorded config/crib bead bit
+  // whose profile matches the measured bead (tool data
+  // never invented, roundover/cove/ogee/core-box bits
+  // never silently substituted). A bottom bead flies
+  // only side-B in a ready flip. No tool / profile
+  // mismatch / partial step span / adjacent
+  // perpendicular bead corner / neighbour clearance
+  // are named bead_not_flown / bead_ambiguous with the
+  // binding reason + remedy and the census artifacts
+  // stand — never guessed. The half-round bead tangent
+  // to the wall with a ledge at its foot distinguishes
+  // it from a convex roundover (quarter arc face to
+  // wall), a cove (concave only), an ogee S-curve (its
+  // convex arc ends at the wall point, no ledge or
+  // recess below), a fluting channel (interior) and a
+  // chamfer plane: those keep their ownership, never
+  // double-flown.
+  interface BeadDetection {
+    layerName: string;
+    record: BeadEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const beadDetections: BeadDetection[] = [];
+  if (opts.beadFly?.fly) {
+    const bdCfg = opts.beadFly;
+    const bdTol = 0.08;
+    const bdRemedy =
+      "remedy: record a matching bead bit (config bead.dia_mm + " +
+      "profile_width_mm + profile_height_mm + bead_radius_mm + " +
+      "quirk_radius_mm, or a BD<dia>W<width>H<height> bead bit " +
+      "in the tool crib — a roundover/cove/ogee/core-box bit is " +
+      "never silently substituted), remodel the edge to the " +
+      "recorded bit, or hand-cut the bead on a router table " +
+      "after the CNC cut";
+    interface BdGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      convex: boolean;
+      faces: FaceRec[];
+      along0: number; along1: number;
+      across0: number; across1: number;
+      z0: number; z1: number;
+    }
+    const bdGroups = new Map<string, BdGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      const R = data.radius;
+      if (!(R >= 0.5) || R > 100) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      const radial = f.normal.x * wx + f.normal.y * wy + f.normal.z * wz;
+      if (Math.abs(radial) <= 0.1) continue;
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z, radial > 0 ? 1 : 0]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = bdGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z,
+        convex: radial > 0,
+        faces: [], along0: Infinity, along1: -Infinity,
+        across0: Infinity, across1: -Infinity,
+        z0: Infinity, z1: -Infinity,
+      };
+      g.faces.push(f);
+      for (const q of wireSamplePoints(kernel, f.outer)) {
+        const a = q.x * ux + q.y * uy;
+        const p = q.x * vx + q.y * vy;
+        g.along0 = Math.min(g.along0, a);
+        g.along1 = Math.max(g.along1, a);
+        g.across0 = Math.min(g.across0, p);
+        g.across1 = Math.max(g.across1, p);
+      }
+      g.z0 = Math.min(g.z0, f.bbox.zmin);
+      g.z1 = Math.max(g.z1, f.bbox.zmax);
+      bdGroups.set(key, g);
+    }
+    interface BdCand {
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      beadR: number;
+      beadCentre: [number, number];
+      quirkR: number;
+      quirkCentre: [number, number];
+      span: number;
+      faceZ: number;
+      faces: FaceRec[];
+    }
+    const bdCands: BdCand[] = [];
+    for (const g of bdGroups.values()) {
+      if (!g.convex) continue;
+      const span = g.along1 - g.along0;
+      if (!(span >= 8)) continue;
+      // Half-round bead: z extent is the bead diameter,
+      // across extent is the bead radius (wall tangent
+      // point to crown/foot offset), centre across at
+      // the crown/foot offset, axis at mid-height.
+      if (Math.abs((g.z1 - g.z0) - 2 * g.R) > 0.15) continue;
+      if (Math.abs((g.across1 - g.across0) - g.R) > 0.15) continue;
+      if (Math.abs(g.axisZ - (g.z0 + g.z1) / 2) > 0.15) continue;
+      const vx = -g.uy, vy = g.ux;
+      // Solid extent along/across: the bead tangent
+      // point must sit on the solid boundary across,
+      // and a span end on the boundary along is a
+      // corner, inside it a partial step.
+      let solidAlong0 = Infinity, solidAlong1 = -Infinity;
+      let solidAcross0 = Infinity, solidAcross1 = -Infinity;
+      for (const f of faces) {
+        for (const [px, py] of [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ] as const) {
+          const a = px * g.ux + py * g.uy;
+          const p = px * vx + py * vy;
+          solidAlong0 = Math.min(solidAlong0, a);
+          solidAlong1 = Math.max(solidAlong1, a);
+          solidAcross0 = Math.min(solidAcross0, p);
+          solidAcross1 = Math.max(solidAcross1, p);
+        }
+      }
+      // Wall side: the across extreme on the solid
+      // boundary; inward sign s points from wall to
+      // crown/foot offset.
+      let wallAcross: number;
+      let s: number;
+      if (Math.abs(g.across0 - solidAcross0) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across1) <= 0.15) {
+        wallAcross = g.across0; s = 1;
+      } else if (Math.abs(g.across1 - solidAcross1) <= 0.15 &&
+          Math.abs(g.centreAcross - g.across0) <= 0.15) {
+        wallAcross = g.across1; s = -1;
+      } else {
+        continue;
+      }
+      const crownAcross = wallAcross + s * g.R;
+      // Ledge plane at the bead foot and quirk/riser to
+      // the face decide the opening face. Exactly one
+      // face hypothesis may hold.
+      const hypotheses: BdCand[] = [];
+      for (const edge of ["top", "bottom"] as const) {
+        const atTop = edge === "top";
+        const faceZ = atTop ? zmax : zmin;
+        const ledgeZ = atTop ? g.z0 : g.z1;
+        const crownZ = atTop ? g.z1 : g.z0;
+        const height = Math.abs(faceZ - ledgeZ);
+        if (!(height >= 2 * g.R - bdTol) ||
+            height > (zmax - zmin) + bdTol) continue;
+        // Wall continues past the ledge to the opposite
+        // face (a full-height bullnose is not a bead
+        // edge with a ledge).
+        if (atTop ? ledgeZ <= zmin + bdTol : ledgeZ >= zmax - bdTol) {
+          continue;
+        }
+        const ledge = faces.some((f) =>
+          f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+          Math.abs(f.center.z - ledgeZ) <= 0.15 &&
+          Math.abs(
+            (f.center.x * vx + f.center.y * vy) -
+            (wallAcross + crownAcross) / 2) <= g.R / 2 + 0.15);
+        if (!ledge) continue;
+        // Quirk groove: concave cylinder, same span
+        // direction, centre across at the bead centre,
+        // axis on the face line, arc crown to face point.
+        let quirk: BdGroup | undefined;
+        for (const q of bdGroups.values()) {
+          if (q.convex) continue;
+          if (Math.abs(q.ux * g.ux + q.uy * g.uy) < 0.99) continue;
+          // Quirk across coordinates are in its own
+          // (possibly flipped) across frame; compare in
+          // XY by centre offset from the wall line.
+          const qvx = -q.uy, qvy = q.ux;
+          const qWall = qvx * vx + qvy * vy > 0
+            ? wallAcross : -wallAcross;
+          const qCentre = qvx * vx + qvy * vy > 0
+            ? q.centreAcross : -q.centreAcross;
+          if (Math.abs(qCentre - crownAcross) > 0.15) continue;
+          if (Math.abs(q.axisZ - faceZ) > 0.15) continue;
+          const qAcross = [q.across0, q.across1].map((a) =>
+            qvx * vx + qvy * vy > 0 ? a : -a);
+          const qLo = Math.min(...qAcross);
+          const qHi = Math.max(...qAcross);
+          const faceAcross = s > 0 ? qHi : qLo;
+          const crownSide = s > 0 ? qLo : qHi;
+          if (Math.abs(crownSide - crownAcross) > 0.15) continue;
+          if (Math.abs(Math.abs(faceAcross - crownAcross) - q.R) > 0.15) {
+            continue;
+          }
+          if (Math.abs(Math.abs(faceZ - crownZ) - q.R) > 0.15) continue;
+          void qWall;
+          quirk = q;
+          break;
+        }
+        let width: number;
+        let quirkR = 0;
+        let quirkCentre: [number, number] = [
+          pyRound(g.R, 3), pyRound(2 * g.R, 3),
+        ];
+        const flownFaces = [...g.faces];
+        if (quirk) {
+          quirkR = pyRound(quirk.R, 3);
+          width = pyRound(g.R + quirk.R, 3);
+          quirkCentre = [pyRound(g.R, 3), pyRound(height, 3)];
+          flownFaces.push(...quirk.faces);
+        } else {
+          // Plain riser: vertical plane at the crown
+          // offset from crown to face, top/bottom face
+          // inset exactly the bead radius.
+          const riser = faces.some((f) => {
+            if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) {
+              return false;
+            }
+            const across = f.center.x * vx + f.center.y * vy;
+            const along = f.center.x * g.ux + f.center.y * g.uy;
+            return Math.abs(across - crownAcross) <= 0.15 &&
+              along >= g.along0 - 0.15 && along <= g.along1 + 0.15 &&
+              f.bbox.zmin <= Math.min(crownZ, faceZ) + 0.15 &&
+              f.bbox.zmax >= Math.max(crownZ, faceZ) - 0.15;
+          });
+          if (!riser) continue;
+          width = pyRound(g.R, 3);
+        }
+        const ptAt = (along: number, across: number): [number, number] => [
+          pyRound(g.ux * along + vx * across, 3) + 0,
+          pyRound(g.uy * along + vy * across, 3) + 0,
+        ];
+        const termAt = (along: number): "corner" | "step" =>
+          Math.abs(along - solidAlong0) <= 0.15 ||
+            Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+        hypotheses.push({
+          edge,
+          ux: g.ux, uy: g.uy,
+          start: ptAt(g.along0, wallAcross),
+          end: ptAt(g.along1, wallAcross),
+          normal: [
+            pyRound(-s * vx, 3) + 0, pyRound(-s * vy, 3) + 0,
+          ],
+          termination: [termAt(g.along0), termAt(g.along1)],
+          width,
+          height: pyRound(height, 3),
+          beadR: pyRound(g.R, 3),
+          beadCentre: [pyRound(g.R, 3), pyRound(g.R, 3)],
+          quirkR,
+          quirkCentre,
+          span: pyRound(span, 3),
+          faceZ: pyRound(faceZ, 3),
+          faces: flownFaces,
+        });
+      }
+      if (hypotheses.length === 1) bdCands.push(hypotheses[0]!);
+    }
+    const bdSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    for (const cand of bdCands) {
+      const measured =
+        `${cand.edge} bead edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} profile ` +
+        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `bead R${fmt(cand.beadR)} mm centre offset ` +
+        `${fmt(cand.beadCentre[0])} mm height ` +
+        `${fmt(cand.beadCentre[1])} mm quirk ` +
+        (cand.quirkR > 0
+          ? `R${fmt(cand.quirkR)} mm width ${fmt(cand.quirkR)} mm ` +
+            `depth ${fmt(cand.quirkR)} mm centre offset ` +
+            `${fmt(cand.quirkCentre[0])} mm height ` +
+            `${fmt(cand.quirkCentre[1])} mm`
+          : `none modeled (plain riser)`) +
+        ` span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `bead_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${bdRemedy}; the census rebate/post artifacts stand`,
+        );
+      };
+      // Adjacent perpendicular bead edges meet at a
+      // corner neither straight contour pass can form
+      // without overcutting the other edge's band.
+      const adjacent = bdCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          bdSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          bdSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          bdSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          bdSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < Math.max(cand.width, o.width));
+      if (adjacent) {
+        flags.push(
+          `bead_ambiguous: ${measured} — adjacent perpendicular ` +
+            `bead edge span (${fmt(adjacent.start[0])},` +
+            `${fmt(adjacent.start[1])})-(${fmt(adjacent.end[0])},` +
+            `${fmt(adjacent.end[1])}) meets this edge at a corner ` +
+            `and neither straight contour pass can form the corner ` +
+            `without overcutting the neighbour band; no bead ` +
+            `layer proposed (named, not guessed); ${bdRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          "partial bead span with a step termination into a " +
+            "sharp remainder — the bead form-bit envelope " +
+            "would overcut the remainder past the measured " +
+            "span end",
+        );
+        continue;
+      }
+      // Recorded tool: config bead bit wins, else a
+      // crib bead bit. Roundover/cove/ogee/core-box
+      // bits never substitute.
+      let bdTool: BeadBitRecord | null = null;
+      let bdSource = "";
+      if (bdCfg.dia_mm !== undefined) {
+        bdTool = {
+          dia_mm: bdCfg.dia_mm,
+          profile_width_mm: bdCfg.profile_width_mm!,
+          profile_height_mm: bdCfg.profile_height_mm!,
+          bead_radius_mm: bdCfg.bead_radius_mm!,
+          quirk_radius_mm: bdCfg.quirk_radius_mm!,
+        };
+        bdSource = "config bead bit";
+      } else {
+        const cribBd = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "bead")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribBd.find((t) =>
+          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+            BEAD_MATCH_TOL_MM &&
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            BEAD_MATCH_TOL_MM &&
+          Math.abs((t.bead_radius_mm ?? -1) - cand.beadR) <=
+            BEAD_MATCH_TOL_MM &&
+          Math.abs((t.quirk_radius_mm ?? -1) - cand.quirkR) <=
+            BEAD_MATCH_TOL_MM);
+        const chosen = match ?? cribBd[0];
+        if (chosen) {
+          bdTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            bead_radius_mm: chosen.bead_radius_mm ?? 0,
+            quirk_radius_mm: chosen.quirk_radius_mm ?? 0,
+          };
+          bdSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!bdTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded bead bit: config names no bead bit and " +
+            "the tool crib records no bead bit" +
+            (wrong
+              ? " (a roundover/cove/ogee/core-box/ball-nose bit " +
+                "is recorded but is never silently substituted " +
+                "for a bead bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: BeadEdgeRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        bead_radius_mm: cand.beadR,
+        bead_centre_mm: cand.beadCentre,
+        quirk_radius_mm: cand.quirkR,
+        quirk_centre_mm: cand.quirkCentre,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool: bdTool,
+        tool_source: bdSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateBeadEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = beadBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + BEAD_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the bead band is below ` +
+            `${BEAD_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      // Band outline: wall line to face contour.
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const bdBase =
+        `BEAD${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const bdSame = beadDetections.filter(
+        (d) => d.layerName === bdBase ||
+          d.layerName.startsWith(`${bdBase}_`)).length;
+      const layerName = bdSame === 0 ? bdBase : `${bdBase}_${bdSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume the census artifacts the flown edge
+      // explains: rebate pocket fragments in the band
+      // and the cylinder non-prismatic entries (post-
+      // process fillet plan reads them later).
+      let rebate = 0;
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (p.suppressed) continue;
+          const proj = beadBandProjectionMm(
+            record, p.face.center.x, p.face.center.y);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1 &&
+              p.z >= cand.faceZ - cand.height - 0.1 &&
+              p.z <= cand.faceZ + 0.1) {
+            p.suppressed = true;
+            rebate++;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const proj = beadBandProjectionMm(
+            record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            bottomFeatures.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i]!.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+        }
+      }
+      beadDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `bead_detected: ${layerName} ${measured} — flies a single ` +
+          `contour pass with the recorded bead bit dia ` +
+          `${fmt(bdTool.dia_mm)} mm profile width ` +
+          `${fmt(bdTool.profile_width_mm)} mm height ` +
+          `${fmt(bdTool.profile_height_mm)} mm bead R` +
+          `${fmt(bdTool.bead_radius_mm)} mm quirk R` +
+          `${fmt(bdTool.quirk_radius_mm)} mm from ${bdSource} ` +
+          `before the profile, profile corrected to the wall ` +
+          `outline, bead surface preserved` +
+          (rebate
+            ? `, ${rebate} rebate pocket artifact(s) at the bead band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom bead edge flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -26182,6 +26736,46 @@ async function classifySolid(
     );
   }
 
+  // Bead layers (v428beadedge): band outline + span
+  // midpoint; the generator flies the recorded bead
+  // bit along the wall contour at profile height
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each edge is its own layer
+  // (the record carries absolute span endpoints).
+  for (const det of beadDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "bead",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          bead: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -27749,6 +28343,7 @@ export async function classifySolids(
     flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
+    beadFly: opts.beadFly ?? config.bead_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;
