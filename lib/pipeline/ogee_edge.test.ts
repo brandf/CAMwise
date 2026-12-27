@@ -47,8 +47,9 @@
 // flies side-B only in a ready flip, mirrored;
 // no-flip strip+name, never side A. No tool / profile
 // mismatch / partial step span (form-bit envelope
-// would overcut the sharp remainder) / adjacent
-// perpendicular ogee corner / neighbour clearance /
+// would overcut the sharp remainder) / neighbour
+// clearance / (adjacent perpendicular ogee corners
+// miter since v428ogeemitercorner, covered there)
 // clamp-tab-registration collision / hostile record:
 // ogee_not_flown / ogee_ambiguous named with binding
 // reason+remedy, census stands, never guessed;
@@ -422,7 +423,7 @@ describe("ogee edge detection (v428ogeeedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { ogee: { fly: true } }, /tool|crib|ogee bit/],
       ["top", { ogee: { fly: true, ...BIT, profile_width_mm: 7 } }, /width|profile|mismatch/],
@@ -431,7 +432,6 @@ describe("ogee edge detection (v428ogeeedge)", () => {
       ["top", { ogee: { fly: true, ...BIT, convex_radius_mm: 10 } }, /convex|radius|mismatch/],
       ["top", { ogee: { fly: true, ...BIT, dia_mm: 14 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {

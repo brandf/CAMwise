@@ -2339,8 +2339,12 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "ogee") {
-      // Ogee edge (v428ogeeedge): exactly the validated
-      // S-curve volume from the measured record — never
+      // Ogee edge (v428ogeeedge, miter corner
+      // v428ogeemitercorner): exactly the validated
+      // S-curve volume from the measured record — at a
+      // miter corner the two adjacent bands union to
+      // exactly the modeled corner square (void above
+      // the minimum of the two profiles) — never
       // the moves. At inward offset o from the wall
       // outline the void surface rises h(o) (the measured
       // curve height above the wall point); the S surface

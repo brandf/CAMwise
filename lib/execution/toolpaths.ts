@@ -120,8 +120,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -6903,7 +6903,7 @@ export function buildOgee(
     notes: [
       `Ogee edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup, span mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
       `span (${rec.start_mm[0]},${rec.start_mm[1]})-(${rec.end_mm[0]},${rec.end_mm[1]}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${rec.width_mm} mm height ${rec.height_mm} mm concave R${rec.concave_radius_mm} mm convex R${rec.convex_radius_mm} mm inflection offset ${rec.inflection_offset_mm} mm height ${rec.inflection_height_mm} mm, ` +
-      `S-curve surface preserved; ogee bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
+      `S-curve surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) with adjacent perpendicular ogee partner span (${m.partner_start_mm[0]},${m.partner_start_mm[1]})-(${m.partner_end_mm[0]},${m.partner_end_mm[1]}) — both contour passes meet at the measured miter`).join("; ") : ``}; ogee bit dia ${rec.tool.dia_mm} mm from ${rec.tool_source}; ` +
       `corner entry + single contour traverse at tip height + retract`,
     ],
   }];
@@ -9893,6 +9893,25 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const grain: GrainDirection | null =
       job.grain_direction === "x" || job.grain_direction === "y" ? job.grain_direction : null;
     const layerByName = new Map(layers.map((l) => [l.layer, l]));
+    // Ogee miter pairing (v428ogeemitercorner): an
+    // adjacent miter pair flies together or not at
+    // all — a missing/asymmetric/mismatched partner
+    // record refuses by name before any ogee pass.
+    {
+      const byPart = new Map<string, OgeeEdgeRecord[]>();
+      for (const l of layers) {
+        if (l.operation !== "ogee") continue;
+        const checked = validateOgeeEdgeRecord(
+          (l.est as { ogee?: unknown } | undefined)?.ogee);
+        if ("error" in checked) continue; // buildOgee names it
+        const key = l.part ?? "__single__";
+        byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+      }
+      for (const recs of byPart.values()) {
+        const problem = ogeeMiterPairingProblem(recs);
+        if (problem) fail("ogee_miter_unpaired", problem);
+      }
+    }
     const partByName = new Map(parts.map((p) => [p.name, p]));
     const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "vcarve", "profile"];
     const clearanceZ = stockTop + 5.0;

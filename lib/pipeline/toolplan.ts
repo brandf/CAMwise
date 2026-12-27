@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -27861,6 +27861,25 @@ export function planTools(
     const checked = validateOgeeEdgeRecord(L.est.ogee);
     if ("error" in checked) {
       return { plans: [], error: `ogee layer ${L.layer} names no usable ogee record (${checked.error}) — the measured ogee S-curve and recorded ogee bit are part of the design` };
+    }
+  }
+  // Adjacent miter pair (v428ogeemitercorner) is
+  // atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, OgeeEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "ogee") continue;
+      const checked = validateOgeeEdgeRecord(L.est.ogee);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = ogeeMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `ogee miter pair unplannable: ${problem}` };
+      }
     }
   }
 

@@ -2541,7 +2541,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `R${rec.convex_radius_mm} mm inflection offset ` +
               `${rec.inflection_offset_mm} mm height ` +
               `${rec.inflection_height_mm} mm declared exactly from ` +
-              `the validated record; S-curve surface preserved in sim stock`;
+              `the validated record${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; S-curve surface preserved in sim stock`;
           }
         } else if (op === "cove") {
           // Flown cove edge (v428coveedge): the intended

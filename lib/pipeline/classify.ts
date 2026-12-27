@@ -159,7 +159,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord } from "../model/index.ts";
 import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
@@ -15480,12 +15480,20 @@ async function classifySolid(
   // matches the measured S-curve (tool data never
   // invented, roundover/cove/core-box bits never
   // silently substituted). A bottom ogee flies only
-  // side-B in a ready flip. No tool / profile mismatch
-  // / partial step span / adjacent perpendicular ogee
-  // corner / neighbour clearance are named
-  // ogee_not_flown / ogee_ambiguous with the binding
-  // reason + remedy and the census artifacts stand —
-  // never guessed. The concave+convex tangent pair
+  // side-B in a ready flip. Adjacent perpendicular
+  // ogee edges with matching profiles sharing a
+  // corner miter (v428ogeemitercorner): each span is
+  // extended to the shared corner only where the
+  // convex arc reaches the corner and the concave arc
+  // is miter-trimmed, both contour passes fly before
+  // profile and cap the corner square at their own
+  // profile (the modeled miter surface), pair-atomic.
+  // No tool / profile mismatch (incl. mismatched
+  // profiles at a corner) / non-perpendicular adjacent
+  // edge / partial step span / neighbour clearance
+  // are named ogee_not_flown / ogee_ambiguous with the
+  // binding reason + remedy and the census artifacts
+  // stand — never guessed. The concave+convex tangent pair
   // distinguishes it from a convex roundover, a
   // concave cove/fluting channel and a chamfer plane:
   // those keep their ownership, never double-flown.
@@ -15577,6 +15585,14 @@ async function classifySolid(
       span: number;
       faceZ: number;
       faces: FaceRec[];
+      /** Measured arc along-ranges (axis coords): at a
+       * miter corner the convex arc reaches the corner
+       * while the concave arc is trimmed by the seam;
+       * at a partial step both arcs stop together. */
+      concaveAlong: [number, number];
+      convexAlong: [number, number];
+      along0: number;
+      along1: number;
     }
     const ogCands: OgCand[] = [];
     const ogList = [...ogGroups.values()];
@@ -15665,6 +15681,10 @@ async function classifySolid(
           span: pyRound(span, 3),
           faceZ: pyRound(faceZ, 3),
           faces: [...cc.faces, ...cv.faces],
+          concaveAlong: [cc.along0, cc.along1],
+          convexAlong: [cv.along0, cv.along1],
+          along0,
+          along1,
         });
       }
     }
@@ -15679,116 +15699,283 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
+    // ---- adjacent miter pairing (v428ogeemiter-
+    // corner): pair-atomic. Adjacent candidates (same
+    // face, non-parallel, spans near) miter only when
+    // perpendicular, profiles match, the wall lines
+    // meet at a shared corner at a span endpoint of
+    // each (extension within one profile width), the
+    // convex arc reaches that corner while the concave
+    // arc is miter-trimmed (both arcs stopping short
+    // is a partial step into a sharp remainder), and
+    // the corner quadrant is convex. Any other
+    // adjacency refuses BOTH edges by name. A refusal
+    // of either partner for any reason (partial step,
+    // no/mismatched tool, neighbour clearance) refuses
+    // the pair — one pass alone cannot form the miter.
+    interface OgEffective {
+      start: [number, number];
+      end: [number, number];
+      span: number;
+      termination: ["corner" | "step", "corner" | "step"];
+    }
+    const ogEffective = new Map<OgCand, OgEffective>();
     for (const cand of ogCands) {
-      const measured =
-        `${cand.edge} ogee edge span (${fmt(cand.start[0])},` +
-        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
-        `${fmt(cand.end[1])}) terminations ` +
-        `${cand.termination[0]}/${cand.termination[1]} profile ` +
-        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
-        `concave R${fmt(cand.concaveR)} mm convex ` +
-        `R${fmt(cand.convexR)} mm inflection offset ` +
-        `${fmt(cand.inflectionOffset)} mm height ` +
-        `${fmt(cand.inflectionHeight)} mm span ${fmt(cand.span)} mm`;
-      const notFlown = (why: string): void => {
-        flags.push(
-          `ogee_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
-            `${ogRemedy}; the census rebate/post artifacts stand`,
+      ogEffective.set(cand, {
+        start: cand.start, end: cand.end, span: cand.span,
+        termination: [...cand.termination] as OgEffective["termination"],
+      });
+    }
+    interface OgMiterPlan {
+      partner: OgCand;
+      corner: [number, number];
+      endIdx: 0 | 1;
+    }
+    const ogMiterPlans = new Map<OgCand, OgMiterPlan[]>();
+    const ogRefused = new Map<
+      OgCand, { kind: "ambiguous" | "not_flown"; why: string }
+    >();
+    const ogRefuse = (
+      cand: OgCand, kind: "ambiguous" | "not_flown", why: string,
+    ): void => {
+      if (!ogRefused.has(cand)) ogRefused.set(cand, { kind, why });
+    };
+    const ogSpanText = (cand: OgCand): string =>
+      `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+      `(${fmt(cand.end[0])},${fmt(cand.end[1])}) profile width ` +
+      `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+      `concave R${fmt(cand.concaveR)} mm convex ` +
+      `R${fmt(cand.convexR)} mm`;
+    for (let i = 0; i < ogCands.length; i++) {
+      for (let j = i + 1; j < ogCands.length; j++) {
+        const a = ogCands[i]!;
+        const b = ogCands[j]!;
+        if (a.edge !== b.edge) continue;
+        const dot = a.ux * b.ux + a.uy * b.uy;
+        if (Math.abs(dot) > 0.999) continue; // parallel
+        const near = Math.min(
+          ogSegDist(a.start, a.end, b.start[0], b.start[1]),
+          ogSegDist(a.start, a.end, b.end[0], b.end[1]),
+          ogSegDist(b.start, b.end, a.start[0], a.start[1]),
+          ogSegDist(b.start, b.end, a.end[0], a.end[1]),
         );
-      };
-      // Adjacent perpendicular ogee edges meet at a
-      // miter corner neither straight contour pass can
-      // form without overcutting the other edge's band.
-      const adjacent = ogCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          ogSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          ogSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          ogSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          ogSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < Math.max(cand.width, o.width));
-      if (adjacent) {
-        flags.push(
-          `ogee_ambiguous: ${measured} — adjacent perpendicular ` +
-            `ogee edge span (${fmt(adjacent.start[0])},` +
-            `${fmt(adjacent.start[1])})-(${fmt(adjacent.end[0])},` +
-            `${fmt(adjacent.end[1])}) meets this edge at a corner ` +
-            `and neither straight contour pass can form the miter ` +
-            `corner without overcutting the neighbour band; no ` +
-            `ogee layer proposed (named, not guessed); ${ogRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          "partial ogee span with a step termination into a " +
-            "sharp remainder — the ogee form-bit envelope " +
-            "would overcut the remainder past the measured " +
-            "span end",
-        );
-        continue;
-      }
-      // Recorded tool: config ogee bit wins, else a
-      // crib ogee bit. Roundover/cove bits never
-      // substitute.
-      let ogTool: OgeeBitRecord | null = null;
-      let ogSource = "";
-      if (ogCfg.dia_mm !== undefined) {
-        ogTool = {
-          dia_mm: ogCfg.dia_mm,
-          profile_width_mm: ogCfg.profile_width_mm!,
-          profile_height_mm: ogCfg.profile_height_mm!,
-          concave_radius_mm: ogCfg.concave_radius_mm!,
-          convex_radius_mm: ogCfg.convex_radius_mm!,
+        if (near >= Math.max(a.width, b.width)) continue;
+        const pairRefuse = (
+          kind: "ambiguous" | "not_flown", why: string,
+        ): void => {
+          ogRefuse(a, kind,
+            `adjacent ogee edge ${ogSpanText(b)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+          ogRefuse(b, kind,
+            `adjacent ogee edge ${ogSpanText(a)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
         };
-        ogSource = "config ogee bit";
-      } else {
-        const cribOg = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "ogee")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribOg.find((t) =>
-          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
-            OGEE_MATCH_TOL_MM &&
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            OGEE_MATCH_TOL_MM &&
-          Math.abs((t.concave_radius_mm ?? -1) - cand.concaveR) <=
-            OGEE_MATCH_TOL_MM &&
-          Math.abs((t.convex_radius_mm ?? -1) - cand.convexR) <=
-            OGEE_MATCH_TOL_MM);
-        const chosen = match ?? cribOg[0];
-        if (chosen) {
-          ogTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            concave_radius_mm: chosen.concave_radius_mm ?? 0,
-            convex_radius_mm: chosen.convex_radius_mm ?? 0,
-          };
-          ogSource = `tool crib ${chosen.id}`;
+        if (Math.abs(dot) > 0.02) {
+          pairRefuse("ambiguous",
+            `the adjacent edges are non-perpendicular ` +
+            `(span directions ${fmt(a.ux)},${fmt(a.uy)} and ` +
+            `${fmt(b.ux)},${fmt(b.uy)}) and only a perpendicular ` +
+            `adjacent ogee corner miters without overcutting ` +
+            `the neighbour band`);
+          continue;
+        }
+        if (Math.abs(a.width - b.width) > ogTol ||
+            Math.abs(a.height - b.height) > ogTol ||
+            Math.abs(a.concaveR - b.concaveR) > ogTol ||
+            Math.abs(a.convexR - b.convexR) > ogTol ||
+            Math.abs(a.inflectionOffset - b.inflectionOffset) > ogTol ||
+            Math.abs(a.inflectionHeight - b.inflectionHeight) > ogTol) {
+          pairRefuse("ambiguous",
+            `mismatched ogee profiles at the corner (width ` +
+            `${fmt(a.width)}/${fmt(b.width)} mm height ` +
+            `${fmt(a.height)}/${fmt(b.height)} mm concave ` +
+            `R${fmt(a.concaveR)}/R${fmt(b.concaveR)} mm convex ` +
+            `R${fmt(a.convexR)}/R${fmt(b.convexR)} mm) — ` +
+            `mismatched profiles cannot miter, either contour ` +
+            `pass would overcut the neighbour band; remodel ` +
+            `both edges to one profile`);
+          continue;
+        }
+        // Shared corner: wall-line intersection, at a
+        // span endpoint of each candidate.
+        const cross = a.ux * b.uy - a.uy * b.ux;
+        const qpx = b.start[0] - a.start[0];
+        const qpy = b.start[1] - a.start[1];
+        const tA = (qpx * b.uy - qpy * b.ux) / cross;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * tA, 3) + 0,
+          pyRound(a.start[1] + a.uy * tA, 3) + 0,
+        ];
+        const endOf = (
+          cand: OgCand,
+        ): { endIdx: 0 | 1; ext: number } | null => {
+          const t = (corner[0] - cand.start[0]) * cand.ux +
+            (corner[1] - cand.start[1]) * cand.uy;
+          if (t < -0.15) return { endIdx: 0, ext: -t };
+          if (t > cand.span + 0.15) return { endIdx: 1, ext: t - cand.span };
+          if (t <= 0.15) return { endIdx: 0, ext: 0 };
+          if (t >= cand.span - 0.15) return { endIdx: 1, ext: 0 };
+          return null;
+        };
+        const endA = endOf(a);
+        const endB = endOf(b);
+        if (!endA || !endB ||
+            endA.ext > a.width + 0.15 || endB.ext > b.width + 0.15) {
+          pairRefuse("ambiguous",
+            `the adjacent wall lines meet at ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) which is not ` +
+            `a shared corner at a span endpoint of both edges ` +
+            `within one profile width — no measured miter ` +
+            `corner, neither straight contour pass can form it ` +
+            `without overcutting the neighbour band`);
+          continue;
+        }
+        // Arc trim at the corner: convex reaches it,
+        // concave is seam-trimmed within the band.
+        const arcExt = (
+          cand: OgCand, endIdx: 0 | 1,
+        ): { convex: number; concave: number } => {
+          const cornerAlong = (corner[0] * cand.ux +
+            corner[1] * cand.uy);
+          return endIdx === 0
+            ? {
+                convex: cand.convexAlong[0] - cornerAlong,
+                concave: cand.concaveAlong[0] - cornerAlong,
+              }
+            : {
+                convex: cornerAlong - cand.convexAlong[1],
+                concave: cornerAlong - cand.concaveAlong[1],
+              };
+        };
+        const arcA = arcExt(a, endA.endIdx);
+        const arcB = arcExt(b, endB.endIdx);
+        if (arcA.convex > 0.15 || arcB.convex > 0.15 ||
+            arcA.concave < -0.15 || arcB.concave < -0.15 ||
+            arcA.concave > a.width + 0.15 ||
+            arcB.concave > b.width + 0.15) {
+          pairRefuse("not_flown",
+            `partial ogee span at the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}): the convex ` +
+            `arc stops ${fmt(Math.max(arcA.convex, arcB.convex))} ` +
+            `mm short of the corner (step termination into a ` +
+            `sharp remainder, not a miter-trimmed concave arc) ` +
+            `— the form-bit envelope would overcut the remainder`);
+          continue;
+        }
+        // Convex quadrant: each inward runs along the
+        // partner span away from the corner.
+        const dirFrom = (
+          cand: OgCand, endIdx: 0 | 1,
+        ): [number, number] => endIdx === 0
+          ? [cand.ux, cand.uy] : [-cand.ux, -cand.uy];
+        const dA = dirFrom(a, endA.endIdx);
+        const dB = dirFrom(b, endB.endIdx);
+        if ((-b.normal[0]) * dA[0] + (-b.normal[1]) * dA[1] < 0.98 ||
+            (-a.normal[0]) * dB[0] + (-a.normal[1]) * dB[1] < 0.98) {
+          pairRefuse("ambiguous",
+            `the adjacent spans do not leave the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) into a convex ` +
+            `material quadrant — no measured miter corner`);
+          continue;
+        }
+        const plansA = ogMiterPlans.get(a) ?? [];
+        const plansB = ogMiterPlans.get(b) ?? [];
+        if (plansA.some((p) => p.endIdx === endA.endIdx) ||
+            plansB.some((p) => p.endIdx === endB.endIdx)) {
+          pairRefuse("ambiguous",
+            `two adjacent ogee partners claim the same corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) endpoint — ` +
+            `ambiguous miter, neither pair is flown`);
+          continue;
+        }
+        plansA.push({ partner: b, corner, endIdx: endA.endIdx });
+        plansB.push({ partner: a, corner, endIdx: endB.endIdx });
+        ogMiterPlans.set(a, plansA);
+        ogMiterPlans.set(b, plansB);
+        for (const [cand, end] of [[a, endA], [b, endB]] as const) {
+          const eff = ogEffective.get(cand)!;
+          if (end.endIdx === 0) eff.start = corner;
+          else eff.end = corner;
+          eff.termination[end.endIdx] = "corner";
+          eff.span = pyRound(Math.hypot(
+            eff.end[0] - eff.start[0], eff.end[1] - eff.start[1]), 3);
         }
       }
-      if (!ogTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "radius-bit" || t.kind === "core-box" ||
-          t.kind === "ball-nose");
-        notFlown(
-          "no recorded ogee bit: config names no ogee bit and " +
-            "the tool crib records no ogee bit" +
-            (wrong
-              ? " (a roundover/cove/core-box/ball-nose bit is " +
-                "recorded but is never silently substituted " +
-                "for an ogee bit)"
-              : "") +
-            " — tool data is never invented",
-        );
-        continue;
+    }
+    // Recorded tool per candidate: config ogee bit
+    // wins, else a crib ogee bit. Roundover/cove bits
+    // never substitute.
+    const ogToolFor = (
+      cand: OgCand,
+    ): { tool: OgeeBitRecord; source: string } | null => {
+      if (ogCfg.dia_mm !== undefined) {
+        return {
+          tool: {
+            dia_mm: ogCfg.dia_mm,
+            profile_width_mm: ogCfg.profile_width_mm!,
+            profile_height_mm: ogCfg.profile_height_mm!,
+            concave_radius_mm: ogCfg.concave_radius_mm!,
+            convex_radius_mm: ogCfg.convex_radius_mm!,
+          },
+          source: "config ogee bit",
+        };
       }
-      const record: OgeeEdgeRecord = {
-        start_mm: cand.start,
-        end_mm: cand.end,
+      const cribOg = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "ogee")
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const match = cribOg.find((t) =>
+        Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+          OGEE_MATCH_TOL_MM &&
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          OGEE_MATCH_TOL_MM &&
+        Math.abs((t.concave_radius_mm ?? -1) - cand.concaveR) <=
+          OGEE_MATCH_TOL_MM &&
+        Math.abs((t.convex_radius_mm ?? -1) - cand.convexR) <=
+          OGEE_MATCH_TOL_MM);
+      const chosen = match ?? cribOg[0];
+      if (!chosen) return null;
+      return {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          concave_radius_mm: chosen.concave_radius_mm ?? 0,
+          convex_radius_mm: chosen.concave_radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      };
+    };
+    const ogRecordFor = (
+      cand: OgCand, tool: OgeeBitRecord, source: string,
+    ): OgeeEdgeRecord => {
+      const eff = ogEffective.get(cand)!;
+      const plans = ogMiterPlans.get(cand) ?? [];
+      const miters: OgeeMiterRecord[] = plans.map((p) => {
+        const pEff = ogEffective.get(p.partner)!;
+        return {
+          corner_mm: p.corner,
+          seam_end_mm: [
+            pyRound(p.corner[0] - cand.normal[0] * cand.width -
+              p.partner.normal[0] * p.partner.width, 3) + 0,
+            pyRound(p.corner[1] - cand.normal[1] * cand.width -
+              p.partner.normal[1] * p.partner.width, 3) + 0,
+          ],
+          partner_start_mm: pEff.start,
+          partner_end_mm: pEff.end,
+          partner_normal_mm: p.partner.normal,
+          partner_width_mm: p.partner.width,
+          partner_height_mm: p.partner.height,
+          partner_concave_radius_mm: p.partner.concaveR,
+          partner_convex_radius_mm: p.partner.convexR,
+        };
+      });
+      return {
+        start_mm: eff.start,
+        end_mm: eff.end,
         normal_mm: cand.normal,
-        termination: cand.termination,
+        termination: eff.termination,
         width_mm: cand.width,
         height_mm: cand.height,
         concave_radius_mm: cand.concaveR,
@@ -15797,46 +15984,131 @@ async function classifySolid(
         inflection_height_mm: cand.inflectionHeight,
         concave_centre_mm: cand.concaveCentre,
         convex_centre_mm: cand.convexCentre,
-        span_length_mm: cand.span,
+        span_length_mm: eff.span,
         face_z_mm: cand.faceZ,
-        tool: ogTool,
-        tool_source: ogSource,
+        tool,
+        tool_source: source,
         ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(miters.length ? { miters } : {}),
       };
+    };
+    // Per-candidate refusals (effective step, tool,
+    // neighbour), then pair-atomic propagation.
+    for (const cand of ogCands) {
+      if (ogRefused.has(cand)) continue;
+      const eff = ogEffective.get(cand)!;
+      if (eff.termination.includes("step")) {
+        ogRefuse(cand, "not_flown",
+          "partial ogee span with a step termination into a " +
+            "sharp remainder — the ogee form-bit envelope " +
+            "would overcut the remainder past the measured " +
+            "span end");
+        continue;
+      }
+      const picked = ogToolFor(cand);
+      if (!picked) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        ogRefuse(cand, "not_flown",
+          "no recorded ogee bit: config names no ogee bit and " +
+            "the tool crib records no ogee bit" +
+            (wrong
+              ? " (a roundover/cove/core-box/ball-nose bit is " +
+                "recorded but is never silently substituted " +
+                "for an ogee bit)"
+              : "") +
+            " — tool data is never invented");
+        continue;
+      }
+      const record = ogRecordFor(cand, picked.tool, picked.source);
       const validated = validateOgeeEdgeRecord(record);
       if ("error" in validated) {
-        notFlown(validated.error);
+        ogRefuse(cand, "not_flown", validated.error);
         continue;
       }
       const neighbourHole = holes.find((h) => {
         const proj = ogeeBandProjectionMm(record, h.cx, h.cy);
         if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
+            proj.along > eff.span + h.dia / 2) return false;
         return proj.offset - h.dia / 2 <
           cand.width + OGEE_MIN_LAND_MM - 0.01;
       });
       if (neighbourHole) {
-        notFlown(
+        ogRefuse(cand, "not_flown",
           `neighbour hole D${fmt(neighbourHole.dia)} at ` +
             `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
             `clearance to the ogee band is below ` +
             `${OGEE_MIN_LAND_MM} mm — the contour pass would ` +
-            `break into the neighbour`,
+            `break into the neighbour`);
+      }
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const cand of ogCands) {
+        if (ogRefused.has(cand)) continue;
+        for (const p of ogMiterPlans.get(cand) ?? []) {
+          const partnerRefusal = ogRefused.get(p.partner);
+          if (!partnerRefusal) continue;
+          ogRefuse(cand, partnerRefusal.kind,
+            `adjacent miter partner ${ogSpanText(p.partner)} at ` +
+            `corner (${fmt(p.corner[0])},${fmt(p.corner[1])}) is ` +
+            `not flown: ${partnerRefusal.why}; the miter pair ` +
+            `flies together or not at all`);
+          changed = true;
+          break;
+        }
+      }
+    }
+    for (const cand of ogCands) {
+      const eff = ogEffective.get(cand)!;
+      const measured =
+        `${cand.edge} ogee edge span (${fmt(eff.start[0])},` +
+        `${fmt(eff.start[1])})-(${fmt(eff.end[0])},` +
+        `${fmt(eff.end[1])}) terminations ` +
+        `${eff.termination[0]}/${eff.termination[1]} profile ` +
+        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `concave R${fmt(cand.concaveR)} mm convex ` +
+        `R${fmt(cand.convexR)} mm inflection offset ` +
+        `${fmt(cand.inflectionOffset)} mm height ` +
+        `${fmt(cand.inflectionHeight)} mm span ${fmt(eff.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `ogee_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${ogRemedy}; the census rebate/post artifacts stand`,
         );
+      };
+      const refusal = ogRefused.get(cand);
+      if (refusal) {
+        if (refusal.kind === "ambiguous") {
+          flags.push(
+            `ogee_ambiguous: ${measured} — ${refusal.why}; no ` +
+              `ogee layer proposed (named, not guessed); ${ogRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
+        }
         continue;
       }
+      // Refusals (adjacent pairing, partial step, tool,
+      // neighbour) were decided pair-atomically above;
+      // a candidate reaching here flies.
+      const picked = ogToolFor(cand)!;
+      const ogTool = picked.tool;
+      const ogSource = picked.source;
+      const record = ogRecordFor(cand, ogTool, ogSource);
       // Band outline: wall line to face contour.
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
-        { x: cand.start[0], y: cand.start[1] },
-        { x: cand.end[0], y: cand.end[1] },
+        { x: eff.start[0], y: eff.start[1] },
+        { x: eff.end[0], y: eff.end[1] },
         {
-          x: cand.end[0] + inw[0] * cand.width,
-          y: cand.end[1] + inw[1] * cand.width,
+          x: eff.end[0] + inw[0] * cand.width,
+          y: eff.end[1] + inw[1] * cand.width,
         },
         {
-          x: cand.start[0] + inw[0] * cand.width,
-          y: cand.start[1] + inw[1] * cand.width,
+          x: eff.start[0] + inw[0] * cand.width,
+          y: eff.start[1] + inw[1] * cand.width,
         },
       ];
       const bandSegs: ClassSeg[] = corners.map((p, i) => ({
@@ -15846,7 +16118,7 @@ async function classifySolid(
       }));
       const ogBase =
         `OGEE${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
-        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(eff.span)}`;
       const ogSame = ogeeDetections.filter(
         (d) => d.layerName === ogBase ||
           d.layerName.startsWith(`${ogBase}_`)).length;
@@ -15869,7 +16141,7 @@ async function classifySolid(
           if (p.suppressed) continue;
           const proj = ogeeBandProjectionMm(
             record, p.face.center.x, p.face.center.y);
-          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+          if (proj.along >= -0.1 && proj.along <= eff.span + 0.1 &&
               proj.offset >= -0.1 &&
               proj.offset <= cand.width + 1.1 &&
               p.z >= cand.faceZ - cand.height - 0.1 &&
@@ -15885,7 +16157,7 @@ async function classifySolid(
           const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
           const proj = ogeeBandProjectionMm(
             record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
-          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+          if (proj.along >= -0.1 && proj.along <= eff.span + 0.1 &&
               proj.offset >= -0.1 &&
               proj.offset <= cand.width + 1.1) {
             bottomFeatures.splice(i, 1);
@@ -15918,6 +16190,19 @@ async function classifySolid(
           `${fmt(ogTool.convex_radius_mm)} mm from ${ogSource} ` +
           `before the profile, profile corrected to the wall ` +
           `outline, S-curve surface preserved` +
+          (record.miters?.length
+            ? `; miter corner ` + record.miters.map((m) =>
+                `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                `seam to (${fmt(m.seam_end_mm[0])},` +
+                `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                `perpendicular ogee partner span ` +
+                `(${fmt(m.partner_start_mm[0])},` +
+                `${fmt(m.partner_start_mm[1])})-` +
+                `(${fmt(m.partner_end_mm[0])},` +
+                `${fmt(m.partner_end_mm[1])}) — both contour ` +
+                `passes meet at the measured miter, S-curve ` +
+                `preserved around the corner`).join("; ")
+            : ``) +
           (rebate
             ? `, ${rebate} rebate pocket artifact(s) at the ogee band suppressed (not a pocket)`
             : "") +

@@ -98,6 +98,7 @@ import {
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
   coveBandProjectionMm,
+  ogeeMiterPairingProblem,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -1577,7 +1578,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `concave R${fmt(rec.concave_radius_mm)} mm convex ` +
             `R${fmt(rec.convex_radius_mm)} mm flies as ${l.layer} in the ` +
             "flipped side-B frame before the side-B profile, S-curve " +
-            "surface preserved",
+            "surface preserved" +
+            (rec.miters?.length
+              ? `; miter corner ` + rec.miters.map((m) =>
+                  `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                  `seam to (${fmt(m.seam_end_mm[0])},` +
+                  `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                  `perpendicular ogee partner — both passes meet ` +
+                  `at the measured miter, mirrored`).join("; ")
+              : ``),
         );
       } else if (kind === "cove") {
         const rec = l.est.cove!;
@@ -1632,6 +1641,87 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "side-B frame before the side-B profile; the tab cap is " +
             "priced against the roundover arc",
         );
+      }
+    }
+    // Ogee miter pair-atomic (v428ogeemitercorner):
+    // a stripped partner (registration/tab/hostile/
+    // no flown sheet) strips the whole adjacent pair
+    // by name, and an unpaired/asymmetric miter record
+    // strips both — one bottom pass alone cannot form
+    // the miter corner.
+    {
+      const ogLayers = bottomEdgeLayers.filter(
+        (l) => l.operation === "ogee");
+      const spanEq = (
+        a0: [number, number], a1: [number, number],
+        b0: [number, number], b1: [number, number],
+      ): boolean => {
+        const eq = (x: [number, number], y: [number, number]) =>
+          Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+        return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+      };
+      const unfly = (l: JobLayer, why: string): void => {
+        if (strip.some((x) => x.l === l)) return;
+        strip.push({ l, why });
+        const fi = flownBottomEdge.indexOf(l);
+        if (fi >= 0) flownBottomEdge.splice(fi, 1);
+        job.flags = job.flags.filter((f) =>
+          !(f.includes("SIDE-B OGEE FLOWN") &&
+            f.includes(`flies as ${l.layer} `)));
+      };
+      for (let changed = true; changed;) {
+        changed = false;
+        // Unpaired/asymmetric records among the
+        // not-yet-stripped ogee layers of each part.
+        const byPart = new Map<string, JobLayer[]>();
+        for (const l of ogLayers) {
+          if (strip.some((x) => x.l === l)) continue;
+          const key = l.part ?? "__single__";
+          byPart.set(key, [...(byPart.get(key) ?? []), l]);
+        }
+        for (const group of byPart.values()) {
+          const recs = group.flatMap((l) => {
+            const checked = validateOgeeEdgeRecord(l.est?.ogee);
+            return "error" in checked ? [] : [checked.record];
+          });
+          const problem = ogeeMiterPairingProblem(recs);
+          if (!problem) continue;
+          for (const l of group) {
+            const rec = l.est?.ogee;
+            const claimed = group.some((o) =>
+              o.est?.ogee?.miters?.some((m) => rec &&
+                spanEq(m.partner_start_mm, m.partner_end_mm,
+                  rec.start_mm, rec.end_mm)));
+            if (rec?.miters?.length || claimed) {
+              unfly(l, `the ogee miter record is unpaired: ${problem}`);
+              changed = true;
+            }
+          }
+        }
+        // Stripped partner strips the pair.
+        for (const { l, why } of [...strip]) {
+          if (l.operation !== "ogee") continue;
+          for (const partner of ogLayers) {
+            if (partner === l || partner.part !== l.part) continue;
+            if (strip.some((x) => x.l === partner)) continue;
+            const lRec = l.est?.ogee;
+            const pRec = partner.est?.ogee;
+            if (!lRec || !pRec) continue;
+            const linked =
+              (lRec.miters ?? []).some((m) => spanEq(
+                m.partner_start_mm, m.partner_end_mm,
+                pRec.start_mm, pRec.end_mm)) ||
+              (pRec.miters ?? []).some((m) => spanEq(
+                m.partner_start_mm, m.partner_end_mm,
+                lRec.start_mm, lRec.end_mm));
+            if (!linked) continue;
+            unfly(partner,
+              `adjacent miter partner layer ${l.layer} is not ` +
+              `flown: ${why}; the miter pair flies together or ` +
+              `not at all`);
+            changed = true;
+          }
+        }
       }
     }
     for (const { l, why } of strip) stripBottomEdge([l], () => why);

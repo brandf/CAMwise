@@ -456,11 +456,18 @@ describe("ogee miter corner e2e", () => {
   }, 300_000);
 
   test("bottom sheet: side-B both ogee < side-B profile, gcode+sim both setups clean", async () => {
+    // clamp_margin 52 + web 40: both ogee disc
+    // envelopes (dia 25.4, extended past the miter
+    // corner) must clear the corner registration
+    // holes, the neighbour part past the corner, and
+    // the fixture clamp west of the part — at the
+    // default margin/web they sit inside the envelopes
+    // and the pair strips/refuses by name (measured).
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
-      "320x175x20",
+        clamp_margin_mm: 52, web_min_mm: 40, ...FLY },
+      "340x200x20",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
