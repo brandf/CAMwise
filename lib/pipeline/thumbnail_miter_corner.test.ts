@@ -1,0 +1,667 @@
+// v428thumbnailmitercorner — adjacent thumbnail
+// edges mitered at a corner (Round 36 refill).
+//
+// Verify-first on base v4 c34a35a7 (probe, TMPDIR=
+// tmp-scratch, node_modules copied from bead-miter
+// sibling, never bun install; plate 120x70x20, south
+// + west top thumbnail width 12 height 8 ellipse
+// crown a10 b4 centre offset 12 height 4 shoulder 2
+// fillet R2 centre offset 0 height 2, modeled corner
+// material x>=f(h) and y>=f(h) with a diagonal miter
+// seam corner (0,0) -> (12,12)):
+// - adjacent top default off: FACING + PROFILE_THRU +
+//   POST-PROCESS router fillet R2 x2 faces + cnc_3d
+//   sculpted extrusion x2 + PROFILE OUTLINE DIFFERS
+//   25%; no thumbnail named. Adjacent bottom default
+//   off: FACING + PROFILE_THRU + post x2; no thumbnail
+//   named.
+// - adjacent top opt-in today: thumbnail_ambiguous
+//   x2, neither flown; south candidate full span
+//   (0,0)-(120,0) corner/corner, west candidate span
+//   (0,0.26)-(0,70) step/corner (fillet wire sampling
+//   misses the exact corner vertex where the two
+//   fillet surfaces intersect). Adjacent bottom
+//   opt-in: ambiguous x2, both candidates full spans
+//   corner/corner.
+// - mismatched west profile (width 10 height 7 crown
+//   a8 b3): south full span + west (0,1.73)-(0,70)
+//   step/corner, ambiguous x2 today.
+// - diagonal (non-perpendicular) SW edge + south:
+//   diagonal candidate not detected today (wall across
+//   is not a bbox-across extreme), south named partial
+//   step alone span (30,0)-(120,0).
+// - partial south span to x90 + west: ambiguous x2.
+// - adjacent + neighbour hole (20,11) D6: ambiguous.
+//
+// Slice shape (M2): existing thumbnail opt-in only
+// (default off byte-identical), recorded config/crib
+// thumbnail bit matching the measured profile only
+// (roundover/bead/cove/ogee/core-box/ball never
+// substituted). Two adjacent perpendicular thumbnail
+// spans sharing a corner with matching profiles are
+// measured from the solid (both spans to the shared
+// corner — exact fillet-face edge endpoints, never
+// wire-sample approximations — corner, seam end,
+// partner span/normal/profile, never assumed) and
+// flown as contour passes before profile; each pass
+// caps the corner square at its own profile so the
+// pair forms exactly the modeled miter (material
+// below the min profile surface), crown surface
+// preserved around the corner, each edge named. The
+// pair is atomic: mismatched profiles /
+// non-perpendicular / partial step / no tool /
+// tool mismatch / neighbour / clamp / tab /
+// registration collision / hostile or asymmetric
+// miter record refuse BOTH edges by name with
+// binding reason + remedy, census stands. Bottom
+// adjacent thumbnail flies side-B only in a ready
+// flip, mirrored; no-flip strip+name both, never
+// side A, does not originate a flip alone.
+// Single-edge thumbnail / plain ownership unchanged,
+// never double-flown. Sim declares exactly the
+// validated thumbnail volume from the measured
+// records incl. the corner square (union of both
+// bands: void above the min profile surface);
+// hostile record fails by name; undeclared corner
+// overcut still gouge/oopsie.
+//
+// E2E LEGS: top adjacent sheet both thumbnail
+// contours < profile, gcode verified, sim ok gouge 0
+// failed_probes 0 crown preserved at corner;
+// bottom adjacent sheet side-B both thumbnail <
+// side-B profile both setups; flag-off byte-identical
+// census; no-flip both stripped+named; hostile
+// record/moves/clamp/registration refuse by name.
+//
+// Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/thumbnail_miter_corner.test.ts
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  readdirSync, rmSync, writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
+import { classifyStep, type PartManifest } from "./classify.ts";
+import { jobDirFromPath } from "../model/job-store.ts";
+import { resolveConfig } from "../model/config-validate.ts";
+import {
+  cmdGcode, cmdGuides, cmdPlan, cmdSim, cmdToolpaths, type CmdCtx,
+} from "../app/commands.ts";
+import { simVerifyEnvelope } from "../execution/sim_verify.ts";
+import type { ShapeHandle } from "../kernel/index.ts";
+
+const REPO = join(import.meta.dir, "..", "..");
+const SCRATCH = join(REPO, "..", "tmp-scratch");
+const FIXTURE = join(REPO, "lib", "pipeline", "testdata", "guides-fixture");
+type Obj = Record<string, any>;
+
+let root = "";
+let home = "";
+const steps = new Map<string, string>();
+let kernel: Kernel;
+const teardown = createKernelTeardown();
+
+beforeAll(async () => {
+  mkdirSync(SCRATCH, { recursive: true });
+  root = mkdtempSync(join(SCRATCH, "thumbnailmiter-"));
+  home = join(root, "home");
+  mkdirSync(home, { recursive: true });
+  for (const f of ["machine.json", "clamps.json"]) {
+    copyFileSync(join(FIXTURE, f), join(home, f));
+  }
+  kernel = await createKernel();
+  const raw: Obj = kernel.raw as Obj;
+  const box = (
+    x0: number, y0: number, z0: number,
+    x1: number, y1: number, z1: number,
+  ) => raw.makeBoxFromCorners({ x: x0, y: y0, z: z0 }, { x: x1, y: y1, z: z1 });
+  const solid = (s: ShapeHandle) =>
+    raw.getSubShapes(s, "solid")[0] as ShapeHandle;
+  const cut = (a: ShapeHandle, b: ShapeHandle) => solid(raw.cut(a, b));
+  const cylZ = (cx: number, cy: number, z: number, r: number, h: number) =>
+    raw.translate(raw.makeCylinder(r, h), cx, cy, z);
+  const plate = () => box(0, 0, 0, 120, 70, 20);
+  // South top thumbnail cutter, span x in [xa,xb],
+  // profile crown a/b, fillet r, shoulder sh:
+  // width r+a, height r+sh+b, wall point z=20-height.
+  const southCutter = (
+    xa = -1, xb = 121, a = 10, b = 4, r = 2, sh = 2,
+  ): ShapeHandle => {
+    const W = r + a;
+    const wall = 20 - (r + sh + b);
+    const P = (y: number, z: number) => ({ x: xa, y, z });
+    const edges = [
+      raw.makeArcEdge(
+        P(0, wall),
+        P(r * Math.SQRT1_2, wall + r - r * Math.SQRT1_2),
+        P(r, wall + r)),
+      raw.makeLineEdge(P(r, wall + r), P(r, 20 - b)),
+      raw.makeEllipseArc(
+        { x: xa, y: W, z: 20 - b }, { x: 1, y: 0, z: 0 },
+        a, b, Math.PI / 2, Math.PI, { x: 0, y: 1, z: 0 }),
+      raw.makeLineEdge(P(W, 20), P(W, 21)),
+      raw.makeLineEdge(P(W, 21), P(-1, 21)),
+      raw.makeLineEdge(P(-1, 21), P(-1, wall)),
+      raw.makeLineEdge(P(-1, wall), P(0, wall)),
+    ];
+    return raw.extrude(raw.makeFace(raw.makeWire(edges)), xb - xa, 0, 0);
+  };
+  const rotZ = (s: ShapeHandle, deg: number, cx = 0, cy = 0) =>
+    raw.rotate(s,
+      { point: { x: cx, y: cy, z: 0 }, direction: { x: 0, y: 0, z: 1 } },
+      (deg * Math.PI) / 180);
+  const westCutter = (a = 10, b = 4, r = 2, sh = 2) =>
+    raw.translate(rotZ(southCutter(-1, 71, a, b, r, sh), -90), 0, 70, 0);
+  const southBottomCutter = (xa = -1, xb = 121): ShapeHandle => {
+    const P = (y: number, z: number) => ({ x: xa, y, z });
+    const edges = [
+      raw.makeArcEdge(P(0, 8), P(1.41421356, 7.41421356), P(2, 6)),
+      raw.makeLineEdge(P(2, 6), P(2, 4)),
+      raw.makeEllipseArc(
+        { x: xa, y: 12, z: 4 }, { x: 1, y: 0, z: 0 },
+        10, 4, Math.PI, (3 * Math.PI) / 2, { x: 0, y: 1, z: 0 }),
+      raw.makeLineEdge(P(12, 0), P(12, -1)),
+      raw.makeLineEdge(P(12, -1), P(-1, -1)),
+      raw.makeLineEdge(P(-1, -1), P(-1, 8)),
+      raw.makeLineEdge(P(-1, 8), P(0, 8)),
+    ];
+    return raw.extrude(raw.makeFace(raw.makeWire(edges)), xb - xa, 0, 0);
+  };
+  const westBottomCutter = () =>
+    raw.translate(rotZ(southBottomCutter(-1, 71), -90), 0, 70, 0);
+  const adjacentTop = () => cut(cut(plate(), southCutter()), westCutter());
+  const adjacentBottom = () =>
+    cut(cut(plate(), southBottomCutter()), westBottomCutter());
+  // West-local cutter (wall x=0, span +y, offset +x)
+  // for the diagonal fixture.
+  const westLocalCutter = (y1 = 43.43): ShapeHandle => {
+    const P = (x: number, z: number) => ({ x, y: -1, z });
+    const edges = [
+      raw.makeArcEdge(P(0, 12), P(1.41421356, 12.58578644), P(2, 14)),
+      raw.makeLineEdge(P(2, 14), P(2, 16)),
+      raw.makeEllipseArc(
+        { x: 12, y: -1, z: 16 }, { x: 0, y: 1, z: 0 },
+        10, 4, Math.PI, (3 * Math.PI) / 2, { x: 1, y: 0, z: 0 }),
+      raw.makeLineEdge(P(12, 20), P(12, 21)),
+      raw.makeLineEdge(P(12, 21), P(-1, 21)),
+      raw.makeLineEdge(P(-1, 21), P(-1, 12)),
+      raw.makeLineEdge(P(-1, 12), P(0, 12)),
+    ];
+    return raw.extrude(raw.makeFace(raw.makeWire(edges)), 0, y1 + 1, 0);
+  };
+  const variants: Record<string, () => ShapeHandle> = {
+    adjacentTop,
+    adjacentBottom,
+    singleTop: () => cut(plate(), southCutter()),
+    // Mismatched west profile width 10 height 7
+    // crown a8 b3 fillet R2 shoulder 2.
+    mismatch: () => cut(cut(plate(), southCutter()), westCutter(8, 3, 2, 2)),
+    partialCorner: () =>
+      cut(cut(plate(), southCutter(-1, 90)), westCutter()),
+    adjacentHole: () => cut(adjacentTop(), cylZ(20, 11, -1, 3, 22)),
+    // Bottom adjacent thumbnail + bottom pocket (flown
+    // side-B work whose flip exposes the bottom face).
+    adjacentBottomSheetPart: () =>
+      cut(adjacentBottom(), box(85, 30, -1, 110, 55, 4)),
+    // Non-perpendicular: diagonal SW edge (45 deg
+    // wall (30,0)-(0,30)) with the same thumbnail
+    // profile meeting the south edge at (30,0).
+    // West-local cutters rotated +45 deg about the
+    // origin and translated to the corner; SW
+    // triangle cut away.
+    diagonal: () => {
+      const rot = (s: ShapeHandle) => raw.translate(rotZ(s, 45), 30, 0, 0);
+      let p = cut(plate(), southCutter());
+      p = cut(p, rot(box(-40, -1, -1, 0, 44, 21)));
+      p = cut(p, rot(westLocalCutter()));
+      return p;
+    },
+    plain: () => box(0, 0, 0, 50, 40, 20),
+  };
+  for (const [name, build] of Object.entries(variants)) {
+    const step = join(root, `${name}.step`);
+    writeFileSync(step, raw.exportStep(build()));
+    steps.set(name, step);
+  }
+  const load = (p: string) => {
+    const bytes = readFileSync(p);
+    return kernel.importStep(
+      bytes.buffer.slice(
+        bytes.byteOffset, bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer,
+    );
+  };
+  const main = load(steps.get("adjacentBottomSheetPart")!);
+  const plain = load(steps.get("plain")!);
+  const sheet = join(root, "sheetBottom.step");
+  writeFileSync(sheet, kernel.exportStep(kernel.raw.makeCompound([
+    main, kernel.translate(plain, 150, 10, 0),
+  ])));
+  steps.set("sheetBottom", sheet);
+}, 180_000);
+
+afterAll(() => {
+  teardown.dispose(kernel);
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+let clsSeq = 0;
+async function classify(
+  name: string,
+  configFile?: Obj,
+): Promise<{ man: PartManifest; dxfs: Map<string, unknown[]> }> {
+  const dir = join(root, `cls-${name}-${clsSeq++}`);
+  mkdirSync(dir, { recursive: true });
+  const res = await teardown.track(
+    classifyStep(
+      kernel,
+      steps.get(name)!,
+      resolveConfig({ configFile: configFile as never }),
+      jobDirFromPath(dir),
+      { mode: "check" },
+    ),
+  );
+  return { man: res.parts[0]!, dxfs: res.dxfs[0]! as Map<string, unknown[]> };
+}
+
+const thLayers = (man: PartManifest) =>
+  man.layers.filter((l) => l.operation === "thumbnail") as Obj[];
+const flagWith = (man: PartManifest, token: string) =>
+  man.flags.find((f) => f.includes(token));
+const BIT = {
+  dia_mm: 31.75, profile_width_mm: 12, profile_height_mm: 8,
+  crown_a_mm: 10, crown_b_mm: 4, fillet_radius_mm: 2,
+};
+const FLY = { thumbnail: { fly: true, ...BIT } };
+
+describe("thumbnail miter corner detection (v428thumbnailmitercorner)", () => {
+  test("default off: adjacent top+bottom census byte-identical, no thumbnail named", async () => {
+    const top = await classify("adjacentTop");
+    expect(top.man.layers.map((l) => l.layer)).toEqual([
+      "FACING", "PROFILE_THRU",
+    ]);
+    expect(thLayers(top.man)).toEqual([]);
+    expect(top.man.flags.some((f) => f.includes("thumbnail"))).toBe(false);
+    expect(flagWith(top.man, "POST-PROCESS")).toBeDefined();
+    const prof = top.man.layers.find(
+      (l) => l.layer === "PROFILE_THRU") as Obj;
+    expect(prof.est.bbox_mm).toEqual([0, 0, 120, 70]);
+    const bottom = await classify("adjacentBottom");
+    expect(bottom.man.layers.map((l) => l.layer)).toEqual([
+      "FACING", "PROFILE_THRU",
+    ]);
+    expect(thLayers(bottom.man)).toEqual([]);
+    expect(bottom.man.flags.some((f) => f.includes("thumbnail"))).toBe(false);
+    expect(flagWith(bottom.man, "POST-PROCESS")).toBeDefined();
+  }, 120_000);
+
+  test("opt-in adjacent top: both edges measured to shared miter corner, post consumed", async () => {
+    const { man, dxfs } = await classify("adjacentTop", FLY);
+    const th = thLayers(man);
+    expect(th.length).toBe(2);
+    expect(new Set(th.map((l) => l.layer)).size).toBe(2);
+    const south = th.find((l) => l.est.thumbnail.span_length_mm > 100)!;
+    const west = th.find((l) => l.est.thumbnail.span_length_mm < 100)!;
+    expect(south.est.thumbnail.start_mm).toEqual([0, 0]);
+    expect(south.est.thumbnail.end_mm).toEqual([120, 0]);
+    expect(south.est.thumbnail.termination).toEqual(["corner", "corner"]);
+    expect(south.est.thumbnail.span_length_mm).toBeCloseTo(120, 3);
+    expect(west.est.thumbnail.start_mm).toEqual([0, 0]);
+    expect(west.est.thumbnail.end_mm).toEqual([0, 70]);
+    expect(west.est.thumbnail.termination).toEqual(["corner", "corner"]);
+    expect(west.est.thumbnail.span_length_mm).toBeCloseTo(70, 3);
+    for (const l of th) {
+      const rec = l.est.thumbnail;
+      expect(rec.width_mm).toBeCloseTo(12, 3);
+      expect(rec.height_mm).toBeCloseTo(8, 3);
+      expect(rec.crown_a_mm).toBeCloseTo(10, 3);
+      expect(rec.crown_b_mm).toBeCloseTo(4, 3);
+      expect(rec.crown_centre_mm[0]).toBeCloseTo(12, 3);
+      expect(rec.crown_centre_mm[1]).toBeCloseTo(4, 3);
+      expect(rec.fillet_radius_mm).toBeCloseTo(2, 3);
+      expect(rec.fillet_centre_mm[0]).toBeCloseTo(0, 3);
+      expect(rec.fillet_centre_mm[1]).toBeCloseTo(2, 3);
+      expect(rec.shoulder_mm).toBeCloseTo(2, 3);
+      expect(rec.edge).toBeUndefined();
+      expect(rec.miters.length).toBe(1);
+      expect(rec.miters[0].corner_mm).toEqual([0, 0]);
+      expect(rec.miters[0].seam_end_mm).toEqual([12, 12]);
+      expect(rec.miters[0].partner_width_mm).toBeCloseTo(12, 3);
+      expect(rec.miters[0].partner_height_mm).toBeCloseTo(8, 3);
+      expect(rec.miters[0].partner_crown_a_mm).toBeCloseTo(10, 3);
+      expect(rec.miters[0].partner_crown_b_mm).toBeCloseTo(4, 3);
+      expect(rec.miters[0].partner_fillet_radius_mm).toBeCloseTo(2, 3);
+      expect(dxfs.has(l.layer)).toBe(true);
+    }
+    expect(south.est.thumbnail.miters[0].partner_start_mm).toEqual([0, 0]);
+    expect(south.est.thumbnail.miters[0].partner_end_mm).toEqual([0, 70]);
+    expect(west.est.thumbnail.miters[0].partner_start_mm).toEqual([0, 0]);
+    expect(west.est.thumbnail.miters[0].partner_end_mm).toEqual([120, 0]);
+    const prof = man.layers.find((l) => l.layer === "PROFILE_THRU") as Obj;
+    expect(prof.est.bbox_mm).toEqual([0, 0, 120, 70]);
+    const detected = man.flags.filter(
+      (f) => f.includes("thumbnail_detected"));
+    expect(detected.length).toBe(2);
+    for (const f of detected) {
+      expect(f.toLowerCase()).toContain("miter");
+      expect(f).toContain("(0.00,0.00)");
+    }
+    expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
+    expect(flagWith(man, "thumbnail_not_flown")).toBeUndefined();
+    expect(flagWith(man, "thumbnail_ambiguous")).toBeUndefined();
+  }, 60_000);
+
+  test("opt-in adjacent bottom: both SIDE_B measured mitered, post consumed", async () => {
+    const { man } = await classify("adjacentBottom", FLY);
+    const th = thLayers(man);
+    expect(th.length).toBe(2);
+    for (const l of th) {
+      expect(l.layer).toContain("THUMBNAIL_SIDE_B");
+      expect(l.est.thumbnail.edge).toBe("bottom");
+      expect(l.est.thumbnail.miters.length).toBe(1);
+      expect(l.est.thumbnail.miters[0].corner_mm).toEqual([0, 0]);
+      expect(l.est.thumbnail.miters[0].seam_end_mm).toEqual([12, 12]);
+    }
+    const detected = man.flags.filter(
+      (f) => f.includes("thumbnail_detected"));
+    expect(detected.length).toBe(2);
+    for (const f of detected) {
+      expect(f.toLowerCase()).toContain("bottom");
+      expect(f.toLowerCase()).toContain("side-b");
+      expect(f.toLowerCase()).toContain("miter");
+    }
+    expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
+  }, 60_000);
+
+  test("hostile classify: mismatch/non-perpendicular/partial/neighbour/no-tool pair-atomic named, census stands", async () => {
+    const cases: [string, Obj, RegExp][] = [
+      ["mismatch", FLY, /mismatch|profile/],
+      ["diagonal", FLY, /non-perpendicular|perpendicular/],
+      ["partialCorner", FLY, /partial|step/],
+      ["adjacentHole", FLY, /neighbour|hole|clearance/],
+      ["adjacentTop", { thumbnail: { fly: true } },
+        /tool|crib|thumbnail bit/],
+      ["adjacentTop",
+        { thumbnail: { fly: true, ...BIT, profile_width_mm: 11 } },
+        /width|profile|mismatch/],
+    ];
+    for (const [name, cfg, re] of cases) {
+      const { man } = await classify(name, cfg);
+      expect(thLayers(man).length).toBe(0);
+      const flags = man.flags.filter((f) =>
+        f.includes("thumbnail_not_flown") ||
+        f.includes("thumbnail_ambiguous"));
+      if (flags.length !== 2) {
+        throw new Error(
+          `hostile case ${name}: expected 2 pair-atomic flags, got ` +
+          `${flags.length}; flags: ${man.flags.join(" | ")}`,
+        );
+      }
+      for (const flag of flags) {
+        expect(flag.toLowerCase()).toMatch(re);
+        expect(flag.toLowerCase()).toMatch(
+          /remedy|record|remodel|move|hand|router/,
+        );
+      }
+    }
+  }, 600_000);
+
+  test("controls: single-edge thumbnail unchanged no miter; plain unchanged", async () => {
+    const single = await classify("singleTop", FLY);
+    expect(thLayers(single.man).length).toBe(1);
+    expect(thLayers(single.man)[0]!.est.thumbnail.miters).toBeUndefined();
+    expect(
+      single.man.flags.filter(
+        (f) => f.includes("thumbnail_detected")).length,
+    ).toBe(1);
+    const plain = await classify("plain", FLY);
+    expect(thLayers(plain.man)).toEqual([]);
+    expect(plain.man.flags.some((f) => f.includes("thumbnail"))).toBe(false);
+  }, 120_000);
+});
+
+describe("thumbnail miter corner e2e", () => {
+  async function runJob(name: string, step: string, cfg: Obj, material?: string) {
+    const cfgPath = join(root, `${name}-config.json`);
+    writeFileSync(cfgPath, JSON.stringify(cfg));
+    const out = join(root, name);
+    const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
+    await cmdPlan(ctx, {
+      step, out, mode: "full", ...(material ? { material } : {}),
+    });
+    return { out, ctx };
+  }
+  const readJob = (dir: string) =>
+    JSON.parse(readFileSync(join(dir, "job.json"), "utf-8")) as Obj;
+  const chosen = (job: Obj) =>
+    job.tool_plan.plans.find((p: Obj) => p.id === job.tool_plan.chosen);
+
+  test("top sheet: both thumbnail contours < profile, gcode+sim clean crown preserved at corner; flag-off none", async () => {
+    const on = await runJob(
+      "e2e-top", steps.get("adjacentTop")!,
+      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+    );
+    await cmdToolpaths(on.ctx, { job_dir: on.out });
+    const job = readJob(on.out);
+    const planTh = chosen(job).layers.filter(
+      (l: Obj) => l.operation === "thumbnail");
+    expect(planTh.length).toBe(2);
+    for (const l of planTh) {
+      expect(l.kind).toBe("thumbnail");
+      expect(l.note.toLowerCase()).toContain("thumbnail");
+    }
+    const ops = job.toolpaths.operations as Obj[];
+    const thIdx = ops.map((o, i) => o.operation === "thumbnail" ? i : -1)
+      .filter((i) => i >= 0);
+    const profIdx = ops.findIndex((o) => o.operation === "profile");
+    expect(thIdx.length).toBe(2);
+    expect(profIdx).toBeGreaterThan(Math.max(...thIdx));
+    for (const i of thIdx) {
+      expect(ops[i]!.notes.join(" ").toLowerCase()).toContain("miter");
+      const feeds = (ops[i]!.moves as Obj[]).filter((m) => m.t === "feed");
+      const tipFeeds = feeds.filter((m) => Math.abs(m.z - 12) < 0.01);
+      expect(tipFeeds.length).toBeGreaterThanOrEqual(2);
+      const extent = Math.max(
+        Math.max(...tipFeeds.map((m) => m.x)) -
+          Math.min(...tipFeeds.map((m) => m.x)),
+        Math.max(...tipFeeds.map((m) => m.y)) -
+          Math.min(...tipFeeds.map((m) => m.y)),
+      );
+      expect(extent).toBeGreaterThanOrEqual(70);
+    }
+
+    await cmdSim(on.ctx, { job_dir: on.out, verify: true });
+    await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm" });
+    await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
+    const sim = simVerifyEnvelope(on.out) as Obj;
+    console.log(
+      `thumbnail miter top e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
+      `failed_probes ${sim.counts?.failed_probes} ` +
+      `extra ${sim.validation?.parts?.[0]?.extra_volume_mm3} ` +
+      `oopsie ${sim.validation?.parts?.[0]?.oopsie_volume_mm3}`,
+    );
+    expect(sim.ok).toBe(true);
+    expect(sim.global.gouge_columns).toBe(0);
+    expect(sim.counts.failed_probes).toBe(0);
+    expect(sim.validation.parts[0].oopsie_volume_mm3).toBe(0);
+    expect(sim.validation.parts[0].extra_volume_mm3).toBeLessThan(5);
+
+    const off = await runJob(
+      "e2e-off", steps.get("adjacentTop")!,
+      { toolplan: { tool_change_seconds: 120 } },
+    );
+    const offJob = readJob(off.out);
+    expect(offJob.layers.some(
+      (l: Obj) => l.operation === "thumbnail")).toBe(false);
+    expect(offJob.flags.some(
+      (f: string) => f.includes("thumbnail"))).toBe(false);
+  }, 300_000);
+
+  test("bottom sheet: side-B both thumbnail < side-B profile, gcode+sim both setups clean", async () => {
+    // clamp_margin 60 + web 40: both thumbnail disc
+    // envelopes (dia 31.75, extended past the miter
+    // corner) must clear the corner registration
+    // holes, the neighbour part past the corner, and
+    // the fixture clamp west of the part — at the
+    // default margin/web they sit inside the envelopes
+    // and the pair strips/refuses by name (measured
+    // on bead miter).
+    const { out, ctx } = await runJob(
+      "e2e-bottom", steps.get("sheetBottom")!,
+      { toolplan: { tool_change_seconds: 120 },
+        clamp_margin_mm: 60, web_min_mm: 40, ...FLY },
+      "360x220x20",
+    );
+    await cmdGuides(ctx, { job_dir: out });
+    await cmdToolpaths(ctx, { job_dir: out });
+    const job = readJob(out);
+    const planTh = chosen(job).layers.filter(
+      (l: Obj) => l.operation === "thumbnail");
+    if (planTh.length !== 2) {
+      console.log("thumbnail miter bottom flags: " + job.flags.filter(
+        (f: string) => /thumbnail|SIDE-B/i.test(f)).join(" | "));
+    }
+    expect(planTh.length).toBe(2);
+    for (const l of planTh) expect(l.side).toBe("B");
+    const ops = job.toolpaths.operations as Obj[];
+    const thIdx = ops.map((o, i) => o.operation === "thumbnail" ? i : -1)
+      .filter((i) => i >= 0);
+    expect(thIdx.length).toBe(2);
+    for (const i of thIdx) expect(ops[i]!.side).toBe("B");
+    const profIdx = ops.findIndex(
+      (o) => o.operation === "profile" && o.side === "B" &&
+        o.layer.startsWith(planTh[0].layer.split("__")[0]),
+    );
+    expect(profIdx).toBeGreaterThan(Math.max(...thIdx));
+    expect(job.flags.some(
+      (f: string) => f.includes("thumbnail_not_flown"))).toBe(false);
+
+    await cmdSim(ctx, { job_dir: out, verify: true });
+    await cmdGcode(ctx, { job_dir: out, post: "masso-mm" });
+    await cmdGcode(ctx, { job_dir: out, post: "masso-mm", verify: true });
+    const gcodeFiles = readdirSync(join(out, "gcode"));
+    expect(gcodeFiles.some((f) => f.includes("side-b"))).toBe(true);
+    expect(gcodeFiles.some((f) => f.includes("side-a"))).toBe(true);
+    const sim = simVerifyEnvelope(out) as Obj;
+    console.log(
+      `thumbnail miter bottom e2e: sim ok ${sim.ok} gouge ${sim.global?.gouge_columns} ` +
+      `failed_probes ${sim.counts?.failed_probes} ` +
+      `side_b ${(sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict} ` +
+      `extra ${sim.validation?.parts?.map((p: Obj) => p.extra_volume_mm3).join("/")} ` +
+      `oopsie ${sim.validation?.parts?.map((p: Obj) => p.oopsie_volume_mm3).join("/")}`,
+    );
+    expect(sim.ok).toBe(true);
+    expect(sim.global.gouge_columns).toBe(0);
+    expect(sim.counts.failed_probes).toBe(0);
+    expect((sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict).toBe("pass");
+  }, 300_000);
+
+  test("hostile no flip: bottom adjacent both stripped + named, no thumbnail cut", async () => {
+    const { out, ctx } = await runJob(
+      "e2e-noflip", steps.get("adjacentBottom")!,
+      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+    );
+    const job = readJob(out);
+    const flags = (job.flags as string[]).filter((f) =>
+      f.includes("thumbnail_not_flown"));
+    expect(flags.length).toBe(2);
+    for (const f of flags) expect(f.toLowerCase()).toMatch(/flip|side-b/);
+    expect(job.layers.some(
+      (l: Obj) => l.operation === "thumbnail")).toBe(false);
+    await cmdToolpaths(ctx, { job_dir: out });
+    const after = readJob(out);
+    expect(after.toolpaths.operations.some(
+      (o: Obj) => o.operation === "thumbnail")).toBe(false);
+    expect(existsSync(join(out, "job.json"))).toBe(true);
+  }, 300_000);
+
+  test("hostile registration: bottom adjacent default margin both stripped + named", async () => {
+    const { out } = await runJob(
+      "e2e-registration", steps.get("sheetBottom")!,
+      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      "320x175x20",
+    );
+    const job = readJob(out);
+    expect(job.layers.some(
+      (l: Obj) => l.operation === "thumbnail")).toBe(false);
+    const flags = (job.flags as string[]).filter((f) =>
+      f.includes("thumbnail_not_flown"));
+    expect(flags.length).toBeGreaterThanOrEqual(2);
+    expect(flags.join(" ").toLowerCase()).toMatch(
+      /registration|envelope|flip|side-b|stock|margin/,
+    );
+  }, 300_000);
+
+  test("hostile miter record + corner-cut moves: generator/sim fail by name, undeclared overcut gouge/oopsie", async () => {
+    const { out, ctx } = await runJob(
+      "e2e-hostile", steps.get("adjacentTop")!,
+      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+    );
+    await cmdToolpaths(ctx, { job_dir: out });
+    const jobPath = join(out, "job.json");
+    const pristine = readFileSync(jobPath, "utf-8");
+
+    const crownCut = JSON.parse(pristine) as Obj;
+    for (const o of crownCut.toolpaths.operations) {
+      if (o.operation !== "thumbnail") continue;
+      for (const m of o.moves) if (m.t === "feed" && m.z < 21) m.y += 3;
+    }
+    writeFileSync(jobPath, JSON.stringify(crownCut));
+    const simCut = simVerifyEnvelope(out) as Obj;
+    expect(simCut.ok).toBe(false);
+    expect(
+      (simCut.global?.gouge_columns ?? 0) > 0 ||
+      JSON.stringify(simCut).toLowerCase().includes("oopsie"),
+    ).toBe(true);
+
+    const patches: ((rec: Obj) => void)[] = [
+      (rec) => { rec.miters[0].corner_mm = [5, 0]; },
+      (rec) => { rec.miters[0].seam_end_mm = [6, 6]; },
+      (rec) => { rec.miters[0].partner_width_mm = 10; },
+      (rec) => { rec.miters[0].partner_crown_a_mm = 8; },
+      (rec) => { rec.miters[0].partner_crown_b_mm = 3; },
+      (rec) => { rec.miters[0].partner_fillet_radius_mm = 3; },
+      (rec) => { rec.miters[0].partner_normal_mm = [-0.707, -0.707]; },
+      (rec) => { rec.miters[0].partner_start_mm = [0, 10]; },
+      (rec) => { delete rec.miters; },
+    ];
+    for (const patch of patches) {
+      const hostile = JSON.parse(pristine) as Obj;
+      patch(hostile.layers.find((l: Obj) => l.operation === "thumbnail")
+        .est.thumbnail);
+      writeFileSync(jobPath, JSON.stringify(hostile));
+      await expect(cmdToolpaths(ctx, { job_dir: out }))
+        .rejects.toThrow(/thumbnail/);
+      const sim = simVerifyEnvelope(out) as Obj;
+      expect(sim.ok).toBe(false);
+      expect(JSON.stringify(sim)).toContain("thumbnail");
+    }
+    writeFileSync(jobPath, pristine);
+  }, 300_000);
+
+  test("clamp in miter corner band: generator refuses by name, nothing silently cut", async () => {
+    const { out, ctx } = await runJob(
+      "e2e-clamp", steps.get("adjacentTop")!,
+      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+    );
+    const jobPath = join(out, "job.json");
+    const job = readJob(out);
+    const th = job.layers.filter((l: Obj) => l.operation === "thumbnail");
+    expect(th.length).toBe(2);
+    const south = th.find(
+      (l: Obj) => l.est.thumbnail.span_length_mm > 100);
+    const [cx, cy] = south.centres[0];
+    // Miter corner in sheet coords from the south
+    // span centre, clamp centred in the corner square.
+    job.workholding = {
+      clamps: [{
+        clamp_id: "TESTCLAMP", x_mm: cx - 60 + 6, y_mm: cy + 6,
+        footprint_mm: [20, 12],
+      }],
+    };
+    writeFileSync(jobPath, JSON.stringify(job));
+    await expect(cmdToolpaths(ctx, { job_dir: out }))
+      .rejects.toThrow(/thumbnail.*clamp|clamp.*thumbnail/i);
+  }, 300_000);
+});
