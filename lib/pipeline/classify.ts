@@ -159,7 +159,7 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord } from "../model/index.ts";
 import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
@@ -16230,9 +16230,16 @@ async function classifySolid(
   // matches the measured curve (tool data never
   // invented, roundover/ogee/core-box bits never
   // silently substituted). A bottom cove flies only
-  // side-B in a ready flip. No tool / profile mismatch
-  // / partial step span / adjacent perpendicular cove
-  // corner / neighbour clearance are named
+  // side-B in a ready flip. Adjacent perpendicular
+  // cove edges with matching profiles sharing a
+  // corner miter (v428covemitercorner): both spans
+  // measure to the shared corner, both contour
+  // passes fly before profile and cap the corner
+  // square at their own profile (the modeled miter
+  // surface), pair-atomic. No tool / profile
+  // mismatch (incl. mismatched profiles at a corner)
+  // / non-perpendicular adjacent edge / partial step
+  // span / neighbour clearance are named
   // cove_not_flown / cove_ambiguous with the binding
   // reason + remedy and the census artifacts stand —
   // never guessed. The single concave arc to the wall
@@ -16374,7 +16381,37 @@ async function classifySolid(
         }
       }
       const wallBoundary = s > 0 ? solidAcross0 : solidAcross1;
-      if (Math.abs(bAcross - wallBoundary) > 0.15) continue;
+      // Wall point on the solid boundary: a bbox-across
+      // extreme (axis-aligned edge) or a vertical wall
+      // plane at the wall across whose face-adjacent
+      // edge is the wall point (diagonal edge — its
+      // wall across is no bbox extreme; an ogee
+      // concave arc ends at its inflection with no
+      // wall plane there and a fluting channel wall
+      // stops above the arc bottom, so neither gains
+      // a candidate here).
+      const outward: [number, number] = [-s * vx, -s * vy];
+      const wallPlane = faces.some((f) => {
+        if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+          return false;
+        }
+        if (f.normal.x * outward[0] + f.normal.y * outward[1] < 0.98) {
+          return false;
+        }
+        if (Math.abs(f.center.x * vx + f.center.y * vy - bAcross) >
+            0.15) return false;
+        const zAdjacent = atTop
+          ? Math.abs(f.bbox.zmax - bZ) <= 0.15 &&
+            f.bbox.zmin < bZ - 0.5
+          : Math.abs(f.bbox.zmin - bZ) <= 0.15 &&
+            f.bbox.zmax > bZ + 0.5;
+        if (!zAdjacent) return false;
+        const alongC = f.center.x * g.ux + f.center.y * g.uy;
+        return alongC >= g.along0 - 1 && alongC <= g.along1 + 1;
+      });
+      if (Math.abs(bAcross - wallBoundary) > 0.15 && !wallPlane) {
+        continue;
+      }
       const centre: [number, number] = [
         pyRound(s * (g.centreAcross - bAcross), 3) + 0,
         pyRound(atTop ? g.axisZ - bZ : bZ - g.axisZ, 3) + 0,
@@ -16386,9 +16423,36 @@ async function classifySolid(
         pyRound(g.ux * along + vx * across, 3) + 0,
         pyRound(g.uy * along + vy * across, 3) + 0,
       ];
-      const termAt = (along: number): "corner" | "step" =>
-        Math.abs(along - solidAlong0) <= 0.15 ||
-          Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+      const termAt = (along: number): "corner" | "step" => {
+        if (Math.abs(along - solidAlong0) <= 0.15 ||
+            Math.abs(along - solidAlong1) <= 0.15) return "corner";
+        // Diagonal edge: a span endpoint lying in
+        // another vertical wall plane (the adjacent
+        // edge's wall) is a corner, not a step.
+        const pt = ptAt(along, bAcross);
+        const onOtherWall = faces.some((f) => {
+          if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.05) {
+            return false;
+          }
+          if (Math.abs(f.normal.x * outward[0] +
+              f.normal.y * outward[1]) > 0.98) return false;
+          const dist = Math.abs(
+            (pt[0] - f.center.x) * f.normal.x +
+            (pt[1] - f.center.y) * f.normal.y);
+          return dist <= 0.15 &&
+            pt[0] >= f.bbox.xmin - 0.15 &&
+            pt[0] <= f.bbox.xmax + 0.15 &&
+            pt[1] >= f.bbox.ymin - 0.15 &&
+            pt[1] <= f.bbox.ymax + 0.15 &&
+            bZ >= f.bbox.zmin - 0.15 && bZ <= f.bbox.zmax + 0.15 &&
+            // The adjacent wall extends away from the
+            // face past the wall point; a partial step
+            // end face extends toward the face instead.
+            (atTop ? f.bbox.zmax <= bZ + 0.15
+              : f.bbox.zmin >= bZ - 0.15);
+        });
+        return onOtherWall ? "corner" : "step";
+      };
       cvCands.push({
         edge,
         ux: g.ux, uy: g.uy,
@@ -16418,6 +16482,299 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
+    // ---- adjacent miter pairing (v428covemiter-
+    // corner): pair-atomic. Adjacent candidates (same
+    // face, non-parallel, spans near) miter only when
+    // perpendicular, profiles match, the wall lines
+    // meet at a shared corner that is a measured span
+    // endpoint of each (the concave arc reaches the
+    // corner along the wall point; a span stopping
+    // short is a partial step into a sharp remainder,
+    // never extended), and the corner quadrant is
+    // convex. Any other adjacency refuses BOTH edges
+    // by name. A refusal of either partner for any
+    // reason (partial step, no/mismatched tool,
+    // neighbour clearance) refuses the pair — one
+    // pass alone cannot form the miter.
+    interface CvMiterPlan {
+      partner: CvCand;
+      corner: [number, number];
+      endIdx: 0 | 1;
+    }
+    const cvMiterPlans = new Map<CvCand, CvMiterPlan[]>();
+    const cvRefused = new Map<
+      CvCand, { kind: "ambiguous" | "not_flown"; why: string }
+    >();
+    const cvRefuse = (
+      cand: CvCand, kind: "ambiguous" | "not_flown", why: string,
+    ): void => {
+      if (!cvRefused.has(cand)) cvRefused.set(cand, { kind, why });
+    };
+    const cvSpanText = (cand: CvCand): string =>
+      `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+      `(${fmt(cand.end[0])},${fmt(cand.end[1])}) profile width ` +
+      `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+      `concave R${fmt(cand.radius)} mm`;
+    for (let i = 0; i < cvCands.length; i++) {
+      for (let j = i + 1; j < cvCands.length; j++) {
+        const a = cvCands[i]!;
+        const b = cvCands[j]!;
+        if (a.edge !== b.edge) continue;
+        const dot = a.ux * b.ux + a.uy * b.uy;
+        if (Math.abs(dot) > 0.999) continue; // parallel
+        const near = Math.min(
+          cvSegDist(a.start, a.end, b.start[0], b.start[1]),
+          cvSegDist(a.start, a.end, b.end[0], b.end[1]),
+          cvSegDist(b.start, b.end, a.start[0], a.start[1]),
+          cvSegDist(b.start, b.end, a.end[0], a.end[1]),
+        );
+        if (near >= Math.max(a.width, b.width)) continue;
+        const pairRefuse = (
+          kind: "ambiguous" | "not_flown", why: string,
+        ): void => {
+          cvRefuse(a, kind,
+            `adjacent cove edge ${cvSpanText(b)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+          cvRefuse(b, kind,
+            `adjacent cove edge ${cvSpanText(a)} meets this ` +
+            `edge at a corner — ${why}; neither edge of the ` +
+            `adjacent pair is flown (named, not guessed)`);
+        };
+        if (Math.abs(dot) > 0.02) {
+          pairRefuse("ambiguous",
+            `the adjacent edges are non-perpendicular ` +
+            `(span directions ${fmt(a.ux)},${fmt(a.uy)} and ` +
+            `${fmt(b.ux)},${fmt(b.uy)}) and only a perpendicular ` +
+            `adjacent cove corner miters without overcutting ` +
+            `the neighbour band`);
+          continue;
+        }
+        if (Math.abs(a.width - b.width) > cvTol ||
+            Math.abs(a.height - b.height) > cvTol ||
+            Math.abs(a.radius - b.radius) > cvTol ||
+            Math.abs(a.centre[0] - b.centre[0]) > cvTol ||
+            Math.abs(a.centre[1] - b.centre[1]) > cvTol) {
+          pairRefuse("ambiguous",
+            `mismatched cove profiles at the corner (width ` +
+            `${fmt(a.width)}/${fmt(b.width)} mm height ` +
+            `${fmt(a.height)}/${fmt(b.height)} mm concave ` +
+            `R${fmt(a.radius)}/R${fmt(b.radius)} mm) — ` +
+            `mismatched profiles cannot miter, either contour ` +
+            `pass would overcut the neighbour band; remodel ` +
+            `both edges to one profile`);
+          continue;
+        }
+        // Shared corner: wall-line intersection, at a
+        // measured span endpoint of each candidate.
+        const cross = a.ux * b.uy - a.uy * b.ux;
+        const qpx = b.start[0] - a.start[0];
+        const qpy = b.start[1] - a.start[1];
+        const tA = (qpx * b.uy - qpy * b.ux) / cross;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * tA, 3) + 0,
+          pyRound(a.start[1] + a.uy * tA, 3) + 0,
+        ];
+        const endOf = (
+          cand: CvCand,
+        ): { endIdx: 0 | 1; ext: number } | null => {
+          const t = (corner[0] - cand.start[0]) * cand.ux +
+            (corner[1] - cand.start[1]) * cand.uy;
+          if (t < -0.15) return { endIdx: 0, ext: -t };
+          if (t > cand.span + 0.15) {
+            return { endIdx: 1, ext: t - cand.span };
+          }
+          if (t <= 0.15) return { endIdx: 0, ext: 0 };
+          if (t >= cand.span - 0.15) return { endIdx: 1, ext: 0 };
+          return null;
+        };
+        const endA = endOf(a);
+        const endB = endOf(b);
+        if (!endA || !endB || endA.ext > 0.15 || endB.ext > 0.15) {
+          pairRefuse("not_flown",
+            `partial cove span at the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}): a span ` +
+            `stops short of the shared corner (step ` +
+            `termination into a sharp remainder, not a ` +
+            `mitered concave arc reaching the corner) — ` +
+            `the form-bit envelope would overcut the ` +
+            `remainder`);
+          continue;
+        }
+        // Convex quadrant: each inward runs along the
+        // partner span away from the corner.
+        const dirFrom = (
+          cand: CvCand, endIdx: 0 | 1,
+        ): [number, number] => endIdx === 0
+          ? [cand.ux, cand.uy] : [-cand.ux, -cand.uy];
+        const dA = dirFrom(a, endA.endIdx);
+        const dB = dirFrom(b, endB.endIdx);
+        if ((-b.normal[0]) * dA[0] + (-b.normal[1]) * dA[1] < 0.98 ||
+            (-a.normal[0]) * dB[0] + (-a.normal[1]) * dB[1] < 0.98) {
+          pairRefuse("ambiguous",
+            `the adjacent spans do not leave the corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) into a convex ` +
+            `material quadrant — no measured miter corner`);
+          continue;
+        }
+        const plansA = cvMiterPlans.get(a) ?? [];
+        const plansB = cvMiterPlans.get(b) ?? [];
+        if (plansA.some((p) => p.endIdx === endA.endIdx) ||
+            plansB.some((p) => p.endIdx === endB.endIdx)) {
+          pairRefuse("ambiguous",
+            `two adjacent cove partners claim the same corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) endpoint — ` +
+            `ambiguous miter, neither pair is flown`);
+          continue;
+        }
+        plansA.push({ partner: b, corner, endIdx: endA.endIdx });
+        plansB.push({ partner: a, corner, endIdx: endB.endIdx });
+        cvMiterPlans.set(a, plansA);
+        cvMiterPlans.set(b, plansB);
+      }
+    }
+    // Recorded tool per candidate: config cove bit
+    // wins, else a crib cove bit. Roundover/ogee/
+    // core-box bits never substitute.
+    const cvToolFor = (
+      cand: CvCand,
+    ): { tool: CoveBitRecord; source: string } | null => {
+      if (cvCfg.dia_mm !== undefined) {
+        return {
+          tool: {
+            dia_mm: cvCfg.dia_mm,
+            profile_width_mm: cvCfg.profile_width_mm!,
+            profile_height_mm: cvCfg.profile_height_mm!,
+            radius_mm: cvCfg.radius_mm!,
+          },
+          source: "config cove bit",
+        };
+      }
+      const cribCv = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "cove")
+        .sort((x, y) => x.id.localeCompare(y.id));
+      const match = cribCv.find((t) =>
+        Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+          COVE_MATCH_TOL_MM &&
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          COVE_MATCH_TOL_MM &&
+        Math.abs((t.radius_mm ?? -1) - cand.radius) <=
+          COVE_MATCH_TOL_MM);
+      const chosen = match ?? cribCv[0];
+      if (!chosen) return null;
+      return {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          radius_mm: chosen.radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      };
+    };
+    const cvRecordFor = (
+      cand: CvCand, tool: CoveBitRecord, source: string,
+    ): CoveEdgeRecord => {
+      const plans = cvMiterPlans.get(cand) ?? [];
+      const miters: CoveMiterRecord[] = plans.map((p) => ({
+        corner_mm: p.corner,
+        seam_end_mm: [
+          pyRound(p.corner[0] - cand.normal[0] * cand.width -
+            p.partner.normal[0] * p.partner.width, 3) + 0,
+          pyRound(p.corner[1] - cand.normal[1] * cand.width -
+            p.partner.normal[1] * p.partner.width, 3) + 0,
+        ],
+        partner_start_mm: p.partner.start,
+        partner_end_mm: p.partner.end,
+        partner_normal_mm: p.partner.normal,
+        partner_width_mm: p.partner.width,
+        partner_height_mm: p.partner.height,
+        partner_radius_mm: p.partner.radius,
+      }));
+      return {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        radius_mm: cand.radius,
+        centre_mm: cand.centre,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(miters.length ? { miters } : {}),
+      };
+    };
+    // Per-candidate refusals (step, tool, neighbour),
+    // then pair-atomic propagation.
+    for (const cand of cvCands) {
+      if (cvRefused.has(cand)) continue;
+      if (cand.termination.includes("step")) {
+        cvRefuse(cand, "not_flown",
+          "partial cove span with a step termination into a " +
+            "sharp remainder — the cove form-bit envelope " +
+            "would overcut the remainder past the measured " +
+            "span end");
+        continue;
+      }
+      const picked = cvToolFor(cand);
+      if (!picked) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "ogee" ||
+          t.kind === "core-box" || t.kind === "ball-nose");
+        cvRefuse(cand, "not_flown",
+          "no recorded cove bit: config names no cove bit and " +
+            "the tool crib records no cove bit" +
+            (wrong
+              ? " (a roundover/ogee/core-box/ball-nose bit is " +
+                "recorded but is never silently substituted " +
+                "for a cove bit)"
+              : "") +
+            " — tool data is never invented");
+        continue;
+      }
+      const record = cvRecordFor(cand, picked.tool, picked.source);
+      const validated = validateCoveEdgeRecord(record);
+      if ("error" in validated) {
+        cvRefuse(cand, "not_flown", validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = coveBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + COVE_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        cvRefuse(cand, "not_flown",
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the cove band is below ` +
+            `${COVE_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`);
+      }
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const cand of cvCands) {
+        if (cvRefused.has(cand)) continue;
+        for (const p of cvMiterPlans.get(cand) ?? []) {
+          const partnerRefusal = cvRefused.get(p.partner);
+          if (!partnerRefusal) continue;
+          cvRefuse(cand, partnerRefusal.kind,
+            `adjacent miter partner ${cvSpanText(p.partner)} at ` +
+            `corner (${fmt(p.corner[0])},${fmt(p.corner[1])}) is ` +
+            `not flown: ${partnerRefusal.why}; the miter pair ` +
+            `flies together or not at all`);
+          changed = true;
+          break;
+        }
+      }
+    }
     for (const cand of cvCands) {
       const measured =
         `${cand.edge} cove edge span (${fmt(cand.start[0])},` +
@@ -16434,127 +16791,25 @@ async function classifySolid(
             `${cvRemedy}; the census post artifacts stand`,
         );
       };
-      // Adjacent perpendicular cove edges meet at a
-      // corner neither straight contour pass can form
-      // without overcutting the other edge's band.
-      const adjacent = cvCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          cvSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          cvSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          cvSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          cvSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < Math.max(cand.width, o.width));
-      if (adjacent) {
-        flags.push(
-          `cove_ambiguous: ${measured} — adjacent perpendicular ` +
-            `cove edge span (${fmt(adjacent.start[0])},` +
-            `${fmt(adjacent.start[1])})-(${fmt(adjacent.end[0])},` +
-            `${fmt(adjacent.end[1])}) meets this edge at a corner ` +
-            `and neither straight contour pass can form the corner ` +
-            `without overcutting the neighbour band; no cove ` +
-            `layer proposed (named, not guessed); ${cvRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          "partial cove span with a step termination into a " +
-            "sharp remainder — the cove form-bit envelope " +
-            "would overcut the remainder past the measured " +
-            "span end",
-        );
-        continue;
-      }
-      // Recorded tool: config cove bit wins, else a
-      // crib cove bit. Roundover/ogee/core-box bits
-      // never substitute.
-      let cvTool: CoveBitRecord | null = null;
-      let cvSource = "";
-      if (cvCfg.dia_mm !== undefined) {
-        cvTool = {
-          dia_mm: cvCfg.dia_mm,
-          profile_width_mm: cvCfg.profile_width_mm!,
-          profile_height_mm: cvCfg.profile_height_mm!,
-          radius_mm: cvCfg.radius_mm!,
-        };
-        cvSource = "config cove bit";
-      } else {
-        const cribCv = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "cove")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribCv.find((t) =>
-          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
-            COVE_MATCH_TOL_MM &&
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            COVE_MATCH_TOL_MM &&
-          Math.abs((t.radius_mm ?? -1) - cand.radius) <=
-            COVE_MATCH_TOL_MM);
-        const chosen = match ?? cribCv[0];
-        if (chosen) {
-          cvTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            radius_mm: chosen.radius_mm ?? 0,
-          };
-          cvSource = `tool crib ${chosen.id}`;
+      const refusal = cvRefused.get(cand);
+      if (refusal) {
+        if (refusal.kind === "ambiguous") {
+          flags.push(
+            `cove_ambiguous: ${measured} — ${refusal.why}; no ` +
+              `cove layer proposed (named, not guessed); ${cvRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
         }
-      }
-      if (!cvTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "radius-bit" || t.kind === "ogee" ||
-          t.kind === "core-box" || t.kind === "ball-nose");
-        notFlown(
-          "no recorded cove bit: config names no cove bit and " +
-            "the tool crib records no cove bit" +
-            (wrong
-              ? " (a roundover/ogee/core-box/ball-nose bit is " +
-                "recorded but is never silently substituted " +
-                "for a cove bit)"
-              : "") +
-            " — tool data is never invented",
-        );
         continue;
       }
-      const record: CoveEdgeRecord = {
-        start_mm: cand.start,
-        end_mm: cand.end,
-        normal_mm: cand.normal,
-        termination: cand.termination,
-        width_mm: cand.width,
-        height_mm: cand.height,
-        radius_mm: cand.radius,
-        centre_mm: cand.centre,
-        span_length_mm: cand.span,
-        face_z_mm: cand.faceZ,
-        tool: cvTool,
-        tool_source: cvSource,
-        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
-      };
-      const validated = validateCoveEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
-      }
-      const neighbourHole = holes.find((h) => {
-        const proj = coveBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + COVE_MIN_LAND_MM - 0.01;
-      });
-      if (neighbourHole) {
-        notFlown(
-          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the cove band is below ` +
-            `${COVE_MIN_LAND_MM} mm — the contour pass would ` +
-            `break into the neighbour`,
-        );
-        continue;
-      }
+      // Refusals (adjacent pairing, partial step, tool,
+      // neighbour) were decided pair-atomically above;
+      // a candidate reaching here flies.
+      const picked = cvToolFor(cand)!;
+      const cvTool = picked.tool;
+      const cvSource = picked.source;
+      const record = cvRecordFor(cand, cvTool, cvSource);
       // Band outline: wall line to face contour.
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
@@ -16645,6 +16900,19 @@ async function classifySolid(
           `${fmt(cvTool.radius_mm)} mm from ${cvSource} ` +
           `before the profile, profile corrected to the wall ` +
           `outline, concave surface preserved` +
+          (record.miters?.length
+            ? `; miter corner ` + record.miters.map((m) =>
+                `(${fmt(m.corner_mm[0])},${fmt(m.corner_mm[1])}) ` +
+                `seam to (${fmt(m.seam_end_mm[0])},` +
+                `${fmt(m.seam_end_mm[1])}) with adjacent ` +
+                `perpendicular cove partner span ` +
+                `(${fmt(m.partner_start_mm[0])},` +
+                `${fmt(m.partner_start_mm[1])})-` +
+                `(${fmt(m.partner_end_mm[0])},` +
+                `${fmt(m.partner_end_mm[1])}) — both contour ` +
+                `passes meet at the measured miter, concave ` +
+                `surface preserved around the corner`).join("; ")
+            : ``) +
           (rebate
             ? `, ${rebate} rebate pocket artifact(s) at the cove band suppressed (not a pocket)`
             : "") +

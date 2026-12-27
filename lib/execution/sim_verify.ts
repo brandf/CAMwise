@@ -2661,7 +2661,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `concave R${rec.radius_mm} mm centre offset ` +
               `${rec.centre_mm[0]} mm height ` +
               `${rec.centre_mm[1]} mm declared exactly from ` +
-              `the validated record; concave curve surface preserved in sim stock`;
+              `the validated record${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; concave curve surface preserved in sim stock`;
           }
         } else if (op === "roundover") {
           // Flown roundover (v428roundoverfly): intended

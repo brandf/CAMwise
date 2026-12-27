@@ -40,8 +40,9 @@
 // mirrored; no-flip strip+name, never side A. No
 // tool / profile mismatch / partial step span (form-
 // bit envelope would overcut the sharp remainder) /
-// adjacent perpendicular cove corner / neighbour
-// clearance / clamp-tab-registration collision /
+// neighbour clearance / (adjacent perpendicular
+// cove corners miter since v428covemitercorner,
+// covered there) / clamp-tab-registration collision /
 // hostile record: cove_not_flown / cove_ambiguous
 // named with binding reason+remedy, census stands,
 // never guessed; roundover/chamfer/ogee/plain
@@ -412,7 +413,7 @@ describe("cove edge detection (v428coveedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { cove: { fly: true } }, /tool|crib|cove bit/],
       ["top", { cove: { fly: true, ...BIT, profile_width_mm: 7 } }, /width|profile|mismatch/],
@@ -420,7 +421,6 @@ describe("cove edge detection (v428coveedge)", () => {
       ["top", { cove: { fly: true, ...BIT, radius_mm: 6 } }, /radius|mismatch/],
       ["top", { cove: { fly: true, ...BIT, dia_mm: 14 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {

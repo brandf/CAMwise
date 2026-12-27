@@ -2409,8 +2409,12 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "cove") {
-      // Cove edge (v428coveedge): exactly the validated
-      // concave curve volume from the measured record — never
+      // Cove edge (v428coveedge, miter corner
+      // v428covemitercorner): exactly the validated
+      // concave curve volume from the measured record — at a
+      // miter corner the two adjacent bands union to
+      // exactly the modeled corner square (void above
+      // the minimum of the two profiles) — never
       // the moves. At inward offset o from the wall
       // outline the void surface rises h(o) (the measured
       // curve height above the wall point); the concave surface

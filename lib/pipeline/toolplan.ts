@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -27893,6 +27893,25 @@ export function planTools(
     const checked = validateCoveEdgeRecord(L.est.cove);
     if ("error" in checked) {
       return { plans: [], error: `cove layer ${L.layer} names no usable cove record (${checked.error}) — the measured cove concave curve and recorded cove bit are part of the design` };
+    }
+  }
+  // Adjacent miter pair (v428covemitercorner) is
+  // atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, CoveEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "cove") continue;
+      const checked = validateCoveEdgeRecord(L.est.cove);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = coveMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `cove miter pair unplannable: ${problem}` };
+      }
     }
   }
 
