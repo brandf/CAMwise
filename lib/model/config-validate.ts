@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -795,6 +795,7 @@ const TSLOT_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_heigh
 const DOVETAIL_KEYS = new Set(["fly", "cutter_dia_mm", "angle_deg", "cutter_height_mm"]);
 const FLUTING_KEYS = new Set(["fly", "radius_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
+const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1722,6 +1723,54 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "cove") {
+      // Modeled cove edge fly (v428coveedge): opt-in
+      // only, sibling of ogee. false = off; an object
+      // must name fly true/false; a config cove bit names
+      // dia + profile width/height + radius together (a
+      // half-named form bit would invent tool data; a
+      // ball-nose/roundover/ogee/core-box dia is not a
+      // cove bit — never silently substituted). Hostile
+      // values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: cove_invalid: 'cove' must be false or an object {fly, dia_mm?, profile_width_mm?, profile_height_mm?, radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, COVE_KEYS, new Set(["fly"]), `${where}: cove`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: cove_fly_invalid: 'cove.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "radius_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: cove_tool_incomplete: 'cove.dia_mm', 'profile_width_mm', 'profile_height_mm' and 'radius_mm' must be named together (a half-named cove bit would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: cove_tool_invalid: 'cove.${k}' must be a number in (0, 1000] (the recorded cove bit), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              (value["profile_width_mm"] as number)) {
+          configFail(
+            `${where}: cove_tool_invalid: cove bit dia ${value["dia_mm"]} mm leaves no bearing radius against profile width ${value["profile_width_mm"]} mm — record the real bit`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1958,6 +2007,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
+  }
+  if (validated["cove"] !== undefined) {
+    config.cove = validated["cove"] as RunConfig["cove"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2378,6 +2430,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.ogee.fly
   ) {
     base.ogee_fly = { ...prefs.ogee };
+  }
+  // Modeled cove edge fly (v428coveedge): same opt-in
+  // resolution as ogee — config file wins over
+  // preferences, absent carries no key.
+  const fileCove = file?.cove;
+  if (fileCove !== undefined) {
+    if (fileCove !== false && fileCove.fly) {
+      base.cove_fly = { ...fileCove };
+    }
+  } else if (
+    prefs?.cove !== undefined &&
+    prefs.cove !== false &&
+    prefs.cove.fly
+  ) {
+    base.cove_fly = { ...prefs.cove };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

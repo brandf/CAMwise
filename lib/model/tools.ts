@@ -40,8 +40,12 @@ import {
   ogeeHeightAtOffsetMm, ogeeOffsetAtHeightMm,
   type OgeeEdgeRecord,
 } from "./ogee_edge.ts";
+import {
+  coveHeightAtOffsetMm, coveOffsetAtHeightMm,
+  type CoveEdgeRecord,
+} from "./cove_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -82,7 +86,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -143,6 +147,8 @@ export interface PlanToolEntry {
   inflection_height_mm?: number | null;
   concave_centre_mm?: [number, number] | null;
   convex_centre_mm?: [number, number] | null;
+  /** Cove bit arc centre (v428coveedge). */
+  centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -430,6 +436,66 @@ export function makeOgee(
       if (r <= bearing) return 0;
       if (r >= R) return shape.profile_height_mm;
       return ogeeHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
+/** Cove bit (v428coveedge): the form bit whose
+ * rotating envelope is the measured concave curve —
+ * radius at height z above the tip is bearing radius
+ * (dia/2 - profile width) + curve offset(z), rising
+ * from the bearing radius at the tip (wall point) to
+ * dia/2 at the profile top (face point); above the
+ * profile the shank continues at dia/2. heightAt is
+ * the exact inverse through the measured arc. The kind
+ * stays distinct from roundover/ogee/core-box: those
+ * bits are never silently substituted for a recorded
+ * cove bit. Shape fields come from the validated
+ * measured record — never invented. */
+export interface CoveProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  radius_mm: number;
+  centre_mm: [number, number];
+}
+export function makeCove(
+  diameterMm: number, shape: CoveProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `cove bit dia ${d} mm profile width ${shape.profile_width_mm} mm ` +
+      `height ${shape.profile_height_mm} mm leaves no positive ` +
+      `bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    CoveEdgeRecord,
+    "width_mm" | "height_mm" | "radius_mm" | "centre_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    radius_mm: shape.radius_mm,
+    centre_mm: shape.centre_mm,
+  };
+  return {
+    kind: "cove",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z <= 0) return bearing;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + coveOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return coveHeightAtOffsetMm(rec, r - bearing);
     },
   };
 }
@@ -807,6 +873,25 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         inflection_height_mm: tool.inflection_height_mm,
         concave_centre_mm: tool.concave_centre_mm,
         convex_centre_mm: tool.convex_centre_mm,
+      });
+    }
+    case "cove": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.radius_mm !== "number" ||
+          !Array.isArray(tool.centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a cove bit with missing form ` +
+          `profile — needs profile_width_mm, profile_height_mm, ` +
+          `radius_mm and arc centre from the measured record`,
+        );
+      }
+      return makeCove(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        radius_mm: tool.radius_mm,
+        centre_mm: tool.centre_mm,
       });
     }
     case "v-bit": {

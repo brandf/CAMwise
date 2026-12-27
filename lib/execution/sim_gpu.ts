@@ -112,6 +112,8 @@ export const GPU_PROFILE_RADIUS_BIT = 5;
 export const GPU_PROFILE_DOVETAIL = 6;
 /** Ogee form bit (v428ogeeedge): sampled profile table. */
 export const GPU_PROFILE_OGEE = 7;
+/** Cove form bit (v428coveedge): sampled profile table. */
+export const GPU_PROFILE_COVE = 8;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -126,6 +128,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // keys the table apart from ball/core-box; the v1
     // analytic shader has no ogee branch.
     case "ogee": return GPU_PROFILE_OGEE;
+    // Cove (v428coveedge): same sampled-table form as
+    // ogee; kind 8 keys the table apart.
+    case "cove": return GPU_PROFILE_COVE;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

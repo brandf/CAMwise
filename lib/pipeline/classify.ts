@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -333,6 +333,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * ogee in classifySolids. */
   ogeeFly?: OgeeFlyConfig | null;
+  /** Modeled cove edge fly (v428coveedge): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * cove in classifySolids. */
+  coveFly?: CoveFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -15924,6 +15929,448 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled cove edge profile (v428coveedge):
+  // opt-in only (config cove.fly=true; default off
+  // byte-identical). A cove edge is a straight outer
+  // edge whose profile is a single concave arc from
+  // the face down to the wall outline. Census reads
+  // it as a post-process fillet (decision_needed) —
+  // here the span/terminations, profile width/height,
+  // concave radius + arc centre and face are MEASURED
+  // from the solid faces (single concave horizontal-
+  // axis cylinder, centre on the air side, wall point
+  // on the solid boundary across — never assumed) and
+  // flown in ONE contour pass before profile only with
+  // a recorded config/crib cove bit whose profile
+  // matches the measured curve (tool data never
+  // invented, roundover/ogee/core-box bits never
+  // silently substituted). A bottom cove flies only
+  // side-B in a ready flip. No tool / profile mismatch
+  // / partial step span / adjacent perpendicular cove
+  // corner / neighbour clearance are named
+  // cove_not_flown / cove_ambiguous with the binding
+  // reason + remedy and the census artifacts stand —
+  // never guessed. The single concave arc to the wall
+  // boundary distinguishes it from a convex roundover,
+  // an ogee S-curve (its concave arc ends at the
+  // inflection, not the wall boundary), a fluting
+  // channel (interior, not the wall boundary) and a
+  // chamfer plane: those keep their ownership, never
+  // double-flown.
+  interface CoveDetection {
+    layerName: string;
+    record: CoveEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const coveDetections: CoveDetection[] = [];
+  if (opts.coveFly?.fly) {
+    const cvCfg = opts.coveFly;
+    const cvTol = 0.08;
+    const cvRemedy =
+      "remedy: record a matching cove bit (config cove.dia_mm + " +
+      "profile_width_mm + profile_height_mm + radius_mm, or a " +
+      "CV<dia>W<width>H<height> cove bit in the tool crib — a " +
+      "roundover/ogee/core-box bit is never silently " +
+      "substituted), remodel the edge to the recorded bit, or " +
+      "hand-cut the cove on a router table after the CNC cut";
+    interface CvGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      faces: FaceRec[];
+      along0: number; along1: number;
+      across0: number; across1: number;
+      z0: number; z1: number;
+    }
+    const cvGroups = new Map<string, CvGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      const R = data.radius;
+      if (!(R >= 0.5) || R > 100) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      const radial = f.normal.x * wx + f.normal.y * wy + f.normal.z * wz;
+      if (Math.abs(radial) <= 0.1) continue;
+      if (radial > 0) continue; // convex: roundover/ogee territory
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = cvGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z,
+        faces: [], along0: Infinity, along1: -Infinity,
+        across0: Infinity, across1: -Infinity,
+        z0: Infinity, z1: -Infinity,
+      };
+      g.faces.push(f);
+      for (const q of wireSamplePoints(kernel, f.outer)) {
+        const a = q.x * ux + q.y * uy;
+        const p = q.x * vx + q.y * vy;
+        g.along0 = Math.min(g.along0, a);
+        g.along1 = Math.max(g.along1, a);
+        g.across0 = Math.min(g.across0, p);
+        g.across1 = Math.max(g.across1, p);
+      }
+      g.z0 = Math.min(g.z0, f.bbox.zmin);
+      g.z1 = Math.max(g.z1, f.bbox.zmax);
+      cvGroups.set(key, g);
+    }
+    interface CvCand {
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      radius: number;
+      centre: [number, number];
+      span: number;
+      faceZ: number;
+      faces: FaceRec[];
+    }
+    const cvCands: CvCand[] = [];
+    for (const g of cvGroups.values()) {
+      const span = g.along1 - g.along0;
+      if (!(span >= 8)) continue;
+      const atTop = Math.abs(g.z1 - zmax) <= cvTol &&
+        g.z0 > zmin + cvTol;
+      const atBottom = Math.abs(g.z0 - zmin) <= cvTol &&
+        g.z1 < zmax - cvTol;
+      if (!atTop && !atBottom) continue;
+      const edge: CvCand["edge"] = atTop ? "top" : "bottom";
+      const faceZ = atTop ? zmax : zmin;
+      const bZ = atTop ? g.z0 : g.z1;
+      // Face point A: across extreme farthest from the
+      // arc centre; wall point B: the nearer extreme.
+      const aAcross = Math.abs(g.across0 - g.centreAcross) >
+          Math.abs(g.across1 - g.centreAcross) ? g.across0 : g.across1;
+      const bAcross = aAcross === g.across0 ? g.across1 : g.across0;
+      const s = Math.sign(aAcross - bAcross);
+      if (s === 0) continue;
+      const width = Math.abs(aAcross - bAcross);
+      const height = Math.abs(faceZ - bZ);
+      if (!(width > 0.5) || !(height > 0.5) ||
+          height > (zmax - zmin) + cvTol) continue;
+      const vx = -g.uy, vy = g.ux;
+      // Solid extent along/across: the wall point must
+      // sit on the solid boundary across (an ogee
+      // concave arc ends at its inflection and a fluting
+      // channel is interior — neither is a cove wall),
+      // and a span end on the boundary along is a
+      // corner, inside it a partial step.
+      let solidAlong0 = Infinity, solidAlong1 = -Infinity;
+      let solidAcross0 = Infinity, solidAcross1 = -Infinity;
+      for (const f of faces) {
+        for (const [px, py] of [
+          [f.bbox.xmin, f.bbox.ymin], [f.bbox.xmin, f.bbox.ymax],
+          [f.bbox.xmax, f.bbox.ymin], [f.bbox.xmax, f.bbox.ymax],
+        ] as const) {
+          const a = px * g.ux + py * g.uy;
+          const p = px * vx + py * vy;
+          solidAlong0 = Math.min(solidAlong0, a);
+          solidAlong1 = Math.max(solidAlong1, a);
+          solidAcross0 = Math.min(solidAcross0, p);
+          solidAcross1 = Math.max(solidAcross1, p);
+        }
+      }
+      const wallBoundary = s > 0 ? solidAcross0 : solidAcross1;
+      if (Math.abs(bAcross - wallBoundary) > 0.15) continue;
+      const centre: [number, number] = [
+        pyRound(s * (g.centreAcross - bAcross), 3) + 0,
+        pyRound(atTop ? g.axisZ - bZ : bZ - g.axisZ, 3) + 0,
+      ];
+      // Air-side centre, monotone wall-to-face offset:
+      // otherwise not a cove curve a form bit flies.
+      if (centre[0] > cvTol || centre[1] < height - cvTol) continue;
+      const ptAt = (along: number, across: number): [number, number] => [
+        pyRound(g.ux * along + vx * across, 3) + 0,
+        pyRound(g.uy * along + vy * across, 3) + 0,
+      ];
+      const termAt = (along: number): "corner" | "step" =>
+        Math.abs(along - solidAlong0) <= 0.15 ||
+          Math.abs(along - solidAlong1) <= 0.15 ? "corner" : "step";
+      cvCands.push({
+        edge,
+        ux: g.ux, uy: g.uy,
+        start: ptAt(g.along0, bAcross),
+        end: ptAt(g.along1, bAcross),
+        normal: [
+          pyRound(-s * vx, 3) + 0, pyRound(-s * vy, 3) + 0,
+        ],
+        termination: [termAt(g.along0), termAt(g.along1)],
+        width: pyRound(width, 3),
+        height: pyRound(height, 3),
+        radius: pyRound(g.R, 3),
+        centre,
+        span: pyRound(span, 3),
+        faceZ: pyRound(faceZ, 3),
+        faces: g.faces,
+      });
+    }
+    const cvSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    for (const cand of cvCands) {
+      const measured =
+        `${cand.edge} cove edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} profile ` +
+        `width ${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `concave R${fmt(cand.radius)} mm centre offset ` +
+        `${fmt(cand.centre[0])} mm height ${fmt(cand.centre[1])} mm ` +
+        `span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `cove_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${cvRemedy}; the census post artifacts stand`,
+        );
+      };
+      // Adjacent perpendicular cove edges meet at a
+      // corner neither straight contour pass can form
+      // without overcutting the other edge's band.
+      const adjacent = cvCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          cvSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          cvSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          cvSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          cvSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < Math.max(cand.width, o.width));
+      if (adjacent) {
+        flags.push(
+          `cove_ambiguous: ${measured} — adjacent perpendicular ` +
+            `cove edge span (${fmt(adjacent.start[0])},` +
+            `${fmt(adjacent.start[1])})-(${fmt(adjacent.end[0])},` +
+            `${fmt(adjacent.end[1])}) meets this edge at a corner ` +
+            `and neither straight contour pass can form the corner ` +
+            `without overcutting the neighbour band; no cove ` +
+            `layer proposed (named, not guessed); ${cvRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          "partial cove span with a step termination into a " +
+            "sharp remainder — the cove form-bit envelope " +
+            "would overcut the remainder past the measured " +
+            "span end",
+        );
+        continue;
+      }
+      // Recorded tool: config cove bit wins, else a
+      // crib cove bit. Roundover/ogee/core-box bits
+      // never substitute.
+      let cvTool: CoveBitRecord | null = null;
+      let cvSource = "";
+      if (cvCfg.dia_mm !== undefined) {
+        cvTool = {
+          dia_mm: cvCfg.dia_mm,
+          profile_width_mm: cvCfg.profile_width_mm!,
+          profile_height_mm: cvCfg.profile_height_mm!,
+          radius_mm: cvCfg.radius_mm!,
+        };
+        cvSource = "config cove bit";
+      } else {
+        const cribCv = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "cove")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribCv.find((t) =>
+          Math.abs((t.profile_width_mm ?? -1) - cand.width) <=
+            COVE_MATCH_TOL_MM &&
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            COVE_MATCH_TOL_MM &&
+          Math.abs((t.radius_mm ?? -1) - cand.radius) <=
+            COVE_MATCH_TOL_MM);
+        const chosen = match ?? cribCv[0];
+        if (chosen) {
+          cvTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            radius_mm: chosen.radius_mm ?? 0,
+          };
+          cvSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!cvTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "radius-bit" || t.kind === "ogee" ||
+          t.kind === "core-box" || t.kind === "ball-nose");
+        notFlown(
+          "no recorded cove bit: config names no cove bit and " +
+            "the tool crib records no cove bit" +
+            (wrong
+              ? " (a roundover/ogee/core-box/ball-nose bit is " +
+                "recorded but is never silently substituted " +
+                "for a cove bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: CoveEdgeRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        radius_mm: cand.radius,
+        centre_mm: cand.centre,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        tool: cvTool,
+        tool_source: cvSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateCoveEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = coveBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + COVE_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the cove band is below ` +
+            `${COVE_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      // Band outline: wall line to face contour.
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const cvBase =
+        `COVE${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const cvSame = coveDetections.filter(
+        (d) => d.layerName === cvBase ||
+          d.layerName.startsWith(`${cvBase}_`)).length;
+      const layerName = cvSame === 0 ? cvBase : `${cvBase}_${cvSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume the census artifacts the flown edge
+      // explains: rebate pocket fragments in the band
+      // and the cylinder non-prismatic entries (post-
+      // process fillet plan reads them later).
+      let rebate = 0;
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (p.suppressed) continue;
+          const proj = coveBandProjectionMm(
+            record, p.face.center.x, p.face.center.y);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1 &&
+              p.z >= cand.faceZ - cand.height - 0.1 &&
+              p.z <= cand.faceZ + 0.1) {
+            p.suppressed = true;
+            rebate++;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const proj = coveBandProjectionMm(
+            record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            bottomFeatures.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i]!.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+        }
+      }
+      coveDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `cove_detected: ${layerName} ${measured} — flies a single ` +
+          `contour pass with the recorded cove bit dia ` +
+          `${fmt(cvTool.dia_mm)} mm profile width ` +
+          `${fmt(cvTool.profile_width_mm)} mm height ` +
+          `${fmt(cvTool.profile_height_mm)} mm concave R` +
+          `${fmt(cvTool.radius_mm)} mm from ${cvSource} ` +
+          `before the profile, profile corrected to the wall ` +
+          `outline, concave surface preserved` +
+          (rebate
+            ? `, ${rebate} rebate pocket artifact(s) at the cove band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom cove edge flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -25142,6 +25589,46 @@ async function classifySolid(
     );
   }
 
+  // Cove layers (v428coveedge): band outline + span
+  // midpoint; the generator flies the recorded cove
+  // bit along the wall contour at profile height
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each edge is its own layer
+  // (the record carries absolute span endpoints).
+  for (const det of coveDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "cove",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          cove: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -26708,6 +27195,7 @@ export async function classifySolids(
     dovetailFly: opts.dovetailFly ?? config.dovetail_fly ?? null,
     flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
+    coveFly: opts.coveFly ?? config.cove_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

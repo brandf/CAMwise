@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2381,6 +2381,72 @@ export function buildStockOverlay(
                 proj.offset >= 0 && proj.offset <= rec.width_mm) {
               m[j * nx + i] = 1;
               const h = ogeeHeightAtOffsetMm(rec, proj.offset);
+              if (bottomVoid) {
+                hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - h;
+              } else {
+                loMap![(j - vj0) * bboxW + (i - vi0)] =
+                  l.z_bottom_mm + h;
+              }
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+          ...(loMap ? { loMap } : {}),
+          ...(hiMap ? { hiMap } : {}),
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "cove") {
+      // Cove edge (v428coveedge): exactly the validated
+      // concave curve volume from the measured record — never
+      // the moves. At inward offset o from the wall
+      // outline the void surface rises h(o) (the measured
+      // curve height above the wall point); the concave surface
+      // below it stays intended, so a contour pass that
+      // cuts the curve reads gouge/oopsie. Top /
+      // flipped-frame bottom: void [z_bottom + h(o),
+      // z_top] (loMap = concave surface). Bottom transformed
+      // back to the side-A frame (z_bottom = bottom face,
+      // z_top = wall point): void [z_bottom, z_top - h(o)]
+      // (hiMap = concave ceiling). No record = no void: the
+      // flown edge then reads as unexpected removal.
+      const rec = l.cove;
+      if (rec) {
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.transformed_from_side_b === true;
+        const minX = Math.min(rec.start_mm[0], rec.end_mm[0]) - rec.width_mm;
+        const maxX = Math.max(rec.start_mm[0], rec.end_mm[0]) + rec.width_mm;
+        const minY = Math.min(rec.start_mm[1], rec.end_mm[1]) - rec.width_mm;
+        const maxY = Math.max(rec.start_mm[1], rec.end_mm[1]) + rec.width_mm;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const m = new Uint8Array(nx * ny);
+        const loMap = bottomVoid
+          ? undefined
+          : new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_top_mm);
+        const hiMap = bottomVoid
+          ? new Float32Array(bboxW * (vj1 - vj0 + 1)).fill(l.z_bottom_mm)
+          : undefined;
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            const proj = coveBandProjectionMm(rec, cx, cy);
+            if (proj.along >= 0 && proj.along <= rec.span_length_mm &&
+                proj.offset >= 0 && proj.offset <= rec.width_mm) {
+              m[j * nx + i] = 1;
+              const h = coveHeightAtOffsetMm(rec, proj.offset);
               if (bottomVoid) {
                 hiMap![(j - vj0) * bboxW + (i - vi0)] = l.z_top_mm - h;
               } else {

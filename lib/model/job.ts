@@ -35,6 +35,7 @@ import type { TslotGrooveRecord } from "./tslot_groove.ts";
 import type { DovetailGrooveRecord } from "./dovetail_groove.ts";
 import type { FlutingGrooveRecord } from "./fluting_groove.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
+import type { CoveEdgeRecord } from "./cove_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -345,7 +346,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2891,6 +2892,17 @@ export interface LayerEstimate {
    * outline (wall line to face contour); centres are
    * the span midpoint. Absent on every other layer. */
   ogee?: OgeeEdgeRecord;
+  /** Modeled cove edge (v428coveedge): present only
+   * on a COVE layer the opt-in classifier emitted —
+   * measured span/terminations, profile width/height,
+   * concave radius + arc centre, face and the recorded
+   * config/crib cove bit (never invented, roundover/
+   * ogee/core-box bits never substituted); a bottom
+   * record carries edge="bottom" + face_z_mm and flies
+   * only side-B. The layer loops are the cove band
+   * outline (wall line to face contour); centres are
+   * the span midpoint. Absent on every other layer. */
+  cove?: CoveEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3311,7 +3323,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3424,7 +3436,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3459,6 +3471,10 @@ export interface PlanTool {
   inflection_height_mm?: number | null;
   concave_centre_mm?: [number, number] | null;
   convex_centre_mm?: [number, number] | null;
+  /** Cove bit arc centre (v428coveedge): profile-
+   * coordinate centre of the measured concave curve;
+   * profile_width/height + radius_mm carry the form. */
+  centre_mm?: [number, number] | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

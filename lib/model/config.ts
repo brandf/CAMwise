@@ -326,6 +326,29 @@ export interface OgeeFlyConfig {
   convex_radius_mm?: number;
 }
 
+/** Modeled cove edge fly (v428coveedge): opt-in only —
+ * absent/false = prior classification byte-identical
+ * (the concave edge reads as a post-process fillet and
+ * is unnamed post work). fly=true asks the classifier
+ * to measure each modeled cove edge (span/terminations,
+ * profile width/height, concave radius + arc centre,
+ * face) from the solid and fly it in one contour pass
+ * with a recorded cove bit whose profile matches the
+ * measured curve: name it here (dia_mm +
+ * profile_width_mm + profile_height_mm + radius_mm
+ * together) or record a cove bit in the tool crib; a
+ * roundover/ogee/core-box bit is never silently
+ * substituted, and with neither matching, the edge is
+ * named cove_not_flown and its census artifacts stand.
+ * Tool data is NEVER invented. */
+export interface CoveFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  radius_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -632,6 +655,11 @@ export interface Preferences {
    * {fly:true} measures + flies with a config/crib
    * ogee bit. */
   ogee?: OgeeFlyConfig | false;
+  /** Modeled cove edge fly opt-in (v428coveedge):
+   * absent/false = prior classification byte-identical;
+   * {fly:true} measures + flies with a config/crib
+   * cove bit. */
+  cove?: CoveFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -887,6 +915,9 @@ export interface RunConfig {
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
+  /** Modeled cove edge fly opt-in (v428coveedge),
+   * same shape as Preferences.cove. */
+  cove?: CoveFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1028,6 +1059,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   ogee_fly?: OgeeFlyConfig;
+  /** Modeled cove edge fly (v428coveedge): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  cove_fly?: CoveFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication
