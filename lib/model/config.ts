@@ -407,6 +407,35 @@ export interface AstragalFlyConfig {
   bottom_quirk_radius_mm?: number;
 }
 
+/** Modeled ovolo edge fly (v428ovoloedge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the ovolo reads as a rebate
+ * pocket + post-process fillets and is unnamed post
+ * work). fly=true asks the classifier to measure
+ * each modeled ovolo edge (span/terminations,
+ * profile width/height, crown radius + centre,
+ * both fillet radii + centres, ledge, face top/
+ * bottom) from the solid and fly it in one contour
+ * pass with a recorded ovolo bit whose profile
+ * matches the measured edge: name it here (dia_mm +
+ * profile_width_mm + profile_height_mm +
+ * crown_radius_mm + top_fillet_radius_mm +
+ * bottom_fillet_radius_mm together) or record an
+ * ovolo bit in the tool crib; a bead/roundover/
+ * cove/ogee/thumbnail/core-box bit is never silently
+ * substituted, and with neither matching, the edge
+ * is named ovolo_not_flown and its census
+ * artifacts stand. Tool data is NEVER invented. */
+export interface OvoloFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  crown_radius_mm?: number;
+  top_fillet_radius_mm?: number;
+  bottom_fillet_radius_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -762,6 +791,12 @@ export interface Preferences {
    * measures + flies with a config/crib astragal
    * bit. */
   astragal?: AstragalFlyConfig | false;
+  /** Modeled ovolo edge fly opt-in
+   * (v428ovoloedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib ovolo
+   * bit. */
+  ovolo?: OvoloFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1031,6 +1066,10 @@ export interface RunConfig {
    * (v428astragaledge), same shape as
    * Preferences.astragal. */
   astragal?: AstragalFlyConfig | false;
+  /** Modeled ovolo edge fly opt-in
+   * (v428ovoloedge), same shape as
+   * Preferences.ovolo. */
+  ovolo?: OvoloFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1192,6 +1231,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   astragal_fly?: AstragalFlyConfig;
+  /** Modeled ovolo edge fly (v428ovoloedge):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  ovolo_fly?: OvoloFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

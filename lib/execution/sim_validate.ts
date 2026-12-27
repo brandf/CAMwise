@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2610,6 +2610,96 @@ export function buildStockOverlay(
                 ? l.z_top_mm - upper
                 : l.z_bottom_mm + upper;
               const lower = astragalLowerHeightAtOffsetMm(rec, proj.offset);
+              if (lower > 0) {
+                mRecess[j * nx + i] = 1;
+                recessMap[(j - vj0) * bboxW + (i - vi0)] = bottomVoid
+                  ? l.z_top_mm - lower
+                  : l.z_bottom_mm + lower;
+              }
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const skippedFlag = plannerSkippedLayers.has(l.layer) ||
+          l.loops.some((_, li) => skipped.has(li));
+        voids.push({
+          mask: cropMask(mUpper, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: skippedFlag,
+          ...(bottomVoid ? { hiMap: upperMap } : { loMap: upperMap }),
+        });
+        voids.push({
+          mask: cropMask(mRecess, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: skippedFlag,
+          ...(bottomVoid ? { loMap: recessMap } : { hiMap: recessMap }),
+        });
+        markMaskEdges(mUpper, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "ovolo") {
+      // Ovolo edge (v428ovoloedge): exactly the
+      // validated ovolo void volume from the
+      // measured record — never the moves. At inward
+      // offset o from the wall outline there is ONE
+      // void: above the bottom-fillet/crown/top-fillet
+      // surface upper(o) (the monotonic profile has no
+      // lower recess; lower(o) is identically 0 and
+      // the recess mask stays empty); the crown
+      // material below stays intended, so a contour
+      // pass that cuts the crown reads gouge/oopsie.
+      // Top /
+      // flipped-frame bottom (z_bottom = ledge, z_top =
+      // face): upper void [z_bottom + upper(o), z_top]
+      // (loMap), recess void [z_bottom, z_bottom +
+      // lower(o)] (hiMap). Bottom transformed back to
+      // the side-A frame (z_bottom = bottom face,
+      // z_top = ledge): face void [z_bottom, z_top -
+      // upper(o)] (hiMap), recess void [z_top -
+      // lower(o), z_top] (loMap). No record = no void:
+      // the flown edge then reads as unexpected
+      // removal.
+      const rec = l.ovolo;
+      if (rec) {
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.transformed_from_side_b === true;
+        const minX = Math.min(rec.start_mm[0], rec.end_mm[0]) - rec.width_mm;
+        const maxX = Math.max(rec.start_mm[0], rec.end_mm[0]) + rec.width_mm;
+        const minY = Math.min(rec.start_mm[1], rec.end_mm[1]) - rec.width_mm;
+        const maxY = Math.max(rec.start_mm[1], rec.end_mm[1]) + rec.width_mm;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const mUpper = new Uint8Array(nx * ny);
+        const mRecess = new Uint8Array(nx * ny);
+        const upperMap = new Float32Array(
+          bboxW * (vj1 - vj0 + 1)).fill(
+            bottomVoid ? l.z_bottom_mm : l.z_top_mm);
+        const recessMap = new Float32Array(
+          bboxW * (vj1 - vj0 + 1)).fill(
+            bottomVoid ? l.z_top_mm : l.z_bottom_mm);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            const proj = ovoloBandProjectionMm(rec, cx, cy);
+            if (proj.along >= 0 && proj.along <= rec.span_length_mm &&
+                proj.offset >= 0 && proj.offset <= rec.width_mm) {
+              mUpper[j * nx + i] = 1;
+              const upper = ovoloUpperHeightAtOffsetMm(rec, proj.offset);
+              upperMap[(j - vj0) * bboxW + (i - vi0)] = bottomVoid
+                ? l.z_top_mm - upper
+                : l.z_bottom_mm + upper;
+              const lower = ovoloLowerHeightAtOffsetMm(rec, proj.offset);
               if (lower > 0) {
                 mRecess[j * nx + i] = 1;
                 recessMap[(j - vj0) * bboxW + (i - vi0)] = bottomVoid

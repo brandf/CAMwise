@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord } from "../model/index.ts";
 import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -326,6 +326,17 @@ export type JobLayerGeometry = {
   /** Present-but-hostile astragal record: the sim
    * fails the layer by this name, never guesses. */
   astragal_hostile?: string;
+  /** Modeled ovolo edge (v428ovoloedge): the
+   * validated measured record on an ovolo layer,
+   * span endpoints + outward normal mirrored into
+   * the flipped frame for a bottom edge on side B.
+   * The sim declares exactly the ovolo void
+   * volume as intended removal; the crown
+   * surface stays intended material. */
+  ovolo?: OvoloEdgeRecord;
+  /** Present-but-hostile ovolo record: the sim
+   * fails the layer by this name, never guesses. */
+  ovolo_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -612,7 +623,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -696,6 +707,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       bead?: unknown;
       thumbnail?: unknown;
       astragal?: unknown;
+      ovolo?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -1815,6 +1827,61 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         astragalRec = checked.record;
       }
     }
+    // Ovolo validation (v428ovoloedge): same form as
+    // fluting above — shared record validation plus
+    // layer depths, edge/setup pairing, bottom record
+    // mirrored into the flipped frame; hostile stands
+    // as ovolo_hostile so the sim fails by name.
+    let ovoloRec: OvoloEdgeRecord | undefined;
+    let ovoloHostile: string | undefined;
+    if (jl.operation === "ovolo") {
+      const checked = validateOvoloEdgeRecord(est?.ovolo);
+      if ("error" in checked) {
+        ovoloHostile = `ovolo_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.height_mm) > 0.01) {
+        ovoloHostile =
+          `ovolo_record_missing: ovolo layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `profile height ${checked.record.height_mm} mm — refusing to ` +
+          "declare a guessed crown/fillet profile";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        ovoloHostile =
+          `ovolo_record_missing: ovolo layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom ovolo edge flies only in the ` +
+          "side-B flip setup and a top edge only from side A; " +
+          "refusing to declare a crown/fillet profile in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        ovoloHostile =
+          "ovolo_record_missing: bottom ovolo layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        const startM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0],
+          checked.record.start_mm[1],
+        );
+        const tipM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0] + checked.record.normal_mm[0],
+          checked.record.start_mm[1] + checked.record.normal_mm[1],
+        );
+        ovoloRec = {
+          ...checked.record,
+          start_mm: startM,
+          end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.end_mm[0],
+            checked.record.end_mm[1],
+          ),
+          normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+        };
+      } else {
+        ovoloRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1852,6 +1919,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(thumbnailHostile ? { thumbnail_hostile: thumbnailHostile } : {}),
       ...(astragalRec ? { astragal: astragalRec } : {}),
       ...(astragalHostile ? { astragal_hostile: astragalHostile } : {}),
+      ...(ovoloRec ? { ovolo: ovoloRec } : {}),
+      ...(ovoloHostile ? { ovolo_hostile: ovoloHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }

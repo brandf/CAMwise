@@ -56,8 +56,12 @@ import {
   astragalOffsetAtHeightMm, astragalUpperHeightAtOffsetMm,
   type AstragalEdgeRecord,
 } from "./astragal_edge.ts";
+import {
+  ovoloOffsetAtHeightMm, ovoloUpperHeightAtOffsetMm,
+  type OvoloEdgeRecord,
+} from "./ovolo_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -88,6 +92,7 @@ export interface ToolProfile {
    * it) — heightAt alone is the upper envelope. */
   beadShape?: BeadProfileShape;
   astragalShape?: AstragalProfileShape;
+  ovoloShape?: OvoloProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -104,7 +109,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -183,6 +188,12 @@ export interface PlanToolEntry {
   top_quirk_centre_mm?: [number, number] | null;
   bottom_quirk_radius_mm?: number | null;
   bottom_quirk_centre_mm?: [number, number] | null;
+  /** Ovolo bit form profile (v428ovoloedge). */
+  crown_radius_mm?: number | null;
+  top_fillet_radius_mm?: number | null;
+  top_fillet_centre_mm?: [number, number] | null;
+  bottom_fillet_radius_mm?: number | null;
+  bottom_fillet_centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -763,6 +774,86 @@ export function makeAstragal(
   };
 }
 
+/** Ovolo bit (v428ovoloedge): the form bit
+ * whose rotating envelope is the measured bottom
+ * fillet + crown + top fillet profile — radius at
+ * height z above the tip (the ledge plane) is
+ * bearing radius (dia/2 - profile width) + profile
+ * offset(z): bearing+ledge at the ledge point,
+ * rising monotonically to dia/2 at the face point;
+ * above the profile the shank continues at dia/2.
+ * Single upper void band (not re-entrant): heightAt
+ * is the void floor, the sim removes exactly that
+ * band from ovoloShape. The kind stays distinct
+ * from bead/astragal/
+ * thumbnail/roundover/cove/ogee/core-box: those bits
+ * are never silently substituted. Shape fields come
+ * from the validated measured record — never
+ * invented. */
+export interface OvoloProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  crown_radius_mm: number;
+  crown_centre_mm: [number, number];
+  top_fillet_radius_mm: number;
+  top_fillet_centre_mm: [number, number];
+  bottom_fillet_radius_mm: number;
+  bottom_fillet_centre_mm: [number, number];
+}
+export function makeOvolo(
+  diameterMm: number, shape: OvoloProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.crown_radius_mm > 0) ||
+      !(shape.top_fillet_radius_mm > 0) ||
+      !(shape.bottom_fillet_radius_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `ovolo bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm crown radius ` +
+      `${shape.crown_radius_mm} mm top fillet ` +
+      `${shape.top_fillet_radius_mm} mm bottom fillet ` +
+      `${shape.bottom_fillet_radius_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    OvoloEdgeRecord,
+    "width_mm" | "height_mm" | "crown_radius_mm" |
+    "top_fillet_radius_mm" | "bottom_fillet_radius_mm" |
+    "ledge_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    crown_radius_mm: shape.crown_radius_mm,
+    top_fillet_radius_mm: shape.top_fillet_radius_mm,
+    bottom_fillet_radius_mm: shape.bottom_fillet_radius_mm,
+    ledge_mm: shape.bottom_fillet_centre_mm[0],
+  };
+  return {
+    kind: "ovolo",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    ovoloShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + ovoloOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return ovoloUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1064,6 +1155,24 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "ovolo" && profile.ovoloShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // grooves that leave the crown standing are
+    // part of the cross-section, not the heightAt
+    // envelope.
+    const shape = profile.ovoloShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -1268,6 +1377,34 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         top_quirk_centre_mm: tool.top_quirk_centre_mm,
         bottom_quirk_radius_mm: tool.bottom_quirk_radius_mm,
         bottom_quirk_centre_mm: tool.bottom_quirk_centre_mm,
+      });
+    }
+    case "ovolo": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.crown_radius_mm !== "number" ||
+          typeof tool.top_fillet_radius_mm !== "number" ||
+          typeof tool.bottom_fillet_radius_mm !== "number" ||
+          !Array.isArray(tool.crown_centre_mm) ||
+          !Array.isArray(tool.top_fillet_centre_mm) ||
+          !Array.isArray(tool.bottom_fillet_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is an ovolo bit with missing ` +
+          `form profile — needs profile_width_mm, ` +
+          `profile_height_mm, crown radius, both fillet ` +
+          `radii and centres from the measured record`,
+        );
+      }
+      return makeOvolo(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        crown_radius_mm: tool.crown_radius_mm,
+        crown_centre_mm: tool.crown_centre_mm,
+        top_fillet_radius_mm: tool.top_fillet_radius_mm,
+        top_fillet_centre_mm: tool.top_fillet_centre_mm,
+        bottom_fillet_radius_mm: tool.bottom_fillet_radius_mm,
+        bottom_fillet_centre_mm: tool.bottom_fillet_centre_mm,
       });
     }
     case "v-bit": {

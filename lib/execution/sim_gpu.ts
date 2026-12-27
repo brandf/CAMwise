@@ -125,6 +125,9 @@ export const GPU_PROFILE_THUMBNAIL = 10;
  * profile table (upper envelope; the lower quirk
  * band is CPU interval-sweep only). */
 export const GPU_PROFILE_ASTRAGAL = 11;
+/** Ovolo form bit (v428ovoloedge): sampled
+ * profile table (single upper band). */
+export const GPU_PROFILE_OVOLO = 12;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -151,6 +154,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // Astragal (v428astragaledge): same sampled-table
     // form as bead; kind 11 keys the table apart.
     case "astragal": return GPU_PROFILE_ASTRAGAL;
+    // Ovolo (v428ovoloedge): same sampled-table
+    // form as cove; kind 12 keys the table apart.
+    case "ovolo": return GPU_PROFILE_OVOLO;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;
