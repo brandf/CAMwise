@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -801,6 +801,7 @@ const THUMBNAIL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_he
 const ASTRAGAL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm"]);
 const OVOLO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
 const SCOTIA_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "scoop_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
+const CAVETTO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "arc_radius_mm", "bottom_fillet_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -2023,6 +2024,56 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "cavetto") {
+      // Modeled cavetto edge fly (v428cavettoedge):
+      // opt-in only, sibling of bead/thumbnail. false = off; an
+      // object must name fly true/false; a config
+      // cavetto bit names dia + profile width/height
+      // + arc radius + bottom fillet radius + ledge/top-ledge/top-band together (a
+      // half-named form bit would invent tool data; a
+      // ball-nose/roundover/bead/cove/ogee/scotia/core-box dia
+      // is not a cavetto bit — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: cavetto_invalid: 'cavetto' must be false or an object {fly, dia_mm?, profile_width_mm?, profile_height_mm?, arc_radius_mm?, bottom_fillet_radius_mm?, ledge_mm?, top_ledge_mm?, top_band_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, CAVETTO_KEYS, new Set(["fly"]), `${where}: cavetto`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: cavetto_fly_invalid: 'cavetto.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "arc_radius_mm", "bottom_fillet_radius_mm", "ledge_mm",
+          "top_ledge_mm", "top_band_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: cavetto_tool_incomplete: 'cavetto.dia_mm', 'profile_width_mm', 'profile_height_mm', 'arc_radius_mm', 'bottom_fillet_radius_mm', 'ledge_mm', 'top_ledge_mm' and 'top_band_mm' must be named together (a half-named cavetto bit would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: cavetto_tool_invalid: 'cavetto.${k}' must be a number in (0, 1000] (the recorded cavetto bit), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              (value["profile_width_mm"] as number)) {
+          configFail(
+            `${where}: cavetto_tool_invalid: cavetto bit dia ${value["dia_mm"]} mm leaves no bearing radius against profile width ${value["profile_width_mm"]} mm — record the real bit`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2277,6 +2328,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["scotia"] !== undefined) {
     config.scotia = validated["scotia"] as RunConfig["scotia"];
+  }
+  if (validated["cavetto"] !== undefined) {
+    config.cavetto = validated["cavetto"] as RunConfig["cavetto"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2787,6 +2841,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.scotia.fly
   ) {
     base.scotia_fly = { ...prefs.scotia };
+  }
+  // Modeled cavetto edge fly (v428cavettoedge):
+  // same opt-in resolution as bead — config file wins
+  // over preferences, absent carries no key.
+  const fileCavetto = file?.cavetto;
+  if (fileCavetto !== undefined) {
+    if (fileCavetto !== false && fileCavetto.fly) {
+      base.cavetto_fly = { ...fileCavetto };
+    }
+  } else if (
+    prefs?.cavetto !== undefined &&
+    prefs.cavetto !== false &&
+    prefs.cavetto.fly
+  ) {
+    base.cavetto_fly = { ...prefs.cavetto };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

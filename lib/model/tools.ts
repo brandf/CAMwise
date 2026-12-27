@@ -64,8 +64,12 @@ import {
   scotiaOffsetAtHeightMm, scotiaUpperHeightAtOffsetMm,
   type ScotiaEdgeRecord,
 } from "./scotia_edge.ts";
+import {
+  cavettoOffsetAtHeightMm, cavettoUpperHeightAtOffsetMm,
+  type CavettoEdgeRecord,
+} from "./cavetto_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -98,6 +102,7 @@ export interface ToolProfile {
   astragalShape?: AstragalProfileShape;
   ovoloShape?: OvoloProfileShape;
   scotiaShape?: ScotiaProfileShape;
+  cavettoShape?: CavettoProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -114,7 +119,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -202,6 +207,12 @@ export interface PlanToolEntry {
   /** Scotia bit form profile (v428scotiaedge). */
   scoop_radius_mm?: number | null;
   scoop_centre_mm?: [number, number] | null;
+  /** Cavetto bit form profile (v428cavettoedge). */
+  arc_radius_mm?: number | null;
+  arc_centre_mm?: [number, number] | null;
+  ledge_mm?: number | null;
+  top_ledge_mm?: number | null;
+  top_band_mm?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -942,6 +953,93 @@ export function makeScotia(
   };
 }
 
+/** Cavetto bit (v428cavettoedge): the form bit
+ * whose rotating envelope is the measured bottom
+ * fillet + quarter-round arc + top ledge/band
+ * profile — radius at
+ * height z above the tip (the ledge plane) is
+ * bearing radius (dia/2 - profile width) + profile
+ * offset(z): bearing+ledge at the ledge point,
+ * rising monotonically to dia/2 at the face point;
+ * above the profile the shank continues at dia/2.
+ * Single upper void band (not re-entrant): heightAt
+ * is the void floor, the sim removes exactly that
+ * band from cavettoShape. The kind stays distinct
+ * from bead/astragal/
+ * thumbnail/roundover/cove/ogee/core-box: those bits
+ * are never silently substituted. Shape fields come
+ * from the validated measured record — never
+ * invented. */
+export interface CavettoProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  arc_radius_mm: number;
+  arc_centre_mm: [number, number];
+  bottom_fillet_radius_mm: number;
+  bottom_fillet_centre_mm: [number, number];
+  ledge_mm: number;
+  top_ledge_mm: number;
+  top_band_mm: number;
+}
+export function makeCavetto(
+  diameterMm: number, shape: CavettoProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.arc_radius_mm > 0) ||
+      !(shape.bottom_fillet_radius_mm > 0) ||
+      !(shape.ledge_mm >= 0) ||
+      !(shape.top_ledge_mm > 0) ||
+      !(shape.top_band_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `cavetto bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm arc radius ` +
+      `${shape.arc_radius_mm} mm bottom fillet ` +
+      `${shape.bottom_fillet_radius_mm} mm ledge ` +
+      `${shape.ledge_mm} mm top ledge ` +
+      `${shape.top_ledge_mm} mm top band ` +
+      `${shape.top_band_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    CavettoEdgeRecord,
+    "width_mm" | "height_mm" | "arc_radius_mm" |
+    "bottom_fillet_radius_mm" | "ledge_mm" |
+    "top_ledge_mm" | "top_band_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    arc_radius_mm: shape.arc_radius_mm,
+    bottom_fillet_radius_mm: shape.bottom_fillet_radius_mm,
+    ledge_mm: shape.ledge_mm,
+    top_ledge_mm: shape.top_ledge_mm,
+    top_band_mm: shape.top_band_mm,
+  };
+  return {
+    kind: "cavetto",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    cavettoShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + cavettoOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return cavettoUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1279,6 +1377,24 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "cavetto" && profile.cavettoShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // grooves that leave the arc standing are
+    // part of the cross-section, not the heightAt
+    // envelope.
+    const shape = profile.cavettoShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -1539,6 +1655,37 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         top_fillet_centre_mm: tool.top_fillet_centre_mm,
         bottom_fillet_radius_mm: tool.bottom_fillet_radius_mm,
         bottom_fillet_centre_mm: tool.bottom_fillet_centre_mm,
+      });
+    }
+    case "cavetto": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.arc_radius_mm !== "number" ||
+          typeof tool.bottom_fillet_radius_mm !== "number" ||
+          typeof tool.ledge_mm !== "number" ||
+          typeof tool.top_ledge_mm !== "number" ||
+          typeof tool.top_band_mm !== "number" ||
+          !Array.isArray(tool.arc_centre_mm) ||
+          !Array.isArray(tool.bottom_fillet_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a cavetto bit with missing ` +
+          `form profile — needs profile_width_mm, ` +
+          `profile_height_mm, arc/bottom-fillet radii ` +
+          `and centres, ledge/top-ledge/top-band from ` +
+          `the measured record`,
+        );
+      }
+      return makeCavetto(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        arc_radius_mm: tool.arc_radius_mm,
+        arc_centre_mm: tool.arc_centre_mm,
+        bottom_fillet_radius_mm: tool.bottom_fillet_radius_mm,
+        bottom_fillet_centre_mm: tool.bottom_fillet_centre_mm,
+        ledge_mm: tool.ledge_mm,
+        top_ledge_mm: tool.top_ledge_mm,
+        top_band_mm: tool.top_band_mm,
       });
     }
     case "v-bit": {

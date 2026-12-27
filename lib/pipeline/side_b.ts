@@ -108,6 +108,8 @@ import {
   ovoloBandProjectionMm,
   validateScotiaEdgeRecord,
   scotiaBandProjectionMm,
+  validateCavettoEdgeRecord,
+  cavettoBandProjectionMm,
   ogeeMiterPairingProblem,
   coveMiterPairingProblem,
   beadMiterPairingProblem,
@@ -505,6 +507,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.ovolo?.edge === "bottom") ||
       (l.operation === "scotia" &&
         l.est?.scotia?.edge === "bottom") ||
+      (l.operation === "cavetto" &&
+        l.est?.cavetto?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -541,6 +545,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "ovolo"
                     : l.operation === "scotia"
                       ? "scotia"
+                    : l.operation === "cavetto"
+                      ? "cavetto"
               : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -607,6 +613,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom ovolo edge on a router table after the CNC cut (the crown is never rebated from side A)"
             : kind === "scotia"
             ? "hand-cut the bottom scotia edge on a router table after the CNC cut (the scoop is never rebated from side A)"
+            : kind === "cavetto"
+            ? "hand-cut the bottom cavetto edge on a router table after the CNC cut (the arc is never rebated from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -1606,6 +1614,65 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `${fmt(Math.min(...tabThicksAs))} mm tab band at the profile edge — flying it before the side-B ` +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "cavetto") {
+        // Bottom cavetto edge (v428cavettoedge): the band
+        // from the wall outline inward by the profile
+        // width, bit envelope dia/2 outward. A hostile
+        // record strips by name — never a guessed
+        // cavetto arc/fillet/ledge profile. Registration/tab rules mirror the
+        // fluting branch.
+        const checked = validateCavettoEdgeRecord(l.est?.cavetto);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the cavetto record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed cavetto arc/fillet/ledge profile; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.width_mm;
+        extentFrom = "the wall outline (cavetto band)";
+        // Exact disc envelope: capsule around the bit
+        // centre traverse (offset outward by the bearing
+        // radius, extended past both corners), radius
+        // dia/2 — a hole inside it is cut into.
+        hole = sheet.registration_holes.find((h) => {
+          const proj = cavettoBandProjectionMm(rec, h.x_mm, h.y_mm);
+          const ext = rec.tool.dia_mm / 2 + 2;
+          const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+          const alongC = Math.max(-ext,
+            Math.min(rec.span_length_mm + ext, proj.along));
+          return Math.hypot(proj.along - alongC,
+            proj.offset + bearing) <
+            rec.tool.dia_mm / 2 + h.diameter_mm / 2 - 1e-9;
+        });
+        if (hole) {
+          holeWhy =
+            `the cavetto band reaches ${fmt(rec.width_mm)} mm from the wall outline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "cavetto contour pass would cut into the dowel datum — " +
+            "enlarge the stock / clamp_margin_mm so the registration holes clear the cavetto disc envelope";
+        }
+        const tabThicksAs = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessAs = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (tabThicksAs.length && thicknessAs !== undefined &&
+            rec.height_mm >= thicknessAs - Math.min(...tabThicksAs) - 1e-9) {
+          tabWhy =
+            `cavetto profile height ${fmt(rec.height_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksAs))} mm tab band at the profile edge — flying it before the side-B ` +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -2042,6 +2109,17 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                   `perpendicular scotia partner — both passes meet ` +
                   `at the measured miter, mirrored`).join("; ")
               : ``),
+        );
+      } else if (kind === "cavetto") {
+        const rec = l.est.cavetto!;
+        flagOnce(
+          `[${l.part}] SIDE-B CAVETTO FLOWN: bottom cavetto edge ` +
+            `span (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) profile ` +
+            `width ${fmt(rec.width_mm)} mm height ${fmt(rec.height_mm)} mm ` +
+            `arc R${fmt(rec.arc_radius_mm)} mm bottom fillet R${fmt(rec.bottom_fillet_radius_mm)} mm ledge ${fmt(rec.ledge_mm)} mm top ledge ${fmt(rec.top_ledge_mm)} mm top band ${fmt(rec.top_band_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, arc " +
+            "surface preserved",
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -3054,7 +3132,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

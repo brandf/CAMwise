@@ -41,6 +41,7 @@ import type { ThumbnailEdgeRecord } from "./thumbnail_edge.ts";
 import type { AstragalEdgeRecord } from "./astragal_edge.ts";
 import type { OvoloEdgeRecord } from "./ovolo_edge.ts";
 import type { ScotiaEdgeRecord } from "./scotia_edge.ts";
+import type { CavettoEdgeRecord } from "./cavetto_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -351,7 +352,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2972,6 +2973,20 @@ export interface LayerEstimate {
    * outline (wall line to face contour); centres are
    * the span midpoint. Absent on every other layer. */
   scotia?: ScotiaEdgeRecord;
+  /** Modeled cavetto edge (v428cavettoedge):
+   * present only on a CAVETTO layer the opt-in
+   * classifier emitted — measured span/terminations,
+   * profile width/height, arc radius + centre,
+   * bottom fillet radius + centre, ledge, top ledge,
+   * top band, face and the recorded config/crib
+   * cavetto bit (never invented, scotia/bead/
+   * thumbnail/roundover/cove/ogee/core-box bits never
+   * substituted); a bottom record carries
+   * edge="bottom" + face_z_mm and flies only side-B.
+   * The layer loops are the cavetto band outline
+   * (wall line to face contour); centres are the span
+   * midpoint. Absent on every other layer. */
+  cavetto?: CavettoEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3392,7 +3407,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3505,7 +3520,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3585,6 +3600,16 @@ export interface PlanTool {
    * edge; profile_width/height carry the form. */
   scoop_radius_mm?: number | null;
   scoop_centre_mm?: [number, number] | null;
+  /** Cavetto bit form profile (v428cavettoedge):
+   * arc radius + centre, bottom fillet radius +
+   * centre (above), ledge/top-ledge/top-band of the
+   * measured edge; profile_width/height carry the
+   * form. */
+  arc_radius_mm?: number | null;
+  arc_centre_mm?: [number, number] | null;
+  ledge_mm?: number | null;
+  top_ledge_mm?: number | null;
+  top_band_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;
