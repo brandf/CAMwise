@@ -300,6 +300,32 @@ export interface FlutingFlyConfig {
   radius_mm?: number;
 }
 
+/** Modeled ogee edge fly (v428ogeeedge): opt-in only —
+ * absent/false = prior classification byte-identical
+ * (the S-curve edge reads as a rebate pocket / post-
+ * process fillet and is rebated or unnamed post work).
+ * fly=true asks the classifier to measure each modeled
+ * ogee edge (span/terminations, profile width/height,
+ * concave+convex radii, inflection, face) from the
+ * solid and fly it in one contour pass with a recorded
+ * ogee bit whose profile matches the measured S-curve:
+ * name it here (dia_mm + profile_width_mm +
+ * profile_height_mm + concave_radius_mm +
+ * convex_radius_mm together) or record an ogee bit in
+ * the tool crib; a roundover/cove/core-box bit is
+ * never silently substituted, and with neither
+ * matching, the edge is named ogee_not_flown and its
+ * census artifacts stand. Tool data is NEVER
+ * invented. */
+export interface OgeeFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  concave_radius_mm?: number;
+  convex_radius_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -601,6 +627,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib core-box bit. */
   fluting?: FlutingFlyConfig | false;
+  /** Modeled ogee edge fly opt-in (v428ogeeedge):
+   * absent/false = prior classification byte-identical;
+   * {fly:true} measures + flies with a config/crib
+   * ogee bit. */
+  ogee?: OgeeFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -853,6 +884,9 @@ export interface RunConfig {
    * (v428flutinggroove), same shape as
    * Preferences.fluting. */
   fluting?: FlutingFlyConfig | false;
+  /** Modeled ogee edge fly opt-in (v428ogeeedge),
+   * same shape as Preferences.ogee. */
+  ogee?: OgeeFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -989,6 +1023,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   fluting_fly?: FlutingFlyConfig;
+  /** Modeled ogee edge fly (v428ogeeedge): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  ogee_fly?: OgeeFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

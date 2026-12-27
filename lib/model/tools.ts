@@ -36,8 +36,12 @@
 // (genuine internal): a tool absent from the chosen plan (plan
 // inconsistency) and T-slot heightAt misuse (programming error).
 import { CamwiseError } from "./errors.ts";
+import {
+  ogeeHeightAtOffsetMm, ogeeOffsetAtHeightMm,
+  type OgeeEdgeRecord,
+} from "./ogee_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -78,7 +82,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -130,6 +134,15 @@ export interface PlanToolEntry {
   head_height_mm?: number | null;
   /** T-slot: head bottom height above the tip, mm. */
   head_bottom_mm?: number | null;
+  /** Ogee bit form profile (v428ogeeedge). */
+  profile_width_mm?: number | null;
+  profile_height_mm?: number | null;
+  concave_radius_mm?: number | null;
+  convex_radius_mm?: number | null;
+  inflection_offset_mm?: number | null;
+  inflection_height_mm?: number | null;
+  concave_centre_mm?: [number, number] | null;
+  convex_centre_mm?: [number, number] | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -346,6 +359,77 @@ export function makeCoreBox(diameterMm: number): ToolProfile {
       if (r <= 0) return 0;
       if (r >= R) return R;
       return R - Math.sqrt(R * R - r * r);
+    },
+  };
+}
+
+/** Ogee bit (v428ogeeedge): the form bit whose
+ * rotating envelope is the measured S-curve — radius
+ * at height z above the tip is bearing radius
+ * (dia/2 - profile width) + curve offset(z), rising
+ * from the bearing radius at the tip (wall point) to
+ * dia/2 at the profile top (face point); above the
+ * profile the shank continues at dia/2. heightAt is
+ * the exact inverse through the two measured arcs.
+ * The kind stays distinct from roundover/cove/
+ * core-box: those bits are never silently substituted
+ * for a recorded ogee bit. Shape fields come from the
+ * validated measured record — never invented. */
+export interface OgeeProfileShape {
+  profile_width_mm: number;
+  profile_height_mm: number;
+  concave_radius_mm: number;
+  convex_radius_mm: number;
+  inflection_offset_mm: number;
+  inflection_height_mm: number;
+  concave_centre_mm: [number, number];
+  convex_centre_mm: [number, number];
+}
+export function makeOgee(
+  diameterMm: number, shape: OgeeProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `ogee bit dia ${d} mm profile width ${shape.profile_width_mm} mm ` +
+      `height ${shape.profile_height_mm} mm leaves no positive ` +
+      `bearing radius — record the real bit`,
+    );
+  }
+  const rec: Pick<
+    OgeeEdgeRecord,
+    "width_mm" | "height_mm" | "concave_radius_mm" |
+    "convex_radius_mm" | "inflection_offset_mm" |
+    "inflection_height_mm" | "concave_centre_mm" |
+    "convex_centre_mm"
+  > = {
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    concave_radius_mm: shape.concave_radius_mm,
+    convex_radius_mm: shape.convex_radius_mm,
+    inflection_offset_mm: shape.inflection_offset_mm,
+    inflection_height_mm: shape.inflection_height_mm,
+    concave_centre_mm: shape.concave_centre_mm,
+    convex_centre_mm: shape.convex_centre_mm,
+  };
+  return {
+    kind: "ogee",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z <= 0) return bearing;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + ogeeOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return ogeeHeightAtOffsetMm(rec, r - bearing);
     },
   };
 }
@@ -697,6 +781,34 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
       return makeBallNose(dia);
     case "core-box":
       return makeCoreBox(dia);
+    case "ogee": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          typeof tool.concave_radius_mm !== "number" ||
+          typeof tool.convex_radius_mm !== "number" ||
+          typeof tool.inflection_offset_mm !== "number" ||
+          typeof tool.inflection_height_mm !== "number" ||
+          !Array.isArray(tool.concave_centre_mm) ||
+          !Array.isArray(tool.convex_centre_mm)) {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is an ogee bit with missing form ` +
+          `profile — needs profile_width_mm, profile_height_mm, ` +
+          `concave/convex radius, inflection and arc centres ` +
+          `from the measured record`,
+        );
+      }
+      return makeOgee(dia, {
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        concave_radius_mm: tool.concave_radius_mm,
+        convex_radius_mm: tool.convex_radius_mm,
+        inflection_offset_mm: tool.inflection_offset_mm,
+        inflection_height_mm: tool.inflection_height_mm,
+        concave_centre_mm: tool.concave_centre_mm,
+        convex_centre_mm: tool.convex_centre_mm,
+      });
+    }
     case "v-bit": {
       if (typeof tool.angle_deg !== "number") {
         throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a V-bit with no angle_deg recorded`);

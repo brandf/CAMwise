@@ -157,6 +157,21 @@ export interface ToolCribEntry {
    * (optional for kind t-slot: the retaining lip must
    * fit it when named; absent never invents it). */
   neck_length_mm?: number | null;
+  /** Ogee bit profile width (v428ogeeedge, required
+   * for kind ogee, must match the W<width> in the OG
+   * id; dia_mm is the maximum diameter and must leave
+   * a positive bearing radius dia/2 - width). */
+  profile_width_mm?: number | null;
+  /** Ogee bit profile height (required for kind ogee,
+   * must match the H<height> in the OG id). */
+  profile_height_mm?: number | null;
+  /** Ogee bit concave arc radius (required for kind
+   * ogee — the form radii are recorded, never
+   * invented). */
+  concave_radius_mm?: number | null;
+  /** Ogee bit convex arc radius (required for kind
+   * ogee). */
+  convex_radius_mm?: number | null;
 }
 
 /** The crib file: {version, tools[]}. */
@@ -229,6 +244,7 @@ const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
   "corner_radius_mm", "angle_deg", "radius_mm", "holder",
   "pitch_mm", "reach_mm", "neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm",
+  "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
@@ -276,6 +292,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
   { re: /^DV(\d+\.\d+)A(\d+(?:\.\d+)?)$/, kind: "dovetail", param: "angle_deg" },
   { re: /^CB(\d+\.\d+)$/, kind: "core-box" },
+  { re: /^OG(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "ogee" },
 ];
 
 function parseToolId(
@@ -285,6 +302,7 @@ function parseToolId(
 ): {
   diaFromId: number; kind: InventoryToolKind; param?: number; paramKey?: string;
   tSlot?: { neck_dia_mm: number; head_height_mm: number };
+  ogee?: { profile_width_mm: number; profile_height_mm: number };
 } {
   if (typeof toolId === "string") {
     for (const form of ID_FORMS) {
@@ -302,6 +320,15 @@ function parseToolId(
           },
         };
       }
+      if (form.kind === "ogee") {
+        return {
+          diaFromId: Number.parseFloat(m[1]!), kind: form.kind,
+          ogee: {
+            profile_width_mm: Number.parseFloat(m[2]!),
+            profile_height_mm: Number.parseFloat(m[3]!),
+          },
+        };
+      }
       if (form.param) {
         return { diaFromId: Number.parseFloat(m[1]!), kind: form.kind, param: Number.parseFloat(m[2]!), paramKey: form.param };
       }
@@ -309,7 +336,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee), e.g. EM6.35`,
   );
 }
 
@@ -400,7 +427,7 @@ export function validateToolCribEntry(
   if (keyId !== undefined && toolId !== keyId) {
     fail(`${where}: entry id ${JSON.stringify(toolId)} does not match its key ${JSON.stringify(keyId)}`);
   }
-  const { diaFromId, kind: expectedKind, param, paramKey, tSlot } = parseToolId(toolId, where, fail);
+  const { diaFromId, kind: expectedKind, param, paramKey, tSlot, ogee } = parseToolId(toolId, where, fail);
   const dia = entry["dia_mm"];
   if (!(isNum(dia) && dia > 0)) fail(`${where}: 'dia_mm' must be a positive number, got ${JSON.stringify(dia)}`);
   if (Math.abs((dia as number) - diaFromId) > DIA_TOLERANCE_MM) {
@@ -497,6 +524,36 @@ export function validateToolCribEntry(
     for (const k of ["neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm"] as const) {
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
         fail(`${where}: tool ${toolId}: '${k}' is a t-slot property — a ${expectedKind} has no neck/head`);
+      }
+    }
+  }
+  if (expectedKind === "ogee") {
+    // Ogee (v428ogeeedge): profile width/height ride
+    // the OG id; concave/convex form radii are recorded,
+    // never invented; dia must leave a positive bearing
+    // radius against the profile width.
+    for (const k of ["profile_width_mm", "profile_height_mm"] as const) {
+      const recorded = entry[k];
+      if (!isNum(recorded) || recorded <= 0) {
+        fail(`${where}: tool ${toolId}: '${k}' is required for an ogee crib entry (the id carries it — the form profile is never invented)`);
+      }
+      if (Math.abs((recorded as number) - ogee![k]) > DIA_TOLERANCE_MM) {
+        fail(`${where}: tool ${toolId}: '${k}' ${recorded} does not match its id (${ogee![k]})`);
+      }
+    }
+    for (const k of ["concave_radius_mm", "convex_radius_mm"] as const) {
+      const recorded = entry[k];
+      if (!isNum(recorded) || recorded <= 0) {
+        fail(`${where}: tool ${toolId}: '${k}' is required for an ogee crib entry (the form radii are recorded, never invented)`);
+      }
+    }
+    if ((dia as number) / 2 <= (entry["profile_width_mm"] as number)) {
+      fail(`${where}: tool ${toolId}: ogee dia_mm ${dia} leaves no bearing radius against profile_width_mm ${entry["profile_width_mm"]} (dia/2 must exceed the profile width)`);
+    }
+  } else {
+    for (const k of ["profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"] as const) {
+      if (k in entry && entry[k] !== null && entry[k] !== undefined) {
+        fail(`${where}: tool ${toolId}: '${k}' is an ogee property — a ${expectedKind} has no ogee form profile`);
       }
     }
   }

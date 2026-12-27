@@ -94,6 +94,8 @@ import {
   dovetailCentrelineDistanceMm,
   validateFlutingGrooveRecord,
   flutingCentrelineDistanceMm,
+  validateOgeeEdgeRecord,
+  ogeeBandProjectionMm,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -470,6 +472,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l.operation === "fluting" &&
         (l.est?.fluting?.edge === "bottom" ||
           l.est?.fluting?.edge === "bottom_pocket_floor")) ||
+      (l.operation === "ogee" &&
+        l.est?.ogee?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -492,6 +496,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                   ? "dovetail"
                   : l.operation === "fluting"
                     ? "fluting"
+                    : l.operation === "ogee"
+                      ? "ogee"
               : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -544,6 +550,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom dovetail groove with a dovetail bit after the CNC cut (the angled walls are never pocket-cleared from side A)"
             : kind === "fluting"
             ? "hand-cut the bottom fluting groove with a core-box router bit after the CNC cut (the channel is never through-cut from side A)"
+            : kind === "ogee"
+            ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -1130,6 +1138,65 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "ogee") {
+        // Bottom ogee edge (v428ogeeedge): the S band
+        // from the wall outline inward by the profile
+        // width, bit envelope dia/2 outward. A hostile
+        // record strips by name — never a guessed
+        // S-curve. Registration/tab rules mirror the
+        // fluting branch.
+        const checked = validateOgeeEdgeRecord(l.est?.ogee);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the ogee record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed S-curve; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.width_mm;
+        extentFrom = "the wall outline (ogee band)";
+        // Exact disc envelope: capsule around the bit
+        // centre traverse (offset outward by the bearing
+        // radius, extended past both corners), radius
+        // dia/2 — a hole inside it is cut into.
+        hole = sheet.registration_holes.find((h) => {
+          const proj = ogeeBandProjectionMm(rec, h.x_mm, h.y_mm);
+          const ext = rec.tool.dia_mm / 2 + 2;
+          const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+          const alongC = Math.max(-ext,
+            Math.min(rec.span_length_mm + ext, proj.along));
+          return Math.hypot(proj.along - alongC,
+            proj.offset + bearing) <
+            rec.tool.dia_mm / 2 + h.diameter_mm / 2 - 1e-9;
+        });
+        if (hole) {
+          holeWhy =
+            `the ogee band reaches ${fmt(rec.width_mm)} mm from the wall outline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "ogee contour pass would cut into the dowel datum — " +
+            "enlarge the stock / clamp_margin_mm so the registration holes clear the ogee disc envelope";
+        }
+        const tabThicksOg = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessOg = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (tabThicksOg.length && thicknessOg !== undefined &&
+            rec.height_mm >= thicknessOg - Math.min(...tabThicksOg) - 1e-9) {
+          tabWhy =
+            `ogee profile height ${fmt(rec.height_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksOg))} mm tab band at the profile edge — flying it before the side-B ` +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -1431,6 +1498,18 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `width ${fmt(rec.width_mm)} mm depth ${fmt(rec.depth_mm)} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${fmt(rec.pocket_depth_mm)} mm, pocket wall clearance ${fmt(rec.pocket_wall_clearance_mm ?? 0)} mm)` : ""} ` +
             `length ${fmt(rec.length_mm)} mm flies as ${l.layer} in the ` +
             `flipped side-B frame${rec.edge === "bottom_pocket_floor" ? " after the side-B host pocket" : ""} before the side-B profile, channel ` +
+            "surface preserved",
+        );
+      } else if (kind === "ogee") {
+        const rec = l.est.ogee!;
+        flagOnce(
+          `[${l.part}] SIDE-B OGEE FLOWN: bottom ogee edge ` +
+            `span (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) profile ` +
+            `width ${fmt(rec.width_mm)} mm height ${fmt(rec.height_mm)} mm ` +
+            `concave R${fmt(rec.concave_radius_mm)} mm convex ` +
+            `R${fmt(rec.convex_radius_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, S-curve " +
             "surface preserved",
         );
       } else if (kind === "countersink") {
@@ -1891,7 +1970,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

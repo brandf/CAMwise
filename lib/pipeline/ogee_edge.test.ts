@@ -8,17 +8,20 @@
 // (y=-6,z=22) from top point (8,20) to inflection
 // (4,12), convex arc R14.14 centre (y=14,z=2) to wall
 // point (0,4), tangent at the inflection):
-// - top: POCKET_D8.00 rebate (bbox y4..9, the S band
-//   read as a pocket — flying it scallops/rebates the
-//   curve) + PROFILE_THRU wall bbox + POST-PROCESS
-//   fillet R14.14 outer edge (router_table); no ogee
-//   named, concave+convex radii/inflection unnamed.
+// - top: PROFILE_THRU wall bbox + POST-PROCESS fillet
+//   R14.14 outer edge (router_table); no ogee named,
+//   concave+convex radii/inflection unnamed, the
+//   S-curve left as unnamed router-table post work.
+//   (M2 fixture correction: the M1 probe wedge boolean
+//   had a coplanar cylinder end that ate the concave
+//   arc, leaving a rebate ledge read as POCKET_D8.00;
+//   the corrected solid census above is the base.)
 // - partial (span x30..90 step terminations):
-//   POCKET_D8.00 strip + PROFILE + same post fillet.
+//   PROFILE + same post fillet.
 // - bottom: PROFILE_THRU only + POST-PROCESS fillet
 //   R14.14 x2 (decision_needed + router_table).
-// - south+north: POCKET_D8.00 + PROFILE + post fillet
-//   (x2 faces) + decision_needed fillet.
+// - south+north: PROFILE + post fillet (x2 faces) +
+//   decision_needed fillet.
 // - cove control (single concave R8): PROFILE +
 //   decision_needed fillet R8, no pocket.
 // - ogee config key: not a known opt-in today.
@@ -134,9 +137,9 @@ beforeAll(async () => {
   const southTopWedges = (xa: number, xb: number): ShapeHandle[] => {
     const upBox = box(xa, -1, 12, xb, 9, 21);
     const up = cut(upBox, cut(box(xa - 2, -30, 10, xb + 2, 30, 35),
-      cylX(R, xb - xa + 4, xa - 2, -6, 22)));
+      cylX(R, xb - xa + 2, xa - 1, -6, 22)));
     const lo = cut(box(xa, -1, 4, xb, 9, 12),
-      cylX(R, xb - xa + 4, xa - 2, 14, 2));
+      cylX(R, xb - xa + 2, xa - 1, 14, 2));
     return [up, lo];
   };
   const cutAll = (base: ShapeHandle, cutters: ShapeHandle[]) => {
@@ -306,10 +309,10 @@ describe("ogee edge detection (v428ogeeedge)", () => {
     ).toThrow(/ogee/);
   });
 
-  test("default off: base census byte-identical, S-curve unnamed rebate/post work", async () => {
+  test("default off: base census byte-identical, S-curve unnamed post work", async () => {
     const { man } = await classify("top");
     expect(man.layers.map((l) => l.layer)).toEqual([
-      "POCKET_D8.00", "PROFILE_THRU",
+      "PROFILE_THRU",
     ]);
     expect(ogLayers(man)).toEqual([]);
     expect(man.flags.some((f) => f.includes("ogee"))).toBe(false);
@@ -323,7 +326,7 @@ describe("ogee edge detection (v428ogeeedge)", () => {
     expect(flagWith(bottom.man, "POST-PROCESS")).toBeDefined();
   }, 120_000);
 
-  test("opt-in + config ogee bit: OGEE measured, rebate/post consumed, profile wall outline", async () => {
+  test("opt-in + config ogee bit: OGEE measured, post consumed, profile wall outline", async () => {
     const { man, dxfs } = await classify("top", FLY);
     const og = ogLayers(man);
     expect(og.length).toBe(1);
@@ -374,7 +377,8 @@ describe("ogee edge detection (v428ogeeedge)", () => {
         { id: "EM6.35", kind: "endmill", dia_mm: 6.35, native_label: "1/4in" },
         {
           id: "OG25.40W8.00H16.00", kind: "ogee", dia_mm: 25.4,
-          native_label: "1in",
+          native_label: "25.4 mm",
+          profile_width_mm: 8, profile_height_mm: 16,
           concave_radius_mm: 14.142, convex_radius_mm: 14.142,
         },
       ],
@@ -388,8 +392,8 @@ describe("ogee edge detection (v428ogeeedge)", () => {
       tools: [
         { id: "EM6.35", kind: "endmill", dia_mm: 6.35, native_label: "1/4in" },
         {
-          id: "RB25.40R14.14", kind: "radius-bit", dia_mm: 25.4,
-          native_label: "1in", radius_mm: 14.14,
+          id: "RB31.75R14.14", kind: "radius-bit", dia_mm: 31.75,
+          native_label: "31.75 mm", radius_mm: 14.14,
         },
         {
           id: "CB28.28", kind: "core-box", dia_mm: 28.28,
@@ -538,15 +542,26 @@ describe("ogee edge e2e", () => {
   }, 300_000);
 
   test("bottom sheet: side-B ogee < side-B profile, gcode+sim both setups clean", async () => {
+    // clamp_margin 45 + web 40: the ogee disc envelope
+    // (dia 25.4, extended past the corners) must clear
+    // the corner registration holes and the neighbour
+    // part past the corner — at the default margin/web
+    // both sit inside the envelope and the edge
+    // strips/refuses by name (measured).
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "240x140x20",
+      { toolplan: { tool_change_seconds: 120 },
+        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
+      "320x175x20",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);
     const planOg = chosen(job).layers.find((l: Obj) => l.operation === "ogee");
+    if (!planOg) {
+      console.log("ogee bottom flags: " + job.flags.filter(
+        (f: string) => /ogee|SIDE-B/i.test(f)).join(" | "));
+    }
     expect(planOg).toBeDefined();
     expect(planOg.side).toBe("B");
     const ops = job.toolpaths.operations as Obj[];

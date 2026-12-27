@@ -110,6 +110,8 @@ export const GPU_PROFILE_RADIUS_BIT = 5;
  * the kernel's dovetailBand derives tan(angle) from
  * (headR-neckR)/cutterHeight. */
 export const GPU_PROFILE_DOVETAIL = 6;
+/** Ogee form bit (v428ogeeedge): sampled profile table. */
+export const GPU_PROFILE_OGEE = 7;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -119,6 +121,11 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // envelope, same profile math as ball-nose; the
     // recorded kind stays distinct everywhere else.
     case "core-box": return GPU_PROFILE_BALL;
+    // Ogee (v428ogeeedge): the v2 kernel reads the
+    // sampled profile table (heightAt), so kind 7 only
+    // keys the table apart from ball/core-box; the v1
+    // analytic shader has no ogee branch.
+    case "ogee": return GPU_PROFILE_OGEE;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

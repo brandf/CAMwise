@@ -34,6 +34,7 @@ import type { KeyholeSlotRecord } from "./keyhole_slot.ts";
 import type { TslotGrooveRecord } from "./tslot_groove.ts";
 import type { DovetailGrooveRecord } from "./dovetail_groove.ts";
 import type { FlutingGrooveRecord } from "./fluting_groove.ts";
+import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -344,7 +345,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2879,6 +2880,17 @@ export interface LayerEstimate {
    * capsule outline; centres are the start centres.
    * Absent on every other layer. */
   fluting?: FlutingGrooveRecord;
+  /** Modeled ogee edge (v428ogeeedge): present only
+   * on an OGEE layer the opt-in classifier emitted —
+   * measured span/terminations, profile width/height,
+   * concave+convex radii, inflection, face and the
+   * recorded config/crib ogee bit (never invented,
+   * roundover/cove bits never substituted); a bottom
+   * record carries edge="bottom" + face_z_mm and flies
+   * only side-B. The layer loops are the S band
+   * outline (wall line to face contour); centres are
+   * the span midpoint. Absent on every other layer. */
+  ogee?: OgeeEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3299,7 +3311,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3412,7 +3424,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3436,6 +3448,17 @@ export interface PlanTool {
   /** Keyhole/T-slot head bottom above the tip (0 for
    * a keyhole bit, cutter at the tip). */
   head_bottom_mm?: number | null;
+  /** Ogee bit form profile (v428ogeeedge): profile
+   * width/height + concave/convex radii the recorded
+   * bit cuts; dia_mm is its maximum diameter. */
+  profile_width_mm?: number | null;
+  profile_height_mm?: number | null;
+  concave_radius_mm?: number | null;
+  convex_radius_mm?: number | null;
+  inflection_offset_mm?: number | null;
+  inflection_height_mm?: number | null;
+  concave_centre_mm?: [number, number] | null;
+  convex_centre_mm?: [number, number] | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

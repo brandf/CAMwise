@@ -77,6 +77,8 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
+  validateOgeeEdgeRecord,
+  type OgeeEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1245,6 +1247,45 @@ export function makeCoreBoxPlanTool(
     spindle_rpm: Math.trunc(rates.spindle),
     stepdown_mm: pyRound(rates.stepdown, 3),
     stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** An ogee plan tool, from the layer's est record
+ * (v428ogeeedge): id OG<dia>W<width>H<height> mirroring
+ * the crib form; the form profile fields ride the plan
+ * tool so the generator/sim envelope is exactly the
+ * measured S-curve. The kind stays ogee — a roundover/
+ * cove/core-box bit is never silently substituted. */
+export function makeOgeePlanTool(
+  rec: OgeeEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const id =
+    `OG${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id], t.dia_mm);
+  return {
+    id,
+    kind: "ogee",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(t.profile_width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    concave_radius_mm: pyRound(t.concave_radius_mm, 3),
+    convex_radius_mm: pyRound(t.convex_radius_mm, 3),
+    inflection_offset_mm: pyRound(rec.inflection_offset_mm, 3),
+    inflection_height_mm: pyRound(rec.inflection_height_mm, 3),
+    concave_centre_mm: rec.concave_centre_mm,
+    convex_centre_mm: rec.convex_centre_mm,
+    name: `Ogee Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Concave R${pyFormatFixed(t.concave_radius_mm, 2)} Convex R${pyFormatFixed(t.convex_radius_mm, 2)}`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
@@ -22115,7 +22156,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22125,7 +22166,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22346,7 +22387,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27122,6 +27163,33 @@ export function estFluting(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Ogee edge cutting-time estimate (v428ogeeedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the ogee branch,
+ * record validated. */
+export function estOgee(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.ogee;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -27715,6 +27783,19 @@ export function planTools(
     const checked = validateFlutingGrooveRecord(L.est.fluting);
     if ("error" in checked) {
       return { plans: [], error: `fluting layer ${L.layer} names no usable fluting record (${checked.error}) — the measured fluting channel and recorded core-box bit are part of the design` };
+    }
+  }
+
+  // Ogee layers (v428ogeeedge): the measured S-curve
+  // + recorded ogee bit are part of the design — a
+  // layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "ogee") continue;
+    const checked = validateOgeeEdgeRecord(L.est.ogee);
+    if ("error" in checked) {
+      return { plans: [], error: `ogee layer ${L.layer} names no usable ogee record (${checked.error}) — the measured ogee S-curve and recorded ogee bit are part of the design` };
     }
   }
 
@@ -28725,6 +28806,20 @@ export function planTools(
             `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after the side-B host pocket, before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket, before the profile)" : ""}: centreline (${pyFormatFixed(rec.start_centre_mm[0], 2)},${pyFormatFixed(rec.start_centre_mm[1], 2)})-(${pyFormatFixed(rec.end_centre_mm[0], 2)},${pyFormatFixed(rec.end_centre_mm[1], 2)}) ends ${rec.start_form}/${rec.end_form}, channel radius R${pyFormatFixed(rec.radius_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm length ${pyFormatFixed(rec.length_mm, 2)} mm; core-box bit radius R${pyFormatFixed(rec.tool_radius_mm, 2)} mm from ${rec.tool_source}; single centreline pass at measured depth before profile, channel surface preserved`,
             estMemo(`fluting|${li}|${tool.id}`, () => estFluting(L, tool, st)),
           ));
+        } else if (op === "ogee") {
+          // The ogee bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, roundover/
+          // cove bits never substituted). Rank 1.72:
+          // before profile.
+          const rec = e.ogee!;
+          const tool = makeOgeePlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "ogee",
+            `Ogee edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm concave R${pyFormatFixed(rec.concave_radius_mm, 2)} mm convex R${pyFormatFixed(rec.convex_radius_mm, 2)} mm inflection offset ${pyFormatFixed(rec.inflection_offset_mm, 2)} mm height ${pyFormatFixed(rec.inflection_height_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ogee bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, S-curve surface preserved`,
+            estMemo(`ogee|${li}|${tool.id}`, () => estOgee(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -29087,7 +29182,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {
