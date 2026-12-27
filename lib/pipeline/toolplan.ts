@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -28496,6 +28496,26 @@ export function planTools(
     }
   }
 
+  // Adjacent miter pair (v428cavettomitercorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, CavettoEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "cavetto") continue;
+      const checked = validateCavettoEdgeRecord(L.est.cavetto);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = cavettoMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `cavetto miter pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Cavetto layers (v428cavettoedge): the measured arc
   // curve + recorded cavetto bit are part of the design —
   // a layer naming no usable record is unplannable,
@@ -29625,7 +29645,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "cavetto",
-            `Cavetto edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm arc R${pyFormatFixed(rec.arc_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.arc_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.arc_centre_mm[1], 2)} mm top ledge ${pyFormatFixed(rec.top_ledge_mm, 2)} mm top band ${pyFormatFixed(rec.top_band_mm, 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; cavetto bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, arc surface preserved`,
+            `Cavetto edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm arc R${pyFormatFixed(rec.arc_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.arc_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.arc_centre_mm[1], 2)} mm top ledge ${pyFormatFixed(rec.top_ledge_mm, 2)} mm top band ${pyFormatFixed(rec.top_band_mm, 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; cavetto bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, arc surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${pyFormatFixed(m.corner_mm[0], 2)},${pyFormatFixed(m.corner_mm[1], 2)}) seam to (${pyFormatFixed(m.seam_end_mm[0], 2)},${pyFormatFixed(m.seam_end_mm[1], 2)}) with adjacent perpendicular cavetto partner — both contour passes meet at the measured miter`).join("; ") : ``}`,
             estMemo(`cavetto|${li}|${tool.id}`, () => estCavetto(L, tool, st)),
           ));
         } else if (op === "roundover") {

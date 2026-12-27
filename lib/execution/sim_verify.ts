@@ -3332,7 +3332,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `${rec.arc_centre_mm[1]} mm top ledge ${rec.top_ledge_mm} mm top band ${rec.top_band_mm} mm ` +
               `bottom fillet R${rec.bottom_fillet_radius_mm} mm ledge ${rec.ledge_mm} mm ` +
               `declared exactly from ` +
-              `the validated record; arc surface preserved in sim stock`;
+              `the validated record${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${m.corner_mm[0]},${m.corner_mm[1]}) seam to (${m.seam_end_mm[0]},${m.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; arc surface preserved in sim stock`;
           }
         } else if (op === "bead") {
           // Flown bead edge (v428beadedge): the intended

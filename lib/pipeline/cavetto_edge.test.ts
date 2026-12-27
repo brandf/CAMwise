@@ -575,7 +575,7 @@ describe("cavetto edge detection (v428cavettoedge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands (adjacent corner miters, see cavetto_miter_corner)", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { cavetto: { fly: true } }, /tool|crib|cavetto bit/],
       ["top", { cavetto: { fly: true, ...BIT, profile_width_mm: 12 } }, /width|profile|mismatch/],
@@ -587,7 +587,6 @@ describe("cavetto edge detection (v428cavettoedge)", () => {
       ["top", { cavetto: { fly: true, ...BIT, top_band_mm: 2 } }, /band|fillet|mismatch/],
       ["top", { cavetto: { fly: true, ...BIT, dia_mm: 24 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {
