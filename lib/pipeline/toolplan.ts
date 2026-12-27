@@ -89,6 +89,8 @@ import {
   type AstragalEdgeRecord,
   validateOvoloEdgeRecord,
   type OvoloEdgeRecord,
+  validateScotiaEdgeRecord,
+  type ScotiaEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1487,6 +1489,47 @@ export function makeOvoloPlanTool(
     bottom_fillet_radius_mm: pyRound(t.bottom_fillet_radius_mm, 3),
     bottom_fillet_centre_mm: rec.bottom_fillet_centre_mm,
     name: `Ovolo Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Crown R${pyFormatFixed(t.crown_radius_mm, 2)} Top fillet R${pyFormatFixed(t.top_fillet_radius_mm, 2)} Bottom fillet R${pyFormatFixed(t.bottom_fillet_radius_mm, 2)}`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A scotia plan tool, from the layer's est
+ * record (v428scotiaedge): id
+ * SC<dia>W<width>H<height> mirroring the crib form;
+ * the form profile fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * scoop/fillet profile. The kind stays
+ * scotia — a bead/thumbnail/roundover/cove/ogee/core-box
+ * bit is never silently substituted. */
+export function makeScotiaPlanTool(
+  rec: ScotiaEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const id =
+    `OV${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id], t.dia_mm);
+  return {
+    id,
+    kind: "scotia",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(t.profile_width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    scoop_radius_mm: pyRound(t.scoop_radius_mm, 3),
+    scoop_centre_mm: rec.scoop_centre_mm,
+    top_fillet_radius_mm: pyRound(t.top_fillet_radius_mm, 3),
+    top_fillet_centre_mm: rec.top_fillet_centre_mm,
+    bottom_fillet_radius_mm: pyRound(t.bottom_fillet_radius_mm, 3),
+    bottom_fillet_centre_mm: rec.bottom_fillet_centre_mm,
+    name: `Scotia Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(t.profile_width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Scoop R${pyFormatFixed(t.scoop_radius_mm, 2)} Top fillet R${pyFormatFixed(t.top_fillet_radius_mm, 2)} Bottom fillet R${pyFormatFixed(t.bottom_fillet_radius_mm, 2)}`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22362,7 +22405,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22372,7 +22415,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22593,7 +22636,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27531,6 +27574,33 @@ export function estOvolo(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings
   );
 }
 
+/** Scotia edge cutting-time estimate (v428scotiaedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the scotia branch,
+ * record validated. */
+export function estScotia(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.scotia;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -28320,6 +28390,19 @@ export function planTools(
     const checked = validateOvoloEdgeRecord(L.est.ovolo);
     if ("error" in checked) {
       return { plans: [], error: `ovolo layer ${L.layer} names no usable ovolo record (${checked.error}) — the measured crown/fillet profile and recorded ovolo bit are part of the design` };
+    }
+  }
+
+  // Scotia layers (v428scotiaedge): the measured scoop
+  // curve + recorded scotia bit are part of the design —
+  // a layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "scotia") continue;
+    const checked = validateScotiaEdgeRecord(L.est.scotia);
+    if ("error" in checked) {
+      return { plans: [], error: `scotia layer ${L.layer} names no usable scotia record (${checked.error}) — the measured scoop/fillet profile and recorded scotia bit are part of the design` };
     }
   }
 
@@ -29414,6 +29497,20 @@ export function planTools(
             `Ovolo edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm crown R${pyFormatFixed(rec.crown_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.crown_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.crown_centre_mm[1], 2)} mm top fillet R${pyFormatFixed(rec.top_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.top_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.top_fillet_centre_mm[1], 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ovolo bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, crown surface preserved${rec.miters?.length ? `; miter corner ` + rec.miters.map((m) => `(${pyFormatFixed(m.corner_mm[0], 2)},${pyFormatFixed(m.corner_mm[1], 2)}) seam to (${pyFormatFixed(m.seam_end_mm[0], 2)},${pyFormatFixed(m.seam_end_mm[1], 2)}) with adjacent perpendicular ovolo partner — both contour passes meet at the measured miter`).join("; ") : ``}`,
             estMemo(`ovolo|${li}|${tool.id}`, () => estOvolo(L, tool, st)),
           ));
+        } else if (op === "scotia") {
+          // The scotia bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess,
+          // bead/thumbnail/roundover/cove/ogee/core-box bits never
+          // substituted). Rank 1.72: before profile.
+          const rec = e.scotia!;
+          const tool = makeScotiaPlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "scotia",
+            `Scotia edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, profile width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm scoop R${pyFormatFixed(rec.scoop_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.scoop_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.scoop_centre_mm[1], 2)} mm top fillet R${pyFormatFixed(rec.top_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.top_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.top_fillet_centre_mm[1], 2)} mm bottom fillet R${pyFormatFixed(rec.bottom_fillet_radius_mm, 2)} mm centre offset ${pyFormatFixed(rec.bottom_fillet_centre_mm[0], 2)} mm height ${pyFormatFixed(rec.bottom_fillet_centre_mm[1], 2)} mm ledge ${pyFormatFixed(rec.ledge_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; scotia bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, scoop surface preserved`,
+            estMemo(`scotia|${li}|${tool.id}`, () => estScotia(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -29776,7 +29873,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

@@ -128,6 +128,9 @@ export const GPU_PROFILE_ASTRAGAL = 11;
 /** Ovolo form bit (v428ovoloedge): sampled
  * profile table (single upper band). */
 export const GPU_PROFILE_OVOLO = 12;
+/** Scotia form bit (v428scotiaedge): sampled
+ * profile table (single upper band). */
+export const GPU_PROFILE_SCOTIA = 13;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -157,6 +160,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // Ovolo (v428ovoloedge): same sampled-table
     // form as cove; kind 12 keys the table apart.
     case "ovolo": return GPU_PROFILE_OVOLO;
+    // Scotia (v428scotiaedge): same sampled-table
+    // form as cove; kind 13 keys the table apart.
+    case "scotia": return GPU_PROFILE_SCOTIA;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

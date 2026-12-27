@@ -2829,6 +2829,36 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        if (L.est.scotia !== undefined) {
+          const th = L.est.scotia as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (finitePair(th.start_mm) && finitePair(th.end_mm) &&
+              finitePair(th.normal_mm)) {
+            const movePt = ([x, y]: [number, number]): [number, number] => {
+              const [mx, my] = pt(x, y);
+              return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+            };
+            const startMoved = movePt(th.start_mm);
+            const tipMoved = movePt([
+              th.start_mm[0] + th.normal_mm[0],
+              th.start_mm[1] + th.normal_mm[1],
+            ]);
+            L.est = {
+              ...L.est,
+              scotia: {
+                ...th,
+                start_mm: startMoved,
+                end_mm: movePt(th.end_mm),
+                normal_mm: [
+                  pyRound(tipMoved[0] - startMoved[0], 3) + 0,
+                  pyRound(tipMoved[1] - startMoved[1], 3) + 0,
+                ],
+              } as never,
+            };
+          }
+        }
         if (L.est.keyhole !== undefined) {
           const kh = L.est.keyhole as unknown as Record<string, unknown>;
           const finitePair = (v: unknown): v is [number, number] =>
@@ -2857,7 +2887,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.operation === "facing" || L.operation === "profile" ||
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
-              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting" || L.operation === "ogee" || L.operation === "cove" || L.operation === "bead" || L.operation === "thumbnail" || L.operation === "astragal" || L.operation === "ovolo";
+              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting" || L.operation === "ogee" || L.operation === "cove" || L.operation === "bead" || L.operation === "thumbnail" || L.operation === "astragal" || L.operation === "ovolo" || L.operation === "scotia";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

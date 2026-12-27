@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -800,6 +800,7 @@ const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_
 const THUMBNAIL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm"]);
 const ASTRAGAL_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm"]);
 const OVOLO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
+const SCOTIA_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "scoop_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1973,6 +1974,55 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "scotia") {
+      // Modeled scotia edge fly (v428scotiaedge):
+      // opt-in only, sibling of bead/thumbnail. false = off; an
+      // object must name fly true/false; a config
+      // scotia bit names dia + profile width/height
+      // + scoop radius + both fillet radii together (a
+      // half-named form bit would invent tool data; a
+      // ball-nose/roundover/bead/cove/ogee/core-box dia
+      // is not a scotia bit — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: scotia_invalid: 'scotia' must be false or an object {fly, dia_mm?, profile_width_mm?, profile_height_mm?, scoop_radius_mm?, top_fillet_radius_mm?, bottom_fillet_radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, SCOTIA_KEYS, new Set(["fly"]), `${where}: scotia`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: scotia_fly_invalid: 'scotia.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "scoop_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: scotia_tool_incomplete: 'scotia.dia_mm', 'profile_width_mm', 'profile_height_mm', 'scoop_radius_mm', 'top_fillet_radius_mm' and 'bottom_fillet_radius_mm' must be named together (a half-named scotia bit would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: scotia_tool_invalid: 'scotia.${k}' must be a number in (0, 1000] (the recorded scotia bit), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              (value["profile_width_mm"] as number)) {
+          configFail(
+            `${where}: scotia_tool_invalid: scotia bit dia ${value["dia_mm"]} mm leaves no bearing radius against profile width ${value["profile_width_mm"]} mm — record the real bit`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2224,6 +2274,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["ovolo"] !== undefined) {
     config.ovolo = validated["ovolo"] as RunConfig["ovolo"];
+  }
+  if (validated["scotia"] !== undefined) {
+    config.scotia = validated["scotia"] as RunConfig["scotia"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2719,6 +2772,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.ovolo.fly
   ) {
     base.ovolo_fly = { ...prefs.ovolo };
+  }
+  // Modeled scotia edge fly (v428scotiaedge):
+  // same opt-in resolution as bead — config file wins
+  // over preferences, absent carries no key.
+  const fileScotia = file?.scotia;
+  if (fileScotia !== undefined) {
+    if (fileScotia !== false && fileScotia.fly) {
+      base.scotia_fly = { ...fileScotia };
+    }
+  } else if (
+    prefs?.scotia !== undefined &&
+    prefs.scotia !== false &&
+    prefs.scotia.fly
+  ) {
+    base.scotia_fly = { ...prefs.scotia };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

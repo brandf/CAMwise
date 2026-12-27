@@ -436,6 +436,35 @@ export interface OvoloFlyConfig {
   bottom_fillet_radius_mm?: number;
 }
 
+/** Modeled scotia edge fly (v428scotiaedge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the scotia reads as a rebate
+ * pocket + post-process fillets and is unnamed post
+ * work). fly=true asks the classifier to measure
+ * each modeled scotia edge (span/terminations,
+ * profile width/height, scoop radius + centre,
+ * both fillet radii + centres, ledge, face top/
+ * bottom) from the solid and fly it in one contour
+ * pass with a recorded scotia bit whose profile
+ * matches the measured edge: name it here (dia_mm +
+ * profile_width_mm + profile_height_mm +
+ * scoop_radius_mm + top_fillet_radius_mm +
+ * bottom_fillet_radius_mm together) or record an
+ * scotia bit in the tool crib; a bead/roundover/
+ * cove/ogee/thumbnail/core-box bit is never silently
+ * substituted, and with neither matching, the edge
+ * is named scotia_not_flown and its census
+ * artifacts stand. Tool data is NEVER invented. */
+export interface ScotiaFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_width_mm?: number;
+  profile_height_mm?: number;
+  scoop_radius_mm?: number;
+  top_fillet_radius_mm?: number;
+  bottom_fillet_radius_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -797,6 +826,12 @@ export interface Preferences {
    * measures + flies with a config/crib ovolo
    * bit. */
   ovolo?: OvoloFlyConfig | false;
+  /** Modeled scotia edge fly opt-in
+   * (v428scotiaedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib scotia
+   * bit. */
+  scotia?: ScotiaFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1070,6 +1105,10 @@ export interface RunConfig {
    * (v428ovoloedge), same shape as
    * Preferences.ovolo. */
   ovolo?: OvoloFlyConfig | false;
+  /** Modeled scotia edge fly opt-in
+   * (v428scotiaedge), same shape as
+   * Preferences.scotia. */
+  scotia?: ScotiaFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1236,6 +1275,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   ovolo_fly?: OvoloFlyConfig;
+  /** Modeled scotia edge fly (v428scotiaedge):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  scotia_fly?: ScotiaFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

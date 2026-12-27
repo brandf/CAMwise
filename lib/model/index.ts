@@ -20,6 +20,7 @@ export * from "./bead_edge.ts";
 export * from "./thumbnail_edge.ts";
 export * from "./astragal_edge.ts";
 export * from "./ovolo_edge.ts";
+export * from "./scotia_edge.ts";
 export * from "./feeds_speeds.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";

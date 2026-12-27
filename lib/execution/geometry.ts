@@ -52,9 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord } from "../model/index.ts";
-import type { FlipRegistration, FlipSheetPlan } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -337,6 +336,17 @@ export type JobLayerGeometry = {
   /** Present-but-hostile ovolo record: the sim
    * fails the layer by this name, never guesses. */
   ovolo_hostile?: string;
+  /** Modeled scotia edge (v428scotiaedge): the
+   * validated measured record on a scotia layer,
+   * span endpoints + outward normal mirrored into
+   * the flipped frame for a bottom edge on side B.
+   * The sim declares exactly the scotia void
+   * volume as intended removal; the scoop
+   * surface stays intended material. */
+  scotia?: ScotiaEdgeRecord;
+  /** Present-but-hostile scotia record: the sim
+   * fails the layer by this name, never guesses. */
+  scotia_hostile?: string;
 };
 
 export type LoadedJobGeometry = {
@@ -623,7 +633,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -708,6 +718,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       thumbnail?: unknown;
       astragal?: unknown;
       ovolo?: unknown;
+      scotia?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
         scallop_mm?: unknown; passes?: unknown; edge?: unknown;
@@ -1905,6 +1916,61 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         ovoloRec = checked.record;
       }
     }
+    // Scotia validation (v428scotiaedge): same form as
+    // fluting above — shared record validation plus
+    // layer depths, edge/setup pairing, bottom record
+    // mirrored into the flipped frame; hostile stands
+    // as scotia_hostile so the sim fails by name.
+    let scotiaRec: ScotiaEdgeRecord | undefined;
+    let scotiaHostile: string | undefined;
+    if (jl.operation === "scotia") {
+      const checked = validateScotiaEdgeRecord(est?.scotia);
+      if ("error" in checked) {
+        scotiaHostile = `scotia_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.height_mm) > 0.01) {
+        scotiaHostile =
+          `scotia_record_missing: scotia layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `profile height ${checked.record.height_mm} mm — refusing to ` +
+          "declare a guessed scoop/fillet profile";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        scotiaHostile =
+          `scotia_record_missing: scotia layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom scotia edge flies only in the ` +
+          "side-B flip setup and a top edge only from side A; " +
+          "refusing to declare a scoop/fillet profile in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        scotiaHostile =
+          "scotia_record_missing: bottom scotia layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        const startM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0],
+          checked.record.start_mm[1],
+        );
+        const tipM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0] + checked.record.normal_mm[0],
+          checked.record.start_mm[1] + checked.record.normal_mm[1],
+        );
+        scotiaRec = {
+          ...checked.record,
+          start_mm: startM,
+          end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.end_mm[0],
+            checked.record.end_mm[1],
+          ),
+          normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+        };
+      } else {
+        scotiaRec = checked.record;
+      }
+    }
     outLayers.push({
       layer: name,
       operation: typeof jl.operation === "string" ? jl.operation : null,
@@ -1944,6 +2010,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(astragalHostile ? { astragal_hostile: astragalHostile } : {}),
       ...(ovoloRec ? { ovolo: ovoloRec } : {}),
       ...(ovoloHostile ? { ovolo_hostile: ovoloHostile } : {}),
+      ...(scotiaRec ? { scotia: scotiaRec } : {}),
+      ...(scotiaHostile ? { scotia_hostile: scotiaHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),
     });
   }
