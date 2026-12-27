@@ -1326,14 +1326,18 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       const checked = validateFlutingGrooveRecord(est?.fluting);
       if ("error" in checked) {
         flutingHostile = `fluting_record_missing: ${checked.error}`;
-      } else if (Math.abs(startDepth) > 0.01 ||
+      } else if (Math.abs(startDepth -
+            (checked.record.pocket_depth_mm ?? 0)) > 0.01 ||
           Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
         flutingHostile =
           `fluting_record_missing: fluting layer start/cut depth ` +
           `${startDepth}/${cutDepth} mm do not match the record ` +
+          `pocket depth ${checked.record.pocket_depth_mm ?? 0} / ` +
           `depth ${checked.record.depth_mm} mm — refusing to ` +
           "declare a guessed channel";
-      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+      } else if ((checked.record.edge === "bottom" ||
+            checked.record.edge === "bottom_pocket_floor") !==
+          (side === "B")) {
         flutingHostile =
           `fluting_record_missing: fluting layer edge is ` +
           `${checked.record.edge ?? "top"} but it is dispositioned side ` +

@@ -14644,7 +14644,8 @@ async function classifySolid(
     }
   }
 
-  // ---- modeled fluting groove (v428flutinggroove):
+  // ---- modeled fluting groove (v428flutinggroove,
+  // pocket-floor v428pocketfloorfluting):
   // opt-in only (config fluting.fly=true; default off
   // byte-identical). A fluting channel is a concave
   // half-round groove (horizontal-axis cylinder radius
@@ -14662,7 +14663,7 @@ async function classifySolid(
   // ball-nose never silently substituted). A bottom
   // flute flies only side-B in a ready flip. No tool /
   // radius mismatch / deeper than radius / flat closed
-  // end / merged channels / pocket-floor opening /
+  // end / merged channels / pocket-wall clearance /
   // neighbour or profile-edge clearance are named
   // fluting_not_flown / fluting_ambiguous with the
   // binding reason + remedy and the census artifacts
@@ -14671,10 +14672,16 @@ async function classifySolid(
   // distinguishes it from a convex roundover, a
   // one-sided fillet/cove, and V/U engraving (claimed
   // earlier): those keep their ownership, never
-  // double-flown.
+  // double-flown. A pocket-floor channel (opening in
+  // a measured top / bottom pocket floor) flies after
+  // the host pocket clearing, depths from the pocket
+  // floor, pocket wall clearance measured; an opening
+  // on no measured face/pocket floor is ambiguous,
+  // named.
   interface FlutingDetection {
     layerName: string;
     record: FlutingGrooveRecord;
+    dependsOn?: string;
     segs: ClassSeg[];
     poly: Pt[];
     bbox: [number, number, number, number];
@@ -14744,7 +14751,10 @@ async function classifySolid(
       });
     }
     interface FlCand {
-      edge: "top" | "bottom" | "pocket_floor";
+      edge: "top" | "bottom" | "pocket_floor" |
+        "bottom_pocket_floor";
+      openingZ: number;
+      pocketDepth: number;
       R: number; ux: number; uy: number;
       start: [number, number]; end: [number, number];
       startForm: "spherical" | "open" | "flat";
@@ -14792,8 +14802,13 @@ async function classifySolid(
       const atTop = topFacing && Math.abs(zHi - zmax) <= flTol;
       const atBottom = !topFacing && Math.abs(zLo - zmin) <= flTol;
       const edge: FlCand["edge"] = atTop
-        ? "top" : atBottom ? "bottom" : "pocket_floor";
-      const openingZ = atTop ? zmax : atBottom ? zmin : zHi;
+        ? "top" : atBottom ? "bottom"
+        : topFacing ? "pocket_floor" : "bottom_pocket_floor";
+      const openingZ = atTop ? zmax : atBottom ? zmin
+        : topFacing ? zHi : zLo;
+      const pocketDepth = edge === "pocket_floor"
+        ? zmax - openingZ
+        : edge === "bottom_pocket_floor" ? openingZ - zmin : 0;
       const depth = topFacing
         ? openingZ - (g.axisZ - g.R)
         : (g.axisZ + g.R) - openingZ;
@@ -14860,7 +14875,9 @@ async function classifySolid(
         endForm = "flat";
       }
       flCands.push({
-        edge, R: g.R, ux: g.ux, uy: g.uy,
+        edge, openingZ: pyRound(openingZ, 3),
+        pocketDepth: pyRound(pocketDepth, 3),
+        R: g.R, ux: g.ux, uy: g.uy,
         start, end, startForm, endForm,
         width: pyRound(width, 3), depth: pyRound(depth, 3),
         length: pyRound(Math.hypot(end[0] - start[0], end[1] - start[1]), 3),
@@ -14874,12 +14891,24 @@ async function classifySolid(
     for (const cand of flCands) {
       const { edge, R, width, depth, length } = cand;
       const halfW = width / 2;
+      const pocketEdge = edge === "pocket_floor" ||
+        edge === "bottom_pocket_floor";
+      const bottomEdge = edge === "bottom" ||
+        edge === "bottom_pocket_floor";
+      const edgeLabel = edge === "pocket_floor"
+        ? "pocket floor"
+        : edge === "bottom_pocket_floor"
+          ? "bottom pocket floor" : edge;
       const measured =
-        `${edge === "pocket_floor" ? "pocket-floor" : edge} fluting ` +
+        `${edgeLabel} fluting ` +
         `channel centreline (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
         `(${fmt(cand.end[0])},${fmt(cand.end[1])}) radius R${fmt(R)} mm ` +
         `width ${fmt(width)} mm depth ${fmt(depth)} mm length ` +
-        `${fmt(length)} mm ends ${cand.startForm}/${cand.endForm}`;
+        `${fmt(length)} mm ends ${cand.startForm}/${cand.endForm}` +
+        (pocketEdge
+          ? ` from the pocket floor Z ${fmt(cand.openingZ)} (pocket ` +
+            `depth ${fmt(cand.pocketDepth)} mm)`
+          : "");
       const notFlown = (why: string): void => {
         flags.push(
           `fluting_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
@@ -14887,13 +14916,160 @@ async function classifySolid(
             `stand (through-cutting them would destroy the channel)`,
         );
       };
-      if (edge === "pocket_floor") {
-        notFlown(
-          "the channel opens in a pocket floor / raised face, not " +
-            "the top or bottom face — pocket-floor fluting grooves " +
-            "are not flown",
+      // Host pocket ownership (pocket-floor edges): the
+      // measured pocket whose floor is the opening
+      // plane and whose outline contains a channel
+      // centre. No such pocket = the opening is on an
+      // internal/merged/raised face, ambiguous by name.
+      const hostPocket = edge === "pocket_floor"
+        ? pockets
+            .filter((pk) =>
+              !pk.suppressed && pk.poly.length &&
+              Math.abs(pk.z - cand.openingZ) <= flTol &&
+              (pointInPolygon(cand.start[0], cand.start[1], pk.poly) ||
+               pointInPolygon(cand.end[0], cand.end[1], pk.poly)))
+            .sort((a, b) =>
+              Math.abs(polyArea(b.poly)) - Math.abs(polyArea(a.poly)))[0]
+        : undefined;
+      const hostBottom = edge === "bottom_pocket_floor"
+        ? bottomFeatures
+            .filter((bf) =>
+              bf.type === "pocket" &&
+              Math.abs(bf.floor_z_mm - cand.openingZ) <= flTol &&
+              (bf.outline_mm
+                ? pointInOutlinePolygon(
+                    cand.start[0], cand.start[1], bf.outline_mm.outer) ||
+                  pointInOutlinePolygon(
+                    cand.end[0], cand.end[1], bf.outline_mm.outer)
+                : cand.start[0] >= bf.footprint_mm[0] &&
+                  cand.start[0] <= bf.footprint_mm[2] &&
+                  cand.start[1] >= bf.footprint_mm[1] &&
+                  cand.start[1] <= bf.footprint_mm[3]))
+            .sort((a, b) =>
+              Math.abs((b.footprint_mm[2] - b.footprint_mm[0]) *
+                (b.footprint_mm[3] - b.footprint_mm[1])) -
+              Math.abs((a.footprint_mm[2] - a.footprint_mm[0]) *
+                (a.footprint_mm[3] - a.footprint_mm[1])))[0]
+        : undefined;
+      if (pocketEdge && !hostPocket && !hostBottom) {
+        flags.push(
+          `fluting_ambiguous: ${measured} — the opening plane ` +
+            `Z ${fmt(cand.openingZ)} is not a measured ` +
+            `${edge === "pocket_floor" ? "top" : "bottom"} pocket ` +
+            `floor containing the channel (internal, merged or ` +
+            `raised opening), so the pocket ownership is ambiguous; ` +
+            `no fluting layer proposed (named, not guessed); ` +
+            `${flRemedy}`,
         );
         continue;
+      }
+      // Pocket wall clearance (pocket-floor edges):
+      // opening capsule to the host pocket boundary
+      // (outer + island inners except the channel's own
+      // opening wire), segment-to-segment measured from
+      // the outlines.
+      const capsuleBbox: [number, number, number, number] = [
+        Math.min(cand.start[0], cand.end[0]) - halfW,
+        Math.min(cand.start[1], cand.end[1]) - halfW,
+        Math.max(cand.start[0], cand.end[0]) + halfW,
+        Math.max(cand.start[1], cand.end[1]) + halfW,
+      ];
+      const ownOpeningBbox = (
+        bb: [number, number, number, number],
+      ): boolean =>
+        bb.every((v, i) => Math.abs(v - capsuleBbox[i]!) <= 0.6);
+      let pocketWallClearance = 0;
+      if (pocketEdge) {
+        const ptSeg = (
+          px: number, py: number,
+          ax: number, ay: number, bx: number, by: number,
+        ): number => {
+          const dx = bx - ax, dy = by - ay;
+          const t = dx * dx + dy * dy > 0
+            ? Math.max(0, Math.min(1,
+                ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+            : 0;
+          return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+        };
+        const segSeg = (
+          ax: number, ay: number, bx: number, by: number,
+        ): number => Math.min(
+          ptSeg(cand.start[0], cand.start[1], ax, ay, bx, by),
+          ptSeg(cand.end[0], cand.end[1], ax, ay, bx, by),
+          ptSeg(ax, ay, cand.start[0], cand.start[1],
+            cand.end[0], cand.end[1]),
+          ptSeg(bx, by, cand.start[0], cand.start[1],
+            cand.end[0], cand.end[1]),
+        );
+        const boundary: Pt[][] = [];
+        if (hostPocket) {
+          // Exact wall segs (arc-sampled polys can
+          // carry wrong-quadrant arc points): sample
+          // each seg on its true span.
+          const segPts = (sg: ClassSeg): Pt[] => {
+            if (sg.kind === "line") return [sg.p1, sg.p2];
+            if (sg.kind === "poly") return sg.pts;
+            const a0 = sg.kind === "circle" ? 0 : sg.a0;
+            const sweep = sg.kind === "circle"
+              ? 360
+              : (sg as { ccw?: boolean }).ccw === false
+                ? -(pyMod(sg.a0 - sg.a1, 360) || 360)
+                : pyMod(sg.a1 - sg.a0, 360) || 360;
+            const steps = Math.max(4, Math.ceil(Math.abs(sweep)));
+            const pts: Pt[] = [];
+            for (let i = 0; i <= steps; i++) {
+              const a = ((a0 + (sweep * i) / steps) * Math.PI) / 180;
+              pts.push({
+                x: sg.c.x + sg.r * Math.cos(a),
+                y: sg.c.y + sg.r * Math.sin(a),
+              });
+            }
+            return pts;
+          };
+          boundary.push(hostPocket.segs.flatMap(segPts));
+          hostPocket.innerPolys.forEach((ip, ii) => {
+            if (!ip.length) return;
+            const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+            if (!ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ])) {
+              boundary.push(
+                (hostPocket.inner[ii] ?? []).flatMap(segPts));
+            }
+          });
+        } else if (hostBottom?.outline_mm) {
+          boundary.push(hostBottom.outline_mm.outer.map(
+            ([x, y]) => ({ x, y })));
+          for (const ip of hostBottom.outline_mm.inners) {
+            if (!ip.length) continue;
+            const xs = ip.map((q) => q[0]), ys = ip.map((q) => q[1]);
+            if (!ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ])) boundary.push(ip.map(([x, y]) => ({ x, y })));
+          }
+        } else if (hostBottom) {
+          const [fx0, fy0, fx1, fy1] = hostBottom.footprint_mm;
+          boundary.push([
+            { x: fx0, y: fy0 }, { x: fx1, y: fy0 },
+            { x: fx1, y: fy1 }, { x: fx0, y: fy1 },
+          ]);
+        }
+        let clear = Infinity;
+        for (const poly of boundary) {
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+            clear = Math.min(clear, segSeg(a.x, a.y, b.x, b.y) - halfW);
+          }
+        }
+        const outer = boundary[0] ?? [];
+        if (outer.length &&
+            (!pointInPolygon(cand.start[0], cand.start[1], outer) ||
+             !pointInPolygon(cand.end[0], cand.end[1], outer))) {
+          clear = Math.min(clear, -1);
+        }
+        pocketWallClearance = pyRound(clear, 3);
       }
       // Merged channels: the opening is truncated by a
       // neighbour channel (measured width below the
@@ -14975,8 +15151,17 @@ async function classifySolid(
         length_mm: length,
         tool_radius_mm: flTool.radius,
         tool_source: flTool.source,
-        ...(edge === "bottom"
-          ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+        ...(edge !== "top"
+          ? {
+              edge,
+              opening_z_mm: cand.openingZ,
+              ...(pocketEdge
+                ? {
+                    pocket_depth_mm: cand.pocketDepth,
+                    pocket_wall_clearance_mm: pocketWallClearance,
+                  }
+                : {}),
+            }
           : {}),
       };
       const validated = validateFlutingGrooveRecord(record);
@@ -15071,7 +15256,8 @@ async function classifySolid(
         }
       }
       const flBase =
-        `FLUTING${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `FLUTING${bottomEdge ? "_SIDE_B" : ""}` +
+        `${pocketEdge ? "_POCKET" : ""}` +
         `_R${fmt(R)}_L${fmt(length)}`;
       const flSame = flutingDetections.filter(
         (d) => d.layerName === flBase ||
@@ -15094,6 +15280,47 @@ async function classifySolid(
             bottomFeatures.splice(i, 1);
           }
         }
+      }
+      // Host pocket stands; its channel-opening inner
+      // wire is consumed (leaving it would flag POCKET
+      // INNER WIRE and island the opening in the host
+      // clearing). Same for the bottom host outline.
+      if (hostPocket) {
+        for (let i = hostPocket.innerPolys.length - 1; i >= 0; i--) {
+          const ip = hostPocket.innerPolys[i]!;
+          if (!ip.length) continue;
+          const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+          if (ownOpeningBbox([
+            Math.min(...xs), Math.min(...ys),
+            Math.max(...xs), Math.max(...ys),
+          ])) {
+            hostPocket.innerPolys.splice(i, 1);
+            hostPocket.inner.splice(i, 1);
+          }
+        }
+      }
+      if (hostBottom?.outline_mm) {
+        // The consumed opening area rejoins the census
+        // floor area, so the outline still validates
+        // against it on side B (host clearing + fluting
+        // together tool the whole floor).
+        hostBottom.outline_mm.inners =
+          hostBottom.outline_mm.inners.filter((ip) => {
+            if (!ip.length) return false;
+            const xs = ip.map((q) => q[0]), ys = ip.map((q) => q[1]);
+            const own = ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ]);
+            if (own && hostBottom.area_mm2 !== undefined) {
+              hostBottom.area_mm2 = pyRound(
+                hostBottom.area_mm2 +
+                  Math.abs(polyArea(ip.map(([x, y]) => ({ x, y })))),
+                3,
+              );
+            }
+            return !own;
+          });
       }
       // Consume the census artifacts the flown channel
       // explains: the cylinder/sphere non-prismatic
@@ -15197,7 +15424,11 @@ async function classifySolid(
         }
       }
       flutingDetections.push({
-        layerName, record, segs: capsuleSegs,
+        layerName, record,
+        ...(hostPocket
+          ? { dependsOn: pocketLayerName(hostPocket) }
+          : {}),
+        segs: capsuleSegs,
         poly: capsulePoly, bbox: grooveBbox,
       });
       flags.push(
@@ -15206,10 +15437,17 @@ async function classifySolid(
           `core-box bit radius R${fmt(flTool.radius)} mm from ` +
           `${flTool.source} before the profile, channel surface ` +
           `preserved` +
-          (edge === "bottom"
-            ? `; bottom fluting groove flies side-B in a ready flip ` +
-              `setup, stripped + named without one, never side A`
-            : ``),
+          (pocketEdge
+            ? `; pocket wall clearance ` +
+              `${fmt(pocketWallClearance)} mm`
+            : ``) +
+          (bottomEdge
+            ? `; ${edgeLabel} fluting groove flies side-B in a ready ` +
+              `flip setup${pocketEdge ? " after the side-B host pocket" : ""}, ` +
+              `stripped + named without one, never side A`
+            : pocketEdge
+              ? `; after the host pocket, before the profile`
+              : ``),
       );
     }
   }
@@ -17135,6 +17373,7 @@ async function classifySolid(
     if (flutingDetections.length && poly.every((q) =>
       flutingDetections.some((det) =>
         det.record.edge !== "bottom" &&
+        det.record.edge !== "bottom_pocket_floor" &&
         flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
           det.record.width_mm / 2 + 0.06))) {
       continue;
@@ -17185,7 +17424,8 @@ async function classifySolid(
     // recovered through cut.
     if (flutingDetections.length && poly.every((q) =>
       flutingDetections.some((det) =>
-        det.record.edge === "bottom" &&
+        (det.record.edge === "bottom" ||
+          det.record.edge === "bottom_pocket_floor") &&
         flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
           det.record.width_mm / 2 + 0.06))) {
       continue;
@@ -24357,22 +24597,26 @@ async function classifySolid(
   // absolute start/end centres).
   for (const det of flutingDetections) {
     const rec = det.record;
+    const flOffset = rec.pocket_depth_mm ?? 0;
     addLayer(
       det.layerName,
       "fluting",
-      0,
+      flOffset,
       rec.depth_mm,
       det.segs,
       {
         centre: rec.start_centre_mm,
         diameter: pyRound(rec.width_mm, 3),
         floor_z: pyRound(
-          rec.edge === "bottom"
+          rec.edge === "bottom" || rec.edge === "bottom_pocket_floor"
             ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
-            : zmax - rec.depth_mm,
+            : rec.edge === "pocket_floor"
+              ? (rec.opening_z_mm ?? zmax) - rec.depth_mm
+              : zmax - rec.depth_mm,
           3,
         ),
-        depth_total: pyRound(rec.depth_mm, 3),
+        depth_total: pyRound(flOffset + rec.depth_mm, 3),
+        ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
         est: {
           area_mm2: Math.abs(polyArea(det.poly)),
           min_width_mm: pyRound(rec.width_mm, 3),

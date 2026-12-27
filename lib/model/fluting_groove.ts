@@ -39,6 +39,11 @@ export const FLUTING_MATCH_TOL_MM = 0.05;
 /** Minimum land between a flown flute opening and a
  * neighbour/profile edge (mm). */
 export const FLUTING_MIN_LAND_MM = 1.5;
+/** Minimum pocket-wall clearance a flown pocket-floor
+ * flute keeps (mm): opening capsule to the host
+ * pocket wall, the profile-edge rule applied to the
+ * pocket wall. */
+export const FLUTING_POCKET_WALL_MIN_MM = 1.5;
 
 /** The measured fluting record on a FLUTING layer
  * (est.fluting). Start/end centres are in the side-A
@@ -66,10 +71,19 @@ export interface FlutingGrooveRecord {
   tool_radius_mm: number;
   tool_source: string;
   /** Opening face: absent = top face side A;
-   * "bottom" flies only side B in a ready flip. */
-  edge?: "bottom";
-  /** Measured opening-face Z for a bottom record. */
+   * "bottom" / "bottom_pocket_floor" fly only side B
+   * in a ready flip; "pocket_floor" opens in a top
+   * pocket floor, side A after the host pocket. */
+  edge?: "bottom" | "pocket_floor" | "bottom_pocket_floor";
+  /** Measured opening-face Z for a bottom /
+   * pocket-floor record (pocket floor plane). */
   opening_z_mm?: number;
+  /** Host pocket depth from its face (pocket-floor
+   * records only): the layer start depth. */
+  pocket_depth_mm?: number;
+  /** Measured opening-capsule clearance to the host
+   * pocket wall (pocket-floor only). */
+  pocket_wall_clearance_mm?: number;
 }
 
 const finite = (v: unknown): v is number =>
@@ -182,19 +196,68 @@ export function validateFlutingGrooveRecord(
         `record a matching core-box bit or remodel the channel`,
     };
   }
-  if (r.edge !== undefined && r.edge !== "bottom") {
+  if (r.edge !== undefined && r.edge !== "bottom" &&
+      r.edge !== "pocket_floor" && r.edge !== "bottom_pocket_floor") {
     return {
       error:
         `edge ${JSON.stringify(r.edge)} is not a measured opening face ` +
-        `(absent = top face, "bottom" = bottom face side-B) — ` +
-        `refusing to guess which setup flies the fluting groove`,
+        `(absent = top face, "bottom" = bottom face side-B, ` +
+        `"pocket_floor" / "bottom_pocket_floor" = measured pocket ` +
+        `floor) — refusing to guess which setup flies the fluting groove`,
     };
   }
-  if (r.edge === "bottom" && !finite(r.opening_z_mm)) {
+  const pocketEdge = r.edge === "pocket_floor" ||
+    r.edge === "bottom_pocket_floor";
+  if (r.edge !== undefined && !finite(r.opening_z_mm)) {
     return {
       error:
-        "bottom fluting record carries no measured opening_z_mm — " +
-        "the bottom face the depths measure from is part of the design",
+        `${r.edge} fluting record carries no measured opening_z_mm — ` +
+        "the face/pocket floor the depths measure from is part of " +
+        "the design",
+    };
+  }
+  if (pocketEdge &&
+      (!finite(r.pocket_depth_mm) || (r.pocket_depth_mm as number) <= 0 ||
+       (r.pocket_depth_mm as number) > 1000)) {
+    return {
+      error:
+        `pocket depth ${JSON.stringify(r.pocket_depth_mm)} mm is not ` +
+        "the measured host pocket depth — refusing to plunge from " +
+        "a guessed pocket floor",
+    };
+  }
+  if (pocketEdge &&
+      (!finite(r.pocket_wall_clearance_mm) ||
+       (r.pocket_wall_clearance_mm as number) <
+         FLUTING_POCKET_WALL_MIN_MM - 0.01)) {
+    return {
+      error:
+        `pocket wall clearance ` +
+        `${JSON.stringify(r.pocket_wall_clearance_mm)} mm is below ` +
+        `the ${FLUTING_POCKET_WALL_MIN_MM} mm minimum — the channel ` +
+        "opening capsule crowds the host pocket wall; enlarge the " +
+        "pocket, move the channel, or hand-cut the flute",
+    };
+  }
+  if (!pocketEdge &&
+      (r.pocket_depth_mm !== undefined ||
+       r.pocket_wall_clearance_mm !== undefined)) {
+    return {
+      error:
+        "pocket_depth_mm/pocket_wall_clearance_mm on a non-pocket-" +
+        "floor fluting record — inconsistent record, refusing to " +
+        "guess which face the depths measure from",
+    };
+  }
+  if (pocketEdge &&
+      (r.start_form !== "spherical" || r.end_form !== "spherical")) {
+    return {
+      error:
+        `pocket-floor fluting ends ${JSON.stringify(r.start_form)}/` +
+        `${JSON.stringify(r.end_form)} are not measured spherical ` +
+        "ends — an open end would break the host pocket wall; " +
+        "remodel spherical ends inside the pocket or hand-cut " +
+        "the flute",
     };
   }
   return {
@@ -209,8 +272,19 @@ export function validateFlutingGrooveRecord(
       length_mm: length,
       tool_radius_mm: toolR,
       tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
-      ...(r.edge === "bottom"
-        ? { edge: "bottom" as const, opening_z_mm: r.opening_z_mm as number }
+      ...(r.edge !== undefined
+        ? {
+            edge: r.edge as "bottom" | "pocket_floor" |
+              "bottom_pocket_floor",
+            opening_z_mm: r.opening_z_mm as number,
+            ...(pocketEdge
+              ? {
+                  pocket_depth_mm: r.pocket_depth_mm as number,
+                  pocket_wall_clearance_mm:
+                    r.pocket_wall_clearance_mm as number,
+                }
+              : {}),
+          }
         : {}),
     },
   };
@@ -218,6 +292,24 @@ export function validateFlutingGrooveRecord(
 
 /** Distance from a point to the channel centreline
  * segment (start centre to end centre). */
+/** True when the record flies only in the side-B flip
+ * setup (bottom face or bottom pocket floor). */
+export function flutingIsBottomEdge(
+  rec: Pick<FlutingGrooveRecord, "edge">,
+): boolean {
+  return rec.edge === "bottom" || rec.edge === "bottom_pocket_floor";
+}
+
+/** Depth of the opening face below its setup face:
+ * the host pocket depth for a pocket-floor record,
+ * else 0. The layer start depth; the channel floor
+ * sits this plus depth_mm from the setup face. */
+export function flutingOpeningOffsetMm(
+  rec: Pick<FlutingGrooveRecord, "pocket_depth_mm">,
+): number {
+  return rec.pocket_depth_mm ?? 0;
+}
+
 export function flutingCentrelineDistanceMm(
   rec: Pick<FlutingGrooveRecord, "start_centre_mm" | "end_centre_mm">,
   x: number,

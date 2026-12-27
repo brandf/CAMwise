@@ -27106,7 +27106,9 @@ export function estFluting(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
   const rec = L.est.fluting;
   const gap = clearanceGapMm(L, st);
-  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const depth = rec
+    ? (rec.pocket_depth_mm ?? 0) + rec.depth_mm
+    : L.est.depth_mm ?? 0;
   const length = rec?.length_mm ?? 0;
   const bb = L.est.bbox_mm;
   const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
@@ -28720,7 +28722,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "core-box",
-            `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: centreline (${pyFormatFixed(rec.start_centre_mm[0], 2)},${pyFormatFixed(rec.start_centre_mm[1], 2)})-(${pyFormatFixed(rec.end_centre_mm[0], 2)},${pyFormatFixed(rec.end_centre_mm[1], 2)}) ends ${rec.start_form}/${rec.end_form}, channel radius R${pyFormatFixed(rec.radius_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm length ${pyFormatFixed(rec.length_mm, 2)} mm; core-box bit radius R${pyFormatFixed(rec.tool_radius_mm, 2)} mm from ${rec.tool_source}; single centreline pass at measured depth before profile, channel surface preserved`,
+            `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after the side-B host pocket, before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket, before the profile)" : ""}: centreline (${pyFormatFixed(rec.start_centre_mm[0], 2)},${pyFormatFixed(rec.start_centre_mm[1], 2)})-(${pyFormatFixed(rec.end_centre_mm[0], 2)},${pyFormatFixed(rec.end_centre_mm[1], 2)}) ends ${rec.start_form}/${rec.end_form}, channel radius R${pyFormatFixed(rec.radius_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm length ${pyFormatFixed(rec.length_mm, 2)} mm; core-box bit radius R${pyFormatFixed(rec.tool_radius_mm, 2)} mm from ${rec.tool_source}; single centreline pass at measured depth before profile, channel surface preserved`,
             estMemo(`fluting|${li}|${tool.id}`, () => estFluting(L, tool, st)),
           ));
         } else if (op === "roundover") {

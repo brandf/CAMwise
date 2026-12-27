@@ -37,7 +37,7 @@
 // ready flip, mirrored; no-flip strip+name, never
 // side A. No tool / radius mismatch / channel deeper
 // than radius / flat closed end without entry room /
-// merged channels / pocket-floor opening / neighbour-
+// merged channels / neighbour-
 // edge clearance / clamp-tab-registration collision /
 // hostile record: fluting_not_flown /
 // fluting_ambiguous named with binding reason+remedy,
@@ -455,7 +455,7 @@ describe("fluting groove detection (v428flutinggroove)", () => {
     expect(tv[0]!.est.fluting.end_centre_mm[0]).toBeGreaterThan(120);
   }, 120_000);
 
-  test("hostile classify: no tool/radius mismatch/deeper than radius/flat end/merged/neighbour/edge/pocket-floor named, census stands", async () => {
+  test("hostile classify: no tool/radius mismatch/deeper than radius/flat end/merged/neighbour/edge named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { fluting: { fly: true } }, /tool|crib|core-box/],
       ["top", { fluting: { fly: true, radius_mm: 5 } }, /radius|mismatch|small/],
@@ -465,7 +465,6 @@ describe("fluting groove detection (v428flutinggroove)", () => {
       ["merged", FLY, /merged|land|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
       ["edgeClose", FLY, /edge|profile|clearance/],
-      ["pocketFloor", FLY, /pocket/],
     ];
     for (const [name, cfg, re] of cases) {
       const { man } = await classify(name, cfg);
@@ -491,6 +490,11 @@ describe("fluting groove detection (v428flutinggroove)", () => {
       expect(flLayers(man)).toEqual([]);
       expect(man.flags.some((f) => f.includes("fluting"))).toBe(false);
     }
+    // Pocket-floor channel flies since
+    // v428pocketfloorfluting (own leg covers it).
+    const pf = await classify("pocketFloor", FLY);
+    expect(flLayers(pf.man).length).toBe(1);
+    expect(flLayers(pf.man)[0]!.est.fluting.edge).toBe("pocket_floor");
     const both = await classify("top", {
       ...FLY,
       engraving: { fly: true, ball_dia_mm: 12 },

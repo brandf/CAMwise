@@ -6661,10 +6661,11 @@ export function buildFluting(
     fail("fluting_tool_mismatch",
       `fluting layer ${layer.layer} was classified for a core-box bit radius R${rec.tool_radius_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm`);
   }
-  if (Math.abs(layer.start_depth) > 0.01 ||
+  const flOffset = rec.pocket_depth_mm ?? 0;
+  if (Math.abs(layer.start_depth - flOffset) > 0.01 ||
       Math.abs(layer.cut_depth - rec.depth_mm) > 0.01) {
     fail("fluting_record_mismatch",
-      `fluting layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+      `fluting layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record pocket depth ${flOffset} / depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = layer.centres ?? [];
   if (centres.length !== 1 ||
@@ -6716,13 +6717,14 @@ export function buildFluting(
     }
   }
   if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
-      rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+      flOffset + rec.depth_mm >=
+        ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
     fail("fluting_tab_collision",
-      `fluting layer ${layer.layer}: depth ${rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the fluting groove or remodel shallower`);
+      `fluting layer ${layer.layer}: ${flOffset > 0 ? "pocket + " : ""}depth ${flOffset + rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the fluting groove or remodel shallower`);
   }
   const [sx, sy] = rec.start_centre_mm;
   const [ex, ey] = rec.end_centre_mm;
-  const zFloor = part.top_z - rec.depth_mm;
+  const zFloor = part.top_z - flOffset - rec.depth_mm;
   const moves: Move[] = [
     mvRapid(sx, sy, clearanceZ),
     mvFeed(sx, sy, zFloor),
@@ -6738,14 +6740,14 @@ export function buildFluting(
     spindle_rpm: tool.spindle_rpm,
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
-    z_top_mm: r3(part.top_z),
+    z_top_mm: r3(part.top_z - flOffset),
     z_bottom_mm: r3(zFloor),
     tabs: null,
     moves,
     skipped: [],
     notes: [
-      `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
-      `centreline (${sx},${sy})-(${ex},${ey}) ends ${rec.start_form}/${rec.end_form}, channel radius R${rec.radius_mm} mm width ${rec.width_mm} mm depth ${rec.depth_mm} mm length ${rec.length_mm} mm, ` +
+      `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, before the side-B profile)" : rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after the side-B host pocket, centreline mirrored through the flip datum, before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket, before the profile)" : " (before the profile)"}: ` +
+      `centreline (${sx},${sy})-(${ex},${ey}) ends ${rec.start_form}/${rec.end_form}, channel radius R${rec.radius_mm} mm width ${rec.width_mm} mm depth ${rec.depth_mm} mm${flOffset > 0 ? ` below the pocket floor (pocket depth ${flOffset} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} length ${rec.length_mm} mm, ` +
       `channel surface preserved; core-box bit radius R${rec.tool_radius_mm} mm from ${rec.tool_source}; ` +
       `${rec.start_form === "open" ? "open-end entry" : "start plunge"} + single centreline traverse at measured depth + retract`,
     ],
@@ -10515,7 +10517,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             e.notes.push(
               `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${khName} in the flipped side-B frame (centreline ` +
                 "mirrored through the flip datum), after the side-B " +
-                `${edge === "bottom_pocket_floor" ? "host pocket and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket and before the side-B profile`,
+                `${edge === "bottom_pocket_floor" ? "host pocket" : ""}${khOp === "fluting" ? "" : `${edge === "bottom_pocket_floor" ? " and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket`} and before the side-B profile`,
             );
           }
         } else {

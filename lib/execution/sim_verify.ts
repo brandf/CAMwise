@@ -2419,7 +2419,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             res.note =
               `fluting: centreline (${sx},${sy})-(${ex},${ey}) ends ${rec.start_form}/${rec.end_form} ` +
               `channel radius R${rec.radius_mm} mm width ${rec.width_mm} mm ` +
-              `depth ${rec.depth_mm} mm length ${rec.length_mm} mm declared exactly from the ` +
+              `depth ${rec.depth_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} length ${rec.length_mm} mm declared exactly from the ` +
               `validated record; channel surface preserved in sim stock`;
           }
         } else if (op === "roundover") {

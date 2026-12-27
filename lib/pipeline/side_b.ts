@@ -468,7 +468,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         (l.est?.dovetail?.edge === "bottom" ||
           l.est?.dovetail?.edge === "bottom_pocket_floor")) ||
       (l.operation === "fluting" &&
-        l.est?.fluting?.edge === "bottom") ||
+        (l.est?.fluting?.edge === "bottom" ||
+          l.est?.fluting?.edge === "bottom_pocket_floor")) ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -1082,7 +1083,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // guessed channel. Registration/tab rules mirror
         // the dovetail branch.
         const checked = validateFlutingGrooveRecord(l.est?.fluting);
-        if ("error" in checked || checked.record.edge !== "bottom") {
+        if ("error" in checked ||
+            (checked.record.edge !== "bottom" &&
+              checked.record.edge !== "bottom_pocket_floor")) {
           strip.push({
             l,
             why: `the fluting record is hostile/inconsistent (` +
@@ -1116,12 +1119,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             .map((x) => x.tabs!.thickness_mm),
         );
         if (profBb && tabThicksFl.length &&
-            rec.depth_mm >= Math.min(...tabThicksFl) - 1e-9 &&
+            (rec.pocket_depth_mm ?? 0) + rec.depth_mm >=
+              Math.min(...tabThicksFl) - 1e-9 &&
             [rec.start_centre_mm, rec.end_centre_mm].some(([cx, cy]) =>
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < halfW - 1e-9)) {
           tabWhy =
-            `fluting depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `fluting ${rec.pocket_depth_mm !== undefined ? "pocket + " : ""}depth ${fmt((rec.pocket_depth_mm ?? 0) + rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksFl))} mm tab band and the opening capsule ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1421,12 +1425,12 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else if (kind === "fluting") {
         const rec = l.est.fluting!;
         flagOnce(
-          `[${l.part}] SIDE-B FLUTING FLOWN: bottom fluting groove ` +
+          `[${l.part}] SIDE-B FLUTING FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} fluting groove ` +
             `centreline (${fmt(rec.start_centre_mm[0])},${fmt(rec.start_centre_mm[1])})-` +
             `(${fmt(rec.end_centre_mm[0])},${fmt(rec.end_centre_mm[1])}) radius R${fmt(rec.radius_mm)} mm ` +
-            `width ${fmt(rec.width_mm)} mm depth ${fmt(rec.depth_mm)} mm ` +
+            `width ${fmt(rec.width_mm)} mm depth ${fmt(rec.depth_mm)} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${fmt(rec.pocket_depth_mm)} mm, pocket wall clearance ${fmt(rec.pocket_wall_clearance_mm ?? 0)} mm)` : ""} ` +
             `length ${fmt(rec.length_mm)} mm flies as ${l.layer} in the ` +
-            "flipped side-B frame before the side-B profile, channel " +
+            `flipped side-B frame${rec.edge === "bottom_pocket_floor" ? " after the side-B host pocket" : ""} before the side-B profile, channel ` +
             "surface preserved",
         );
       } else if (kind === "countersink") {
