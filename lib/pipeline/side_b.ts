@@ -92,6 +92,8 @@ import {
   tslotCentrelineDistanceMm,
   validateDovetailGrooveRecord,
   dovetailCentrelineDistanceMm,
+  validateFlutingGrooveRecord,
+  flutingCentrelineDistanceMm,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -465,6 +467,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l.operation === "dovetail" &&
         (l.est?.dovetail?.edge === "bottom" ||
           l.est?.dovetail?.edge === "bottom_pocket_floor")) ||
+      (l.operation === "fluting" &&
+        l.est?.fluting?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -485,6 +489,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                 ? "tslot"
                 : l.operation === "dovetail"
                   ? "dovetail"
+                  : l.operation === "fluting"
+                    ? "fluting"
               : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -535,6 +541,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom T-slot groove with a T-slot bit after the CNC cut (the retaining lips are never pocket-cleared from side A)"
             : kind === "dovetail"
             ? "hand-cut the bottom dovetail groove with a dovetail bit after the CNC cut (the angled walls are never pocket-cleared from side A)"
+            : kind === "fluting"
+            ? "hand-cut the bottom fluting groove with a core-box router bit after the CNC cut (the channel is never through-cut from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -1067,6 +1075,57 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "fluting") {
+        // Bottom fluting groove (v428flutinggroove):
+        // the opening capsule about the centreline. A
+        // hostile record strips by name — never a
+        // guessed channel. Registration/tab rules mirror
+        // the dovetail branch.
+        const checked = validateFlutingGrooveRecord(l.est?.fluting);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the fluting record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed channel; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const halfW = rec.width_mm / 2;
+        extent = halfW;
+        extentFrom = "the centreline (opening capsule)";
+        hole = sheet.registration_holes.find((h) =>
+          flutingCentrelineDistanceMm(rec, h.x_mm, h.y_mm) <
+            halfW + h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the opening capsule reaches ${fmt(halfW)} mm from the channel centreline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that capsule — the ` +
+            "fluting traverse would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksFl = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (profBb && tabThicksFl.length &&
+            rec.depth_mm >= Math.min(...tabThicksFl) - 1e-9 &&
+            [rec.start_centre_mm, rec.end_centre_mm].some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) < halfW - 1e-9)) {
+          tabWhy =
+            `fluting depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksFl))} mm tab band and the opening capsule ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -1358,6 +1417,17 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `depth ${fmt(rec.depth_mm)} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${fmt(rec.pocket_depth_mm)} mm, pocket wall clearance ${fmt(rec.pocket_wall_clearance_mm ?? 0)} mm)` : ""} groove length ${fmt(rec.groove_length_mm)} mm flies as ${l.layer} in the ` +
             `flipped side-B frame after the side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}opening pocket and ` +
             "before the side-B profile, angled retaining walls preserved",
+        );
+      } else if (kind === "fluting") {
+        const rec = l.est.fluting!;
+        flagOnce(
+          `[${l.part}] SIDE-B FLUTING FLOWN: bottom fluting groove ` +
+            `centreline (${fmt(rec.start_centre_mm[0])},${fmt(rec.start_centre_mm[1])})-` +
+            `(${fmt(rec.end_centre_mm[0])},${fmt(rec.end_centre_mm[1])}) radius R${fmt(rec.radius_mm)} mm ` +
+            `width ${fmt(rec.width_mm)} mm depth ${fmt(rec.depth_mm)} mm ` +
+            `length ${fmt(rec.length_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, channel " +
+            "surface preserved",
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -1817,7 +1887,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

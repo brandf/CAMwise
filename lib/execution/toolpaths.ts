@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -1527,7 +1527,7 @@ function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void 
   // Keyed on the plan kind, not the profile kind: bull-nose
   // rc == R normalises to a ball-nose profile but flies per
   // the bullfacingclamp decision pin above.
-  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail") {
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot" || tool.kind === "radius-bit" || tool.kind === "dovetail" || tool.kind === "core-box") {
     throw new Error(
       `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
     );
@@ -6624,6 +6624,134 @@ export function buildDovetail(
   }];
 }
 
+/** Modeled fluting groove pass (v428flutinggroove):
+ * the recorded core-box bit plunges at the start
+ * centre (or descends outside the profile edge at a
+ * modeled open end) to channel depth, traverses the
+ * centreline in ONE pass cutting exactly the modeled
+ * concave half-round channel, and retracts at the end
+ * centre (spherical cap) or outside the profile edge
+ * (open end) — before the profile. A bottom groove
+ * builds in the pre-mirror frame against the flipped
+ * stock top and the dispatch mirrors the moves through
+ * the flip datum. Refuses by name when the record is
+ * missing/hostile, the plan tool is not the recorded
+ * core-box bit (a ball-nose never substitutes),
+ * depths/centres disagree with the record, or a
+ * neighbour/clamp/tab stands inside the opening
+ * capsule. */
+export function buildFluting(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "core-box") {
+    fail("fluting_tool_mismatch",
+      `fluting layer ${layer.layer} needs a core-box tool (got kind ${tool.kind}) — a ball-nose is never silently substituted for a core-box bit`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateFlutingGrooveRecord(
+    (layer.est as { fluting?: unknown } | undefined)?.fluting);
+  if ("error" in checked) {
+    fail("fluting_record_missing",
+      `fluting layer ${layer.layer} carries no usable est.fluting record (${checked.error}) — refusing to guess the fluting channel geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_radius_mm * 2) > 0.01) {
+    fail("fluting_tool_mismatch",
+      `fluting layer ${layer.layer} was classified for a core-box bit radius R${rec.tool_radius_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm`);
+  }
+  if (Math.abs(layer.start_depth) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.depth_mm) > 0.01) {
+    fail("fluting_record_mismatch",
+      `fluting layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - rec.start_centre_mm[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - rec.start_centre_mm[1]) > 0.05) {
+    fail("fluting_centres_mismatch",
+      `fluting layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record start centre (${rec.start_centre_mm[0]},${rec.start_centre_mm[1]}) — refusing to guess which channel flies; re-plan from the STEP`);
+  }
+  if (loops.length !== 1) {
+    fail("fluting_centres_mismatch",
+      `fluting layer ${layer.layer} carries ${loops.length} opening capsule loops — exactly one measured channel per layer; re-plan from the STEP`);
+  }
+  const halfW = rec.width_mm / 2;
+  const segDist = (px: number, py: number): number =>
+    flutingCentrelineDistanceMm(rec, px, py);
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => segDist(pt.x, pt.y) < halfW - 1e-9)) {
+        fail("fluting_neighbour_collision", `fluting layer ${layer.layer}: the opening capsule reaches ${halfW.toFixed(2)} mm from the channel centreline and neighbour part ${ko.name} stands inside that capsule — move the parts apart or hand-cut the fluting groove`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      const corners: [number, number][] = [
+        [c.x - c.w / 2, c.y - c.d / 2], [c.x + c.w / 2, c.y - c.d / 2],
+        [c.x + c.w / 2, c.y + c.d / 2], [c.x - c.w / 2, c.y + c.d / 2],
+      ];
+      const inRect = ([px, py]: [number, number]): boolean =>
+        Math.abs(px - c.x) <= c.w / 2 && Math.abs(py - c.y) <= c.d / 2;
+      let dRect = Math.min(...corners.map(([px, py]) => segDist(px, py)));
+      for (const p of [rec.start_centre_mm, rec.end_centre_mm]) {
+        if (inRect(p)) dRect = 0;
+        else {
+          const ex = Math.max(Math.abs(p[0] - c.x) - c.w / 2, 0);
+          const ey = Math.max(Math.abs(p[1] - c.y) - c.d / 2, 0);
+          dRect = Math.min(dRect, Math.hypot(ex, ey));
+        }
+      }
+      for (let i = 0; i <= 40 && dRect > 0; i++) {
+        const t = i / 40;
+        const px = rec.start_centre_mm[0] +
+          t * (rec.end_centre_mm[0] - rec.start_centre_mm[0]);
+        const py = rec.start_centre_mm[1] +
+          t * (rec.end_centre_mm[1] - rec.start_centre_mm[1]);
+        if (inRect([px, py])) dRect = 0;
+      }
+      if (dRect < halfW - 1e-9) {
+        fail("fluting_clamp_collision", `fluting layer ${layer.layer}: the opening capsule reaches ${halfW.toFixed(2)} mm from the channel centreline and clamp ${c.id} at (${c.x},${c.y}) stands inside that capsule — move the clamp in guides or hand-cut the fluting groove`);
+      }
+    }
+  }
+  if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
+      rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+    fail("fluting_tab_collision",
+      `fluting layer ${layer.layer}: depth ${rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the fluting groove or remodel shallower`);
+  }
+  const [sx, sy] = rec.start_centre_mm;
+  const [ex, ey] = rec.end_centre_mm;
+  const zFloor = part.top_z - rec.depth_mm;
+  const moves: Move[] = [
+    mvRapid(sx, sy, clearanceZ),
+    mvFeed(sx, sy, zFloor),
+    mvFeed(ex, ey, zFloor),
+    mvRapid(ex, ey, clearanceZ),
+  ];
+  return [{
+    operation: "fluting",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zFloor),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
+      `centreline (${sx},${sy})-(${ex},${ey}) ends ${rec.start_form}/${rec.end_form}, channel radius R${rec.radius_mm} mm width ${rec.width_mm} mm depth ${rec.depth_mm} mm length ${rec.length_mm} mm, ` +
+      `channel surface preserved; core-box bit radius R${rec.tool_radius_mm} mm from ${rec.tool_source}; ` +
+      `${rec.start_form === "open" ? "open-end entry" : "start plunge"} + single centreline traverse at measured depth + retract`,
+    ],
+  }];
+}
+
 /** Modeled engraving groove pass (v428engraving top,
  * v428bottomengraving bottom): the recorded tool
  * flown along each measured stroke centreline at the
@@ -10322,7 +10450,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail") {
+      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting") {
         // Modeled keyhole slot (v428keyholeslot) /
         // T-slot groove (v428tslotgroove): a top layer
         // flies side A only, a bottom layer flies side
@@ -10333,8 +10461,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // the ctx below (side-A frame; flipped capsule
         // vs mirrored re-clamp is the same isometry).
         const khOp = pl.operation;
-        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : "keyhole";
-        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
+        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
@@ -10379,7 +10507,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             ? buildTslot(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
             : khOp === "dovetail"
               ? buildDovetail(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
-              : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
+              : khOp === "fluting"
+                ? buildFluting(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+                : buildKeyhole(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx);
           mirrorMoves(made, sheet!, 0, thickness);
           for (const e of made) {
             e.notes.push(
@@ -10393,7 +10523,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             ? buildTslot(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
             : khOp === "dovetail"
               ? buildDovetail(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
-              : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
+              : khOp === "fluting"
+                ? buildFluting(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+                : buildKeyhole(jl, pl, tool, part, clearanceZ, cutLoops, khCtx);
         }
       }
       else if (pl.operation === "roundover") {

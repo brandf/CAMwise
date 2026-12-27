@@ -159,8 +159,8 @@ import type {
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
-import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig } from "../model/index.ts";
+import { roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM } from "../model/index.ts";
 import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
@@ -322,6 +322,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config dovetail in
    * classifySolids. */
   dovetailFly?: DovetailFlyConfig | null;
+  /** Modeled fluting groove fly
+   * (v428flutinggroove): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config fluting in
+   * classifySolids. */
+  flutingFly?: FlutingFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -14638,6 +14644,576 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled fluting groove (v428flutinggroove):
+  // opt-in only (config fluting.fly=true; default off
+  // byte-identical). A fluting channel is a concave
+  // half-round groove (horizontal-axis cylinder radius
+  // R opening on a face, depth <= R) with spherical or
+  // open ends. Census reads it as a THROUGH_CUT slot +
+  // post-process fillet/sculpted entries (top) or post
+  // work only (bottom) — here the centreline/endpoints/
+  // direction, channel radius, opening width, depth,
+  // end form and face are MEASURED from the solid faces
+  // (concave cylinder group + spherical end caps /
+  // profile-edge crossings, never assumed) and flown in
+  // ONE centreline pass only with a recorded config/
+  // crib core-box (cove) bit whose radius matches the
+  // measured channel radius (tool data never invented,
+  // ball-nose never silently substituted). A bottom
+  // flute flies only side-B in a ready flip. No tool /
+  // radius mismatch / deeper than radius / flat closed
+  // end / merged channels / pocket-floor opening /
+  // neighbour or profile-edge clearance are named
+  // fluting_not_flown / fluting_ambiguous with the
+  // binding reason + remedy and the census artifacts
+  // stand — never guessed. The concave cylinder (normal
+  // toward the axis, opening symmetric about it)
+  // distinguishes it from a convex roundover, a
+  // one-sided fillet/cove, and V/U engraving (claimed
+  // earlier): those keep their ownership, never
+  // double-flown.
+  interface FlutingDetection {
+    layerName: string;
+    record: FlutingGrooveRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const flutingDetections: FlutingDetection[] = [];
+  if (opts.flutingFly?.fly) {
+    const flCfg = opts.flutingFly;
+    const flTol = 0.06;
+    const flRemedy =
+      "remedy: record a matching core-box (cove) bit (config " +
+      "fluting.radius_mm, or a core-box CB<dia> in the tool crib — " +
+      "a ball-nose is never silently substituted), remodel the " +
+      "channel to the recorded bit, or hand-cut the flute with a " +
+      "core-box router bit after the CNC cut";
+    interface FlGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      faces: FaceRec[];
+    }
+    const flGroups = new Map<string, FlGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      const R = data.radius;
+      if (!(R >= 0.5) || R > 100) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      // Concave only: the face normal points toward the
+      // cylinder axis (channel), not away (convex
+      // roundover). f.center is the UV-centre surface
+      // point for non-planar faces.
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      if (f.normal.x * wx + f.normal.y * wy + f.normal.z * wz >= -0.1) {
+        continue;
+      }
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = flGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z, faces: [],
+      };
+      g.faces.push(f);
+      flGroups.set(key, g);
+    }
+    interface FlSphere { face: FaceRec; R: number; cx: number; cy: number; cz: number }
+    const flSpheres: FlSphere[] = [];
+    for (const f of faces) {
+      if (f.kind !== "sphere" || engravingFaces.has(f)) continue;
+      const sd = kernel.surfaceData(f.handle);
+      if (sd.kind !== "sphere") continue;
+      flSpheres.push({
+        face: f, R: sd.radius,
+        cx: sd.location.x, cy: sd.location.y, cz: sd.location.z,
+      });
+    }
+    interface FlCand {
+      edge: "top" | "bottom" | "pocket_floor";
+      R: number; ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      startForm: "spherical" | "open" | "flat";
+      endForm: "spherical" | "open" | "flat";
+      width: number; depth: number; length: number;
+      faces: FaceRec[];
+      crossings: [number, number][];
+    }
+    const flCands: FlCand[] = [];
+    const flProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const g of flGroups.values()) {
+      const vx = -g.uy, vy = g.ux;
+      let a0 = Infinity, a1 = -Infinity, p0 = Infinity, p1 = -Infinity;
+      for (const f of g.faces) {
+        for (const q of wireSamplePoints(kernel, f.outer)) {
+          const a = q.x * g.ux + q.y * g.uy;
+          const p = q.x * vx + q.y * vy - g.centreAcross;
+          a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+          p0 = Math.min(p0, p); p1 = Math.max(p1, p);
+        }
+      }
+      if (!Number.isFinite(a0)) continue;
+      // A channel opening is symmetric about its axis;
+      // a one-sided span is a fillet/cove, not a flute.
+      if (!(p0 < -0.2 * g.R) || !(p1 > 0.2 * g.R)) continue;
+      const width = p1 - p0;
+      const length = a1 - a0;
+      if (!(length >= Math.max(4, 1.5 * width))) continue;
+      const zLo = Math.min(...g.faces.map((f) => f.bbox.zmin));
+      const zHi = Math.max(...g.faces.map((f) => f.bbox.zmax));
+      const topFacing = g.axisZ >= (zLo + zHi) / 2;
+      const atTop = topFacing && Math.abs(zHi - zmax) <= flTol;
+      const atBottom = !topFacing && Math.abs(zLo - zmin) <= flTol;
+      const edge: FlCand["edge"] = atTop
+        ? "top" : atBottom ? "bottom" : "pocket_floor";
+      const openingZ = atTop ? zmax : atBottom ? zmin : zHi;
+      const depth = topFacing
+        ? openingZ - (g.axisZ - g.R)
+        : (g.axisZ + g.R) - openingZ;
+      if (!(depth > 0.05)) continue;
+      const ptAt = (along: number): [number, number] => [
+        pyRound(g.ux * along + vx * g.centreAcross, 3) + 0,
+        pyRound(g.uy * along + vy * g.centreAcross, 3) + 0,
+      ];
+      const sPt = ptAt(a0);
+      const ePt = ptAt(a1);
+      const spheresAt = (pt: [number, number]): FlSphere[] =>
+        flSpheres.filter((s) =>
+          Math.abs(s.R - g.R) <= flTol &&
+          Math.abs(s.cz - g.axisZ) <= flTol &&
+          Math.hypot(s.cx - pt[0], s.cy - pt[1]) <= flTol + 0.05);
+      // An end on the solid bbox boundary is open
+      // through the profile edge (the silhouette
+      // notches around it, so profile distance alone
+      // does not measure the crossing).
+      const solidBb = {
+        x0: Math.min(...faces.map((f) => f.bbox.xmin)),
+        x1: Math.max(...faces.map((f) => f.bbox.xmax)),
+        y0: Math.min(...faces.map((f) => f.bbox.ymin)),
+        y1: Math.max(...faces.map((f) => f.bbox.ymax)),
+      };
+      const atSolidEdge = (pt: [number, number]): boolean =>
+        Math.abs(pt[0] - solidBb.x0) <= 0.15 ||
+        Math.abs(pt[0] - solidBb.x1) <= 0.15 ||
+        Math.abs(pt[1] - solidBb.y0) <= 0.15 ||
+        Math.abs(pt[1] - solidBb.y1) <= 0.15;
+      const candFaces = [...g.faces];
+      const crossings: [number, number][] = [];
+      let start = sPt, end = ePt;
+      let startForm: FlCand["startForm"];
+      let endForm: FlCand["endForm"];
+      const sSpheres = spheresAt(sPt);
+      if (sSpheres.length) {
+        startForm = "spherical";
+        start = [pyRound(sSpheres[0]!.cx, 3) + 0, pyRound(sSpheres[0]!.cy, 3) + 0];
+        for (const s of sSpheres) candFaces.push(s.face);
+      } else if (atSolidEdge(sPt)) {
+        startForm = "open";
+        crossings.push(sPt);
+        start = [
+          pyRound(sPt[0] - g.ux * (g.R + 2), 3) + 0,
+          pyRound(sPt[1] - g.uy * (g.R + 2), 3) + 0,
+        ];
+      } else {
+        startForm = "flat";
+      }
+      const eSpheres = spheresAt(ePt);
+      if (eSpheres.length) {
+        endForm = "spherical";
+        end = [pyRound(eSpheres[0]!.cx, 3) + 0, pyRound(eSpheres[0]!.cy, 3) + 0];
+        for (const s of eSpheres) candFaces.push(s.face);
+      } else if (atSolidEdge(ePt)) {
+        endForm = "open";
+        crossings.push(ePt);
+        end = [
+          pyRound(ePt[0] + g.ux * (g.R + 2), 3) + 0,
+          pyRound(ePt[1] + g.uy * (g.R + 2), 3) + 0,
+        ];
+      } else {
+        endForm = "flat";
+      }
+      flCands.push({
+        edge, R: g.R, ux: g.ux, uy: g.uy,
+        start, end, startForm, endForm,
+        width: pyRound(width, 3), depth: pyRound(depth, 3),
+        length: pyRound(Math.hypot(end[0] - start[0], end[1] - start[1]), 3),
+        faces: candFaces, crossings,
+      });
+    }
+    const flSegDist = (
+      cand: FlCand, px: number, py: number,
+    ): number => flutingCentrelineDistanceMm(
+      { start_centre_mm: cand.start, end_centre_mm: cand.end }, px, py);
+    for (const cand of flCands) {
+      const { edge, R, width, depth, length } = cand;
+      const halfW = width / 2;
+      const measured =
+        `${edge === "pocket_floor" ? "pocket-floor" : edge} fluting ` +
+        `channel centreline (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) radius R${fmt(R)} mm ` +
+        `width ${fmt(width)} mm depth ${fmt(depth)} mm length ` +
+        `${fmt(length)} mm ends ${cand.startForm}/${cand.endForm}`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `fluting_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${flRemedy}; the census through-cut/profile artifacts ` +
+            `stand (through-cutting them would destroy the channel)`,
+        );
+      };
+      if (edge === "pocket_floor") {
+        notFlown(
+          "the channel opens in a pocket floor / raised face, not " +
+            "the top or bottom face — pocket-floor fluting grooves " +
+            "are not flown",
+        );
+        continue;
+      }
+      // Merged channels: the opening is truncated by a
+      // neighbour channel (measured width below the
+      // radius/depth width), or the land between two
+      // channel openings is below the minimum.
+      const expectedWidth = depth <= R
+        ? 2 * Math.sqrt(Math.max(0, R * R - (R - depth) ** 2))
+        : width;
+      const mergedNeighbour = flCands.find((o) => {
+        if (o === cand || o.edge !== edge) return false;
+        const d = Math.min(
+          flSegDist(cand, o.start[0], o.start[1]),
+          flSegDist(cand, o.end[0], o.end[1]),
+          flutingCentrelineDistanceMm(
+            { start_centre_mm: o.start, end_centre_mm: o.end },
+            cand.start[0], cand.start[1]),
+          flutingCentrelineDistanceMm(
+            { start_centre_mm: o.start, end_centre_mm: o.end },
+            cand.end[0], cand.end[1]),
+        );
+        return d < halfW + o.width / 2 + FLUTING_MIN_LAND_MM - 0.01;
+      });
+      if (width < expectedWidth - 0.1 || mergedNeighbour) {
+        flags.push(
+          `fluting_ambiguous: ${measured} — merged channels: ` +
+            (width < expectedWidth - 0.1
+              ? `the measured opening width ${fmt(width)} mm is below ` +
+                `the radius/depth width ${fmt(expectedWidth)} mm, so ` +
+                `a neighbour channel truncates this opening and no ` +
+                `land stands between them`
+              : `the land to the neighbour channel centreline ` +
+                `(${fmt(mergedNeighbour!.start[0])},${fmt(mergedNeighbour!.start[1])}) ` +
+                `is below the ${FLUTING_MIN_LAND_MM} mm minimum`) +
+            `; no fluting layer proposed (named, not guessed); ${flRemedy}`,
+        );
+        continue;
+      }
+      // Recorded tool: config core-box radius wins, else
+      // a crib core-box. A ball-nose never substitutes.
+      let flTool: { radius: number; source: string } | null = null;
+      if (flCfg.radius_mm !== undefined) {
+        flTool = { radius: flCfg.radius_mm, source: "config core-box bit" };
+      } else {
+        const cribCb = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "core-box")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribCb.find((t) =>
+          Math.abs(t.dia_mm / 2 - R) <= FLUTING_MATCH_TOL_MM);
+        const chosen = match ?? cribCb[0];
+        if (chosen) {
+          flTool = {
+            radius: chosen.dia_mm / 2,
+            source: `tool crib ${chosen.id}`,
+          };
+        }
+      }
+      if (!flTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded core-box bit: config names no radius_mm and " +
+            "the tool crib records no core-box" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for a core-box bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: FlutingGrooveRecord = {
+        start_centre_mm: cand.start,
+        end_centre_mm: cand.end,
+        start_form: cand.startForm,
+        end_form: cand.endForm,
+        radius_mm: pyRound(R, 3),
+        width_mm: width,
+        depth_mm: depth,
+        length_mm: length,
+        tool_radius_mm: flTool.radius,
+        tool_source: flTool.source,
+        ...(edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+          : {}),
+      };
+      const validated = validateFlutingGrooveRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        flSegDist(cand, h.cx, h.cy) <
+          halfW + h.dia / 2 + FLUTING_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the channel opening is below ` +
+            `${FLUTING_MIN_LAND_MM} mm (centreline distance ` +
+            `${fmt(flSegDist(cand, neighbourHole.cx, neighbourHole.cy))} mm) — ` +
+            `the centreline pass would break into the neighbour`,
+        );
+        continue;
+      }
+      const neighbourFl = flutingDetections.find((det) => {
+        const o = det.record;
+        return flSegDist(cand, o.start_centre_mm[0], o.start_centre_mm[1]) <
+            halfW + o.width_mm / 2 + FLUTING_MIN_LAND_MM - 0.01 ||
+          flSegDist(cand, o.end_centre_mm[0], o.end_centre_mm[1]) <
+            halfW + o.width_mm / 2 + FLUTING_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourFl) {
+        notFlown(
+          `neighbour fluting groove ${neighbourFl.layerName} opening ` +
+            `land is below the ${FLUTING_MIN_LAND_MM} mm minimum — ` +
+            `the passes would break into each other`,
+        );
+        continue;
+      }
+      if (profilePoly.length) {
+        let edgeClear = Infinity;
+        for (const p of profilePoly) {
+          if (cand.crossings.some(([cx, cy]) =>
+            Math.hypot(p.x - cx, p.y - cy) < halfW + 2.5)) continue;
+          // The profile outline notches along an open
+          // channel's opening walls — those points are
+          // the channel itself, not an edge breakout.
+          if ((cand.startForm === "open" || cand.endForm === "open") &&
+              flSegDist(cand, p.x, p.y) <= halfW + 0.15) continue;
+          edgeClear = Math.min(edgeClear, flSegDist(cand, p.x, p.y) - halfW);
+        }
+        if (edgeClear < FLUTING_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge clearance ${fmt(edgeClear)} mm is below ` +
+              `${FLUTING_MIN_LAND_MM} mm — the channel opening would ` +
+              `break out of the part edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Opening capsule outline about the centreline.
+      const thetaDeg = (Math.atan2(cand.uy, cand.ux) * 180) / Math.PI;
+      const ptAt = (along: number, perp: number): Pt => ({
+        x: cand.start[0] + along * cand.ux + perp * -cand.uy,
+        y: cand.start[1] + along * cand.uy + perp * cand.ux,
+      });
+      const line = (
+        al0: number, p0: number, al1: number, p1: number,
+      ): ClassSeg => ({ kind: "line", p1: ptAt(al0, p0), p2: ptAt(al1, p1) });
+      const arc = (
+        al: number, p: number, r: number, l0: number, l1: number,
+      ): ClassSeg => ({
+        kind: "arc", c: ptAt(al, p), r,
+        a0: thetaDeg + l0, a1: thetaDeg + l1,
+      });
+      const capsuleSegs: ClassSeg[] = [
+        arc(0, 0, halfW, 90, 270),
+        line(0, -halfW, length, -halfW),
+        arc(length, 0, halfW, -90, 90),
+        line(length, halfW, 0, halfW),
+      ];
+      const capsulePoly: Pt[] = [];
+      for (const s of capsuleSegs) {
+        if (s.kind === "line") capsulePoly.push(s.p1);
+        else if (s.kind === "arc") {
+          const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+          const steps = Math.max(4, Math.ceil(sweep / 10));
+          for (let i = 0; i < steps; i++) {
+            const a = ((s.a0 + (sweep * i) / steps) * Math.PI) / 180;
+            capsulePoly.push({
+              x: s.c.x + s.r * Math.cos(a),
+              y: s.c.y + s.r * Math.sin(a),
+            });
+          }
+        }
+      }
+      const flBase =
+        `FLUTING${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_R${fmt(R)}_L${fmt(length)}`;
+      const flSame = flutingDetections.filter(
+        (d) => d.layerName === flBase ||
+          d.layerName.startsWith(`${flBase}_`)).length;
+      const layerName = flSame === 0 ? flBase : `${flBase}_${flSame + 1}`;
+      const grooveBbox: [number, number, number, number] = [
+        Math.min(...capsulePoly.map((p) => p.x)),
+        Math.min(...capsulePoly.map((p) => p.y)),
+        Math.max(...capsulePoly.map((p) => p.x)),
+        Math.max(...capsulePoly.map((p) => p.y)),
+      ];
+      if (edge === "bottom") {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
+          if (flSegDist(cand, cx, cy) <= halfW + 1 &&
+              Math.abs(bf.floor_z_mm - (zmin + depth)) <= flTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+      }
+      // Consume the census artifacts the flown channel
+      // explains: the cylinder/sphere non-prismatic
+      // entries (post-process fillet/sculpted plan reads
+      // them later). The THROUGH_CUT opening wire is
+      // consumed where through cuts are built below.
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      // Open-end channel: the silhouette profile notches
+      // into the channel opening, so the profile pass
+      // would cut through the channel end. The channel
+      // is not through the part — repair the profile
+      // outline by removing the notch segments inside
+      // the opening capsule and closing the gap along
+      // the part edge. A through channel splits the
+      // silhouette into disjoint regions (profile = one
+      // region); when the solid bbox walls measure as a
+      // rectangle, the profile is that rectangle.
+      if (cand.startForm === "open" || cand.endForm === "open") {
+        const segMid = (sg: ClassSeg): Pt | null => {
+          if (sg.kind === "line") {
+            return { x: (sg.p1.x + sg.p2.x) / 2, y: (sg.p1.y + sg.p2.y) / 2 };
+          }
+          if (sg.kind === "arc") {
+            const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+            const a = ((sg.a0 + sweep / 2) * Math.PI) / 180;
+            return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+          }
+          return null;
+        };
+        const segEnds = (sg: ClassSeg): [Pt, Pt] | null => {
+          if (sg.kind === "line") return [sg.p1, sg.p2];
+          if (sg.kind === "arc") {
+            const a0 = (sg.a0 * Math.PI) / 180, a1 = (sg.a1 * Math.PI) / 180;
+            return [
+              { x: sg.c.x + sg.r * Math.cos(a0), y: sg.c.y + sg.r * Math.sin(a0) },
+              { x: sg.c.x + sg.r * Math.cos(a1), y: sg.c.y + sg.r * Math.sin(a1) },
+            ];
+          }
+          return null;
+        };
+        const kept = profileSegs.filter((sg) => {
+          const mid = segMid(sg);
+          return mid === null || flSegDist(cand, mid.x, mid.y) > halfW + 0.1;
+        });
+        if (kept.length >= 3 && kept.length < profileSegs.length) {
+          const repaired: ClassSeg[] = [];
+          for (let i = 0; i < kept.length; i++) {
+            const sg = kept[i]!;
+            repaired.push(sg);
+            const ends = segEnds(sg);
+            const next = segEnds(kept[(i + 1) % kept.length]!);
+            if (ends && next &&
+                Math.hypot(next[0].x - ends[1].x, next[0].y - ends[1].y) > 0.01) {
+              repaired.push({ kind: "line", p1: ends[1], p2: next[0] });
+            }
+          }
+          profileSegs = repaired;
+          profilePoly = repaired.flatMap((sg) => {
+            const ends = segEnds(sg);
+            return ends ? [ends[0]] : [];
+          });
+          profileSource = "silhouette with fluting open-end notch filled (channel is not through the part)";
+        }
+        if (cand.startForm === "open" && cand.endForm === "open" &&
+            faces.length) {
+          const bx0 = Math.min(...faces.map((f) => f.bbox.xmin));
+          const bx1 = Math.max(...faces.map((f) => f.bbox.xmax));
+          const by0 = Math.min(...faces.map((f) => f.bbox.ymin));
+          const by1 = Math.max(...faces.map((f) => f.bbox.ymax));
+          const pxs = profilePoly.map((q) => q.x);
+          const pys = profilePoly.map((q) => q.y);
+          const profDiffers = profilePoly.length &&
+            (Math.abs(Math.min(...pxs) - bx0) > 0.1 ||
+             Math.abs(Math.max(...pxs) - bx1) > 0.1 ||
+             Math.abs(Math.min(...pys) - by0) > 0.1 ||
+             Math.abs(Math.max(...pys) - by1) > 0.1);
+          const wallAt = (axis: "x" | "y", v: number): boolean =>
+            faces.some((f) => f.kind === "plane" &&
+              Math.abs(f.normal.z) <= 0.1 &&
+              Math.abs((axis === "x" ? f.center.x : f.center.y) - v) <= 0.1 &&
+              Math.abs(Math.abs(axis === "x" ? f.normal.x : f.normal.y) - 1) <= 0.1);
+          if (profDiffers && wallAt("x", bx0) && wallAt("x", bx1) &&
+              wallAt("y", by0) && wallAt("y", by1)) {
+            profileSegs = [
+              { kind: "line", p1: { x: bx0, y: by0 }, p2: { x: bx1, y: by0 } },
+              { kind: "line", p1: { x: bx1, y: by0 }, p2: { x: bx1, y: by1 } },
+              { kind: "line", p1: { x: bx1, y: by1 }, p2: { x: bx0, y: by1 } },
+              { kind: "line", p1: { x: bx0, y: by1 }, p2: { x: bx0, y: by0 } },
+            ];
+            profilePoly = [
+              { x: bx0, y: by0 }, { x: bx1, y: by0 },
+              { x: bx1, y: by1 }, { x: bx0, y: by1 },
+            ];
+            profileSource = "solid bbox rectangle (through fluting channel splits the silhouette; walls measure rectangular)";
+          }
+        }
+      }
+      flutingDetections.push({
+        layerName, record, segs: capsuleSegs,
+        poly: capsulePoly, bbox: grooveBbox,
+      });
+      flags.push(
+        `fluting_detected: ${layerName} ${measured} — flies a single ` +
+          `centreline pass at depth ${fmt(depth)} mm with the recorded ` +
+          `core-box bit radius R${fmt(flTool.radius)} mm from ` +
+          `${flTool.source} before the profile, channel surface ` +
+          `preserved` +
+          (edge === "bottom"
+            ? `; bottom fluting groove flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled T-slot groove (v428tslotgroove,
   // pocket-floor v428pocketfloortslot):
   // opt-in only (config tslot.fly=true; default off
@@ -16552,6 +17128,17 @@ async function classifySolid(
     // wire lying wholly within a flown groove's width
     // of its centreline(s) is the groove opening, not
     // a through slot — consumed by the ENGRAVING layer.
+    // Fluting opening (v428flutinggroove): a top inner
+    // wire lying wholly within a flown channel's width
+    // of its centreline is the channel opening, not a
+    // through slot — consumed by the FLUTING layer.
+    if (flutingDetections.length && poly.every((q) =>
+      flutingDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
+          det.record.width_mm / 2 + 0.06))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -16592,6 +17179,17 @@ async function classifySolid(
     // a bottom inner wire wholly within a flown bottom
     // groove's band is the groove opening, never a
     // recovered through cut.
+    // Bottom fluting opening (v428flutinggroove): a
+    // bottom inner wire wholly within a flown bottom
+    // channel's band is the channel opening, never a
+    // recovered through cut.
+    if (flutingDetections.length && poly.every((q) =>
+      flutingDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
+          det.record.width_mm / 2 + 0.06))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "bottom" &&
@@ -23750,6 +24348,44 @@ async function classifySolid(
     );
   }
 
+  // Fluting layers (v428flutinggroove): opening
+  // capsule outline + start centre; the generator
+  // flies the recorded core-box bit along the channel
+  // centreline at measured depth before the profile —
+  // a bottom layer mirrored in the side-B flip setup.
+  // Each flute is its own layer (the record carries
+  // absolute start/end centres).
+  for (const det of flutingDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "fluting",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: rec.start_centre_mm,
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          fluting: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -25314,6 +25950,7 @@ export async function classifySolids(
     keyholeFly: opts.keyholeFly ?? config.keyhole_fly ?? null,
     tslotFly: opts.tslotFly ?? config.tslot_fly ?? null,
     dovetailFly: opts.dovetailFly ?? config.dovetail_fly ?? null,
+    flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

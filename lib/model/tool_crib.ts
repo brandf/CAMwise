@@ -275,6 +275,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^TM(\d+\.\d+)P(\d+\.\d+)$/, kind: "thread-mill", param: "pitch_mm" },
   { re: /^TS(\d+\.\d+)N(\d+\.\d+)H(\d+\.\d+)$/, kind: "t-slot" },
   { re: /^DV(\d+\.\d+)A(\d+(?:\.\d+)?)$/, kind: "dovetail", param: "angle_deg" },
+  { re: /^CB(\d+\.\d+)$/, kind: "core-box" },
 ];
 
 function parseToolId(
@@ -308,7 +309,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box), e.g. EM6.35`,
   );
 }
 

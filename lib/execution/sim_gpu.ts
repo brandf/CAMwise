@@ -115,6 +115,10 @@ export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
     case "flat": return GPU_PROFILE_FLAT;
     case "ball-nose": return GPU_PROFILE_BALL;
+    // Core-box (v428flutinggroove): hemispherical
+    // envelope, same profile math as ball-nose; the
+    // recorded kind stays distinct everywhere else.
+    case "core-box": return GPU_PROFILE_BALL;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

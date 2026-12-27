@@ -76,6 +76,7 @@ import {
   validateKeyholeSlotRecord,
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
+  validateFlutingGrooveRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1208,6 +1209,42 @@ export function makeDovetailPlanTool(
     spindle_rpm: Math.trunc(rates.spindle),
     stepdown_mm: pyRound(rates.stepdown, 3),
     stepover_mm: pyRound((cutterMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A core-box plan tool, from the layer's est record
+ * (v428flutinggroove): id CB<dia> mirroring the crib
+ * form; dia = 2x the recorded core-box radius. The
+ * kind stays core-box — a ball-nose is never silently
+ * substituted. */
+export function makeCoreBoxPlanTool(
+  radiusMm: number, st: ToolplanSettings,
+): PlanTool {
+  if (
+    typeof radiusMm !== "number" || !Number.isFinite(radiusMm) ||
+    radiusMm <= 0
+  ) {
+    throw new Error(
+      `core-box radius must be positive (got radius ${radiusMm} mm)`,
+    );
+  }
+  const diaMm = radiusMm * 2;
+  const id = `CB${pyFormatFixed(diaMm, 2)}`;
+  const rates = cribRates(st, [id], diaMm);
+  return {
+    id,
+    kind: "core-box",
+    dia_mm: pyRound(diaMm, 4),
+    name: `Core-Box Cutter ${pyFormatFixed(diaMm, 2)} mm Radius ${pyFormatFixed(radiusMm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((diaMm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
     tool_number: 0,
     ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
     ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
@@ -22078,7 +22115,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22088,7 +22125,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22309,7 +22346,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27056,6 +27093,33 @@ export function estTslot(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings
   );
 }
 
+/** Fluting groove cutting-time estimate
+ * (v428flutinggroove): plunge at the start centre (or
+ * enter at the open end) to channel depth, single
+ * centreline traverse, retract; plus rapid across
+ * centres. Only called from the fluting branch,
+ * record validated. */
+export function estFluting(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.fluting;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const length = rec?.length_mm ?? 0;
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + depth) / plunge +
+      length / feed +
+      (gap + depth) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -27636,6 +27700,19 @@ export function planTools(
     const checked = validateDovetailGrooveRecord(L.est.dovetail);
     if ("error" in checked) {
       return { plans: [], error: `dovetail layer ${L.layer} names no usable dovetail record (${checked.error}) — the measured dovetail groove and recorded dovetail bit are part of the design` };
+    }
+  }
+
+  // Fluting layers (v428flutinggroove): the measured
+  // channel + recorded core-box bit are part of the
+  // design — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "fluting") continue;
+    const checked = validateFlutingGrooveRecord(L.est.fluting);
+    if ("error" in checked) {
+      return { plans: [], error: `fluting layer ${L.layer} names no usable fluting record (${checked.error}) — the measured fluting channel and recorded core-box bit are part of the design` };
     }
   }
 
@@ -28633,6 +28710,19 @@ export function planTools(
             `Dovetail groove${rec.edge === "bottom" || rec.edge === "bottom_pocket_floor" ? ` (${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} opening, side-B flip setup after side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}opening pocket)` : rec.edge === "pocket_floor" ? " (pocket floor opening, after host pocket and opening pocket)" : ""}: entry ${rec.entry_form} ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), opening width ${pyFormatFixed(rec.opening_width_mm, 2)} mm floor width ${pyFormatFixed(rec.floor_width_mm, 2)} mm wall angle ${pyFormatFixed(rec.wall_angle_deg, 2)} deg depth ${pyFormatFixed(rec.depth_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}); dovetail bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} angle ${pyFormatFixed(rec.tool_angle_deg, 2)} deg cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge/open-end entry + groove traverse at floor depth + return, angled retaining walls preserved`,
             estMemo(`dovetail|${li}|${tool.id}`, () => estDovetail(L, tool, st)),
           ));
+        } else if (op === "fluting") {
+          // The core-box bit comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, ball-nose
+          // never substituted). Rank 1.72: before profile.
+          const rec = e.fluting!;
+          const tool = makeCoreBoxPlanTool(rec.tool_radius_mm, st);
+          assigned.push(entry(
+            tool,
+            "core-box",
+            `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: centreline (${pyFormatFixed(rec.start_centre_mm[0], 2)},${pyFormatFixed(rec.start_centre_mm[1], 2)})-(${pyFormatFixed(rec.end_centre_mm[0], 2)},${pyFormatFixed(rec.end_centre_mm[1], 2)}) ends ${rec.start_form}/${rec.end_form}, channel radius R${pyFormatFixed(rec.radius_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm length ${pyFormatFixed(rec.length_mm, 2)} mm; core-box bit radius R${pyFormatFixed(rec.tool_radius_mm, 2)} mm from ${rec.tool_source}; single centreline pass at measured depth before profile, channel surface preserved`,
+            estMemo(`fluting|${li}|${tool.id}`, () => estFluting(L, tool, st)),
+          ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est
           // (config/crib data the classifier recorded —
@@ -28995,7 +29085,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

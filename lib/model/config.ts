@@ -279,6 +279,27 @@ export interface DovetailFlyConfig {
   cutter_height_mm?: number;
 }
 
+/** Modeled fluting groove fly (v428flutinggroove):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the concave half-round channel reads
+ * as a through slot / post-process fillet and is
+ * through-cut or unnamed post work). fly=true asks the
+ * classifier to measure the modeled fluting channel
+ * (centreline/endpoints/direction, channel radius,
+ * opening width, depth, end form, face) from the solid
+ * and fly it in one centreline pass with a recorded
+ * core-box (cove) bit whose radius matches the
+ * measured channel radius: name it here (radius_mm)
+ * or record a core-box in the tool crib; a ball-nose
+ * is never silently substituted, and with neither
+ * matching, the groove is named fluting_not_flown and
+ * its census artifacts stand. Tool data is NEVER
+ * invented. */
+export interface FlutingFlyConfig {
+  fly: boolean;
+  radius_mm?: number;
+}
+
 /** Stock-zero probe cycle (v428stockprobe, PRa): opt-in
  * configuration for the generated Masso probe program that
  * zeroes G54 on the sheet corner/top. Every dimension is
@@ -575,6 +596,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib dovetail bit. */
   dovetail?: DovetailFlyConfig | false;
+  /** Modeled fluting groove fly opt-in
+   * (v428flutinggroove): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib core-box bit. */
+  fluting?: FlutingFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -823,6 +849,10 @@ export interface RunConfig {
    * (v428dovetailgroove), same shape as
    * Preferences.dovetail. */
   dovetail?: DovetailFlyConfig | false;
+  /** Modeled fluting groove fly opt-in
+   * (v428flutinggroove), same shape as
+   * Preferences.fluting. */
+  fluting?: FlutingFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -954,6 +984,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   dovetail_fly?: DovetailFlyConfig;
+  /** Modeled fluting groove fly (v428flutinggroove):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  fluting_fly?: FlutingFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

@@ -161,6 +161,9 @@ beforeAll(async () => {
     ];
     if (form === "sphere") {
       cs.push(sphere(R, sx, sy, axisZ), sphere(R, ex, ey, axisZ));
+    } else if (form === "open") {
+      // Open at the start edge, spherical closed end.
+      cs.push(sphere(R, ex, ey, axisZ));
     }
     return cs;
   };
@@ -234,6 +237,13 @@ beforeAll(async () => {
     roundover: () => topRound(100, 60, 12, 3),
     plainHole: () => cutAll([cylZ(35, 35, -1, 3, 18)]),
     plain: () => box(0, 0, 0, 50, 40, 16),
+    // Bottom flute + bottom pocket (flown side-B work
+    // whose flip exposes the bottom face — a bottom
+    // flute flies only in a ready flip, it does not
+    // originate one alone).
+    bottomSheetPart: () => cutAll(
+      [...fluteCutters({ edge: "bottom" }), box(85, 8, -1, 110, 24, 4)],
+    ),
   };
   // pocketFloor channel axis must sit at the pocket
   // floor (z12), not the top face: rebuild explicitly.
@@ -258,7 +268,7 @@ beforeAll(async () => {
     );
   };
   for (const [sheet, part] of [
-    ["sheetBottom", "bottom"],
+    ["sheetBottom", "bottomSheetPart"],
     ["sheetTop", "top"],
   ] as const) {
     const main = load(steps.get(part)!);

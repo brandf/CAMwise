@@ -33,6 +33,7 @@ import type { ThreadMillingRecord } from "./thread_milling.ts";
 import type { KeyholeSlotRecord } from "./keyhole_slot.ts";
 import type { TslotGrooveRecord } from "./tslot_groove.ts";
 import type { DovetailGrooveRecord } from "./dovetail_groove.ts";
+import type { FlutingGrooveRecord } from "./fluting_groove.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -343,7 +344,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2867,6 +2868,17 @@ export interface LayerEstimate {
    * outline; centres are the entry centres. Absent on
    * every other layer. */
   dovetail?: DovetailGrooveRecord;
+  /** Modeled fluting groove (v428flutinggroove):
+   * present only on a FLUTING layer the opt-in
+   * classifier emitted — measured centreline/endpoints,
+   * channel radius/width/depth, end form and the
+   * recorded config/crib core-box bit radius (never
+   * invented, ball-nose never substituted); a bottom
+   * record carries edge="bottom" + opening_z_mm and
+   * flies only side-B. The layer loops are the opening
+   * capsule outline; centres are the start centres.
+   * Absent on every other layer. */
+  fluting?: FlutingGrooveRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3287,7 +3299,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3400,7 +3412,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces

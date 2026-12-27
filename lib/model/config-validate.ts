@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -793,6 +793,7 @@ const ENGRAVING_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_t
 const KEYHOLE_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
 const TSLOT_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
 const DOVETAIL_KEYS = new Set(["fly", "cutter_dia_mm", "angle_deg", "cutter_height_mm"]);
+const FLUTING_KEYS = new Set(["fly", "radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -1642,6 +1643,36 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "fluting") {
+      // Modeled fluting groove fly
+      // (v428flutinggroove): opt-in only, sibling of
+      // dovetail. false = off; an object must name fly
+      // true/false; a config core-box bit names its
+      // radius_mm (a ball-nose dia is not a core-box —
+      // never silently substituted). Hostile values
+      // refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: fluting_invalid: 'fluting' must be false or an object {fly, radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, FLUTING_KEYS, new Set(["fly"]), `${where}: fluting`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: fluting_fly_invalid: 'fluting.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("radius_mm" in value) {
+          const t = value["radius_mm"];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: fluting_tool_invalid: 'fluting.radius_mm' must be a number in (0, 1000] (the recorded core-box radius), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -1872,6 +1903,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   }
   if (validated["dovetail"] !== undefined) {
     config.dovetail = validated["dovetail"] as RunConfig["dovetail"];
+  }
+  if (validated["fluting"] !== undefined) {
+    config.fluting = validated["fluting"] as RunConfig["fluting"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -2262,6 +2296,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.dovetail.fly
   ) {
     base.dovetail_fly = { ...prefs.dovetail };
+  }
+  // Modeled fluting groove fly (v428flutinggroove):
+  // same opt-in resolution as dovetail — config file
+  // wins over preferences, absent carries no key.
+  const fileFluting = file?.fluting;
+  if (fileFluting !== undefined) {
+    if (fileFluting !== false && fileFluting.fly) {
+      base.fluting_fly = { ...fileFluting };
+    }
+  } else if (
+    prefs?.fluting !== undefined &&
+    prefs.fluting !== false &&
+    prefs.fluting.fly
+  ) {
+    base.fluting_fly = { ...prefs.fluting };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

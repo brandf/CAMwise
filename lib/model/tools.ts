@@ -37,7 +37,7 @@
 // inconsistency) and T-slot heightAt misuse (programming error).
 import { CamwiseError } from "./errors.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -78,7 +78,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -301,6 +301,38 @@ export function makeBallNose(diameterMm: number): ToolProfile {
   const R = d / 2;
   return {
     kind: "ball-nose",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z <= 0) return 0;
+      if (z >= R) return R;
+      return Math.sqrt(R * R - (R - z) * (R - z));
+    },
+    heightAt(r: number): number {
+      if (r <= 0) return 0;
+      if (r >= R) return R;
+      return R - Math.sqrt(R * R - r * r);
+    },
+  };
+}
+
+/** Core-box / cove bit (v428flutinggroove): the
+ * fluting bit — a half-round convex profile of radius
+ * dia/2 whose rotating envelope is the hemisphere
+ * h(r) = R - sqrt(R^2 - r^2), swept along a channel
+ * centreline it cuts exactly the modeled concave
+ * half-round channel of radius R. The kind stays
+ * distinct from ball-nose even though the envelope
+ * math coincides: a ball-nose is never silently
+ * substituted for a recorded core-box bit (different
+ * flute form/length, different recorded tool). */
+export function makeCoreBox(diameterMm: number): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  return {
+    kind: "core-box",
     diameterMm: d,
     angleDeg: null,
     cornerRadiusMm: null,
@@ -663,6 +695,8 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
       return makeFlatEndmill(dia);
     case "ball-nose":
       return makeBallNose(dia);
+    case "core-box":
+      return makeCoreBox(dia);
     case "v-bit": {
       if (typeof tool.angle_deg !== "number") {
         throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a V-bit with no angle_deg recorded`);

@@ -2449,6 +2449,26 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        if (L.est.fluting !== undefined) {
+          const fl = L.est.fluting as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          if (finitePair(fl.start_centre_mm) && finitePair(fl.end_centre_mm)) {
+            const movePt = ([x, y]: [number, number]): [number, number] => {
+              const [mx, my] = pt(x, y);
+              return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+            };
+            L.est = {
+              ...L.est,
+              fluting: {
+                ...fl,
+                start_centre_mm: movePt(fl.start_centre_mm),
+                end_centre_mm: movePt(fl.end_centre_mm),
+              } as never,
+            };
+          }
+        }
         if (L.est.keyhole !== undefined) {
           const kh = L.est.keyhole as unknown as Record<string, unknown>;
           const finitePair = (v: unknown): v is [number, number] =>
@@ -2477,7 +2497,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             L.operation === "facing" || L.operation === "profile" ||
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
-              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail";
+              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

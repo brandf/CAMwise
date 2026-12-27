@@ -247,6 +247,21 @@ function mirrorDovetailBack(
   };
 }
 
+function mirrorFlutingBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["fluting"] {
+  if (!l.fluting) return l.fluting;
+  return {
+    ...l.fluting,
+    start_centre_mm: mirrorPoint(
+      sheet, l.fluting.start_centre_mm[0], l.fluting.start_centre_mm[1],
+    ),
+    end_centre_mm: mirrorPoint(
+      sheet, l.fluting.end_centre_mm[0], l.fluting.end_centre_mm[1],
+    ),
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -781,6 +796,7 @@ function verifySideBSimFrame(
           keyhole: mirrorKeyholeBack(l, sheet),
           tslot: mirrorTslotBack(l, sheet),
           dovetail: mirrorDovetailBack(l, sheet),
+          fluting: mirrorFlutingBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -801,6 +817,7 @@ function verifySideBSimFrame(
           keyhole: mirrorKeyholeBack(l, sheet),
           tslot: mirrorTslotBack(l, sheet),
           dovetail: mirrorDovetailBack(l, sheet),
+          fluting: mirrorFlutingBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
