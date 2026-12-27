@@ -2552,9 +2552,14 @@ export function buildStockOverlay(
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "astragal") {
-      // Astragal edge (v428astragaledge): exactly the
+      // Astragal edge (v428astragaledge, miter
+      // corner v428astragalmitercorner): exactly the
       // validated astragal void volume from the
-      // measured record — never the moves. At inward
+      // measured record — at a miter corner the two
+      // adjacent bands union to exactly the modeled
+      // corner square (upper void above the minimum
+      // upper surface, bottom-quirk recess below the
+      // maximum lower surface) — never the moves. At inward
       // offset o from the wall outline there are TWO
       // voids: above the half-round/top-quirk surface
       // upper(o) and the bottom-quirk recess below

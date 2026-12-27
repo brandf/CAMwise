@@ -77,7 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
-  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem,
+  validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
   type CoveEdgeRecord,
@@ -28183,6 +28183,26 @@ export function planTools(
       const problem = thumbnailMiterPairingProblem(recs);
       if (problem) {
         return { plans: [], error: `thumbnail miter pair unplannable: ${problem}` };
+      }
+    }
+  }
+
+  // Adjacent miter pair (v428astragalmitercorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, AstragalEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "astragal") continue;
+      const checked = validateAstragalEdgeRecord(L.est.astragal);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = astragalMiterPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `astragal miter pair unplannable: ${problem}` };
       }
     }
   }

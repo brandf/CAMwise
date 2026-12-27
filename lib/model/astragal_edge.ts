@@ -50,7 +50,16 @@
 // flies only in the side-B flip setup, mirrored
 // through the flip datum; profile heights measure
 // from the ledge toward the face exactly as a top
-// record measures them.
+// record measures them. Adjacent perpendicular
+// astragal edges with matching profiles sharing a
+// corner miter (v428astragalmitercorner): each
+// record carries the measured miter corner +
+// partner span/normal/profile, the pair flies
+// together or not at all, and each contour pass
+// caps the corner square at its own profile — the
+// modeled miter surface (upper void above the min
+// upper surface, bottom-quirk recess below the max
+// lower surface).
 
 /** Tool/profile match tolerance (mm). */
 export const ASTRAGAL_MATCH_TOL_MM = 0.05;
@@ -67,6 +76,30 @@ export interface AstragalBitRecord {
   bead_radius_mm: number;
   top_quirk_radius_mm: number;
   bottom_quirk_radius_mm: number;
+}
+
+/** One measured miter corner on an astragal record
+ * (v428astragalmitercorner): this span endpoint is
+ * the shared corner with a perpendicular partner
+ * astragal edge whose measured span/normal/profile
+ * are recorded here. seam_end_mm is the inner end of
+ * the miter seam (corner + own inward x width +
+ * partner inward x partner width). Partner profile
+ * must match this edge's profile — mismatched
+ * profiles at a corner cannot miter and are refused
+ * by name. */
+export interface AstragalMiterRecord {
+  corner_mm: [number, number];
+  seam_end_mm: [number, number];
+  partner_start_mm: [number, number];
+  partner_end_mm: [number, number];
+  partner_normal_mm: [number, number];
+  partner_width_mm: number;
+  partner_height_mm: number;
+  partner_bead_radius_mm: number;
+  partner_top_quirk_radius_mm: number;
+  partner_bottom_quirk_radius_mm: number;
+  partner_ledge_mm: number;
 }
 
 /** The measured astragal record on an ASTRAGAL layer
@@ -102,12 +135,18 @@ export interface AstragalEdgeRecord {
   tool: AstragalBitRecord;
   tool_source: string;
   edge?: "bottom";
+  /** Measured miter corners (adjacent perpendicular
+   * astragal partner at a span endpoint), one per
+   * mitered endpoint; absent = no adjacent partner. */
+  miters?: AstragalMiterRecord[];
 }
 
 const finite = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v);
 const pt = (v: unknown): v is [number, number] =>
   Array.isArray(v) && v.length === 2 && v.every(finite);
+const dist = (a: [number, number], b: [number, number]): number =>
+  Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Validate a stored astragal record. Returns the
  * record or an error sentence naming the defect.
@@ -309,6 +348,184 @@ export function validateAstragalEdgeRecord(
         `the wall; record a larger-dia astragal bit`,
     };
   }
+  // Miter corners: each names a span endpoint as the
+  // shared corner with a perpendicular partner whose
+  // span starts/ends at that corner, whose inward
+  // direction runs along this span away from the
+  // corner (convex corner, not a reflex/intersecting
+  // extension), whose profile matches this edge, and
+  // whose seam ends at corner + both inwards x width.
+  let miters: AstragalMiterRecord[] | undefined;
+  if (r.miters !== undefined) {
+    if (!Array.isArray(r.miters) || r.miters.length < 1 ||
+        r.miters.length > 2) {
+      return {
+        error:
+          `miters ${JSON.stringify(r.miters)} is not one or two ` +
+          `measured miter corners — refusing to fly a guessed ` +
+          `adjacent astragal corner`,
+      };
+    }
+    miters = [];
+    const seenEnds = new Set<number>();
+    for (const rawM of r.miters) {
+      if (typeof rawM !== "object" || rawM === null ||
+          Array.isArray(rawM)) {
+        return { error: "miter corner is not a measured record" };
+      }
+      const m = rawM as Record<string, unknown>;
+      if (!pt(m.corner_mm) || !pt(m.seam_end_mm) ||
+          !pt(m.partner_start_mm) || !pt(m.partner_end_mm) ||
+          !pt(m.partner_normal_mm)) {
+        return {
+          error:
+            "miter corner/seam_end/partner span/normal are not " +
+            "measured [x,y] points — the miter geometry is part " +
+            "of the design; re-plan from the STEP",
+        };
+      }
+      for (const key of [
+        "partner_width_mm", "partner_height_mm",
+        "partner_bead_radius_mm", "partner_top_quirk_radius_mm",
+        "partner_bottom_quirk_radius_mm", "partner_ledge_mm",
+      ] as const) {
+        if (!finite(m[key]) || (m[key] as number) <= 0) {
+          return {
+            error:
+              `miter ${key} ${JSON.stringify(m[key])} is not a ` +
+              `measured partner profile dimension`,
+          };
+        }
+      }
+      const corner = m.corner_mm;
+      const endIdx = dist(corner, [sx, sy]) <= 0.05 ? 0
+        : dist(corner, [ex, ey]) <= 0.05 ? 1 : -1;
+      if (endIdx < 0 || seenEnds.has(endIdx)) {
+        return {
+          error:
+            `miter corner (${corner[0]},${corner[1]}) is not a ` +
+            `distinct measured span endpoint (${sx},${sy})-` +
+            `(${ex},${ey}) — refusing to miter at a guessed corner`,
+        };
+      }
+      seenEnds.add(endIdx);
+      if (term[endIdx] !== "corner") {
+        return {
+          error:
+            `miter corner (${corner[0]},${corner[1]}) sits on a ` +
+            `${term[endIdx]} termination — a partial step span ` +
+            `cannot miter; model the astragal to the corner or ` +
+            `hand-cut it on a router table`,
+        };
+      }
+      const pStart = m.partner_start_mm;
+      const pEnd = m.partner_end_mm;
+      const pNormal = m.partner_normal_mm;
+      if (Math.min(dist(corner, pStart), dist(corner, pEnd)) > 0.05) {
+        return {
+          error:
+            `miter partner span (${pStart[0]},${pStart[1]})-` +
+            `(${pEnd[0]},${pEnd[1]}) does not share the miter ` +
+            `corner (${corner[0]},${corner[1]}) — refusing to ` +
+            `fly an adjacent edge that does not meet this one`,
+        };
+      }
+      const pLen = dist(pStart, pEnd);
+      if (!(pLen > 0) || Math.abs(Math.hypot(pNormal[0], pNormal[1]) - 1) > 0.01 ||
+          Math.abs(((pEnd[0] - pStart[0]) * pNormal[0] +
+            (pEnd[1] - pStart[1]) * pNormal[1]) / pLen) > 0.01) {
+        return {
+          error:
+            `miter partner normal (${pNormal[0]},${pNormal[1]}) ` +
+            `is not the unit outward normal perpendicular to ` +
+            `the partner span — refusing a guessed miter`,
+        };
+      }
+      if (Math.abs(nx * pNormal[0] + ny * pNormal[1]) > 0.02) {
+        return {
+          error:
+            `miter partner edge is non-perpendicular to this ` +
+            `edge (outward normals (${nx},${ny}) and ` +
+            `(${pNormal[0]},${pNormal[1]})) — only a ` +
+            `perpendicular adjacent astragal corner miters; ` +
+            `hand-cut the corner on a router table`,
+        };
+      }
+      // Convex corner quadrant: each edge's inward
+      // direction runs along the other span away from
+      // the corner.
+      const ownDir: [number, number] = endIdx === 0
+        ? [(ex - sx) / spanDist, (ey - sy) / spanDist]
+        : [(sx - ex) / spanDist, (sy - ey) / spanDist];
+      const pFar = dist(corner, pStart) <= 0.05 ? pEnd : pStart;
+      const pDir: [number, number] = [
+        (pFar[0] - corner[0]) / pLen, (pFar[1] - corner[1]) / pLen,
+      ];
+      if ((-pNormal[0]) * ownDir[0] + (-pNormal[1]) * ownDir[1] < 0.98 ||
+          (-nx) * pDir[0] + (-ny) * pDir[1] < 0.98) {
+        return {
+          error:
+            `miter partner span does not leave the corner ` +
+            `(${corner[0]},${corner[1]}) into the material ` +
+            `quadrant of this edge — not a measured convex ` +
+            `miter corner; re-plan from the STEP`,
+        };
+      }
+      const pWidth = m.partner_width_mm as number;
+      const pHeight = m.partner_height_mm as number;
+      const pBeadR = m.partner_bead_radius_mm as number;
+      const pTopQ = m.partner_top_quirk_radius_mm as number;
+      const pBotQ = m.partner_bottom_quirk_radius_mm as number;
+      const pLedge = m.partner_ledge_mm as number;
+      if (Math.abs(pWidth - width) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(pHeight - height) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(pBeadR - R) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(pTopQ - qt) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(pBotQ - qb) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(pLedge - ledge) > ASTRAGAL_MATCH_TOL_MM) {
+        return {
+          error:
+            `miter partner profile width ${pWidth} mm height ` +
+            `${pHeight} mm half-round R${pBeadR} mm top quirk ` +
+            `R${pTopQ} mm bottom quirk R${pBotQ} mm ledge ` +
+            `${pLedge} mm mismatches this edge profile width ` +
+            `${width} mm height ${height} mm half-round R${R} mm ` +
+            `top quirk R${qt} mm bottom quirk R${qb} mm ledge ` +
+            `${ledge} mm — mismatched astragal profiles at a ` +
+            `corner cannot miter; remodel both edges to one ` +
+            `profile or hand-cut the corner on a router table`,
+        };
+      }
+      const seam = m.seam_end_mm;
+      const seamWant: [number, number] = [
+        corner[0] - nx * width - pNormal[0] * pWidth,
+        corner[1] - ny * width - pNormal[1] * pWidth,
+      ];
+      if (dist(seam, seamWant) > 0.05) {
+        return {
+          error:
+            `miter seam end (${seam[0]},${seam[1]}) is not the ` +
+            `measured seam end (${seamWant[0].toFixed(2)},` +
+            `${seamWant[1].toFixed(2)}) one profile width ` +
+            `inward from both walls — inconsistent miter ` +
+            `record; re-plan from the STEP`,
+        };
+      }
+      miters.push({
+        corner_mm: [corner[0], corner[1]],
+        seam_end_mm: [seam[0], seam[1]],
+        partner_start_mm: [pStart[0], pStart[1]],
+        partner_end_mm: [pEnd[0], pEnd[1]],
+        partner_normal_mm: [pNormal[0], pNormal[1]],
+        partner_width_mm: pWidth,
+        partner_height_mm: pHeight,
+        partner_bead_radius_mm: pBeadR,
+        partner_top_quirk_radius_mm: pTopQ,
+        partner_bottom_quirk_radius_mm: pBotQ,
+        partner_ledge_mm: pLedge,
+      });
+    }
+  }
   if (r.edge !== undefined && r.edge !== "bottom") {
     return {
       error:
@@ -337,8 +554,93 @@ export function validateAstragalEdgeRecord(
       tool,
       tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
       ...(r.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      ...(miters ? { miters } : {}),
     },
   };
+}
+
+/** Cross-record miter pairing check
+ * (v428astragalmitercorner): every miter corner
+ * must have its reciprocal partner record in the
+ * same set (same face, partner span matching a
+ * record span, that record carrying the reciprocal
+ * miter at the same corner naming this span,
+ * profiles matching). A one-sided/asymmetric miter
+ * is hostile — the pair flies together or not at
+ * all. Returns an error sentence naming the defect,
+ * or null when paired. */
+export function astragalMiterPairingProblem(
+  records: AstragalEdgeRecord[],
+): string | null {
+  const ptEq = (
+    a: [number, number], b: [number, number],
+  ): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.05;
+  const spanEq = (
+    a0: [number, number], a1: [number, number],
+    b0: [number, number], b1: [number, number],
+  ): boolean =>
+    (ptEq(a0, b0) && ptEq(a1, b1)) || (ptEq(a0, b1) && ptEq(a1, b0));
+  for (const rec of records) {
+    for (const m of rec.miters ?? []) {
+      const partner = records.find((o) => o !== rec &&
+        (o.edge ?? "top") === (rec.edge ?? "top") &&
+        spanEq(o.start_mm, o.end_mm,
+          m.partner_start_mm, m.partner_end_mm));
+      if (!partner) {
+        return (
+          `astragal miter corner (${m.corner_mm[0]},${m.corner_mm[1]}) ` +
+          `names partner span (${m.partner_start_mm[0]},` +
+          `${m.partner_start_mm[1]})-(${m.partner_end_mm[0]},` +
+          `${m.partner_end_mm[1]}) but no partner astragal record ` +
+          `carries that span — the miter pair flies together ` +
+          `or not at all; re-plan from the STEP`
+        );
+      }
+      const reciprocal = (partner.miters ?? []).some((pm) =>
+        ptEq(pm.corner_mm, m.corner_mm) &&
+        spanEq(pm.partner_start_mm, pm.partner_end_mm,
+          rec.start_mm, rec.end_mm));
+      if (!reciprocal) {
+        return (
+          `astragal miter corner (${m.corner_mm[0]},${m.corner_mm[1]}) ` +
+          `is asymmetric: the partner edge span ` +
+          `(${partner.start_mm[0]},${partner.start_mm[1]})-` +
+          `(${partner.end_mm[0]},${partner.end_mm[1]}) carries ` +
+          `no reciprocal miter record — the miter pair flies ` +
+          `together or not at all; re-plan from the STEP`
+        );
+      }
+      if (Math.abs(partner.width_mm - rec.width_mm) >
+            ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(partner.height_mm - rec.height_mm) >
+            ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(partner.bead_radius_mm - rec.bead_radius_mm) >
+            ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(partner.top_quirk_radius_mm -
+            rec.top_quirk_radius_mm) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(partner.bottom_quirk_radius_mm -
+            rec.bottom_quirk_radius_mm) > ASTRAGAL_MATCH_TOL_MM ||
+          Math.abs(partner.ledge_mm - rec.ledge_mm) >
+            ASTRAGAL_MATCH_TOL_MM) {
+        return (
+          `astragal miter partner profile width ${partner.width_mm} mm ` +
+          `height ${partner.height_mm} mm half-round ` +
+          `R${partner.bead_radius_mm} mm top quirk ` +
+          `R${partner.top_quirk_radius_mm} mm bottom quirk ` +
+          `R${partner.bottom_quirk_radius_mm} mm ledge ` +
+          `${partner.ledge_mm} mm mismatches this edge width ` +
+          `${rec.width_mm} mm height ${rec.height_mm} mm ` +
+          `half-round R${rec.bead_radius_mm} mm top quirk ` +
+          `R${rec.top_quirk_radius_mm} mm bottom quirk ` +
+          `R${rec.bottom_quirk_radius_mm} mm ledge ` +
+          `${rec.ledge_mm} mm at corner ` +
+          `(${m.corner_mm[0]},${m.corner_mm[1]}) — mismatched ` +
+          `profiles cannot miter; re-plan from the STEP`
+        );
+      }
+    }
+  }
+  return null;
 }
 
 type AstragalShape = Pick<

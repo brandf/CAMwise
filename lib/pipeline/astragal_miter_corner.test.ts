@@ -517,8 +517,8 @@ describe("astragal miter corner e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 60, web_min_mm: 40, ...FLY },
-      "360x220x20",
+        clamp_margin_mm: 52, web_min_mm: 36, ...FLY },
+      "330x195x20",
     );
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);

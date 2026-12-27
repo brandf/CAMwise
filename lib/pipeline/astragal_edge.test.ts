@@ -487,7 +487,7 @@ describe("astragal edge detection (v428astragaledge)", () => {
     expect(flagWith(man, "POST-PROCESS")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/profile mismatch/bearing/partial step/adjacent corner/neighbour named, census stands", async () => {
+  test("hostile classify: no tool/profile mismatch/bearing/partial step/neighbour named, census stands (adjacent corner miters, see astragal_miter_corner)", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { astragal: { fly: true } }, /tool|crib|astragal bit/],
       ["top", { astragal: { fly: true, ...BIT, profile_width_mm: 6 } }, /width|profile|mismatch/],
@@ -497,7 +497,6 @@ describe("astragal edge detection (v428astragaledge)", () => {
       ["top", { astragal: { fly: true, ...BIT, bottom_quirk_radius_mm: 2 } }, /quirk|radius|mismatch/],
       ["top", { astragal: { fly: true, ...BIT, dia_mm: 12 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
     ];
     for (const [name, cfg, re] of cases) {
