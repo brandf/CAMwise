@@ -13186,7 +13186,8 @@ async function classifySolid(
     }
   }
 
-  // ---- modeled dovetail groove (v428dovetailgroove):
+  // ---- modeled dovetail groove (v428dovetailgroove,
+  // pocket-floor v428pocketfloordovetail):
   // opt-in only (config dovetail.fly=true; default off
   // byte-identical). A dovetail groove is a narrow top
   // opening widening at the wall angle (from vertical)
@@ -13209,9 +13210,16 @@ async function classifySolid(
   // then plunges in the entry widening (or enters at
   // the open end), traverses the centreline at floor
   // depth, returns and retracts. A bottom groove flies
-  // only side-B in a ready flip. No tool / mismatch /
+  // only side-B in a ready flip. A pocket-floor groove
+  // (opening in a measured top / bottom pocket floor)
+  // flies after the host pocket clearing (bottom:
+  // side-B host + opening pockets), depths from the
+  // pocket floor, pocket wall clearance measured; an
+  // opening on no measured face/pocket floor is
+  // ambiguous, named. No tool / mismatch /
   // no entry / small entry / thin wall / merged
-  // opening / neighbour or profile-edge clearance are
+  // opening / pocket-wall, neighbour or profile-edge
+  // clearance are
   // named dovetail_not_flown / dovetail_ambiguous with
   // the binding reason + remedy and the census
   // artifacts stand — never guessed, never plunged
@@ -13263,7 +13271,10 @@ async function classifySolid(
     const dvClaimedFaces = new Set<FaceRec>();
     const dvSeen = new Set<string>();
     interface DvCand {
-      edge: "top" | "bottom";
+      edge: "top" | "bottom" | "pocket_floor" |
+        "bottom_pocket_floor";
+      openingZ: number;
+      pocketDepth: number;
       sx: number; sy: number;
       ux: number; uy: number;
       openingW: number; floorW: number; depth: number;
@@ -13281,6 +13292,15 @@ async function classifySolid(
       const {
         edge, sx, sy, ux, uy, openingW, floorW, depth, floorZ,
       } = cand;
+      const pocketEdge = edge === "pocket_floor" ||
+        edge === "bottom_pocket_floor";
+      const bottomEdge = edge === "bottom" ||
+        edge === "bottom_pocket_floor";
+      const down = !bottomEdge;
+      const edgeLabel = edge === "pocket_floor"
+        ? "pocket floor"
+        : edge === "bottom_pocket_floor"
+          ? "bottom pocket floor" : edge;
       const nx = -uy, ny = ux;
       const floorHalf = floorW / 2;
       const openHalf = openingW / 2;
@@ -13289,12 +13309,16 @@ async function classifySolid(
       const wallAngle = (Math.atan((floorHalf - openHalf) / depth) * 180) /
         Math.PI;
       const measured =
-        `${edge} dovetail groove entry ${cand.entryForm} ` +
+        `${edgeLabel} dovetail groove entry ${cand.entryForm} ` +
         `${fmt(cand.entryW)}x${fmt(cand.entryL)} mm at ` +
         `(${fmt(ex)},${fmt(ey)}) opening width ${fmt(openingW)} mm ` +
         `floor width ${fmt(floorW)} mm wall angle ${fmt(wallAngle)} deg ` +
         `from vertical depth ${fmt(depth)} mm groove length ` +
-        `${fmt(grooveLen)} mm end (${fmt(sx)},${fmt(sy)})`;
+        `${fmt(grooveLen)} mm end (${fmt(sx)},${fmt(sy)})` +
+        (pocketEdge
+          ? ` from the pocket floor Z ${fmt(cand.openingZ)} (pocket ` +
+            `depth ${fmt(cand.pocketDepth)} mm)`
+          : "");
       const notFlown = (why: string): void => {
         flags.push(
           `dovetail_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
@@ -13321,7 +13345,7 @@ async function classifySolid(
       }
       const floorFace = planarZ.find(({ z: fz, face }) =>
         Math.abs(fz - floorZ) <= dvTol &&
-        Math.sign(face.normal.z) === (edge === "top" ? 1 : -1) &&
+        Math.sign(face.normal.z) === (down ? 1 : -1) &&
         face.bbox.xmin <= Math.max(ex, sx) + floorHalf &&
         face.bbox.xmax >= Math.min(ex, sx) - floorHalf &&
         face.bbox.ymin <= Math.max(ey, sy) + floorHalf &&
@@ -13345,18 +13369,250 @@ async function classifySolid(
         );
         return;
       }
-      const hostPocket = pockets.find((p) =>
-        !p.suppressed && p.poly.length &&
-        Math.abs(p.z - floorZ) > dvTol &&
-        p.depth < depth - dvTol &&
-        pointInPolygon(ex, ey, p.poly));
-      if (hostPocket) {
-        notFlown(
-          `the entry opens in the ${pocketLayerName(hostPocket)} ` +
-            `pocket floor (depth ${fmt(hostPocket.depth)} mm), not the ` +
-            `${edge} face — pocket-floor dovetail grooves are not flown`,
+      // Host pocket ownership (pocket-floor edges): the
+      // measured pocket whose floor is the opening
+      // plane and whose outline contains the entry or
+      // groove end. No such pocket = the opening is on
+      // an internal/merged face, ambiguous by name —
+      const hostPocket = edge === "pocket_floor"
+        ? pockets
+            .filter((p) =>
+              !p.suppressed && p.poly.length &&
+              Math.abs(p.z - cand.openingZ) <= dvTol &&
+              (pointInPolygon(ex, ey, p.poly) ||
+               pointInPolygon(sx, sy, p.poly)))
+            .sort((a, b) =>
+              Math.abs(polyArea(b.poly)) - Math.abs(polyArea(a.poly)))[0]
+        : undefined;
+      const hostBottom = edge === "bottom_pocket_floor"
+        ? bottomFeatures
+            .filter((bf) =>
+              bf.type === "pocket" &&
+              Math.abs(bf.floor_z_mm - cand.openingZ) <= dvTol &&
+              (bf.outline_mm
+                ? pointInOutlinePolygon(ex, ey, bf.outline_mm.outer) ||
+                  pointInOutlinePolygon(sx, sy, bf.outline_mm.outer)
+                : ex >= bf.footprint_mm[0] && ex <= bf.footprint_mm[2] &&
+                  ey >= bf.footprint_mm[1] && ey <= bf.footprint_mm[3]))
+            .sort((a, b) =>
+              Math.abs((b.footprint_mm[2] - b.footprint_mm[0]) *
+                (b.footprint_mm[3] - b.footprint_mm[1])) -
+              Math.abs((a.footprint_mm[2] - a.footprint_mm[0]) *
+                (a.footprint_mm[3] - a.footprint_mm[1])))[0]
+        : undefined;
+      if (pocketEdge && !hostPocket && !hostBottom) {
+        flags.push(
+          `dovetail_ambiguous: ${measured} — the opening plane ` +
+            `Z ${fmt(cand.openingZ)} is not a measured ` +
+            `${edge === "pocket_floor" ? "top" : "bottom"} pocket ` +
+            `floor containing the entry/groove (internal or merged ` +
+            `opening), so the pocket ownership is ambiguous; no ` +
+            `dovetail layer proposed (named, not guessed); ${dvRemedy}`,
         );
         return;
+      }
+      // A face groove whose entry sits inside a
+      // shallower pocket: the pocket wall cuts the
+      // angled-wall band — named, census stands.
+      if (!pocketEdge) {
+        const shallower = pockets.find((p) =>
+          !p.suppressed && p.poly.length &&
+          Math.abs(p.z - floorZ) > dvTol &&
+          p.depth < depth - dvTol &&
+          pointInPolygon(ex, ey, p.poly));
+        if (shallower) {
+          notFlown(
+            `the entry opens in the ${pocketLayerName(shallower)} ` +
+              `pocket floor (depth ${fmt(shallower.depth)} mm), not ` +
+              `the ${edge} face — pocket wall collision, the pocket ` +
+              `wall cuts the angled-wall band`,
+          );
+          return;
+        }
+        if (bottomEdge) {
+          const shallowerBottom = bottomFeatures.find((bf) =>
+            bf.type === "pocket" &&
+            bf.floor_z_mm > zmin + dvTol &&
+            bf.floor_z_mm < floorZ - dvTol &&
+            (bf.outline_mm
+              ? pointInOutlinePolygon(ex, ey, bf.outline_mm.outer)
+              : ex >= bf.footprint_mm[0] && ex <= bf.footprint_mm[2] &&
+                ey >= bf.footprint_mm[1] && ey <= bf.footprint_mm[3]));
+          if (shallowerBottom) {
+            notFlown(
+              `the entry opens in a bottom pocket floor ` +
+                `(depth ${fmt(shallowerBottom.depth_mm)} mm), not ` +
+                `the bottom face — pocket wall collision, the ` +
+                `pocket wall cuts the angled-wall band`,
+            );
+            return;
+          }
+        }
+      }
+      // Pocket wall clearance (pocket-floor edges):
+      // entry widening rect / floor capsule to the
+      // host pocket boundary (outer + island inners
+      // except the groove's own opening wire).
+      // Segment-to-segment / segment-to-rect distance,
+      // measured from the outlines.
+      const padCorners: Pt[] = [
+        [-cand.entryL / 2, -cand.entryW / 2], [cand.entryL / 2, -cand.entryW / 2],
+        [cand.entryL / 2, cand.entryW / 2], [-cand.entryL / 2, cand.entryW / 2],
+      ].map(([a, q]) => ({
+        x: ex + a! * ux + q! * nx,
+        y: ey + a! * uy + q! * ny,
+      }));
+      const openingBbox: [number, number, number, number] = [
+        Math.min(...padCorners.map((p) => p.x), sx - openHalf),
+        Math.min(...padCorners.map((p) => p.y), sy - openHalf),
+        Math.max(...padCorners.map((p) => p.x), sx + openHalf),
+        Math.max(...padCorners.map((p) => p.y), sy + openHalf),
+      ];
+      const ownOpeningBbox = (
+        bb: [number, number, number, number],
+      ): boolean =>
+        bb.every((v, i) => Math.abs(v - openingBbox[i]!) <= 0.6);
+      let pocketWallClearance = 0;
+      if (pocketEdge) {
+        const ptSeg = (
+          px: number, py: number,
+          ax: number, ay: number, bx: number, by: number,
+        ): number => {
+          const dx = bx - ax, dy = by - ay;
+          const t = dx * dx + dy * dy > 0
+            ? Math.max(0, Math.min(1,
+                ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+            : 0;
+          return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+        };
+        const segSeg = (
+          ax: number, ay: number, bx: number, by: number,
+        ): number => Math.min(
+          ptSeg(ex, ey, ax, ay, bx, by),
+          ptSeg(sx, sy, ax, ay, bx, by),
+          ptSeg(ax, ay, ex, ey, sx, sy),
+          ptSeg(bx, by, ex, ey, sx, sy),
+        );
+        // Boundary segment to the entry pad rect, in
+        // pad (along, perp) coords: 0 when the segment
+        // crosses/enters the rect, else the nearest
+        // endpoint/corner distance.
+        const segPadDist = (
+          ax: number, ay: number, bx: number, by: number,
+        ): number => {
+          const toPad = (px: number, py: number): [number, number] => [
+            (px - ex) * ux + (py - ey) * uy,
+            (px - ex) * nx + (py - ey) * ny,
+          ];
+          const [a0, q0] = toPad(ax, ay);
+          const [a1, q1] = toPad(bx, by);
+          const ha = cand.entryL / 2, hq = cand.entryW / 2;
+          const inRect = (a: number, q: number): boolean =>
+            Math.abs(a) <= ha && Math.abs(q) <= hq;
+          if (inRect(a0, q0) || inRect(a1, q1)) return 0;
+          const orient = (
+            px: number, py: number, qx: number, qy: number,
+            rx: number, ry: number,
+          ): number => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+          const crosses = (
+            cx: number, cy: number, dx: number, dy: number,
+          ): boolean =>
+            orient(a0, q0, a1, q1, cx, cy) *
+              orient(a0, q0, a1, q1, dx, dy) < 0 &&
+            orient(cx, cy, dx, dy, a0, q0) *
+              orient(cx, cy, dx, dy, a1, q1) < 0;
+          const rectEdges: [number, number, number, number][] = [
+            [-ha, -hq, ha, -hq], [ha, -hq, ha, hq],
+            [ha, hq, -ha, hq], [-ha, hq, -ha, -hq],
+          ];
+          if (rectEdges.some(([cx, cy, dx, dy]) =>
+            crosses(cx, cy, dx, dy))) return 0;
+          const ptRect = (a: number, q: number): number =>
+            Math.hypot(
+              Math.max(Math.abs(a) - ha, 0),
+              Math.max(Math.abs(q) - hq, 0),
+            );
+          return Math.min(
+            ptRect(a0, q0), ptRect(a1, q1),
+            ptSeg(-ha, -hq, a0, q0, a1, q1),
+            ptSeg(ha, -hq, a0, q0, a1, q1),
+            ptSeg(ha, hq, a0, q0, a1, q1),
+            ptSeg(-ha, hq, a0, q0, a1, q1),
+          );
+        };
+        const boundary: Pt[][] = [];
+        if (hostPocket) {
+          // Exact wall segs (arc-sampled polys can
+          // carry wrong-quadrant arc points): sample
+          // each seg on its true span.
+          const segPts = (sg: ClassSeg): Pt[] => {
+            if (sg.kind === "line") return [sg.p1, sg.p2];
+            if (sg.kind === "poly") return sg.pts;
+            const a0 = sg.kind === "circle" ? 0 : sg.a0;
+            const sweep = sg.kind === "circle"
+              ? 360
+              : (sg as { ccw?: boolean }).ccw === false
+                ? -(pyMod(sg.a0 - sg.a1, 360) || 360)
+                : pyMod(sg.a1 - sg.a0, 360) || 360;
+            const steps = Math.max(4, Math.ceil(Math.abs(sweep)));
+            const pts: Pt[] = [];
+            for (let i = 0; i <= steps; i++) {
+              const a = ((a0 + (sweep * i) / steps) * Math.PI) / 180;
+              pts.push({
+                x: sg.c.x + sg.r * Math.cos(a),
+                y: sg.c.y + sg.r * Math.sin(a),
+              });
+            }
+            return pts;
+          };
+          boundary.push(hostPocket.segs.flatMap(segPts));
+          hostPocket.innerPolys.forEach((ip, ii) => {
+            if (!ip.length) return;
+            const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+            if (!ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ])) {
+              boundary.push(
+                (hostPocket.inner[ii] ?? []).flatMap(segPts));
+            }
+          });
+        } else if (hostBottom?.outline_mm) {
+          boundary.push(hostBottom.outline_mm.outer.map(
+            ([x, y]) => ({ x, y })));
+          for (const ip of hostBottom.outline_mm.inners) {
+            if (!ip.length) continue;
+            const xs = ip.map((q) => q[0]), ys = ip.map((q) => q[1]);
+            if (!ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ])) boundary.push(ip.map(([x, y]) => ({ x, y })));
+          }
+        } else if (hostBottom) {
+          const [fx0, fy0, fx1, fy1] = hostBottom.footprint_mm;
+          boundary.push([
+            { x: fx0, y: fy0 }, { x: fx1, y: fy0 },
+            { x: fx1, y: fy1 }, { x: fx0, y: fy1 },
+          ]);
+        }
+        let clear = Infinity;
+        for (const poly of boundary) {
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+            clear = Math.min(
+              clear,
+              segSeg(a.x, a.y, b.x, b.y) - floorHalf,
+              segPadDist(a.x, a.y, b.x, b.y),
+            );
+          }
+        }
+        const outer = boundary[0] ?? [];
+        if (outer.length &&
+            (!pointInPolygon(ex, ey, outer) ||
+             !pointInPolygon(sx, sy, outer))) {
+          clear = Math.min(clear, -1);
+        }
+        pocketWallClearance = pyRound(clear, 3);
       }
       // Recorded tool: config bit wins, else a crib
       // dovetail. Never invented.
@@ -13427,8 +13683,17 @@ async function classifySolid(
         tool_angle_deg: dvTool.angle,
         tool_cutter_height_mm: dvTool.height,
         tool_source: dvTool.source,
-        ...(edge === "bottom"
-          ? { edge: "bottom" as const, opening_z_mm: pyRound(zmin, 3) }
+        ...(edge !== "top"
+          ? {
+              edge,
+              opening_z_mm: pyRound(cand.openingZ, 3),
+              ...(pocketEdge
+                ? {
+                    pocket_depth_mm: cand.pocketDepth,
+                    pocket_wall_clearance_mm: pocketWallClearance,
+                  }
+                : {}),
+            }
           : {}),
       };
       const validated = validateDovetailGrooveRecord(record);
@@ -13473,6 +13738,21 @@ async function classifySolid(
             `break into each other`,
         );
         return;
+      }
+      if (down) {
+        const neighbourPocket = pockets.find((p) =>
+          p !== hostPocket && !p.suppressed && p.poly.length &&
+          p.z < cand.openingZ - dvTol && p.z > floorZ + dvTol &&
+          segDist(p.face.center.x, p.face.center.y) <= floorHalf);
+        if (neighbourPocket) {
+          notFlown(
+            `neighbour pocket ${pocketLayerName(neighbourPocket)} ` +
+              `floor Z ${fmt(neighbourPocket.z)} stands inside the ` +
+              `floor capsule — pocket wall collision, the traverse ` +
+              `would break into it`,
+          );
+          return;
+        }
       }
       if (profilePoly.length) {
         let edgeClear = Infinity;
@@ -13535,8 +13815,21 @@ async function classifySolid(
         // and the clearing disc overcuts the angled wall
         // wedge past the shoulder. Shrinking the outline
         // corner radius leaves a harmless sliver in the
-        // pad corner instead — walls preserved.
-        const cr = Math.max(0, Math.min(cand.entryR, w2 - openHalf - 1));
+        // pad corner instead — walls preserved. Bottom
+        // pocket-floor exception: the host pocket's
+        // own-opening inner wire is the modeled opening,
+        // and the side-B host clearing tools the island
+        // interior in the host band — a shrunk outline
+        // leaves the corner sliver between inner wire
+        // and opening outline declared material that
+        // the host band cut removes (measured gouge
+        // 21.4 mm3 = sliver area x pocket depth), so the
+        // bottom pocket-floor outline keeps the exact
+        // measured corner radius, matching the inner
+        // wire (the tslot pocket-floor form).
+        const cr = pocketEdge && !down
+          ? cand.entryR
+          : Math.max(0, Math.min(cand.entryR, w2 - openHalf - 1));
         openingSegs = cr > 0.01
           ? [
               line(a0 + cr, -w2, a1 - cr, -w2),
@@ -13610,7 +13903,8 @@ async function classifySolid(
       const openingPoly = sampleSegs(openingSegs);
       const capsulePoly = sampleSegs(capsuleSegs);
       const dvBase =
-        `DOVETAIL${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `DOVETAIL${bottomEdge ? "_SIDE_B" : ""}` +
+        `${pocketEdge ? "_POCKET" : ""}` +
         `_D${fmt(floorW)}_A${fmt(wallAngle)}_L${fmt(grooveLen)}`;
       const dvSame = dovetailDetections.filter(
         (d) => d.layerName === dvBase ||
@@ -13631,24 +13925,44 @@ async function classifySolid(
          inPad(p.face.center.x, p.face.center.y) ||
          p.poly.some((q) => segDist(q.x, q.y) <= floorHalf + 0.5 ||
            inPad(q.x, q.y)));
+      const removedBottom: BottomFeature[] = [];
       let dependsOn: string | undefined;
-      if (edge === "top") {
+      if (down) {
         for (let i = pockets.length - 1; i >= 0; i--) {
           const p = pockets[i]!;
           if (Math.abs(p.z - floorZ) <= dvTol && spatial(p)) {
             pockets.splice(i, 1);
           }
         }
+        // Host pocket stands; its own-opening inner
+        // wire is the groove opening, consumed (the
+        // opening pocket below tools it; leaving it
+        // would flag POCKET INNER WIRE and island the
+        // opening in the host clearing).
+        if (hostPocket) {
+          for (let i = hostPocket.innerPolys.length - 1; i >= 0; i--) {
+            const ip = hostPocket.innerPolys[i]!;
+            if (!ip.length) continue;
+            const xs = ip.map((q) => q.x), ys = ip.map((q) => q.y);
+            if (ownOpeningBbox([
+              Math.min(...xs), Math.min(...ys),
+              Math.max(...xs), Math.max(...ys),
+            ])) {
+              hostPocket.innerPolys.splice(i, 1);
+              hostPocket.inner.splice(i, 1);
+            }
+          }
+        }
         const synth: PocketRec = {
           z: floorZ,
-          depth,
+          depth: cand.pocketDepth + depth,
           face: floorFace,
           segs: openingSegs,
           poly: openingPoly,
           inner: [],
           innerPolys: [],
-          start: 0,
-          parent: null,
+          start: cand.pocketDepth,
+          parent: hostPocket ?? null,
           cut: depth,
           suppressed: false,
         };
@@ -13657,13 +13971,14 @@ async function classifySolid(
       } else {
         for (let i = pockets.length - 1; i >= 0; i--) {
           const p = pockets[i]!;
-          if (Math.abs(p.z - floorZ) <= dvTol && spatial(p)) {
+          if (p.z >= cand.openingZ - dvTol &&
+              p.z <= floorZ + dvTol && spatial(p)) {
             pockets.splice(i, 1);
           }
         }
         for (let i = bottomFeatures.length - 1; i >= 0; i--) {
           const bf = bottomFeatures[i]!;
-          if (bf.type !== "pocket") continue;
+          if (bf.type !== "pocket" || bf === hostBottom) continue;
           const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
           const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
           const overlaps =
@@ -13671,7 +13986,9 @@ async function classifySolid(
             fy0 <= grooveBbox[3] && fy1 >= grooveBbox[1];
           if (overlaps &&
               Math.abs(bf.floor_z_mm - floorZ) <= dvTol &&
-              (segDist(cx, cy) <= floorHalf + 1 || inPad(cx, cy))) {
+              (segDist(cx, cy) <= floorHalf + 1 || inPad(cx, cy) ||
+               pocketEdge)) {
+            removedBottom.push(bf);
             bottomFeatures.splice(i, 1);
           }
         }
@@ -13684,7 +14001,7 @@ async function classifySolid(
             pyRound(Math.min(...oxs), 3), pyRound(Math.min(...oys), 3),
             pyRound(Math.max(...oxs), 3), pyRound(Math.max(...oys), 3),
           ],
-          depth_mm: depth,
+          depth_mm: cand.pocketDepth + depth,
           floor_z_mm: pyRound(floorZ, 3),
           area_mm2: pyRound(Math.abs(polyArea(openingPoly)), 3),
           min_width_mm: openingW,
@@ -13715,8 +14032,20 @@ async function classifySolid(
             (f.includes(`floor Z ${fmt(floorZ)}`) ||
              f.includes(`ceiling Z ${fmt(floorZ)}`))) {
           flags.splice(i, 1);
+        } else if (!down &&
+            f.startsWith("POCKET NOT FROM TOP") &&
+            footCentreInGroove &&
+            removedBottom.some((bf) =>
+              f.includes(
+                `footprint (${fmt(bf.footprint_mm[0])},${fmt(bf.footprint_mm[1])})..` +
+                `(${fmt(bf.footprint_mm[2])},${fmt(bf.footprint_mm[3])})`))) {
+          flags.splice(i, 1);
         } else if (f.startsWith("POCKET SUPPRESSED") &&
             f.includes(`floor Z ${fmt(floorZ)}`)) {
+          flags.splice(i, 1);
+        } else if (pocketEdge && down &&
+            f.startsWith("POCKET INNER WIRE") &&
+            f.includes(`floor Z ${fmt(cand.openingZ)}`)) {
           flags.splice(i, 1);
         } else if (f.startsWith("PARTIAL CYLINDER") && cylCentre &&
             inPad(Number(cylCentre[1]), Number(cylCentre[2]))) {
@@ -13834,11 +14163,17 @@ async function classifySolid(
           `outline to the floor (angled wall wedges both sides ` +
           `stand), then ${cand.entryForm === "widening" ? "entry plunge" : "open-end entry"} + groove traverse at floor ` +
           `depth + return, angled retaining walls preserved` +
-          (edge === "bottom"
-            ? `; bottom dovetail groove flies side-B in a ready flip ` +
-              `after the side-B opening pocket, before the ` +
-              `side-B profile`
-            : `; after the opening pocket, before the profile`),
+          (pocketEdge
+            ? `; pocket wall clearance ${fmt(pocketWallClearance)} mm`
+            : "") +
+          (bottomEdge
+            ? `; ${edgeLabel} dovetail groove flies side-B in a ready ` +
+              `flip after the side-B ${pocketEdge ? "host pocket and " : ""}` +
+              `opening pocket, before the side-B profile`
+            : pocketEdge
+              ? `; after the host pocket and opening pocket, before ` +
+                `the profile`
+              : `; after the opening pocket, before the profile`),
       );
     };
     // Measure a wall pair about a centreline: offsets
@@ -13918,15 +14253,36 @@ async function classifySolid(
     }
     for (const cone of [...dvConeGroups.values()]
       .sort((a, b) => a.cx - b.cx || a.cy - b.cy)) {
-      const edge: "top" | "bottom" | null =
+      // Opening plane measured, never assumed to be the
+      // part face: a cone end on the top/bottom face is
+      // a face groove; a cone end on a measured pocket
+      // floor plane is a pocket-floor groove; any other
+      // internal cone orients by its semi-angle sign
+      // and dvFly names the missing host pocket.
+      const edge: "top" | "bottom" | "pocket_floor" |
+        "bottom_pocket_floor" =
         Math.abs(cone.z1 - zmax) <= dvTol && cone.z0 > zmin + dvTol
           ? "top"
           : Math.abs(cone.z0 - zmin) <= dvTol && cone.z1 < zmax - dvTol
             ? "bottom"
-            : null;
-      if (edge === null) continue;
-      const floorZ = edge === "top" ? cone.z0 : cone.z1;
-      const openZ = edge === "top" ? zmax : zmin;
+            : pockets.some((p) =>
+                  !p.suppressed && Math.abs(p.z - cone.z1) <= dvTol)
+              ? "pocket_floor"
+              : bottomFeatures.some((bf) =>
+                    bf.type === "pocket" &&
+                    Math.abs(bf.floor_z_mm - cone.z0) <= dvTol)
+                ? "bottom_pocket_floor"
+                : cone.semiDeg < 0 ? "pocket_floor"
+                  : "bottom_pocket_floor";
+      const downEdge = edge === "top" || edge === "pocket_floor";
+      const floorZ = downEdge ? cone.z0 : cone.z1;
+      const openZ = edge === "top" ? zmax
+        : edge === "bottom" ? zmin
+          : downEdge ? cone.z1 : cone.z0;
+      const pocketDepth = edge === "pocket_floor"
+        ? pyRound(zmax - openZ, 3)
+        : edge === "bottom_pocket_floor"
+          ? pyRound(openZ - zmin, 3) : 0;
       const depth = Math.abs(openZ - floorZ);
       const sx = pyRound(cone.cx, 3), sy = pyRound(cone.cy, 3);
       const seenKey = `${edge},${pyRound(sx, 2)},${pyRound(sy, 2)}`;
@@ -14016,7 +14372,7 @@ async function classifySolid(
         f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
         f.bbox.zmin >= entryBand[0] - dvTol &&
         f.bbox.zmax <= entryBand[1] + dvTol &&
-        (edge === "top"
+        (downEdge
           ? Math.abs(f.bbox.zmax - entryBand[1]) <= dvTol
           : Math.abs(f.bbox.zmin - entryBand[0]) <= dvTol);
       const normalAlong = (f: FaceRec, vx: number, vy: number): boolean => {
@@ -14107,7 +14463,7 @@ async function classifySolid(
         }
       }
       const base = {
-        edge, sx, sy, ux, uy,
+        edge, openingZ: openZ, pocketDepth, sx, sy, ux, uy,
         openingW: pair.openingW, floorW: pair.floorW,
         depth: pyRound(depth, 3), floorZ,
         wallFaces: pair.walls.map((w) => w.face),
@@ -14262,6 +14618,8 @@ async function classifySolid(
       const floorHalf = floorW / 2;
       dvFly({
         edge,
+        openingZ: openZ,
+        pocketDepth: 0,
         sx: pyRound(p1x + ux * (floorHalf + 2), 3),
         sy: pyRound(p1y + uy * (floorHalf + 2), 3),
         ux, uy, openingW, floorW,
@@ -23359,22 +23717,25 @@ async function classifySolid(
   // absolute entry/end centres).
   for (const det of dovetailDetections) {
     const rec = det.record;
+    const dvOffset = rec.pocket_depth_mm ?? 0;
     addLayer(
       det.layerName,
       "dovetail",
-      0,
+      dvOffset,
       rec.depth_mm,
       det.segs,
       {
         centre: rec.entry_centre_mm,
         diameter: pyRound(rec.entry_width_mm, 3),
         floor_z: pyRound(
-          rec.edge === "bottom"
+          rec.edge === "bottom" || rec.edge === "bottom_pocket_floor"
             ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
-            : zmax - rec.depth_mm,
+            : rec.edge === "pocket_floor"
+              ? (rec.opening_z_mm ?? zmax) - rec.depth_mm
+              : zmax - rec.depth_mm,
           3,
         ),
-        depth_total: pyRound(rec.depth_mm, 3),
+        depth_total: pyRound(dvOffset + rec.depth_mm, 3),
         ...(det.dependsOn ? { depends_on: det.dependsOn } : {}),
         est: {
           area_mm2: Math.abs(polyArea(det.poly)),

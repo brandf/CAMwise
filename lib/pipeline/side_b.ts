@@ -463,7 +463,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         (l.est?.tslot?.edge === "bottom" ||
           l.est?.tslot?.edge === "bottom_pocket_floor")) ||
       (l.operation === "dovetail" &&
-        l.est?.dovetail?.edge === "bottom") ||
+        (l.est?.dovetail?.edge === "bottom" ||
+          l.est?.dovetail?.edge === "bottom_pocket_floor")) ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -1019,11 +1020,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // guessed groove. Registration/tab rules mirror
         // the T-slot branch.
         const checked = validateDovetailGrooveRecord(l.est?.dovetail);
-        if ("error" in checked || checked.record.edge !== "bottom") {
+        if ("error" in checked ||
+            (checked.record.edge !== "bottom" &&
+              checked.record.edge !== "bottom_pocket_floor")) {
           strip.push({
             l,
             why: `the dovetail record is hostile/inconsistent (` +
-              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              `${"error" in checked ? checked.error : "edge is not bottom/bottom_pocket_floor"}) — ` +
               "refusing to fly a guessed groove; re-plan from the STEP",
           });
           continue;
@@ -1053,12 +1056,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             .map((x) => x.tabs!.thickness_mm),
         );
         if (profBb && tabThicksDv.length &&
-            rec.depth_mm >= Math.min(...tabThicksDv) - 1e-9 &&
+            (rec.pocket_depth_mm ?? 0) + rec.depth_mm >=
+              Math.min(...tabThicksDv) - 1e-9 &&
             [rec.entry_centre_mm, rec.groove_end_mm].some(([cx, cy]) =>
               Math.min(cx - profBb[0], profBb[2] - cx,
                 cy - profBb[1], profBb[3] - cy) < floorR - 1e-9)) {
           tabWhy =
-            `dovetail depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `dovetail ${rec.pocket_depth_mm !== undefined ? "pocket + " : ""}depth ${fmt((rec.pocket_depth_mm ?? 0) + rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksDv))} mm tab band and the floor capsule ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
@@ -1348,11 +1352,11 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       } else if (kind === "dovetail") {
         const rec = l.est.dovetail!;
         flagOnce(
-          `[${l.part}] SIDE-B DOVETAIL FLOWN: bottom dovetail groove entry ` +
+          `[${l.part}] SIDE-B DOVETAIL FLOWN: ${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} dovetail groove entry ` +
             `${rec.entry_form} ${fmt(rec.entry_width_mm)}x${fmt(rec.entry_length_mm)} mm opening width ${fmt(rec.opening_width_mm)} mm ` +
             `floor width ${fmt(rec.floor_width_mm)} mm wall angle ${fmt(rec.wall_angle_deg)} deg ` +
-            `depth ${fmt(rec.depth_mm)} mm groove length ${fmt(rec.groove_length_mm)} mm flies as ${l.layer} in the ` +
-            "flipped side-B frame after the side-B opening pocket and " +
+            `depth ${fmt(rec.depth_mm)} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${fmt(rec.pocket_depth_mm)} mm, pocket wall clearance ${fmt(rec.pocket_wall_clearance_mm ?? 0)} mm)` : ""} groove length ${fmt(rec.groove_length_mm)} mm flies as ${l.layer} in the ` +
+            `flipped side-B frame after the side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}opening pocket and ` +
             "before the side-B profile, angled retaining walls preserved",
         );
       } else if (kind === "countersink") {

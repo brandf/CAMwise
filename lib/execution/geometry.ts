@@ -1261,14 +1261,19 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       const checked = validateDovetailGrooveRecord(est?.dovetail);
       if ("error" in checked) {
         dovetailHostile = `dovetail_record_missing: ${checked.error}`;
-      } else if (Math.abs(startDepth) > 0.01 ||
+      } else if (Math.abs(startDepth -
+            (checked.record.pocket_depth_mm ?? 0)) > 0.01 ||
           Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
         dovetailHostile =
           `dovetail_record_missing: dovetail layer start/cut depth ` +
           `${startDepth}/${cutDepth} mm do not match the record ` +
-          `depth ${checked.record.depth_mm} mm — refusing to ` +
-          "declare a guessed trapezoid";
-      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+          `pocket depth ${checked.record.pocket_depth_mm ?? 0} mm + ` +
+          `depth ${checked.record.depth_mm} mm from the ` +
+          "opening face/pocket floor — refusing to declare a " +
+          "guessed trapezoid";
+      } else if (((checked.record.edge === "bottom" ||
+            checked.record.edge === "bottom_pocket_floor")) !==
+          (side === "B")) {
         dovetailHostile =
           `dovetail_record_missing: dovetail layer edge is ` +
           `${checked.record.edge ?? "top"} but it is dispositioned side ` +

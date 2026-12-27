@@ -2216,7 +2216,8 @@ export function buildStockOverlay(
       const rec = l.dovetail;
       if (rec) {
         const bottomVoid =
-          rec.edge === "bottom" &&
+          (rec.edge === "bottom" ||
+            rec.edge === "bottom_pocket_floor") &&
           l.transformed_from_side_b === true;
         const floorR = rec.floor_width_mm / 2;
         const tanA = Math.tan(rec.wall_angle_deg * Math.PI / 180);

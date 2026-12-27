@@ -27071,7 +27071,7 @@ export function estDovetail(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
   const rec = L.est.dovetail;
   const gap = clearanceGapMm(L, st);
-  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const depth = rec ? (rec.pocket_depth_mm ?? 0) + rec.depth_mm : L.est.depth_mm ?? 0;
   const grooveLen = rec?.groove_length_mm ?? 0;
   const bb = L.est.bbox_mm;
   const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
@@ -28630,7 +28630,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "dovetail",
-            `Dovetail groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup after side-B opening pocket)" : ""}: entry ${rec.entry_form} ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), opening width ${pyFormatFixed(rec.opening_width_mm, 2)} mm floor width ${pyFormatFixed(rec.floor_width_mm, 2)} mm wall angle ${pyFormatFixed(rec.wall_angle_deg, 2)} deg depth ${pyFormatFixed(rec.depth_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}); dovetail bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} angle ${pyFormatFixed(rec.tool_angle_deg, 2)} deg cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge/open-end entry + groove traverse at floor depth + return, angled retaining walls preserved`,
+            `Dovetail groove${rec.edge === "bottom" || rec.edge === "bottom_pocket_floor" ? ` (${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} opening, side-B flip setup after side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}opening pocket)` : rec.edge === "pocket_floor" ? " (pocket floor opening, after host pocket and opening pocket)" : ""}: entry ${rec.entry_form} ${pyFormatFixed(rec.entry_width_mm, 2)}x${pyFormatFixed(rec.entry_length_mm, 2)} mm at (${pyFormatFixed(rec.entry_centre_mm[0], 2)},${pyFormatFixed(rec.entry_centre_mm[1], 2)}), opening width ${pyFormatFixed(rec.opening_width_mm, 2)} mm floor width ${pyFormatFixed(rec.floor_width_mm, 2)} mm wall angle ${pyFormatFixed(rec.wall_angle_deg, 2)} deg depth ${pyFormatFixed(rec.depth_mm, 2)} mm groove length ${pyFormatFixed(rec.groove_length_mm, 2)} mm end (${pyFormatFixed(rec.groove_end_mm[0], 2)},${pyFormatFixed(rec.groove_end_mm[1], 2)}); dovetail bit cutter D${pyFormatFixed(rec.tool_cutter_dia_mm, 2)} angle ${pyFormatFixed(rec.tool_angle_deg, 2)} deg cutter height ${pyFormatFixed(rec.tool_cutter_height_mm, 2)} mm from ${rec.tool_source}; entry plunge/open-end entry + groove traverse at floor depth + return, angled retaining walls preserved`,
             estMemo(`dovetail|${li}|${tool.id}`, () => estDovetail(L, tool, st)),
           ));
         } else if (op === "roundover") {

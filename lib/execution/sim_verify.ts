@@ -2321,7 +2321,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             res.note =
               `dovetail: entry ${rec.entry_form} ${rec.entry_width_mm}x${rec.entry_length_mm} mm opening width ${rec.opening_width_mm} mm ` +
               `floor width ${rec.floor_width_mm} mm wall angle ${rec.wall_angle_deg} deg ` +
-              `depth ${rec.depth_mm} mm groove length ${rec.groove_length_mm} mm declared exactly from the ` +
+              `depth ${rec.depth_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} groove length ${rec.groove_length_mm} mm declared exactly from the ` +
               `validated record; angled retaining walls preserved in sim stock`;
           }
         } else if (op === "roundover") {

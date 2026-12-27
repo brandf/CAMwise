@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -6531,10 +6531,10 @@ export function buildDovetail(
     fail("dovetail_tool_mismatch",
       `dovetail layer ${layer.layer} was classified for a dovetail bit cutter D${rec.tool_cutter_dia_mm} angle ${rec.tool_angle_deg} deg cutter height ${rec.tool_cutter_height_mm} mm at the tip, plan tool ${tool.id} is dia ${tool.dia_mm} mm head D${tool.head_dia_mm} angle ${tool.angle_deg} deg head height ${tool.head_height_mm} mm head bottom ${tool.head_bottom_mm} mm`);
   }
-  if (Math.abs(layer.start_depth) > 0.01 ||
+  if (Math.abs(layer.start_depth - dovetailOpeningOffsetMm(rec)) > 0.01 ||
       Math.abs(layer.cut_depth - rec.depth_mm) > 0.01) {
     fail("dovetail_record_mismatch",
-      `dovetail layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+      `dovetail layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record pocket depth ${dovetailOpeningOffsetMm(rec)} mm + depth ${rec.depth_mm} mm from the opening face/pocket floor — refusing to fly a guessed depth; re-plan from the STEP`);
   }
   const centres = layer.centres ?? [];
   if (centres.length !== 1 ||
@@ -6586,13 +6586,14 @@ export function buildDovetail(
     }
   }
   if (ctx?.tabThicknessMm !== undefined && ctx.partThicknessMm !== undefined &&
-      rec.depth_mm >= ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
+      dovetailOpeningOffsetMm(rec) + rec.depth_mm >=
+        ctx.partThicknessMm - ctx.tabThicknessMm - 1e-9) {
     fail("dovetail_tab_collision",
-      `dovetail layer ${layer.layer}: depth ${rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the dovetail groove or remodel shallower`);
+      `dovetail layer ${layer.layer}: pocket + depth ${dovetailOpeningOffsetMm(rec) + rec.depth_mm} mm reaches the tab band (part ${ctx.partThicknessMm} mm, tabs ${ctx.tabThicknessMm} mm) — the traverse would sever the tabs holding the part; hand-cut the dovetail groove or remodel shallower`);
   }
   const [ex, ey] = rec.entry_centre_mm;
   const [sx, sy] = rec.groove_end_mm;
-  const zFloor = part.top_z - rec.depth_mm;
+  const zFloor = part.top_z - dovetailOpeningOffsetMm(rec) - rec.depth_mm;
   const moves: Move[] = [
     mvRapid(ex, ey, clearanceZ),
     mvFeed(ex, ey, zFloor),
@@ -6609,14 +6610,14 @@ export function buildDovetail(
     spindle_rpm: tool.spindle_rpm,
     pass: { kind: "finish", stepdown_index: null },
     z_mm: null,
-    z_top_mm: r3(part.top_z),
+    z_top_mm: r3(part.top_z - dovetailOpeningOffsetMm(rec)),
     z_bottom_mm: r3(zFloor),
     tabs: null,
     moves,
     skipped: [],
     notes: [
-      `Dovetail groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B opening pocket and before the side-B profile)" : " (after the opening pocket, before the profile)"}: ` +
-      `entry ${rec.entry_form} ${rec.entry_width_mm}x${rec.entry_length_mm} mm at (${ex},${ey}), opening width ${rec.opening_width_mm} mm floor width ${rec.floor_width_mm} mm wall angle ${rec.wall_angle_deg} deg depth ${rec.depth_mm} mm groove length ${rec.groove_length_mm} mm end (${sx},${sy}), ` +
+      `Dovetail groove${rec.edge === "bottom" || rec.edge === "bottom_pocket_floor" ? ` (${rec.edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} opening, side-B flip setup, centreline mirrored through the flip datum, after the side-B ${rec.edge === "bottom_pocket_floor" ? "host pocket and " : ""}opening pocket and before the side-B profile)` : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket and opening pocket, before the profile)" : " (after the opening pocket, before the profile)"}: ` +
+      `entry ${rec.entry_form} ${rec.entry_width_mm}x${rec.entry_length_mm} mm at (${ex},${ey}), opening width ${rec.opening_width_mm} mm floor width ${rec.floor_width_mm} mm wall angle ${rec.wall_angle_deg} deg depth ${rec.depth_mm} mm${rec.pocket_depth_mm !== undefined ? ` from the pocket floor (pocket depth ${rec.pocket_depth_mm} mm, pocket wall clearance ${rec.pocket_wall_clearance_mm} mm)` : ""} groove length ${rec.groove_length_mm} mm end (${sx},${sy}), ` +
       `angled retaining walls preserved; dovetail bit cutter D${rec.tool_cutter_dia_mm} angle ${rec.tool_angle_deg} deg ` +
       `cutter height ${rec.tool_cutter_height_mm} mm from ${rec.tool_source}; ${rec.entry_form === "widening" ? "entry plunge" : "open-end entry"} + groove traverse at floor depth + return + retract through the entry (cutter wider than the opening, never retract at a closed groove end, never plunge through an angled wall)`,
     ],
@@ -10384,7 +10385,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
             e.notes.push(
               `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${khName} in the flipped side-B frame (centreline ` +
                 "mirrored through the flip datum), after the side-B " +
-                `${edge === "bottom_pocket_floor" ? "host pocket and " : ""}entry/slot pocket and before the side-B profile`,
+                `${edge === "bottom_pocket_floor" ? "host pocket and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket and before the side-B profile`,
             );
           }
         } else {
