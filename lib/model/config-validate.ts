@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -804,6 +804,7 @@ const SCOTIA_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_heigh
 const CAVETTO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "arc_radius_mm", "bottom_fillet_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm"]);
 const TONGUEGROOVE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"]);
 const FINGERJOINT_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pitch_mm", "pin_centre_offset_mm", "socket_centre_offset_mm"]);
+const HALFLAP_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "lower_thickness_mm", "upper_thickness_mm", "lower_length_mm", "upper_length_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -2189,6 +2190,58 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "halflap") {
+      // Modeled half-lap joint fly
+      // (v428halflapedge): opt-in only. false =
+      // off; an object must name fly true/false; a
+      // config halflap bit set names dia + profile
+      // height + lower/upper thickness + lower/upper
+      // length together (a half-named bit set would
+      // invent tool data; a tonguegroove/fingerjoint/
+      // scotia/cove/bead/core-box dia is not a
+      // halflap bit set — never silently substituted).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: halflap_invalid: 'halflap' must be false or an object {fly, dia_mm?, profile_height_mm?, lower_thickness_mm?, upper_thickness_mm?, lower_length_mm?, upper_length_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, HALFLAP_KEYS, new Set(["fly"]), `${where}: halflap`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: halflap_fly_invalid: 'halflap.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_height_mm",
+          "lower_thickness_mm", "upper_thickness_mm",
+          "lower_length_mm", "upper_length_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: halflap_tool_incomplete: 'halflap.dia_mm', 'profile_height_mm', 'lower_thickness_mm', 'upper_thickness_mm', 'lower_length_mm' and 'upper_length_mm' must be named together (a half-named halflap bit set would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: halflap_tool_invalid: 'halflap.${k}' must be a number in (0, 1000] (the recorded halflap bit set), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              Math.max(value["lower_length_mm"] as number,
+                value["upper_length_mm"] as number)) {
+          configFail(
+            `${where}: halflap_tool_invalid: halflap bit dia ${value["dia_mm"]} mm leaves no bearing radius against lower length ${value["lower_length_mm"]} mm / upper length ${value["upper_length_mm"]} mm — record the real bit set`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2454,6 +2507,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["fingerjoint"] !== undefined) {
     config.fingerjoint =
       validated["fingerjoint"] as RunConfig["fingerjoint"];
+  }
+  if (validated["halflap"] !== undefined) {
+    config.halflap =
+      validated["halflap"] as RunConfig["halflap"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -3009,6 +3066,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.fingerjoint.fly
   ) {
     base.fingerjoint_fly = { ...prefs.fingerjoint };
+  }
+  // Modeled half-lap joint fly (v428halflapedge):
+  // same opt-in resolution as fingerjoint — config
+  // file wins over preferences, absent no key.
+  const fileHalflap = file?.halflap;
+  if (fileHalflap !== undefined) {
+    if (fileHalflap !== false && fileHalflap.fly) {
+      base.halflap_fly = { ...fileHalflap };
+    }
+  } else if (
+    prefs?.halflap !== undefined &&
+    prefs.halflap !== false &&
+    prefs.halflap.fly
+  ) {
+    base.halflap_fly = { ...prefs.halflap };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

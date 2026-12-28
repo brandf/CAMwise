@@ -114,6 +114,8 @@ import {
   tonguegrooveBandProjectionMm,
   validateFingerjointEdgeRecord,
   fingerjointBandProjectionMm,
+  validateHalflapEdgeRecord,
+  halflapBandProjectionMm,
   ogeeMiterPairingProblem,
   coveMiterPairingProblem,
   beadMiterPairingProblem,
@@ -518,6 +520,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.tonguegroove?.edge === "bottom") ||
       (l.operation === "fingerjoint" &&
         l.est?.fingerjoint?.edge === "bottom") ||
+      (l.operation === "halflap" &&
+        l.est?.halflap?.edge === "bottom") ||
       (l.operation === "roundover" &&
         (l.est?.roundover?.edge === "bottom" ||
           l.est?.roundover?.edge === "bottom_pocket_top" ||
@@ -560,6 +564,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                         ? "tonguegroove"
                       : l.operation === "fingerjoint"
                         ? "fingerjoint"
+                      : l.operation === "halflap"
+                        ? "halflap"
               : "chamfer";
   const stripBottomEdge = (
     targets: JobLayer[],
@@ -632,6 +638,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom tongue/groove edge on a router table after the CNC cut (the joint is never pocket-cleared from side A)"
             : kind === "fingerjoint"
             ? "hand-cut the bottom pins/sockets edge on a router table after the CNC cut (the joint is never pocket-cleared from side A)"
+            : kind === "halflap"
+            ? "hand-cut the bottom half-lap edge on a router table after the CNC cut (the lap is never pocket-cleared from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -1782,6 +1790,47 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "fingerjoint contour pass would cut into the dowel datum — " +
             "enlarge the stock / clamp_margin_mm so the registration holes clear the fingerjoint disc envelope";
         }
+      } else if (kind === "halflap") {
+        // Bottom upper lap (v428halflapedge): the band
+        // from the wall outline inward by the lap
+        // length, bit envelope dia/2 outward. A hostile
+        // record strips by name — never a guessed lap
+        // profile. No tab refusal: the disc cuts only
+        // lap-depth waste, the lap material below
+        // retains the tab bridge across the profile
+        // line, so the pass cannot sever the tabs
+        // holding the part.
+        const checked = validateHalflapEdgeRecord(l.est?.halflap);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the halflap record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed half-lap joint profile; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.width_mm;
+        extentFrom = "the wall outline (halflap band)";
+        hole = sheet.registration_holes.find((h) => {
+          const proj = halflapBandProjectionMm(rec, h.x_mm, h.y_mm);
+          const ext = rec.tool.dia_mm / 2 + 2;
+          const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+          const alongC = Math.max(-ext,
+            Math.min(rec.span_length_mm + ext, proj.along));
+          return Math.hypot(proj.along - alongC,
+            proj.offset + bearing) <
+            rec.tool.dia_mm / 2 + h.diameter_mm / 2 - 1e-9;
+        });
+        if (hole) {
+          holeWhy =
+            `the halflap band reaches ${fmt(rec.width_mm)} mm from the wall outline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "halflap contour pass would cut into the dowel datum — " +
+            "enlarge the stock / clamp_margin_mm so the registration holes clear the halflap disc envelope";
+        }
       } else if (kind === "countersink") {
         // Bottom countersink (v428bottomcountersink): the
         // V-bit groove is the cone disc (opening radius
@@ -2285,6 +2334,21 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                   `perpendicular ${c.partner_joint} partner — both ` +
                   `passes meet at the corner, mirrored`).join("; ")
               : ``),
+        );
+      } else if (kind === "halflap") {
+        const rec = l.est.halflap!;
+        flagOnce(
+          `[${l.part}] SIDE-B HALFLAP FLOWN: bottom ${rec.joint} lap edge ` +
+            `span (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) ` +
+            `lap length ${fmt(rec.width_mm)} mm height ${fmt(rec.height_mm)} mm ` +
+            `lap thickness ${fmt(rec.lap_thickness_mm)} mm lap depth ${fmt(rec.lap_depth_mm)} mm ` +
+            `shoulder offset ${fmt(rec.shoulder_offset_mm)} mm ` +
+            (rec.mating
+              ? `mating clearance ${fmt(rec.mating.clearance_mm)} mm `
+              : "mating clearance unmeasured ") +
+            `flies as ${l.layer} in the flipped side-B frame before ` +
+            `the side-B profile, ${rec.joint} lap/shoulder surfaces preserved`,
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -3538,7 +3602,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

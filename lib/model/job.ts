@@ -44,6 +44,7 @@ import type { ScotiaEdgeRecord } from "./scotia_edge.ts";
 import type { CavettoEdgeRecord } from "./cavetto_edge.ts";
 import type { TonguegrooveEdgeRecord } from "./tonguegroove_edge.ts";
 import type { FingerjointEdgeRecord } from "./fingerjoint_edge.ts";
+import type { HalflapEdgeRecord } from "./halflap_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -354,7 +355,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3008,6 +3009,15 @@ export interface LayerEstimate {
    * invented). The layer loops are the joint band
    * outline. */
   fingerjoint?: FingerjointEdgeRecord;
+  /** Modeled half-lap edge joint
+   * (v428halflapedge): present only on a
+   * HALFLAPLOWER/HALFLAPUPPER layer the opt-in
+   * classifier proposed — the measured joint (span,
+   * lap length/thickness/depth, shoulder, mating
+   * clearance when paired) and the recorded halflap
+   * bit set (never invented). The layer loops are
+   * the lap band outline. */
+  halflap?: HalflapEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3428,7 +3438,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3541,7 +3551,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3636,7 +3646,7 @@ export interface PlanTool {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | "pins" | "sockets" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -3654,6 +3664,14 @@ export interface PlanTool {
   pin_protrusion_mm?: number | null;
   socket_depth_mm?: number | null;
   pin_count?: number | null;
+  /** Halflap bit-set form (v428halflapedge):
+   * lower/upper lap thickness + length of the
+   * measured edge; joint + profile_width/height
+   * carry the rest. */
+  lower_thickness_mm?: number | null;
+  upper_thickness_mm?: number | null;
+  lower_length_mm?: number | null;
+  upper_length_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

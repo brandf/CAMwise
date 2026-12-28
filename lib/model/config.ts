@@ -568,6 +568,38 @@ export interface FingerjointFlyConfig {
   socket_centre_offset_mm?: number;
 }
 
+/** Modeled half-lap edge joint fly
+ * (v428halflapedge): opt-in only — absent/false
+ * = prior classification byte-identical (lower lap
+ * reads as an unnamed pocket, upper lap as manual
+ * second-side work, mating clearance unmeasured).
+ * fly=true asks the classifier to measure each
+ * modeled half-lap edge (span/terminations, lap
+ * length/thickness/depth, board height, shoulder
+ * position, mating clearance when a lower + upper
+ * pair measure on the part, face top/bottom) from
+ * the solid and fly it in one contour pass with a
+ * recorded halflap bit set whose joint form
+ * matches the measured joint: name it here (dia_mm
+ * + profile_height_mm + lower_thickness_mm +
+ * upper_thickness_mm + lower_length_mm +
+ * upper_length_mm together) or record a halflap
+ * bit set in the tool crib; a tonguegroove/
+ * fingerjoint/scotia/cove/bead/roundover/core-box
+ * bit is never silently substituted, and with
+ * neither matching, the edge is named
+ * halflap_not_flown and its census artifacts
+ * stand. Tool data is NEVER invented. */
+export interface HalflapFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_height_mm?: number;
+  lower_thickness_mm?: number;
+  upper_thickness_mm?: number;
+  lower_length_mm?: number;
+  upper_length_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -953,6 +985,12 @@ export interface Preferences {
    * measures + flies with a config/crib
    * fingerjoint bit set. */
   fingerjoint?: FingerjointFlyConfig | false;
+  /** Modeled half-lap joint fly opt-in
+   * (v428halflapedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib halflap
+   * bit set. */
+  halflap?: HalflapFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1242,6 +1280,10 @@ export interface RunConfig {
    * (v428fingerjointedge), same shape as
    * Preferences.fingerjoint. */
   fingerjoint?: FingerjointFlyConfig | false;
+  /** Modeled half-lap joint fly opt-in
+   * (v428halflapedge), same shape as
+   * Preferences.halflap. */
+  halflap?: HalflapFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1430,6 +1472,12 @@ export interface ResolvedConfig {
    * carries no key and classification is
    * byte-identical. Default OFF. */
   fingerjoint_fly?: FingerjointFlyConfig;
+  /** Modeled half-lap joint fly
+   * (v428halflapedge): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default OFF. */
+  halflap_fly?: HalflapFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

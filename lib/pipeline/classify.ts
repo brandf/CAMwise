@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, FingerjointCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, FingerjointCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -376,6 +376,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config
    * fingerjoint in classifySolids. */
   fingerjointFly?: FingerjointFlyConfig | null;
+  /** Modeled half-lap joint fly
+   * (v428halflapedge): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config halflap
+   * in classifySolids. */
+  halflapFly?: HalflapFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -22392,6 +22398,606 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled half-lap edge joint
+  // (v428halflapedge): opt-in only (config
+  // halflap.fly=true; default off byte-identical).
+  // A half-lap edge is a straight outer board edge
+  // with ONE lap face at ~half thickness sharing a
+  // strip footprint on the solid boundary, a
+  // shoulder plane at the inner strip line: lower
+  // lap keeps the bottom half (lap face +Z, opens
+  // top), upper lap keeps the top half (lap face
+  // -Z, opens bottom). Census reads the lower lap
+  // as an unnamed pocket and the upper lap as
+  // manual second-side work, mating clearance
+  // unmeasured — here span/terminations, lap
+  // length/thickness/depth, board height, shoulder
+  // position and face top/bottom are MEASURED from
+  // the solid faces, a lower + upper pair on the
+  // same part measures mating clearance
+  // (interference/bottoming refused by name), and
+  // each edge flies ONE contour pass before profile
+  // only with a recorded config/crib halflap bit
+  // set matching the measured joint (tool data
+  // never invented, tonguegroove/fingerjoint/scotia/
+  // cove/bead/astragal/thumbnail/ovolo/ogee/
+  // roundover/core-box bits never silently
+  // substituted). An upper (bottom) lap flies only
+  // side-B in a ready flip. No tool / profile
+  // mismatch / partial step span / adjacent
+  // perpendicular corner / neighbour clearance /
+  // mating interference are named halflap_not_flown
+  // / halflap_ambiguous with the binding reason +
+  // remedy and the census artifacts stand — never
+  // guessed. Distinct from tongue-and-groove
+  // ownership (band pair, two cheeks/lips),
+  // fingerjoint ownership (>= 2 bands), rebate/step
+  // ownership (remaining thickness far from half —
+  // not claimed here) and scotia/cove/bead form
+  // edges (cylindrical profiles — verify-first they
+  // do not claim this planar joint): those keep
+  // their ownership, never double-flown.
+  interface HalflapDetection {
+    layerName: string;
+    record: HalflapEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const halflapDetections: HalflapDetection[] = [];
+  if (opts.halflapFly?.fly) {
+    const hlCfg = opts.halflapFly;
+    const hlTol = 0.08;
+    const hlRemedy =
+      "remedy: record a matching halflap bit set (config " +
+      "halflap.dia_mm + profile_height_mm + " +
+      "lower_thickness_mm + upper_thickness_mm + " +
+      "lower_length_mm + upper_length_mm, " +
+      "or a HL<dia>W<width>H<height> halflap bit set in " +
+      "the tool crib — a tonguegroove/fingerjoint/scotia/cove/" +
+      "bead/astragal/thumbnail/ovolo/ogee/roundover/core-box " +
+      "bit is never silently substituted), remodel the joint " +
+      "to the recorded bit set, or hand-cut the half-lap on a " +
+      "router table after the CNC cut";
+    interface HlCand {
+      joint: "lower" | "upper";
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      thickness: number; depth: number;
+      span: number; faceZ: number;
+      faces: FaceRec[];
+    }
+    const hlCands: HlCand[] = [];
+    // Horizontal planar faces strictly inside the
+    // thickness, grouped by footprint: a half-lap is
+    // exactly ONE lap face whose strip footprint has
+    // its long side on the solid boundary and whose
+    // remaining thickness measures near half the
+    // board thickness. A footprint with 2 faces is
+    // tongue-and-groove, >= 4 is fingerjoint — never
+    // claimed here.
+    const hlHoriz = faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+      f.center.z > zmin + hlTol && f.center.z < zmax - hlTol);
+    const hlGroups = new Map<string, FaceRec[]>();
+    for (const f of hlHoriz) {
+      const k = [f.bbox.xmin, f.bbox.xmax, f.bbox.ymin, f.bbox.ymax]
+        .map((v) => Math.round(v / hlTol)).join(",");
+      const g = hlGroups.get(k) ?? [];
+      g.push(f);
+      hlGroups.set(k, g);
+    }
+    for (const group of hlGroups.values()) {
+      if (group.length !== 1) continue;
+      const f = group[0]!;
+      const joint = f.normal.z > 0.9 ? "lower" as const
+        : f.normal.z < -0.9 ? "upper" as const : null;
+      if (!joint) continue;
+      const height = zmax - zmin;
+      const thickness = joint === "lower"
+        ? f.center.z - zmin : zmax - f.center.z;
+      if (thickness < height * 0.35 || thickness > height * 0.65) {
+        continue;
+      }
+      const a = f.bbox;
+      const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+      const span = Math.max(dx, dy), width = Math.min(dx, dy);
+      if (!(span >= 8) || !(width > 0.5)) continue;
+      const alongX = dx >= dy;
+      let normal: [number, number] | null = null;
+      let start: [number, number], end: [number, number];
+      let innerAcross: number;
+      if (alongX) {
+        if (Math.abs(a.ymin - bb.ymin) <= hlTol) {
+          normal = [0, -1]; innerAcross = a.ymax;
+          start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
+        } else if (Math.abs(a.ymax - bb.ymax) <= hlTol) {
+          normal = [0, 1]; innerAcross = a.ymin;
+          start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
+        } else continue;
+      } else {
+        if (Math.abs(a.xmin - bb.xmin) <= hlTol) {
+          normal = [-1, 0]; innerAcross = a.xmax;
+          start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
+        } else if (Math.abs(a.xmax - bb.xmax) <= hlTol) {
+          normal = [1, 0]; innerAcross = a.xmin;
+          start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
+        } else continue;
+      }
+      // Shoulder vertical plane at the inner across
+      // line, overlapping the span.
+      const shoulder = faces.some((sf) => {
+        if (sf.kind !== "plane" || Math.abs(sf.normal.z) > 0.1) {
+          return false;
+        }
+        const across = alongX ? sf.center.y : sf.center.x;
+        if (Math.abs(across - innerAcross) > hlTol) return false;
+        const fAlong0 = alongX ? sf.bbox.xmin : sf.bbox.ymin;
+        const fAlong1 = alongX ? sf.bbox.xmax : sf.bbox.ymax;
+        const sAlong0 = alongX ? a.xmin : a.ymin;
+        const sAlong1 = alongX ? a.xmax : a.ymax;
+        return fAlong0 < sAlong1 - hlTol && fAlong1 > sAlong0 + hlTol &&
+          sf.bbox.zmax > zmin + hlTol && sf.bbox.zmin < zmax - hlTol;
+      });
+      if (!shoulder) continue;
+      const solidAlong0 = alongX ? bb.xmin : bb.ymin;
+      const solidAlong1 = alongX ? bb.xmax : bb.ymax;
+      const spanAlong0 = alongX ? a.xmin : a.ymin;
+      const spanAlong1 = alongX ? a.xmax : a.ymax;
+      const termAt = (v: number): "corner" | "step" =>
+        Math.abs(v - solidAlong0) <= 0.15 ||
+          Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
+      hlCands.push({
+        joint,
+        edge: joint === "lower" ? "top" : "bottom",
+        ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
+        start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
+        end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
+        normal,
+        termination: [termAt(spanAlong0), termAt(spanAlong1)],
+        width: pyRound(width, 3),
+        height: pyRound(height, 3),
+        thickness: pyRound(thickness, 3),
+        depth: pyRound(height - thickness, 3),
+        span: pyRound(span, 3),
+        faceZ: pyRound(joint === "lower" ? zmax : zmin, 3),
+        faces: group,
+      });
+    }
+    // Mating pairing: exactly one lower + one upper
+    // lap on the same part measure clearance against
+    // each other; otherwise clearance is unmeasured
+    // and named as such per edge.
+    const hlMating = new Map<HlCand, {
+      clearance: number; lengthClearance: number;
+      problem?: string;
+      partnerThickness: number; partnerWidth: number;
+    }>();
+    {
+      const lowers = hlCands.filter((c) => c.joint === "lower");
+      const uppers = hlCands.filter((c) => c.joint === "upper");
+      if (lowers.length === 1 && uppers.length === 1) {
+        const lo = lowers[0]!, up = uppers[0]!;
+        const clearance = pyRound(
+          lo.height - lo.thickness - up.thickness, 3);
+        const lengthClearance = pyRound(up.width - lo.width, 3);
+        const problem = !(clearance > 0)
+          ? `mating interference: lower lap thickness ` +
+            `${fmt(lo.thickness)} mm + upper lap thickness ` +
+            `${fmt(up.thickness)} mm does not clear board height ` +
+            `${fmt(lo.height)} mm (clearance ${fmt(clearance)} ` +
+            `mm) — the boards cannot mate flush`
+          : lengthClearance < 0
+            ? `mating bottoming: upper lap length ` +
+              `${fmt(up.width)} mm is shorter than lower lap ` +
+              `length ${fmt(lo.width)} mm (length clearance ` +
+              `${fmt(lengthClearance)} mm) — the shoulders ` +
+              `collide before the laps close`
+            : undefined;
+        hlMating.set(lo, {
+          clearance, lengthClearance, problem,
+          partnerThickness: up.thickness, partnerWidth: up.width,
+        });
+        hlMating.set(up, {
+          clearance, lengthClearance, problem,
+          partnerThickness: lo.thickness, partnerWidth: lo.width,
+        });
+      }
+    }
+    const hlSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    const hlToolOf = (): HalflapBitRecord | null => {
+      if (hlCfg.dia_mm !== undefined) {
+        return {
+          dia_mm: hlCfg.dia_mm,
+          profile_width_mm: Math.max(
+            hlCfg.lower_length_mm!, hlCfg.upper_length_mm!),
+          profile_height_mm: hlCfg.profile_height_mm!,
+          lower_thickness_mm: hlCfg.lower_thickness_mm!,
+          upper_thickness_mm: hlCfg.upper_thickness_mm!,
+          lower_length_mm: hlCfg.lower_length_mm!,
+          upper_length_mm: hlCfg.upper_length_mm!,
+        };
+      }
+      const cribHl = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "halflap")
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const chosen = cribHl[0];
+      return chosen ? {
+        dia_mm: chosen.dia_mm,
+        profile_width_mm: chosen.profile_width_mm ?? 0,
+        profile_height_mm: chosen.profile_height_mm ?? 0,
+        lower_thickness_mm: chosen.lower_thickness_mm ?? 0,
+        upper_thickness_mm: chosen.upper_thickness_mm ?? 0,
+        lower_length_mm: chosen.lower_length_mm ?? 0,
+        upper_length_mm: chosen.upper_length_mm ?? 0,
+      } : null;
+    };
+    // Pair-atomic refusal: a measured lower+upper
+    // pair flies together or not at all (the upper
+    // lap's side-B strip without a ready flip is the
+    // one named exception — the lower lap still
+    // flies side A and the strip is named) — a tool
+    // mismatch / partial / neighbour refusal on one
+    // half refuses both by name, so half a joint is
+    // never flown on a bit set that does not match
+    // the mating half.
+    const hlPairRefusal = new Map<HlCand, string>();
+    {
+      const paired = hlCands.filter((c) => hlMating.has(c));
+      if (paired.length === 2) {
+        let why: string | undefined;
+        const tool = hlToolOf();
+        for (const c of paired) {
+          if (c.termination.includes("step")) {
+            why = `partial ${c.joint} lap span with a step ` +
+              `termination into a sharp remainder — the halflap ` +
+              `disc envelope would overcut the remainder past ` +
+              `the measured span end (pair-atomic: neither half ` +
+              `flies)`;
+          }
+          const hole = holes.find((h) => {
+            const dx = c.end[0] - c.start[0];
+            const dy = c.end[1] - c.start[1];
+            const len = Math.max(c.span, 1e-9);
+            const along = ((h.cx - c.start[0]) * dx +
+              (h.cy - c.start[1]) * dy) / len;
+            const offset = -((h.cx - c.start[0]) * c.normal[0] +
+              (h.cy - c.start[1]) * c.normal[1]);
+            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
+              offset - h.dia / 2 < c.width + HALFLAP_MIN_LAND_MM - 0.01 &&
+              offset + h.dia / 2 > 0;
+          });
+          if (hole) {
+            why = `neighbour hole D${fmt(hole.dia)} at ` +
+              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
+              `${c.joint} lap band is below ${HALFLAP_MIN_LAND_MM} ` +
+              `mm — the contour pass would break into the ` +
+              `neighbour (pair-atomic: neither half flies)`;
+          }
+          if (tool) {
+            const rec: HalflapEdgeRecord = {
+              joint: c.joint, start_mm: c.start, end_mm: c.end,
+              normal_mm: c.normal, termination: c.termination,
+              width_mm: c.width, height_mm: c.height,
+              lap_thickness_mm: c.thickness, lap_depth_mm: c.depth,
+              shoulder_offset_mm: c.width,
+              span_length_mm: c.span, face_z_mm: c.faceZ,
+              tool, tool_source: "pair check",
+              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
+            };
+            const v = validateHalflapEdgeRecord(rec);
+            if ("error" in v && !v.error.includes("partial")) {
+              why = `${v.error} (pair-atomic: neither half flies)`;
+            }
+          }
+        }
+        if (why) for (const c of paired) hlPairRefusal.set(c, why);
+      }
+    }
+    for (const cand of hlCands) {
+      const measured =
+        `${cand.edge} ${cand.joint} lap edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `lap length ${fmt(cand.width)} mm height ` +
+        `${fmt(cand.height)} mm lap thickness ` +
+        `${fmt(cand.thickness)} mm lap depth ${fmt(cand.depth)} mm ` +
+        `shoulder offset ${fmt(cand.width)} mm span ` +
+        `${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `halflap_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${hlRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const mating = hlMating.get(cand);
+      if (mating?.problem) {
+        notFlown(mating.problem);
+        continue;
+      }
+      const pairWhy = hlPairRefusal.get(cand);
+      if (pairWhy) {
+        notFlown(pairWhy);
+        continue;
+      }
+      const adjacent = hlCands.find((o) => o !== cand &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          hlSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          hlSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          hlSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          hlSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        flags.push(
+          `halflap_ambiguous: ${measured} — adjacent ` +
+            `perpendicular ${adjacent.joint} lap edge span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this edge at a corner and neither straight contour ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour lap band; no halflap layer proposed ` +
+            `(named, not guessed); ${hlRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          `partial ${cand.joint} lap span with a step termination ` +
+            `into a sharp remainder — the halflap disc envelope ` +
+            `would overcut the remainder past the measured span end`,
+        );
+        continue;
+      }
+      let hlTool: HalflapBitRecord | null = null;
+      let hlSource = "";
+      if (hlCfg.dia_mm !== undefined) {
+        hlTool = hlToolOf();
+        hlSource = "config halflap bit set";
+      } else {
+        const cribHl = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "halflap")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribHl.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            HALFLAP_MATCH_TOL_MM &&
+          Math.abs((t.lower_thickness_mm ?? -1) -
+            (cand.joint === "lower" ? cand.thickness
+              : t.lower_thickness_mm!)) <= HALFLAP_MATCH_TOL_MM &&
+          Math.abs((t.upper_thickness_mm ?? -1) -
+            (cand.joint === "upper" ? cand.thickness
+              : t.upper_thickness_mm!)) <= HALFLAP_MATCH_TOL_MM &&
+          Math.abs((t.lower_length_mm ?? -1) -
+            (cand.joint === "lower" ? cand.width
+              : t.lower_length_mm!)) <= HALFLAP_MATCH_TOL_MM &&
+          Math.abs((t.upper_length_mm ?? -1) -
+            (cand.joint === "upper" ? cand.width
+              : t.upper_length_mm!)) <= HALFLAP_MATCH_TOL_MM);
+        const chosen = match ?? cribHl[0];
+        if (chosen) {
+          hlTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            lower_thickness_mm: chosen.lower_thickness_mm ?? 0,
+            upper_thickness_mm: chosen.upper_thickness_mm ?? 0,
+            lower_length_mm: chosen.lower_length_mm ?? 0,
+            upper_length_mm: chosen.upper_length_mm ?? 0,
+          };
+          hlSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!hlTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "tonguegroove" ||
+          t.kind === "fingerjoint" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded halflap bit set: config names no " +
+            "halflap bit set and the tool crib records no " +
+            "halflap bit set" +
+            (wrong
+              ? " (a tonguegroove/fingerjoint/scotia/cove/bead/" +
+                "astragal/thumbnail/ovolo/ogee/cavetto/core-box/" +
+                "ball-nose bit is recorded but is never silently " +
+                "substituted for a halflap bit set)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: HalflapEdgeRecord = {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        lap_thickness_mm: cand.thickness,
+        lap_depth_mm: cand.depth,
+        shoulder_offset_mm: cand.width,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            length_clearance_mm: mating.lengthClearance,
+            partner_thickness_mm: mating.partnerThickness,
+            partner_width_mm: mating.partnerWidth,
+          },
+        } : {}),
+        tool: hlTool,
+        tool_source: hlSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateHalflapEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = halflapBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + HALFLAP_MIN_LAND_MM - 0.01 &&
+          proj.offset + h.dia / 2 > 0;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the ${cand.joint} lap band is below ` +
+            `${HALFLAP_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const hlBase =
+        `${cand.joint === "lower" ? "HALFLAPLOWER" : "HALFLAPUPPER"}` +
+        `${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const hlSame = halflapDetections.filter(
+        (d) => d.layerName === hlBase ||
+          d.layerName.startsWith(`${hlBase}_`)).length;
+      const layerName = hlSame === 0 ? hlBase : `${hlBase}_${hlSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume census artifacts at the flown band:
+      // lap pockets, bottom-feature census,
+      // NOT-FROM-TOP flags at the band footprint,
+      // outline-differs post flag.
+      let rebate = 0;
+      for (const p of pockets) {
+        if (p.suppressed) continue;
+        const proj = halflapBandProjectionMm(
+          record, p.face.center.x, p.face.center.y);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          p.suppressed = true;
+          rebate++;
+        }
+      }
+      for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+        const bf = bottomFeatures[i]!;
+        if (bf.type !== "pocket") continue;
+        const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+        const proj = halflapBandProjectionMm(
+          record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          bottomFeatures.splice(i, 1);
+          rebate++;
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        if (f.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+          continue;
+        }
+        const m = /^POCKET NOT FROM TOP.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        if (m) {
+          const cx = (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2;
+          const cy = (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2;
+          const proj = halflapBandProjectionMm(record, cx, cy);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            flags.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      halflapDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `halflap_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded halflap ` +
+          `bit set dia ${fmt(hlTool.dia_mm)} mm profile height ` +
+          `${fmt(hlTool.profile_height_mm)} mm lower thickness ` +
+          `${fmt(hlTool.lower_thickness_mm)} mm upper thickness ` +
+          `${fmt(hlTool.upper_thickness_mm)} mm lower length ` +
+          `${fmt(hlTool.lower_length_mm)} mm upper length ` +
+          `${fmt(hlTool.upper_length_mm)} mm from ` +
+          `${hlSource} before the profile, profile corrected ` +
+          `to the wall outline, ${cand.joint} lap/shoulder ` +
+          `surfaces preserved; ` +
+          (mating
+            ? `mating clearance ${fmt(mating.clearance)} mm ` +
+              `length clearance ${fmt(mating.lengthClearance)} mm ` +
+              `measured against the partner lap`
+            : `mating clearance unmeasured (no partner ` +
+              `${cand.joint === "lower" ? "upper" : "lower"} ` +
+              `lap measured on this part — clearance is ` +
+              `named unmeasured, never assumed)`) +
+          (rebate
+            ? `, ${rebate} pocket/bottom/post artifact(s) at the ${cand.joint} lap band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom ${cand.joint} lap flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled finger/box joint edge
   // (v428fingerjointedge): opt-in only (config
   // fingerjoint.fly=true; default off
@@ -34133,6 +34739,47 @@ async function classifySolid(
     );
   }
 
+  // Halflap layers (v428halflapedge): band outline
+  // + span midpoint; the generator flies the
+  // recorded halflap bit set along the wall contour
+  // at profile height before the profile — an upper
+  // (bottom) layer mirrored in the side-B flip
+  // setup. Each edge is its own layer (the record
+  // carries absolute span endpoints).
+  for (const det of halflapDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "halflap",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          halflap: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -35708,6 +36355,7 @@ export async function classifySolids(
     cavettoFly: opts.cavettoFly ?? config.cavetto_fly ?? null,
     tonguegrooveFly: opts.tonguegrooveFly ?? config.tonguegroove_fly ?? null,
     fingerjointFly: opts.fingerjointFly ?? config.fingerjoint_fly ?? null,
+    halflapFly: opts.halflapFly ?? config.halflap_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

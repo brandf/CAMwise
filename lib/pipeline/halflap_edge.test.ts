@@ -121,7 +121,7 @@ beforeAll(async () => {
     upperOnly: () => upperNorth(plate()),
     west: () => cut(plate(), box(-1, -1, 8.8, 12, 71, 19)),
     adjacent: () => cut(lowerSouth(plate()),
-      box(-1, -1, 8.8, 12, 71, 19)),
+      box(-1, -1, -1, 12, 71, 9.2)),
     neighbourHole: () => cut(topJoint(), cylZ(60, 16, -1, 3, 22)),
     // Thickness 9.2+9.2 > 18: interference.
     interference: () => upperNorth(lowerSouth(plate(), -1, 121, 9.2),

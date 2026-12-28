@@ -140,6 +140,9 @@ export const GPU_PROFILE_TONGUEGROOVE = 15;
 /** Fingerjoint bit set (v428fingerjointedge):
  * sampled profile table (disc bands). */
 export const GPU_PROFILE_FINGERJOINT = 16;
+/** Halflap bit set (v428halflapedge): sampled
+ * profile table (disc band). */
+export const GPU_PROFILE_HALFLAP = 17;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {
@@ -181,6 +184,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     // Fingerjoint (v428fingerjointedge): same
     // sampled-table form; kind 16 keys it apart.
     case "fingerjoint": return GPU_PROFILE_FINGERJOINT;
+    // Halflap (v428halflapedge): same sampled-table
+    // form; kind 17 keys it apart.
+    case "halflap": return GPU_PROFILE_HALFLAP;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
     case "radius-bit": return GPU_PROFILE_RADIUS_BIT;

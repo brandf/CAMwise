@@ -24,6 +24,7 @@ export * from "./scotia_edge.ts";
 export * from "./cavetto_edge.ts";
 export * from "./tonguegroove_edge.ts";
 export * from "./fingerjoint_edge.ts";
+export * from "./halflap_edge.ts";
 export * from "./feeds_speeds.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";

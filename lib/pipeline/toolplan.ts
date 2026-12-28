@@ -97,6 +97,8 @@ import {
   type TonguegrooveEdgeRecord,
   validateFingerjointEdgeRecord, fingerjointCornerPairingProblem,
   type FingerjointEdgeRecord,
+  validateHalflapEdgeRecord,
+  type HalflapEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1678,6 +1680,53 @@ export function makeFingerjointPlanTool(
     face_cheek_mm: pyRound(rec.face_cheek_mm, 3),
     tip_cheek_mm: pyRound(rec.tip_cheek_mm, 3),
     name: `Fingerjoint ${rec.joint === "pins" ? "Pins" : "Sockets"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Pin thickness ${pyFormatFixed(t.pin_thickness_mm, 2)} mm Socket width ${pyFormatFixed(t.socket_width_mm, 2)} mm Pin protrusion ${pyFormatFixed(t.pin_protrusion_mm, 2)} mm Socket depth ${pyFormatFixed(t.socket_depth_mm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A halflap plan tool, from the layer's est
+ * record (v428halflapedge): id
+ * HL<dia>W<width>H<height> mirroring the crib form;
+ * the joint form fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * lap profile. The kind stays halflap — a
+ * tonguegroove/fingerjoint/scotia/cove/bead/
+ * roundover/core-box bit is never silently
+ * substituted. */
+export function makeHalflapPlanTool(
+  rec: HalflapEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const cribId =
+    `HL${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  // Lower and upper bits are distinct tools in
+  // the set: distinct plan ids, crib rates by the
+  // set id.
+  const id = `${rec.joint === "lower" ? "HLL" : "HLU"}` +
+    `${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(rec.width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id, cribId], t.dia_mm);
+  return {
+    id,
+    kind: "halflap",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(rec.width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    joint: rec.joint,
+    lower_thickness_mm: pyRound(t.lower_thickness_mm, 3),
+    upper_thickness_mm: pyRound(t.upper_thickness_mm, 3),
+    lower_length_mm: pyRound(t.lower_length_mm, 3),
+    upper_length_mm: pyRound(t.upper_length_mm, 3),
+    name: `Halflap ${rec.joint === "lower" ? "Lower" : "Upper"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Lower thickness ${pyFormatFixed(t.lower_thickness_mm, 2)} mm Upper thickness ${pyFormatFixed(t.upper_thickness_mm, 2)} mm Lower length ${pyFormatFixed(t.lower_length_mm, 2)} mm Upper length ${pyFormatFixed(t.upper_length_mm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22553,7 +22602,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22563,7 +22612,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22784,7 +22833,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27829,6 +27878,33 @@ export function estFingerjoint(L: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   );
 }
 
+/** Halflap edge cutting-time estimate (v428halflapedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the halflap branch,
+ * record validated. */
+export function estHalflap(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.halflap;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -28750,6 +28826,19 @@ export function planTools(
     const checked = validateFingerjointEdgeRecord(L.est.fingerjoint);
     if ("error" in checked) {
       return { plans: [], error: `fingerjoint layer ${L.layer} names no usable fingerjoint record (${checked.error}) — the measured pins/sockets joint, mating clearance and recorded fingerjoint bit set are part of the design` };
+    }
+  }
+
+  // Halflap layers (v428halflapedge): the measured
+  // joint + recorded bit set are part of the design
+  // — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed
+  // tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "halflap") continue;
+    const checked = validateHalflapEdgeRecord(L.est.halflap);
+    if ("error" in checked) {
+      return { plans: [], error: `halflap layer ${L.layer} names no usable halflap record (${checked.error}) — the measured half-lap joint, mating clearance and recorded halflap bit set are part of the design` };
     }
   }
 
@@ -29901,6 +29990,21 @@ export function planTools(
             "fingerjoint",
             `Fingerjoint ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "pins" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "pins" ? "pin thickness" : "socket width"} ${pyFormatFixed(rec.band_width_mm, 2)} mm count ${rec.count} pitch ${pyFormatFixed(rec.pitch_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; fingerjoint bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`fingerjoint|${li}|${tool.id}`, () => estFingerjoint(L, tool, st)),
+          ));
+        } else if (op === "halflap") {
+          // The halflap bit set comes from the
+          // layer's est record (config/crib data the
+          // classifier recorded — never a planner
+          // guess, tonguegroove/fingerjoint/scotia/cove/
+          // bead/roundover/core-box bits never
+          // substituted). Rank 1.72: before profile.
+          const rec = e.halflap!;
+          const tool = makeHalflapPlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "halflap",
+            `Halflap ${rec.joint} lap edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, lap length ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm lap thickness ${pyFormatFixed(rec.lap_thickness_mm, 2)} mm lap depth ${pyFormatFixed(rec.lap_depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm length clearance ${pyFormatFixed(rec.mating.length_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner lap on this part)"}; halflap bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} lap/shoulder surfaces preserved`,
+            estMemo(`halflap|${li}|${tool.id}`, () => estHalflap(L, tool, st)),
           ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est

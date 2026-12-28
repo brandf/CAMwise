@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -3043,6 +3043,72 @@ export function buildStockOverlay(
             for (let i = vi0; i <= vi1; i++) {
               const cx = x0 + (i + 0.5) * pitchMm;
               const proj = fingerjointBandProjectionMm(rec, cx, cy);
+              if (proj.along >= 0 && proj.along <= rec.span_length_mm &&
+                  proj.offset >= 0 && proj.offset <= rec.width_mm) {
+                mask[j * nx + i] = 1;
+                loMap[(j - vj0) * bboxW + (i - vi0)] = lo;
+                hiMap[(j - vj0) * bboxW + (i - vi0)] = hi;
+              }
+            }
+          }
+          voids.push({
+            mask: cropMask(mask, nx, bbox),
+            bbox,
+            loMm: l.z_bottom_mm,
+            hiMm: l.z_top_mm,
+            layer: l.layer,
+            part: p,
+            skipped: skippedFlag,
+            loMap,
+            hiMap,
+          });
+          markMaskEdges(mask, edgeAt, nx, vi0, vi1, vj0, vj1);
+        }
+      }
+    } else if (l.operation === "halflap") {
+      // Half-lap edge (v428halflapedge):
+      // exactly the validated joint void volume from
+      // the measured record — never the moves. Inside
+      // the band: the lap-depth waste band
+      // (halflapVoidIntervals); lap material below
+      // it and the board past the shoulder stay
+      // intended, so a
+      // contour pass cutting them reads gouge/oopsie.
+      // Top / flipped-frame bottom (z_bottom = tip
+      // plane, z_top = face): interval [a,b] declares
+      // [z_bottom+a, z_bottom+b]. Bottom transformed
+      // back to side-A frame (z_bottom = bottom face,
+      // z_top = tip plane): [z_top-b, z_top-a]. No
+      // record = no void: the flown edge then reads
+      // as unexpected removal.
+      const rec = l.halflap;
+      if (rec) {
+        const bottomVoid =
+          rec.edge === "bottom" &&
+          l.transformed_from_side_b === true;
+        const minX = Math.min(rec.start_mm[0], rec.end_mm[0]) - rec.width_mm;
+        const maxX = Math.max(rec.start_mm[0], rec.end_mm[0]) + rec.width_mm;
+        const minY = Math.min(rec.start_mm[1], rec.end_mm[1]) - rec.width_mm;
+        const maxY = Math.max(rec.start_mm[1], rec.end_mm[1]) + rec.width_mm;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const bboxW = vi1 - vi0 + 1;
+        const intervals = halflapVoidIntervalsAtOffsetMm(rec, 0);
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const skippedFlag = plannerSkippedLayers.has(l.layer) ||
+          l.loops.some((_, li) => skipped.has(li));
+        for (const [a, b] of intervals) {
+          const mask = new Uint8Array(nx * ny);
+          const loMap = new Float32Array(bboxW * (vj1 - vj0 + 1));
+          const hiMap = new Float32Array(bboxW * (vj1 - vj0 + 1));
+          const lo = bottomVoid ? l.z_top_mm - b : l.z_bottom_mm + a;
+          const hi = bottomVoid ? l.z_top_mm - a : l.z_bottom_mm + b;
+          for (let j = vj0; j <= vj1; j++) {
+            const cy = y0 + (j + 0.5) * pitchMm;
+            for (let i = vi0; i <= vi1; i++) {
+              const cx = x0 + (i + 0.5) * pitchMm;
+              const proj = halflapBandProjectionMm(rec, cx, cy);
               if (proj.along >= 0 && proj.along <= rec.span_length_mm &&
                   proj.offset >= 0 && proj.offset <= rec.width_mm) {
                 mask[j * nx + i] = 1;

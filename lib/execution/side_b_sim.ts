@@ -702,6 +702,28 @@ function mirrorFingerjointBack(
   };
 }
 
+function mirrorHalflapBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["halflap"] {
+  if (!l.halflap) return l.halflap;
+  const startM = mirrorPoint(
+    sheet, l.halflap.start_mm[0], l.halflap.start_mm[1],
+  );
+  const tipM = mirrorPoint(
+    sheet,
+    l.halflap.start_mm[0] + l.halflap.normal_mm[0],
+    l.halflap.start_mm[1] + l.halflap.normal_mm[1],
+  );
+  return {
+    ...l.halflap,
+    start_mm: startM,
+    end_mm: mirrorPoint(
+      sheet, l.halflap.end_mm[0], l.halflap.end_mm[1],
+    ),
+    normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -1247,6 +1269,7 @@ function verifySideBSimFrame(
           cavetto: mirrorCavettoBack(l, sheet),
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
+          halflap: mirrorHalflapBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -1278,6 +1301,7 @@ function verifySideBSimFrame(
           cavetto: mirrorCavettoBack(l, sheet),
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
+          halflap: mirrorHalflapBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

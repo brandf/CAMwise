@@ -78,8 +78,13 @@ import {
   fingerjointUpperHeightAtOffsetMm,
   type FingerjointEdgeRecord,
 } from "./fingerjoint_edge.ts";
+import {
+  halflapOffsetAtHeightMm,
+  halflapUpperHeightAtOffsetMm,
+  type HalflapEdgeRecord,
+} from "./halflap_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -115,6 +120,7 @@ export interface ToolProfile {
   cavettoShape?: CavettoProfileShape;
   tonguegrooveShape?: TonguegrooveProfileShape;
   fingerjointShape?: FingerjointProfileShape;
+  halflapShape?: HalflapProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -131,7 +137,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -230,7 +236,7 @@ export interface PlanToolEntry {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | "pins" | "sockets" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -248,6 +254,14 @@ export interface PlanToolEntry {
   pin_protrusion_mm?: number | null;
   socket_depth_mm?: number | null;
   pin_count?: number | null;
+  /** Halflap bit-set form (v428halflapedge):
+   * lower/upper lap thickness + length of the
+   * measured edge; joint + profile_width/height
+   * carry the form. */
+  lower_thickness_mm?: number | null;
+  upper_thickness_mm?: number | null;
+  lower_length_mm?: number | null;
+  upper_length_mm?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -1254,6 +1268,86 @@ export function makeFingerjoint(
   };
 }
 
+/** Halflap bit set (v428halflapedge): lower bit /
+ * upper bit = cutter disc over the lap-depth waste
+ * band, bearing over the lap-thickness band; the
+ * rotating envelope radius at height z above the
+ * tip plane is bearing radius (dia/2 - lap length)
+ * + profile offset(z): dia/2 inside the waste band
+ * (disc reaches the shoulder), bearing outside it
+ * (shaft tangent at the wall outline preserves the
+ * lap); above the profile the shank continues at
+ * dia/2. heightAt is the lap face height; the sim
+ * removes exactly the validated waste interval
+ * from halflapShape. The kind stays distinct from
+ * tonguegroove/fingerjoint/scotia/cove/bead/
+ * roundover/core-box: those bits are never silently
+ * substituted. Shape fields come from the validated
+ * measured record — never invented. */
+export interface HalflapProfileShape {
+  joint: "lower" | "upper";
+  profile_width_mm: number;
+  profile_height_mm: number;
+  lap_thickness_mm: number;
+  lap_depth_mm: number;
+  lower_thickness_mm: number;
+  upper_thickness_mm: number;
+  lower_length_mm: number;
+  upper_length_mm: number;
+}
+export function makeHalflap(
+  diameterMm: number, shape: HalflapProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.lap_thickness_mm > 0) ||
+      !(shape.lap_depth_mm > 0) ||
+      !(shape.lower_thickness_mm > 0) ||
+      !(shape.upper_thickness_mm > 0) ||
+      !(shape.lower_length_mm > 0) ||
+      !(shape.upper_length_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `halflap bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm lap thickness ` +
+      `${shape.lap_thickness_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit set`,
+    );
+  }
+  const rec: Pick<
+    HalflapEdgeRecord,
+    "joint" | "width_mm" | "height_mm" |
+    "lap_thickness_mm" | "lap_depth_mm"
+  > = {
+    joint: shape.joint,
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    lap_thickness_mm: shape.lap_thickness_mm,
+    lap_depth_mm: shape.lap_depth_mm,
+  };
+  return {
+    kind: "halflap",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    halflapShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + halflapOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return halflapUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1645,6 +1739,20 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "halflap" && profile.halflapShape) {
+    const shape = profile.halflapShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -2011,6 +2119,36 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         socket_width_mm: tool.socket_width_mm,
         pin_protrusion_mm: tool.pin_protrusion_mm,
         socket_depth_mm: tool.socket_depth_mm,
+      });
+    }
+    case "halflap": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          (tool.joint !== "lower" && tool.joint !== "upper") ||
+          typeof tool.lower_thickness_mm !== "number" ||
+          typeof tool.upper_thickness_mm !== "number" ||
+          typeof tool.lower_length_mm !== "number" ||
+          typeof tool.upper_length_mm !== "number") {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a halflap bit with missing ` +
+          `joint form — needs joint, profile_width_mm, ` +
+          `profile_height_mm, lower/upper thickness and ` +
+          `lower/upper length from the measured record`,
+        );
+      }
+      const thickness = tool.joint === "lower"
+        ? tool.lower_thickness_mm : tool.upper_thickness_mm;
+      return makeHalflap(dia, {
+        joint: tool.joint,
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        lap_thickness_mm: thickness,
+        lap_depth_mm: tool.profile_height_mm - thickness,
+        lower_thickness_mm: tool.lower_thickness_mm,
+        upper_thickness_mm: tool.upper_thickness_mm,
+        lower_length_mm: tool.lower_length_mm,
+        upper_length_mm: tool.upper_length_mm,
       });
     }
     case "v-bit": {
