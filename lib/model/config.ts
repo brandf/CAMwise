@@ -444,6 +444,34 @@ export interface HingecupFlyConfig {
   hinge_pilot_dia_mm?: number;
 }
 
+/** Modeled cam lock fly (v428camlock): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the housing reads as a generic pocket /
+ * second-side pocket, bolts as generic drills,
+ * cam seat unmeasured). fly=true asks the
+ * classifier to measure the modeled housing (centre/dia/
+ * depth/floor, bolt pattern, edge distance/land,
+ * face) from the solid and fly the housing before profile
+ * with a recorded endmill no wider than the housing: name
+ * it here (dia_mm) or record endmills in the tool
+ * crib (largest no wider than the housing); exact-dia =
+ * one centre plunge, smaller = contour + concentric
+ * clearing rings. Optional cam_dia_mm +
+ * cam_depth_mm + cam_bolt_dia_mm +
+ * cam_bolt_dia_mm (all four together) record the
+ * cam so seat clearances are measured; absent, seat
+ * is named unmeasured. Tool/cam data is NEVER
+ * invented; interference/bottoming / no matching
+ * tool names camlock_not_flown and census artifacts
+ * stand. */
+export interface CamlockFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  cam_dia_mm?: number;
+  cam_depth_mm?: number;
+  cam_bolt_dia_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1204,6 +1232,7 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies with
    * a config/crib endmill. */
   hingecup?: HingecupFlyConfig | false;
+  camlock?: CamlockFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1554,6 +1583,7 @@ export interface RunConfig {
   /** Modeled hinge cup fly opt-in (v428hingecup),
    * same shape as Preferences.hingecup. */
   hingecup?: HingecupFlyConfig | false;
+  camlock?: CamlockFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1769,6 +1799,7 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   hingecup_fly?: HingecupFlyConfig;
+  camlock_fly?: CamlockFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

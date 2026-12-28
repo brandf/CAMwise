@@ -165,7 +165,7 @@ beforeAll(async () => {
   };
   compound("sheetBottom", [
     load(steps.get("bottomSheetPart")!),
-    kernel.translate(load(steps.get("plain")!), 200, 10, 0),
+    kernel.translate(load(steps.get("plain")!), 175, 10, 0),
   ]);
 }, 180_000);
 
@@ -501,7 +501,7 @@ describe("cam lock e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "380x200x18",
+      "300x170x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

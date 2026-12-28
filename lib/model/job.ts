@@ -40,6 +40,7 @@ import type { TenonEdgeRecord } from "./tenon_edge.ts";
 import type { BiscuitSlotRecord } from "./biscuit_slot.ts";
 import type { PocketScrewRecord } from "./pocket_screw.ts";
 import type { HingeCupRecord } from "./hinge_cup.ts";
+import type { CamLockRecord } from "./cam_lock.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -363,7 +364,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2962,6 +2963,16 @@ export interface LayerEstimate {
    * loop is the cup circle; centres are the cup
    * centres. Absent elsewhere. */
   hingecup?: HingeCupRecord;
+  /** Modeled cam lock (v428camlock): present only
+   * on a CAMLOCK layer the opt-in classifier emitted
+   * — measured centre/dia/depth, edge distance/land,
+   * bolt pattern, seat clearances (when measured)
+   * and the recorded config/crib endmill dia (never
+   * invented); a bottom record carries edge="bottom"
+   * + opening_z_mm and flies only side-B. The layer
+   * loop is the housing circle; centres are the housing
+   * centres. Absent elsewhere. */
+  camlock?: CamLockRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

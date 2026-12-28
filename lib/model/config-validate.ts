@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -801,6 +801,7 @@ const TENON_KEYS = new Set(["fly", "dia_mm", "mortise_width_mm", "mortise_length
 const BISCUIT_KEYS = new Set(["fly", "dia_mm", "biscuit_width_mm", "biscuit_length_mm", "biscuit_thickness_mm"]);
 const POCKETSCREW_KEYS = new Set(["fly", "dia_mm", "screw_head_dia_mm", "screw_head_height_mm", "screw_shank_dia_mm", "screw_length_mm"]);
 const HINGECUP_KEYS = new Set(["fly", "dia_mm", "hinge_cup_dia_mm", "hinge_cup_depth_mm", "hinge_pilot_spacing_mm", "hinge_pilot_dia_mm"]);
+const CAMLOCK_KEYS = new Set(["fly", "dia_mm", "cam_dia_mm", "cam_depth_mm", "cam_bolt_dia_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -1885,6 +1886,46 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "camlock") {
+      // Modeled cam lock fly (v428camlock): opt-in
+      // only, sibling of biscuit. false = off; an
+      // object must name fly true/false; a config
+      // endmill names dia_mm and the cam names housing
+      // dia/depth + bolt spacing/dia together
+      // (tool/cam data never invented, a half-named
+      // cam would guess the seat). Hostile values
+      // refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: camlock_invalid: 'camlock' must be false or an object {fly, dia_mm?, cam_dia_mm?, cam_depth_mm?, cam_bolt_dia_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, CAMLOCK_KEYS, new Set(["fly"]), `${where}: camlock`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: camlock_fly_invalid: 'camlock.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "cam_dia_mm", "cam_depth_mm", "cam_bolt_dia_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: camlock_tool_invalid: 'camlock.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "cam dimension"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+        const camKeys = ["cam_dia_mm", "cam_depth_mm", "cam_bolt_dia_mm"]
+          .filter((k) => k in value);
+        if (camKeys.length !== 0 && camKeys.length !== 3) {
+          configFail(
+            `${where}: camlock_dims_invalid: 'camlock' cam dims must name cam_dia_mm + cam_depth_mm + cam_bolt_dia_mm together (got ${camKeys.join(", ")}) — a half-named cam would guess the seat clearance`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -2847,6 +2888,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["hingecup"] !== undefined) {
     config.hingecup = validated["hingecup"] as RunConfig["hingecup"];
   }
+  if (validated["camlock"] !== undefined) {
+    config.camlock = validated["camlock"] as RunConfig["camlock"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3385,6 +3429,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.hingecup.fly
   ) {
     base.hingecup_fly = { ...prefs.hingecup };
+  }
+  // Modeled cam lock fly (v428camlock): same
+  // opt-in resolution as biscuit — config file wins
+  // over preferences, absent carries no key.
+  const fileCamlock = file?.camlock;
+  if (fileCamlock !== undefined) {
+    if (fileCamlock !== false && fileCamlock.fly) {
+      base.camlock_fly = { ...fileCamlock };
+    }
+  } else if (
+    prefs?.camlock !== undefined &&
+    prefs.camlock !== false &&
+    prefs.camlock.fly
+  ) {
+    base.camlock_fly = { ...prefs.camlock };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

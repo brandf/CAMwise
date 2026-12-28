@@ -106,6 +106,8 @@ import {
   pocketScrewRectDistanceMm,
   validateHingeCupRecord,
   hingecupDiscDistanceMm,
+  validateCamLockRecord,
+  camlockDiscDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -528,6 +530,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.pocketscrew?.edge === "bottom") ||
       (l.operation === "hingecup" &&
         l.est?.hingecup?.edge === "bottom") ||
+      (l.operation === "camlock" &&
+        l.est?.camlock?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -588,6 +592,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "pocketscrew"
                     : l.operation === "hingecup"
                       ? "hingecup"
+                    : l.operation === "camlock"
+                      ? "camlock"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -695,6 +701,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom pocket-screw slot with a router after the CNC cut (the stepped slot is never pocket-cleared from side A)"
             : kind === "hingecup"
             ? "hand-bore the bottom hinge cup after the CNC cut (the cup is never pocket-cleared from side A)"
+            : kind === "camlock"
+            ? "hand-bore the bottom cam lock after the CNC cut (the housing is never pocket-cleared from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1755,6 +1763,59 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           tabWhy =
             `hinge cup depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksHc))} mm tab band and the cup disc ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "camlock") {
+        // Bottom cam lock (v428camlock): the housing
+        // disc. A hostile record strips by name —
+        // never a guessed housing. Registration/tab rules
+        // mirror the biscuit branch.
+        const checked = validateCamLockRecord(l.est?.camlock);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the camlock record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed cam lock; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.housing_dia_mm / 2;
+        extentFrom = "the housing centre (cam lock disc)";
+        hole = sheet.registration_holes.find((h) =>
+          camlockDiscDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the cam lock disc D${fmt(rec.housing_dia_mm)} mm and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that disc — the ` +
+            "housing rings would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksHc = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessHc = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (profBb && tabThicksHc.length && thicknessHc !== undefined &&
+            rec.depth_mm >=
+              thicknessHc - Math.min(...tabThicksHc) - 1e-9 &&
+            Math.min(rec.centre_mm[0] - profBb[0], profBb[2] - rec.centre_mm[0],
+              rec.centre_mm[1] - profBb[1], profBb[3] - rec.centre_mm[1]) <
+              rec.housing_dia_mm / 2 - 1e-9) {
+          tabWhy =
+            `cam lock depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksHc))} mm tab band and the housing disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
@@ -2882,6 +2943,20 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.seat
               ? `; hinge seat dia clearance ${fmt(rec.seat.dia_clearance_mm)} mm depth clearance ${fmt(rec.seat.depth_clearance_mm)} mm measured`
               : "; hinge seat unmeasured"),
+        );
+      } else if (kind === "camlock") {
+        const rec = l.est.camlock!;
+        flagOnce(
+          `[${l.part}] SIDE-B CAMLOCK FLOWN: bottom cam lock ` +
+            `centre (${fmt(rec.centre_mm[0])},${fmt(rec.centre_mm[1])}) ` +
+            `dia ${fmt(rec.housing_dia_mm)} mm depth ${fmt(rec.depth_mm)} mm ` +
+            `bolt D${fmt(rec.bolt_dia_mm)} offset ${fmt(rec.bolt_offset_mm)} mm ` +
+            `edge distance ${fmt(rec.edge_distance_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "floor/wall surfaces preserved" +
+            (rec.seat
+              ? `; cam seat dia clearance ${fmt(rec.seat.dia_clearance_mm)} mm depth clearance ${fmt(rec.seat.depth_clearance_mm)} mm measured`
+              : "; cam seat unmeasured"),
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -4655,7 +4730,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

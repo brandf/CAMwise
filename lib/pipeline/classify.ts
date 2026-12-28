@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -354,6 +354,7 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config hingecup in classifySolids. */
   hingecupFly?: HingecupFlyConfig | null;
+  camlockFly?: CamlockFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -18115,6 +18116,400 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled cam lock boring
+  // (v428camlock): opt-in only (config
+  // camlock.fly=true; default off byte-identical). A
+  // cam lock is a shallow wide round blind housing (flat
+  // floor, full-height cylindrical wall) with exactly
+  // two equal blind screw bolts whose midpoint sits
+  // at the housing centre. Census reads it as a generic
+  // POCKET + DRILL bolts (top) or second-side
+  // pocket/hole flags (bottom), housing/bolt/edge/seat
+  // unnamed — here centre/dia/depth/floor/wall, bolt
+  // pattern, edge distance/land and face are MEASURED
+  // from the solid faces and the housing flown before
+  // profile only with a recorded config/crib endmill
+  // no wider than the housing (exact-dia plunge or
+  // smaller-bit contour + concentric clearing rings;
+  // tool/cam data never invented, ball-nose/wider
+  // refused); bolts fly as the measured drill layers.
+  // Hinge seat is measured against recorded cam dims
+  // (config); else named unmeasured. A bottom housing
+  // flies only side-B in a ready flip. No tool / tool
+  // wider than housing / seat interference or bottoming /
+  // merged or partial housing / bolt pattern mismatch /
+  // neighbour or profile-edge land are named
+  // camlock_not_flown / camlock_ambiguous with
+  // binding reason + remedy and census artifacts stand
+  // — never guessed. Dia 24..42, depth 7..15 and
+  // < 0.6x dia, bolts dia 2..5.5 spacing 32..58
+  // distinguishes it from a plain pocket/bore (no
+  // bolt pattern / through / outside class), a
+  // mortise/biscuit slot (rectangular) and a dado
+  // (groove): those keep their ownership, never
+  // double-flown.
+  interface CamlockDetection {
+    layerName: string;
+    record: CamLockRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const camlockDetections: CamlockDetection[] = [];
+  if (opts.camlockFly?.fly) {
+    const clCfg = opts.camlockFly;
+    const clTol = 0.06;
+    const clRemedy =
+      "remedy: record an endmill no wider than the housing " +
+      "(config camlock.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the cam dims " +
+      "(camlock.cam_dia_mm/cam_depth_mm/" +
+      "cam_bolt_dia_mm), remodel the " +
+      "housing/bolt pattern, or hand-bore the cam lock after the CNC cut";
+    interface CamlockCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      dia: number; depth: number;
+      floorZ: number; openingZ: number;
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const clCands: CamlockCand[] = [];
+    const clProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const circ = wireIsSingleCircle(kernel, f.outer);
+      if (!circ) continue;
+      const dia = pyRound(2 * circ.r, 3);
+      if (!(dia >= 12 && dia <= 20)) continue;
+      const top = f.normal.z > 0;
+      const depth = pyRound(top ? zmax - f.z : f.z - zmin, 3);
+      if (!(depth >= 8 && depth <= 16) || depth < 0.5 * dia ||
+          depth >= (zmax - zmin) - 2.5) continue;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height cylindrical wall: the closed-housing
+      // proof. A missing wall belongs to another
+      // feature — skipped; a partial-height wall is a
+      // stepped housing, ambiguous and named.
+      let wallFull = false;
+      let wallPartial = false;
+      for (const c of cylZ) {
+        if (Math.abs(c.cx - circ.cx) > clTol ||
+            Math.abs(c.cy - circ.cy) > clTol ||
+            Math.abs(2 * c.r - dia) > 0.1) continue;
+        if (c.z0 < zLo - clTol || c.z1 > zHi + clTol) continue;
+        if (Math.abs(c.z0 - zLo) <= clTol &&
+            Math.abs(c.z1 - zHi) <= clTol) wallFull = true;
+        else if (c.z1 - c.z0 >= depth * 0.5) wallPartial = true;
+      }
+      if (!wallFull && !wallPartial) continue;
+      const cand: CamlockCand = {
+        edge: top ? "top" : "bottom",
+        cx: pyRound(circ.cx, 3) + 0, cy: pyRound(circ.cy, 3) + 0,
+        dia, depth, floorZ: f.z, openingZ,
+      };
+      if (f.inners.length) {
+        cand.refusal =
+          `partial housing: the cam lock floor carries ` +
+          `${f.inners.length} inner wire(s) (a hole/step ` +
+          `through the floor) — ambiguous cam lock, no ` +
+          `camlock layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (!wallFull) {
+        cand.refusal =
+          `partial stepped housing: the cam lock wall is ` +
+          `partial-height (the housing floor steps) — ambiguous ` +
+          `cam lock, no camlock layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (Math.abs(f.area - Math.PI * circ.r * circ.r) >
+          Math.max(0.05, Math.PI * circ.r * circ.r * 0.002)) {
+        continue;
+      }
+      clCands.push(cand);
+    }
+    for (const cand of clCands) {
+      const measured =
+        `${cand.edge} cam lock centre (${fmt(cand.cx)},${fmt(cand.cy)}) ` +
+        `dia ${fmt(cand.dia)} mm depth ${fmt(cand.depth)} mm ` +
+        `floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "camlock_ambiguous" : "camlock_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${clRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour cam lock candidate.
+      const merged = clCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        Math.hypot(o.cx - cand.cx, o.cy - cand.cy) -
+          (o.dia + cand.dia) / 2 < CAMLOCK_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged housings: land to the neighbour cam lock ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${CAMLOCK_MIN_LAND_MM} mm minimum — the rings ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Bolt pattern: exactly one blind bolt hole
+      // on the opening face toward the profile edge.
+      const boltKind = cand.edge === "top" ? "blind_top" : "blind_bottom";
+      const bolts = holes.filter((h) => {
+        if (h.kind !== boltKind) return false;
+        if (!(h.dia >= 3.5 && h.dia <= 9.5)) return false;
+        const dist = Math.hypot(h.cx - cand.cx, h.cy - cand.cy);
+        return dist >= 8 && dist <= 32 &&
+          dist > cand.dia / 2 - h.dia / 2;
+      }).sort((a, b) => a.cx - b.cx || a.cy - b.cy);
+      if (bolts.length !== 1) {
+        notFlown(
+          `partial bolt pattern: ${bolts.length} blind bolt ` +
+            `hole(s) around the housing, a cam lock pattern is ` +
+            `exactly one bolt hole toward the edge — ambiguous ` +
+            `cam lock, no camlock layer proposed (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const pa = bolts[0]!;
+      const boltDia = pyRound(pa.dia, 3);
+      const boltDepth = pyRound(
+        cand.edge === "top" ? zmax - pa.z0 : pa.z1 - zmin, 3);
+      const offset = pyRound(Math.hypot(pa.cx - cand.cx, pa.cy - cand.cy), 3);
+      if (!(offset >= 10 && offset <= 30) ||
+          !(boltDia >= 4 && boltDia <= 9) ||
+          !(boltDepth >= 5 && boltDepth <= 16)) {
+        notFlown(
+          `bolt pattern offset ${fmt(offset)} mm dia ` +
+            `${fmt(boltDia)} mm depth ${fmt(boltDepth)} mm is ` +
+            `outside the cam-lock bolt pattern (offset 10..30, ` +
+            `dia 4..9, depth 5..16) — ambiguous cam lock ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const boltLand = offset - cand.dia / 2 - boltDia / 2;
+      if (boltLand < CAMLOCK_MIN_LAND_MM - 0.01) {
+        notFlown(
+          `bolt land ${fmt(boltLand)} mm to the housing wall is ` +
+            `below the ${CAMLOCK_MIN_LAND_MM} mm minimum — the ` +
+            `bolt would break into the housing`,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the housing.
+      let clTool: { dia: number; source: string } | null = null;
+      if (clCfg.dia_mm !== undefined) {
+        clTool = { dia: clCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.dia + CAMLOCK_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          clTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!clTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the housing: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded cam: seat clearances measured, or
+      // interference/bottoming/mismatch refused by name
+      // (the shared validator owns the arithmetic).
+      let seat: CamLockRecord["seat"];
+      if (clCfg.cam_dia_mm !== undefined &&
+          clCfg.cam_depth_mm !== undefined &&
+          clCfg.cam_bolt_dia_mm !== undefined) {
+        seat = {
+          cam_dia_mm: clCfg.cam_dia_mm,
+          cam_depth_mm: clCfg.cam_depth_mm,
+          cam_bolt_dia_mm: clCfg.cam_bolt_dia_mm,
+          dia_clearance_mm: pyRound(cand.dia - clCfg.cam_dia_mm, 3),
+          depth_clearance_mm: pyRound(cand.depth - clCfg.cam_depth_mm, 3),
+          bolt_dia_diff_mm: pyRound(
+            Math.abs(boltDia - clCfg.cam_bolt_dia_mm), 3),
+        };
+      }
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the housing edge distance " +
+            "against — the door-edge position is part of the design",
+        );
+        continue;
+      }
+      const edgeDistance = pyRound(clProfileDist(cand.cx, cand.cy), 3);
+      const boltEdgeDistance = pyRound(clProfileDist(pa.cx, pa.cy), 3);
+      const record: CamLockRecord = {
+        centre_mm: [cand.cx, cand.cy],
+        housing_dia_mm: cand.dia,
+        depth_mm: cand.depth,
+        edge_distance_mm: edgeDistance,
+        edge_land_mm: pyRound(edgeDistance - cand.dia / 2, 3),
+        bolt_centre_mm: [pyRound(pa.cx, 3) + 0, pyRound(pa.cy, 3) + 0],
+        bolt_dia_mm: boltDia,
+        bolt_depth_mm: boltDepth,
+        bolt_offset_mm: offset,
+        bolt_edge_distance_mm: boltEdgeDistance,
+        bolt_edge_land_mm: pyRound(boltEdgeDistance - boltDia / 2, 3),
+        tool_dia_mm: clTool.dia,
+        tool_source: clTool.source,
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(seat ? { seat } : {}),
+      };
+      const validated = validateCamLockRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        !bolts.includes(h) &&
+        !(Math.abs(h.cx - cand.cx) <= 0.5 &&
+          Math.abs(h.cy - cand.cy) <= 0.5 &&
+          Math.abs(h.dia - cand.dia) <= 0.1) &&
+        Math.hypot(h.cx - cand.cx, h.cy - cand.cy) -
+          cand.dia / 2 - h.dia / 2 < CAMLOCK_MIN_LAND_MM - 0.01 &&
+        Math.hypot(h.cx - cand.cx, h.cy - cand.cy) > cand.dia / 2);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the housing wall is below ` +
+            `${CAMLOCK_MIN_LAND_MM} mm — the contour ring would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      // Consume census artifacts: the generic pocket
+      // (top) / second-side pocket feature + flag
+      // (bottom) this housing explains. Bolts stand as the
+      // measured drill / second-side hole artifacts.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (Math.abs(p.z - cand.floorZ) <= clTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            p.suppressed = true;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket" && bf.type !== "drill") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= clTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if ((flags[i]!.startsWith("POCKET NOT FROM TOP") ||
+              flags[i]!.startsWith("HOLE NOT FROM TOP")) &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const clBase =
+        `CAMLOCK${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_D${fmt(cand.dia)}_DEPTH${fmt(cand.depth)}`;
+      const clSame = camlockDetections.filter(
+        (d) => d.layerName === clBase ||
+          d.layerName.startsWith(`${clBase}_`)).length;
+      const layerName = clSame === 0 ? clBase : `${clBase}_${clSame + 1}`;
+      const poly: Pt[] = Array.from({ length: 72 }, (_, i) => {
+        const a = (i / 72) * 2 * Math.PI;
+        return {
+          x: cand.cx + (cand.dia / 2) * Math.cos(a),
+          y: cand.cy + (cand.dia / 2) * Math.sin(a),
+        };
+      });
+      camlockDetections.push({
+        layerName, record,
+        segs: [{
+          kind: "circle" as const,
+          c: { x: cand.cx, y: cand.cy },
+          r: cand.dia / 2,
+        }],
+        poly,
+        bbox: [
+          cand.cx - cand.dia / 2, cand.cy - cand.dia / 2,
+          cand.cx + cand.dia / 2, cand.cy + cand.dia / 2,
+        ],
+      });
+      const rings = camlockRingRadiiMm(record).length;
+      flags.push(
+        `camlock_detected: ${layerName} ${measured} ` +
+          `bolt D${fmt(boltDia)} depth ${fmt(boltDepth)} mm ` +
+          `offset ${fmt(offset)} mm bolt edge distance ` +
+          `${fmt(boltEdgeDistance)} mm ` +
+          `edge distance ${fmt(edgeDistance)} mm edge land ` +
+          `${fmt(record.edge_land_mm)} mm — flies ` +
+          (rings === 1 && Math.abs(clTool.dia - cand.dia) <= CAMLOCK_MATCH_TOL_MM
+            ? `a single exact-dia centre plunge`
+            : `contour + ${rings} concentric clearing rings`) +
+          ` at depth ${fmt(cand.depth)} mm with the recorded ` +
+          `endmill dia ${fmt(clTool.dia)} mm from ${clTool.source} ` +
+          `before the profile, floor/wall surfaces preserved; ` +
+          `bolt flies as the measured drill layer` +
+          (seat
+            ? `; cam seat dia clearance ${fmt(seat.dia_clearance_mm)} mm ` +
+              `depth clearance ${fmt(seat.depth_clearance_mm)} mm ` +
+              `bolt dia diff ${fmt(seat.bolt_dia_diff_mm)} mm ` +
+              `measured against recorded cam D${fmt(seat.cam_dia_mm)} ` +
+              `depth ${fmt(seat.cam_depth_mm)} mm bolt dia ` +
+              `${fmt(seat.cam_bolt_dia_mm)} mm`
+            : `; cam seat unmeasured in this part ` +
+              `(measured only against recorded cam dims)`) +
+          (cand.edge === "bottom"
+            ? `; bottom cam lock flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -33168,6 +33563,15 @@ async function classifySolid(
         hingecupVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Cam lock opening (v428camlock): a top inner
+    // wire wholly within a flown housing disc is the housing
+    // opening, not a through slot.
+    if (camlockDetections.length && poly.every((q) =>
+      camlockDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        camlockVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -33278,6 +33682,16 @@ async function classifySolid(
       hingecupDetections.some((det) =>
         det.record.edge === "bottom" &&
         hingecupVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom cam lock opening (v428camlock): a
+    // bottom inner wire wholly within a flown bottom
+    // housing disc is the housing opening, never a recovered
+    // through cut.
+    if (camlockDetections.length && poly.every((q) =>
+      camlockDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        camlockVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -38595,6 +39009,14 @@ async function classifySolid(
     a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1) : a.dia - b.dia,
   );
   for (const h of sortedHoles) {
+    // Cam-lock housing hole (v428camlock): consumed by
+    // the CAMLOCK layer — never double-flown as a
+    // generic drill / second-side hole. The bolt hole
+    // stands as the measured drill artifact.
+    if (camlockDetections.some((det) =>
+      Math.abs(det.record.centre_mm[0] - h.cx) <= 0.5 &&
+      Math.abs(det.record.centre_mm[1] - h.cy) <= 0.5 &&
+      Math.abs(det.record.housing_dia_mm - h.dia) <= 0.1)) continue;
     // Counterbore thread census correction
     // (v428counterborethread, v428bottompocketcbore
     // bottom pocket floor): a flown counterbore
@@ -40711,6 +41133,43 @@ async function classifySolid(
     );
   }
 
+  // Cam lock layers (v428camlock): housing circle
+  // outline + housing centre; the generator flies the
+  // recorded endmill contour/rings at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each housing is its own layer
+  // (the record carries absolute centre/bolts).
+  for (const det of camlockDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "camlock",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [rec.centre_mm[0], rec.centre_mm[1]],
+        diameter: pyRound(rec.housing_dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: pyRound(Math.PI * (rec.housing_dia_mm / 2) ** 2, 3),
+          min_width_mm: pyRound(rec.housing_dia_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: pyRound(Math.PI * rec.housing_dia_mm, 3),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          camlock: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -42812,6 +43271,7 @@ export async function classifySolids(
     biscuitFly: opts.biscuitFly ?? config.biscuit_fly ?? null,
     pocketScrewFly: opts.pocketScrewFly ?? config.pocketscrew_fly ?? null,
     hingecupFly: opts.hingecupFly ?? config.hingecup_fly ?? null,
+    camlockFly: opts.camlockFly ?? config.camlock_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

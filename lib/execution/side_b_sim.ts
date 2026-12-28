@@ -364,6 +364,21 @@ function mirrorHingecupBack(
   };
 }
 
+function mirrorCamlockBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["camlock"] {
+  if (!l.camlock) return l.camlock;
+  return {
+    ...l.camlock,
+    centre_mm: mirrorPoint(
+      sheet, l.camlock.centre_mm[0], l.camlock.centre_mm[1],
+    ),
+    bolt_centre_mm: mirrorPoint(
+      sheet, l.camlock.bolt_centre_mm[0], l.camlock.bolt_centre_mm[1],
+    ),
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1510,6 +1525,7 @@ function verifySideBSimFrame(
           biscuit: mirrorBiscuitBack(l, sheet),
           pocketscrew: mirrorPocketScrewBack(l, sheet),
           hingecup: mirrorHingecupBack(l, sheet),
+          camlock: mirrorCamlockBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1551,6 +1567,7 @@ function verifySideBSimFrame(
           biscuit: mirrorBiscuitBack(l, sheet),
           pocketscrew: mirrorPocketScrewBack(l, sheet),
           hingecup: mirrorHingecupBack(l, sheet),
+          camlock: mirrorCamlockBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
