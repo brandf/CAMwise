@@ -3,16 +3,18 @@
 //
 // Verify-first on base v4 4e451cea (probe, TMPDIR=
 // tmp-scratch, node_modules copied sibling, never bun
-// install; manifold plate 160x120x18, bore D30 through
+// install; manifold plate 160x120x18, bore D20 through
 // centre (80,60), annular groove inner R20 outer R26
 // width 6 depth 4 top / bottom):
-// - top: POCKET_D4.00 + PROFILE_THRU generic, POCKET
-//   ISLAND flag; groove radii/width/depth/floor, bore
-//   land and seal seat/squeeze unnamed, bore swallowed
-//   by the pocket island census.
-// - bottom: PROFILE_THRU + THROUGH_CUT (bore) +
-//   POCKET NOT FROM TOP second-side flag; no side-B
-//   groove named, seat unmeasured.
+// - top: DRILL_D20.00_THRU + POCKET_D4.00 +
+//   PROFILE_THRU generic, POCKET ISLAND flag; groove
+//   radii/width/depth/floor, bore land and seal
+//   seat/squeeze unnamed.
+// - bottom: DRILL + PROFILE_THRU + POCKET NOT FROM
+//   TOP second-side flag; no side-B groove named,
+//   seat unmeasured. (A D30 bore reads THROUGH_CUT
+//   top-swallowed by the pocket island; its tabbed
+//   slug extra is base generic behaviour, probed.)
 // - orringgroove config key: unknown-key refusal.
 // A closed circular annular groove (concentric inner/
 // outer full-height walls, flat annular floor, island
@@ -108,7 +110,7 @@ beforeAll(async () => {
     const cx = s.cx ?? 80, cy = s.cy ?? 60;
     const depth = s.depth ?? 4;
     let p = plate();
-    const boreR = s.boreR === undefined ? 15 : s.boreR;
+    const boreR = s.boreR === undefined ? 10 : s.boreR;
     if (boreR) p = cut(p, cylZ(cx, cy, -1, boreR, 20));
     p = cut(p, annulus(
       cx, cy, s.bottom ? -1 : 18 - depth,
@@ -131,7 +133,7 @@ beforeAll(async () => {
     two: () => {
       let p = plate();
       for (const cx of [45, 115]) {
-        p = cut(p, cylZ(cx, 60, -1, 15, 20));
+        p = cut(p, cylZ(cx, 60, -1, 10, 20));
         p = cut(p, annulus(cx, 60, 14, 20, 26, 5));
       }
       return p;
@@ -141,7 +143,7 @@ beforeAll(async () => {
     merged: () => {
       let p = plate();
       for (const cx of [53.5, 106.5]) {
-        p = cut(p, cylZ(cx, 60, -1, 15, 20));
+        p = cut(p, cylZ(cx, 60, -1, 10, 20));
         p = cut(p, annulus(cx, 60, 14, 20, 26, 5));
       }
       return p;
@@ -202,7 +204,7 @@ beforeAll(async () => {
   };
   compound("sheetBottom", [
     load(steps.get("bottomSheetPart")!),
-    kernel.translate(load(steps.get("plain")!), 200, 10, 0),
+    kernel.translate(load(steps.get("plain")!), 180, 10, 0),
   ]);
 }, 180_000);
 
@@ -270,13 +272,13 @@ describe("o-ring groove detection (v428orringgroove)", () => {
   test("default off: base census, groove unnamed generic pocket", async () => {
     const { man } = await classify("top");
     expect(man.layers.map((l) => l.layer)).toEqual([
-      "POCKET_D4.00", "PROFILE_THRU",
+      "DRILL_D20.00_THRU", "POCKET_D4.00", "PROFILE_THRU",
     ]);
     expect(ogLayers(man)).toEqual([]);
     expect(man.flags.some((f) => f.includes("orringgroove"))).toBe(false);
     const bottom = await classify("bottom");
     expect(bottom.man.layers.map((l) => l.layer)).toEqual([
-      "PROFILE_THRU", "THROUGH_CUT",
+      "DRILL_D20.00_THRU", "PROFILE_THRU",
     ]);
     expect(bottom.man.flags.some((f) => f.includes("orringgroove")))
       .toBe(false);
@@ -297,13 +299,13 @@ describe("o-ring groove detection (v428orringgroove)", () => {
     expect(rec.depth_mm).toBeCloseTo(4, 3);
     expect(rec.floor_area_mm2).toBeCloseTo(Math.PI * (26 ** 2 - 20 ** 2), 1);
     expect(rec.edge_land_mm).toBeCloseTo(34, 3);
-    expect(rec.bore_dia_mm).toBeCloseTo(30, 3);
-    expect(rec.bore_land_mm).toBeCloseTo(5, 3);
+    expect(rec.bore_dia_mm).toBeCloseTo(20, 3);
+    expect(rec.bore_land_mm).toBeCloseTo(10, 3);
     expect(rec.tool_dia_mm).toBeCloseTo(4, 3);
     expect(rec.seat).toBeUndefined();
     expect(dxfs.has(dd[0]!.layer)).toBe(true);
     expect(man.layers.some((l) => l.layer === "POCKET_D4.00")).toBe(false);
-    expect(man.layers.some((l) => l.layer === "THROUGH_CUT")).toBe(true);
+    expect(man.layers.some((l) => l.layer === "DRILL_D20.00_THRU")).toBe(true);
     const flag = flagWith(man, "orringgroove_detected")!;
     expect(flag).toContain("6.00");
     expect(flag).toContain("4.00");
@@ -520,7 +522,7 @@ describe("o-ring groove e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "280x190x18",
+      "260x170x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

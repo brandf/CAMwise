@@ -114,6 +114,8 @@ import {
   validateVentSlotRecord,
   foldvgrooveApexDistanceMm,
   ventslotCapsuleDistanceMm,
+  validateOrringGrooveRecord,
+  orringgrooveAnnulusDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -544,6 +546,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.foldvgroove?.edge === "bottom") ||
       (l.operation === "ventslot" &&
         l.est?.ventslot?.edge === "bottom") ||
+      (l.operation === "orringgroove" &&
+        l.est?.orringgroove?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -612,6 +616,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "foldvgroove"
                     : l.operation === "ventslot"
                       ? "ventslot"
+                    : l.operation === "orringgroove"
+                      ? "orringgroove"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -727,6 +733,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom fold V-groove with a V-bit router after the CNC cut (the groove is never cut from side A)"
             : kind === "ventslot"
             ? "hand-cut the bottom vent slot array with a router after the CNC cut (the array is never through-cut from side A)"
+            : kind === "orringgroove"
+            ? "hand-cut the bottom O-ring groove with a router after the CNC cut (the groove is never pocket-cleared from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1995,6 +2003,61 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "orringgroove") {
+        // Bottom O-ring groove (v428orringgroove): the
+        // groove annulus. A hostile record strips by
+        // name — never a guessed groove. Registration/
+        // tab rules mirror the hingecup branch.
+        const checked = validateOrringGrooveRecord(l.est?.orringgroove);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the orringgroove record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed O-ring groove; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.outer_radius_mm;
+        extentFrom = "the groove centre (O-ring groove annulus)";
+        hole = sheet.registration_holes.find((h) =>
+          orringgrooveAnnulusDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the O-ring groove annulus (inner radius ` +
+            `${fmt(rec.inner_radius_mm)} mm outer radius ` +
+            `${fmt(rec.outer_radius_mm)} mm) and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that annulus — the ` +
+            "groove rings would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksOg = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessOg = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (profBb && tabThicksOg.length && thicknessOg !== undefined &&
+            rec.depth_mm >=
+              thicknessOg - Math.min(...tabThicksOg) - 1e-9 &&
+            Math.min(rec.centre_mm[0] - profBb[0], profBb[2] - rec.centre_mm[0],
+              rec.centre_mm[1] - profBb[1], profBb[3] - rec.centre_mm[1]) <
+              rec.outer_radius_mm - 1e-9) {
+          tabWhy =
+            `O-ring groove depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksOg))} mm tab band and the groove annulus ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "pocketscrew") {
         // Bottom pocket-screw (v428pocketscrew): the
         // stepped slot outline. A hostile record strips
@@ -3176,6 +3239,20 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.airflow
               ? `; airflow ratio ${fmt(rec.airflow.ratio)} surplus ${fmt(rec.airflow.surplus_mm2)} mm2 measured`
               : "; airflow unmeasured"),
+        );
+      } else if (kind === "orringgroove") {
+        const rec = l.est.orringgroove!;
+        flagOnce(
+          `[${l.part}] SIDE-B ORRINGGROOVE FLOWN: bottom O-ring groove ` +
+            `centre (${fmt(rec.centre_mm[0])},${fmt(rec.centre_mm[1])}) ` +
+            `inner radius ${fmt(rec.inner_radius_mm)} mm outer radius ` +
+            `${fmt(rec.outer_radius_mm)} mm width ` +
+            `${fmt(rec.groove_width_mm)} mm depth ${fmt(rec.depth_mm)} ` +
+            `mm flies as ${l.layer} in the flipped side-B frame ` +
+            "before the side-B profile, floor/wall surfaces preserved" +
+            (rec.seat
+              ? `; seal seat squeeze ${fmt(rec.seat.squeeze_pct)}% measured`
+              : "; seal seat unmeasured"),
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -4949,7 +5026,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

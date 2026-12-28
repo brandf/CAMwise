@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -805,6 +805,7 @@ const CAMLOCK_KEYS = new Set(["fly", "dia_mm", "cam_dia_mm", "cam_depth_mm", "ca
 const SHELFPIN_KEYS = new Set(["fly", "dia_mm", "pin_dia_mm", "pin_length_mm"]);
 const FOLDVGROOVE_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "fold_angle_deg"]);
 const VENTSLOT_KEYS = new Set(["fly", "dia_mm", "required_open_area_mm2"]);
+const ORRINGGROOVE_KEYS = new Set(["fly", "dia_mm", "ring_cross_section_mm", "ring_inner_dia_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2098,6 +2099,42 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "orringgroove") {
+      // Modeled O-ring groove fly (v428orringgroove):
+      // opt-in only, sibling of ventslot. false = off;
+      // an object must name fly true/false; a config
+      // tool names dia_mm and the recorded ring names
+      // ring_cross_section_mm + ring_inner_dia_mm
+      // together (tool/ring data never invented, a
+      // half-named ring would guess the seat squeeze).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: orringgroove_invalid: 'orringgroove' must be false or an object {fly, dia_mm?, ring_cross_section_mm?, ring_inner_dia_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, ORRINGGROOVE_KEYS, new Set(["fly"]), `${where}: orringgroove`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: orringgroove_fly_invalid: 'orringgroove.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "ring_cross_section_mm", "ring_inner_dia_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: orringgroove_tool_invalid: 'orringgroove.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "tool diameter" : "ring dimension"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+        // A half-named ring is refused by name in
+        // the classifier (orringgroove_not_flown),
+        // where the measured groove is named too.
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3072,6 +3109,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["ventslot"] !== undefined) {
     config.ventslot = validated["ventslot"] as RunConfig["ventslot"];
   }
+  if (validated["orringgroove"] !== undefined) {
+    config.orringgroove =
+      validated["orringgroove"] as RunConfig["orringgroove"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3670,6 +3711,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.ventslot.fly
   ) {
     base.ventslot_fly = { ...prefs.ventslot };
+  }
+  // Modeled O-ring groove fly (v428orringgroove):
+  // same opt-in resolution as ventslot — config file
+  // wins over preferences, absent carries no key.
+  const fileOrringgroove = file?.orringgroove;
+  if (fileOrringgroove !== undefined) {
+    if (fileOrringgroove !== false && fileOrringgroove.fly) {
+      base.orringgroove_fly = { ...fileOrringgroove };
+    }
+  } else if (
+    prefs?.orringgroove !== undefined &&
+    prefs.orringgroove !== false &&
+    prefs.orringgroove.fly
+  ) {
+    base.orringgroove_fly = { ...prefs.orringgroove };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

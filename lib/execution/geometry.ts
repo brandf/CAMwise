@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -370,6 +370,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile vent slot record: the sim
    * fails the layer by this name, never guesses. */
   ventslot_hostile?: string;
+  /** Modeled O-ring groove (v428orringgroove): the
+   * validated measured record on an orringgroove
+   * layer, centre mirrored into the flipped frame for
+   * a bottom groove on side B. The sim declares
+   * exactly the annulus volume as intended removal;
+   * floor/walls/island stay intended material. */
+  orringgroove?: OrringGrooveRecord;
+  /** Present-but-hostile O-ring groove record: the
+   * sim fails the layer by this name, never guesses. */
+  orringgroove_hostile?: string;
   /** Present-but-hostile fluting record: the sim
    * fails the layer by this name, never guesses. */
   fluting_hostile?: string;
@@ -802,7 +812,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "rabbet" || jl.operation === "dado" || jl.operation === "mortise" || jl.operation === "tenon" || jl.operation === "biscuit" || jl.operation === "pocketscrew" || jl.operation === "hingecup" || jl.operation === "camlock" || jl.operation === "shelfpin" || jl.operation === "ventslot" || jl.operation === "foldvgroove" || jl.operation === "bridle") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "rabbet" || jl.operation === "dado" || jl.operation === "mortise" || jl.operation === "tenon" || jl.operation === "biscuit" || jl.operation === "pocketscrew" || jl.operation === "hingecup" || jl.operation === "camlock" || jl.operation === "shelfpin" || jl.operation === "ventslot" || jl.operation === "orringgroove" || jl.operation === "foldvgroove" || jl.operation === "bridle") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -891,6 +901,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       shelfpin?: unknown;
       foldvgroove?: unknown;
       ventslot?: unknown;
+      orringgroove?: unknown;
       ogee?: unknown;
       cove?: unknown;
       bead?: unknown;
@@ -2183,6 +2194,57 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         ventslotRec = checked.record;
       }
     }
+    // O-ring groove validation (v428orringgroove):
+    // same form as ventslot above — shared record
+    // validation plus layer depths/diameter, edge/
+    // setup pairing, bottom record mirrored into the
+    // flipped frame; hostile stands as
+    // orringgroove_hostile so the sim fails by name.
+    let orringgrooveRec: OrringGrooveRecord | undefined;
+    let orringgrooveHostile: string | undefined;
+    if (jl.operation === "orringgroove") {
+      const checked = validateOrringGrooveRecord(est?.orringgroove);
+      if ("error" in checked) {
+        orringgrooveHostile = `orringgroove_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
+        orringgrooveHostile =
+          `orringgroove_record_missing: orringgroove layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `depth ${checked.record.depth_mm} mm — refusing to ` +
+          "declare a guessed O-ring groove";
+      } else if (Math.abs((typeof jl.diameter === "number" ? jl.diameter : -1) - 2 * checked.record.outer_radius_mm) > 0.05) {
+        orringgrooveHostile =
+          `orringgroove_record_missing: orringgroove layer diameter ${jl.diameter} mm ` +
+          `does not match the record outer dia ` +
+          `${(2 * checked.record.outer_radius_mm).toFixed(2)} mm — refusing to declare ` +
+          "a guessed O-ring groove";
+      } else if ((checked.record.edge === "bottom") !==
+          (side === "B")) {
+        orringgrooveHostile =
+          `orringgroove_record_missing: orringgroove layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom O-ring groove flies only in the ` +
+          "side-B flip setup and a top groove only from side A; " +
+          "refusing to declare a groove in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        orringgrooveHostile =
+          "orringgroove_record_missing: bottom O-ring groove layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        orringgrooveRec = {
+          ...checked.record,
+          centre_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.centre_mm[0],
+            checked.record.centre_mm[1],
+          ),
+        };
+      } else {
+        orringgrooveRec = checked.record;
+      }
+    }
     // Ogee validation (v428ogeeedge): same form as
     // fluting above — shared record validation plus
     // layer depths, edge/setup pairing, bottom record
@@ -3238,6 +3300,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(foldvgrooveHostile ? { foldvgroove_hostile: foldvgrooveHostile } : {}),
       ...(ventslotRec ? { ventslot: ventslotRec } : {}),
       ...(ventslotHostile ? { ventslot_hostile: ventslotHostile } : {}),
+      ...(orringgrooveRec ? { orringgroove: orringgrooveRec } : {}),
+      ...(orringgrooveHostile ? { orringgroove_hostile: orringgrooveHostile } : {}),
       ...(ogeeRec ? { ogee: ogeeRec } : {}),
       ...(ogeeHostile ? { ogee_hostile: ogeeHostile } : {}),
       ...(coveRec ? { cove: coveRec } : {}),

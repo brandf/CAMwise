@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3446,6 +3446,106 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                 ? `; airflow ratio ${rec.airflow.ratio} surplus ${rec.airflow.surplus_mm2} mm2 measured against recorded required open area ${rec.airflow.required_open_area_mm2} mm2`
                 : "; airflow unmeasured");
           }
+        } else if (op === "orringgroove") {
+          // Flown O-ring groove (v428orringgroove): the
+          // intended annulus is declared in sim_validate
+          // from the validated record — never the moves.
+          // Here the recorded tool is checked against
+          // the toolpaths, mean-radius probes must read
+          // the groove floor, and island/outside land
+          // probes must still read the opening face (the
+          // seal lands survive). A missing/hostile
+          // record or wrong tool (ball-nose substituted)
+          // fails by name.
+          const rec = jl.orringgroove;
+          const ogEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = ogEntry ? tools.get(ogEntry.tool_id) : undefined;
+          if (jl.orringgroove_hostile || !rec) {
+            fail("orringgroove_record_missing",
+              `orringgroove layer ${jl.layer}: ${jl.orringgroove_hostile ?? "no usable est.orringgroove record"} — refusing to declare a guessed O-ring groove; re-plan from the STEP`);
+          } else if (!ogEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("orringgroove_tool_mismatch",
+              `layer ${jl.layer} orringgroove record names a tool dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = ogEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            for (let i = 0; i < 8; i++) {
+              const a = (i / 8) * 2 * Math.PI;
+              const px = rec.centre_mm[0] + rec.mean_radius_mm * Math.cos(a);
+              const py = rec.centre_mm[1] + rec.mean_radius_mm * Math.sin(a);
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected groove floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            const islandR = rec.bore_dia_mm !== undefined
+              ? (rec.bore_dia_mm / 2 + rec.inner_radius_mm) / 2
+              : rec.inner_radius_mm / 2;
+            const landProbes: [number, number][] = [
+              [rec.centre_mm[0] + islandR, rec.centre_mm[1]],
+              [rec.centre_mm[0] + rec.outer_radius_mm +
+                Math.min(2, Math.max(0.5, rec.edge_land_mm / 2)),
+                rec.centre_mm[1]],
+            ];
+            for (const [px, py] of landProbes) {
+              const wh = heightAt(grid, px, py);
+              res.probes++;
+              if (wh < zOpening - tol) {
+                res.failed++;
+                if (zOpening - wh > res.worst_mm) res.worst_mm = zOpening - wh;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed land probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected land top=${zOpening.toFixed(2)} sim h=${wh.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: groove depth inside the
+            // declared annulus (exactly the validated
+            // record, never the moves) — a pass cutting
+            // a land/wall reads gouge against it.
+            {
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const minX = rec.centre_mm[0] - rec.outer_radius_mm;
+              const maxX = rec.centre_mm[0] + rec.outer_radius_mm;
+              const minY = rec.centre_mm[1] - rec.outer_radius_mm;
+              const maxY = rec.centre_mm[1] + rec.outer_radius_mm;
+              const i0 = Math.max(0, Math.floor(
+                (minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!orringgrooveVoidContainsMm(rec, gx, gy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zFloor < F[idx]!) F[idx] = zFloor;
+                }
+              }
+            }
+            res.note =
+              `orringgroove: centre (${rec.centre_mm[0]},${rec.centre_mm[1]}) ` +
+              `inner radius ${rec.inner_radius_mm} mm outer radius ` +
+              `${rec.outer_radius_mm} mm width ${rec.groove_width_mm} mm ` +
+              `depth ${rec.depth_mm} mm declared exactly from the ` +
+              `validated record; floor/wall/island surfaces preserved ` +
+              `in sim stock` +
+              (rec.seat
+                ? `; seal seat squeeze ${rec.seat.squeeze_pct}% width clearance ${rec.seat.width_clearance_mm} mm stretch ${rec.seat.stretch_pct}% measured against recorded ring cross-section ${rec.seat.ring_cross_section_mm} mm inner dia ${rec.seat.ring_inner_dia_mm} mm`
+                : "; seal seat unmeasured");
+          }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended
           // S-curve volume is declared in sim_validate
@@ -6149,6 +6249,30 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           // loop wall, so its band is boundary, not gouge.
           // Only the validated record declares walls; a
           // hostile record declares nothing.
+          // O-ring groove walls are design walls too
+          // (v428orringgroove): the layer loop is the
+          // outer circle, but the inner wall is equally
+          // a cut boundary — chord-sampled ring moves
+          // disagree with it by a sagitta exactly as at
+          // a loop wall, so its band is boundary, not
+          // gouge. Only the validated record declares
+          // walls; a hostile record declares nothing.
+          if (jl.operation === "orringgroove" && jl.orringgroove) {
+            for (const rr of [
+              jl.orringgroove.inner_radius_mm,
+              jl.orringgroove.outer_radius_mm,
+            ]) {
+              const pts: Pt[] = [];
+              for (let k = 0; k <= 72; k++) {
+                const a = (k / 72) * 2 * Math.PI;
+                pts.push({
+                  x: jl.orringgroove.centre_mm[0] + rr * Math.cos(a),
+                  y: jl.orringgroove.centre_mm[1] + rr * Math.sin(a),
+                });
+              }
+              pushWall(pts);
+            }
+          }
           if (jl.operation === "engraving" && jl.engraving) {
             const halfW = jl.engraving.width_mm / 2;
             for (const stroke of jl.engraving.strokes) {

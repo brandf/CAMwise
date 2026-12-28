@@ -545,6 +545,30 @@ export interface VentslotFlyConfig {
   required_open_area_mm2?: number;
 }
 
+/** Modeled O-ring groove fly (v428orringgroove):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the groove reads as a generic
+ * pocket / second-side pocket, seal seat unmeasured).
+ * fly=true asks the classifier to measure the modeled
+ * annular groove (centre, inner/outer radii, width/
+ * depth, floor area, edge/bore lands, face) from the
+ * solid and fly it before profile with a recorded
+ * endmill no wider than the groove width: name it
+ * here (dia_mm) or record endmills in the tool crib
+ * (largest fitting). Optional ring_cross_section_mm +
+ * ring_inner_dia_mm (both together) record the O-ring
+ * so squeeze/width clearance/stretch are measured;
+ * absent, seat is named unmeasured. Tool/ring data is
+ * NEVER invented; no squeeze/crush/interference/
+ * over-stretch / no matching tool names
+ * orringgroove_not_flown and census artifacts stand. */
+export interface OrringgrooveFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  ring_cross_section_mm?: number;
+  ring_inner_dia_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1321,6 +1345,12 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies with
    * a config/crib endmill no wider than the slot. */
   ventslot?: VentslotFlyConfig | false;
+  /** Modeled O-ring groove fly opt-in
+   * (v428orringgroove): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib endmill no wider than
+   * the groove width. */
+  orringgroove?: OrringgrooveFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1682,6 +1712,10 @@ export interface RunConfig {
   /** Modeled vent slot fly opt-in (v428ventslot),
    * same shape as Preferences.ventslot. */
   ventslot?: VentslotFlyConfig | false;
+  /** Modeled O-ring groove fly opt-in
+   * (v428orringgroove), same shape as
+   * Preferences.orringgroove. */
+  orringgroove?: OrringgrooveFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1913,6 +1947,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   ventslot_fly?: VentslotFlyConfig;
+  /** Modeled O-ring groove fly (v428orringgroove):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  orringgroove_fly?: OrringgrooveFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

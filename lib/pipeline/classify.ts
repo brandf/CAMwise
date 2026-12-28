@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -370,6 +370,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config ventslot in classifySolids. */
   ventslotFly?: VentslotFlyConfig | null;
+  /** Modeled O-ring groove fly (v428orringgroove):
+   * the opt-in config when fly=true, null/absent =
+   * off and classification byte-identical. Resolved
+   * from config orringgroove in classifySolids. */
+  orringgrooveFly?: OrringgrooveFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -19842,6 +19847,439 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled O-ring groove (v428orringgroove):
+  // opt-in only (config orringgroove.fly=true; default
+  // off byte-identical). An O-ring groove is a closed
+  // circular annular groove (concentric inner/outer
+  // full-height cylindrical walls, flat annular floor,
+  // island face at the opening plane) around a bore or
+  // on a face. Census reads it as a generic POCKET +
+  // island flag (top, bore swallowed) or a second-side
+  // pocket flag (bottom), radii/width/depth/lands/seat
+  // unnamed — here centre/inner+outer radii/width/
+  // depth/floor area/edge+bore lands and face are
+  // MEASURED from the solid faces and the groove flown
+  // before profile only with a recorded config/crib
+  // endmill no wider than the groove width (concentric
+  // clearing rings; tool/ring data never invented,
+  // ball-nose/wider refused); the bore stands as its
+  // measured through-cut/drill artifact. Seal squeeze/
+  // width clearance/stretch are measured against
+  // recorded ring dims; else named unmeasured. A
+  // bottom groove flies only side-B in a ready flip.
+  // No tool / tool wider than groove / no squeeze,
+  // crush, width interference or over-stretch /
+  // merged, partial or eccentric groove / neighbour
+  // or profile-edge/bore land are named
+  // orringgroove_not_flown / orringgroove_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. Width 2.5..14, depth
+  // 1.2..9 and width >= 0.75x depth distinguishes it
+  // from a generic annular pocket, a counterbore (its
+  // inner wall continues below the floor to the bore,
+  // no island face — skipped, control stands), a plain
+  // bore/pocket and fluting: those keep their
+  // ownership, never double-flown.
+  interface OrringgrooveDetection {
+    layerName: string;
+    record: OrringGrooveRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const orringgrooveDetections: OrringgrooveDetection[] = [];
+  if (opts.orringgrooveFly?.fly) {
+    const ogCfg = opts.orringgrooveFly;
+    const ogTol = 0.06;
+    const ogRemedy =
+      "remedy: record an endmill no wider than the groove width " +
+      "(config orringgroove.dia_mm, or an EM<dia> endmill in the " +
+      "tool crib), record the ring dims " +
+      "(orringgroove.ring_cross_section_mm/" +
+      "ring_inner_dia_mm), remodel the groove/ring seat, or " +
+      "hand-cut the O-ring groove after the CNC cut";
+    interface OrringgrooveCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      inner: number; outer: number;
+      width: number; depth: number;
+      floorZ: number; openingZ: number;
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const ogCands: OrringgrooveCand[] = [];
+    const ogProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const circ = wireIsSingleCircle(kernel, f.outer);
+      if (!circ) continue;
+      if (!f.inners.length) continue;
+      const innerCircs = f.inners
+        .map((w) => wireIsSingleCircle(kernel, w));
+      if (innerCircs.some((c) => !c)) continue;
+      const inners = (innerCircs as { cx: number; cy: number; r: number }[])
+        .slice().sort((a, b) => b.r - a.r);
+      const innerCirc = inners[0]!;
+      const outer = pyRound(circ.r, 3);
+      const inner = pyRound(innerCirc.r, 3);
+      const width = pyRound(outer - inner, 3);
+      if (!(width >= 1.5 && width <= 20) || !(inner >= 5) ||
+          !(outer <= 110)) continue;
+      const top = f.normal.z > 0;
+      const depth = pyRound(top ? zmax - f.z : f.z - zmin, 3);
+      if (!(depth >= 0.5) || depth >= (zmax - zmin) - 0.5) continue;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height inner+outer walls floor -> opening:
+      // the closed-groove proof. An inner wall that
+      // continues past the floor away from the opening
+      // is a counterbore bore wall — not a groove,
+      // skipped silently (control stands). A
+      // partial-height wall is a stepped groove,
+      // ambiguous and named.
+      const wallState = (
+        ccx: number, ccy: number, rr: number,
+      ): "full" | "partial" | "beyond" | "none" => {
+        let state: "full" | "partial" | "beyond" | "none" = "none";
+        for (const c of cylZ) {
+          if (Math.abs(c.cx - ccx) > ogTol ||
+              Math.abs(c.cy - ccy) > ogTol ||
+              Math.abs(c.r - rr) > 0.05) continue;
+          const beyond = top
+            ? c.z0 < f.z - ogTol
+            : c.z1 > f.z + ogTol;
+          if (beyond && !(Math.abs(c.z0 - zLo) <= ogTol &&
+              Math.abs(c.z1 - zHi) <= ogTol)) {
+            if (state === "none") state = "beyond";
+            continue;
+          }
+          if (c.z0 < zLo - ogTol || c.z1 > zHi + ogTol) continue;
+          if (Math.abs(c.z0 - zLo) <= ogTol &&
+              Math.abs(c.z1 - zHi) <= ogTol) return "full";
+          if (c.z1 - c.z0 >= 0.3) state = "partial";
+        }
+        return state;
+      };
+      const outerWall = wallState(circ.cx, circ.cy, circ.r);
+      const innerWall = wallState(innerCirc.cx, innerCirc.cy, innerCirc.r);
+      if (innerWall === "beyond" && outerWall === "full") continue;
+      if (outerWall === "none" && innerWall === "none") continue;
+      const cand: OrringgrooveCand = {
+        edge: top ? "top" : "bottom",
+        cx: pyRound(circ.cx, 3) + 0, cy: pyRound(circ.cy, 3) + 0,
+        inner, outer, width, depth,
+        floorZ: f.z, openingZ,
+      };
+      const eccentric = Math.hypot(
+        innerCirc.cx - circ.cx, innerCirc.cy - circ.cy);
+      if (inners.length > 1) {
+        cand.refusal =
+          `partial groove: the groove floor carries ` +
+          `${inners.length} inner wires (a hole/step through ` +
+          `the annular floor) — ambiguous O-ring groove, no ` +
+          `orringgroove layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (eccentric > 0.25) {
+        cand.refusal =
+          `eccentric groove: the inner wall centre is offset ` +
+          `${fmt(eccentric)} mm from the outer wall centre — ` +
+          `the groove width is not uniform and the ring would ` +
+          `not seat concentric; ambiguous O-ring groove, no ` +
+          `orringgroove layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (outerWall !== "full" || innerWall !== "full") {
+        cand.refusal =
+          `partial stepped groove: the groove walls are ` +
+          `partial-height (outer ${outerWall}, inner ` +
+          `${innerWall} — the annular floor steps) — ambiguous ` +
+          `O-ring groove, no orringgroove layer proposed ` +
+          `(named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (Math.abs(
+          f.area - Math.PI * (circ.r ** 2 - innerCirc.r ** 2)) >
+          Math.max(0.05, Math.PI * (circ.r ** 2 - innerCirc.r ** 2) * 0.002)) {
+        continue;
+      }
+      ogCands.push(cand);
+    }
+    for (const cand of ogCands) {
+      const measured =
+        `${cand.edge} O-ring groove centre (${fmt(cand.cx)},${fmt(cand.cy)}) ` +
+        `inner radius ${fmt(cand.inner)} mm outer radius ` +
+        `${fmt(cand.outer)} mm width ${fmt(cand.width)} mm depth ` +
+        `${fmt(cand.depth)} mm floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "orringgroove_ambiguous" : "orringgroove_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${ogRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      const merged = ogCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        Math.hypot(o.cx - cand.cx, o.cy - cand.cy) -
+          (o.outer + cand.outer) < ORRINGGROOVE_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged grooves: land to the neighbour O-ring groove ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${ORRINGGROOVE_MIN_LAND_MM} mm minimum — the ` +
+            `groove walls would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Concentric bore inside the island: the largest
+      // concentric wall inside the inner radius that
+      // opens on the opening face. Its land to the
+      // groove inner wall is part of the seal design.
+      let boreDia: number | undefined;
+      for (const c of cylZ) {
+        if (Math.abs(c.cx - cand.cx) > ogTol ||
+            Math.abs(c.cy - cand.cy) > ogTol) continue;
+        if (!(c.r >= 2) || c.r >= cand.inner - 0.1) continue;
+        const opens = cand.edge === "top"
+          ? Math.abs(c.z1 - zmax) <= ogTol
+          : Math.abs(c.z0 - zmin) <= ogTol;
+        if (!opens) continue;
+        if (boreDia === undefined || 2 * c.r > boreDia) {
+          boreDia = pyRound(2 * c.r, 3);
+        }
+      }
+      // Neighbour hole land to either groove wall.
+      const zLo = Math.min(cand.floorZ, cand.openingZ);
+      const zHi = Math.max(cand.floorZ, cand.openingZ);
+      const neighbourHole = holes.find((h) => {
+        if (boreDia !== undefined &&
+            Math.hypot(h.cx - cand.cx, h.cy - cand.cy) <= ogTol &&
+            Math.abs(h.dia - boreDia) <= 0.1) return false;
+        if (h.z1 < zLo - ogTol || h.z0 > zHi + ogTol) return false;
+        const d = Math.hypot(h.cx - cand.cx, h.cy - cand.cy);
+        const hr = h.dia / 2;
+        const gap = d + hr <= cand.inner
+          ? cand.inner - (d + hr)
+          : d - hr >= cand.outer
+            ? (d - hr) - cand.outer
+            : -1;
+        return gap < ORRINGGROOVE_MIN_LAND_MM - 0.01;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the groove wall is below ` +
+            `${ORRINGGROOVE_MIN_LAND_MM} mm — the clearing rings ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the groove width.
+      let ogTool: { dia: number; source: string } | null = null;
+      if (ogCfg.dia_mm !== undefined) {
+        ogTool = { dia: ogCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.width + ORRINGGROOVE_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          ogTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!ogTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the groove width: " +
+            "config names no dia_mm and the tool crib records no " +
+            "fitting endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded ring: seat squeeze/clearance/stretch
+      // measured, or a half-named ring refused by name
+      // (the shared validator owns the arithmetic).
+      const hasCs = ogCfg.ring_cross_section_mm !== undefined;
+      const hasId = ogCfg.ring_inner_dia_mm !== undefined;
+      if (hasCs !== hasId) {
+        notFlown(
+          `partial recorded ring dims: only ` +
+            `${hasCs ? "ring_cross_section_mm" : "ring_inner_dia_mm"} ` +
+            `is recorded — the seat squeeze/stretch cannot be ` +
+            `measured against a half-named ring (named, not guessed)`,
+        );
+        continue;
+      }
+      let seat: OrringGrooveRecord["seat"];
+      if (hasCs && hasId) {
+        const cs = ogCfg.ring_cross_section_mm!;
+        const ringId = ogCfg.ring_inner_dia_mm!;
+        const mean = (cand.inner + cand.outer) / 2;
+        seat = {
+          ring_cross_section_mm: cs,
+          ring_inner_dia_mm: ringId,
+          squeeze_pct: pyRound(((cs - cand.depth) / cs) * 100, 3),
+          width_clearance_mm: pyRound(cand.width - cs, 3),
+          stretch_pct: pyRound(
+            ((2 * mean - (ringId + cs)) / (ringId + cs)) * 100, 3),
+        };
+      }
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the groove edge land " +
+            "against — the seal position is part of the design",
+        );
+        continue;
+      }
+      const edgeLand = pyRound(
+        ogProfileDist(cand.cx, cand.cy) - cand.outer, 3);
+      const record: OrringGrooveRecord = {
+        centre_mm: [cand.cx, cand.cy],
+        inner_radius_mm: cand.inner,
+        outer_radius_mm: cand.outer,
+        mean_radius_mm: pyRound((cand.inner + cand.outer) / 2, 3),
+        groove_width_mm: cand.width,
+        depth_mm: cand.depth,
+        floor_area_mm2: pyRound(
+          Math.PI * (cand.outer ** 2 - cand.inner ** 2), 3),
+        edge_land_mm: edgeLand,
+        ...(boreDia !== undefined
+          ? {
+              bore_dia_mm: boreDia,
+              bore_land_mm: pyRound(cand.inner - boreDia / 2, 3),
+            }
+          : {}),
+        tool_dia_mm: ogTool.dia,
+        tool_source: ogTool.source,
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(seat ? { seat } : {}),
+      };
+      const validated = validateOrringGrooveRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      // Consume census artifacts: the generic pocket
+      // (top — removed, not suppressed, so the bore
+      // inner wire stands as its through cut) / the
+      // second-side pocket feature + flag (bottom) this
+      // groove explains.
+      if (cand.edge === "top") {
+        for (let i = pockets.length - 1; i >= 0; i--) {
+          const p = pockets[i]!;
+          if (Math.abs(p.z - cand.floorZ) <= ogTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            pockets.splice(i, 1);
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= ogTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const ogBase =
+        `ORRINGGROOVE${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_D${fmt(2 * cand.outer)}_W${fmt(cand.width)}` +
+        `_DEPTH${fmt(cand.depth)}`;
+      const ogSame = orringgrooveDetections.filter(
+        (d) => d.layerName === ogBase ||
+          d.layerName.startsWith(`${ogBase}_`)).length;
+      const layerName = ogSame === 0 ? ogBase : `${ogBase}_${ogSame + 1}`;
+      const poly: Pt[] = Array.from({ length: 72 }, (_, i) => {
+        const a = (i / 72) * 2 * Math.PI;
+        return {
+          x: cand.cx + cand.outer * Math.cos(a),
+          y: cand.cy + cand.outer * Math.sin(a),
+        };
+      });
+      orringgrooveDetections.push({
+        layerName, record,
+        segs: [{
+          kind: "circle" as const,
+          c: { x: cand.cx, y: cand.cy },
+          r: cand.outer,
+        }],
+        poly,
+        bbox: [
+          cand.cx - cand.outer, cand.cy - cand.outer,
+          cand.cx + cand.outer, cand.cy + cand.outer,
+        ],
+      });
+      const rings = orringgrooveRingRadiiMm(record).length;
+      flags.push(
+        `orringgroove_detected: ${layerName} ${measured} ` +
+          `mean radius ${fmt(record.mean_radius_mm)} mm floor area ` +
+          `${fmt(record.floor_area_mm2)} mm2 edge land ` +
+          `${fmt(edgeLand)} mm` +
+          (boreDia !== undefined
+            ? ` bore D${fmt(boreDia)} bore land ` +
+              `${fmt(record.bore_land_mm!)} mm`
+            : ` face groove, no bore`) +
+          ` — flies ${rings} concentric clearing ring` +
+          `${rings === 1 ? "" : "s"} at depth ${fmt(cand.depth)} mm ` +
+          `with the recorded endmill dia ${fmt(ogTool.dia)} mm from ` +
+          `${ogTool.source} before the profile, floor/wall ` +
+          `surfaces preserved; the bore stands as its measured ` +
+          `artifact` +
+          (seat
+            ? `; seal seat squeeze ${fmt(seat.squeeze_pct)}% width ` +
+              `clearance ${fmt(seat.width_clearance_mm)} mm stretch ` +
+              `${fmt(seat.stretch_pct)}% measured against recorded ` +
+              `ring cross-section ${fmt(seat.ring_cross_section_mm)} ` +
+              `mm inner dia ${fmt(seat.ring_inner_dia_mm)} mm`
+            : `; seal seat unmeasured in this part ` +
+              `(measured only against recorded ring dims)`) +
+          (cand.edge === "bottom"
+            ? `; bottom O-ring groove flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -34933,6 +35371,17 @@ async function classifySolid(
         ventslotVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // O-ring groove opening (v428orringgroove): a top
+    // inner wire wholly within a flown groove annulus
+    // is the groove opening, not a through slot. The
+    // bore wire inside the island is not in the
+    // annulus and stands as its through cut.
+    if (orringgrooveDetections.length && poly.every((q) =>
+      orringgrooveDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        orringgrooveVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -35084,6 +35533,16 @@ async function classifySolid(
       ventslotDetections.some((det) =>
         det.record.edge === "bottom" &&
         ventslotVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom O-ring groove opening
+    // (v428orringgroove): a bottom inner wire wholly
+    // within a flown bottom groove annulus is the
+    // groove opening, never a recovered through cut.
+    if (orringgrooveDetections.length && poly.every((q) =>
+      orringgrooveDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        orringgrooveVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -42692,6 +43151,48 @@ async function classifySolid(
     layer.est.loop_count = rec.centres_mm.length;
   }
 
+  // O-ring groove layers (v428orringgroove): outer
+  // groove circle + groove centre; the generator
+  // flies the recorded endmill in concentric clearing
+  // rings at measured depth before the profile — a
+  // bottom layer mirrored in the side-B flip setup.
+  // Each groove is its own layer (the record carries
+  // the absolute centre).
+  for (const det of orringgrooveDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "orringgroove",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [rec.centre_mm[0], rec.centre_mm[1]],
+        diameter: pyRound(2 * rec.outer_radius_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: pyRound(rec.floor_area_mm2, 3),
+          min_width_mm: pyRound(rec.groove_width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: pyRound(
+            2 * Math.PI * (rec.inner_radius_mm + rec.outer_radius_mm), 3),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          orringgroove: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = [[rec.centre_mm[0], rec.centre_mm[1]]];
+    layer.est.loop_count = 1;
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -44797,6 +45298,7 @@ export async function classifySolids(
     shelfpinFly: opts.shelfpinFly ?? config.shelfpin_fly ?? null,
     foldvgrooveFly: opts.foldvgrooveFly ?? config.foldvgroove_fly ?? null,
     ventslotFly: opts.ventslotFly ?? config.ventslot_fly ?? null,
+    orringgrooveFly: opts.orringgrooveFly ?? config.orringgroove_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
