@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3340,6 +3340,111 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.fold_angle_deg !== undefined
                 ? `; fold clearance ${rec.fold_clearance_deg} deg measured against recorded fold angle ${rec.fold_angle_deg} deg`
                 : "; fold clearance unmeasured");
+          }
+        } else if (op === "ventslot") {
+          // Flown vent slot array (v428ventslot): the
+          // intended slot capsules are declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded tool is
+          // checked against the toolpaths, probes at
+          // each slot centre/end centre must read
+          // cleared through, and land probes midway
+          // between adjacent slots must still read the
+          // opening face (the lands survive). A
+          // missing/hostile record or wrong tool
+          // (ball-nose substituted) fails by name.
+          const rec = jl.ventslot;
+          const vsEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = vsEntry ? tools.get(vsEntry.tool_id) : undefined;
+          if (jl.ventslot_hostile || !rec) {
+            fail("ventslot_record_missing",
+              `ventslot layer ${jl.layer}: ${jl.ventslot_hostile ?? "no usable est.ventslot record"} — refusing to declare a guessed vent array; re-plan from the STEP`);
+          } else if (!vsEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("ventslot_tool_mismatch",
+              `layer ${jl.layer} ventslot record names a tool dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = vsEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            for (const centre of rec.centres_mm) {
+              const probes: [number, number][] = [
+                centre,
+                ...ventslotEndCentresMm(rec, centre),
+              ];
+              for (const [px, py] of probes) {
+                const h = heightAt(grid, px, py);
+                res.probes++;
+                if (h > zFloor + tol) {
+                  res.failed++;
+                  if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                  if (process.env.SIM_VERIFY_DEBUG) {
+                    console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected through floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                  }
+                }
+              }
+            }
+            for (let i = 1; i < rec.centres_mm.length; i++) {
+              const a = rec.centres_mm[i - 1]!;
+              const b = rec.centres_mm[i]!;
+              const px = (a[0] + b[0]) / 2;
+              const py = (a[1] + b[1]) / 2;
+              const wh = heightAt(grid, px, py);
+              res.probes++;
+              if (wh < zOpening - tol) {
+                res.failed++;
+                if (zOpening - wh > res.worst_mm) res.worst_mm = zOpening - wh;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed land probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected land top=${zOpening.toFixed(2)} sim h=${wh.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: through inside the
+            // declared capsules (exactly the validated
+            // record, never the moves) — a pass cutting
+            // a land/wall reads gouge against it.
+            {
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const halfL = rec.slot_length_mm / 2;
+              const halfW = rec.slot_width_mm / 2;
+              const minX = Math.min(...rec.centres_mm.map(([x]) => x)) -
+                (rec.orientation === "x" ? halfL : halfW);
+              const maxX = Math.max(...rec.centres_mm.map(([x]) => x)) +
+                (rec.orientation === "x" ? halfL : halfW);
+              const minY = Math.min(...rec.centres_mm.map(([, y]) => y)) -
+                (rec.orientation === "x" ? halfW : halfL);
+              const maxY = Math.max(...rec.centres_mm.map(([, y]) => y)) +
+                (rec.orientation === "x" ? halfW : halfL);
+              const i0 = Math.max(0, Math.floor(
+                (minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!ventslotVoidContainsMm(rec, gx, gy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zFloor < F[idx]!) F[idx] = zFloor;
+                }
+              }
+            }
+            res.note =
+              `ventslot: ${rec.centres_mm.length} slots ` +
+              `${rec.slot_length_mm}x${rec.slot_width_mm} mm ` +
+              `depth ${rec.depth_mm} mm pitch ${rec.pitch_mm} mm ` +
+              `land ${rec.land_mm} mm open area ${rec.open_area_mm2} mm2 ` +
+              `declared exactly from the validated record; ` +
+              `lands/wall surfaces preserved in sim stock` +
+              (rec.airflow
+                ? `; airflow ratio ${rec.airflow.ratio} surplus ${rec.airflow.surplus_mm2} mm2 measured against recorded required open area ${rec.airflow.required_open_area_mm2} mm2`
+                : "; airflow unmeasured");
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

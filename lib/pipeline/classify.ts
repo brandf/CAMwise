@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -365,6 +365,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * foldvgroove in classifySolids. */
   foldvgrooveFly?: FoldvgrooveFlyConfig | null;
+  /** Modeled vent slot fly (v428ventslot): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config ventslot in classifySolids. */
+  ventslotFly?: VentslotFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -19377,6 +19382,466 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled ventilation slot array
+  // (v428ventslot): opt-in only (config
+  // ventslot.fly=true; default off byte-identical). A
+  // vent array is a uniform array of >= 3 equal oblong
+  // through slots (capsules) on a straight axis-aligned
+  // pitch line. Census reads it as a generic
+  // THROUGH_CUT (top) or loses it in a recess pocket
+  // (bottom flush opening), pitch/land/open area
+  // unnamed — here centres/length/width/depth, pitch/
+  // dev/alignment, land/edge land, open area + panel
+  // ratio and face are MEASURED from the solid capsule
+  // wires and the array flown before profile only with
+  // a recorded config/crib endmill no wider than the
+  // slot (tool/requirement data never invented,
+  // ball-nose/wider refused). Airflow is measured
+  // against a recorded required open area; else named
+  // unmeasured. A bottom array (flush bottom opening,
+  // top opening recessed) flies only side-B in a ready
+  // flip. No tool / tool mismatch / insufficient
+  // airflow / merged or partial array / pitch or
+  // alignment mismatch / neighbour or profile-edge land
+  // are named ventslot_not_flown / ventslot_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. Width 4..16, length 24..140
+  // (>= 2x width), >= 3 slots, uniform pitch
+  // distinguishes it from a generic slot/pocket
+  // (single/two/rectangular/blind), a keyhole and a
+  // dado groove: those keep their ownership, never
+  // double-flown. Diagonal slots are not claimed.
+  interface VentslotDetection {
+    layerName: string;
+    record: VentSlotRecord;
+    segs: ClassSeg[];
+    bbox: [number, number, number, number];
+  }
+  const ventslotDetections: VentslotDetection[] = [];
+  if (opts.ventslotFly?.fly) {
+    const vsCfg = opts.ventslotFly;
+    const vsRemedy =
+      "remedy: record an endmill no wider than the slot " +
+      "(config ventslot.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the airflow requirement " +
+      "(ventslot.required_open_area_mm2), remodel the " +
+      "array uniform/aligned with surviving lands, or hand-cut " +
+      "the vent array after the CNC cut";
+    interface VentCap {
+      centre: [number, number];
+      orientation: "x" | "y";
+      length: number;
+      width: number;
+      segs: ClassSeg[];
+    }
+    const parseCapsule = (w: ShapeHandle): VentCap | null => {
+      const segs = wireSegments(kernel, w);
+      const arcs = segs.filter((s) => s.kind === "arc") as
+        Extract<ClassSeg, { kind: "arc" }>[];
+      const lines = segs.filter((s) => s.kind === "line");
+      // A semicircle may arrive seam-split into two arcs:
+      // exactly two distinct arc centres, two lines.
+      if (arcs.length < 2 || lines.length !== 2 ||
+          segs.length !== arcs.length + 2) return null;
+      const arcCentres: typeof arcs = [];
+      for (const a of arcs) {
+        if (!arcCentres.some((c) =>
+          Math.abs(c.c.x - a.c.x) < 0.05 &&
+          Math.abs(c.c.y - a.c.y) < 0.05)) arcCentres.push(a);
+      }
+      if (arcCentres.length !== 2) return null;
+      const [a1, a2] = arcCentres;
+      if (arcs.some((a) => Math.abs(a.r - a1!.r) > 0.05)) return null;
+      const width = 2 * a1!.r;
+      const dx = a2!.c.x - a1!.c.x;
+      const dy = a2!.c.y - a1!.c.y;
+      const centreDist = Math.hypot(dx, dy);
+      const length = centreDist + width;
+      if (!(width >= 3 && width <= 20) ||
+          !(length >= 18 && length <= 150) ||
+          centreDist < width * 0.5) return null;
+      const orientation = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+      const offAxis = orientation === "x" ? Math.abs(dy) : Math.abs(dx);
+      if (offAxis > 0.1) return null;
+      for (const l of lines as Extract<ClassSeg, { kind: "line" }>[]) {
+        const ll = Math.hypot(l.p2.x - l.p1.x, l.p2.y - l.p1.y);
+        if (Math.abs(ll - centreDist) > 0.15) return null;
+      }
+      return {
+        centre: [
+          pyRound((a1!.c.x + a2!.c.x) / 2, 3) + 0,
+          pyRound((a1!.c.y + a2!.c.y) / 2, 3) + 0,
+        ],
+        orientation,
+        length: pyRound(length, 3),
+        width: pyRound(width, 3),
+        segs,
+      };
+    };
+    const capsOf = (faceList: FaceRec[]): VentCap[] =>
+      faceList.flatMap((f) => f.inners)
+        .map(parseCapsule)
+        .filter((c): c is VentCap => c !== null);
+    const topCaps = capsOf(topFaces);
+    const bottomCapsAll = capsOf(bottomFaces);
+    const midCaps = capsOf(faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.999 &&
+      f.z > zmin + 0.05 && f.z < zmax - 0.05));
+    const matchesCap = (pool: VentCap[], cap: VentCap): boolean =>
+      pool.some((c) =>
+        Math.abs(c.centre[0] - cap.centre[0]) < 0.1 &&
+        Math.abs(c.centre[1] - cap.centre[1]) < 0.1);
+    const vsProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const edge of ["top", "bottom"] as const) {
+      // A through array flush on both faces is a top
+      // array; a bottom array is flush on the bottom
+      // only (top opening recessed in a pocket floor).
+      const pool = edge === "top"
+        ? topCaps
+        : bottomCapsAll.filter((c) => !matchesCap(topCaps, c));
+      if (pool.length < 3) continue;
+      const groups: VentCap[][] = [];
+      for (const cap of [...pool].sort((a, b) =>
+        a.orientation.localeCompare(b.orientation) ||
+        (a.orientation === "x"
+          ? a.centre[1] - b.centre[1] || a.centre[0] - b.centre[0]
+          : a.centre[0] - b.centre[0] || a.centre[1] - b.centre[1]))) {
+        const along = cap.orientation === "x" ? 0 : 1;
+        const g = groups.find((grp) =>
+          grp[0]!.orientation === cap.orientation &&
+          Math.abs(grp[0]!.centre[along] - cap.centre[along]) <= 10);
+        if (g) g.push(cap);
+        else groups.push([cap]);
+      }
+      for (const group of groups) {
+        if (group.length < 3) continue;
+        const orientation = group[0]!.orientation;
+        const caps = [...group].sort((a, b) =>
+          orientation === "x"
+            ? a.centre[1] - b.centre[1]
+            : a.centre[0] - b.centre[0]);
+        const centres = caps.map((c) => c.centre);
+        const length = caps[0]!.length;
+        const width = caps[0]!.width;
+        const depth = pyRound(thickness, 3);
+        const pattern = ventslotPatternMm(centres, orientation);
+        const measured =
+          `${edge} vent slot array ${caps.length} slots ` +
+          `${fmt(length)}x${fmt(width)} mm depth ${fmt(depth)} mm ` +
+          `pitch ${fmt(pattern.pitch_mm)} mm centres ` +
+          centres.map(([x, y]) => `(${fmt(x)},${fmt(y)})`).join(" ");
+        const notFlown = (why: string, ambiguous = false) => {
+          flags.push(
+            `${ambiguous ? "ventslot_ambiguous" : "ventslot_not_flown"}: ` +
+              `${measured} — NOT FLOWN: ${why}; ${vsRemedy}`,
+          );
+        };
+        const throughPool = edge === "top" ? bottomCapsAll : midCaps;
+        if (caps.some((c) => !matchesCap(throughPool, c))) {
+          notFlown(
+            "partial array: a slot in the array is blind, a vent " +
+              "slot is a through slot with measured open area — " +
+              "ambiguous vent array, no ventslot layer proposed " +
+              "(named, not guessed)",
+            true,
+          );
+          continue;
+        }
+        if (caps.some((c) => Math.abs(c.width - width) > 0.1 ||
+            Math.abs(c.length - length) > 0.1)) {
+          notFlown(
+            `slot width/length mismatch: slot dims ` +
+              `${caps.map((c) => `${fmt(c.length)}x${fmt(c.width)}`).join("/")} ` +
+              `mm are not an equal vent array — ambiguous vent ` +
+              `array (named, not guessed)`,
+            true,
+          );
+          continue;
+        }
+        if (!(width >= 4 && width <= 16) ||
+            !(length >= 24 && length <= 140) ||
+            length < 2 * width || !(depth >= 6 && depth <= 40)) {
+          notFlown(
+            `slot length ${fmt(length)} mm width ${fmt(width)} mm ` +
+              `depth ${fmt(depth)} mm is outside the vent territory ` +
+              `(length 24..140, width 4..16, length >= 2x width, ` +
+              `depth 6..40) — ambiguous vent array (named, not guessed)`,
+            true,
+          );
+          continue;
+        }
+        if (pattern.alignment_mm > VENTSLOT_PATTERN_TOL_MM) {
+          notFlown(
+            `array alignment ${fmt(pattern.alignment_mm)} mm exceeds ` +
+              `the ${VENTSLOT_PATTERN_TOL_MM} mm cap — ambiguous ` +
+              `vent array, the slots are not aligned (named, not guessed)`,
+            true,
+          );
+          continue;
+        }
+        if (!(pattern.pitch_mm <= 80) ||
+            pattern.pitch_dev_mm > VENTSLOT_PATTERN_TOL_MM) {
+          notFlown(
+            `array pitch ${fmt(pattern.pitch_mm)} mm pitch dev ` +
+              `${fmt(pattern.pitch_dev_mm)} mm is outside the uniform ` +
+              `vent pitch (dev <= ${VENTSLOT_PATTERN_TOL_MM}) — ` +
+              `ambiguous vent array (named, not guessed)`,
+            true,
+          );
+          continue;
+        }
+        const land = pyRound(pattern.pitch_mm - width, 3);
+        if (land < VENTSLOT_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `merged slots: land ${fmt(land)} mm between adjacent ` +
+              `slot walls is below the ${VENTSLOT_MIN_LAND_MM} mm ` +
+              `minimum — the lands between vents would not survive`,
+            true,
+          );
+          continue;
+        }
+        const segDist = (
+          a: [number, number], b: [number, number],
+          px: number, py: number,
+        ): number => {
+          const dx = b[0] - a[0], dy = b[1] - a[1];
+          const l2 = dx * dx + dy * dy;
+          const t = l2 > 0
+            ? Math.max(0, Math.min(1,
+              ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+            : 0;
+          return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+        };
+        const capEnds = (c: VentCap): [[number, number], [number, number]] => {
+          const half = (c.length - c.width) / 2;
+          return c.orientation === "x"
+            ? [[c.centre[0] - half, c.centre[1]],
+               [c.centre[0] + half, c.centre[1]]]
+            : [[c.centre[0], c.centre[1] - half],
+               [c.centre[0], c.centre[1] + half]];
+        };
+        const neighbourCap = pool.find((c) =>
+          !caps.includes(c) &&
+          caps.some((r) => {
+            const [a1, b1] = capEnds(r);
+            const [a2, b2] = capEnds(c);
+            const d = Math.min(
+              segDist(a1, b1, a2[0], a2[1]), segDist(a1, b1, b2[0], b2[1]),
+              segDist(a2, b2, a1[0], a1[1]), segDist(a2, b2, b1[0], b1[1]),
+            );
+            return d - (r.width + c.width) / 2 <
+              VENTSLOT_MIN_LAND_MM - 0.01;
+          }));
+        if (neighbourCap) {
+          notFlown(
+            `merged arrays: land to the neighbour vent slot at ` +
+              `(${fmt(neighbourCap.centre[0])},${fmt(neighbourCap.centre[1])}) ` +
+              `is below the ${VENTSLOT_MIN_LAND_MM} mm minimum — ` +
+              `the slots would break into each other`,
+            true,
+          );
+          continue;
+        }
+        const neighbourHole = holes.find((h) =>
+          caps.some((r) => {
+            const [a, b] = capEnds(r);
+            return segDist(a, b, h.cx, h.cy) - width / 2 - h.dia / 2 <
+              VENTSLOT_MIN_LAND_MM - 0.01;
+          }));
+        if (neighbourHole) {
+          notFlown(
+            `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+              `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+              `land to a slot wall is below ` +
+              `${VENTSLOT_MIN_LAND_MM} mm — the contour would ` +
+              `break into the neighbour`,
+          );
+          continue;
+        }
+        if (!profilePoly.length) {
+          notFlown(
+            "no profile outline to measure the array edge land " +
+              "against — the edge position is part of the design",
+          );
+          continue;
+        }
+        let edgeLand = Infinity;
+        for (const c of caps) {
+          const [a, b] = capEnds(c);
+          for (let i = 0; i <= 20; i++) {
+            const cx = a[0] + ((b[0] - a[0]) * i) / 20;
+            const cy = a[1] + ((b[1] - a[1]) * i) / 20;
+            for (let j = 0; j < 24; j++) {
+              const ang = (j / 24) * 2 * Math.PI;
+              edgeLand = Math.min(edgeLand, vsProfileDist(
+                cx + (width / 2) * Math.cos(ang),
+                cy + (width / 2) * Math.sin(ang),
+              ));
+            }
+          }
+        }
+        edgeLand = pyRound(edgeLand, 3);
+        // Recorded tool: config dia wins, else the
+        // largest fitting crib endmill.
+        let vsTool: { dia: number; source: string } | null = null;
+        if (vsCfg.dia_mm !== undefined) {
+          vsTool = { dia: vsCfg.dia_mm, source: "config tool" };
+        } else {
+          const cribEm = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "endmill" &&
+              t.dia_mm <= width + VENTSLOT_MATCH_TOL_MM &&
+              t.dia_mm >= Math.max(2, width / 4) - VENTSLOT_MATCH_TOL_MM)
+            .sort((a, b) => b.dia_mm - a.dia_mm);
+          if (cribEm.length) {
+            vsTool = {
+              dia: cribEm[0]!.dia_mm,
+              source: `tool crib ${cribEm[0]!.id}`,
+            };
+          }
+        }
+        if (!vsTool) {
+          const ball = (opts.toolCrib?.tools ?? [])
+            .some((t) => t.kind === "ball-nose");
+          notFlown(
+            "no recorded tool fitting the slot width: config " +
+              "names no dia_mm and the tool crib records no fitting " +
+              "endmill" +
+              (ball
+                ? " (a crib ball-nose is recorded but a ball-nose is " +
+                  "never silently substituted for an endmill)"
+                : "") +
+              " — tool data is never invented",
+          );
+          continue;
+        }
+        const slotArea = ventslotSlotAreaMm2(length, width);
+        const openArea = caps.length * slotArea;
+        // Panel area from the exact profile segments
+        // (line integral), not the sampled polygon.
+        let panelArea = 0;
+        for (const sg of profileSegs) {
+          if (sg.kind === "line") {
+            panelArea += (sg.p1.x * sg.p2.y - sg.p2.x * sg.p1.y) / 2;
+          } else if (sg.kind === "arc") {
+            const a0 = (sg.a0 * Math.PI) / 180;
+            const a1 = (sg.a1 * Math.PI) / 180;
+            const delta = (pyMod(sg.a1 - sg.a0, 360) * Math.PI) / 180;
+            panelArea += 0.5 * (
+              sg.r * sg.c.x * (Math.sin(a1) - Math.sin(a0)) -
+              sg.r * sg.c.y * (Math.cos(a1) - Math.cos(a0)) +
+              sg.r * sg.r * delta
+            );
+          } else if (sg.kind === "circle") {
+            panelArea += Math.PI * sg.r * sg.r;
+          } else {
+            for (let i = 0; i < sg.pts.length; i++) {
+              const a = sg.pts[i]!;
+              const b = sg.pts[(i + 1) % sg.pts.length]!;
+              panelArea += (a.x * b.y - b.x * a.y) / 2;
+            }
+          }
+        }
+        panelArea = Math.abs(panelArea) ||
+          Math.abs(polyArea(profilePoly));
+        let airflow: VentSlotRecord["airflow"];
+        if (vsCfg.required_open_area_mm2 !== undefined) {
+          airflow = {
+            required_open_area_mm2: vsCfg.required_open_area_mm2,
+            ratio: pyRound(openArea / vsCfg.required_open_area_mm2, 6),
+            surplus_mm2: pyRound(
+              openArea - vsCfg.required_open_area_mm2, 3),
+          };
+        }
+        const record: VentSlotRecord = {
+          centres_mm: centres,
+          orientation,
+          slot_length_mm: length,
+          slot_width_mm: width,
+          depth_mm: depth,
+          pitch_mm: pyRound(pattern.pitch_mm, 3),
+          pitch_dev_mm: pyRound(pattern.pitch_dev_mm, 3),
+          alignment_mm: pyRound(pattern.alignment_mm, 3),
+          land_mm: land,
+          edge_land_mm: edgeLand,
+          slot_area_mm2: pyRound(slotArea, 3),
+          open_area_mm2: pyRound(openArea, 3),
+          panel_area_mm2: pyRound(panelArea, 3),
+          open_ratio: pyRound(openArea / panelArea, 6),
+          tool_dia_mm: vsTool.dia,
+          tool_source: vsTool.source,
+          ...(edge === "bottom"
+            ? { edge: "bottom" as const, opening_z_mm: zmin }
+            : {}),
+          ...(airflow ? { airflow } : {}),
+        };
+        const validated = validateVentSlotRecord(record);
+        if ("error" in validated) {
+          notFlown(validated.error);
+          continue;
+        }
+        const vsBase =
+          `VENTSLOT${edge === "bottom" ? "_SIDE_B" : ""}` +
+          `_L${fmt(length)}_W${fmt(width)}` +
+          `_PITCH${fmt(record.pitch_mm)}_N${caps.length}`;
+        const vsSame = ventslotDetections.filter(
+          (d) => d.layerName === vsBase ||
+            d.layerName.startsWith(`${vsBase}_`)).length;
+        const layerName = vsSame === 0 ? vsBase : `${vsBase}_${vsSame + 1}`;
+        const halfL = length / 2;
+        const halfW = width / 2;
+        ventslotDetections.push({
+          layerName, record,
+          segs: caps.flatMap((c) => c.segs),
+          bbox: [
+            Math.min(...centres.map(([x]) => x)) -
+              (orientation === "x" ? halfL : halfW),
+            Math.min(...centres.map(([, y]) => y)) -
+              (orientation === "x" ? halfW : halfL),
+            Math.max(...centres.map(([x]) => x)) +
+              (orientation === "x" ? halfL : halfW),
+            Math.max(...centres.map(([, y]) => y)) +
+              (orientation === "x" ? halfW : halfL),
+          ],
+        });
+        flags.push(
+          `ventslot_detected: ${layerName} ${measured} ` +
+            `pitch dev ${fmt(record.pitch_dev_mm)} mm alignment ` +
+            `${fmt(record.alignment_mm)} mm land ${fmt(land)} mm ` +
+            `edge land ${fmt(edgeLand)} mm open area ` +
+            `${fmt(record.open_area_mm2)} mm2 panel ratio ` +
+            `${record.open_ratio.toFixed(4)} — flies contour + ` +
+            `centreline clearing through at depth ${fmt(depth)} mm ` +
+            `with the recorded tool dia ${fmt(vsTool.dia)} mm from ` +
+            `${vsTool.source} before the profile, lands/walls preserved` +
+            (airflow
+              ? `; airflow ratio ${airflow.ratio.toFixed(3)} surplus ` +
+                `${fmt(airflow.surplus_mm2)} mm2 measured against ` +
+                `recorded required open area ` +
+                `${fmt(airflow.required_open_area_mm2)} mm2`
+              : `; airflow unmeasured in this part ` +
+                `(measured only against a recorded required open area)`) +
+            (edge === "bottom"
+              ? `; bottom vent array flies side-B in a ready flip ` +
+                `setup, stripped + named without one, never side A`
+              : ``),
+        );
+      }
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -34459,6 +34924,15 @@ async function classifySolid(
         shelfpinVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Vent slot opening (v428ventslot): a top inner
+    // wire wholly within a flown slot capsule is the
+    // slot opening, not a through slot.
+    if (ventslotDetections.length && poly.every((q) =>
+      ventslotDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        ventslotVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -34600,6 +35074,16 @@ async function classifySolid(
       shelfpinDetections.some((det) =>
         det.record.edge === "bottom" &&
         shelfpinVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom vent slot opening (v428ventslot): a
+    // bottom inner wire wholly within a flown bottom
+    // slot capsule is the slot opening, never a
+    // recovered through cut.
+    if (ventslotDetections.length && poly.every((q) =>
+      ventslotDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        ventslotVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -42163,6 +42647,51 @@ async function classifySolid(
     layer.est.loop_count = rec.centres_mm.length;
   }
 
+  // Vent slot layers (v428ventslot): slot capsule
+  // outlines + slot centres; the generator flies the
+  // recorded endmill contour + clearing through at
+  // measured depth before the profile — a bottom layer
+  // mirrored in the side-B flip setup. Each array is
+  // its own layer (the record carries absolute centres).
+  for (const det of ventslotDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "ventslot",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [rec.centres_mm[0]![0], rec.centres_mm[0]![1]],
+        diameter: pyRound(rec.slot_width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: pyRound(rec.open_area_mm2, 3),
+          min_width_mm: pyRound(rec.slot_width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: pyRound(
+            rec.centres_mm.length *
+              (2 * (rec.slot_length_mm - rec.slot_width_mm) +
+                Math.PI * rec.slot_width_mm),
+            3),
+          bbox_mm: det.bbox,
+          loop_count: rec.centres_mm.length,
+          ventslot: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = rec.centres_mm.map(
+      ([x, y]): [number, number] => [x, y]);
+    layer.est.loop_count = rec.centres_mm.length;
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -44267,6 +44796,7 @@ export async function classifySolids(
     camlockFly: opts.camlockFly ?? config.camlock_fly ?? null,
     shelfpinFly: opts.shelfpinFly ?? config.shelfpin_fly ?? null,
     foldvgrooveFly: opts.foldvgrooveFly ?? config.foldvgroove_fly ?? null,
+    ventslotFly: opts.ventslotFly ?? config.ventslot_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

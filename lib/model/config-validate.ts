@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -804,6 +804,7 @@ const HINGECUP_KEYS = new Set(["fly", "dia_mm", "hinge_cup_dia_mm", "hinge_cup_d
 const CAMLOCK_KEYS = new Set(["fly", "dia_mm", "cam_dia_mm", "cam_depth_mm", "cam_bolt_dia_mm"]);
 const SHELFPIN_KEYS = new Set(["fly", "dia_mm", "pin_dia_mm", "pin_length_mm"]);
 const FOLDVGROOVE_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "fold_angle_deg"]);
+const VENTSLOT_KEYS = new Set(["fly", "dia_mm", "required_open_area_mm2"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2066,6 +2067,77 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "ventslot") {
+      // Modeled vent slot fly (v428ventslot): opt-in
+      // only, sibling of shelfpin. false = off; an
+      // object must name fly true/false; a config tool
+      // names dia_mm and the airflow requirement names
+      // required_open_area_mm2 (tool/requirement data
+      // never invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: ventslot_invalid: 'ventslot' must be false or an object {fly, dia_mm?, required_open_area_mm2?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, VENTSLOT_KEYS, new Set(["fly"]), `${where}: ventslot`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: ventslot_fly_invalid: 'ventslot.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "required_open_area_mm2"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000000) {
+              configFail(
+                `${where}: ventslot_tool_invalid: 'ventslot.${k}' must be a number in (0, 1000000] (the recorded ${k === "dia_mm" ? "tool diameter" : "required open area"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
+    } else if (key === "tenon") {
+      // Modeled tenon fly
+      // (v428tenonedge): opt-in only, sibling of
+      // dado. false = off; an object must name fly
+      // true/false; a config endmill names dia_mm and
+      // the mating mortise names width/length/depth
+      // together (tool/mortise data never invented, a
+      // half-named mortise would guess clearance).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: tenon_invalid: 'tenon' must be false or an object {fly, dia_mm?, mortise_width_mm?, mortise_length_mm?, mortise_depth_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, TENON_KEYS, new Set(["fly"]), `${where}: tenon`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: tenon_fly_invalid: 'tenon.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: tenon_tool_invalid: 'tenon.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "mating mortise dimension"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+        const mortiseKeys = ["mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"]
+          .filter((k) => k in value);
+        if (mortiseKeys.length !== 0 && mortiseKeys.length !== 3) {
+          configFail(
+            `${where}: tenon_mortise_invalid: 'tenon' mortise dims must name mortise_width_mm + mortise_length_mm + mortise_depth_mm together (got ${mortiseKeys.join(", ")}) — a half-named mortise would guess the mating clearance`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "ogee") {
       // Modeled ogee edge fly (v428ogeeedge): opt-in
       // only, sibling of fluting. false = off; an object
@@ -2997,6 +3069,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["foldvgroove"] !== undefined) {
     config.foldvgroove = validated["foldvgroove"] as RunConfig["foldvgroove"];
   }
+  if (validated["ventslot"] !== undefined) {
+    config.ventslot = validated["ventslot"] as RunConfig["ventslot"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3580,6 +3655,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.foldvgroove.fly
   ) {
     base.foldvgroove_fly = { ...prefs.foldvgroove };
+  }
+  // Modeled vent slot fly (v428ventslot): same
+  // opt-in resolution as shelfpin — config file wins
+  // over preferences, absent carries no key.
+  const fileVentslot = file?.ventslot;
+  if (fileVentslot !== undefined) {
+    if (fileVentslot !== false && fileVentslot.fly) {
+      base.ventslot_fly = { ...fileVentslot };
+    }
+  } else if (
+    prefs?.ventslot !== undefined &&
+    prefs.ventslot !== false &&
+    prefs.ventslot.fly
+  ) {
+    base.ventslot_fly = { ...prefs.ventslot };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

@@ -523,6 +523,28 @@ export interface FoldvgrooveFlyConfig {
   fold_angle_deg?: number;
 }
 
+/** Modeled vent slot fly (v428ventslot): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the array reads as a generic
+ * THROUGH_CUT, pitch/land/open area unmeasured).
+ * fly=true asks the classifier to measure the modeled
+ * array (centres/length/width/depth, pitch/dev/
+ * alignment, land/edge land, open area + panel ratio,
+ * face) from the solid and fly it before profile with
+ * a recorded endmill no wider than the slot: name it
+ * here (dia_mm) or record endmills in the tool crib
+ * (largest fitting). Optional required_open_area_mm2
+ * records the airflow requirement so the ratio is
+ * measured; absent, airflow is named unmeasured.
+ * Tool/requirement data is NEVER invented;
+ * insufficient airflow / no matching tool names
+ * ventslot_not_flown and census artifacts stand. */
+export interface VentslotFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  required_open_area_mm2?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1294,6 +1316,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true}
    * measures + flies with a config/crib V-bit. */
   foldvgroove?: FoldvgrooveFlyConfig | false;
+  /** Modeled vent slot fly opt-in (v428ventslot):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies with
+   * a config/crib endmill no wider than the slot. */
+  ventslot?: VentslotFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1652,6 +1679,9 @@ export interface RunConfig {
    * (v428foldvgroove), same shape as
    * Preferences.foldvgroove. */
   foldvgroove?: FoldvgrooveFlyConfig | false;
+  /** Modeled vent slot fly opt-in (v428ventslot),
+   * same shape as Preferences.ventslot. */
+  ventslot?: VentslotFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1878,6 +1908,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   foldvgroove_fly?: FoldvgrooveFlyConfig;
+  /** Modeled vent slot fly (v428ventslot): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  ventslot_fly?: VentslotFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
