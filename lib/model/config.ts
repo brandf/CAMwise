@@ -300,6 +300,31 @@ export interface FlutingFlyConfig {
   radius_mm?: number;
 }
 
+/** Modeled dado/housing groove fly (v428dadoedge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the rectangular groove reads as a
+ * generic pocket / second-side pocket, mating shelf
+ * clearance unmeasured). fly=true asks the classifier
+ * to measure the modeled dado (span/terminations,
+ * width/depth/floor/walls, face) from the solid and
+ * fly it before profile with a recorded endmill no
+ * wider than the groove: name it here (dia_mm) or
+ * record endmills in the tool crib (largest no wider
+ * than the groove); exact-width = one centreline
+ * pass, smaller = contour + multi-passes. Optional
+ * shelf_thickness_mm records the mating shelf so
+ * clearance (groove width - shelf) is measured;
+ * absent, clearance is measured only against an
+ * exactly-one span-matching shelf part in the job,
+ * else named unmeasured. Tool/shelf data is NEVER
+ * invented; interference / no matching tool names
+ * dado_not_flown and census artifacts stand. */
+export interface DadoFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  shelf_thickness_mm?: number;
+}
+
 /** Modeled ogee edge fly (v428ogeeedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the S-curve edge reads as a rebate pocket / post-
@@ -999,6 +1024,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib core-box bit. */
   fluting?: FlutingFlyConfig | false;
+  /** Modeled dado groove fly opt-in (v428dadoedge):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies with
+   * a config/crib endmill. */
+  dado?: DadoFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1326,6 +1356,9 @@ export interface RunConfig {
    * (v428flutinggroove), same shape as
    * Preferences.fluting. */
   fluting?: FlutingFlyConfig | false;
+  /** Modeled dado groove fly opt-in (v428dadoedge),
+   * same shape as Preferences.dado. */
+  dado?: DadoFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1511,6 +1544,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   fluting_fly?: FlutingFlyConfig;
+  /** Modeled dado groove fly (v428dadoedge): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  dado_fly?: DadoFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

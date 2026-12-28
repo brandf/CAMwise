@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -324,6 +324,11 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config fluting in
    * classifySolids. */
   flutingFly?: FlutingFlyConfig | null;
+  /** Modeled dado groove fly (v428dadoedge): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * dado in classifySolids. */
+  dadoFly?: DadoFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15518,6 +15523,474 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled dado/housing groove (v428dadoedge):
+  // opt-in only (config dado.fly=true; default off
+  // byte-identical). A dado is a rectangular flat-floor
+  // groove with vertical walls across a face (shelf
+  // housing), through both profile edges or stopped
+  // with flat end walls. Census reads it as a generic
+  // POCKET (top) or second-side pocket flag (bottom),
+  // width/depth/terminations and mating shelf
+  // clearance unnamed — here span/width/depth/floor/
+  // walls/terminations/face are MEASURED from the
+  // solid faces and flown before profile only with a
+  // recorded config/crib endmill no wider than the
+  // groove (exact-width single pass or smaller-bit
+  // contour + multi-passes; tool data never invented).
+  // Mating clearance is measured against a recorded
+  // shelf thickness (config) or, in classifySolids,
+  // an exactly-one span-matching shelf part; else
+  // named unmeasured. A bottom dado flies only side-B
+  // in a ready flip. No tool / tool wider than groove
+  // / shelf interference / merged or partial groove /
+  // neighbour or profile-edge land are named
+  // dado_not_flown / dado_ambiguous with binding
+  // reason + remedy and census artifacts stand — never
+  // guessed. The flat floor + full-height vertical
+  // walls distinguish it from fluting (half-round),
+  // tslot/dovetail (undercut/slanted walls) and edge
+  // joints (one wall open to the profile edge): those
+  // keep their ownership, never double-flown.
+  interface DadoDetection {
+    layerName: string;
+    record: DadoGrooveRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const dadoDetections: DadoDetection[] = [];
+  if (opts.dadoFly?.fly) {
+    const ddCfg = opts.dadoFly;
+    const ddTol = 0.06;
+    const ddRemedy =
+      "remedy: record an endmill no wider than the groove " +
+      "(config dado.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the mating shelf thickness " +
+      "(dado.shelf_thickness_mm), remodel the groove/shelf, " +
+      "or hand-cut the dado with a router after the CNC cut";
+    interface DadoCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      ux: number; uy: number; vx: number; vy: number;
+      width: number; span: number; depth: number;
+      floorZ: number; openingZ: number;
+      start: [number, number]; end: [number, number];
+      startForm: "through" | "stopped";
+      endForm: "through" | "stopped";
+      corners: Pt[];
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const ddCands: DadoCand[] = [];
+    const ddProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      if (f.inners.length) continue;
+      const floorSegs = wireSegments(kernel, f.outer);
+      if (floorSegs.length !== 4 ||
+          floorSegs.some((s) => s.kind !== "line")) continue;
+      const pts: Pt[] = floorSegs.map(
+        (s) => (s as { p1: Pt }).p1);
+      // Order corners around the centroid, measure edges.
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+      const corners = [...pts].sort((a, b) =>
+        Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+      const edges = corners.map((p, i) => {
+        const q = corners[(i + 1) % 4]!;
+        return Math.hypot(q.x - p.x, q.y - p.y);
+      });
+      const width = Math.min(...edges);
+      const span = Math.max(...edges);
+      if (!(width >= 3 && width <= 60)) continue;
+      if (span < 2.8 * width) continue;
+      if (Math.abs(f.area - width * span) > Math.max(0.05, width * span * 0.002)) {
+        continue;
+      }
+      // Opposite edges must match (rectangle, not trapezoid).
+      if (Math.abs(edges[0]! - edges[2]!) > 0.1 ||
+          Math.abs(edges[1]! - edges[3]!) > 0.1) continue;
+      const top = f.normal.z > 0;
+      const depth = top ? zmax - f.z : f.z - zmin;
+      if (!(depth > 0.5) || depth >= (zmax - zmin) - 0.05) continue;
+      // Span direction: along the long edge.
+      const longIdx = edges.indexOf(span);
+      const p0 = corners[longIdx]!;
+      const p1 = corners[(longIdx + 1) % 4]!;
+      let ux = (p1.x - p0.x) / span, uy = (p1.y - p0.y) / span;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) {
+        ux = -ux; uy = -uy;
+      }
+      const vx = -uy, vy = ux;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height vertical side walls on BOTH sides:
+      // the dado proof. One wall / partial-height /
+      // slanted walls belong to edge joints, tslot,
+      // dovetail — skipped silently, never double-flown.
+      const wallAt = (sign: number): boolean => faces.some((w) => {
+        if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) return false;
+        const across = (w.center.x - cx) * vx + (w.center.y - cy) * vy;
+        const along = (w.center.x - cx) * ux + (w.center.y - cy) * uy;
+        if (Math.abs(across - sign * width / 2) > ddTol) return false;
+        if (Math.abs(along) > span / 2) return false;
+        // Wall normal points into the groove.
+        if (w.normal.x * -sign * vx + w.normal.y * -sign * vy < 0.99) {
+          return false;
+        }
+        if (Math.abs(w.bbox.zmin - zLo) > ddTol ||
+            Math.abs(w.bbox.zmax - zHi) > ddTol) return false;
+        const wpts = [
+          { x: w.bbox.xmin, y: w.bbox.ymin },
+          { x: w.bbox.xmin, y: w.bbox.ymax },
+          { x: w.bbox.xmax, y: w.bbox.ymin },
+          { x: w.bbox.xmax, y: w.bbox.ymax },
+        ];
+        const alongs = wpts.map((q) =>
+          (q.x - cx) * ux + (q.y - cy) * uy);
+        return Math.max(...alongs) - Math.min(...alongs) >= span - 0.1;
+      });
+      if (!wallAt(1) || !wallAt(-1)) continue;
+      const start: [number, number] = [
+        pyRound(cx - ux * span / 2, 3) + 0,
+        pyRound(cy - uy * span / 2, 3) + 0,
+      ];
+      const end: [number, number] = [
+        pyRound(cx + ux * span / 2, 3) + 0,
+        pyRound(cy + uy * span / 2, 3) + 0,
+      ];
+      // Terminations: a flat end wall face = stopped;
+      // on the profile boundary with no end wall =
+      // through; neither = partial (groove ends in a
+      // pocket/hole/step) — ambiguous, named.
+      const endWallAt = (sign: number): boolean => faces.some((w) => {
+        if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) return false;
+        const across = (w.center.x - cx) * vx + (w.center.y - cy) * vy;
+        const along = (w.center.x - cx) * ux + (w.center.y - cy) * uy;
+        if (Math.abs(along - sign * span / 2) > ddTol) return false;
+        if (Math.abs(across) > width / 2) return false;
+        if (w.normal.x * -sign * ux + w.normal.y * -sign * uy < 0.99) {
+          return false;
+        }
+        return Math.abs(w.bbox.zmin - zLo) <= ddTol &&
+          Math.abs(w.bbox.zmax - zHi) <= ddTol;
+      });
+      const formAt = (
+        sign: number, pt: [number, number],
+      ): "through" | "stopped" | null =>
+        endWallAt(sign) ? "stopped"
+          : profilePoly.length && ddProfileDist(pt[0], pt[1]) <= 0.15
+            ? "through" : null;
+      const startForm = formAt(-1, start);
+      const endForm = formAt(1, end);
+      const cand: DadoCand = {
+        edge: top ? "top" : "bottom",
+        cx, cy, ux, uy, vx, vy,
+        width: pyRound(width, 3), span: pyRound(span, 3),
+        depth: pyRound(depth, 3),
+        floorZ: f.z, openingZ, start, end,
+        startForm: startForm ?? "stopped",
+        endForm: endForm ?? "stopped",
+        corners,
+      };
+      if (!startForm || !endForm) {
+        cand.refusal =
+          `partial groove: the ${!startForm ? "start" : "end"} ` +
+          `termination is neither a flat stopped end wall nor ` +
+          `through the profile edge (the groove ends in a ` +
+          `pocket/hole/step) — ambiguous housing, no dado ` +
+          `layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      }
+      ddCands.push(cand);
+    }
+    // Partial stepped groove: aligned candidates (same
+    // centreline/width/face) abutting along the span
+    // with different depths are one stepped housing,
+    // not two dados — ambiguous, both refused.
+    for (const a of ddCands) {
+      for (const b of ddCands) {
+        if (a === b || a.edge !== b.edge || a.refusal) continue;
+        const across = Math.abs(
+          (b.cx - a.cx) * a.vx + (b.cy - a.cy) * a.vy);
+        const alongGap = Math.abs(
+          (b.cx - a.cx) * a.ux + (b.cy - a.cy) * a.uy) -
+          (a.span + b.span) / 2;
+        if (across <= ddTol && Math.abs(a.width - b.width) <= ddTol &&
+            Math.abs(alongGap) <= 0.15 &&
+            Math.abs(a.depth - b.depth) > ddTol) {
+          a.refusal =
+            `partial stepped groove: aligned housing segments ` +
+            `depth ${fmt(a.depth)} mm and ${fmt(b.depth)} mm ` +
+            `abut along the span — one stepped dado, not two; ` +
+            `ambiguous, no dado layer proposed (named, not guessed)`;
+          a.ambiguous = true;
+        }
+      }
+    }
+    for (const cand of ddCands) {
+      const measured =
+        `${cand.edge} dado groove span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) ${cand.startForm}/${cand.endForm} ` +
+        `width ${fmt(cand.width)} mm depth ${fmt(cand.depth)} mm ` +
+        `floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "dado_ambiguous" : "dado_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${ddRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour dado candidate.
+      const rectDist = (o: DadoCand): number => {
+        // Sampled rectangle distance (corners + centres).
+        const probe = (c: DadoCand): Pt[] => [
+          ...c.corners, { x: c.cx, y: c.cy },
+          { x: c.start[0], y: c.start[1] },
+          { x: c.end[0], y: c.end[1] },
+        ];
+        const toRect = (c: DadoCand, p: Pt): number => {
+          const along = (p.x - c.cx) * c.ux + (p.y - c.cy) * c.uy;
+          const across = (p.x - c.cx) * c.vx + (p.y - c.cy) * c.vy;
+          return Math.hypot(
+            Math.max(0, Math.abs(along) - c.span / 2),
+            Math.max(0, Math.abs(across) - c.width / 2),
+          );
+        };
+        return Math.min(
+          ...probe(cand).map((p) => toRect(o, p)),
+          ...probe(o).map((p) => toRect(cand, p)),
+        );
+      };
+      const merged = ddCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        rectDist(o) < DADO_MIN_LAND_MM - 0.01 &&
+        // Aligned abutting segments are the stepped case
+        // above; a same-depth continuation is one groove.
+        !(Math.abs((o.cx - cand.cx) * cand.vx +
+            (o.cy - cand.cy) * cand.vy) <= ddTol &&
+          Math.abs(o.depth - cand.depth) <= ddTol));
+      if (merged) {
+        notFlown(
+          `merged grooves: land to the neighbour dado groove ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${DADO_MIN_LAND_MM} mm minimum — the passes ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the groove.
+      let ddTool: { dia: number; source: string } | null = null;
+      if (ddCfg.dia_mm !== undefined) {
+        ddTool = { dia: ddCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.width + DADO_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          ddTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!ddTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the groove: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded mating shelf: clearance measured, or
+      // interference refused by name.
+      let mating: DadoGrooveRecord["mating"];
+      if (ddCfg.shelf_thickness_mm !== undefined) {
+        const shelf = ddCfg.shelf_thickness_mm;
+        if (shelf >= cand.width - DADO_MATCH_TOL_MM) {
+          notFlown(
+            `mating interference: recorded shelf thickness ` +
+              `${fmt(shelf)} mm does not fit the measured groove ` +
+              `width ${fmt(cand.width)} mm (clearance ` +
+              `${fmt(cand.width - shelf)} mm) — the shelf would ` +
+              `not seat in the housing`,
+          );
+          continue;
+        }
+        mating = {
+          shelf_thickness_mm: shelf,
+          clearance_mm: pyRound(cand.width - shelf, 3),
+          source: "recorded",
+        };
+      }
+      const stopped =
+        cand.startForm === "stopped" || cand.endForm === "stopped";
+      const record: DadoGrooveRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        start_form: cand.startForm,
+        end_form: cand.endForm,
+        width_mm: cand.width,
+        depth_mm: cand.depth,
+        span_mm: cand.span,
+        tool_dia_mm: ddTool.dia,
+        tool_source: ddTool.source,
+        corner_radius_mm: stopped ? pyRound(ddTool.dia / 2, 3) : 0,
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(mating ? { mating } : {}),
+      };
+      const validated = validateDadoGrooveRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        dadoRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + DADO_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the groove wall is below ` +
+            `${DADO_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      if (profilePoly.length) {
+        // Side-wall land to the profile edge, sampled
+        // along the interior of each wall (through
+        // terminations sit on the edge by design).
+        let edgeClear = Infinity;
+        for (const sign of [1, -1]) {
+          for (let i = 1; i < 10; i++) {
+            const along = -cand.span / 2 + (cand.span * i) / 10;
+            const px = cand.cx + cand.ux * along +
+              cand.vx * sign * cand.width / 2;
+            const py = cand.cy + cand.uy * along +
+              cand.vy * sign * cand.width / 2;
+            edgeClear = Math.min(edgeClear, ddProfileDist(px, py));
+          }
+        }
+        if (edgeClear < DADO_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge land ${fmt(edgeClear)} mm from the ` +
+              `groove wall is below ${DADO_MIN_LAND_MM} mm — ` +
+              `the housing wall would break out of the part ` +
+              `edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Consume census artifacts: the generic pocket
+      // (top) / second-side pocket feature + flag
+      // (bottom) this groove explains.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (Math.abs(p.z - cand.floorZ) <= ddTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            p.suppressed = true;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= ddTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const ddBase =
+        `DADO${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_D${fmt(cand.depth)}`;
+      const ddSame = dadoDetections.filter(
+        (d) => d.layerName === ddBase ||
+          d.layerName.startsWith(`${ddBase}_`)).length;
+      const layerName = ddSame === 0 ? ddBase : `${ddBase}_${ddSame + 1}`;
+      const poly = cand.corners;
+      dadoDetections.push({
+        layerName, record,
+        segs: poly.map((p, i) => ({
+          kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+        })),
+        poly,
+        bbox: [
+          Math.min(...poly.map((p) => p.x)),
+          Math.min(...poly.map((p) => p.y)),
+          Math.max(...poly.map((p) => p.x)),
+          Math.max(...poly.map((p) => p.y)),
+        ],
+      });
+      const passes = dadoPassOffsetsMm(record).length;
+      flags.push(
+        `dado_detected: ${layerName} ${measured} — flies ` +
+          (passes === 1
+            ? `a single exact-width centreline pass`
+            : `contour + ${passes} longitudinal passes`) +
+          ` at depth ${fmt(cand.depth)} mm with the recorded ` +
+          `endmill dia ${fmt(ddTool.dia)} mm from ${ddTool.source} ` +
+          `before the profile, floor/wall surfaces preserved` +
+          (stopped
+            ? `; stopped corners leave the tool-radius fillet ` +
+              `R${fmt(record.corner_radius_mm)} (shelf corner ` +
+              `needs relief or hand squaring)`
+            : ``) +
+          (mating
+            ? `; mating clearance ${fmt(mating.clearance_mm)} mm ` +
+              `measured against recorded shelf thickness ` +
+              `${fmt(mating.shelf_thickness_mm)} mm`
+            : `; mating clearance unmeasured in this part ` +
+              `(measured only against a recorded shelf thickness ` +
+              `or an exactly-one span-matching shelf part)`) +
+          (cand.edge === "bottom"
+            ? `; bottom dado groove flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -29639,6 +30112,15 @@ async function classifySolid(
           det.record.width_mm / 2 + 0.06))) {
       continue;
     }
+    // Dado opening (v428dadoedge): a top inner wire
+    // lying wholly within a flown dado rectangle is
+    // the groove opening, not a through slot.
+    if (dadoDetections.length && poly.every((q) =>
+      dadoDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        dadoVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -29689,6 +30171,16 @@ async function classifySolid(
           det.record.edge === "bottom_pocket_floor") &&
         flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
           det.record.width_mm / 2 + 0.06))) {
+      continue;
+    }
+    // Bottom dado opening (v428dadoedge): a bottom
+    // inner wire wholly within a flown bottom dado
+    // rectangle is the groove opening, never a
+    // recovered through cut.
+    if (dadoDetections.length && poly.every((q) =>
+      dadoDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        dadoVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -36891,6 +37383,46 @@ async function classifySolid(
     );
   }
 
+  // Dado layers (v428dadoedge): groove rectangle
+  // outline + groove centre; the generator flies the
+  // recorded endmill contour/passes at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each groove is its own
+  // layer (the record carries absolute terminations).
+  for (const det of dadoDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "dado",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          dado: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -38986,6 +39518,7 @@ export async function classifySolids(
     tslotFly: opts.tslotFly ?? config.tslot_fly ?? null,
     dovetailFly: opts.dovetailFly ?? config.dovetail_fly ?? null,
     flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
+    dadoFly: opts.dadoFly ?? config.dado_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
@@ -39218,6 +39751,76 @@ export async function classifySolids(
       if (dxfText !== null) writeFileSync(join(partDir, `${name}.dxf`), dxfText);
     }
     writeFileSync(join(partDir, "report.md"), report);
+  }
+
+  // Dado mating shelf part (v428dadoedge): clearance
+  // measured only where exactly-one other part is a
+  // span-matching shelf board (a footprint dimension
+  // matches the groove span, thickness seats with
+  // clearance in (0, 2] mm). Two or more candidates =
+  // clearance stays unmeasured (named in the detected
+  // flag); an exactly-one span-matching shelf too
+  // thick to seat is named interference. A recorded
+  // shelf (config) already measured clearance in the
+  // classifier and is never overridden.
+  for (let i = 0; i < partManifests.length; i++) {
+    for (const layer of partManifests[i]!.layers) {
+      if (layer.operation !== "dado" || !layer.est.dado) continue;
+      const rec = layer.est.dado;
+      if (rec.mating) continue;
+      const spanMatch = partInfos
+        .map((info, j) => ({ info, j }))
+        .filter(({ info, j }) =>
+          j !== i &&
+          info.footprint_mm.some(
+            (d) => Math.abs(d - rec.span_mm) <= 0.5));
+      const fitting = spanMatch.filter(({ info }) => {
+        const clearance = rec.width_mm - info.height_mm;
+        return clearance > 0 && clearance <= 2;
+      });
+      if (fitting.length === 1) {
+        const info = fitting[0]!.info;
+        const mating = {
+          shelf_thickness_mm: info.height_mm,
+          clearance_mm:
+            Math.round((rec.width_mm - info.height_mm) * 1000) / 1000,
+          source: "measured_shelf_part" as const,
+          shelf_span_mm: rec.span_mm,
+        };
+        rec.mating = mating;
+        for (const jl of jobLayers) {
+          if (jl.operation === "dado" && jl.est.dado &&
+              jl.layer.endsWith(layer.layer)) {
+            jl.est.dado.mating = mating;
+          }
+        }
+        const flag =
+          `dado_mating: ${layer.layer} mating clearance ` +
+          `${mating.clearance_mm.toFixed(2)} mm measured against ` +
+          `exactly-one span-matching shelf part ${info.name} ` +
+          `(thickness ${info.height_mm.toFixed(2)} mm, span ` +
+          `${rec.span_mm.toFixed(2)} mm) — the shelf seats in ` +
+          `the housing as modeled`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      } else if (fitting.length === 0 && spanMatch.length === 1) {
+        const info = spanMatch[0]!.info;
+        if (info.height_mm >= rec.width_mm &&
+            info.height_mm - rec.width_mm <= 2) {
+          const flag =
+            `dado_mating: ${layer.layer} mating interference: ` +
+            `exactly-one span-matching shelf part ${info.name} ` +
+            `thickness ${info.height_mm.toFixed(2)} mm does not ` +
+            `fit the measured groove width ` +
+            `${rec.width_mm.toFixed(2)} mm — remodel the groove ` +
+            `wider or the shelf thinner; remedy: record ` +
+            `dado.shelf_thickness_mm for the true mating shelf ` +
+            `or hand-fit the shelf after the CNC cut`;
+          partManifests[i]!.flags.push(flag);
+          jobFlags.push(flag);
+        }
+      }
+    }
   }
 
   // The job: the merged shape (V4.3 Job), with the not-yet-run

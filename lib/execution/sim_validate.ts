@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2344,6 +2344,50 @@ export function buildStockOverlay(
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
           ...(loMap ? { loMap } : {}),
           ...(hiMap ? { hiMap } : {}),
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "dado") {
+      // Dado groove (v428dadoedge): exactly the
+      // validated groove rectangle volume from the
+      // measured record — never the moves. Flat floor,
+      // vertical walls, stopped corners rounded at the
+      // recorded tool radius, through ends extended by
+      // the entry extension; the floor/wall material
+      // outside that rectangle stays intended, so a
+      // pass that cuts a wall reads gouge/oopsie. No
+      // record = no void: the flown groove then reads
+      // as unexpected removal.
+      const rec = l.dado;
+      if (rec) {
+        const halfW = rec.width_mm / 2;
+        const ext = rec.tool_dia_mm / 2 + 4;
+        const minX = Math.min(rec.start_mm[0], rec.end_mm[0]) - halfW - ext;
+        const maxX = Math.max(rec.start_mm[0], rec.end_mm[0]) + halfW + ext;
+        const minY = Math.min(rec.start_mm[1], rec.end_mm[1]) - halfW - ext;
+        const maxY = Math.max(rec.start_mm[1], rec.end_mm[1]) + halfW + ext;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const m = new Uint8Array(nx * ny);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (dadoVoidContainsMm(rec, cx, cy)) {
+              m[j * nx + i] = 1;
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }

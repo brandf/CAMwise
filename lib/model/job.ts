@@ -34,6 +34,7 @@ import type { KeyholeSlotRecord } from "./keyhole_slot.ts";
 import type { TslotGrooveRecord } from "./tslot_groove.ts";
 import type { DovetailGrooveRecord } from "./dovetail_groove.ts";
 import type { FlutingGrooveRecord } from "./fluting_groove.ts";
+import type { DadoGrooveRecord } from "./dado_groove.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -357,7 +358,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2892,6 +2893,16 @@ export interface LayerEstimate {
    * capsule outline; centres are the start centres.
    * Absent on every other layer. */
   fluting?: FlutingGrooveRecord;
+  /** Modeled dado/housing groove (v428dadoedge):
+   * present only on a DADO layer the opt-in classifier
+   * emitted — measured span/terminations, width/depth,
+   * corner radius, mating clearance (when measured)
+   * and the recorded config/crib endmill dia (never
+   * invented); a bottom record carries edge="bottom"
+   * + opening_z_mm and flies only side-B. The layer
+   * loops are the groove rectangle outline; centres
+   * are the groove centres. Absent elsewhere. */
+  dado?: DadoGrooveRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

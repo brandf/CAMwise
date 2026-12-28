@@ -780,6 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -794,6 +795,7 @@ const KEYHOLE_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_hei
 const TSLOT_KEYS = new Set(["fly", "cutter_dia_mm", "neck_dia_mm", "cutter_height_mm", "neck_length_mm"]);
 const DOVETAIL_KEYS = new Set(["fly", "cutter_dia_mm", "angle_deg", "cutter_height_mm"]);
 const FLUTING_KEYS = new Set(["fly", "radius_mm"]);
+const DADO_KEYS = new Set(["fly", "dia_mm", "shelf_thickness_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -1682,6 +1684,38 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
             configFail(
               `${where}: fluting_tool_invalid: 'fluting.radius_mm' must be a number in (0, 1000] (the recorded core-box radius), got ${JSON.stringify(t)}`,
             );
+          }
+        }
+      }
+      out[key] = value;
+    } else if (key === "dado") {
+      // Modeled dado/housing groove fly
+      // (v428dadoedge): opt-in only, sibling of
+      // fluting. false = off; an object must name fly
+      // true/false; a config endmill names dia_mm and
+      // the mating shelf names shelf_thickness_mm
+      // (tool/shelf data never invented). Hostile
+      // values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: dado_invalid: 'dado' must be false or an object {fly, dia_mm?, shelf_thickness_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, DADO_KEYS, new Set(["fly"]), `${where}: dado`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: dado_fly_invalid: 'dado.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "shelf_thickness_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: dado_tool_invalid: 'dado.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "mating shelf thickness"}), got ${JSON.stringify(t)}`,
+              );
+            }
           }
         }
       }
@@ -2590,6 +2624,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["fluting"] !== undefined) {
     config.fluting = validated["fluting"] as RunConfig["fluting"];
   }
+  if (validated["dado"] !== undefined) {
+    config.dado = validated["dado"] as RunConfig["dado"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3038,6 +3075,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.fluting.fly
   ) {
     base.fluting_fly = { ...prefs.fluting };
+  }
+  // Modeled dado groove fly (v428dadoedge): same
+  // opt-in resolution as fluting — config file wins
+  // over preferences, absent carries no key.
+  const fileDado = file?.dado;
+  if (fileDado !== undefined) {
+    if (fileDado !== false && fileDado.fly) {
+      base.dado_fly = { ...fileDado };
+    }
+  } else if (
+    prefs?.dado !== undefined &&
+    prefs.dado !== false &&
+    prefs.dado.fly
+  ) {
+    base.dado_fly = { ...prefs.dado };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

@@ -77,6 +77,7 @@ import {
   validateTslotGrooveRecord,
   validateDovetailGrooveRecord,
   validateFlutingGrooveRecord,
+  validateDadoGrooveRecord, dadoPassOffsetsMm, dadoStepdownLevels,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -22706,7 +22707,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, rabbet: 1.72, bridle: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22937,7 +22938,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "rabbet" || e.operation === "bridle") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27713,6 +27714,34 @@ export function estFluting(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Dado groove cutting-time estimate
+ * (v428dadoedge): contour + longitudinal passes
+ * across the measured width (exact-width = one
+ * centreline pass) at each stepdown level, plus
+ * stopped-end transverse passes; plunge/retract per
+ * level. Only called from the dado branch, record
+ * validated. */
+export function estDado(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.dado;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const span = rec?.span_mm ?? 0;
+  const passes = rec ? dadoPassOffsetsMm(rec).length : 1;
+  const levels = rec ? dadoStepdownLevels(rec) : 1;
+  const transverse = rec
+    ? (rec.start_form === "stopped" ? rec.width_mm : 0) +
+      (rec.end_form === "stopped" ? rec.width_mm : 0)
+    : 0;
+  const length = levels * (passes * (span + rec!.tool_dia_mm) + transverse);
+  return (
+    levels * ((gap + depth) / plunge + (gap + depth) / 50) +
+    length / feed
+  );
+}
+
 /** Ogee edge cutting-time estimate (v428ogeeedge):
  * enter outside the corner at tip height, single
  * contour traverse along the span (extended past both
@@ -28657,6 +28686,19 @@ export function planTools(
     const checked = validateFlutingGrooveRecord(L.est.fluting);
     if ("error" in checked) {
       return { plans: [], error: `fluting layer ${L.layer} names no usable fluting record (${checked.error}) — the measured fluting channel and recorded core-box bit are part of the design` };
+    }
+  }
+
+  // Dado layers (v428dadoedge): the measured groove
+  // + recorded endmill are part of the design — a
+  // layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "dado") continue;
+    const checked = validateDadoGrooveRecord(L.est.dado);
+    if ("error" in checked) {
+      return { plans: [], error: `dado layer ${L.layer} names no usable dado record (${checked.error}) — the measured dado groove and recorded endmill are part of the design` };
     }
   }
 
@@ -30074,6 +30116,19 @@ export function planTools(
             `Fluting groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : rec.edge === "bottom_pocket_floor" ? " (bottom pocket floor opening, side-B flip setup after the side-B host pocket, before the side-B profile)" : rec.edge === "pocket_floor" ? " (pocket floor opening, after the host pocket, before the profile)" : ""}: centreline (${pyFormatFixed(rec.start_centre_mm[0], 2)},${pyFormatFixed(rec.start_centre_mm[1], 2)})-(${pyFormatFixed(rec.end_centre_mm[0], 2)},${pyFormatFixed(rec.end_centre_mm[1], 2)}) ends ${rec.start_form}/${rec.end_form}, channel radius R${pyFormatFixed(rec.radius_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm length ${pyFormatFixed(rec.length_mm, 2)} mm; core-box bit radius R${pyFormatFixed(rec.tool_radius_mm, 2)} mm from ${rec.tool_source}; single centreline pass at measured depth before profile, channel surface preserved`,
             estMemo(`fluting|${li}|${tool.id}`, () => estFluting(L, tool, st)),
           ));
+        } else if (op === "dado") {
+          // The endmill comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, ball-nose
+          // never substituted). Rank 1.72: before profile.
+          const rec = e.dado!;
+          const tool = makeEndmill(rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "endmill",
+            `Dado housing groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.start_form}/${rec.end_form}, width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm span ${pyFormatFixed(rec.span_mm, 2)} mm corner radius R${pyFormatFixed(rec.corner_radius_mm, 2)} mm; endmill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; ${dadoPassOffsetsMm(rec).length === 1 ? "single exact-width centreline pass" : `contour + ${dadoPassOffsetsMm(rec).length} longitudinal passes`} at measured depth before profile, floor/wall surfaces preserved${rec.mating ? `; mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm measured against shelf thickness ${pyFormatFixed(rec.mating.shelf_thickness_mm, 2)} mm (${rec.mating.source})` : "; mating clearance unmeasured"}`,
+            estMemo(`dado|${li}|${tool.id}`, () => estDado(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -30624,7 +30679,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

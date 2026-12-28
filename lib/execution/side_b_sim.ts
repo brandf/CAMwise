@@ -262,6 +262,21 @@ function mirrorFlutingBack(
   };
 }
 
+function mirrorDadoBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["dado"] {
+  if (!l.dado) return l.dado;
+  return {
+    ...l.dado,
+    start_mm: mirrorPoint(
+      sheet, l.dado.start_mm[0], l.dado.start_mm[1],
+    ),
+    end_mm: mirrorPoint(
+      sheet, l.dado.end_mm[0], l.dado.end_mm[1],
+    ),
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1380,6 +1395,7 @@ function verifySideBSimFrame(
           tslot: mirrorTslotBack(l, sheet),
           dovetail: mirrorDovetailBack(l, sheet),
           fluting: mirrorFlutingBack(l, sheet),
+          dado: mirrorDadoBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1415,6 +1431,7 @@ function verifySideBSimFrame(
           tslot: mirrorTslotBack(l, sheet),
           dovetail: mirrorDovetailBack(l, sheet),
           fluting: mirrorFlutingBack(l, sheet),
+          dado: mirrorDadoBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

@@ -124,7 +124,11 @@ beforeAll(async () => {
     ]),
     plainPocket: () => cutAll([box(50, 40, 12, 110, 80, 19)]),
     plainHole: () => cutAll([cylZ(80, 60, -1, 3, 20)]),
-    fluting: () => cutAll([cylX(6, 70, 45, 60, 18)]),
+    fluting: () => cutAll([
+      cylX(6, 70, 45, 60, 18),
+      raw.translate(raw.makeSphere(6), 45, 60, 18),
+      raw.translate(raw.makeSphere(6), 115, 60, 18),
+    ]),
     // Dovetail-ish slanted-wall groove (trapezoid prism).
     dovetailish: () => {
       const pts = [
@@ -333,7 +337,7 @@ describe("dado groove detection (v428dadoedge)", () => {
         validateToolCrib({
           version: 1,
           tools: [
-            { id: "EM25.40", kind: "endmill", dia_mm: 25.4, native_label: "1in" },
+            { id: "EM25.40", kind: "endmill", dia_mm: 25.4, native_label: "25.40 mm" },
             { id: "BN12.00", kind: "ball-nose", dia_mm: 12, native_label: "12mm" },
           ],
         }) as Obj, /tool|crib|endmill/],
@@ -500,6 +504,7 @@ describe("dado groove e2e", () => {
     );
     await cmdToolpaths(ctx, { job_dir: out });
     await cmdSim(ctx, { job_dir: out, verify: true });
+    await cmdGcode(ctx, { job_dir: out, post: "masso-mm" });
     await cmdGcode(ctx, { job_dir: out, post: "masso-mm", verify: true });
     const sim = simVerifyEnvelope(out) as Obj;
     console.log(
@@ -517,7 +522,7 @@ describe("dado groove e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "320x160x18",
+      "380x200x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

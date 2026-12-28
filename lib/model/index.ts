@@ -14,6 +14,7 @@ export * from "./keyhole_slot.ts";
 export * from "./tslot_groove.ts";
 export * from "./dovetail_groove.ts";
 export * from "./fluting_groove.ts";
+export * from "./dado_groove.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";
