@@ -397,8 +397,17 @@ describe(`rest switch cost e2e (machined stored job${SKIP})`, () => {
       // the EM9.53-profile plans carry is gone.
       expect(extra(simOn)).toBeLessThanOrEqual(105);
       expect(simOn.validation.parts[0].oopsie_volume_mm3).toBe(0);
+      // v428fullpassh2pins re-pin: rest-off oopsie premise
+      // stale — was >300 (368.385 into-part oopsie on the
+      // EM9.53-profile plan), now 0 with extra 220.895 ->
+      // 379.443 (+158.548 reclassified declared band).
+      // Mover measured by bisect: v428stockoopsie profile
+      // masks exclude the declared B24 overcut band
+      // (restswitchcost/kookabussidebgouge/checka/em1
+      // trees all 368.385/220.895, stockoopsie tree
+      // 0/379.443, rest-on + motion identical throughout).
       expect(simOff.validation.parts[0].oopsie_volume_mm3)
-        .toBeGreaterThan(300);
+        .toBe(0);
       expect(simOn.global.gouge_columns).toBe(0);
       expect(simOn.counts.failed_probes).toBe(0);
       expect(on.job.toolpaths.motion_time_s)

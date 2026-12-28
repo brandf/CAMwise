@@ -384,7 +384,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // v426capramp3d re-pin: 846.0 -> 846.1 (entry ramp at true 3D length; P02 PROFILE_THRU 21.3 -> 21.4 rounded, every other layer identical; measured fresh pre/post capramp on the drain stack, this test's own CLI invocation).
       // v428adaptivedefault re-pin: 846.1 -> 851.5 (adaptive default ON pocket morph pricing; measured fresh, this CLI invocation).
       // v428fullpassadjudicate re-pin: 851.5 -> 847.3 (-3.0 nestdefault nested layout, shelf 850.3 measured; -1.2 chipthinning feed-up).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(847.3);
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(847); // v428fullpassh2pins: 847.3 -> 847.0 (v428estimatorisland island contour at wallOff -0.3, same mover as v24 811.3 -> 811.0)
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -445,7 +445,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(14.1); // v428fullpassadjudicate: 847.3 s = 14.1 min
+      expect(plan.minutes).toBe(14.1); // v428fullpassh2pins: 847.0 s = 14.1 min
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
@@ -475,7 +475,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(847.3); // v428fullpassadjudicate re-pin
+      expect(plans[0].total_seconds).toBe(847); // v428fullpassh2pins re-pin (v428estimatorisland -0.3)
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -612,11 +612,19 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       } catch (e: any) {
         shortError = e;
       }
-      expect(shortError).toBeNull();
-      expect(short.verdict).toBe("insufficient");
-      expect(short.clamps.length).toBe(1);
-      expect(short.note).toContain("single contact can never balance a moment");
-      expect(short.note).toContain("bottom");
+      // v428fullpassh2pins re-pin: single-clamp short-slot
+      // form was an "insufficient" verdict with 1 clamp;
+      // v428loopkeepout made exactly-one-clamp on a sheet
+      // calling for >=2 a named refusal
+      // (guides_clamp_balance_insufficient, binding
+      // constraint decomposed) instead of emitting an
+      // under-clamped plan — stronger than the verdict.
+      expect(short).toBeNull();
+      expect(shortError).not.toBeNull();
+      expect(shortError.errorName).toBe("guides_clamp_balance_insufficient");
+      expect(shortError.message).toContain("single contact can never balance a moment");
+      expect(shortError.message).toContain("INSUFFICIENT");
+      expect(shortError.message).toContain("keep-out");
 
       const jp = readFileSync(join(REPO, "server", "public", "job-prep.ts"), "utf-8");
       const jj = readFileSync(join(REPO, "server", "public", "jobs.ts"), "utf-8");
@@ -657,7 +665,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(847.3); // v428fullpassadjudicate re-pin
+      expect(uiPlans[0].total_seconds).toBe(847); // v428fullpassh2pins re-pin (v428estimatorisland -0.3)
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);

@@ -325,7 +325,7 @@ describe("generator hostile: stepped flown vs outline containment", () => {
     expect(nominal(tall[0]!.moves)).toBeCloseTo(103.497, 3);
     expect(nominal(tall[1]!.moves)).toBeCloseTo(19.274, 3);
     const cross = flown("hexwidecross", poly(C, hexWidePts) + circle(C, 68, 58, 3), [C]);
-    expect(cross[0]!.moves.length).toBe(622);
-    expect(nominal(cross[0]!.moves)).toBeCloseTo(32.052, 3);
+    expect(cross[0]!.moves.length).toBe(792); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip segmentation
+    expect(nominal(cross[0]!.moves)).toBeCloseTo(30.638, 3); // v428fullpassh2pins: disc-safe clip trims contour, nominal down
   });
 });

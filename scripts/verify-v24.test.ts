@@ -159,7 +159,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(pa.tools.map((t: Json) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(pa.tools.length).toBe(2);
       expect(pa.tool_changes).toBe(2);
-      expect(Math.abs(pa.total_seconds / 60 - 13.5)).toBeLessThan(0.05); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault nested layout, -1.2 chipthinning feed-up)
+      expect(Math.abs(pa.total_seconds / 60 - 13.5)).toBeLessThan(0.05); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault nested layout, -1.2 chipthinning feed-up); v428fullpassh2pins: 811.3 -> 811.0 (v428estimatorisland island contour at wallOff, annulus contour -0.281)
       expect(ownedFlags(pa)).toEqual([
         ["EM6.35", true],
         ["D2.25", false],
@@ -169,7 +169,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(allTools.every((t: Json) => typeof t.owned === "boolean")).toBe(true);
       // Ranking untouched: Plan A 840.3 s, B 14.2 min, C 15.6 min (V4.24 E1: +20.5 s facing on A; B 854.0, C 938.2 measured on the rebased branch; corpus-b7 M3 re-pin 842.5 -> 840.3; M5 re-pin B 14.3 -> 14.2, C 15.7 -> 15.6 — M3 moves B/C with A).
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4; v426tabbedbottom: -> 844.6 (+4.2 tabbed-bottom verticals, B/C minutes likewise).
-      expect(Math.abs(pa.total_seconds - 811.3)).toBeLessThan(0.01); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault, -1.2 chipthinning; shelf 813.5 measured)
+      expect(Math.abs(pa.total_seconds - 811.0)).toBeLessThan(0.01); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault, -1.2 chipthinning; shelf 813.5 measured); v428fullpassh2pins: -> 811.0 (v428estimatorisland)
       expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 13.8)).toBeLessThan(0.05); // v428adaptivedefault
       expect(Math.abs(job.tool_plan.plans[2].total_seconds / 60 - 15.2)).toBeLessThan(0.05); // v428adaptivedefault
 
@@ -211,7 +211,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const pa = planA(job);
       expect(pa.tools.map((t: Json) => t.id)).toEqual(["EM6.35", "D2.25"]);
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4; v426tabbedbottom: -> 844.6 (+4.2 tabbed-bottom verticals, B/C minutes likewise).
-      expect(Math.abs(pa.total_seconds - 811.3)).toBeLessThan(0.01); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault, -1.2 chipthinning; shelf 813.5 measured)
+      expect(Math.abs(pa.total_seconds - 811.0)).toBeLessThan(0.01); // v428fullpassadjudicate: 814.7 -> 811.3 (-2.2 nestdefault, -1.2 chipthinning; shelf 813.5 measured); v428fullpassh2pins: -> 811.0 (v428estimatorisland)
       expect(
         job.tool_plan.plans.every((p: Json) => p.tools.every((t: Json) => t.owned === false)),
       ).toBe(true);
@@ -268,7 +268,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(jobR.tool_plan.plans.map(ownedFlags)).toEqual(flagsBefore);
       const reportR = readFileSync(join(jobTest, "report.md"), "utf-8");
       expect(reportR.split("## Tool inventory (advisory")[1]).toBe(sectionBefore);
-      expect(Math.abs(planA(jobR).total_seconds - 811.3)).toBeLessThan(0.01); // v428fullpassadjudicate
+      expect(Math.abs(planA(jobR).total_seconds - 811.0)).toBeLessThan(0.01); // v428fullpassh2pins: v428estimatorisland -0.3
     },
     600_000,
   );

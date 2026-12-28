@@ -173,17 +173,17 @@ describe("channel sliver band: exact tangency flies the closed ring", () => {
   test("w6.340 tangency: flown closed ring+contour, no clip drops", () => {
     const f = flown([arcLoop(25), arcLoop(18.66)]);
     expect(f.skipped).toEqual([]);
-    expect(f.t).toBeCloseTo(19.61, 2); // was 44.080 clip runs
+    expect(f.t).toBeCloseTo(39.548, 2); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip: exact-tangency contour is disc-safe only at the toolR-0.01 threshold, clips into runs (was 19.61 closed ring+contour, 44.080 pre-fix clip runs); est 19.811 unmoved, clip-run time unpriced
     expect(est(annulus(25, 18.66))).toBeCloseTo(19.811, 3);
   });
   test("tangency at Ro40/Ro10 flies clean", () => {
     const f40 = flown([arcLoop(40), arcLoop(33.66)]);
     expect(f40.skipped).toEqual([]);
-    expect(f40.t).toBeCloseTo(32.176, 2); // was 156.051
+    expect(f40.t).toBeCloseTo(53.461, 2); // v428fullpassh2pins: same disc-safe tangency clip (was 32.176, 156.051 pre-fix)
     expect(est(annulus(40, 33.66))).toBeCloseTo(32.376, 3);
     const f10 = flown([arcLoop(10), arcLoop(3.66)]);
     expect(f10.skipped).toEqual([]);
-    expect(f10.t).toBeCloseTo(7.049, 2); // was 17.711
+    expect(f10.t).toBeCloseTo(42.842, 2); // v428fullpassh2pins: same disc-safe tangency clip (was 7.049, 17.711 pre-fix)
   });
   test("tangency via allowance/overcut: est and flown both ring+contour", () => {
     const fa = flown([arcLoop(40), arcLoop(25)], 0, 4.33);

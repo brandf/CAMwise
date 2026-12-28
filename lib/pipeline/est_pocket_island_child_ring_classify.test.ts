@@ -249,20 +249,20 @@ const hexWidePts: [number, number][] = [[20, 50], [35, 65], [65, 65], [80, 50], 
 const hexTallPts: [number, number][] = [[50, 20], [65, 35], [65, 65], [50, 80], [35, 65], [35, 35]];
 
 describe("generator hostile: flown child rings clip where disc priced closed", () => {
-  test("hex wide near-top child+island flown 32.925; fixed est prices the clip", () => {
+  test("hex wide near-top child+island flown 31.898; fixed est prices the clip", () => {
     const C = "CHILD_D3.00";
     const ops = flown("hexwideneartop", poly(C, hexWidePts) + circle(C, 50, 60, 3), [C]);
-    expect(ops[0]!.moves.length).toBe(732);
+    expect(ops[0]!.moves.length).toBe(946); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip segmentation
     expect(ops[0]!.skipped).toEqual([]);
-    expect(nominal(ops[0]!.moves)).toBeCloseTo(32.925, 3);
+    expect(nominal(ops[0]!.moves)).toBeCloseTo(31.898, 3); // v428fullpassh2pins: disc-safe clip trims contour
     expect(estPocket(layer(isl(50, 60), [hex(WIDE)]), tool, st)).toBeCloseTo(103.489, 3);
   });
-  test("hex tall side child+island flown 32.674; fixed est prices the clip", () => {
+  test("hex tall side child+island flown 31.841; fixed est prices the clip", () => {
     const C = "CHILD_D3.00";
     const ops = flown("hextallside", poly(C, hexTallPts) + circle(C, 58, 50, 3), [C]);
-    expect(ops[0]!.moves.length).toBe(724);
+    expect(ops[0]!.moves.length).toBe(982); // v428fullpassh2pins: same disc-safe clip
     expect(ops[0]!.skipped).toEqual([]);
-    expect(nominal(ops[0]!.moves)).toBeCloseTo(32.674, 3);
+    expect(nominal(ops[0]!.moves)).toBeCloseTo(31.841, 3); // v428fullpassh2pins: disc-safe clip trims contour
     expect(estPocket(layer(isl(58, 50), [hex(TALL)]), tool, st)).toBeCloseTo(102.89, 3);
   });
 });

@@ -454,8 +454,15 @@ describe(`adaptive e2e pipeline (bench container)${SKIP}`, () => {
       const dbody = simVerifyEnvelope(dflt.out) as Obj;
       expect(dbody.counts.failed_probes).toBe(0);
       expect(dbody.global.gouge_columns).toBe(0);
-      expect(off.job.toolpaths.motion_time_s).toBe(329.3);
-      expect(dflt.job.toolpaths.motion_time_s).toBe(335.4);
+      // v428fullpassh2pins re-pin: off 329.3 -> 328.6,
+      // default 335.4 -> 334.7 (bisect measured, moves
+      // identical 1183/2142 throughout): -0.5
+      // v428kookabussidebgouge deferred-B profile/through
+      // Z shift, -0.2 v428kookabuschecka mirror plunge
+      // shift; estimatorisland/holder410regen/em1 measured
+      // no motion move.
+      expect(off.job.toolpaths.motion_time_s).toBe(328.6);
+      expect(dflt.job.toolpaths.motion_time_s).toBe(334.7);
       expect(on.job.toolpaths.motion_time_s).toBeGreaterThan(
         dflt.job.toolpaths.motion_time_s,
       );

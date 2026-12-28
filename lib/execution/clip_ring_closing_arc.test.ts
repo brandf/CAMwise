@@ -175,7 +175,10 @@ describe("clipRing closing-arc interval graze (v426clipringclosingarc)", () => {
     // slice base. In the drain stack the exact-arc offset
     // guards (rrect/offsetarc) also admit the inner rings
     // the chord guard rejected: 210.106.
-    expect(f.t).toBe(210.106);
+    // v428fullpassh2pins re-pin: 210.106 -> 210.006
+    // (v428em1cavityrest disc-safe island-contour clip
+    // trims the contour run crossing the graze island).
+    expect(f.t).toBe(210.006);
   });
 
   test("controls: clear / no island / centre / hostile huge unchanged in kind", () => {

@@ -138,7 +138,7 @@ describe("rough allowance by loop: clipped loop roughs to design", () => {
     // Base: loop0Xmin 25.265 / loop0Xmax 80.265 (scalar 0.5
     // stranded; field unread).
     expect(ext.loop0Xmin).toBeCloseTo(24.765, 3);
-    expect(ext.loop0Xmax).toBeCloseTo(79.765, 3); // island contour at roughR + 0
+    expect(ext.loop0Xmax).toBeCloseTo(75.245, 3); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe clip, xmax = wall 80 - (roughR 4.765 - 0.01); was 79.765 unclipped island contour, disc to 84.53 past the wall
     expect(ext.loop1Xmin).toBeCloseTo(145.265, 3);
     const finish = ops.find((o) => o.pass.kind === "finish")!;
     expect(finish.skipped).toEqual([

@@ -317,7 +317,7 @@ const poly = (l: string, pts: [number, number][]) =>
   `  0\nLWPOLYLINE\n  8\n${l}\n 90\n${pts.length}\n 70\n1\n` + pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
 
 describe("generator hostile: stepped flown vs host assignment", () => {
-  test("hex wide-above flown 100.416 + 19.274; hex tall-inside flown 69.390 + 31.701", () => {
+  test("hex wide-above flown 100.416 + 19.274; hex tall-inside flown 69.390 + 30.064", () => {
     const O = "POCKET_D3.00", C = "CHILD_D3.00";
     const hexWide: [number, number][] = [[20, 50], [35, 65], [65, 65], [80, 50], [65, 35], [35, 35]];
     const hexTall: [number, number][] = [[50, 20], [65, 35], [65, 65], [50, 80], [35, 65], [35, 35]];
@@ -327,10 +327,10 @@ describe("generator hostile: stepped flown vs host assignment", () => {
     expect(nominal(wide[0]!.moves)).toBeCloseTo(100.416, 3);
     expect(nominal(wide[1]!.moves)).toBeCloseTo(19.274, 3);
     const tall = flown("hextallinside", circle(O, 50, 50, 40) + poly(C, hexTall) + circle(C, 50, 72, 3), [O, C]);
-    expect(tall.map((o) => o.moves.length)).toEqual([33, 608]);
+    expect(tall.map((o) => o.moves.length)).toEqual([33, 746]); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip segmentation
     expect(tall.map((o) => o.skipped)).toEqual([[], []]);
     expect(nominal(tall[0]!.moves)).toBeCloseTo(69.39, 3);
-    expect(nominal(tall[1]!.moves)).toBeCloseTo(31.701, 3);
+    expect(nominal(tall[1]!.moves)).toBeCloseTo(30.064, 3); // v428fullpassh2pins: disc-safe clip trims contour
     // Fixed est prices the flown assignment: wide within
     // ~0.7 s of flown; tall under (disc classify, filed).
     expect(estPocket(layer(isl([47, 69, 53, 75]), [hex(WIDE)]), tool, st)).toBeCloseTo(120.357, 3);

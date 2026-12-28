@@ -364,8 +364,8 @@ describe("generator hostile: island start outside the hexagon", () => {
     expect(wallBand.t).toBeCloseTo(28.371, 3);
     expect(wallBand.skipped.map((s) => s.reason)).toEqual(["tool_too_large"]);
     const startInside = run("hex65-67", poly + circle(65, 67, 3));
-    expect(startInside.moves).toBe(787);
-    expect(startInside.t).toBeCloseTo(43.726, 3);
+    expect(startInside.moves).toBe(949); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip segmentation
+    expect(startInside.t).toBeCloseTo(42.167, 3); // v428fullpassh2pins: disc-safe clip trims contour
     expect(startInside.skipped).toEqual([]);
   });
 });

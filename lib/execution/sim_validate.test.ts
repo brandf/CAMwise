@@ -1188,7 +1188,7 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     expect(byPart.get("P01_P01")!.released).toBe(false);
     expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(2550.577, 0);
     expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(3157.511, 0);
-    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(31336.97, 0);
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(31300.5, 0); // v428fullpassh2pins re-pin: 31336.97 -> 31300.505 (v428kookabussidebgouge kerf waste ring above part top is sheet not extra; P01 kerf 49.725 -> 13.260, -36.465 exact, bisect measured simvalidateeight vs kookabussidebgouge trees, other parts identical)
     expect(byPart.get("P02_P02")!.extra_volume_mm3).toBeCloseTo(27055.2, 0);
     expect(byPart.get("P03_P03")!.extra_volume_mm3).toBeCloseTo(55794.92, 0);
     expect(byPart.get("P03_P03")!.extra_kerf_void_mm3).toBeCloseTo(26.52, 0);
@@ -1488,11 +1488,15 @@ const HOME_CLAMPS = {
     expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
     expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
     // P04: not released (attachment 44.8 mm² — the wedge bridges
-    // the part to the sheet) + kerf/voids 24.9.
+    // the part to the sheet) + kerf/voids 13.26
+    // (v428fullpassh2pins re-pin from 24.9:
+    // v428kookabussidebgouge kerf waste ring above part top
+    // is sheet not extra — same accounting mover as the
+    // stored P01 pin above; attachment unchanged).
     expect(byPart.get("P04_P04")!.error).toBe("stock_not_released");
     expect(byPart.get("P04_P04")!.released).toBe(false);
     expect(byPart.get("P04_P04")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
-    expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(24.9, 0);
+    expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(13.26, 0); // v428fullpassh2pins
     // P06: kerf/voids 52.0 (windowweb M2 re-pin from 12.2 to
     // 49.6; v426excuseasym band-bounded the tab excuse, so
     // the above-band wedge inside tabAt counts: 52.605 on the

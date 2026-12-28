@@ -49,6 +49,7 @@ import {
 import { join } from "node:path";
 import { resolveConfig } from "../model/config-validate.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts"; // v428fullpassh2pins census wiring
 import { runProgram } from "../design/run_program.ts";
 import { runMultiPart } from "./multipart.ts";
 import { verifyNestedSpacing } from "./layout.ts";
@@ -63,6 +64,7 @@ type Obj = Record<string, any>;
 let root = "";
 let progDir = "";
 let kernel: Kernel;
+const teardown = createKernelTeardown();
 let lStep = "";
 let squareStep = "";
 
@@ -110,7 +112,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(() => {
-  kernel?.[Symbol.dispose]();
+  teardown.dispose(kernel);
   if (root) rmSync(root, { recursive: true, force: true });
   if (progDir) rmSync(progDir, { recursive: true, force: true });
 });
@@ -123,9 +125,11 @@ async function legacy(
 ): Promise<{ out: string; manifest: Obj; report: string }> {
   const out = join(root, `legacy-${seq++}`);
   const config = resolveConfig({ configFile: cfg as never });
-  const res = await runMultiPart(kernel, step, {
-    config, outDir: out, ...extra,
-  } as never);
+  const res = await teardown.track(
+    runMultiPart(kernel, step, {
+      config, outDir: out, ...extra,
+    } as never),
+  );
   return {
     out,
     manifest: res.manifest as unknown as Obj,
@@ -258,9 +262,11 @@ describe("legacy multipart nesting adjudication", () => {
     const config = resolveConfig({});
     (config as Obj).true_shape_nesting = "yes";
     await expect(
-      runMultiPart(kernel, lStep, {
-        config, outDir: join(root, `legacy-${seq++}`),
-      }),
+      teardown.track(
+        runMultiPart(kernel, lStep, {
+          config, outDir: join(root, `legacy-${seq++}`),
+        }),
+      ),
     ).rejects.toThrow(/true_shape_nesting_invalid/);
   }, 120_000);
 
@@ -289,9 +295,11 @@ describe("legacy multipart nesting adjudication", () => {
       configFile: { true_shape_nesting: true } as never,
     });
     await expect(
-      runMultiPart(kernel, lStep, {
-        config, outDir: out, material: "120x120x12",
-      }),
+      teardown.track(
+        runMultiPart(kernel, lStep, {
+          config, outDir: out, material: "120x120x12",
+        }),
+      ),
     ).rejects.toThrow(/fit|usable/);
     expect(existsSync(join(out, "manifest.json"))).toBe(false);
   }, 120_000);

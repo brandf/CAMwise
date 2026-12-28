@@ -413,7 +413,7 @@ function nominal(moves: Move[]): number {
 }
 
 describe("generator hostile: rect island clips both ring sets", () => {
-  test("flown decomposition 104.068 + 46.539, est prices the stepped sets", () => {
+  test("flown decomposition 104.068 + 45.015, est prices the stepped sets", () => {
     const dir = mkdtempSync(join(SCRATCH, "rectcorner-"));
     DIRS.push(dir);
     const circle = (layerName: string, cx: number, cy: number, r: number) =>
@@ -510,10 +510,10 @@ describe("generator hostile: rect island clips both ring sets", () => {
     };
     expect(env.ok).toBe(true);
     const ops = env.toolpaths!.operations;
-    expect(ops.map((o) => o.moves.length)).toEqual([2364, 1671]);
+    expect(ops.map((o) => o.moves.length)).toEqual([2364, 1877]); // v428fullpassh2pins re-pin: v428em1cavityrest disc-safe island-contour clip segmentation
     expect(ops.map((o) => o.skipped)).toEqual([[], []]);
     expect(nominal(ops[0]!.moves)).toBeCloseTo(104.068, 3);
-    expect(nominal(ops[1]!.moves)).toBeCloseTo(46.539, 3);
+    expect(nominal(ops[1]!.moves)).toBeCloseTo(45.015, 3); // v428fullpassh2pins: disc-safe clip trims contour
     expect(estPocket(rectCorner(), tool, st)).toBeCloseTo(147.014, 3);
   });
 });

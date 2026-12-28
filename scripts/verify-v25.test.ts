@@ -1040,11 +1040,21 @@ describe("verify_v25 — server API + CLI parity", () => {
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(2465);
       expect(cps.slices).toBe(12);
-      expect(cps.bytes).toBe(46599340);
+      // v428fullpassh2pins re-pin (bisect measured, moves
+      // 2465 / slices 12 / checkpoint indices unchanged):
+      // bytes 46599340 -> 46525692 and final time
+      // 363.11004235487354 -> 362.75004235487353 =
+      // v428kookabussidebgouge deferred-B Z shift (time
+      // -0.22056474354414, bytes unchanged) +
+      // v428kookabuschecka mirror plunge shift (bytes
+      // -73648, time -0.13943525645587);
+      // holder410regen tree measured identical to
+      // sidebgouge, checka tree identical to HEAD.
+      expect(cps.bytes).toBe(46525692);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
         { move: 2402, slice: 9, time_s: 303.3305811255294 },
-        { move: 2465, slice: 11, time_s: 363.11004235487354 },
+        { move: 2465, slice: 11, time_s: 362.75004235487353 },
       ]);
       expect(existsSync(join(apiDir, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(apiDir, "sim", "delta.bin")).size).toBe(cps.bytes);
