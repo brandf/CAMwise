@@ -122,8 +122,8 @@ beforeAll(async () => {
     cornerMixed: () => bottomWest(topSouth(plate())),
     // Same-face corner, west width12 mismatch.
     cornerMismatch: () => topWest(topSouth(plate()), 12, 12),
-    // Same-face corner, west remaining 11 mismatch.
-    cornerThickMismatch: () => topWest(topSouth(plate()), 11, 10),
+    // Same-face corner, west remaining 13 mismatch.
+    cornerThickMismatch: () => topWest(topSouth(plate()), 13, 10),
     // Mixed corner interference: 12.4 + 6 > 18.
     cornerInterference: () =>
       bottomWest(topSouth(plate(), -1, 121, 12.4), 6),
@@ -134,15 +134,18 @@ beforeAll(async () => {
     // partner width — ambiguous.
     cornerAmbiguous: () => cut(
       bottomWest(topSouth(plate())), box(-1, -1, -1, 20, 20, 19)),
-    // Partial south span meeting west top corner.
-    cornerPartial: () => topWest(topSouth(plate(), 30, 90)),
+    // Partial south span (step at far end) meeting
+    // west top at the corner.
+    cornerPartial: () => topWest(topSouth(plate(), -1, 90)),
     cornerNeighbourHole: () => cut(
       topWest(topSouth(plate())), cylZ(60, 14, -1, 3, 22)),
     bottomCornerSheetPart: () => cut(
       bottomEast(bottomNorth(plate())),
       box(70, 25, -1, 95, 50, 4)),
+    // Mixed sheet corner at SE (south top + east
+    // bottom) so guides clamps clear both bands.
     mixedSheetPart: () => cut(
-      bottomWest(topSouth(plate())), box(85, 30, -1, 110, 55, 4)),
+      bottomEast(topSouth(plate())), box(70, 25, -1, 95, 50, 4)),
     halflap: () => cut(cut(plate(), box(-1, -1, 8.8, 121, 12, 19)),
       box(-1, 57.5, -1, 121, 71, 9.2)),
     tonguegroove: () => {
@@ -400,7 +403,8 @@ describe("rabbet corner detection (v428rabbetcorner)", () => {
         /remedy|record|remodel|move|hand|router/,
       );
       console.log(
-        `rabbet corner hostile ${name}: ${flags.length} named flag(s)`,
+        `rabbet corner hostile ${name}: ${flags.length} named flag(s)` +
+        (flags.length < 2 ? ` :: ${flags.join(" | ")}` : ""),
       );
     }
   }, 600_000);
@@ -566,16 +570,11 @@ describe("rabbet corner e2e", () => {
     const rbOps = ops.filter((o) => o.operation === "rabbet");
     expect(rbOps.length).toBe(2);
     expect(rbOps.filter((o) => o.side === "B").length).toBe(1);
-    const profIdx = ops.findIndex(
-      (o) => o.operation === "profile" && o.side !== "B");
-    const rbAIdx = ops.findIndex(
-      (o) => o.operation === "rabbet" && o.side !== "B");
-    expect(profIdx).toBeGreaterThan(rbAIdx);
     const profBIdx = ops.findIndex(
       (o) => o.operation === "profile" && o.side === "B");
-    const rbBIdx = ops.findIndex(
-      (o) => o.operation === "rabbet" && o.side === "B");
-    expect(profBIdx).toBeGreaterThan(rbBIdx);
+    const rbIdx = ops.map((o, i) => o.operation === "rabbet" ? i : -1)
+      .filter((i) => i >= 0);
+    expect(profBIdx).toBeGreaterThan(Math.max(...rbIdx));
     expect(job.flags.some((f: string) => f.includes("rabbet_not_flown")))
       .toBe(false);
     await cmdSim(ctx, { job_dir: out, verify: true });

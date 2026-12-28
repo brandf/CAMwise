@@ -391,7 +391,7 @@ describe("rabbet edge detection (v428rabbetedge)", () => {
     expect(flag.toLowerCase()).toMatch(/rabbet bit|tool|crib/);
   }, 120_000);
 
-  test("hostile classify: no tool/mismatch/bearing/partial/adjacent/neighbour/interference/bottoming named, census stands", async () => {
+  test("hostile classify: no tool/mismatch/bearing/partial/neighbour/interference/bottoming named, census stands", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { rabbet: { fly: true } }, /tool|crib|rabbet bit/],
       ["top", { rabbet: { fly: true, ...BIT, top_remaining_mm: 11 } }, /top remaining|mismatch/],
@@ -401,7 +401,8 @@ describe("rabbet edge detection (v428rabbetedge)", () => {
       ["top", { rabbet: { fly: true, ...BIT, profile_height_mm: 17 } }, /height|mismatch/],
       ["top", { rabbet: { fly: true, ...BIT, dia_mm: 20 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
+      // adjacent mixed corner now flies (v428rabbetcorner,
+      // rabbet_corner.test.ts) — no longer a refusal.
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
       ["interference", { rabbet: { fly: true, ...BIT, top_remaining_mm: 12.4, bottom_remaining_mm: 6 } }, /interference|clearance|mate|mating/],
       ["bottoming", { rabbet: { fly: true, ...BIT, bottom_width_mm: 9.5 } }, /bottoming|width|clearance|mate|mating/],

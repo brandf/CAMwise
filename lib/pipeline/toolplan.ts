@@ -103,6 +103,7 @@ import {
   validateRabbetEdgeRecord,
   type RabbetEdgeRecord,
   validateBridleEdgeRecord, bridleCornerPairingProblem,
+  rabbetCornerPairingProblem,
   type BridleEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
@@ -29060,6 +29061,26 @@ export function planTools(
     const checked = validateHalflapEdgeRecord(L.est.halflap);
     if ("error" in checked) {
       return { plans: [], error: `halflap layer ${L.layer} names no usable halflap record (${checked.error}) — the measured half-lap joint, mating clearance and recorded halflap bit set are part of the design` };
+    }
+  }
+
+  // Adjacent corner pair (v428rabbetcorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, RabbetEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "rabbet") continue;
+      const checked = validateRabbetEdgeRecord(L.est.rabbet);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = rabbetCornerPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `rabbet corner pair unplannable: ${problem}` };
+      }
     }
   }
 

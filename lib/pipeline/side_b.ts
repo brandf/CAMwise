@@ -129,7 +129,7 @@ import {
   astragalMiterPairingProblem,
   ovoloMiterPairingProblem,
   scotiaMiterPairingProblem,
-  cavettoMiterPairingProblem, tonguegrooveCornerPairingProblem, fingerjointCornerPairingProblem, halflapCornerPairingProblem, bridleCornerPairingProblem,
+  cavettoMiterPairingProblem, tonguegrooveCornerPairingProblem, fingerjointCornerPairingProblem, halflapCornerPairingProblem, bridleCornerPairingProblem, rabbetCornerPairingProblem,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -623,6 +623,10 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.halflap?.edge !== "bottom";
       const brTop = kind === "bridle" &&
         l.est?.bridle?.edge !== "bottom";
+      const rbTop = kind === "rabbet" &&
+        l.est?.rabbet?.edge !== "bottom";
+      const rbCorner = kind === "rabbet" &&
+        (l.est?.rabbet?.corners?.length ?? 0) > 0;
       // A bottom bridle corner segment strips with
       // its adjacent corner partner pair-atomically
       // (v428bridlecorner) — named as a corner pair,
@@ -630,7 +634,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       const brCorner = kind === "bridle" &&
         (l.est?.bridle?.corners?.length ?? 0) > 0;
       flagOnce(
-        `${kind}_not_flown: [${l.part}] ${hlTop || brTop ? "top" : "bottom"}-${kind === "engraving" ? "face" : "edge"} ` +
+        `${kind}_not_flown: [${l.part}] ${hlTop || brTop || rbTop ? "top" : "bottom"}-${kind === "engraving" ? "face" : "edge"} ` +
           (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
           `layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
@@ -676,7 +680,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               ? "hand-cut the half-lap corner on a router table after the CNC cut (the corner pair flies together or not at all)"
               : "hand-cut the bottom half-lap edge on a router table after the CNC cut (the lap is never pocket-cleared from side A)"
             : kind === "rabbet"
-            ? "hand-cut the bottom rabbet edge on a router table after the CNC cut (the step is never pocket-cleared from side A)"
+            ? rbTop || rbCorner
+              ? "hand-cut the rabbet corner on a router table after the CNC cut (the adjacent corner pair strips together pair-atomically: neither edge flies, and the step is never pocket-cleared from side A)"
+              : "hand-cut the bottom rabbet edge on a router table after the CNC cut (the step is never pocket-cleared from side A)"
             : kind === "bridle"
             ? brTop || brCorner
               ? "hand-cut the bridle corner on a router table after the CNC cut (the adjacent corner pair strips together pair-atomically: neither edge flies, and the joint is never pocket-cleared from side A)"
@@ -822,6 +828,56 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
   };
 
 
+  // Rabbet corner partner strip
+  // (v428rabbetcorner): when a bottom rabbet
+  // strips (no ready flip), its adjacent corner
+  // partner — the top rabbet of a mixed corner,
+  // or the other bottom rabbet — strips + names
+  // with it pair-atomic; one side of a corner
+  // never flies alone. An opposite mating top
+  // rabbet with no corner record is untouched
+  // (still flies side A named).
+  const stripRabbetCornerPartners = (
+    stripped: JobLayer[], why: string,
+  ): void => {
+    const spanEq = (
+      a0: [number, number], a1: [number, number],
+      b0: [number, number], b1: [number, number],
+    ): boolean => {
+      const eq = (x: [number, number], y: [number, number]) =>
+        Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+      return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+    };
+    const gone = new Set(stripped.filter(
+      (l) => l.operation === "rabbet"));
+    for (let changed = true; changed;) {
+      changed = false;
+      const targets = job.layers.filter((l) => {
+        if (l.operation !== "rabbet" || gone.has(l)) return false;
+        const rec = l.est?.rabbet;
+        if (!rec) return false;
+        return [...gone].some((o) => {
+          if (o.part !== l.part) return false;
+          const oRec = o.est?.rabbet;
+          if (!oRec) return false;
+          return (rec.corners ?? []).some((c) => spanEq(
+              c.partner_start_mm, c.partner_end_mm,
+              oRec.start_mm, oRec.end_mm)) ||
+            (oRec.corners ?? []).some((c) => spanEq(
+              c.partner_start_mm, c.partner_end_mm,
+              rec.start_mm, rec.end_mm));
+        });
+      });
+      if (!targets.length) break;
+      for (const l of targets) gone.add(l);
+      stripBottomEdge(targets, () =>
+        `adjacent rabbet corner partner is not flown: ${why}; ` +
+        "the corner pair flies together or not at all and " +
+        "never from side A alone");
+      changed = true;
+    }
+  };
+
   if (censusParts.length === 0) {
     stripBottomEdge(
       bottomEdgeLayers,
@@ -834,6 +890,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     stripBridleCornerPartners(bottomEdgeLayers,
       "no flip setup exists, so there is no side-B setup " +
       "to expose the bottom bridle segment");
+    stripRabbetCornerPartners(bottomEdgeLayers,
+      "no ready flip side-B setup exists to expose the " +
+      "bottom rabbet");
     return false;
   }
 
@@ -856,6 +915,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     stripBridleCornerPartners(bottomEdgeLayers,
       "flip registration is not ready, so there is no " +
       "side-B setup to expose the bottom bridle segment");
+    stripRabbetCornerPartners(bottomEdgeLayers,
+      "no ready flip side-B setup exists to expose the " +
+      "bottom rabbet");
     return false;
   }
 
@@ -952,6 +1014,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     stripBridleCornerPartners(bottomEdgeLayers,
       "no bottom feature flies on side B, so no side-B " +
       "program exists to carry the bottom bridle segment");
+    stripRabbetCornerPartners(bottomEdgeLayers,
+      "no ready flip side-B setup exists to expose the " +
+      "bottom rabbet");
     if (alreadyCutCount + throughCount + notFlownCount === censusTotal) {
       flagOnce(
         "SIDE-B NOT FLOWN: no side-B program required — every censused " +
@@ -2677,7 +2742,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               ? `mating clearance ${fmt(rec.mating.clearance_mm)} mm `
               : "mating clearance unmeasured ") +
             `flies as ${l.layer} in the flipped side-B frame before ` +
-            `the side-B profile, ${rec.joint} step-floor/shoulder surfaces preserved`,
+            `the side-B profile, ${rec.joint} step-floor/shoulder surfaces preserved` +
+            (rec.corners?.length
+              ? `; corner joint ` + rec.corners.map((c) =>
+                  `(${fmt(c.corner_mm[0])},${fmt(c.corner_mm[1])}) ` +
+                  `seam to (${fmt(c.seam_end_mm[0])},` +
+                  `${fmt(c.seam_end_mm[1])}) with adjacent ` +
+                  `perpendicular ${c.partner_joint} partner — both ` +
+                  `passes meet at the corner, mirrored`).join("; ")
+              : ``),
         );
       } else if (kind === "bridle") {
         const rec = l.est.bridle!;
@@ -3688,6 +3761,89 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             if (strip.some((x) => x.l === partner)) continue;
             const lRec = l.est?.bridle;
             const pRec = partner.est?.bridle;
+            if (!lRec || !pRec) continue;
+            const linked =
+              (lRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                pRec.start_mm, pRec.end_mm)) ||
+              (pRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                lRec.start_mm, lRec.end_mm));
+            if (!linked) continue;
+            unfly(partner,
+              `adjacent corner partner layer ${l.layer} is not ` +
+              `flown: ${why}; the corner pair flies together ` +
+              `or not at all`);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // Rabbet corner pair-atomic
+    // (v428rabbetcorner): a stripped partner
+    // (registration/hostile/no flown sheet) strips
+    // the whole adjacent corner pair by name —
+    // including the top partner of a mixed corner —
+    // and an unpaired/asymmetric corner record
+    // strips both; one pass alone cannot form the
+    // corner.
+    {
+      const rbLayers = job.layers.filter(
+        (l) => l.operation === "rabbet");
+      const spanEq = (
+        a0: [number, number], a1: [number, number],
+        b0: [number, number], b1: [number, number],
+      ): boolean => {
+        const eq = (x: [number, number], y: [number, number]) =>
+          Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+        return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+      };
+      const unfly = (l: JobLayer, why: string): void => {
+        if (strip.some((x) => x.l === l)) return;
+        strip.push({ l, why });
+        const fi = flownBottomEdge.indexOf(l);
+        if (fi >= 0) flownBottomEdge.splice(fi, 1);
+        job.flags = job.flags.filter((f) =>
+          !(f.includes("SIDE-B RABBET FLOWN") &&
+            f.includes(`flies as ${l.layer} `)));
+      };
+      for (let changed = true; changed;) {
+        changed = false;
+        const byPart = new Map<string, JobLayer[]>();
+        for (const l of rbLayers) {
+          if (strip.some((x) => x.l === l)) continue;
+          const key = l.part ?? "__single__";
+          byPart.set(key, [...(byPart.get(key) ?? []), l]);
+        }
+        for (const group of byPart.values()) {
+          const recs = group.flatMap((l) => {
+            const checked = validateRabbetEdgeRecord(
+              l.est?.rabbet);
+            return "error" in checked ? [] : [checked.record];
+          });
+          const problem = rabbetCornerPairingProblem(recs);
+          if (!problem) continue;
+          for (const l of group) {
+            const rec = l.est?.rabbet;
+            const claimed = group.some((o) =>
+              o.est?.rabbet?.corners?.some((c) => rec &&
+                spanEq(c.partner_start_mm, c.partner_end_mm,
+                  rec.start_mm, rec.end_mm)));
+            if (rec?.corners?.length || claimed) {
+              unfly(l,
+                `the rabbet corner record is unpaired: ${problem}`);
+              changed = true;
+            }
+          }
+        }
+        for (const { l, why } of [...strip]) {
+          if (l.operation !== "rabbet") continue;
+          for (const partner of rbLayers) {
+            if (partner === l || partner.part !== l.part) continue;
+            if (strip.some((x) => x.l === partner)) continue;
+            const lRec = l.est?.rabbet;
+            const pRec = partner.est?.rabbet;
             if (!lRec || !pRec) continue;
             const linked =
               (lRec.corners ?? []).some((c) => spanEq(

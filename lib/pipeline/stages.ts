@@ -3163,6 +3163,33 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               th.start_mm[0] + th.normal_mm[0],
               th.start_mm[1] + th.normal_mm[1],
             ]);
+            // Corner records ride the same layout
+            // transform (v428rabbetcorner): corner,
+            // seam end and partner span as points,
+            // partner normal as a vector.
+            const corners = Array.isArray(th.corners)
+              ? (th.corners as Record<string, unknown>[]).map((c) => {
+                  const pStart = c.partner_start_mm as [number, number];
+                  const pNormal = c.partner_normal_mm as [number, number];
+                  const pStartMoved = movePt(pStart);
+                  const pTipMoved = movePt([
+                    pStart[0] + pNormal[0],
+                    pStart[1] + pNormal[1],
+                  ]);
+                  return {
+                    ...c,
+                    corner_mm: movePt(c.corner_mm as [number, number]),
+                    seam_end_mm: movePt(c.seam_end_mm as [number, number]),
+                    partner_start_mm: pStartMoved,
+                    partner_end_mm: movePt(
+                      c.partner_end_mm as [number, number]),
+                    partner_normal_mm: [
+                      pyRound(pTipMoved[0] - pStartMoved[0], 3) + 0,
+                      pyRound(pTipMoved[1] - pStartMoved[1], 3) + 0,
+                    ],
+                  };
+                })
+              : undefined;
             L.est = {
               ...L.est,
               rabbet: {
@@ -3173,6 +3200,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                   pyRound(tipMoved[0] - startMoved[0], 3) + 0,
                   pyRound(tipMoved[1] - startMoved[1], 3) + 0,
                 ],
+                ...(corners ? { corners } : {}),
               } as never,
             };
           }

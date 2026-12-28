@@ -157,7 +157,7 @@ import type {
   OrientationChoiceRecord,
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -23880,10 +23880,19 @@ async function classifySolid(
   // scotia/cove/bead/astragal/thumbnail/ovolo/ogee/
   // roundover/core-box bits never silently
   // substituted). A bottom rabbet flies only side-B
-  // in a ready flip. No tool / profile mismatch /
-  // partial step span / adjacent perpendicular
-  // corner / non-perpendicular diagonal partner /
-  // neighbour clearance / mating interference are
+  // in a ready flip. Adjacent perpendicular edges
+  // meeting at a corner fly as a corner joint
+  // (v428rabbetcorner): a same-face corner's L step
+  // floor splits into its two measured strips,
+  // spans extend to the shared corner only when
+  // step-floor truncation offsets measure 0 or
+  // exactly the partner width, mixed pairs mate
+  // with measured clearance, same-joint pairs carry
+  // matching profiles, both passes meet at the
+  // corner. No tool / profile mismatch /
+  // partial step span / non-perpendicular diagonal
+  // partner / neighbour clearance / mating
+  // interference are
   // named rabbet_not_flown / rabbet_ambiguous
   // pair-atomically with the binding reason + remedy
   // and the census artifacts stand — never guessed.
@@ -23933,6 +23942,11 @@ async function classifySolid(
        * it refuses non-perpendicular by name instead
        * of vanishing (v428rabbetedge). */
       diagonal?: boolean;
+      corners: {
+        partner: RbCand;
+        corner: [number, number];
+        endIdx: 0 | 1;
+      }[];
       refusal?: string;
       refusalAmbiguous?: boolean;
       tool?: RabbetBitRecord;
@@ -23972,6 +23986,134 @@ async function classifySolid(
       }
       const a = f.bbox;
       const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+      // Same-face corner (v428rabbetcorner): the two
+      // adjacent strips share ONE L-shaped step
+      // floor (area below its bbox). Its 6 wire
+      // vertices measure both strips: the reflex
+      // vertex is the seam end one rabbet width
+      // inward from both walls, the shared corner is
+      // a solid bbox corner, each far vertex ends a
+      // span along its wall. Both shoulder planes
+      // must measure; anything else is not claimed.
+      if (f.area < dx * dy - 1) {
+        const verts: [number, number][] = [];
+        for (const e of wireEdgesOrdered(kernel, f.outer)) {
+          try {
+            const [va, vb] = edgeOrientedEnds(kernel, e);
+            for (const v of [va, vb]) {
+              const q: [number, number] = [
+                pyRound(v.x, 3) + 0, pyRound(v.y, 3) + 0];
+              if (!verts.some((o) =>
+                Math.abs(o[0] - q[0]) <= 0.05 &&
+                Math.abs(o[1] - q[1]) <= 0.05)) verts.push(q);
+            }
+          } catch { /* chord only */ }
+        }
+        const reflex = verts.filter((v) =>
+          v[0] > a.xmin + 0.15 && v[0] < a.xmax - 0.15 &&
+          v[1] > a.ymin + 0.15 && v[1] < a.ymax - 0.15);
+        let split = false;
+        if (verts.length === 6 && reflex.length === 1) {
+          const seam = reflex[0]!;
+          for (const cx of [bb.xmin, bb.xmax]) {
+            for (const cy of [bb.ymin, bb.ymax]) {
+              if (split) continue;
+              if (!verts.some((v) =>
+                Math.abs(v[0] - cx) <= 0.15 &&
+                Math.abs(v[1] - cy) <= 0.15)) continue;
+              const sxn = cx === bb.xmin ? 1 : -1;
+              const syn = cy === bb.ymin ? 1 : -1;
+              const wH = Math.abs(seam[1] - cy);
+              const wV = Math.abs(seam[0] - cx);
+              if (!(wH > 0.5) || !(wV > 0.5)) continue;
+              if (Math.sign(seam[0] - cx) !== sxn ||
+                  Math.sign(seam[1] - cy) !== syn) continue;
+              const farX = sxn > 0
+                ? Math.max(...verts.filter((v) =>
+                    Math.abs(v[1] - cy) <= 0.15).map((v) => v[0]))
+                : Math.min(...verts.filter((v) =>
+                    Math.abs(v[1] - cy) <= 0.15).map((v) => v[0]));
+              const farY = syn > 0
+                ? Math.max(...verts.filter((v) =>
+                    Math.abs(v[0] - cx) <= 0.15).map((v) => v[1]))
+                : Math.min(...verts.filter((v) =>
+                    Math.abs(v[0] - cx) <= 0.15).map((v) => v[1]));
+              const spanH = Math.abs(farX - cx);
+              const spanV = Math.abs(farY - cy);
+              if (!(spanH >= 8) || !(spanV >= 8)) continue;
+              const want: [number, number][] = [
+                [cx, cy], [farX, cy], [farX, cy + syn * wH],
+                seam, [cx + sxn * wV, farY], [cx, farY],
+              ];
+              if (!want.every((w) => verts.some((v) =>
+                Math.abs(v[0] - w[0]) <= 0.15 &&
+                Math.abs(v[1] - w[1]) <= 0.15))) continue;
+              const shoulderAt = (
+                alongX: boolean, across: number,
+              ): boolean => faces.some((sf) => {
+                if (sf.kind !== "plane" ||
+                    Math.abs(sf.normal.z) > 0.1) return false;
+                const ac = alongX ? sf.center.y : sf.center.x;
+                return Math.abs(ac - across) <= rbTol &&
+                  sf.bbox.zmax > zmin + rbTol &&
+                  sf.bbox.zmin < zmax - rbTol;
+              });
+              if (!shoulderAt(true, cy + syn * wH) ||
+                  !shoulderAt(false, cx + sxn * wV)) continue;
+              const termH = (v: number): "corner" | "step" =>
+                Math.abs(v - bb.xmin) <= 0.15 ||
+                  Math.abs(v - bb.xmax) <= 0.15
+                  ? "corner" : "step";
+              const termV = (v: number): "corner" | "step" =>
+                Math.abs(v - bb.ymin) <= 0.15 ||
+                  Math.abs(v - bb.ymax) <= 0.15
+                  ? "corner" : "step";
+              const base = {
+                joint,
+                edge: joint === "top" ? "top" as const
+                  : "bottom" as const,
+                height: pyRound(height, 3),
+                thickness: pyRound(thickness, 3),
+                depth: pyRound(height - thickness, 3),
+                faceZ: pyRound(joint === "top" ? zmax : zmin, 3),
+                faces: group,
+                corners: [],
+              };
+              rbCands.push({
+                ...base,
+                ux: 1, uy: 0,
+                start: [pyRound(Math.min(cx, farX), 3) + 0,
+                  pyRound(cy, 3) + 0],
+                end: [pyRound(Math.max(cx, farX), 3) + 0,
+                  pyRound(cy, 3) + 0],
+                normal: [0, -syn],
+                termination: [
+                  termH(Math.min(cx, farX)),
+                  termH(Math.max(cx, farX))],
+                width: pyRound(wH, 3),
+                span: pyRound(spanH, 3),
+              });
+              rbCands.push({
+                ...base,
+                corners: [],
+                ux: 0, uy: 1,
+                start: [pyRound(cx, 3) + 0,
+                  pyRound(Math.min(cy, farY), 3) + 0],
+                end: [pyRound(cx, 3) + 0,
+                  pyRound(Math.max(cy, farY), 3) + 0],
+                normal: [-sxn, 0],
+                termination: [
+                  termV(Math.min(cy, farY)),
+                  termV(Math.max(cy, farY))],
+                width: pyRound(wV, 3),
+                span: pyRound(spanV, 3),
+              });
+              split = true;
+            }
+          }
+        }
+        continue;
+      }
       const span = Math.max(dx, dy), width = Math.min(dx, dy);
       if (!(span >= 8) || !(width > 0.5)) continue;
       const alongX = dx >= dy;
@@ -24033,6 +24175,7 @@ async function classifySolid(
         span: pyRound(span, 3),
         faceZ: pyRound(joint === "top" ? zmax : zmin, 3),
         faces: group,
+        corners: [],
       });
     }
     // Diagonal partner measurement
@@ -24158,6 +24301,7 @@ async function classifySolid(
           faceZ: pyRound(joint === "top" ? zmax : zmin, 3),
           faces: [stepFace],
           diagonal: true,
+          corners: [],
           });
       }
       for (let i = rbCands.length - 1; i >= 0; i--) {
@@ -24167,10 +24311,111 @@ async function classifySolid(
       }
       rbCands.push(...diagCands);
     }
-    // Mating pairing: exactly one top + one bottom
-    // rabbet on the same part measure clearance
-    // against each other; otherwise clearance is
-    // unmeasured and named as such per edge.
+    // Corner pairing (v428rabbetcorner): two
+    // perpendicular axis candidates whose wall lines
+    // meet at a shared corner, each span reaching
+    // the corner zone (endpoint truncation offset 0
+    // or exactly the partner rabbet width — the
+    // partner strip truncation, measured, never
+    // assumed), extend to the corner and carry
+    // reciprocal corner records. A near-corner pair
+    // whose truncation offsets measure neither, or
+    // whose same-joint profiles mismatch, is a
+    // corner refusal for both.
+    const rbCornerPairs: [RbCand, RbCand][] = [];
+    for (let i = 0; i < rbCands.length; i++) {
+      for (let j = i + 1; j < rbCands.length; j++) {
+        const a = rbCands[i]!, b = rbCands[j]!;
+        if (a.diagonal || b.diagonal) continue;
+        if (Math.abs(a.ux * b.ux + a.uy * b.uy) > 0.02) continue;
+        const det = a.ux * b.uy - a.uy * b.ux;
+        if (Math.abs(det) < 0.9) continue;
+        const dx = b.start[0] - a.start[0];
+        const dy = b.start[1] - a.start[1];
+        const t = (dx * b.uy - dy * b.ux) / det;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * t, 3) + 0,
+          pyRound(a.start[1] + a.uy * t, 3) + 0,
+        ];
+        const near = (
+          c: RbCand, partner: RbCand,
+        ): { endIdx: 0 | 1; offset: number } | null => {
+          const d0 = Math.hypot(
+            c.start[0] - corner[0], c.start[1] - corner[1]);
+          const d1 = Math.hypot(
+            c.end[0] - corner[0], c.end[1] - corner[1]);
+          const endIdx = d0 <= d1 ? 0 : 1;
+          const offset = Math.min(d0, d1);
+          if (offset > Math.max(c.width, partner.width) + 0.15) {
+            return null;
+          }
+          const far = endIdx === 0 ? c.end : c.start;
+          const dir: [number, number] = [
+            (far[0] - corner[0]) / Math.max(c.span, 1e-9),
+            (far[1] - corner[1]) / Math.max(c.span, 1e-9),
+          ];
+          if ((-partner.normal[0]) * dir[0] +
+              (-partner.normal[1]) * dir[1] < 0.98) return null;
+          return { endIdx: endIdx as 0 | 1, offset };
+        };
+        const na = near(a, b);
+        const nb = near(b, a);
+        if (!na || !nb) continue;
+        if (a.corners.some((c) => c.endIdx === na.endIdx) ||
+            b.corners.some((c) => c.endIdx === nb.endIdx)) continue;
+        const okOff = (o: number, partner: RbCand): boolean =>
+          Math.abs(o) <= 0.15 ||
+          Math.abs(o - partner.width) <= 0.15;
+        rbCornerPairs.push([a, b]);
+        a.corners.push({ partner: b, corner, endIdx: na.endIdx });
+        b.corners.push({ partner: a, corner, endIdx: nb.endIdx });
+        if (!okOff(na.offset, b) || !okOff(nb.offset, a)) {
+          const why =
+            `adjacent perpendicular ${b.joint} rabbet edge meets ` +
+            `this ${a.joint} rabbet edge at corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) but the ` +
+            `step-floor truncation offsets measure neither the ` +
+            `corner nor the partner rabbet width — the corner ` +
+            `geometry is not the modeled rabbet corner ` +
+            `(pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          a.refusalAmbiguous = true;
+          b.refusal ??= why;
+          b.refusalAmbiguous = true;
+        }
+        if (a.joint === b.joint &&
+            (Math.abs(a.width - b.width) > RABBET_MATCH_TOL_MM ||
+             Math.abs(a.thickness - b.thickness) >
+               RABBET_MATCH_TOL_MM ||
+             Math.abs(a.height - b.height) >
+               RABBET_MATCH_TOL_MM)) {
+          const why =
+            `adjacent corner partner ${b.joint} rabbet profile ` +
+            `rabbet width ${fmt(b.width)} mm remaining thickness ` +
+            `${fmt(b.thickness)} mm height ${fmt(b.height)} mm ` +
+            `mismatches this ${a.joint} rabbet profile rabbet ` +
+            `width ${fmt(a.width)} mm remaining thickness ` +
+            `${fmt(a.thickness)} mm height ${fmt(a.height)} mm ` +
+            `at corner (${fmt(corner[0])},${fmt(corner[1])}) — ` +
+            `mismatched profiles at a corner cannot form one ` +
+            `joint (pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          b.refusal ??= why;
+        }
+        for (const [c, n] of [[a, na], [b, nb]] as const) {
+          if (n.endIdx === 0) c.start = [...corner];
+          else c.end = [...corner];
+          c.termination[n.endIdx] = "corner";
+          c.span = pyRound(Math.hypot(
+            c.end[0] - c.start[0], c.end[1] - c.start[1]), 3);
+        }
+      }
+    }
+    // Mating pairing: a mixed top+bottom corner
+    // pair measures clearance against each other;
+    // otherwise exactly one top + one bottom rabbet
+    // on the same part measure clearance; otherwise
+    // clearance is unmeasured and named per edge.
     const rbMating = new Map<RbCand, {
       clearance: number; widthClearance: number;
       problem?: string;
@@ -24202,6 +24447,12 @@ async function classifySolid(
         partnerThickness: lo.thickness, partnerWidth: lo.width,
       });
     };
+    for (const [a, b] of rbCornerPairs) {
+      if (a.joint === b.joint) continue;
+      const lo = a.joint === "top" ? a : b;
+      const up = a.joint === "top" ? b : a;
+      if (!rbMating.has(lo) && !rbMating.has(up)) rbMatePair(lo, up);
+    }
     {
       const tops = rbCands.filter(
         (c) => c.joint === "top" && !c.diagonal);
@@ -24250,12 +24501,32 @@ async function classifySolid(
         bottom_width_mm: chosen.bottom_width_mm ?? 0,
       } : null;
     };
-    // Record builder (mating included) for
+    // Record builder (corners + mating included) for
     // validator checks and the flown layer alike.
+    const rbCornerRecord = (
+      c: RbCand,
+    ): RabbetCornerRecord[] | undefined =>
+      c.corners.length ? c.corners.map(({ partner, corner }) => ({
+        corner_mm: [...corner] as [number, number],
+        seam_end_mm: [
+          pyRound(corner[0] - c.normal[0] * c.width -
+            partner.normal[0] * partner.width, 3) + 0,
+          pyRound(corner[1] - c.normal[1] * c.width -
+            partner.normal[1] * partner.width, 3) + 0,
+        ] as [number, number],
+        partner_joint: partner.joint,
+        partner_start_mm: [...partner.start] as [number, number],
+        partner_end_mm: [...partner.end] as [number, number],
+        partner_normal_mm: [...partner.normal] as [number, number],
+        partner_width_mm: partner.width,
+        partner_height_mm: partner.height,
+        partner_thickness_mm: partner.thickness,
+      })) : undefined;
     const rbMakeRecord = (
       cand: RbCand, tool: RabbetBitRecord, source: string,
     ): RabbetEdgeRecord => {
       const mating = rbMating.get(cand);
+      const cornerRecs = rbCornerRecord(cand);
       return {
         joint: cand.joint,
         start_mm: cand.start,
@@ -24280,6 +24551,7 @@ async function classifySolid(
         tool,
         tool_source: source,
         ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(cornerRecs ? { corners: cornerRecs } : {}),
       };
     };
     // Preliminary per-candidate refusals, then
@@ -24299,6 +24571,7 @@ async function classifySolid(
       rbGraph.get(a)!.add(b);
       rbGraph.get(b)!.add(a);
     };
+    for (const [a, b] of rbCornerPairs) rbLink(a, b);
     for (const cand of rbCands) {
       const mating = rbMating.get(cand);
       if (mating?.problem) cand.refusal ??= mating.problem;
@@ -24313,6 +24586,7 @@ async function classifySolid(
         cand.refusalAmbiguous = true;
       }
       const adjacent = rbCands.find((o) => o !== cand &&
+        !cand.corners.some((c) => c.partner === o) &&
         Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.98 &&
         Math.min(
           rbSegDist(cand.start, cand.end, o.start[0], o.start[1]),
@@ -24510,6 +24784,18 @@ async function classifySolid(
       }
     }
     for (const cand of rbCands) {
+      const cornerText = cand.corners.length
+        ? ` adjacent corner partner ` + cand.corners.map(
+            ({ partner, corner }) =>
+              `${partner.joint} rabbet span ` +
+              `(${fmt(partner.start[0])},${fmt(partner.start[1])})-` +
+              `(${fmt(partner.end[0])},${fmt(partner.end[1])}) at ` +
+              `corner (${fmt(corner[0])},${fmt(corner[1])}) seam to ` +
+              `(${fmt(corner[0] - cand.normal[0] * cand.width -
+                partner.normal[0] * partner.width)},` +
+              `${fmt(corner[1] - cand.normal[1] * cand.width -
+                partner.normal[1] * partner.width)})`).join("; ")
+        : ``;
       const measured =
         `${cand.edge} ${cand.joint} rabbet edge span (${fmt(cand.start[0])},` +
         `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
@@ -24519,7 +24805,7 @@ async function classifySolid(
         `${fmt(cand.height)} mm remaining thickness ` +
         `${fmt(cand.thickness)} mm rabbet depth ${fmt(cand.depth)} mm ` +
         `shoulder offset ${fmt(cand.width)} mm span ` +
-        `${fmt(cand.span)} mm`;
+        `${fmt(cand.span)} mm${cornerText}`;
       if (cand.refusal) {
         flags.push(cand.refusalAmbiguous
           ? `rabbet_ambiguous: ${measured} — ` +
@@ -24637,7 +24923,18 @@ async function classifySolid(
           `${rbSource} before the profile, profile corrected ` +
           `to the wall outline, ${cand.joint} step-floor/shoulder ` +
           `surfaces preserved` +
-          `; ` +
+          (cand.corners.length
+            ? `; corner joint ` + cand.corners.map(
+                ({ partner, corner }) =>
+                  `(${fmt(corner[0])},${fmt(corner[1])}) seam to ` +
+                  `(${fmt(corner[0] - cand.normal[0] * cand.width -
+                    partner.normal[0] * partner.width)},` +
+                  `${fmt(corner[1] - cand.normal[1] * cand.width -
+                    partner.normal[1] * partner.width)}) with ` +
+                  `adjacent perpendicular ${partner.joint} partner ` +
+                  `— both contour passes meet at the corner, ` +
+                  `corner square preserved`).join("; ")
+            : ``) + `; ` +
           (mating
             ? `mating clearance ${fmt(mating.clearance)} mm ` +
               `width clearance ${fmt(mating.widthClearance)} mm ` +

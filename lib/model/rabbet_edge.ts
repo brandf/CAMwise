@@ -99,6 +99,29 @@ export interface RabbetMatingRecord {
   partner_width_mm: number;
 }
 
+/** One measured corner on a rabbet record
+ * (v428rabbetcorner): this span endpoint is the
+ * shared corner with a perpendicular partner
+ * rabbet whose measured span/normal/joint/profile
+ * are recorded here. seam_end_mm is the inner
+ * corner of the corner square (corner + own
+ * inward x rabbet width + partner inward x
+ * partner rabbet width). A same-joint partner
+ * profile must match this edge; a mixed partner
+ * must mate with the measured clearance in the
+ * mating record. */
+export interface RabbetCornerRecord {
+  corner_mm: [number, number];
+  seam_end_mm: [number, number];
+  partner_joint: "top" | "bottom";
+  partner_start_mm: [number, number];
+  partner_end_mm: [number, number];
+  partner_normal_mm: [number, number];
+  partner_width_mm: number;
+  partner_height_mm: number;
+  partner_thickness_mm: number;
+}
+
 /** The measured rabbet record on a
  * RABBETTOP/RABBETBOTTOM layer (est.rabbet).
  * Start/end are the span endpoints on the wall
@@ -129,6 +152,11 @@ export interface RabbetEdgeRecord {
   tool: RabbetBitRecord;
   tool_source: string;
   edge?: "bottom";
+  /** Measured corners (adjacent perpendicular
+   * rabbet partner at a span endpoint), one per
+   * corner endpoint; absent = no adjacent
+   * partner. */
+  corners?: RabbetCornerRecord[];
 }
 
 const finite = (v: unknown): v is number =>
@@ -435,6 +463,213 @@ export function validateRabbetEdgeRecord(
         `wall; record a larger-dia rabbet bit set`,
     };
   }
+  // Corner records (v428rabbetcorner): each
+  // corner is a distinct span endpoint with a
+  // corner termination, shared with a perpendicular
+  // partner whose inward direction runs along this
+  // span away from the corner (convex quadrant),
+  // whose profile matches (same joint) or mates
+  // with the measured clearance (mixed joint), seam
+  // one rabbet width inward from both walls.
+  let corners: RabbetCornerRecord[] | undefined;
+  if (r.corners !== undefined) {
+    if (!Array.isArray(r.corners) || r.corners.length < 1 ||
+        r.corners.length > 2) {
+      return {
+        error:
+          `corners ${JSON.stringify(r.corners)} is not one or two ` +
+          `measured rabbet corners — refusing to fly a ` +
+          `guessed adjacent rabbet corner`,
+      };
+    }
+    corners = [];
+    const seenEnds = new Set<number>();
+    for (const rawC of r.corners) {
+      if (typeof rawC !== "object" || rawC === null ||
+          Array.isArray(rawC)) {
+        return { error: "rabbet corner is not a measured record" };
+      }
+      const c = rawC as Record<string, unknown>;
+      if (c.partner_joint !== "top" && c.partner_joint !== "bottom") {
+        return {
+          error:
+            `corner partner_joint ${JSON.stringify(c.partner_joint)} ` +
+            `is not a measured top/bottom partner — refusing ` +
+            `to guess which half of the joint meets at the corner`,
+        };
+      }
+      if (!pt(c.corner_mm) || !pt(c.seam_end_mm) ||
+          !pt(c.partner_start_mm) || !pt(c.partner_end_mm) ||
+          !pt(c.partner_normal_mm)) {
+        return {
+          error:
+            "corner corner/seam_end/partner span/normal are not " +
+            "measured [x,y] points — the corner geometry is part " +
+            "of the design; re-plan from the STEP",
+        };
+      }
+      for (const key of [
+        "partner_width_mm", "partner_height_mm",
+        "partner_thickness_mm",
+      ] as const) {
+        if (!finite(c[key]) || (c[key] as number) <= 0 ||
+            (c[key] as number) > 1000) {
+          return {
+            error:
+              `corner ${key} ${JSON.stringify(c[key])} is not a ` +
+              `measured partner profile dimension`,
+          };
+        }
+      }
+      const corner = c.corner_mm;
+      const endIdx = dist(corner, [sx, sy]) <= 0.05 ? 0
+        : dist(corner, [ex, ey]) <= 0.05 ? 1 : -1;
+      if (endIdx < 0 || seenEnds.has(endIdx)) {
+        return {
+          error:
+            `rabbet corner (${corner[0]},${corner[1]}) is ` +
+            `not a distinct measured span endpoint ` +
+            `(${sx},${sy})-(${ex},${ey}) — refusing to form a ` +
+            `corner at a guessed point`,
+        };
+      }
+      seenEnds.add(endIdx);
+      if (term[endIdx] !== "corner") {
+        return {
+          error:
+            `rabbet corner (${corner[0]},${corner[1]}) ` +
+            `sits on a ${term[endIdx]} termination — a partial ` +
+            `step span cannot meet a partner at the corner; ` +
+            `model the ${joint} rabbet to the corner or hand-cut ` +
+            `it on a router table`,
+        };
+      }
+      const pJoint = c.partner_joint;
+      const pStart = c.partner_start_mm;
+      const pEnd = c.partner_end_mm;
+      const pNormal = c.partner_normal_mm;
+      if (Math.min(dist(corner, pStart), dist(corner, pEnd)) > 0.05) {
+        return {
+          error:
+            `corner partner span (${pStart[0]},${pStart[1]})-` +
+            `(${pEnd[0]},${pEnd[1]}) does not share the corner ` +
+            `(${corner[0]},${corner[1]}) — refusing to fly an ` +
+            `adjacent edge that does not meet this one`,
+        };
+      }
+      const pLen = dist(pStart, pEnd);
+      if (!(pLen > 0) ||
+          Math.abs(Math.hypot(pNormal[0], pNormal[1]) - 1) > 0.01 ||
+          Math.abs(((pEnd[0] - pStart[0]) * pNormal[0] +
+            (pEnd[1] - pStart[1]) * pNormal[1]) / pLen) > 0.01) {
+        return {
+          error:
+            `corner partner normal (${pNormal[0]},${pNormal[1]}) ` +
+            `is not the unit outward normal perpendicular to ` +
+            `the partner span — refusing a guessed corner`,
+        };
+      }
+      if (Math.abs(nx * pNormal[0] + ny * pNormal[1]) > 0.02) {
+        return {
+          error:
+            `corner partner edge is non-perpendicular to this ` +
+            `edge (outward normals (${nx},${ny}) and ` +
+            `(${pNormal[0]},${pNormal[1]})) — only a ` +
+            `perpendicular adjacent rabbet corner flies; ` +
+            `hand-cut the corner on a router table`,
+        };
+      }
+      const ownDir: [number, number] = endIdx === 0
+        ? [(ex - sx) / spanDist, (ey - sy) / spanDist]
+        : [(sx - ex) / spanDist, (sy - ey) / spanDist];
+      const pFar = dist(corner, pStart) <= 0.05 ? pEnd : pStart;
+      const pDir: [number, number] = [
+        (pFar[0] - corner[0]) / pLen, (pFar[1] - corner[1]) / pLen,
+      ];
+      if ((-pNormal[0]) * ownDir[0] + (-pNormal[1]) * ownDir[1] < 0.98 ||
+          (-nx) * pDir[0] + (-ny) * pDir[1] < 0.98) {
+        return {
+          error:
+            `corner partner span does not leave the corner ` +
+            `(${corner[0]},${corner[1]}) into the material ` +
+            `quadrant of this edge — not a measured convex ` +
+            `rabbet corner; re-plan from the STEP`,
+        };
+      }
+      const pWidth = c.partner_width_mm as number;
+      const pHeight = c.partner_height_mm as number;
+      const pThickness = c.partner_thickness_mm as number;
+      if ((pThickness >= pHeight * 0.35 - tol &&
+            pThickness <= pHeight * 0.65 + tol) ||
+          Math.abs(pHeight - height) > RABBET_MATCH_TOL_MM) {
+        return {
+          error:
+            `corner partner profile rabbet width ${pWidth} mm ` +
+            `height ${pHeight} mm remaining thickness ` +
+            `${pThickness} mm is not a measured partner ` +
+            `rabbet on this board height ${height} mm — ` +
+            `inconsistent rabbet corner record; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      if (pJoint === joint) {
+        if (Math.abs(pWidth - width) > RABBET_MATCH_TOL_MM ||
+            Math.abs(pThickness - thickness) >
+              RABBET_MATCH_TOL_MM) {
+          return {
+            error:
+              `corner partner ${pJoint} profile rabbet width ` +
+              `${pWidth} mm remaining thickness ${pThickness} mm ` +
+              `mismatches this ${joint} profile rabbet width ` +
+              `${width} mm remaining thickness ` +
+              `${thickness} mm — ` +
+              `mismatched profiles at a corner cannot form ` +
+              `one joint; remodel both edges to one profile ` +
+              `or hand-cut the corner on a router table`,
+          };
+        }
+      } else if (!mating ||
+          Math.abs(mating.partner_remaining_mm - pThickness) > tol ||
+          Math.abs(mating.partner_width_mm - pWidth) > tol) {
+        return {
+          error:
+            `corner partner ${pJoint} remaining thickness ` +
+            `${pThickness} mm rabbet width ${pWidth} mm carries ` +
+            `no measured mating clearance against this ` +
+            `${joint} rabbet — a mixed top+bottom corner flies ` +
+            `only with measured clearance as modeled; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      const seam = c.seam_end_mm;
+      const seamWant: [number, number] = [
+        corner[0] - nx * width - pNormal[0] * pWidth,
+        corner[1] - ny * width - pNormal[1] * pWidth,
+      ];
+      if (dist(seam, seamWant) > 0.05) {
+        return {
+          error:
+            `corner seam end (${seam[0]},${seam[1]}) is not ` +
+            `the measured seam end ` +
+            `(${seamWant[0].toFixed(2)},${seamWant[1].toFixed(2)}) ` +
+            `one rabbet width inward from both walls — ` +
+            `inconsistent rabbet corner record; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      corners.push({
+        corner_mm: [corner[0], corner[1]],
+        seam_end_mm: [seam[0], seam[1]],
+        partner_joint: pJoint,
+        partner_start_mm: [pStart[0], pStart[1]],
+        partner_end_mm: [pEnd[0], pEnd[1]],
+        partner_normal_mm: [pNormal[0], pNormal[1]],
+        partner_width_mm: pWidth,
+        partner_height_mm: pHeight,
+        partner_thickness_mm: pThickness,
+      });
+    }
+  }
   return {
     record: {
       joint,
@@ -453,8 +688,123 @@ export function validateRabbetEdgeRecord(
       tool,
       tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
       ...(r.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      ...(corners ? { corners } : {}),
     },
   };
+}
+
+
+/** Cross-record corner pairing check
+ * (v428rabbetcorner): every corner must have its
+ * reciprocal partner record in the same set
+ * (partner span/joint matching a record, that
+ * record carrying the reciprocal corner naming
+ * this span, partner profile matching the record
+ * it names). A mixed top+bottom corner spans two
+ * setups (top side A, bottom mirrored side B), so
+ * the partner may match by measured signature
+ * (joint/width/remaining/height/span length,
+ * perpendicular normal) when its span lives in the
+ * flipped frame; a same-setup partner matches by
+ * exact span. A one-sided/asymmetric corner is
+ * hostile — the pair flies together or not at
+ * all. Returns an error sentence naming the
+ * defect, or null when paired. */
+export function rabbetCornerPairingProblem(
+  records: RabbetEdgeRecord[],
+): string | null {
+  const ptEq = (
+    a: [number, number], b: [number, number],
+  ): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.05;
+  const spanEq = (
+    a0: [number, number], a1: [number, number],
+    b0: [number, number], b1: [number, number],
+  ): boolean =>
+    (ptEq(a0, b0) && ptEq(a1, b1)) || (ptEq(a0, b1) && ptEq(a1, b0));
+  for (const rec of records) {
+    for (const c of rec.corners ?? []) {
+      const pSpanLen = dist(c.partner_start_mm, c.partner_end_mm);
+      const exact = records.find((o) => o !== rec &&
+        o.joint === c.partner_joint &&
+        spanEq(o.start_mm, o.end_mm,
+          c.partner_start_mm, c.partner_end_mm));
+      const partner = exact ?? records.find((o) => o !== rec &&
+        o.joint === c.partner_joint &&
+        Math.abs(o.span_length_mm - pSpanLen) <= 0.05 &&
+        Math.abs(o.width_mm - c.partner_width_mm) <=
+          RABBET_MATCH_TOL_MM &&
+        Math.abs(o.remaining_thickness_mm - c.partner_thickness_mm) <=
+          RABBET_MATCH_TOL_MM &&
+        Math.abs(o.height_mm - c.partner_height_mm) <=
+          RABBET_MATCH_TOL_MM &&
+        Math.abs(o.normal_mm[0] * rec.normal_mm[0] +
+          o.normal_mm[1] * rec.normal_mm[1]) <= 0.02);
+      if (!partner) {
+        return (
+          `rabbet corner (${c.corner_mm[0]},` +
+          `${c.corner_mm[1]}) names partner ${c.partner_joint} ` +
+          `span (${c.partner_start_mm[0]},` +
+          `${c.partner_start_mm[1]})-(${c.partner_end_mm[0]},` +
+          `${c.partner_end_mm[1]}) but no partner rabbet ` +
+          `record carries that span — the corner pair flies ` +
+          `together or not at all; re-plan from the STEP`
+        );
+      }
+      const reciprocal = (partner.corners ?? []).some((pc) => {
+        if (pc.partner_joint !== rec.joint) return false;
+        if (spanEq(pc.partner_start_mm, pc.partner_end_mm,
+            rec.start_mm, rec.end_mm)) {
+          return !exact || ptEq(pc.corner_mm, c.corner_mm);
+        }
+        return Math.abs(
+            dist(pc.partner_start_mm, pc.partner_end_mm) -
+            rec.span_length_mm) <= 0.05 &&
+          Math.abs(pc.partner_width_mm - rec.width_mm) <=
+            RABBET_MATCH_TOL_MM &&
+          Math.abs(pc.partner_thickness_mm -
+            rec.remaining_thickness_mm) <= RABBET_MATCH_TOL_MM &&
+          Math.abs(pc.partner_height_mm - rec.height_mm) <=
+            RABBET_MATCH_TOL_MM;
+      });
+      if (!reciprocal) {
+        return (
+          `rabbet corner (${c.corner_mm[0]},` +
+          `${c.corner_mm[1]}) is asymmetric: the partner ` +
+          `${partner.joint} edge span ` +
+          `(${partner.start_mm[0]},${partner.start_mm[1]})-` +
+          `(${partner.end_mm[0]},${partner.end_mm[1]}) carries ` +
+          `no reciprocal corner record — the corner pair ` +
+          `flies together or not at all; re-plan from the STEP`
+        );
+      }
+      if (Math.abs(partner.width_mm - c.partner_width_mm) >
+            RABBET_MATCH_TOL_MM ||
+          Math.abs(partner.height_mm - c.partner_height_mm) >
+            RABBET_MATCH_TOL_MM ||
+          Math.abs(partner.remaining_thickness_mm -
+            c.partner_thickness_mm) > RABBET_MATCH_TOL_MM ||
+          (exact !== undefined &&
+            (Math.abs(partner.normal_mm[0] -
+              c.partner_normal_mm[0]) > 0.01 ||
+            Math.abs(partner.normal_mm[1] -
+              c.partner_normal_mm[1]) > 0.01))) {
+        return (
+          `rabbet corner partner ${partner.joint} profile ` +
+          `rabbet width ${partner.width_mm} mm height ` +
+          `${partner.height_mm} mm remaining thickness ` +
+          `${partner.remaining_thickness_mm} mm mismatches the ` +
+          `corner record partner rabbet width ` +
+          `${c.partner_width_mm} mm height ` +
+          `${c.partner_height_mm} mm remaining thickness ` +
+          `${c.partner_thickness_mm} mm at corner ` +
+          `(${c.corner_mm[0]},${c.corner_mm[1]}) — ` +
+          `mismatched corner profiles cannot form one joint; ` +
+          `re-plan from the STEP`
+        );
+      }
+    }
+  }
+  return null;
 }
 
 type RabbetShape = Pick<
