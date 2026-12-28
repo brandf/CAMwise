@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -370,6 +370,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config
    * tonguegroove in classifySolids. */
   tonguegrooveFly?: TonguegrooveFlyConfig | null;
+  /** Modeled finger/box joint fly
+   * (v428fingerjointedge): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config
+   * fingerjoint in classifySolids. */
+  fingerjointFly?: FingerjointFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -22386,6 +22392,712 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled finger/box joint edge
+  // (v428fingerjointedge): opt-in only (config
+  // fingerjoint.fly=true; default off
+  // byte-identical). A pins/sockets edge is a
+  // straight outer board edge whose stepped profile
+  // is >= 2 alternating bands across the thickness
+  // sharing one footprint at the wall outline:
+  // pins = band material between face pairs (lower
+  // -Z underside, upper +Z top, void bands between/
+  // around), sockets = channel void between pairs
+  // (lower +Z floor, upper -Z ceiling, lands
+  // between/around). Census reads pin void bands /
+  // socket channels as pockets destroying pins/lips
+  // and the rest as unnamed second-side/undercut
+  // work, mating clearance unmeasured — here
+  // span/terminations, protrusion/depth, pin
+  // thickness/socket width, count, pitch, cheeks/
+  // lips, centre offset and face top/bottom are
+  // MEASURED from the solid faces, a pins + sockets
+  // pair on the same part/face measures mating
+  // clearance (interference/bottoming/centre
+  // mismatch beyond clearance refused by name), and
+  // each edge flies ONE contour pass before profile
+  // only with a recorded config/crib fingerjoint
+  // bit set matching the measured joint (tool data
+  // never invented, tonguegroove/scotia/cove/bead/
+  // astragal/thumbnail/ovolo/ogee/roundover/core-box
+  // bits never silently substituted). A bottom
+  // joint flies only side-B in a ready flip. No
+  // tool / profile mismatch / partial step span /
+  // adjacent perpendicular corner / neighbour
+  // clearance / mating interference are named
+  // fingerjoint_not_flown / fingerjoint_ambiguous
+  // with the binding reason + remedy and the census
+  // artifacts stand — never guessed. Distinct from
+  // tongue-and-groove ownership (exactly one band;
+  // the multi-band guard there keeps it from
+  // partially claiming this joint, and a single
+  // band is never claimed here), rebate/step
+  // ownership and scotia/cove/bead form edges
+  // (cylindrical profiles — verify-first they do
+  // not claim this planar joint): those keep their
+  // ownership, never double-flown.
+  interface FingerjointDetection {
+    layerName: string;
+    record: FingerjointEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const fingerjointDetections: FingerjointDetection[] = [];
+  if (opts.fingerjointFly?.fly) {
+    const fjCfg = opts.fingerjointFly;
+    const fjTol = 0.08;
+    const fjRemedy =
+      "remedy: record a matching fingerjoint bit set (config " +
+      "fingerjoint.dia_mm + profile_height_mm + " +
+      "pin_thickness_mm + socket_width_mm + " +
+      "pin_protrusion_mm + socket_depth_mm + " +
+      "pin_count + pitch_mm + pin_centre_offset_mm + " +
+      "socket_centre_offset_mm, " +
+      "or a FJ<dia>W<width>H<height> fingerjoint bit set in " +
+      "the tool crib — a tonguegroove/scotia/cove/bead/astragal/" +
+      "thumbnail/ovolo/ogee/roundover/core-box bit is never " +
+      "silently substituted), remodel the joint to the " +
+      "recorded bit set, or hand-cut the pins/sockets on a " +
+      "router table after the CNC cut";
+    interface FjCand {
+      joint: "pins" | "sockets";
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      band: number; count: number; pitch: number;
+      centreOffset: number;
+      faceCheek: number; tipCheek: number;
+      span: number; faceZ: number;
+      faces: FaceRec[];
+    }
+    const fjCands: FjCand[] = [];
+    // Horizontal planar faces strictly inside the
+    // thickness, grouped by footprint: a finger
+    // joint is >= 2 alternating bands whose faces
+    // share one footprint with its long side on the
+    // solid boundary. A single band pair is
+    // tongue-and-groove ownership, never claimed.
+    const fjHoriz = faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+      f.center.z > zmin + fjTol && f.center.z < zmax - fjTol);
+    const fjGroups = new Map<string, FaceRec[]>();
+    for (const f of fjHoriz) {
+      const k = [f.bbox.xmin, f.bbox.xmax, f.bbox.ymin, f.bbox.ymax]
+        .map((v) => Math.round(v / fjTol)).join(",");
+      const g = fjGroups.get(k) ?? [];
+      g.push(f);
+      fjGroups.set(k, g);
+    }
+    for (const group of fjGroups.values()) {
+      if (group.length < 4 || group.length % 2 !== 0) continue;
+      const sorted = [...group].sort((a, b) => a.center.z - b.center.z);
+      // Joint kind from alternating face normals:
+      // pins material bands (-,+,-,+...), socket
+      // channel bands (+,-,+,-...).
+      const isPins = sorted.every((f, i) =>
+        i % 2 === 0 ? f.normal.z < -0.9 : f.normal.z > 0.9);
+      const isSockets = sorted.every((f, i) =>
+        i % 2 === 0 ? f.normal.z > 0.9 : f.normal.z < -0.9);
+      if (!isPins && !isSockets) continue;
+      const joint = isPins ? "pins" as const : "sockets" as const;
+      const a = sorted[0]!.bbox;
+      const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+      const span = Math.max(dx, dy), width = Math.min(dx, dy);
+      if (!(span >= 8) || !(width > 0.5)) continue;
+      const count = sorted.length / 2;
+      const bands: [number, number][] = [];
+      for (let i = 0; i < count; i++) {
+        bands.push([sorted[2 * i]!.center.z, sorted[2 * i + 1]!.center.z]);
+      }
+      const band = bands[0]![1] - bands[0]![0];
+      const pitch = count > 1
+        ? (bands[1]![0] + bands[1]![1] - bands[0]![0] - bands[0]![1]) / 2
+        : 0;
+      // Uniform band width + pitch (canonical finger
+      // bit form); non-uniform multi-band profiles
+      // are not claimed (census stands).
+      const uniform = bands.every(([lo, hi], i) =>
+        Math.abs(hi - lo - band) <= fjTol &&
+        (i === 0 || Math.abs(
+          (lo + hi) / 2 - (bands[i - 1]![0] + bands[i - 1]![1]) / 2 -
+          pitch) <= fjTol));
+      if (!uniform || !(band > 0.05) || !(pitch > band + 0.05)) continue;
+      const alongX = dx >= dy;
+      let normal: [number, number] | null = null;
+      let start: [number, number], end: [number, number];
+      let innerAcross: number;
+      if (alongX) {
+        if (Math.abs(a.ymin - bb.ymin) <= fjTol) {
+          normal = [0, -1]; innerAcross = a.ymax;
+          start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
+        } else if (Math.abs(a.ymax - bb.ymax) <= fjTol) {
+          normal = [0, 1]; innerAcross = a.ymin;
+          start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
+        } else continue;
+      } else {
+        if (Math.abs(a.xmin - bb.xmin) <= fjTol) {
+          normal = [-1, 0]; innerAcross = a.xmax;
+          start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
+        } else if (Math.abs(a.xmax - bb.xmax) <= fjTol) {
+          normal = [1, 0]; innerAcross = a.xmin;
+          start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
+        } else continue;
+      }
+      // Shoulder / socket-bottom vertical plane at
+      // the inner across line, overlapping the span.
+      const shoulder = faces.some((f) => {
+        if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) {
+          return false;
+        }
+        const across = alongX ? f.center.y : f.center.x;
+        if (Math.abs(across - innerAcross) > fjTol) return false;
+        const fAlong0 = alongX ? f.bbox.xmin : f.bbox.ymin;
+        const fAlong1 = alongX ? f.bbox.xmax : f.bbox.ymax;
+        const sAlong0 = alongX ? a.xmin : a.ymin;
+        const sAlong1 = alongX ? a.xmax : a.ymax;
+        return fAlong0 < sAlong1 - fjTol && fAlong1 > sAlong0 + fjTol &&
+          f.bbox.zmax > zmin + fjTol && f.bbox.zmin < zmax - fjTol;
+      });
+      if (!shoulder) continue;
+      const height = zmax - zmin;
+      const meanCentre = bands.reduce(
+        (acc, [lo, hi]) => acc + (lo + hi) / 2, 0) / count;
+      // Face: pattern centre toward the face the
+      // joint references; exactly centred flies
+      // side A.
+      const edge = meanCentre >= (zmin + zmax) / 2 - fjTol
+        ? "top" as const : "bottom" as const;
+      const firstLo = bands[0]![0], lastHi = bands[count - 1]![1];
+      const faceCheek = edge === "top" ? zmax - lastHi : firstLo - zmin;
+      const tipCheek = edge === "top" ? firstLo - zmin : zmax - lastHi;
+      if (!(faceCheek > 0.05) || !(tipCheek > 0.05)) continue;
+      const centreOffset = tipCheek + band / 2;
+      const solidAlong0 = alongX ? bb.xmin : bb.ymin;
+      const solidAlong1 = alongX ? bb.xmax : bb.ymax;
+      const spanAlong0 = alongX ? a.xmin : a.ymin;
+      const spanAlong1 = alongX ? a.xmax : a.ymax;
+      const termAt = (v: number): "corner" | "step" =>
+        Math.abs(v - solidAlong0) <= 0.15 ||
+          Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
+      fjCands.push({
+        joint, edge,
+        ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
+        start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
+        end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
+        normal,
+        termination: [termAt(spanAlong0), termAt(spanAlong1)],
+        width: pyRound(width, 3),
+        height: pyRound(height, 3),
+        band: pyRound(band, 3),
+        count,
+        pitch: pyRound(pitch, 3),
+        centreOffset: pyRound(centreOffset, 3),
+        faceCheek: pyRound(faceCheek, 3),
+        tipCheek: pyRound(tipCheek, 3),
+        span: pyRound(span, 3),
+        faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
+        faces: sorted,
+      });
+    }
+    // Mating pairing: exactly one pins + one
+    // sockets edge on the same face measure
+    // clearance against each other; otherwise
+    // clearance is unmeasured and named as such
+    // per edge.
+    const fjMating = new Map<FjCand, {
+      clearance: number; depthClearance: number;
+      centreMismatch: number; problem?: string;
+      partnerBand: number; partnerWidth: number;
+      partnerCentre: number; partnerPitch: number;
+      partnerCount: number;
+    }>();
+    for (const edge of ["top", "bottom"] as const) {
+      const pinsEdges = fjCands.filter(
+        (c) => c.joint === "pins" && c.edge === edge);
+      const socketEdges = fjCands.filter(
+        (c) => c.joint === "sockets" && c.edge === edge);
+      if (pinsEdges.length !== 1 || socketEdges.length !== 1) continue;
+      const t = pinsEdges[0]!, g = socketEdges[0]!;
+      const clearance = pyRound(g.band - t.band, 3);
+      const depthClearance = pyRound(g.width - t.width, 3);
+      const centreMismatch = pyRound(
+        fingerjointCentreMismatchMm(
+          t.centreOffset, t.pitch, g.centreOffset, g.pitch,
+          Math.min(t.count, g.count)), 3);
+      const problem = t.count !== g.count
+        ? `mating count mismatch: pin count ${t.count} does not ` +
+          `match socket count ${g.count} — the pins cannot mate ` +
+          `sockets of a different count`
+        : !(clearance > 0)
+        ? `mating interference: socket width ${fmt(g.band)} mm ` +
+          `does not clear pin thickness ${fmt(t.band)} mm ` +
+          `(clearance ${fmt(clearance)} mm) — the boards cannot mate`
+        : depthClearance < 0
+          ? `mating bottoming: socket depth ${fmt(g.width)} mm ` +
+            `is shallower than pin protrusion ${fmt(t.width)} mm ` +
+            `(depth clearance ${fmt(depthClearance)} mm) — the ` +
+            `pins bottom before the shoulders close`
+          : centreMismatch > clearance / 2 + 0.01
+            ? `mating centre mismatch ${fmt(centreMismatch)} mm ` +
+              `exceeds half the clearance ${fmt(clearance)} mm ` +
+              `(pin centre offset ${fmt(t.centreOffset)} mm pitch ` +
+              `${fmt(t.pitch)} mm, socket centre offset ` +
+              `${fmt(g.centreOffset)} mm pitch ${fmt(g.pitch)} mm) — ` +
+              `the pins cannot enter the sockets centred`
+            : undefined;
+      fjMating.set(t, {
+        clearance, depthClearance, centreMismatch, problem,
+        partnerBand: g.band, partnerWidth: g.width,
+        partnerCentre: g.centreOffset, partnerPitch: g.pitch,
+        partnerCount: g.count,
+      });
+      fjMating.set(g, {
+        clearance, depthClearance, centreMismatch, problem,
+        partnerBand: t.band, partnerWidth: t.width,
+        partnerCentre: t.centreOffset, partnerPitch: t.pitch,
+        partnerCount: t.count,
+      });
+    }
+    const fjSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    // Pair-atomic refusal: a measured pins+sockets
+    // pair flies together or not at all — a tool
+    // mismatch / partial / adjacent / neighbour
+    // refusal on one half refuses both by name, so
+    // half a joint is never flown on a bit set that
+    // does not match the mating half.
+    const fjPairRefusal = new Map<FjCand, string>();
+    {
+      const paired = fjCands.filter((c) => fjMating.has(c));
+      if (paired.length === 2) {
+        let why: string | undefined;
+        const toolOf = (): FingerjointBitRecord | null => {
+          if (fjCfg.dia_mm !== undefined) {
+            return {
+              dia_mm: fjCfg.dia_mm,
+              profile_width_mm: Math.max(
+                fjCfg.pin_protrusion_mm!, fjCfg.socket_depth_mm!),
+              profile_height_mm: fjCfg.profile_height_mm!,
+              pin_thickness_mm: fjCfg.pin_thickness_mm!,
+              socket_width_mm: fjCfg.socket_width_mm!,
+              pin_protrusion_mm: fjCfg.pin_protrusion_mm!,
+              socket_depth_mm: fjCfg.socket_depth_mm!,
+              pin_count: fjCfg.pin_count!,
+              pitch_mm: fjCfg.pitch_mm!,
+              pin_centre_offset_mm: fjCfg.pin_centre_offset_mm!,
+              socket_centre_offset_mm: fjCfg.socket_centre_offset_mm!,
+            };
+          }
+          const cribTg = (opts.toolCrib?.tools ?? [])
+            .filter((t) => t.kind === "fingerjoint")
+            .sort((a, b) => a.id.localeCompare(b.id));
+          const chosen = cribTg[0];
+          return chosen ? {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            pin_thickness_mm: chosen.pin_thickness_mm ?? 0,
+            socket_width_mm: chosen.socket_width_mm ?? 0,
+            pin_protrusion_mm: chosen.pin_protrusion_mm ?? 0,
+            socket_depth_mm: chosen.socket_depth_mm ?? 0,
+            pin_count: chosen.pin_count ?? 0,
+            pitch_mm: chosen.pitch_mm ?? 0,
+            pin_centre_offset_mm: chosen.pin_centre_offset_mm ?? 0,
+            socket_centre_offset_mm: chosen.socket_centre_offset_mm ?? 0,
+          } : null;
+        };
+        const tool = toolOf();
+        for (const c of paired) {
+          if (c.termination.includes("step")) {
+            why = `partial ${c.joint} span with a step termination ` +
+              `into a sharp remainder — the fingerjoint disc ` +
+              `envelope would overcut the remainder past the ` +
+              `measured span end (pair-atomic: neither half flies)`;
+          }
+          const hole = holes.find((h) => {
+            const dx = c.end[0] - c.start[0];
+            const dy = c.end[1] - c.start[1];
+            const len = Math.max(c.span, 1e-9);
+            const along = ((h.cx - c.start[0]) * dx +
+              (h.cy - c.start[1]) * dy) / len;
+            const offset = -((h.cx - c.start[0]) * c.normal[0] +
+              (h.cy - c.start[1]) * c.normal[1]);
+            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
+              offset - h.dia / 2 < c.width + FINGERJOINT_MIN_LAND_MM - 0.01 &&
+              offset + h.dia / 2 > 0;
+          });
+          if (hole) {
+            why = `neighbour hole D${fmt(hole.dia)} at ` +
+              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
+              `${c.joint} band is below ${FINGERJOINT_MIN_LAND_MM} mm ` +
+              `— the contour pass would break into the neighbour ` +
+              `(pair-atomic: neither half flies)`;
+          }
+          if (tool) {
+            const rec: FingerjointEdgeRecord = {
+              joint: c.joint, start_mm: c.start, end_mm: c.end,
+              normal_mm: c.normal, termination: c.termination,
+              width_mm: c.width, height_mm: c.height,
+              band_width_mm: c.band, count: c.count,
+              pitch_mm: c.pitch,
+              centre_offset_mm: c.centreOffset,
+              face_cheek_mm: c.faceCheek, tip_cheek_mm: c.tipCheek,
+              span_length_mm: c.span, face_z_mm: c.faceZ,
+              tool, tool_source: "pair check",
+              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
+            };
+            const v = validateFingerjointEdgeRecord(rec);
+            if ("error" in v && !v.error.includes("partial")) {
+              why = `${v.error} (pair-atomic: neither half flies)`;
+            }
+          }
+        }
+        if (why) for (const c of paired) fjPairRefusal.set(c, why);
+      }
+    }
+    for (const cand of fjCands) {
+      const cheekWord = cand.joint === "pins" ? "cheek" : "lip";
+      const measured =
+        `${cand.edge} ${cand.joint} edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `${cand.joint === "pins" ? "protrusion" : "depth"} ` +
+        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `${cand.joint === "pins" ? "pin thickness" : "socket width"} ` +
+        `${fmt(cand.band)} mm count ${cand.count} pitch ` +
+        `${fmt(cand.pitch)} mm centre offset ` +
+        `${fmt(cand.centreOffset)} mm face ${cheekWord} ` +
+        `${fmt(cand.faceCheek)} mm tip ${cheekWord} ` +
+        `${fmt(cand.tipCheek)} mm span ${fmt(cand.span)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `fingerjoint_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${fjRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const mating = fjMating.get(cand);
+      if (mating?.problem) {
+        notFlown(mating.problem);
+        continue;
+      }
+      const pairWhy = fjPairRefusal.get(cand);
+      if (pairWhy) {
+        notFlown(pairWhy);
+        continue;
+      }
+      const adjacent = fjCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          fjSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          fjSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          fjSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          fjSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        flags.push(
+          `fingerjoint_ambiguous: ${measured} — adjacent ` +
+            `perpendicular ${adjacent.joint} edge span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this edge at a corner and neither straight contour ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour band; no tonguegroove layer proposed ` +
+            `(named, not guessed); ${fjRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("step")) {
+        notFlown(
+          `partial ${cand.joint} span with a step termination ` +
+            `into a sharp remainder — the fingerjoint disc ` +
+            `envelope would overcut the remainder past the ` +
+            `measured span end`,
+        );
+        continue;
+      }
+      let fjTool: FingerjointBitRecord | null = null;
+      let fjSource = "";
+      if (fjCfg.dia_mm !== undefined) {
+        fjTool = {
+          dia_mm: fjCfg.dia_mm,
+          profile_width_mm: Math.max(
+            fjCfg.pin_protrusion_mm!, fjCfg.socket_depth_mm!),
+          profile_height_mm: fjCfg.profile_height_mm!,
+          pin_thickness_mm: fjCfg.pin_thickness_mm!,
+          socket_width_mm: fjCfg.socket_width_mm!,
+          pin_protrusion_mm: fjCfg.pin_protrusion_mm!,
+          socket_depth_mm: fjCfg.socket_depth_mm!,
+          pin_count: fjCfg.pin_count!,
+          pitch_mm: fjCfg.pitch_mm!,
+          pin_centre_offset_mm: fjCfg.pin_centre_offset_mm!,
+          socket_centre_offset_mm: fjCfg.socket_centre_offset_mm!,
+        };
+        fjSource = "config fingerjoint bit set";
+      } else {
+        const cribTg = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "fingerjoint")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribTg.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          t.pin_count === cand.count &&
+          Math.abs((t.pitch_mm ?? -1) - cand.pitch) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_thickness_mm ?? -1) -
+            (cand.joint === "pins" ? cand.band : t.pin_thickness_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_width_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.band : t.socket_width_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_protrusion_mm ?? -1) -
+            (cand.joint === "pins" ? cand.width : t.pin_protrusion_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_depth_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.width : t.socket_depth_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_centre_offset_mm ?? -1) -
+            (cand.joint === "pins" ? cand.centreOffset
+              : t.pin_centre_offset_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_centre_offset_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.centreOffset
+              : t.socket_centre_offset_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM);
+        const chosen = match ?? cribTg[0];
+        if (chosen) {
+          fjTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            pin_thickness_mm: chosen.pin_thickness_mm ?? 0,
+            socket_width_mm: chosen.socket_width_mm ?? 0,
+            pin_protrusion_mm: chosen.pin_protrusion_mm ?? 0,
+            socket_depth_mm: chosen.socket_depth_mm ?? 0,
+            pin_count: chosen.pin_count ?? 0,
+            pitch_mm: chosen.pitch_mm ?? 0,
+            pin_centre_offset_mm: chosen.pin_centre_offset_mm ?? 0,
+            socket_centre_offset_mm: chosen.socket_centre_offset_mm ?? 0,
+          };
+          fjSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!fjTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "tonguegroove" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded fingerjoint bit set: config names no " +
+            "fingerjoint bit set and the tool crib records no " +
+            "fingerjoint bit set" +
+            (wrong
+              ? " (a tonguegroove/scotia/cove/bead/astragal/thumbnail/" +
+                "ovolo/ogee/cavetto/core-box/ball-nose bit is " +
+                "recorded but is never silently substituted for " +
+                "a fingerjoint bit set)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: FingerjointEdgeRecord = {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        band_width_mm: cand.band,
+        count: cand.count,
+        pitch_mm: cand.pitch,
+        centre_offset_mm: cand.centreOffset,
+        face_cheek_mm: cand.faceCheek,
+        tip_cheek_mm: cand.tipCheek,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            depth_clearance_mm: mating.depthClearance,
+            centre_mismatch_mm: mating.centreMismatch,
+            partner_band_mm: mating.partnerBand,
+            partner_width_mm: mating.partnerWidth,
+            partner_centre_offset_mm: mating.partnerCentre,
+            partner_pitch_mm: mating.partnerPitch,
+            partner_count: mating.partnerCount,
+          },
+        } : {}),
+        tool: fjTool,
+        tool_source: fjSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateFingerjointEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = fingerjointBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + FINGERJOINT_MIN_LAND_MM - 0.01 &&
+          proj.offset + h.dia / 2 > 0;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the ${cand.joint} band is below ` +
+            `${FINGERJOINT_MIN_LAND_MM} mm — the contour pass ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const fjBase =
+        `${cand.joint === "pins" ? "FINGERPINS" : "FINGERSOCKETS"}` +
+        `${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const fjSame = fingerjointDetections.filter(
+        (d) => d.layerName === fjBase ||
+          d.layerName.startsWith(`${fjBase}_`)).length;
+      const layerName = fjSame === 0 ? fjBase : `${fjBase}_${fjSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume census artifacts at the flown band:
+      // rebate/socket pockets, bottom-feature cheek
+      // census, NOT-FROM-TOP flags at the band
+      // footprint, outline-differs post flag.
+      let rebate = 0;
+      for (const p of pockets) {
+        if (p.suppressed) continue;
+        const proj = fingerjointBandProjectionMm(
+          record, p.face.center.x, p.face.center.y);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          p.suppressed = true;
+          rebate++;
+        }
+      }
+      for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+        const bf = bottomFeatures[i]!;
+        if (bf.type !== "pocket") continue;
+        const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+        const proj = fingerjointBandProjectionMm(
+          record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          bottomFeatures.splice(i, 1);
+          rebate++;
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        if (f.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+          continue;
+        }
+        const m = /^POCKET NOT FROM TOP.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        if (m) {
+          const cx = (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2;
+          const cy = (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2;
+          const proj = fingerjointBandProjectionMm(record, cx, cy);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            flags.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      fingerjointDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `fingerjoint_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded tonguegroove ` +
+          `bit set dia ${fmt(fjTool.dia_mm)} mm profile height ` +
+          `${fmt(fjTool.profile_height_mm)} mm pin thickness ` +
+          `${fmt(fjTool.pin_thickness_mm)} mm socket width ` +
+          `${fmt(fjTool.socket_width_mm)} mm pin protrusion ` +
+          `${fmt(fjTool.pin_protrusion_mm)} mm socket depth ` +
+          `${fmt(fjTool.socket_depth_mm)} mm count ` +
+          `${fjTool.pin_count} pitch ${fmt(fjTool.pitch_mm)} mm from ` +
+          `${fjSource} before the profile, profile corrected ` +
+          `to the wall outline, ${cand.joint} surface preserved; ` +
+          (mating
+            ? `mating clearance ${fmt(mating.clearance)} mm ` +
+              `depth clearance ${fmt(mating.depthClearance)} mm ` +
+              `centre mismatch ${fmt(mating.centreMismatch)} mm ` +
+              `measured against the partner edge`
+            : `mating clearance unmeasured (no partner ` +
+              `${cand.joint === "pins" ? "sockets" : "pins"} ` +
+              `edge measured on this part/face — clearance is ` +
+              `named unmeasured, never assumed)`) +
+          (rebate
+            ? `, ${rebate} pocket/bottom/post artifact(s) at the ${cand.joint} band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom ${cand.joint} edge flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled tongue-and-groove edge joint
   // (v428tonguegrooveedge): opt-in only (config
   // tonguegroove.fly=true; default off
@@ -22542,9 +23254,31 @@ async function classifySolid(
       return out;
     };
     const tgSeen = new Set<string>();
+    // Multi-band guard (v428fingerjointedge): a
+    // footprint carrying more than two interior
+    // horizontal faces is a finger joint (alternating
+    // pins/sockets across the thickness), never a
+    // single tongue/groove band — claiming one band
+    // would destroy the remaining pins/lips. The
+    // fingerjoint opt-in owns it; without it the
+    // census artifacts stand.
+    const tgFootprintCount = new Map<string, number>();
+    for (const f of tgHoriz) {
+      const k = [f.bbox.xmin, f.bbox.xmax, f.bbox.ymin, f.bbox.ymax]
+        .map((v) => Math.round(v / tgTol)).join(",");
+      tgFootprintCount.set(k, (tgFootprintCount.get(k) ?? 0) + 1);
+    }
     for (const lo of tgHoriz) {
       for (const hi of tgHoriz) {
         if (hi.center.z <= lo.center.z + tgTol) continue;
+        const fpKey = [lo.bbox.xmin, lo.bbox.xmax,
+          lo.bbox.ymin, lo.bbox.ymax]
+          .map((v) => Math.round(v / tgTol)).join(",");
+        if ((tgFootprintCount.get(fpKey) ?? 0) > 2) continue;
+        // Joint kind from face normals: tongue band
+        // material (lo -Z, hi +Z), groove channel
+        // void (lo +Z, hi -Z). Anything else is not
+        // a joint band pair.
         const joint = lo.normal.z < -0.9 && hi.normal.z > 0.9
           ? "tongue" as const
           : lo.normal.z > 0.9 && hi.normal.z < -0.9
@@ -32930,6 +33664,47 @@ async function classifySolid(
     );
   }
 
+  // Fingerjoint layers (v428fingerjointedge):
+  // band outline + span midpoint; the generator
+  // flies the recorded fingerjoint bit set along
+  // the wall contour at profile height before the
+  // profile — a bottom layer mirrored in the side-B
+  // flip setup. Each edge is its own layer (the
+  // record carries absolute span endpoints).
+  for (const det of fingerjointDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "fingerjoint",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          fingerjoint: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -34504,6 +35279,7 @@ export async function classifySolids(
     scotiaFly: opts.scotiaFly ?? config.scotia_fly ?? null,
     cavettoFly: opts.cavettoFly ?? config.cavetto_fly ?? null,
     tonguegrooveFly: opts.tonguegrooveFly ?? config.tonguegroove_fly ?? null,
+    fingerjointFly: opts.fingerjointFly ?? config.fingerjoint_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

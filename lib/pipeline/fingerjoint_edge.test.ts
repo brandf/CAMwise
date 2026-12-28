@@ -705,7 +705,7 @@ describe("fingerjoint edge e2e", () => {
     }
     const hostileTool = JSON.parse(pristine) as Obj;
     hostileTool.layers.find((l: Obj) => l.operation === "fingerjoint")
-      .est.fingerjoint.tool.socket_width_mm = 5;
+      .est.fingerjoint.tool.pin_thickness_mm = 3;
     writeFileSync(jobPath, JSON.stringify(hostileTool));
     await expect(cmdToolpaths(ctx, { job_dir: out }))
       .rejects.toThrow(/fingerjoint/);

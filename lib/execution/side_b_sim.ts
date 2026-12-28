@@ -658,6 +658,28 @@ function mirrorTonguegrooveBack(
   };
 }
 
+function mirrorFingerjointBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["fingerjoint"] {
+  if (!l.fingerjoint) return l.fingerjoint;
+  const startM = mirrorPoint(
+    sheet, l.fingerjoint.start_mm[0], l.fingerjoint.start_mm[1],
+  );
+  const tipM = mirrorPoint(
+    sheet,
+    l.fingerjoint.start_mm[0] + l.fingerjoint.normal_mm[0],
+    l.fingerjoint.start_mm[1] + l.fingerjoint.normal_mm[1],
+  );
+  return {
+    ...l.fingerjoint,
+    start_mm: startM,
+    end_mm: mirrorPoint(
+      sheet, l.fingerjoint.end_mm[0], l.fingerjoint.end_mm[1],
+    ),
+    normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -1202,6 +1224,7 @@ function verifySideBSimFrame(
           scotia: mirrorScotiaBack(l, sheet),
           cavetto: mirrorCavettoBack(l, sheet),
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
+          fingerjoint: mirrorFingerjointBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -1232,6 +1255,7 @@ function verifySideBSimFrame(
           scotia: mirrorScotiaBack(l, sheet),
           cavetto: mirrorCavettoBack(l, sheet),
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
+          fingerjoint: mirrorFingerjointBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });

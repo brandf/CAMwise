@@ -228,6 +228,18 @@ export interface ToolCribEntry {
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
   groove_depth_mm?: number | null;
+  /** Fingerjoint bit-set joint form
+   * (v428fingerjointedge, required for kind
+   * fingerjoint — the joint form is recorded,
+   * never invented; pitch_mm above carries the
+   * band pitch). */
+  pin_thickness_mm?: number | null;
+  socket_width_mm?: number | null;
+  pin_protrusion_mm?: number | null;
+  socket_depth_mm?: number | null;
+  pin_count?: number | null;
+  pin_centre_offset_mm?: number | null;
+  socket_centre_offset_mm?: number | null;
   /** Scotia bit top/bottom fillet radii ride
    * top_fillet_radius_mm / bottom_fillet_radius_mm
    * above (required for kind scotia — the form
@@ -304,7 +316,7 @@ const ENTRY_KEYS = new Set([
   "id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute",
   "corner_radius_mm", "angle_deg", "radius_mm", "holder",
   "pitch_mm", "reach_mm", "neck_dia_mm", "head_height_mm", "head_bottom_mm", "neck_length_mm",
-  "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm", "scoop_radius_mm", "arc_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm",
+  "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm", "scoop_radius_mm", "arc_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm", "pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pin_centre_offset_mm", "socket_centre_offset_mm",
 ]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const HOLDER_KEYS = new Set(["dia_mm", "length_mm"]);
@@ -361,6 +373,7 @@ const ID_FORMS: { re: RegExp; kind: InventoryToolKind; param?: "corner_radius_mm
   { re: /^SC(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "scotia" },
   { re: /^CA(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "cavetto" },
   { re: /^TG(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "tonguegroove" },
+  { re: /^FJ(\d+\.\d+)W(\d+\.\d+)H(\d+\.\d+)$/, kind: "fingerjoint" },
 ];
 
 function parseToolId(
@@ -388,7 +401,7 @@ function parseToolId(
           },
         };
       }
-      if (form.kind === "ogee" || form.kind === "cove" || form.kind === "bead" || form.kind === "thumbnail" || form.kind === "astragal" || form.kind === "ovolo" || form.kind === "scotia" || form.kind === "cavetto" || form.kind === "tonguegroove") {
+      if (form.kind === "ogee" || form.kind === "cove" || form.kind === "bead" || form.kind === "thumbnail" || form.kind === "astragal" || form.kind === "ovolo" || form.kind === "scotia" || form.kind === "cavetto" || form.kind === "tonguegroove" || form.kind === "fingerjoint") {
         return {
           diaFromId: Number.parseFloat(m[1]!), kind: form.kind,
           ogee: {
@@ -404,7 +417,7 @@ function parseToolId(
     }
   }
   return fail(
-    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove), e.g. EM6.35`,
+    `${where}: tool id ${JSON.stringify(toolId)} is not a crib tool id — expected EM<dia> (endmill), D<dia> (drill), BN<dia> (ball-nose), BR<dia>R<rc> (bull-nose), VB<angle>-<dia> (v-bit), RB<dia>R<radius> (radius-bit), TM<dia>P<pitch> (thread-mill) or TS<head>N<neck>H<height> (t-slot/keyhole) or DV<dia>A<angle> (dovetail) or CB<dia> (core-box) or OG<dia>W<width>H<height> (ogee) or CV<dia>W<width>H<height> (cove) or BD<dia>W<width>H<height> (bead) or TH<dia>W<width>H<height> (thumbnail) or AS<dia>W<width>H<height> (astragal) or OV<dia>W<width>H<height> (ovolo) or SC<dia>W<width>H<height> (scotia) or CA<dia>W<width>H<height> (cavetto) or TG<dia>W<width>H<height> (tonguegroove) or FJ<dia>W<width>H<height> (fingerjoint), e.g. EM6.35`,
   );
 }
 
@@ -531,7 +544,10 @@ export function validateToolCribEntry(
       fail(`${where}: tool ${toolId}: 'reach_mm' is required for a thread-mill crib entry (tip to holder face — reach is never invented)`);
     }
   } else {
+    // Fingerjoint pitch_mm is the band pitch
+    // (v428fingerjointedge), not a thread pitch.
     for (const k of ["pitch_mm", "reach_mm"] as const) {
+      if (k === "pitch_mm" && expectedKind === "fingerjoint") continue;
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
         fail(`${where}: tool ${toolId}: '${k}' is a thread-mill property — a ${expectedKind} has no thread pitch/reach`);
       }
@@ -595,7 +611,7 @@ export function validateToolCribEntry(
       }
     }
   }
-  if (expectedKind === "ogee" || expectedKind === "cove" || expectedKind === "bead" || expectedKind === "thumbnail" || expectedKind === "astragal" || expectedKind === "ovolo" || expectedKind === "scotia" || expectedKind === "cavetto" || expectedKind === "tonguegroove") {
+  if (expectedKind === "ogee" || expectedKind === "cove" || expectedKind === "bead" || expectedKind === "thumbnail" || expectedKind === "astragal" || expectedKind === "ovolo" || expectedKind === "scotia" || expectedKind === "cavetto" || expectedKind === "tonguegroove" || expectedKind === "fingerjoint") {
     // Ogee (v428ogeeedge) / cove (v428coveedge):
     // profile width/height ride the OG/CV id; the form
     // radii are recorded, never invented; dia must leave
@@ -626,7 +642,9 @@ export function validateToolCribEntry(
                   ? ["arc_radius_mm", "bottom_fillet_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm"] as const
                   : expectedKind === "tonguegroove"
                     ? ["tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"] as const
-                    : ["radius_mm"] as const;
+                    : expectedKind === "fingerjoint"
+                      ? ["pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pitch_mm", "pin_centre_offset_mm", "socket_centre_offset_mm"] as const
+                      : ["radius_mm"] as const;
     for (const k of radiusKeys) {
       const recorded = entry[k];
       if (!isNum(recorded) || recorded < 0 ||
@@ -634,13 +652,18 @@ export function validateToolCribEntry(
         fail(`${where}: tool ${toolId}: '${k}' is required for an ${expectedKind} crib entry (the form radii are recorded, never invented)`);
       }
     }
+    if (expectedKind === "fingerjoint" &&
+        (!Number.isInteger(entry["pin_count"]) ||
+          (entry["pin_count"] as number) < 2)) {
+      fail(`${where}: tool ${toolId}: 'pin_count' must be an integer >= 2 for a fingerjoint crib entry (a single band is a tongue-and-groove joint, not a finger joint)`);
+    }
     if ((dia as number) / 2 <= (entry["profile_width_mm"] as number)) {
       fail(`${where}: tool ${toolId}: ${expectedKind} dia_mm ${dia} leaves no bearing radius against profile_width_mm ${entry["profile_width_mm"]} (dia/2 must exceed the profile width)`);
     }
   } else {
-    for (const k of ["profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm", "scoop_radius_mm", "arc_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"] as const) {
+    for (const k of ["profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm", "bead_radius_mm", "quirk_radius_mm", "crown_a_mm", "crown_b_mm", "fillet_radius_mm", "top_quirk_radius_mm", "bottom_quirk_radius_mm", "crown_radius_mm", "top_fillet_radius_mm", "bottom_fillet_radius_mm", "scoop_radius_mm", "arc_radius_mm", "ledge_mm", "top_ledge_mm", "top_band_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm", "pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pin_centre_offset_mm", "socket_centre_offset_mm"] as const) {
       if (k in entry && entry[k] !== null && entry[k] !== undefined) {
-        fail(`${where}: tool ${toolId}: '${k}' is an ogee/cove/bead/thumbnail/astragal/ovolo/scotia/cavetto/tonguegroove property — a ${expectedKind} has no ogee/cove/bead/thumbnail/astragal/ovolo/scotia/cavetto/tonguegroove form profile`);
+        fail(`${where}: tool ${toolId}: '${k}' is an ogee/cove/bead/thumbnail/astragal/ovolo/scotia/cavetto/tonguegroove/fingerjoint property — a ${expectedKind} has no ogee/cove/bead/thumbnail/astragal/ovolo/scotia/cavetto/tonguegroove/fingerjoint form profile`);
       }
     }
   }

@@ -43,6 +43,7 @@ import type { OvoloEdgeRecord } from "./ovolo_edge.ts";
 import type { ScotiaEdgeRecord } from "./scotia_edge.ts";
 import type { CavettoEdgeRecord } from "./cavetto_edge.ts";
 import type { TonguegrooveEdgeRecord } from "./tonguegroove_edge.ts";
+import type { FingerjointEdgeRecord } from "./fingerjoint_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -353,7 +354,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "tonguegroove";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2997,6 +2998,16 @@ export interface LayerEstimate {
    * tonguegroove bit set (never invented). The layer
    * loops are the joint band outline. */
   tonguegroove?: TonguegrooveEdgeRecord;
+  /** Modeled finger/box joint edge
+   * (v428fingerjointedge): present only on a
+   * FINGERPINS/FINGERSOCKETS layer the opt-in
+   * classifier proposed — the measured joint (span,
+   * width, band width, count, pitch, centre offset,
+   * cheeks/lips, mating clearance when paired) and
+   * the recorded fingerjoint bit set (never
+   * invented). The layer loops are the joint band
+   * outline. */
+  fingerjoint?: FingerjointEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3417,7 +3428,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3530,7 +3541,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3625,7 +3636,7 @@ export interface PlanTool {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -3633,6 +3644,16 @@ export interface PlanTool {
   centre_offset_mm?: number | null;
   face_cheek_mm?: number | null;
   tip_cheek_mm?: number | null;
+  /** Fingerjoint bit-set form (v428fingerjointedge):
+   * pin thickness / socket width / protrusion /
+   * depth / count / pitch of the measured edge;
+   * joint + centre_offset + cheeks above carry the
+   * rest, profile_width/height the form. */
+  pin_thickness_mm?: number | null;
+  socket_width_mm?: number | null;
+  pin_protrusion_mm?: number | null;
+  socket_depth_mm?: number | null;
+  pin_count?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

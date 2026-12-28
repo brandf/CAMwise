@@ -530,6 +530,44 @@ export interface TonguegrooveFlyConfig {
   groove_depth_mm?: number;
 }
 
+/** Modeled finger/box joint edge fly
+ * (v428fingerjointedge): opt-in only — absent/false
+ * = prior classification byte-identical (pin void
+ * bands and socket channels read as pockets
+ * destroying pins/lips, mating clearance
+ * unmeasured). fly=true asks the classifier to
+ * measure each modeled pins/sockets edge
+ * (span/terminations, protrusion/depth, pin
+ * thickness/socket width, count, pitch, centre
+ * offset, cheeks/lips, mating clearance when both
+ * edges measure on the part, face top/bottom) from
+ * the solid and fly it in one contour pass with a
+ * recorded fingerjoint bit set whose joint form
+ * matches the measured joint: name it here (dia_mm
+ * + profile_height_mm + pin_thickness_mm +
+ * socket_width_mm + pin_protrusion_mm +
+ * socket_depth_mm + pin_count + pitch_mm +
+ * pin_centre_offset_mm + socket_centre_offset_mm
+ * together) or record a fingerjoint bit set in the
+ * tool crib; a tonguegroove/scotia/cove/bead/
+ * roundover/core-box bit is never silently
+ * substituted, and with neither matching, the edge
+ * is named fingerjoint_not_flown and its census
+ * artifacts stand. Tool data is NEVER invented. */
+export interface FingerjointFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_height_mm?: number;
+  pin_thickness_mm?: number;
+  socket_width_mm?: number;
+  pin_protrusion_mm?: number;
+  socket_depth_mm?: number;
+  pin_count?: number;
+  pitch_mm?: number;
+  pin_centre_offset_mm?: number;
+  socket_centre_offset_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -909,6 +947,12 @@ export interface Preferences {
    * measures + flies with a config/crib
    * tonguegroove bit set. */
   tonguegroove?: TonguegrooveFlyConfig | false;
+  /** Modeled finger/box joint fly opt-in
+   * (v428fingerjointedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib
+   * fingerjoint bit set. */
+  fingerjoint?: FingerjointFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1194,6 +1238,10 @@ export interface RunConfig {
    * (v428tonguegrooveedge), same shape as
    * Preferences.tonguegroove. */
   tonguegroove?: TonguegrooveFlyConfig | false;
+  /** Modeled finger/box joint fly opt-in
+   * (v428fingerjointedge), same shape as
+   * Preferences.fingerjoint. */
+  fingerjoint?: FingerjointFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1376,6 +1424,12 @@ export interface ResolvedConfig {
    * carries no key and classification is
    * byte-identical. Default OFF. */
   tonguegroove_fly?: TonguegrooveFlyConfig;
+  /** Modeled finger/box joint fly
+   * (v428fingerjointedge): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default OFF. */
+  fingerjoint_fly?: FingerjointFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

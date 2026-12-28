@@ -73,8 +73,13 @@ import {
   tonguegrooveUpperHeightAtOffsetMm,
   type TonguegrooveEdgeRecord,
 } from "./tonguegroove_edge.ts";
+import {
+  fingerjointOffsetAtHeightMm,
+  fingerjointUpperHeightAtOffsetMm,
+  type FingerjointEdgeRecord,
+} from "./fingerjoint_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -109,6 +114,7 @@ export interface ToolProfile {
   scotiaShape?: ScotiaProfileShape;
   cavettoShape?: CavettoProfileShape;
   tonguegrooveShape?: TonguegrooveProfileShape;
+  fingerjointShape?: FingerjointProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -125,7 +131,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -224,7 +230,7 @@ export interface PlanToolEntry {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -232,6 +238,16 @@ export interface PlanToolEntry {
   centre_offset_mm?: number | null;
   face_cheek_mm?: number | null;
   tip_cheek_mm?: number | null;
+  /** Fingerjoint bit-set form (v428fingerjointedge):
+   * pin thickness / socket width / protrusion /
+   * depth / count of the measured edge; joint +
+   * centre_offset + cheeks + pitch_mm above carry
+   * the rest, profile_width/height the form. */
+  pin_thickness_mm?: number | null;
+  socket_width_mm?: number | null;
+  pin_protrusion_mm?: number | null;
+  socket_depth_mm?: number | null;
+  pin_count?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -1145,6 +1161,99 @@ export function makeTonguegroove(
   };
 }
 
+/** Fingerjoint bit set (v428fingerjointedge):
+ * pin bit = discs at the void bands between/
+ * around the pins, socket bit = discs at the
+ * channel bands; the
+ * rotating envelope radius at height z above the
+ * tip plane is bearing radius (dia/2 - width) +
+ * profile offset(z): dia/2 inside a void band
+ * (disc reaches the shoulder/groove bottom),
+ * bearing outside it (shaft tangent at the wall
+ * outline preserves pins/lands); above the profile
+ * the shank continues at dia/2. heightAt is the
+ * upper void floor; the sim removes exactly the
+ * validated void intervals from fingerjointShape.
+ * The kind stays distinct from tonguegroove/scotia/cove/bead/
+ * roundover/core-box: those bits are never silently
+ * substituted. Shape fields come from the validated
+ * measured record — never invented. */
+export interface FingerjointProfileShape {
+  joint: "pins" | "sockets";
+  profile_width_mm: number;
+  profile_height_mm: number;
+  band_width_mm: number;
+  count: number;
+  pitch_mm: number;
+  centre_offset_mm: number;
+  face_cheek_mm: number;
+  tip_cheek_mm: number;
+  pin_thickness_mm: number;
+  socket_width_mm: number;
+  pin_protrusion_mm: number;
+  socket_depth_mm: number;
+}
+export function makeFingerjoint(
+  diameterMm: number, shape: FingerjointProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.band_width_mm > 0) ||
+      !(shape.count >= 2) || !(shape.pitch_mm > 0) ||
+      !(shape.face_cheek_mm > 0) ||
+      !(shape.tip_cheek_mm > 0) ||
+      !(shape.pin_thickness_mm > 0) ||
+      !(shape.socket_width_mm > 0) ||
+      !(shape.pin_protrusion_mm > 0) ||
+      !(shape.socket_depth_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `fingerjoint bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm band thickness ` +
+      `${shape.band_width_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit set`,
+    );
+  }
+  const rec: Pick<
+    FingerjointEdgeRecord,
+    "joint" | "width_mm" | "height_mm" |
+    "band_width_mm" | "count" | "pitch_mm" |
+    "centre_offset_mm" | "face_cheek_mm" |
+    "tip_cheek_mm"
+  > = {
+    joint: shape.joint,
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    band_width_mm: shape.band_width_mm,
+    count: shape.count,
+    pitch_mm: shape.pitch_mm,
+    centre_offset_mm: shape.centre_offset_mm,
+    face_cheek_mm: shape.face_cheek_mm,
+    tip_cheek_mm: shape.tip_cheek_mm,
+  };
+  return {
+    kind: "fingerjoint",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    fingerjointShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + fingerjointOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return fingerjointUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1518,6 +1627,24 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "fingerjoint" && profile.fingerjointShape) {
+    // Re-entrant outline sampled from radiusAt: the
+    // grooves that leave the arc standing are
+    // part of the cross-section, not the heightAt
+    // envelope.
+    const shape = profile.fingerjointShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "dovetail") {
     const neckR = profile.neckRadiusMm!;
     const headR = profile.headRadiusMm!;
@@ -1844,6 +1971,46 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         groove_width_mm: tool.groove_width_mm,
         tongue_protrusion_mm: tool.tongue_protrusion_mm,
         groove_depth_mm: tool.groove_depth_mm,
+      });
+    }
+    case "fingerjoint": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          (tool.joint !== "pins" && tool.joint !== "sockets") ||
+          typeof tool.pin_thickness_mm !== "number" ||
+          typeof tool.socket_width_mm !== "number" ||
+          typeof tool.pin_protrusion_mm !== "number" ||
+          typeof tool.socket_depth_mm !== "number" ||
+          typeof tool.pin_count !== "number" ||
+          typeof tool.pitch_mm !== "number" ||
+          typeof tool.centre_offset_mm !== "number" ||
+          typeof tool.face_cheek_mm !== "number" ||
+          typeof tool.tip_cheek_mm !== "number") {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a fingerjoint bit with missing ` +
+          `joint form — needs joint, profile_width_mm, ` +
+          `profile_height_mm, pin thickness, socket width, ` +
+          `protrusion, depth, count, pitch, centre offset ` +
+          `and cheeks from ` +
+          `the measured record`,
+        );
+      }
+      return makeFingerjoint(dia, {
+        joint: tool.joint,
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        band_width_mm: tool.joint === "pins"
+          ? tool.pin_thickness_mm : tool.socket_width_mm,
+        count: tool.pin_count,
+        pitch_mm: tool.pitch_mm,
+        centre_offset_mm: tool.centre_offset_mm,
+        face_cheek_mm: tool.face_cheek_mm,
+        tip_cheek_mm: tool.tip_cheek_mm,
+        pin_thickness_mm: tool.pin_thickness_mm,
+        socket_width_mm: tool.socket_width_mm,
+        pin_protrusion_mm: tool.pin_protrusion_mm,
+        socket_depth_mm: tool.socket_depth_mm,
       });
     }
     case "v-bit": {
