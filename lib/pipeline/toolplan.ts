@@ -99,7 +99,7 @@ import {
   type FingerjointEdgeRecord,
   validateHalflapEdgeRecord, halflapCornerPairingProblem,
   type HalflapEdgeRecord,
-  validateBridleEdgeRecord,
+  validateBridleEdgeRecord, bridleCornerPairingProblem,
   type BridleEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
@@ -28945,6 +28945,26 @@ export function planTools(
     }
   }
 
+  // Adjacent corner pair (v428bridlecorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, BridleEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "bridle") continue;
+      const checked = validateBridleEdgeRecord(L.est.bridle);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = bridleCornerPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `bridle corner pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Bridle layers (v428bridleedge): the measured
   // joint + recorded bit set are part of the design
   // — a layer naming no usable record is
@@ -30135,7 +30155,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "bridle",
-            `Bridle ${rec.joint} segment${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, segment width ${pyFormatFixed(rec.span_length_mm, 2)} mm ${rec.joint === "tenon" ? "length" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tenon" ? "thickness" : "channel width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm cheek/lip face ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm corner radius ${pyFormatFixed(rec.corner_radius_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm segment clearance ${pyFormatFixed(rec.mating.span_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; bridle bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; contour loops before profile, ${rec.joint} cheek/lip/shoulder surfaces preserved`,
+            `Bridle ${rec.joint} segment${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, segment width ${pyFormatFixed(rec.span_length_mm, 2)} mm ${rec.joint === "tenon" ? "length" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tenon" ? "thickness" : "channel width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm cheek/lip face ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm corner radius ${pyFormatFixed(rec.corner_radius_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm segment clearance ${pyFormatFixed(rec.mating.span_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; bridle bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; contour loops before profile, ${rec.joint} cheek/lip/shoulder surfaces preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour loops meet at the corner seam, corner square preserved`).join("; ") : ``}`,
             estMemo(`bridle|${li}|${tool.id}`, () => estBridle(L, tool, st)),
           ));
         } else if (op === "roundover") {

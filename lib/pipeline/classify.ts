@@ -23403,13 +23403,20 @@ async function classifySolid(
   // bead/astragal/thumbnail/ovolo/ogee/roundover/
   // core-box bits never silently substituted). A
   // bottom joint flies only side-B in a ready flip.
-  // No tool / profile mismatch / partial corner
-  // segment / sharp inner corner / adjacent
-  // perpendicular corner / neighbour clearance /
+  // Adjacent perpendicular corner
+  // (v428bridlecorner): seam-aligned segments
+  // (near-end offset = partner width) pair at the
+  // shared corner with reciprocal corners[] records
+  // and fly both contour loops meeting at the seam
+  // pair-atomically; separated segments fly
+  // independently. No tool / profile mismatch /
+  // partial corner segment / sharp inner corner /
+  // corner-offset mismatch / truncated segment /
+  // diagonal partner / neighbour clearance /
   // mating interference are named bridle_not_flown
-  // / bridle_ambiguous with the binding reason +
-  // remedy and the census artifacts stand — never
-  // guessed. Distinct from tongue-and-groove
+  // / bridle_ambiguous pair-atomically with the
+  // binding reason + remedy and the census
+  // artifacts stand — never guessed. Distinct from tongue-and-groove
   // ownership (full-span corner/corner band — not
   // claimed here), fingerjoint ownership (>= 2
   // bands), half-lap ownership (one lap face),
@@ -23454,6 +23461,9 @@ async function classifySolid(
       span: number; segCentre: number;
       cornerR: number; faceZ: number;
       faces: FaceRec[];
+      diagonal?: boolean;
+      truncated?: string;
+      corners: { partner: BrCand; corner: [number, number] }[];
     }
     const brCands: BrCand[] = [];
     // Horizontal planar faces strictly inside the
@@ -23523,7 +23533,27 @@ async function classifySolid(
           const along1 = Math.max(...run.map((f) => alongOf(f)[1]));
           const z = run[0]!.center.z;
           const sign = run[0]!.normal.z > 0 ? 1 : -1;
+          // Width from the across profile at the
+          // segment mid-along: at an adjacent corner
+          // the partner segment's same-(z, sign)
+          // fragments reach far across inside this
+          // span near the corner end (overlap
+          // mortise+mortise measured width 36.2 for a
+          // 12.2 depth) and must not inflate it
+          // (v428bridlecorner).
+          const midAlong = (along0 + along1) / 2;
           let width = 0;
+          for (const f of brHoriz) {
+            if (Math.abs(f.center.z - z) > brTol) continue;
+            if ((f.normal.z > 0 ? 1 : -1) !== sign) continue;
+            const [a0, a1] = alongOf(f);
+            if (a0 > midAlong + brTol || a1 < midAlong - brTol) {
+              continue;
+            }
+            const [off0, off1] = acrossOff(f);
+            if (off0 < -brTol || off1 <= brTol) continue;
+            width = Math.max(width, off1);
+          }
           const surfFaces: FaceRec[] = [];
           for (const f of brHoriz) {
             if (Math.abs(f.center.z - z) > brTol) continue;
@@ -23532,7 +23562,7 @@ async function classifySolid(
             if (a0 < along0 - brTol || a1 > along1 + brTol) continue;
             const [off0, off1] = acrossOff(f);
             if (off0 < -brTol || off1 <= brTol) continue;
-            width = Math.max(width, off1);
+            if (off1 > width + 0.15) continue;
             surfFaces.push(f);
           }
           if (!(width > 0.5)) return;
@@ -23691,9 +23721,24 @@ async function classifySolid(
       const side1 = sideExtent(spanAlong1);
       // A corner-terminated end has no side wall
       // (the segment runs into the board corner) —
-      // measured partial, refused by name below.
-      if (termination[0] === "step" && side0 === null) continue;
-      if (termination[1] === "step" && side1 === null) continue;
+      // measured partial, refused by name below. A
+      // step end with no side wall is a truncated
+      // segment (the partner shoulder/channel ate
+      // the side wall at an adjacent corner, or the
+      // segment reaches into the corner square):
+      // retained as a candidate so it refuses
+      // truncated by name instead of vanishing
+      // silently (v428bridlecorner).
+      const truncated =
+        (termination[0] === "step" && side0 === null) ||
+        (termination[1] === "step" && side1 === null)
+          ? `truncated ${joint} segment: a segment-end side ` +
+            `wall is missing — the segment is cut into by ` +
+            `the adjacent corner partner shoulder/channel ` +
+            `or reaches into the corner square, so the ` +
+            `measured span is not the modeled segment and ` +
+            `the contour loops cannot form the corner`
+          : undefined;
       // Inner corner radius measured from the
       // vertical fillet cylinders at the segment
       // ends: centre inset r from the end line and
@@ -23757,7 +23802,185 @@ async function classifySolid(
         cornerR: pyRound(cornerR, 3),
         faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
         faces: group,
+        ...(truncated ? { truncated } : {}),
+        corners: [],
       });
+    }
+    // Diagonal partner measurement
+    // (v428bridlecorner): a non-axis-aligned bridle
+    // segment measures from its lo/hi band face pair
+    // (same centre/bbox, tenon band material lo -Z /
+    // hi +Z, mortise channel void lo +Z / hi -Z,
+    // exactly two horizontal faces in the footprint
+    // so multi-band fingerjoint never matches, one
+    // face half-lap/rebate never matches), the
+    // longest wire edge giving the span direction,
+    // so it refuses non-perpendicular by name
+    // instead of vanishing or leaving a spurious
+    // axis fragment.
+    {
+      const claimed = new Set<FaceRec>();
+      for (const c of brCands) for (const f of c.faces) claimed.add(f);
+      const wirePts = (f: FaceRec): Pt[] => {
+        const pts: Pt[] = [];
+        for (const e of wireEdgesOrdered(kernel, f.outer)) {
+          try {
+            const [a, b] = edgeOrientedEnds(kernel, e);
+            pts.push({ x: a.x, y: a.y }, { x: b.x, y: b.y });
+          } catch { /* chord only */ }
+        }
+        return pts;
+      };
+      // Boolean seams fragment each band surface
+      // into coplanar pieces: group unclaimed faces
+      // by (z, sign) and measure the group pair.
+      const diagGroups = new Map<string, FaceRec[]>();
+      for (const f of brHoriz) {
+        if (claimed.has(f)) continue;
+        const k = `${Math.round(f.center.z * 20)},` +
+          `${f.normal.z > 0 ? 1 : -1}`;
+        diagGroups.set(k, [...(diagGroups.get(k) ?? []), f]);
+      }
+      const groupBox = (g: FaceRec[]) => ({
+        xmin: Math.min(...g.map((f) => f.bbox.xmin)),
+        xmax: Math.max(...g.map((f) => f.bbox.xmax)),
+        ymin: Math.min(...g.map((f) => f.bbox.ymin)),
+        ymax: Math.max(...g.map((f) => f.bbox.ymax)),
+      });
+      const diagCands: BrCand[] = [];
+      for (const loG of diagGroups.values()) {
+        const loS = loG[0]!;
+        for (const hiG of diagGroups.values()) {
+          const hiS = hiG[0]!;
+          if (hiS.center.z <= loS.center.z + brTol) continue;
+          const loBox = groupBox(loG), hiBox = groupBox(hiG);
+          if (Math.abs(loBox.xmin - hiBox.xmin) > 0.15 ||
+              Math.abs(loBox.xmax - hiBox.xmax) > 0.15 ||
+              Math.abs(loBox.ymin - hiBox.ymin) > 0.15 ||
+              Math.abs(loBox.ymax - hiBox.ymax) > 0.15) continue;
+          const joint = loS.normal.z < -0.9 && hiS.normal.z > 0.9
+            ? "tenon" as const
+            : loS.normal.z > 0.9 && hiS.normal.z < -0.9
+              ? "mortise" as const : null;
+          if (!joint) continue;
+          const pts = loG.flatMap(wirePts);
+          if (pts.length < 4) continue;
+          let ux = 0, uy = 0, best = 0;
+          for (let i = 0; i + 1 < pts.length; i += 2) {
+            const dx = pts[i + 1]!.x - pts[i]!.x;
+            const dy = pts[i + 1]!.y - pts[i]!.y;
+            const len = Math.hypot(dx, dy);
+            if (len > best) { best = len; ux = dx / len; uy = dy / len; }
+          }
+          if (!(best >= 8)) continue;
+          if (Math.abs(ux) > 0.98 || Math.abs(uy) > 0.98) continue;
+          let nx = -uy, ny = ux;
+          const cxm = (bb.xmin + bb.xmax) / 2;
+          const cym = (bb.ymin + bb.ymax) / 2;
+          const loCx = (loBox.xmin + loBox.xmax) / 2;
+          const loCy = (loBox.ymin + loBox.ymax) / 2;
+          if ((loCx - cxm) * nx + (loCy - cym) * ny < 0) {
+            nx = -nx; ny = -ny;
+          }
+          const uOf = (q: Pt) => q.x * ux + q.y * uy;
+          const vOf = (q: Pt) => q.x * nx + q.y * ny;
+          const u0 = Math.min(...pts.map(uOf));
+          const u1 = Math.max(...pts.map(uOf));
+          const v0 = Math.min(...pts.map(vOf));
+          const v1 = Math.max(...pts.map(vOf));
+          const span = u1 - u0, width = v1 - v0;
+          if (!(span >= 8) || !(width > 0.5) || !(span > width)) continue;
+          const insideKeys = new Set<string>();
+          for (const f of brHoriz) {
+            if (claimed.has(f)) continue;
+            const fu = f.center.x * ux + f.center.y * uy;
+            const fv = f.center.x * nx + f.center.y * ny;
+            if (fu >= u0 - 0.15 && fu <= u1 + 0.15 &&
+                fv >= v0 - 0.15 && fv <= v1 + 0.15) {
+              insideKeys.add(
+                `${Math.round(f.center.z * 20)},` +
+                `${f.normal.z > 0 ? 1 : -1}`);
+            }
+          }
+          if (insideKeys.size !== 2) continue;
+          const vert = faces.filter((f) =>
+            f.kind === "plane" && Math.abs(f.normal.z) <= 0.1);
+          const innerPlane = vert.some((sf) => {
+            if (Math.abs(sf.normal.x * nx + sf.normal.y * ny) < 0.9) {
+              return false;
+            }
+            const cv = sf.center.x * nx + sf.center.y * ny;
+            if (Math.abs(cv - v0) > 0.15) return false;
+            const cu = sf.center.x * ux + sf.center.y * uy;
+            return cu > u0 + brTol && cu < u1 - brTol &&
+              sf.bbox.zmax > zmin + brTol &&
+              sf.bbox.zmin < zmax - brTol;
+          });
+          if (!innerPlane) continue;
+          const sideWall = (uEnd: number): boolean => vert.some((sf) => {
+            if (Math.abs(sf.normal.x * ux + sf.normal.y * uy) < 0.9) {
+              return false;
+            }
+            const cu = sf.center.x * ux + sf.center.y * uy;
+            if (Math.abs(cu - uEnd) > 0.15) return false;
+            const cv = sf.center.x * nx + sf.center.y * ny;
+            return cv >= v0 - 0.15 && cv <= v1 + 0.15 &&
+              sf.bbox.zmax >= loS.center.z - brTol &&
+              sf.bbox.zmin <= hiS.center.z + brTol;
+          });
+          if (!sideWall(u0) || !sideWall(u1)) continue;
+          const height = zmax - zmin;
+          const band = hiS.center.z - loS.center.z;
+          const centreZ = (loS.center.z + hiS.center.z) / 2;
+          const edge = centreZ >= (zmin + zmax) / 2 - brTol
+            ? "top" as const : "bottom" as const;
+          const faceCheek = edge === "top"
+            ? zmax - hiS.center.z : loS.center.z - zmin;
+          const tipCheek = edge === "top"
+            ? loS.center.z - zmin : zmax - hiS.center.z;
+          if (!(faceCheek > 0.05) || !(tipCheek > 0.05)) continue;
+          const ptAt = (u: number, v: number): [number, number] => [
+            pyRound(ux * u + nx * v, 3) + 0,
+            pyRound(uy * u + ny * v, 3) + 0,
+          ];
+          const start = ptAt(u0, v1);
+          const end = ptAt(u1, v1);
+          if (diagCands.some((c) => c.joint === joint &&
+              Math.hypot(c.start[0] - start[0],
+                c.start[1] - start[1]) <= 0.05 &&
+              Math.hypot(c.end[0] - end[0],
+                c.end[1] - end[1]) <= 0.05)) continue;
+          let cornerR = 0;
+          for (const c of cylZ) {
+            if (!(c.r > 0.05) || c.r > width + brTol) continue;
+            const cu = c.cx * ux + c.cy * uy;
+            const cv = c.cx * nx + c.cy * ny;
+            if (Math.abs(cv - (v0 + c.r)) > 0.15) continue;
+            if (Math.abs(cu - (u0 + c.r)) > 0.15 &&
+                Math.abs(cu - (u1 - c.r)) > 0.15) continue;
+            cornerR = c.r;
+          }
+          diagCands.push({
+            joint, edge, ux, uy, start, end,
+            normal: [pyRound(nx, 3) + 0, pyRound(ny, 3) + 0],
+            termination: ["step", "step"],
+            width: pyRound(width, 3),
+            height: pyRound(height, 3),
+            band: pyRound(band, 3),
+            centreOffset: pyRound(tipCheek + band / 2, 3),
+            faceCheek: pyRound(faceCheek, 3),
+            tipCheek: pyRound(tipCheek, 3),
+            span: pyRound(span, 3),
+            segCentre: pyRound((u0 + u1) / 2, 3),
+            cornerR: pyRound(cornerR, 3),
+            faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
+            faces: [...loG, ...hiG],
+            diagonal: true,
+            corners: [],
+          });
+        }
+      }
+      brCands.push(...diagCands);
     }
     // Mating pairing: exactly one tenon + one
     // mortise on the same part/face measure
@@ -23774,9 +23997,11 @@ async function classifySolid(
     const brMating = new Map<BrCand, BrMating>();
     for (const edge of ["top", "bottom"] as const) {
       const tenons = brCands.filter(
-        (c) => c.joint === "tenon" && c.edge === edge);
+        (c) => c.joint === "tenon" && c.edge === edge &&
+          !c.diagonal && !c.truncated);
       const mortises = brCands.filter(
-        (c) => c.joint === "mortise" && c.edge === edge);
+        (c) => c.joint === "mortise" && c.edge === edge &&
+          !c.diagonal && !c.truncated);
       if (tenons.length !== 1 || mortises.length !== 1) continue;
       const t = tenons[0]!, m = mortises[0]!;
       const clearance = pyRound(m.band - t.band, 3);
@@ -23878,205 +24103,64 @@ async function classifySolid(
         corner_radius_mm: chosen.corner_radius_mm ?? 0,
       } : null;
     };
-    // Pair-atomic refusal: a measured tenon+mortise
-    // pair flies together or not at all — a tool
-    // mismatch / partial / sharp-corner / neighbour
-    // refusal on one half refuses both by name, so
-    // half a joint is never flown on a bit set that
-    // does not match the mating half.
-    const brPairRefusal = new Map<BrCand, string>();
-    {
-      const paired = brCands.filter((c) => brMating.has(c));
-      if (paired.length === 2) {
-        let why: string | undefined;
-        const tool = brToolOf();
-        for (const c of paired) {
-          if (c.termination.includes("corner")) {
-            why = `partial ${c.joint} segment with a corner ` +
-              `termination — a bridle segment stands between ` +
-              `two measured shoulders/side walls (step/step) ` +
-              `(pair-atomic: neither half flies)`;
-          }
-          const hole = holes.find((h) => {
-            const dx = c.end[0] - c.start[0];
-            const dy = c.end[1] - c.start[1];
-            const len = Math.max(c.span, 1e-9);
-            const along = ((h.cx - c.start[0]) * dx +
-              (h.cy - c.start[1]) * dy) / len;
-            const offset = -((h.cx - c.start[0]) * c.normal[0] +
-              (h.cy - c.start[1]) * c.normal[1]);
-            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
-              offset - h.dia / 2 < c.width + BRIDLE_MIN_LAND_MM - 0.01 &&
-              offset + h.dia / 2 > 0;
-          });
-          if (hole) {
-            why = `neighbour hole D${fmt(hole.dia)} at ` +
-              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
-              `${c.joint} segment is below ${BRIDLE_MIN_LAND_MM} ` +
-              `mm — the contour loops would break into the ` +
-              `neighbour (pair-atomic: neither half flies)`;
-          }
-          if (tool) {
-            const rec: BridleEdgeRecord = {
-              joint: c.joint, start_mm: c.start, end_mm: c.end,
-              normal_mm: c.normal, termination: c.termination,
-              width_mm: c.width, height_mm: c.height,
-              band_thickness_mm: c.band,
-              centre_offset_mm: c.centreOffset,
-              face_cheek_mm: c.faceCheek,
-              tip_cheek_mm: c.tipCheek,
-              span_length_mm: c.span,
-              segment_centre_offset_mm: c.segCentre,
-              corner_radius_mm: c.cornerR,
-              face_z_mm: c.faceZ,
-              tool, tool_source: "pair check",
-              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
-            };
-            const v = validateBridleEdgeRecord(rec);
-            if ("error" in v && !v.error.includes("partial")) {
-              why = `${v.error} (pair-atomic: neither half flies)`;
-            }
-          }
-        }
-        if (why) for (const c of paired) brPairRefusal.set(c, why);
-      }
-    }
-    for (const cand of brCands) {
-      const measured =
-        `${cand.edge} ${cand.joint} segment span ` +
-        `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
-        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) terminations ` +
-        `${cand.termination[0]}/${cand.termination[1]} segment ` +
-        `width ${fmt(cand.span)} mm ` +
-        `${cand.joint === "tenon" ? "length" : "depth"} ` +
-        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
-        `${cand.joint === "tenon" ? "thickness" : "channel width"} ` +
-        `${fmt(cand.band)} mm cheek/lip face ` +
-        `${fmt(cand.faceCheek)} mm tip ${fmt(cand.tipCheek)} mm ` +
-        `centre offset ${fmt(cand.centreOffset)} mm corner ` +
-        `radius ${fmt(cand.cornerR)} mm`;
-      const notFlown = (why: string): void => {
-        flags.push(
-          `bridle_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
-            `${brRemedy}; the census pocket/post artifacts stand`,
-        );
-      };
-      const mating = brMating.get(cand);
-      if (mating?.problem) {
-        notFlown(mating.problem);
-        continue;
-      }
-      const pairWhy = brPairRefusal.get(cand);
-      if (pairWhy) {
-        notFlown(pairWhy);
-        continue;
-      }
-      const adjacent = brCands.find((o) => o !== cand &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          brSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          brSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          brSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          brSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < cand.width + o.width);
-      if (adjacent) {
-        flags.push(
-          `bridle_ambiguous: ${measured} — adjacent ` +
-            `perpendicular ${adjacent.joint} segment span ` +
-            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
-            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
-            `this segment at a corner and neither contour-loop ` +
-            `pass can form the corner without overcutting the ` +
-            `neighbour segment; no bridle layer proposed ` +
-            `(named, not guessed); ${brRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("corner")) {
-        notFlown(
-          `partial ${cand.joint} segment with a corner ` +
-            `termination — a bridle segment stands between two ` +
-            `measured shoulders/side walls (step/step)`,
-        );
-        continue;
-      }
-      let brTool: BridleBitRecord | null = null;
-      let brSource = "";
+    // Recorded tool selection per candidate: config
+    // bit set, else the crib bridle bit set matching
+    // the measured joint (else the first recorded
+    // set, whose mismatch then refuses by name).
+    const brToolFor = (
+      cand: BrCand,
+    ): { tool: BridleBitRecord; source: string } | null => {
       if (brCfg.dia_mm !== undefined) {
-        brTool = brToolOf();
-        brSource = "config bridle bit set";
-      } else {
-        const cribBr = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "bridle")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribBr.find((t) =>
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.tenon_thickness_mm ?? -1) -
-            (cand.joint === "tenon" ? cand.band
-              : t.tenon_thickness_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.mortise_width_mm ?? -1) -
-            (cand.joint === "mortise" ? cand.band
-              : t.mortise_width_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.tenon_length_mm ?? -1) -
-            (cand.joint === "tenon" ? cand.width
-              : t.tenon_length_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.mortise_depth_mm ?? -1) -
-            (cand.joint === "mortise" ? cand.width
-              : t.mortise_depth_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.tenon_segment_mm ?? -1) -
-            (cand.joint === "tenon" ? cand.span
-              : t.tenon_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.mortise_segment_mm ?? -1) -
-            (cand.joint === "mortise" ? cand.span
-              : t.mortise_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
-          Math.abs((t.corner_radius_mm ?? -1) - cand.cornerR) <=
-            BRIDLE_MATCH_TOL_MM);
-        const chosen = match ?? cribBr[0];
-        if (chosen) {
-          brTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            tenon_thickness_mm: chosen.tenon_thickness_mm ?? 0,
-            mortise_width_mm: chosen.mortise_width_mm ?? 0,
-            tenon_length_mm: chosen.tenon_length_mm ?? 0,
-            mortise_depth_mm: chosen.mortise_depth_mm ?? 0,
-            tenon_segment_mm: chosen.tenon_segment_mm ?? 0,
-            mortise_segment_mm: chosen.mortise_segment_mm ?? 0,
-            corner_radius_mm: chosen.corner_radius_mm ?? 0,
-          };
-          brSource = `tool crib ${chosen.id}`;
-        }
+        return { tool: brToolOf()!, source: "config bridle bit set" };
       }
-      if (!brTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "tonguegroove" ||
-          t.kind === "fingerjoint" ||
-          t.kind === "halflap" ||
-          t.kind === "radius-bit" || t.kind === "bead" ||
-          t.kind === "astragal" ||
-          t.kind === "thumbnail" || t.kind === "cove" ||
-          t.kind === "ogee" || t.kind === "ovolo" ||
-          t.kind === "scotia" || t.kind === "cavetto" ||
-          t.kind === "core-box" ||
-          t.kind === "ball-nose");
-        notFlown(
-          "no recorded bridle bit set: config names no " +
-            "bridle bit set and the tool crib records no " +
-            "bridle bit set" +
-            (wrong
-              ? " (a tonguegroove/fingerjoint/halflap/scotia/" +
-                "cove/bead/astragal/thumbnail/ovolo/ogee/" +
-                "cavetto/core-box/ball-nose bit is recorded " +
-                "but is never silently substituted for a " +
-                "bridle bit set)"
-              : "") +
-            " — tool data is never invented",
-        );
-        continue;
-      }
-      const record: BridleEdgeRecord = {
+      const cribBr = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "bridle")
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const match = cribBr.find((t) =>
+        Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+          BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.tenon_thickness_mm ?? -1) -
+          (cand.joint === "tenon" ? cand.band
+            : t.tenon_thickness_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.mortise_width_mm ?? -1) -
+          (cand.joint === "mortise" ? cand.band
+            : t.mortise_width_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.tenon_length_mm ?? -1) -
+          (cand.joint === "tenon" ? cand.width
+            : t.tenon_length_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.mortise_depth_mm ?? -1) -
+          (cand.joint === "mortise" ? cand.width
+            : t.mortise_depth_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.tenon_segment_mm ?? -1) -
+          (cand.joint === "tenon" ? cand.span
+            : t.tenon_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.mortise_segment_mm ?? -1) -
+          (cand.joint === "mortise" ? cand.span
+            : t.mortise_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+        Math.abs((t.corner_radius_mm ?? -1) - cand.cornerR) <=
+          BRIDLE_MATCH_TOL_MM);
+      const chosen = match ?? cribBr[0];
+      return chosen ? {
+        tool: {
+          dia_mm: chosen.dia_mm,
+          profile_width_mm: chosen.profile_width_mm ?? 0,
+          profile_height_mm: chosen.profile_height_mm ?? 0,
+          tenon_thickness_mm: chosen.tenon_thickness_mm ?? 0,
+          mortise_width_mm: chosen.mortise_width_mm ?? 0,
+          tenon_length_mm: chosen.tenon_length_mm ?? 0,
+          mortise_depth_mm: chosen.mortise_depth_mm ?? 0,
+          tenon_segment_mm: chosen.tenon_segment_mm ?? 0,
+          mortise_segment_mm: chosen.mortise_segment_mm ?? 0,
+          corner_radius_mm: chosen.corner_radius_mm ?? 0,
+        },
+        source: `tool crib ${chosen.id}`,
+      } : null;
+    };
+    const brRecordOf = (
+      cand: BrCand, tool: BridleBitRecord, source: string,
+    ): BridleEdgeRecord => {
+      const mating = brMating.get(cand);
+      return {
         joint: cand.joint,
         start_mm: cand.start,
         end_mm: cand.end,
@@ -24107,31 +24191,403 @@ async function classifySolid(
               mating.partnerSegCentre,
           },
         } : {}),
-        tool: brTool,
-        tool_source: brSource,
+        tool,
+        tool_source: source,
         ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(cand.corners.length ? {
+          corners: cand.corners.map(({ partner, corner }) => ({
+            corner_mm: corner,
+            seam_end_mm: [
+              pyRound(corner[0] - cand.normal[0] * cand.width -
+                partner.normal[0] * partner.width, 3) + 0,
+              pyRound(corner[1] - cand.normal[1] * cand.width -
+                partner.normal[1] * partner.width, 3) + 0,
+            ] as [number, number],
+            partner_joint: partner.joint,
+            partner_edge: partner.edge,
+            partner_start_mm: partner.start,
+            partner_end_mm: partner.end,
+            partner_normal_mm: partner.normal,
+            partner_width_mm: partner.width,
+            partner_height_mm: partner.height,
+            partner_band_mm: partner.band,
+            partner_segment_mm: partner.span,
+            partner_centre_offset_mm: partner.centreOffset,
+            partner_face_cheek_mm: partner.faceCheek,
+            partner_tip_cheek_mm: partner.tipCheek,
+            partner_corner_radius_mm: partner.cornerR,
+          })),
+        } : {}),
       };
+    };
+    // Corner pairing (v428bridlecorner): two
+    // perpendicular axis segments whose wall lines
+    // meet at a shared corner, each near-end offset
+    // from the corner at most the partner width
+    // (rectangles meet in the corner square), pair
+    // at the corner. Seam-aligned offsets (exactly
+    // the partner width) with matching/mating
+    // profiles carry reciprocal corner records and
+    // fly both contour loops meeting at the seam;
+    // overlap offsets, a truncated segment or a
+    // mismatched profile refuse both pair-atomically.
+    // Separated segments (both offsets past the
+    // partner widths) fly independently.
+    interface BrRefusal { why: string; ambiguous?: boolean }
+    const brRefusal = new Map<BrCand, BrRefusal>();
+    const brEdges: [BrCand, BrCand][] = [];
+    const brRefuse = (
+      cand: BrCand, why: string, ambiguous?: boolean,
+    ): void => {
+      if (!brRefusal.has(cand)) {
+        brRefusal.set(cand, { why, ...(ambiguous ? { ambiguous } : {}) });
+      }
+    };
+    for (let i = 0; i < brCands.length; i++) {
+      for (let j = i + 1; j < brCands.length; j++) {
+        const a = brCands[i]!, b = brCands[j]!;
+        if (a.diagonal || b.diagonal) continue;
+        if (Math.abs(a.ux * b.ux + a.uy * b.uy) > 0.02) continue;
+        const aDir: [number, number] = [
+          (a.end[0] - a.start[0]) / Math.max(a.span, 1e-9),
+          (a.end[1] - a.start[1]) / Math.max(a.span, 1e-9),
+        ];
+        const bDir: [number, number] = [
+          (b.end[0] - b.start[0]) / Math.max(b.span, 1e-9),
+          (b.end[1] - b.start[1]) / Math.max(b.span, 1e-9),
+        ];
+        const det = aDir[0] * bDir[1] - aDir[1] * bDir[0];
+        if (Math.abs(det) < 0.9) continue;
+        const dx = b.start[0] - a.start[0];
+        const dy = b.start[1] - a.start[1];
+        const t = (dx * bDir[1] - dy * bDir[0]) / det;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + aDir[0] * t, 3) + 0,
+          pyRound(a.start[1] + aDir[1] * t, 3) + 0,
+        ];
+        const near = (
+          c: BrCand, dir: [number, number],
+        ): { endIdx: 0 | 1; offset: number } | null => {
+          const alongCorner =
+            (corner[0] - c.start[0]) * dir[0] +
+            (corner[1] - c.start[1]) * dir[1];
+          const endIdx = alongCorner <= c.span / 2 ? 0 : 1;
+          const offset = endIdx === 0
+            ? -alongCorner : alongCorner - c.span;
+          if (offset < -0.15) return null;
+          return { endIdx: endIdx as 0 | 1, offset };
+        };
+        const na = near(a, aDir);
+        const nb = near(b, bDir);
+        if (!na || !nb) continue;
+        if (na.offset > b.width + 0.15 ||
+            nb.offset > a.width + 0.15) continue;
+        // Convex quadrant: each segment leaves the
+        // corner into the partner's material side.
+        const dirFrom = (
+          c: BrCand, n: { endIdx: 0 | 1 },
+        ): [number, number] => {
+          const far = n.endIdx === 0 ? c.end : c.start;
+          const len = Math.hypot(
+            far[0] - corner[0], far[1] - corner[1]);
+          return [
+            (far[0] - corner[0]) / Math.max(len, 1e-9),
+            (far[1] - corner[1]) / Math.max(len, 1e-9),
+          ];
+        };
+        const da = dirFrom(a, na), db = dirFrom(b, nb);
+        if ((-b.normal[0]) * da[0] + (-b.normal[1]) * da[1] < 0.98 ||
+            (-a.normal[0]) * db[0] + (-a.normal[1]) * db[1] < 0.98) {
+          continue;
+        }
+        if (a.corners.some((c) =>
+              Math.hypot(c.corner[0] - corner[0],
+                c.corner[1] - corner[1]) <= 0.05) ||
+            b.corners.some((c) =>
+              Math.hypot(c.corner[0] - corner[0],
+                c.corner[1] - corner[1]) <= 0.05)) continue;
+        a.corners.push({ partner: b, corner });
+        b.corners.push({ partner: a, corner });
+        brEdges.push([a, b]);
+        const seamA = Math.abs(na.offset - b.width) <= 0.15;
+        const seamB = Math.abs(nb.offset - a.width) <= 0.15;
+        if (!seamA || !seamB) {
+          const why =
+            `adjacent perpendicular ${b.joint} segment meets ` +
+            `this ${a.joint} segment at corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) but the ` +
+            `near-end corner offsets measure ${fmt(na.offset)} ` +
+            `mm / ${fmt(nb.offset)} mm, not the partner widths ` +
+            `${fmt(b.width)} mm / ${fmt(a.width)} mm — the ` +
+            `segments overlap into the corner square and ` +
+            `neither contour-loop pass can form the corner ` +
+            `without overcutting the neighbour segment; ` +
+            `remodel each segment shoulder one partner width ` +
+            `from the corner (seam-aligned) or hand-cut the ` +
+            `corner on a router table`;
+          brRefuse(a, why, true);
+          brRefuse(b, why, true);
+          continue;
+        }
+        if (a.joint === b.joint) {
+          // Face-relative centre/cheeks: a mirrored
+          // bottom partner carries the same values.
+          const centreWant = a.centreOffset;
+          const faceWant = a.faceCheek;
+          const tipWant = a.tipCheek;
+          if (Math.abs(b.width - a.width) > BRIDLE_MATCH_TOL_MM ||
+              Math.abs(b.band - a.band) > BRIDLE_MATCH_TOL_MM ||
+              Math.abs(b.span - a.span) > BRIDLE_MATCH_TOL_MM ||
+              Math.abs(b.centreOffset - centreWant) > 0.06 ||
+              Math.abs(b.faceCheek - faceWant) > 0.06 ||
+              Math.abs(b.tipCheek - tipWant) > 0.06 ||
+              Math.abs(b.cornerR - a.cornerR) > BRIDLE_MATCH_TOL_MM ||
+              Math.abs(b.height - a.height) > BRIDLE_MATCH_TOL_MM) {
+            const why =
+              `adjacent perpendicular ${b.joint} segment at ` +
+              `corner (${fmt(corner[0])},${fmt(corner[1])}) ` +
+              `profile width ${fmt(b.width)} mm band ` +
+              `${fmt(b.band)} mm segment ${fmt(b.span)} mm ` +
+              `centre offset ${fmt(b.centreOffset)} mm ` +
+              `mismatches this ${a.joint} profile width ` +
+              `${fmt(a.width)} mm band ${fmt(a.band)} mm ` +
+              `segment ${fmt(a.span)} mm centre offset ` +
+              `${fmt(a.centreOffset)} mm — mismatched profiles ` +
+              `at a corner cannot form one joint; remodel both ` +
+              `edges to one profile or hand-cut the corner on ` +
+              `a router table`;
+            brRefuse(a, why, true);
+            brRefuse(b, why, true);
+          }
+        } else if (a.edge !== b.edge) {
+          // Mixed joint across faces: mating clearance
+          // derived from the measured partner dims
+          // (centre mirrored across faces).
+          const tenon = a.joint === "tenon" ? a : b;
+          const mortise = a.joint === "tenon" ? b : a;
+          const clearance = mortise.band - tenon.band;
+          const depthClearance = mortise.width - tenon.width;
+          const spanClearance = mortise.span - tenon.span;
+          const centreMismatch = Math.abs(
+            mortise.centreOffset - tenon.centreOffset);
+          if (!(clearance > 0) || depthClearance < -0.06 ||
+              !(spanClearance > 0) ||
+              centreMismatch > clearance / 2 + 0.06) {
+            const why =
+              `adjacent perpendicular corner partner mating ` +
+              `clearance ${fmt(clearance)} mm depth clearance ` +
+              `${fmt(depthClearance)} mm segment clearance ` +
+              `${fmt(spanClearance)} mm centre mismatch ` +
+              `${fmt(centreMismatch)} mm does not mate — ` +
+              `interference, bottoming or centre mismatch; ` +
+              `remodel the joint so the tenon fits the mortise ` +
+              `with measured clearance or hand-cut the corner ` +
+              `on a router table`;
+            brRefuse(a, why, true);
+            brRefuse(b, why, true);
+          }
+        }
+      }
+    }
+    // Diagonal adjacency: a diagonal segment near an
+    // axis segment refuses both pair-atomically.
+    for (const d of brCands.filter((c) => c.diagonal)) {
+      brRefuse(d,
+        `non-perpendicular diagonal ${d.joint} segment span ` +
+        `(${fmt(d.start[0])},${fmt(d.start[1])})-` +
+        `(${fmt(d.end[0])},${fmt(d.end[1])}) — only a ` +
+        `perpendicular adjacent bridle corner flies; the ` +
+        `diagonal edge and any edge meeting it are hand-cut ` +
+        `on a router table after the CNC cut`, true);
+      for (const o of brCands) {
+        if (o === d || o.diagonal) continue;
+        const distSeg = Math.min(
+          brSegDist(d.start, d.end, o.start[0], o.start[1]),
+          brSegDist(d.start, d.end, o.end[0], o.end[1]),
+          brSegDist(o.start, o.end, d.start[0], d.start[1]),
+          brSegDist(o.start, o.end, d.end[0], d.end[1]),
+        );
+        if (distSeg < d.width + o.width) brEdges.push([d, o]);
+      }
+    }
+    // Mating pair graph edge.
+    {
+      const paired = brCands.filter((c) => brMating.has(c));
+      if (paired.length === 2) brEdges.push([paired[0]!, paired[1]!]);
+    }
+    // Initial refusals, binding reason first.
+    for (const cand of brCands) {
+      if (cand.truncated) brRefuse(cand, cand.truncated, true);
+      const mating = brMating.get(cand);
+      if (mating?.problem) brRefuse(cand, mating.problem);
+      if (cand.termination.includes("corner")) {
+        brRefuse(cand,
+          `partial ${cand.joint} segment with a corner ` +
+          `termination — a bridle segment stands between two ` +
+          `measured shoulders/side walls (step/step); a ` +
+          `segment reaching the board corner is partial ` +
+          `territory and the contour loops would overcut ` +
+          `the corner remainder`);
+      }
+      if (!cand.diagonal) {
+        const hole = holes.find((h) => {
+          const dx = cand.end[0] - cand.start[0];
+          const dy = cand.end[1] - cand.start[1];
+          const len = Math.max(cand.span, 1e-9);
+          const along = ((h.cx - cand.start[0]) * dx +
+            (h.cy - cand.start[1]) * dy) / len;
+          const offset = -((h.cx - cand.start[0]) * cand.normal[0] +
+            (h.cy - cand.start[1]) * cand.normal[1]);
+          return along >= -h.dia / 2 &&
+            along <= cand.span + h.dia / 2 &&
+            offset - h.dia / 2 <
+              cand.width + BRIDLE_MIN_LAND_MM - 0.01 &&
+            offset + h.dia / 2 > 0;
+        });
+        if (hole) {
+          brRefuse(cand,
+            `neighbour hole D${fmt(hole.dia)} at ` +
+            `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to ` +
+            `the ${cand.joint} segment is below ` +
+            `${BRIDLE_MIN_LAND_MM} mm — the contour loops ` +
+            `would break into the neighbour`);
+        }
+      }
+    }
+    // Tool refusals: no recorded bit set, record
+    // validation (profile mismatch/fit/sharp corner/
+    // corner record), differing paired bit sets.
+    const brTools = new Map<
+      BrCand, { tool: BridleBitRecord; source: string } | null>();
+    for (const cand of brCands) {
+      if (cand.diagonal) continue;
+      const chosen = brToolFor(cand);
+      brTools.set(cand, chosen);
+      if (!chosen) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "tonguegroove" ||
+          t.kind === "fingerjoint" ||
+          t.kind === "halflap" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        brRefuse(cand,
+          "no recorded bridle bit set: config names no " +
+          "bridle bit set and the tool crib records no " +
+          "bridle bit set" +
+          (wrong
+            ? " (a tonguegroove/fingerjoint/halflap/scotia/" +
+              "cove/bead/astragal/thumbnail/ovolo/ogee/" +
+              "cavetto/core-box/ball-nose bit is recorded " +
+              "but is never silently substituted for a " +
+              "bridle bit set)"
+            : "") +
+          " — tool data is never invented");
+        continue;
+      }
+      const v = validateBridleEdgeRecord(
+        brRecordOf(cand, chosen.tool, chosen.source));
+      if ("error" in v) brRefuse(cand, v.error);
+    }
+    for (const [a, b] of brEdges) {
+      const ta = brTools.get(a), tb = brTools.get(b);
+      if (!ta || !tb) continue;
+      if (JSON.stringify(ta.tool) !== JSON.stringify(tb.tool)) {
+        const why =
+          `adjacent corner/mating partner flies on a ` +
+          `different recorded bridle bit set (${ta.source} ` +
+          `dia ${fmt(ta.tool.dia_mm)} mm vs ${tb.source} dia ` +
+          `${fmt(tb.tool.dia_mm)} mm) — one bit set cuts the ` +
+          `joint; record one matching bridle bit set`;
+        brRefuse(a, why);
+        brRefuse(b, why);
+      }
+    }
+    // Pair-atomic propagation across corner/mating/
+    // diagonal graph: a refused partner refuses the
+    // whole component by name.
+    {
+      const adj = new Map<BrCand, BrCand[]>();
+      for (const [a, b] of brEdges) {
+        adj.set(a, [...(adj.get(a) ?? []), b]);
+        adj.set(b, [...(adj.get(b) ?? []), a]);
+      }
+      const seen = new Set<BrCand>();
+      for (const cand of brCands) {
+        if (seen.has(cand)) continue;
+        const comp: BrCand[] = [];
+        const queue = [cand];
+        seen.add(cand);
+        while (queue.length) {
+          const c = queue.pop()!;
+          comp.push(c);
+          for (const o of adj.get(c) ?? []) {
+            if (!seen.has(o)) { seen.add(o); queue.push(o); }
+          }
+        }
+        const refused = comp.filter((c) => brRefusal.has(c));
+        if (!refused.length) continue;
+        const binding = brRefusal.get(refused[0]!)!;
+        for (const c of comp) {
+          const own = brRefusal.get(c);
+          const why = own ? own.why
+            : `adjacent corner/mating partner segment is not ` +
+              `flown: ${binding.why}`;
+          brRefusal.set(c, {
+            why: comp.length > 1 && !why.includes("pair-atomic")
+              ? `${why} (pair-atomic: neither edge flies)`
+              : why,
+            ...((own?.ambiguous || binding.ambiguous)
+              ? { ambiguous: true } : {}),
+          });
+        }
+      }
+    }
+    for (const cand of brCands) {
+      const measured =
+        `${cand.edge} ${cand.joint} segment span ` +
+        `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} segment ` +
+        `width ${fmt(cand.span)} mm ` +
+        `${cand.joint === "tenon" ? "length" : "depth"} ` +
+        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `${cand.joint === "tenon" ? "thickness" : "channel width"} ` +
+        `${fmt(cand.band)} mm cheek/lip face ` +
+        `${fmt(cand.faceCheek)} mm tip ${fmt(cand.tipCheek)} mm ` +
+        `centre offset ${fmt(cand.centreOffset)} mm corner ` +
+        `radius ${fmt(cand.cornerR)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `bridle_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${brRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const mating = brMating.get(cand);
+      const refusal = brRefusal.get(cand);
+      if (refusal) {
+        if (refusal.ambiguous) {
+          flags.push(
+            `bridle_ambiguous: ${measured} — ${refusal.why}; ` +
+              `no bridle layer proposed (named, not guessed); ` +
+              `${brRemedy}`,
+          );
+        } else {
+          notFlown(refusal.why);
+        }
+        continue;
+      }
+      const chosenTool = brTools.get(cand)!;
+      const brTool = chosenTool.tool;
+      const brSource = chosenTool.source;
+      const record = brRecordOf(cand, brTool, brSource);
       const validated = validateBridleEdgeRecord(record);
       if ("error" in validated) {
         notFlown(validated.error);
-        continue;
-      }
-      const neighbourHole = holes.find((h) => {
-        const proj = bridleBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + BRIDLE_MIN_LAND_MM - 0.01 &&
-          proj.offset + h.dia / 2 > 0;
-      });
-      if (neighbourHole) {
-        notFlown(
-          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the ${cand.joint} segment is below ` +
-            `${BRIDLE_MIN_LAND_MM} mm — the contour loops would ` +
-            `break into the neighbour`,
-        );
         continue;
       }
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
@@ -24247,7 +24703,20 @@ async function classifySolid(
           `before the profile, profile follows the modeled ` +
           `outline (shoulder steps preserved), ${cand.joint} ` +
           `cheek/lip/shoulder surfaces ` +
-          `preserved; ` +
+          `preserved` +
+          (cand.corners.length
+            ? `; corner joint ` + cand.corners.map(({ partner, corner }) =>
+                `(${fmt(corner[0])},${fmt(corner[1])}) seam to ` +
+                `(${fmt(corner[0] - cand.normal[0] * cand.width - partner.normal[0] * partner.width)},` +
+                `${fmt(corner[1] - cand.normal[1] * cand.width - partner.normal[1] * partner.width)}) ` +
+                `with adjacent perpendicular ${partner.joint} ` +
+                `partner span (${fmt(partner.start[0])},` +
+                `${fmt(partner.start[1])})-(${fmt(partner.end[0])},` +
+                `${fmt(partner.end[1])}) — both contour loops ` +
+                `meet at the corner seam, corner square preserved`
+              ).join("; ")
+            : ``) +
+          `; ` +
           (mating
             ? `mating clearance ${fmt(mating.clearance)} mm ` +
               `depth clearance ${fmt(mating.depthClearance)} mm ` +

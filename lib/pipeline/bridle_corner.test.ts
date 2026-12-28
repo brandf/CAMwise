@@ -196,9 +196,11 @@ beforeAll(async () => {
     tmBottom: () => mortiseWest(
       tenonSouth(plate(), 12.2, 42.2, 5, 11),
       12, 42.4, 4.8, 11.2),
-    // Mixed face: south tenon top, west tenon
-    // bottom (band z5..11).
-    ttMixedFace: () => tenonWest(tenonSouth(plate()), 12, 42, 5, 11),
+    // Mixed face: south tenon top (band z7..13,
+    // face cheek5), west tenon bottom (band
+    // z5..11) — profiles mirror across faces.
+    ttMixedFace: () => tenonWest(
+      tenonSouth(plate(), 12, 42, 7, 13), 12, 42, 5, 11),
     // Separated adjacent segments, offsets16.
     gap: () => tenonWest(tenonSouth(plate(), 16, 46), 16, 46),
     // Hostile geometry.
@@ -218,10 +220,22 @@ beforeAll(async () => {
       mortiseWest(tenonSouth(plate(), 12.2, 42.2)),
       cylZ(27, 16, -1, 3, 22)),
     diagonalTenon: () => {
-      // South tenon x42..72 + diagonal tenon
-      // segment30 length12 band z6..12 centred on
-      // the SW chamfer wall (30,0)-(0,30).
-      let p = tenonSouth(plate(), 42, 72);
+      // South tenon x48..78 (shoulder waste only
+      // east of the chamfer foot x30) + diagonal
+      // tenon segment30 length12 band z6..12
+      // centred on the SW chamfer wall (30,0)-(0,30):
+      // the diagonal segment meets the south segment
+      // at the chamfer foot corner.
+      let p = plate();
+      p = cut(p, box(30, -1, -1, 48, 12, 19));
+      p = cut(p, box(78, -1, -1, 121, 12, 19));
+      for (const [z0, z1] of [[12, 19], [-1, 6]] as const) {
+        let v = box(48, -1, z0, 78, 6, z1);
+        v = fuse(v, box(54, -1, z0, 72, 12, z1));
+        v = fuse(v, cylZ(54, 6, z0, 6, z1 - z0));
+        v = fuse(v, cylZ(72, 6, z0, 6, z1 - z0));
+        p = cut(p, v);
+      }
       const rot = (s: ShapeHandle) =>
         raw.translate(rotZ(s, 135), 30, 0, 0);
       // Local u along wall, local y = -inward.
@@ -520,7 +534,12 @@ describe("bridle corner detection (v428bridlecorner)", () => {
     ];
     for (const [name, cfg, re] of cases) {
       const { man } = await classify(name, cfg);
-      expect(asLayers(man).length).toBe(0);
+      if (asLayers(man).length !== 0) {
+        throw new Error(
+          `hostile case ${name}: expected 0 bridle layers, ` +
+          `got ${asLayers(man).length}; flags: ` +
+          brFlags(man).join(" | "));
+      }
       const flags = brFlags(man);
       if (flags.length < 2) {
         throw new Error(
@@ -723,7 +742,7 @@ describe("bridle corner e2e", () => {
     const patches: ((rec: Obj) => void)[] = [
       (rec) => { rec.corners[0].corner_mm = [2, 0]; },
       (rec) => { rec.corners[0].seam_end_mm = [15, 12]; },
-      (rec) => { rec.corners[0].partner_joint = "tenon"; },
+      (rec) => { rec.corners[0].partner_joint = rec.joint; },
       (rec) => { rec.corners[0].partner_start_mm = [0, 14]; },
       (rec) => { rec.corners[0].partner_width_mm = 10; },
       (rec) => { rec.corners[0].partner_band_mm = 5; },
@@ -731,13 +750,21 @@ describe("bridle corner e2e", () => {
       (rec) => { rec.corners[0].partner_normal_mm = [1, 0]; },
       (rec) => { delete rec.corners; },
     ];
-    for (const patch of patches) {
+    for (const [pi, patch] of patches.entries()) {
       const hostile = JSON.parse(pristine) as Obj;
       patch(hostile.layers.find((l: Obj) => l.operation === "bridle")
         .est.bridle);
       writeFileSync(jobPath, JSON.stringify(hostile));
-      await expect(cmdToolpaths(ctx, { job_dir: out }))
-        .rejects.toThrow(/bridle/);
+      let rejected = false;
+      try {
+        await cmdToolpaths(ctx, { job_dir: out });
+      } catch (e) {
+        rejected = /bridle/.test(String(e));
+      }
+      if (!rejected) {
+        throw new Error(
+          `hostile patch ${pi} did not refuse in generator`);
+      }
       const sim = simVerifyEnvelope(out) as Obj;
       expect(sim.ok).toBe(false);
       expect(JSON.stringify(sim)).toContain("bridle");

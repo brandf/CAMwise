@@ -3145,9 +3145,12 @@ export function buildStockOverlay(
         }
       }
     } else if (l.operation === "bridle") {
-      // Bridle edge (v428bridleedge):
-      // exactly the validated joint void volume from
-      // the measured record — never the moves. Inside
+      // Bridle edge (v428bridleedge, corner
+      // joint v428bridlecorner): exactly the
+      // validated joint void volume from the
+      // measured record — at a corner the two
+      // adjacent segment voids union to exactly the
+      // modeled corner square — never the moves. Inside
       // the band: the cheek/channel bands
       // (bridleVoidIntervals); tenon/lips between/around
       // it and the board past the shoulders stay
