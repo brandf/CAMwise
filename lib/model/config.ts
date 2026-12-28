@@ -593,6 +593,26 @@ export interface KerfbendFlyConfig {
   bend_angle_deg?: number;
 }
 
+/** Common-line shared-edge fly (v428commonline):
+ * opt-in only — absent/false = prior layout
+ * byte-identical (adjacent parts pack at the
+ * tool-spacing gap D_A + D_B + web and each profile
+ * is cut separately). fly=true asks layout to pack an
+ * eligible adjacent pair (rectangular outlines, full
+ * straight facing edge, equal thickness, equal
+ * recorded profile tool) at a one-kerf gap and fly
+ * the shared centreline exactly once before the
+ * trimmed profiles, with tab bridges on the shared
+ * segment. dia_mm optionally records the kerf tool
+ * diameter; it must match both parts' recorded
+ * profile tool (config/crib tooling only, never
+ * invented/substituted) or commonline_not_flown is
+ * named and separate profiles stand. */
+export interface CommonlineFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1380,6 +1400,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies with
    * a config/crib endmill no wider than the slot. */
   kerfbend?: KerfbendFlyConfig | false;
+  /** Common-line shared-edge fly opt-in
+   * (v428commonline): absent/false = prior layout
+   * byte-identical; {fly:true} packs an eligible pair
+   * at one kerf and flies the shared edge once. */
+  commonline?: CommonlineFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1748,6 +1773,10 @@ export interface RunConfig {
   /** Modeled kerf-bend fly opt-in (v428kerfbend),
    * same shape as Preferences.kerfbend. */
   kerfbend?: KerfbendFlyConfig | false;
+  /** Common-line shared-edge fly opt-in
+   * (v428commonline), same shape as
+   * Preferences.commonline. */
+  commonline?: CommonlineFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1989,6 +2018,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   kerfbend_fly?: KerfbendFlyConfig;
+  /** Common-line shared-edge fly (v428commonline):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and layout is
+   * byte-identical. Default stays OFF. */
+  commonline_fly?: CommonlineFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

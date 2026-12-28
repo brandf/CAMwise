@@ -37,6 +37,9 @@ import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
 import { decodeDxfBytes, pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
+  COMMONLINE_MIN_SHARED_MM,
+  validateCommonLineRecord,
+  type CommonLineRecord,
   compareRelPaths,
   progress,
   throwIfCancelled,
@@ -105,6 +108,7 @@ import {
   packNestedSheets,
   packShelf,
   packSheets,
+  pairGap,
   polygonArea,
   pinClearanceMm,
   pinPositions,
@@ -1119,6 +1123,277 @@ export function transformOutlineSegs(
   return loops.map((loop) => transformOutlineRecords(loop, T) ?? loop);
 }
 
+
+// ---- common-line shared-edge cutting (v428commonline)
+//
+// Opt-in only (config commonline.fly): an eligible
+// adjacent pair packs at a one-kerf gap (or, in scene
+// layout, already stands at one kerf) so both profile
+// offset centrelines coincide; layout measures the
+// shared segment from the placed outlines, emits one
+// COMMONLINE layer flown before the trimmed profiles,
+// and marks both profile layers commonline_trim_mm so
+// pricing/generator never re-fly the segment. Default
+// off: no candidate scan, no flag, byte-identical.
+interface CommonlineCandidate {
+  a: string;
+  b: string;
+  dia: number;
+  shared: number;
+  thickness: number;
+  toolSource: string;
+  tabCount: number;
+  tabLength: number;
+  tabThickness: number;
+}
+
+/** Rectangular single-loop straight profile outline
+ * matching the part footprint, or null (curved /
+ * multi-loop / through-cut outlines are controls,
+ * never common-line candidates). */
+function commonlineRectProfile(
+  job: Job, partName: string,
+): JobLayer | null {
+  const part = job.parts.find((p) => p.name === partName);
+  if (!part) return null;
+  const profiles = job.layers.filter(
+    (L) => L.part === partName && L.operation === "profile" &&
+      !/THROUGH_CUT/.test(L.layer),
+  );
+  if (profiles.length !== 1) return null;
+  const L = profiles[0]!;
+  const loops = L.est.outline_segs;
+  if (!Array.isArray(loops) || loops.length !== 1) return null;
+  const segs = loops[0]!;
+  if (segs.length !== 4 || segs.some((s) => s[0] !== "L")) return null;
+  const xs = segs.flatMap((s) => [s[1] as number, s[3] as number]);
+  const ys = segs.flatMap((s) => [s[2] as number, s[4] as number]);
+  const w = Math.max(...xs) - Math.min(...xs);
+  const d = Math.max(...ys) - Math.min(...ys);
+  // Footprint in either spin (scene parts may stand
+  // rotated); the placed stock decides the facing edge.
+  const [fw, fd] = part.footprint_mm;
+  const match = (Math.abs(w - fw) < 0.1 && Math.abs(d - fd) < 0.1) ||
+    (Math.abs(w - fd) < 0.1 && Math.abs(d - fw) < 0.1);
+  if (!match) return null;
+  return L;
+}
+
+/** Eligibility of one ordered pair (a left of b, equal
+ * placed depth) for a shared vertical edge. Returns
+ * the candidate, a named refusal reason for a
+ * near-miss, or null for a silent control. */
+function commonlinePairCheck(
+  job: Job,
+  aName: string,
+  bName: string,
+  diaA: number | null | undefined,
+  diaB: number | null | undefined,
+  config: ResolvedConfig,
+  settings: ReturnType<typeof toolplanSettings>,
+  twoSided: boolean,
+): { candidate: CommonlineCandidate } | { refusal: string } | null {
+  const a = job.parts.find((p) => p.name === aName)!;
+  const b = job.parts.find((p) => p.name === bName)!;
+  const profA = commonlineRectProfile(job, aName);
+  const profB = commonlineRectProfile(job, bName);
+  if (!profA || !profB) return null; // curved/complex control
+  const shared = a.footprint_mm[1];
+  const remedy = "remedy: remodel the pair to a full shared straight edge, " +
+    "record matching tooling, or hand-cut / fly separate profiles " +
+    "(drop commonline.fly)";
+  if (twoSided) {
+    return { refusal: `commonline_not_flown: ${aName}/${bName} two-sided flip job — ` +
+      `the shared edge would sever the side-B tab retention; ${remedy}` };
+  }
+  if (Math.abs(a.footprint_mm[1] - b.footprint_mm[1]) > 0.05) {
+    return { refusal: `commonline_not_flown: ${aName}/${bName} facing edge lengths ` +
+      `${pyFormatFixed(a.footprint_mm[1], 2)} vs ${pyFormatFixed(b.footprint_mm[1], 2)} mm ` +
+      `partial-overlap — only a full shared straight edge flies once; ${remedy}` };
+  }
+  if (shared < COMMONLINE_MIN_SHARED_MM) return null;
+  const thickA = profA.cut_depth;
+  const thickB = profB.cut_depth;
+  if (Math.abs(thickA - thickB) > 0.05 ||
+      Math.abs(a.z_top - b.z_top) > 0.05) {
+    return { refusal: `commonline_not_flown: ${aName}/${bName} thickness/z-top mismatch ` +
+      `(${pyFormatFixed(thickA, 2)}/${pyFormatFixed(a.z_top, 2)} vs ` +
+      `${pyFormatFixed(thickB, 2)}/${pyFormatFixed(b.z_top, 2)} mm) — one centreline ` +
+      `cannot form both edges at one depth; ${remedy}` };
+  }
+  if (diaA == null || diaB == null || Math.abs(diaA - diaB) > 0.05) {
+    return { refusal: `commonline_not_flown: ${aName}/${bName} kerf mismatch — profile ` +
+      `tools ${diaA ?? "none"} vs ${diaB ?? "none"} mm have no shared centreline; ${remedy}` };
+  }
+  const dia = diaA;
+  const cfgDia = config.commonline_fly?.dia_mm;
+  let toolSource: string;
+  if (cfgDia !== undefined) {
+    if (Math.abs(cfgDia - dia) > 0.05) {
+      return { refusal: `commonline_not_flown: ${aName}/${bName} kerf mismatch — recorded ` +
+        `commonline dia_mm ${cfgDia} mm != profile tool dia ${dia} mm; ${remedy}` };
+    }
+    toolSource = "config dia_mm";
+  } else if (config.tool_crib !== undefined) {
+    const inCrib = config.tool_crib.tools.some(
+      (t) => t.kind === "endmill" && Math.abs(t.dia_mm - dia) < 0.05,
+    );
+    if (!inCrib) {
+      return { refusal: `commonline_not_flown: ${aName}/${bName} no recorded crib endmill ` +
+        `at the ${dia} mm kerf dia (ball-nose/other dia never substituted); ${remedy}` };
+    }
+    toolSource = "tool crib";
+  } else {
+    toolSource = "profile plan tool";
+  }
+  // Tab bridges on the shared segment (retention never
+  // severed): recorded tab settings, capped like
+  // profile tabs; a bridge too long for the segment is
+  // a tab conflict, refused by name.
+  let tabCount = 0;
+  let tabLength = 0;
+  let tabThickness = 0;
+  if (settings.tabs.enabled) {
+    const perim = 2 * (a.footprint_mm[0] + a.footprint_mm[1]);
+    tabLength = Math.min(
+      settings.tabs.length_mm ?? 5, Math.max(2, perim / 10),
+    );
+    tabThickness = Math.min(
+      settings.tabs.thickness_mm ?? 3, thickA / 2,
+    );
+    tabCount = shared >= 40 ? 2 : 1;
+    if (tabLength > shared / 4 || tabThickness <= 0 ||
+        tabThickness >= thickA) {
+      return { refusal: `commonline_not_flown: ${aName}/${bName} tab conflict — tab ` +
+        `bridge length ${pyFormatFixed(tabLength, 2)} mm / thickness ` +
+        `${pyFormatFixed(tabThickness, 2)} mm cannot retain the ` +
+        `${pyFormatFixed(shared, 2)} mm shared segment; ${remedy}` };
+    }
+  }
+  return {
+    candidate: {
+      a: aName, b: bName, dia, shared, thickness: thickA,
+      toolSource, tabCount, tabLength, tabThickness,
+    },
+  };
+}
+
+/** Emit the COMMONLINE layer + flag from the placed
+ * outlines (sheet/scene frame stocks), marking both
+ * profile layers trimmed. Returns false (named flag
+ * pushed) when the placed geometry does not measure
+ * as the candidate promised. */
+function commonlineEmit(
+  job: Job,
+  cand: CommonlineCandidate,
+  axis: "x" | "y",
+  gapBefore: number,
+): boolean {
+  const a = job.parts.find((p) => p.name === cand.a)!;
+  const b = job.parts.find((p) => p.name === cand.b)!;
+  let start: [number, number];
+  let end: [number, number];
+  let gapAfter: number;
+  let overlap: number;
+  if (axis === "y") {
+    gapAfter = b.stock.x_min - a.stock.x_max;
+    const y0 = Math.max(a.stock.y_min, b.stock.y_min);
+    const y1 = Math.min(a.stock.y_max, b.stock.y_max);
+    overlap = y1 - y0;
+    const midX = (a.stock.x_max + b.stock.x_min) / 2;
+    start = [pyRound(midX, 3), pyRound(y0, 3)];
+    end = [pyRound(midX, 3), pyRound(y1, 3)];
+  } else {
+    gapAfter = b.stock.y_min - a.stock.y_max;
+    const x0 = Math.max(a.stock.x_min, b.stock.x_min);
+    const x1 = Math.min(a.stock.x_max, b.stock.x_max);
+    overlap = x1 - x0;
+    const midY = (a.stock.y_max + b.stock.y_min) / 2;
+    start = [pyRound(x0, 3), pyRound(midY, 3)];
+    end = [pyRound(x1, 3), pyRound(midY, 3)];
+  }
+  if (Math.abs(gapAfter - cand.dia) > 0.05 ||
+      Math.abs(overlap - cand.shared) > 0.05) {
+    job.flags.push(
+      `commonline_not_flown: ${cand.a}/${cand.b} placed outlines measure gap ` +
+      `${pyFormatFixed(gapAfter, 2)} mm / overlap ${pyFormatFixed(overlap, 2)} mm, ` +
+      `not one kerf (${cand.dia} mm) over the full ${pyFormatFixed(cand.shared, 2)} mm ` +
+      `edge — separate profiles stand; remedy: re-nest the pair adjacent at one kerf ` +
+      `or hand-cut`,
+    );
+    return false;
+  }
+  const widthSaving = gapBefore - cand.dia;
+  const rec: CommonLineRecord = {
+    parts: [cand.a, cand.b],
+    axis,
+    start_mm: start,
+    end_mm: end,
+    shared_length_mm: pyRound(cand.shared, 3),
+    flown_length_mm: pyRound(cand.shared + cand.dia, 3),
+    tool_dia_mm: cand.dia,
+    tool_source: cand.toolSource,
+    thickness_mm: pyRound(cand.thickness, 3),
+    gap_before_mm: pyRound(gapBefore, 3),
+    gap_after_mm: pyRound(cand.dia, 3),
+    width_saving_mm: pyRound(widthSaving, 3),
+    area_saving_mm2: pyRound(widthSaving * cand.shared, 3),
+    tab_count: cand.tabCount,
+    tab_length_mm: pyRound(cand.tabLength, 3),
+    tab_thickness_mm: pyRound(cand.tabThickness, 3),
+  };
+  const checked = validateCommonLineRecord(rec);
+  if (!checked.ok) {
+    job.flags.push(
+      `commonline_not_flown: ${cand.a}/${cand.b} measured record refused ` +
+      `(${checked.error}) — separate profiles stand; remedy: re-plan from the STEP`,
+    );
+    return false;
+  }
+  const layer: JobLayer = {
+    layer: `${cand.a}__COMMONLINE`,
+    part: cand.a,
+    operation: "commonline",
+    start_depth: 0,
+    cut_depth: cand.thickness,
+    segment_count: 1,
+    centres: [[
+      pyRound((start[0] + end[0]) / 2, 3),
+      pyRound((start[1] + end[1]) / 2, 3),
+    ]],
+    diameter: cand.dia,
+    est: {
+      commonline: rec,
+      depth_mm: cand.thickness,
+      perimeter_mm: rec.flown_length_mm,
+      bbox_mm: [
+        Math.min(start[0], end[0]) - cand.dia / 2,
+        Math.min(start[1], end[1]) - cand.dia / 2,
+        Math.max(start[0], end[0]) + cand.dia / 2,
+        Math.max(start[1], end[1]) + cand.dia / 2,
+      ],
+      outline_segs: [[["L", start[0], start[1], end[0], end[1]]]],
+    },
+  };
+  job.layers.push(layer);
+  for (const name of [cand.a, cand.b]) {
+    const prof = commonlineRectProfile(job, name);
+    if (prof) prof.est = { ...prof.est, commonline_trim_mm: rec.flown_length_mm };
+  }
+  job.flags.push(
+    `commonline_detected: ${cand.a}/${cand.b} shared straight edge ` +
+    `${pyFormatFixed(cand.shared, 2)} mm flown once at one-kerf gap ` +
+    `${pyFormatFixed(cand.dia, 2)} mm (${cand.toolSource} tool) instead of ` +
+    `${pyFormatFixed(gapBefore, 2)} mm tool-spacing gap — width saving ` +
+    `${pyFormatFixed(widthSaving, 2)} mm, area saving ` +
+    `${pyFormatFixed(rec.area_saving_mm2, 1)} mm2, one ` +
+    `${pyFormatFixed(rec.flown_length_mm, 2)} mm centreline traversal set saved; ` +
+    `${cand.tabCount} tab bridge(s) on the shared segment retain both parts; ` +
+    `remaining profiles trimmed, never double-flown`,
+  );
+  return true;
+}
+
 /** layout: place the parts on the sheet inside the clamp
  * margin, enforcing the spacing rules (kerf + web + kerf
  * between parts, kerf only to the usable-area boundary).
@@ -1135,6 +1410,21 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // the nesting block below re-stashes only on a fresh
   // priced adjudication.
   pricedPlanStash.delete(job);
+  // Common-line (v428commonline): a re-layout drops any
+  // stale COMMONLINE layer / trim marks / flags from a
+  // previous layout of this job object; the scan below
+  // re-derives them from the placed outlines. Absent on
+  // every first layout / flag-off job (byte-identical).
+  if (job.layers.some((L) => L.operation === "commonline")) {
+    job.layers = job.layers.filter((L) => L.operation !== "commonline");
+    for (const L of job.layers) {
+      if (L.est.commonline_trim_mm !== undefined) {
+        const { commonline_trim_mm: _drop, ...rest } = L.est;
+        L.est = rest;
+      }
+    }
+    job.flags = job.flags.filter((f) => !f.includes("commonline_"));
+  }
   // v426descriptorproducerstats: hostile vcarve stats on a
   // stored/hand record drop to the absent fallback before
   // the facing fix-up and pre-plan price them; the est
@@ -1283,6 +1573,37 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     }
   }
 
+  // Common-line candidate (v428commonline): opt-in only.
+  // Side-by-side: scan consecutive pairs for the first
+  // eligible shared-edge pair (near-miss refusals named
+  // only when no pair flies). Scene: measured after
+  // placement below from the scene stocks.
+  let commonlineCand: CommonlineCandidate | null = null;
+  let commonlineRefusal: string | null = null;
+  if (config.commonline_fly !== undefined &&
+      layoutMode === "side_by_side" && job.parts.length >= 2) {
+    for (let i = 0; i + 1 < job.parts.length; i++) {
+      const a = job.parts[i]!;
+      const b = job.parts[i + 1]!;
+      const res = commonlinePairCheck(
+        job, a.name, b.name,
+        profileDias[a.name], profileDias[b.name],
+        config, settings, twoSided,
+      );
+      if (res === null) continue;
+      if ("candidate" in res) {
+        commonlineCand = res.candidate;
+        break;
+      }
+      commonlineRefusal ??= res.refusal;
+    }
+    if (commonlineCand !== null) commonlineRefusal = null;
+  }
+  const commonlinePair: readonly [string, string, number] | null =
+    commonlineCand !== null
+      ? [commonlineCand.a, commonlineCand.b, commonlineCand.dia]
+      : null;
+
   // ---- pack phase (BRA-16): shelf packing inside the usable
   // area (material minus clamp margin). Unbounded when no
   // material is given: a single row, exactly the old
@@ -1327,7 +1648,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     if (usable !== null) {
       try {
         return {
-          placements: packShelf(rects, gap, usable[0], usable[1], webMin),
+          placements: packShelf(rects, gap, usable[0], usable[1], webMin, commonlinePair),
           sheetPackings: null,
           sheetUsable: null,
         };
@@ -1342,7 +1663,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         };
       }
     }
-    const single = packShelf(rects, gap, null, null, webMin);
+    const single = packShelf(rects, gap, null, null, webMin, commonlinePair);
     const bed = ctx.machine?.bed;
     if (
       bed !== undefined &&
@@ -1520,6 +1841,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   } | null = null;
   if (
     config.true_shape_nesting !== false &&
+    commonlineCand === null &&
     layoutMode === "side_by_side" &&
     placements !== null &&
     (!nestingDefaulted || job.parts.length >= 2)
@@ -4057,6 +4379,124 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   ) {
     pricedPlanStash.set(job, pendingPricedPlan);
   }
+  // Common-line emit (v428commonline): measure the
+  // placed outlines and emit the COMMONLINE layer, or
+  // name the refusal. Scene layout scans placed pairs
+  // for a one-kerf adjacency (gapped/curved controls
+  // silent, partial overlap named).
+  if (config.commonline_fly !== undefined) {
+    if (layoutMode === "side_by_side") {
+      if (commonlineCand !== null) {
+        if (sheetPackings !== null) {
+          job.flags.push(
+            `commonline_not_flown: ${commonlineCand.a}/${commonlineCand.b} multi-sheet ` +
+            `split — the shared edge cannot span sheets; separate profiles stand; ` +
+            `remedy: use a larger sheet or hand-cut`,
+          );
+        } else {
+          commonlineEmit(
+            job, commonlineCand, "y",
+            pairGap(commonlineCand.dia, commonlineCand.dia, gap, webMin),
+          );
+        }
+      } else if (commonlineRefusal !== null) {
+        job.flags.push(commonlineRefusal);
+      }
+    } else if (job.parts.length >= 2) {
+      // Scene profile tools from the same pre-plan the
+      // side-by-side spacing uses (BRA-20), never the
+      // fit-rule maxima.
+      const scenePrePlan = job.layers.length > 0
+        ? planTools(job.layers, settings, partMinDims, partZTops, null, { placed: false })
+        : { plans: [], error: "no layers" };
+      const sceneDias: Record<string, number | null> =
+        scenePrePlan.plans.length > 0
+          ? planProfileTools(choosePlan(scenePrePlan.plans, planId)!)
+          : {};
+      let emitted = false;
+      let sceneRefusal: string | null = null;
+      for (let i = 0; i < job.parts.length && !emitted; i++) {
+        for (let j = 0; j < job.parts.length && !emitted; j++) {
+          if (i === j) continue;
+          const a = job.parts[i]!;
+          const b = job.parts[j]!;
+          // Facing pair candidates: b right of a (axis y)
+          // or b above a (axis x), gap near one kerf.
+          for (const axis of ["y", "x"] as const) {
+            const gapAB = axis === "y"
+              ? b.stock.x_min - a.stock.x_max
+              : b.stock.y_min - a.stock.y_max;
+            if (gapAB < -0.05 || gapAB > 25.4) continue;
+            const diaA = sceneDias[a.name] ?? profileToolDiameter(
+              job.layers.filter((L) => L.part === a.name), settings,
+              Math.min(a.footprint_mm[0], a.footprint_mm[1]),
+            );
+            const diaB = sceneDias[b.name] ?? profileToolDiameter(
+              job.layers.filter((L) => L.part === b.name), settings,
+              Math.min(b.footprint_mm[0], b.footprint_mm[1]),
+            );
+            if (diaA == null || Math.abs(gapAB - diaA) > 0.05) {
+              // Near-kerf but not one kerf: named only
+              // when the edges actually face/overlap.
+              const overlap = axis === "y"
+                ? Math.min(a.stock.y_max, b.stock.y_max) -
+                  Math.max(a.stock.y_min, b.stock.y_min)
+                : Math.min(a.stock.x_max, b.stock.x_max) -
+                  Math.max(a.stock.x_min, b.stock.x_min);
+              if (diaA != null && overlap > COMMONLINE_MIN_SHARED_MM &&
+                  gapAB < diaA - 0.05 && gapAB >= 0 &&
+                  commonlineRectProfile(job, a.name) &&
+                  commonlineRectProfile(job, b.name)) {
+                sceneRefusal ??=
+                  `commonline_not_flown: ${a.name}/${b.name} kerf mismatch — placed ` +
+                  `gap ${pyFormatFixed(gapAB, 2)} mm is not one kerf (${diaA} mm), ` +
+                  `the profile centrelines do not coincide; remedy: place the pair ` +
+                  `exactly one kerf apart or hand-cut separate profiles`;
+              }
+              continue;
+            }
+            // Shared length along the facing axis from
+            // placed stocks; eligibility reuses the pair
+            // check with the placed depth as footprint.
+            const overlap = axis === "y"
+              ? Math.min(a.stock.y_max, b.stock.y_max) -
+                Math.max(a.stock.y_min, b.stock.y_min)
+              : Math.min(a.stock.x_max, b.stock.x_max) -
+                Math.max(a.stock.x_min, b.stock.x_min);
+            const edgeA = axis === "y"
+              ? a.stock.y_max - a.stock.y_min : a.stock.x_max - a.stock.x_min;
+            const edgeB = axis === "y"
+              ? b.stock.y_max - b.stock.y_min : b.stock.x_max - b.stock.x_min;
+            if (!commonlineRectProfile(job, a.name) ||
+                !commonlineRectProfile(job, b.name)) continue;
+            if (overlap < Math.min(edgeA, edgeB) - 0.05 ||
+                Math.abs(edgeA - edgeB) > 0.05) {
+              sceneRefusal ??=
+                `commonline_not_flown: ${a.name}/${b.name} facing edges ` +
+                `${pyFormatFixed(edgeA, 2)} vs ${pyFormatFixed(edgeB, 2)} mm overlap ` +
+                `${pyFormatFixed(overlap, 2)} mm partial-overlap at one kerf — only a ` +
+                `full shared straight edge flies once; remedy: align the pair to a ` +
+                `full shared edge or hand-cut separate profiles`;
+              continue;
+            }
+            const res = commonlinePairCheck(
+              job, a.name, b.name, diaA, diaB, config, settings, twoSided,
+            );
+            if (res === null) continue;
+            if ("refusal" in res) {
+              sceneRefusal ??= res.refusal;
+              continue;
+            }
+            const cand = { ...res.candidate, shared: overlap };
+            emitted = commonlineEmit(
+              job, cand, axis, pairGap(cand.dia, cand.dia, gap, webMin),
+            );
+          }
+        }
+      }
+      if (!emitted && sceneRefusal !== null) job.flags.push(sceneRefusal);
+    }
+  }
   // Counterfactual motion-pricing runs (v428nestmotion)
   // lay out a clone only to price it — never write it over
   // the real job file.
@@ -4211,8 +4651,17 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
         violations.push(e.message);
       }
     } else {
+      // Common-line pair (v428commonline): the one-kerf
+      // gap is by design; verifySpacing exempts exactly
+      // that pair (gap must still equal the kerf).
+      const clLayer = job.layers.find((L) => L.operation === "commonline");
+      const clRec = clLayer?.est.commonline;
+      const clPair: readonly [string, string, number] | null =
+        clRec !== undefined && clRec.axis === "y"
+          ? [clRec.parts[0], clRec.parts[1], clRec.tool_dia_mm]
+          : null;
       for (const group of bySheet.values()) {
-        violations.push(...verifySpacing(group, actualDias, gap, webMin));
+        violations.push(...verifySpacing(group, actualDias, gap, webMin, clPair));
       }
       if (material !== null && usable !== null) {
         for (const group of bySheet.values()) {

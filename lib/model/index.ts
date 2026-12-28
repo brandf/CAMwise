@@ -26,6 +26,7 @@ export * from "./fold_vgroove.ts";
 export * from "./vent_slot.ts";
 export * from "./orring_groove.ts";
 export * from "./kerf_bend.ts";
+export * from "./common_line.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

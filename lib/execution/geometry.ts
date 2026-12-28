@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateTenonEdgeRecord, validateBiscuitSlotRecord, validatePocketScrewRecord, validateHingeCupRecord, validateCamLockRecord, validateShelfPinRecord, validateVentSlotRecord, validateOrringGrooveRecord, validateKerfBendRecord, validateCommonLineRecord, validateFoldVgrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, TenonEdgeRecord, BiscuitSlotRecord, PocketScrewRecord, HingeCupRecord, CamLockRecord, ShelfPinRecord, VentSlotRecord, OrringGrooveRecord, KerfBendRecord, CommonLineRecord, FoldVgrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -390,6 +390,15 @@ export type JobLayerGeometry = {
   /** Present-but-hostile kerf bend record: the sim
    * fails the layer by this name, never guesses. */
   kerfbend_hostile?: string;
+  /** Common-line shared edge (v428commonline): the
+   * validated measured record on a commonline layer.
+   * The sim declares exactly the kerf capsule volume
+   * (tab bridges preserved) as intended removal; both
+   * part surfaces stay intended material. */
+  commonline?: CommonLineRecord;
+  /** Present-but-hostile common-line record: the sim
+   * fails the layer by this name, never guesses. */
+  commonline_hostile?: string;
   /** Present-but-hostile fluting record: the sim
    * fails the layer by this name, never guesses. */
   fluting_hostile?: string;
@@ -913,6 +922,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ventslot?: unknown;
       orringgroove?: unknown;
       kerfbend?: unknown;
+      commonline?: unknown;
       ogee?: unknown;
       cove?: unknown;
       bead?: unknown;
@@ -2304,6 +2314,38 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         kerfbendRec = checked.record;
       }
     }
+    // Common-line validation (v428commonline): shared
+    // record validation plus layer depths/diameter and
+    // side-A pairing; hostile stands as
+    // commonline_hostile so the sim fails by name.
+    let commonlineRec: CommonLineRecord | undefined;
+    let commonlineHostile: string | undefined;
+    if (jl.operation === "commonline") {
+      const checked = validateCommonLineRecord(est?.commonline);
+      if ("error" in checked) {
+        commonlineHostile = `commonline_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.thickness_mm) > 0.01) {
+        commonlineHostile =
+          `commonline_record_missing: commonline layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `thickness ${checked.record.thickness_mm} mm — refusing to ` +
+          "declare a guessed shared edge";
+      } else if (Math.abs((typeof jl.diameter === "number" ? jl.diameter : -1) - checked.record.tool_dia_mm) > 0.05) {
+        commonlineHostile =
+          `commonline_record_missing: commonline layer diameter ${jl.diameter} mm ` +
+          `does not match the record kerf dia ` +
+          `${checked.record.tool_dia_mm} mm — refusing to declare ` +
+          "a guessed shared edge";
+      } else if (side === "B") {
+        commonlineHostile =
+          "commonline_record_missing: commonline layer is dispositioned " +
+          "side B — the shared edge flies only from side A, before the " +
+          "remaining profiles; refusing to declare it in the wrong setup";
+      } else {
+        commonlineRec = checked.record;
+      }
+    }
     // Ogee validation (v428ogeeedge): same form as
     // fluting above — shared record validation plus
     // layer depths, edge/setup pairing, bottom record
@@ -3363,6 +3405,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(orringgrooveHostile ? { orringgroove_hostile: orringgrooveHostile } : {}),
       ...(kerfbendRec ? { kerfbend: kerfbendRec } : {}),
       ...(kerfbendHostile ? { kerfbend_hostile: kerfbendHostile } : {}),
+      ...(commonlineRec ? { commonline: commonlineRec } : {}),
+      ...(commonlineHostile ? { commonline_hostile: commonlineHostile } : {}),
       ...(ogeeRec ? { ogee: ogeeRec } : {}),
       ...(ogeeHostile ? { ogee_hostile: ogeeHostile } : {}),
       ...(coveRec ? { cove: coveRec } : {}),

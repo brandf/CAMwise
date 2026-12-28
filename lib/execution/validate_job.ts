@@ -39,7 +39,7 @@ import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 import { validateFlipProbeConfig, validateStockProbeConfig } from "../model/index.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer", "countersink", "roundover", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "foldvgroove", "rabbet" ] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve", "chamfer", "countersink", "roundover", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "commonline", "foldvgroove", "rabbet" ] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
 // the validator must accept every reason the generator can emit,
 // or a job that hits one fails validation. "orphan_island",
@@ -522,8 +522,8 @@ function validateToolpaths(
       }
     }
     if (entry.tabs !== null) {
-      if (entry.operation !== "profile") {
-        fail(`${where}.tabs`, `tabs set on a ${JSON.stringify(entry.operation)} entry — tabs belong only on profile entries`); opBad = true;
+      if (entry.operation !== "profile" && entry.operation !== "commonline") {
+        fail(`${where}.tabs`, `tabs set on a ${JSON.stringify(entry.operation)} entry — tabs belong only on profile/commonline entries`); opBad = true;
       } else if (!isObj(entry.tabs) || !Number.isInteger(entry.tabs.count) ||
           !isFiniteNumber(entry.tabs.length_mm) || !isFiniteNumber(entry.tabs.thickness_mm) ||
           !Array.isArray(entry.tabs.positions)) {

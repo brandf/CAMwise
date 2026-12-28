@@ -357,6 +357,20 @@ export async function convertJobToManifest(
     mergedLayerNames,
     job.layers.filter((L) => L.operation === "facing").map((L) => L.layer),
   );
+  // Common-line segment (v428commonline): layout's
+  // synthetic COMMONLINE layer has no per-part classify
+  // DXF; emit its centreline segment so the merged DXF
+  // carries the layer the generator/sim read.
+  for (const L of job.layers) {
+    if (L.operation !== "commonline" || L.est.commonline === undefined) continue;
+    const rec = L.est.commonline;
+    mergedLayerNames.push(L.layer);
+    mergedEnts.push({
+      layer: L.layer, type: "LINE",
+      x1: rec.start_mm[0], y1: rec.start_mm[1],
+      x2: rec.end_mm[0], y2: rec.end_mm[1],
+    });
+  }
   const toolPlan = job.tool_plan;
   const chosen = toolPlan.plans.find((pl) => pl.id === toolPlan.chosen) ?? null;
 

@@ -123,13 +123,23 @@ afterAll(() => {
 const FLY = { commonline: { fly: true, dia_mm: 6.35 } };
 let seq = 0;
 async function runJob(
-  stepName: string, cfg: Obj, opts: { material?: string; parts?: Obj } = {},
+  stepName: string, cfg: Obj,
+  opts: { material?: string; parts?: Obj; crib?: Obj } = {},
 ) {
   const name = `job-${stepName}-${seq++}`;
   const cfgPath = join(root, `${name}-config.json`);
   writeFileSync(cfgPath, JSON.stringify(cfg));
   const out = join(root, name);
-  const ctx: CmdCtx = { json: true, configPath: cfgPath, home, signal: null };
+  let jobHome = home;
+  if (opts.crib) {
+    jobHome = join(root, `${name}-home`);
+    mkdirSync(jobHome, { recursive: true });
+    for (const f of ["machine.json", "clamps.json"]) {
+      copyFileSync(join(FIXTURE, f), join(jobHome, f));
+    }
+    writeFileSync(join(jobHome, "tools.json"), JSON.stringify(opts.crib));
+  }
+  const ctx: CmdCtx = { json: true, configPath: cfgPath, home: jobHome, signal: null };
   let partsPath: string | undefined;
   if (opts.parts) {
     partsPath = join(root, `${name}-parts.json`);
@@ -226,8 +236,7 @@ describe("common line detection (v428commonline)", () => {
     const ok = await runJob("pair", {
       toolplan: { tool_change_seconds: 120 },
       commonline: { fly: true },
-      tool_crib: crib,
-    });
+    }, { crib: crib as Obj });
     expect(clLayers(ok.job).length).toBe(1);
     expect(clLayers(ok.job)[0]!.est.commonline.tool_dia_mm).toBeCloseTo(6.35, 3);
 

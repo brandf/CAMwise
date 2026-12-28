@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3651,6 +3651,105 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.bend
                 ? `; bend clearance ${rec.bend.clearance_mm} mm strain ${rec.bend.outer_strain_ratio} measured against recorded bend radius ${rec.bend.radius_mm} mm angle ${rec.bend.angle_deg} deg`
                 : "; bend unmeasured");
+          }
+        } else if (op === "commonline") {
+          // Flown common-line shared edge
+          // (v428commonline): the intended kerf capsule
+          // is declared in sim_validate from the
+          // validated record — never the moves. Here the
+          // recorded tool is checked, centreline probes
+          // outside tab bridges must read through, tab
+          // bridge probes must still hold tab material,
+          // and probes 1 mm inside each part surface
+          // must still read full height (both surfaces
+          // preserved). Hostile record/wrong tool fails
+          // by name.
+          const rec = jl.commonline;
+          const clEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = clEntry ? tools.get(clEntry.tool_id) : undefined;
+          if (jl.commonline_hostile || !rec) {
+            fail("commonline_record_missing",
+              `commonline layer ${jl.layer}: ${jl.commonline_hostile ?? "no usable est.commonline record"} — refusing to declare a guessed shared edge; re-plan from the STEP`);
+          } else if (!clEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("commonline_tool_mismatch",
+              `layer ${jl.layer} commonline record names a tool dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zTop = clEntry.z_top_mm;
+            const zBot = clEntry.z_bottom_mm;
+            // Tab spans are flown-centreline coords;
+            // convert to shared-segment coords.
+            const spans = commonlineTabSpansMm(rec).map(
+              ([a, b]): [number, number] => [
+                a - rec.tool_dia_mm / 2, b - rec.tool_dia_mm / 2,
+              ]);
+            const [sx, sy] = rec.start_mm;
+            const [ex, ey] = rec.end_mm;
+            const L = rec.shared_length_mm;
+            const ux = (ex - sx) / L, uy = (ey - sy) / L;
+            const nxv = -uy, nyv = ux;
+            const probe = (px: number, py: number, ok: (h: number) => boolean, expected: number) => {
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (!ok(h)) {
+                res.failed++;
+                const d = Math.abs(h - expected);
+                if (d > res.worst_mm) res.worst_mm = d;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed commonline probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected ${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            };
+            for (const t of [0.08, 0.3, 0.5, 0.7, 0.92]) {
+              const s = t * L;
+              if (spans.some(([a, b]) => s > a - 1 && s < b + 1)) continue;
+              probe(sx + ux * s, sy + uy * s,
+                (h) => h <= zBot + tol, zBot);
+            }
+            for (const [a, b] of spans) {
+              const s = (a + b) / 2;
+              probe(sx + ux * s, sy + uy * s,
+                (h) => h >= zBot + rec.tab_thickness_mm - tol,
+                zBot + rec.tab_thickness_mm);
+            }
+            for (const sideSign of [1, -1]) {
+              for (const t of [0.25, 0.5, 0.75]) {
+                const s = t * L;
+                const off = rec.tool_dia_mm / 2 + 1;
+                probe(sx + ux * s + nxv * off * sideSign,
+                  sy + uy * s + nyv * off * sideSign,
+                  (h) => h >= zTop - tol, zTop);
+              }
+            }
+            {
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const minX = Math.min(sx, ex) - ext, maxX = Math.max(sx, ex) + ext;
+              const minY = Math.min(sy, ey) - ext, maxY = Math.max(sy, ey) + ext;
+              const i0 = Math.max(0, Math.floor((minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil((maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor((minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil((maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!commonlineVoidContainsMm(rec, gx, gy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zBot < F[idx]!) F[idx] = zBot;
+                }
+              }
+            }
+            res.note =
+              `commonline: shared edge ${rec.shared_length_mm} mm between ` +
+              `${rec.parts.join(" and ")} flown once (${rec.flown_length_mm} mm ` +
+              `centreline) at one-kerf gap ${rec.gap_after_mm} mm, width ` +
+              `saving ${rec.width_saving_mm} mm, area saving ` +
+              `${rec.area_saving_mm2} mm2, ${rec.tab_count} tab bridge(s); ` +
+              `declared exactly from the validated record; both part ` +
+              `surfaces preserved in sim stock`;
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

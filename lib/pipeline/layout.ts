@@ -358,6 +358,15 @@ export function packShelf(
   maxW: number | null = null,
   maxD: number | null = null,
   webMin: number = DEFAULT_WEB_MIN_MM,
+  // Common-line pair (v428commonline): when the
+  // previous rect in the row is commonlinePair[0] and
+  // this rect is commonlinePair[1] (unrotated, equal
+  // depth), the gap between them is exactly one kerf
+  // (commonlinePair[2], the shared profile tool dia)
+  // instead of pairGap — the two profile offset
+  // centrelines coincide and are flown once. Absent =
+  // prior packing byte-identical.
+  commonlinePair?: readonly [string, string, number] | null,
 ): PackPlacement[] {
   const rows: PackRow[] = [];
   let cur: PackRow = { items: [], height: 0.0, maxDia: 0.0 };
@@ -382,9 +391,14 @@ export function packShelf(
     // gap to the previous part in this row (the first part in a
     // row starts at its own edge inset, not at the usable edge)
     const prevDia = cur.items.length > 0 ? (cur.items[cur.items.length - 1]!.rect.tool_dia ?? null) : null;
+    const prevName = cur.items.length > 0 ? cur.items[cur.items.length - 1]!.rect.name : null;
     let placed: [number, number, number, number] | null = null;
     for (const [rot, rw, rd] of spins) {
-      const gx = cur.items.length > 0 ? pairGap(prevDia, dia, gap, webMin) : inset;
+      const isCommonline = commonlinePair != null && rot === 0 &&
+        prevName === commonlinePair[0] && name === commonlinePair[1];
+      const gx = cur.items.length > 0
+        ? (isCommonline ? commonlinePair[2] : pairGap(prevDia, dia, gap, webMin))
+        : inset;
       if (maxW === null || x + gx + rw + inset <= maxW + TOL_MM) {
         placed = [x + gx, rw, rd, rot];
         break;
@@ -547,6 +561,13 @@ export function verifySpacing(
   toolDias: Record<string, number | null | undefined>,
   gapMm: number,
   webMin: number = DEFAULT_WEB_MIN_MM,
+  // Common-line pair (v428commonline): the named pair's
+  // horizontal gap is exactly one kerf by design (the
+  // shared centreline is flown once, tab bridges hold
+  // the parts) — exempt from the web rule, but the gap
+  // must still equal the kerf dia. Absent = prior
+  // check byte-identical.
+  commonlinePair?: readonly [string, string, number] | null,
 ): string[] {
   const violations: string[] = [];
   const rows = new Map<number, PackPlacement[]>();
@@ -564,6 +585,16 @@ export function verifySpacing(
       const a = row[i]!;
       const b = row[i + 1]!;
       const gap = b.x - (a.x + a.w);
+      if (commonlinePair != null &&
+          a.name === commonlinePair[0] && b.name === commonlinePair[1]) {
+        if (Math.abs(gap - commonlinePair[2]) > TOL_MM) {
+          violations.push(
+            `${a.name}–${b.name} common-line gap ${fmt(gap)} mm != one kerf ` +
+              `${fmt(commonlinePair[2])} mm (the shared centreline would not coincide)`,
+          );
+        }
+        continue;
+      }
       const req = pairGap(toolDias[a.name], toolDias[b.name], gapMm, webMin);
       if (gap + TOL_MM < req) {
         violations.push(

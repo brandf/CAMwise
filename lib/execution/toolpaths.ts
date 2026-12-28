@@ -120,8 +120,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -8664,6 +8664,185 @@ export function buildKerfbend(
   }];
 }
 
+
+/** Common-line shared-edge pass (v428commonline):
+ * the recorded kerf endmill flies the shared profile
+ * centreline exactly once — stepdown levels mirroring
+ * the profile rough levels (stopping at tab height),
+ * then a bottom traversal riding tab height over the
+ * tab bridge spans so both parts stay retained —
+ * before the trimmed remaining profiles, forming both
+ * part edges in one cut. Refuses by name when the
+ * record is missing/hostile, the plan tool is not the
+ * recorded kerf tool (a ball-nose never substitutes),
+ * depths/diameter/centre disagree with the record, or
+ * a neighbour part / clamp stands inside the kerf
+ * capsule. */
+export function buildCommonline(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  void loops;
+  if (tool.kind !== "endmill") {
+    fail("commonline_tool_mismatch",
+      `commonline layer ${layer.layer} needs an endmill tool (got kind ${tool.kind}) — a ball-nose is never silently substituted for the recorded kerf tool`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateCommonLineRecord(
+    (layer.est as { commonline?: unknown } | undefined)?.commonline);
+  if ("error" in checked) {
+    fail("commonline_record_missing",
+      `commonline layer ${layer.layer} carries no usable est.commonline record (${checked.error}) — refusing to guess the shared edge; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.01) {
+    fail("commonline_tool_mismatch",
+      `commonline layer ${layer.layer} was laid out for a kerf tool dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm — remedy: record the matching tool or re-plan`);
+  }
+  if (Math.abs(layer.start_depth - 0) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.thickness_mm) > 0.01) {
+    fail("commonline_record_mismatch",
+      `commonline layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record thickness ${rec.thickness_mm} mm — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  if (Math.abs((layer.diameter ?? -1) - rec.tool_dia_mm) > 0.05) {
+    fail("commonline_record_mismatch",
+      `commonline layer ${layer.layer}: layer diameter ${layer.diameter} mm does not match the record kerf dia ${rec.tool_dia_mm} mm — re-plan from the STEP`);
+  }
+  const mid: [number, number] = [
+    (rec.start_mm[0] + rec.end_mm[0]) / 2,
+    (rec.start_mm[1] + rec.end_mm[1]) / 2,
+  ];
+  const centres = layer.centres ?? [];
+  if (centres.length !== 1 ||
+      Math.abs(centres[0]![0] - mid[0]) > 0.05 ||
+      Math.abs(centres[0]![1] - mid[1]) > 0.05) {
+    fail("commonline_centres_mismatch",
+      `commonline layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record segment midpoint ${JSON.stringify(mid)} — re-plan from the STEP`);
+  }
+  for (const ko of ctx?.keepOuts ?? []) {
+    if (rec.parts.includes(ko.name)) continue;
+    if (ko.pts.some((pt) =>
+      commonlineCentrelineDistanceMm(rec, pt.x, pt.y) <
+        rec.tool_dia_mm / 2 - 1e-9)) {
+      fail("commonline_neighbour_collision",
+        `commonline layer ${layer.layer}: neighbour part ${ko.name} stands inside the shared kerf capsule — move the parts apart or hand-cut the shared edge`);
+    }
+  }
+  for (const c of ctx?.clamps ?? []) {
+    // Clamp footprint vs kerf capsule: sample the
+    // centreline; a sample disc reaching the footprint
+    // is a collision.
+    const [[ax, ay], [bx, by]] = commonlineFlownEndsMm(rec);
+    let hit = false;
+    for (let i = 0; i <= 40 && !hit; i++) {
+      const x = ax + ((bx - ax) * i) / 40;
+      const y = ay + ((by - ay) * i) / 40;
+      const dx = Math.max(0, Math.abs(x - c.x) - c.w / 2);
+      const dy = Math.max(0, Math.abs(y - c.y) - c.d / 2);
+      if (Math.hypot(dx, dy) < rec.tool_dia_mm / 2 - 1e-9) hit = true;
+    }
+    if (hit) {
+      fail("commonline_clamp_collision",
+        `commonline layer ${layer.layer}: clamp ${c.id} at (${c.x},${c.y}) stands inside the shared kerf capsule — move the clamp in guides or hand-cut the shared edge`);
+    }
+  }
+  const zTop = part.top_z;
+  const zBot = part.top_z - rec.thickness_mm;
+  const tabThick = rec.tab_count > 0 ? rec.tab_thickness_mm : 0;
+  const roughBot = rec.tab_count > 0 ? zBot + tabThick : zBot;
+  const levels = zLevels(zTop, roughBot, toolEffectiveStepdownMm(tool));
+  const [[ax, ay], [bx, by]] = commonlineFlownEndsMm(rec);
+  const moves: Move[] = [];
+  // Stepdown traversals, alternating direction; each
+  // level ramps down along the first stretch of the
+  // segment (entry in the kerf itself, never a plunge
+  // into either part).
+  const rampLen = Math.min(
+    Math.max(2 * tool.dia_mm, 10), rec.flown_length_mm / 2,
+  );
+  const ux = (bx - ax) / rec.flown_length_mm;
+  const uy = (by - ay) / rec.flown_length_mm;
+  levels.forEach((levelZ, li) => {
+    const prevZ = li === 0 ? zTop + 0.5 : levels[li - 1]!;
+    const fwd = li % 2 === 0;
+    const [sx, sy, ex, ey] = fwd ? [ax, ay, bx, by] : [bx, by, ax, ay];
+    const dirx = fwd ? ux : -ux;
+    const diry = fwd ? uy : -uy;
+    const at = lastXY(moves);
+    if (at) moves.push(mvRapid(at.x, at.y, clearanceZ));
+    moves.push(mvRapid(sx, sy, clearanceZ));
+    moves.push(mvFeed(sx, sy, prevZ));
+    moves.push(mvFeed(sx + dirx * rampLen, sy + diry * rampLen, levelZ));
+    moves.push(mvFeed(ex, ey, levelZ));
+  });
+  // Bottom traversal with tab bridges: ride tab height
+  // over the (radius-extended) bridge spans, zBot
+  // elsewhere — retention never severed.
+  if (rec.tab_count > 0) {
+    const spans = commonlineTabSpansMm(rec).map(
+      ([s0, s1]): [number, number] => [
+        Math.max(0, s0 - rec.tool_dia_mm / 2),
+        Math.min(rec.flown_length_mm, s1 + rec.tool_dia_mm / 2),
+      ],
+    );
+    const cuts = new Set<number>([0, rec.flown_length_mm]);
+    for (const [s0, s1] of spans) { cuts.add(s0); cuts.add(s1); }
+    const sorted = [...cuts].sort((a, b) => a - b);
+    const at = lastXY(moves);
+    if (at) moves.push(mvRapid(at.x, at.y, clearanceZ));
+    moves.push(mvRapid(ax, ay, clearanceZ));
+    let curZ = zBot + tabThick;
+    moves.push(mvFeed(ax, ay, curZ));
+    for (let k = 0; k + 1 < sorted.length; k++) {
+      const s0 = sorted[k]!;
+      const s1 = sorted[k + 1]!;
+      const midS = (s0 + s1) / 2;
+      const inTab = spans.some(([a, b]) => midS >= a && midS <= b);
+      const z = inTab ? zBot + tabThick : zBot;
+      if (Math.abs(z - curZ) > 1e-9) {
+        moves.push(mvFeed(ax + ux * s0, ay + uy * s0, z));
+        curZ = z;
+      }
+      moves.push(mvFeed(ax + ux * s1, ay + uy * s1, z));
+    }
+  }
+  const at = lastXY(moves);
+  if (at) moves.push(mvRapid(at.x, at.y, clearanceZ));
+  return [{
+    operation: "commonline",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(zTop),
+    z_bottom_mm: r3(zBot),
+    tabs: rec.tab_count > 0
+      ? { count: rec.tab_count, length_mm: rec.tab_length_mm,
+          thickness_mm: rec.tab_thickness_mm,
+          positions: commonlineTabSpansMm(rec).map(([a, b]) => ({
+            loop: 0, s_mm: r3((a + b) / 2),
+          })) }
+      : null,
+    moves,
+    skipped: [],
+    notes: [
+      `Common line (before the remaining profiles): ${rec.parts[0]}/${rec.parts[1]} ` +
+      `shared straight edge ${rec.shared_length_mm} mm flown once ` +
+      `(${rec.flown_length_mm} mm centreline) at one-kerf gap ${rec.gap_after_mm} mm ` +
+      `instead of ${rec.gap_before_mm} mm; width saving ${rec.width_saving_mm} mm ` +
+      `area saving ${rec.area_saving_mm2} mm2; tool dia ${rec.tool_dia_mm} mm from ` +
+      `${rec.tool_source}; ${rec.tab_count} tab bridge(s) ` +
+      `${rec.tab_length_mm} mm long x ${rec.tab_thickness_mm} mm thick on the shared ` +
+      `segment retain both parts (tab retention never severed); both part surfaces ` +
+      `preserved; remaining profiles trimmed, segment never double-flown`,
+    ],
+  }];
+}
+
 /** Modeled ogee edge pass (v428ogeeedge): the
  * recorded ogee bit enters outside the span corner at
  * tip height (wall point), traverses the edge contour
@@ -12308,7 +12487,7 @@ function distributeTabs(perims: number[], count: number, length: number): number
   return out;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null, capSurfaces: TabCapSurface[] = []): ToolpathEntry[] {
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null, capSurfaces: TabCapSurface[] = [], commonlineTrim: CommonLineRecord | null = null): ToolpathEntry[] {
   refuseWrongOpPocketProfile(tool, "profile");
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
@@ -12449,12 +12628,53 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // (see rotateLoopStart) — read from the canonical traversal, so
   // the tie pick does not rotate with the outline origin.
   // Through-cuts ramp along the slot from the canonical start.
-  if (!isThroughCut) {
+  if (!isThroughCut && commonlineTrim === null) {
     contours.forEach((c) => {
       const { p } = farthestPoint(c.segs);
       c.segs = rotateLoopStart(c.segs, p);
       c.perim = contourLength(c.segs);
     });
+  }
+  // Common-line trim (v428commonline): the shared
+  // centreline segment of this profile's offset contour
+  // is flown once by the COMMONLINE operation; remove
+  // exactly that segment, leaving an open chain over
+  // the remaining edges (tabs redistribute on the
+  // chain). A contour with no such segment, or a stored
+  // allowance finish that would re-fly it, refuses by
+  // name — never a double-flown shared edge.
+  if (commonlineTrim !== null) {
+    if (allowance > 0) {
+      fail("commonline_trim_allowance",
+        `profile layer ${layer.layer}: allowance finish would re-fly the common-line shared segment — remedy: drop the allowance or re-plan without commonline.fly`);
+    }
+    // The offset contour's straight on the centreline
+    // runs corner to corner: exactly the shared length
+    // between the record endpoints (the corner arcs
+    // stay with the remaining profile; the commonline
+    // pass overshoots one radius past each end).
+    const [fx0, fy0] = commonlineTrim.start_mm;
+    const [fx1, fy1] = commonlineTrim.end_mm;
+    for (const c of contours) {
+      const idx = c.segs.findIndex((s) => {
+        if (s.kind !== "line") return false;
+        const len = Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+        if (Math.abs(len - commonlineTrim.shared_length_mm) > 0.05) return false;
+        const ends = [
+          Math.hypot(s.p1.x - fx0, s.p1.y - fy0) +
+            Math.hypot(s.p2.x - fx1, s.p2.y - fy1),
+          Math.hypot(s.p1.x - fx1, s.p1.y - fy1) +
+            Math.hypot(s.p2.x - fx0, s.p2.y - fy0),
+        ];
+        return Math.min(...ends) < 0.05;
+      });
+      if (idx < 0) {
+        fail("commonline_trim_missing",
+          `profile layer ${layer.layer}: offset contour carries no segment on the common-line centreline (${fx0},${fy0})-(${fx1},${fy1}) — refusing to guess the trim; re-plan from the STEP`);
+      }
+      c.segs = [...c.segs.slice(idx + 1), ...c.segs.slice(0, idx)];
+      c.perim = contourLength(c.segs);
+    }
   }
   if (!contours.length) {
     // No contour at all: record the layer as a single empty entry so
@@ -12586,7 +12806,18 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     };
     contours.forEach((c, ci) => {
       const start = segStart(c.segs[0]);
-      if (li === 0 && !isThroughCut) {
+      if (li === 0 && commonlineTrim !== null) {
+        // Trimmed open chain: entry ramps down along the
+        // chain itself from its start corner (the shared
+        // segment beside it is already cut by the
+        // common-line pass; no outside approach ploughs
+        // the neighbour part).
+        const at0 = lastXY(entry.moves);
+        if (at0) entry.moves.push(mvRapid(at0.x, at0.y, clearanceZ));
+        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+        entry.moves.push(mvFeed(start.x, start.y, zTop + 0.5));
+        entry.moves.push(...contourMoves(c.segs, zTop + 0.5, bottomZ));
+      } else if (li === 0 && !isThroughCut) {
         // Lead-in: approach from outside the part (convex extreme
         // point, outward from the centroid), ramp down to the level.
         // The approach direction is computed from the contour's
@@ -14309,9 +14540,34 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           fail("dogbone_side_b_unsupported",
             `Dogbone relief on bottom-side layer ${jl.layer} is not flown — bottom inside corners are not censused; square them by hand or re-plan from the STEP`);
         }
+        // Common-line trim record for this profile
+        // (v428commonline): the COMMONLINE layer naming
+        // this part; validated here so a hostile record
+        // refuses by name before any profile flies.
+        let clTrim: CommonLineRecord | null = null;
+        if (pl.operation === "profile") {
+          const clLayer = layers.find((q) =>
+            q.operation === "commonline" &&
+            (q.est?.commonline as CommonLineRecord | undefined)?.parts?.includes(jl.part));
+          if (clLayer !== undefined) {
+            const checked = validateCommonLineRecord(clLayer.est?.commonline);
+            if ("error" in checked) {
+              fail("commonline_record_missing",
+                `commonline layer ${clLayer.layer} carries no usable est.commonline record (${checked.error}) — refusing to trim profile ${jl.layer} by guess; re-plan from the STEP`);
+            }
+            clTrim = checked.record;
+          }
+        }
         made = pl.operation === "pocket"
           ? buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport)
-          : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0));
+          : buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain, capSurfacesFor(jl, part, pl.tabs?.thickness_mm ?? 0), clTrim);
+        if (clTrim !== null) {
+          for (const e of made) {
+            e.notes.push(
+              `common-line trim: shared segment ${clTrim.shared_length_mm} mm already flown once by ${clTrim.parts[0]}__COMMONLINE; this profile flies the remaining edges only, tabs on the remaining contour`,
+            );
+          }
+        }
         if (pl.dogbone_relief) {
           const wh = (job.workholding ?? null) as {
             clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
@@ -14590,6 +14846,34 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         } else {
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
+      }
+      else if (pl.operation === "commonline") {
+        // Common-line shared edge (v428commonline):
+        // side A only, before the trimmed profiles
+        // (rank 1.9). Neighbour/clamp capsule collisions
+        // refuse in the builder; the two sharing parts
+        // are excluded from keep-outs by the builder.
+        if (jl.side === "bottom" || pl.side === "B") {
+          fail("commonline_side_b_unsupported",
+            `Commonline layer ${jl.layer} is marked side-B — the shared edge flies from side A only, before the remaining profiles; re-plan from the STEP or hand-cut the shared edge`);
+        }
+        const wh = (job.workholding ?? null) as {
+          clamps?: { clamp_id?: unknown; x_mm?: unknown; y_mm?: unknown; footprint_mm?: unknown; sheet?: unknown }[];
+        } | null;
+        const clCtx: ChamferCollisionCtx = {
+          keepOuts: keepOuts.map((ko) => ({
+            name: ko.name, pts: ko.loops.flatMap((lp) => lp.pts),
+          })),
+          clamps: (wh?.clamps ?? []).flatMap((c) => {
+            if (typeof c.x_mm !== "number" || typeof c.y_mm !== "number") return [];
+            if (typeof c.sheet === "number" && c.sheet !== layoutSheetOf(jl.part)) return [];
+            const fp = Array.isArray(c.footprint_mm) ? c.footprint_mm : [20, 12];
+            const w = typeof fp[0] === "number" && fp[0] > 0 ? fp[0] : 20;
+            const d = typeof fp[1] === "number" && fp[1] > 0 ? fp[1] : 12;
+            return [{ id: String(c.clamp_id ?? "?"), x: c.x_mm, y: c.y_mm, w, d }];
+          }),
+        };
+        made = buildCommonline(jl, pl, tool, part, clearanceZ, cutLoops, clCtx);
       }
       else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "dado" || pl.operation === "mortise" || pl.operation === "tenon" || pl.operation === "biscuit" || pl.operation === "pocketscrew" || pl.operation === "hingecup" || pl.operation === "camlock" || pl.operation === "shelfpin" || pl.operation === "ventslot" || pl.operation === "orringgroove" || pl.operation === "kerfbend" || pl.operation === "foldvgroove" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail" || pl.operation === "astragal" || pl.operation === "ovolo" || pl.operation === "scotia" || pl.operation === "cavetto" || pl.operation === "tonguegroove" || pl.operation === "fingerjoint" || pl.operation === "halflap" || pl.operation === "bridle" || pl.operation === "rabbet") {
         // Modeled keyhole slot (v428keyholeslot) /

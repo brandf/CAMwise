@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -807,6 +807,7 @@ const FOLDVGROOVE_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle
 const VENTSLOT_KEYS = new Set(["fly", "dia_mm", "required_open_area_mm2"]);
 const ORRINGGROOVE_KEYS = new Set(["fly", "dia_mm", "ring_cross_section_mm", "ring_inner_dia_mm"]);
 const KERFBEND_KEYS = new Set(["fly", "dia_mm", "bend_radius_mm", "bend_angle_deg"]);
+const COMMONLINE_KEYS = new Set(["fly", "dia_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2029,6 +2030,35 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "commonline") {
+      // Common-line shared-edge fly (v428commonline):
+      // opt-in only, sibling of kerfbend. false = off;
+      // an object must name fly true/false; dia_mm
+      // optionally records the kerf tool diameter
+      // (tool data never invented). Hostile values
+      // refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: commonline_invalid: 'commonline' must be false or an object {fly, dia_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, COMMONLINE_KEYS, new Set(["fly"]), `${where}: commonline`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: commonline_fly_invalid: 'commonline.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("dia_mm" in value) {
+          const t = value["dia_mm"];
+          if (!isNum(t) || t <= 0 || t > 25.4) {
+            configFail(
+              `${where}: commonline_tool_invalid: 'commonline.dia_mm' must be a number in (0, 25.4] (the recorded kerf tool diameter), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3157,6 +3187,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["kerfbend"] !== undefined) {
     config.kerfbend = validated["kerfbend"] as RunConfig["kerfbend"];
   }
+  if (validated["commonline"] !== undefined) {
+    config.commonline = validated["commonline"] as RunConfig["commonline"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3785,6 +3818,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.kerfbend.fly
   ) {
     base.kerfbend_fly = { ...prefs.kerfbend };
+  }
+  // Common-line shared-edge fly (v428commonline):
+  // same opt-in resolution as kerfbend — config file
+  // wins over preferences, absent carries no key.
+  const fileCommonline = file?.commonline;
+  if (fileCommonline !== undefined) {
+    if (fileCommonline !== false && fileCommonline.fly) {
+      base.commonline_fly = { ...fileCommonline };
+    }
+  } else if (
+    prefs?.commonline !== undefined &&
+    prefs.commonline !== false &&
+    prefs.commonline.fly
+  ) {
+    base.commonline_fly = { ...prefs.commonline };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

@@ -89,6 +89,7 @@ import {
   validateVentSlotRecord, ventslotStepdownLevels,
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
+  validateCommonLineRecord, commonlineStepdownLevels,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -18367,6 +18368,16 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
     // wire or a simple outline with an empty trimming
     // outward offset.
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
+    // Common-line trim (v428commonline): layout assigned
+    // the shared centreline segment to the COMMONLINE
+    // operation; the trimmed profile never re-flies it,
+    // so its priced contour drops by exactly that length.
+    // Absent/hostile trim prices as before.
+    const clTrim = e.commonline_trim_mm;
+    if (typeof clTrim === "number" && Number.isFinite(clTrim) &&
+        clTrim > 0 && clTrim < contourPerim) {
+      contourPerim -= clTrim;
+    }
   }
   const origContours = contours;
   // Vanishing wires, two proofs composed drop-once
@@ -22719,7 +22730,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22950,7 +22961,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "hingecup" || e.operation === "camlock" || e.operation === "shelfpin" || e.operation === "ventslot" || e.operation === "orringgroove" || e.operation === "kerfbend" || e.operation === "foldvgroove" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "hingecup" || e.operation === "camlock" || e.operation === "shelfpin" || e.operation === "ventslot" || e.operation === "orringgroove" || e.operation === "kerfbend" || e.operation === "commonline" || e.operation === "foldvgroove" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27998,6 +28009,32 @@ export function estKerfbend(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   );
 }
 
+/** Common-line cutting-time estimate
+ * (v428commonline): centreline traversals at each
+ * stepdown level plus the tabbed bottom traversal;
+ * plunge/retract once. Only called from the
+ * commonline branch, record validated. The matching
+ * profile estimates drop the same segment via
+ * commonline_trim_mm, so the plan total carries the
+ * measured time saving (one traversal set). */
+export function estCommonline(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.commonline;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.thickness_mm ?? L.est.depth_mm ?? 0;
+  const levels = rec
+    ? commonlineStepdownLevels(rec, Math.max(estStepdownMm(tool), 0.1))
+    : 1;
+  const traversals = levels + (rec && rec.tab_count > 0 ? 1 : 0);
+  const length = rec?.flown_length_mm ?? 0;
+  return (
+    (gap + depth) / plunge + (gap + depth) / 50 +
+    (traversals * length) / feed
+  );
+}
+
 /** O-ring groove cutting-time estimate
  * (v428orringgroove): concentric clearing rings
  * across the annulus at each stepdown level;
@@ -29120,6 +29157,19 @@ export function planTools(
     const checked = validateKerfBendRecord(L.est.kerfbend);
     if ("error" in checked) {
       return { plans: [], error: `kerfbend layer ${L.layer} names no usable kerfbend record (${checked.error}) — the measured kerf pattern and recorded tool are part of the design` };
+    }
+  }
+
+  // Common-line layers (v428commonline): the measured
+  // shared segment + recorded kerf tool are part of
+  // the design — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "commonline") continue;
+    const checked = validateCommonLineRecord(L.est.commonline);
+    if ("error" in checked) {
+      return { plans: [], error: `commonline layer ${L.layer} names no usable commonline record (${checked.error}) — the measured shared edge and recorded kerf tool are part of the design` };
     }
   }
 
@@ -30715,6 +30765,20 @@ export function planTools(
             `Kerf-bend living hinge${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: ${rec.centres_mm.length} slots ${pyFormatFixed(rec.slot_length_mm, 2)}x${pyFormatFixed(rec.slot_width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm pitch ${pyFormatFixed(rec.pitch_mm, 2)} mm land ${pyFormatFixed(rec.land_mm, 2)} mm edge land ${pyFormatFixed(rec.edge_land_mm, 2)} mm thickness ${pyFormatFixed(rec.thickness_mm, 2)} mm skin ${pyFormatFixed(rec.skin_mm, 2)} mm pattern span ${pyFormatFixed(rec.pattern_span_mm, 2)} mm; tool dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; contour + centreline clearing to measured depth before profile, lands/walls/skin preserved${rec.bend ? `; bend clearance ${pyFormatFixed(rec.bend.clearance_mm, 2)} mm neutral arc ${pyFormatFixed(rec.bend.neutral_arc_mm, 2)} mm strain ${pyFormatFixed(rec.bend.outer_strain_ratio, 4)} measured against recorded bend radius ${pyFormatFixed(rec.bend.radius_mm, 2)} mm angle ${pyFormatFixed(rec.bend.angle_deg, 2)} deg` : "; bend unmeasured"}`,
             estMemo(`kerfbend|${li}|${tool.id}`, () => estKerfbend(L, tool, st)),
           ));
+        } else if (op === "commonline") {
+          // The kerf tool comes from the layer's est
+          // record (config/crib/profile tool layout
+          // recorded — never a planner guess, ball-nose
+          // never substituted). Rank 1.9: after every
+          // feature, before the trimmed profiles.
+          const rec = e.commonline!;
+          const tool = makeEndmill(rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "endmill",
+            `Common line: ${rec.parts[0]}/${rec.parts[1]} shared straight edge ${pyFormatFixed(rec.shared_length_mm, 2)} mm flown once (${pyFormatFixed(rec.flown_length_mm, 2)} mm centreline) at one-kerf gap ${pyFormatFixed(rec.gap_after_mm, 2)} mm instead of ${pyFormatFixed(rec.gap_before_mm, 2)} mm; width saving ${pyFormatFixed(rec.width_saving_mm, 2)} mm area saving ${pyFormatFixed(rec.area_saving_mm2, 1)} mm2; tool dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; ${rec.tab_count} tab bridge(s) on the shared segment retain both parts, remaining profiles trimmed before profile, both part surfaces preserved`,
+            estMemo(`commonline|${li}|${tool.id}`, () => estCommonline(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -31265,7 +31329,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "ventslot" || op === "orringgroove" || op === "kerfbend" || op === "foldvgroove" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "ventslot" || op === "orringgroove" || op === "kerfbend" || op === "commonline" || op === "foldvgroove" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {
