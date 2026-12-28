@@ -45,6 +45,7 @@ import type { ShelfPinRecord } from "./shelf_pin.ts";
 import type { FoldVgrooveRecord } from "./fold_vgroove.ts";
 import type { VentSlotRecord } from "./vent_slot.ts";
 import type { OrringGrooveRecord } from "./orring_groove.ts";
+import type { KerfBendRecord } from "./kerf_bend.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -368,7 +369,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "foldvgroove" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "foldvgroove" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3021,6 +3022,17 @@ export interface LayerEstimate {
    * loop is the outer groove circle; centres are the
    * groove centre. Absent elsewhere. */
   orringgroove?: OrringGrooveRecord;
+  /** Modeled kerf-bend living hinge (v428kerfbend):
+   * present only on a KERFBEND layer the opt-in
+   * classifier emitted — measured centres/length/
+   * width/depth/thickness/skin, pitch/dev/alignment,
+   * land/edge land, pattern span, bend clearance
+   * (when measured) and the recorded config/crib
+   * endmill (never invented); a bottom record carries
+   * edge="bottom" + opening_z_mm and flies only
+   * side-B. The layer loops are the slot capsules;
+   * centres are the slot centres. Absent elsewhere. */
+  kerfbend?: KerfBendRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

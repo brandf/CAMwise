@@ -2705,6 +2705,37 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        if (L.est.kerfbend !== undefined) {
+          const kb = L.est.kerfbend as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const centres = kb.centres_mm;
+          if (Array.isArray(centres) && centres.length >= 5 &&
+              centres.every(finitePair)) {
+            const movePt = ([x, y]: [number, number]): [number, number] => {
+              const [mx, my] = pt(x, y);
+              return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+            };
+            const moved = centres.map(movePt);
+            // A 90-degree layout rotation swaps the slot
+            // long axis: derive it from the moved pitch
+            // direction (centres spread along the pitch,
+            // slots run perpendicular to it).
+            const spreadX = Math.max(...moved.map(([x]) => x)) -
+              Math.min(...moved.map(([x]) => x));
+            const spreadY = Math.max(...moved.map(([, y]) => y)) -
+              Math.min(...moved.map(([, y]) => y));
+            L.est = {
+              ...L.est,
+              kerfbend: {
+                ...kb,
+                centres_mm: moved,
+                orientation: spreadX >= spreadY ? "y" : "x",
+              } as never,
+            };
+          }
+        }
         if (L.est.ogee !== undefined) {
           const og = L.est.ogee as unknown as Record<string, unknown>;
           const finitePair = (v: unknown): v is [number, number] =>
@@ -3510,7 +3541,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               L.operation === "pocket" || L.operation === "finish" ||
               L.operation === "chamfer" || L.operation === "countersink" ||
               L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting" || L.operation === "ogee" || L.operation === "cove" || L.operation === "bead" || L.operation === "thumbnail" || L.operation === "astragal" || L.operation === "ovolo" || L.operation === "scotia" || L.operation === "cavetto" || L.operation === "tonguegroove" || L.operation === "fingerjoint" || L.operation === "halflap" || L.operation === "rabbet" || L.operation === "bridle";
-              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting" || L.operation === "dado" || L.operation === "mortise" || L.operation === "tenon" || L.operation === "biscuit" || L.operation === "pocketscrew" || L.operation === "hingecup" || L.operation === "camlock" || L.operation === "shelfpin" || L.operation === "ventslot" || L.operation === "orringgroove" || L.operation === "foldvgroove" || L.operation === "ogee" || L.operation === "cove" || L.operation === "bead" || L.operation === "thumbnail" || L.operation === "astragal" || L.operation === "ovolo" || L.operation === "scotia" || L.operation === "cavetto" || L.operation === "tonguegroove" || L.operation === "fingerjoint" || L.operation === "halflap" || L.operation === "bridle";
+              L.operation === "roundover" || L.operation === "engraving" || L.operation === "thread_milling" || L.operation === "keyhole" || L.operation === "tslot" || L.operation === "dovetail" || L.operation === "fluting" || L.operation === "dado" || L.operation === "mortise" || L.operation === "tenon" || L.operation === "biscuit" || L.operation === "pocketscrew" || L.operation === "hingecup" || L.operation === "camlock" || L.operation === "shelfpin" || L.operation === "ventslot" || L.operation === "orringgroove" || L.operation === "kerfbend" || L.operation === "foldvgroove" || L.operation === "ogee" || L.operation === "cove" || L.operation === "bead" || L.operation === "thumbnail" || L.operation === "astragal" || L.operation === "ovolo" || L.operation === "scotia" || L.operation === "cavetto" || L.operation === "tonguegroove" || L.operation === "fingerjoint" || L.operation === "halflap" || L.operation === "bridle";
           const moved = T !== null
             ? transformBboxMm(L.est.bbox_mm, T, exactBox)
             : translateBboxMm(

@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -8491,6 +8491,179 @@ export function buildVentslot(
   }];
 }
 
+/** Modeled kerf bend passes (v428kerfbend): the
+ * recorded endmill (no wider than the slot) clears
+ * each modeled capsule with centreline traverses at
+ * stepover <= 0.7 tool dia plus a contour pass on the
+ * capsule offset (tool centre radius (width-tool)/2
+ * around the centreline segment), in stepdown levels
+ * of at most one tool diameter to the measured
+ * blind floor (skin preserved below) —
+ * before the profile, so the lands between slots, the
+ * slot walls and the flexible skin stand as modeled. A bottom array builds in the
+ * pre-mirror frame against the flipped stock top and
+ * the dispatch mirrors the moves through the flip
+ * datum. Refuses by name when the record is
+ * missing/hostile, the plan tool is not the recorded
+ * tool (a ball-nose never substitutes), depths/
+ * centres disagree with the record, or a neighbour/
+ * clamp stands inside a slot capsule. No tab refusal:
+ * the array keeps >= 1.5 mm edge land, so the tab
+ * bridge stands. */
+export function buildKerfbend(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[],
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  if (tool.kind !== "endmill") {
+    fail("kerfbend_tool_mismatch",
+      `kerfbend layer ${layer.layer} needs an endmill tool (got kind ${tool.kind}) — a ball-nose is never silently substituted for the recorded tool`);
+  }
+  assertToolMagnitude(tool, true);
+  const checked = validateKerfBendRecord(
+    (layer.est as { kerfbend?: unknown } | undefined)?.kerfbend);
+  if ("error" in checked) {
+    fail("kerfbend_record_missing",
+      `kerfbend layer ${layer.layer} carries no usable est.kerfbend record (${checked.error}) — refusing to guess the kerf pattern geometry; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.01) {
+    fail("kerfbend_tool_mismatch",
+      `kerfbend layer ${layer.layer} was classified for a tool dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is dia ${tool.dia_mm} mm`);
+  }
+  if (Math.abs(layer.start_depth - 0) > 0.01 ||
+      Math.abs(layer.cut_depth - rec.depth_mm) > 0.01) {
+    fail("kerfbend_record_mismatch",
+      `kerfbend layer ${layer.layer}: start/cut depth ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm from the opening face — refusing to fly a guessed depth; re-plan from the STEP`);
+  }
+  if (Math.abs((layer.diameter ?? -1) - rec.slot_width_mm) > 0.05) {
+    fail("kerfbend_record_mismatch",
+      `kerfbend layer ${layer.layer}: layer diameter ${layer.diameter} mm does not match the record slot width ${rec.slot_width_mm} mm — refusing to fly a guessed array; re-plan from the STEP`);
+  }
+  const centres = layer.centres ?? [];
+  if (centres.length !== rec.centres_mm.length ||
+      centres.some(([x, y], i) =>
+        Math.abs(x - rec.centres_mm[i]![0]) > 0.05 ||
+        Math.abs(y - rec.centres_mm[i]![1]) > 0.05)) {
+    fail("kerfbend_centres_mismatch",
+      `kerfbend layer ${layer.layer} centres ${JSON.stringify(centres)} do not match the record centres ${JSON.stringify(rec.centres_mm)} — refusing to guess which array flies; re-plan from the STEP`);
+  }
+  if (loops.length !== rec.centres_mm.length) {
+    fail("kerfbend_centres_mismatch",
+      `kerfbend layer ${layer.layer} carries ${loops.length} slot loops — exactly the ${rec.centres_mm.length} measured slots; re-plan from the STEP`);
+  }
+  if (ctx?.keepOuts?.length || ctx?.clamps?.length) {
+    for (const ko of ctx.keepOuts ?? []) {
+      if (ko.pts.some((pt) => kerfbendVoidContainsMm(rec, pt.x, pt.y))) {
+        fail("kerfbend_neighbour_collision", `kerfbend layer ${layer.layer}: neighbour part ${ko.name} stands inside a kerf bend capsule ${rec.slot_length_mm.toFixed(2)}x${rec.slot_width_mm.toFixed(2)} mm — move the parts apart or hand-cut the kerf pattern`);
+      }
+    }
+    for (const c of ctx.clamps ?? []) {
+      const corners: [number, number][] = [
+        [c.x - c.w / 2, c.y - c.d / 2], [c.x + c.w / 2, c.y - c.d / 2],
+        [c.x + c.w / 2, c.y + c.d / 2], [c.x - c.w / 2, c.y + c.d / 2],
+        [c.x, c.y],
+      ];
+      const inClamp = (px: number, py: number): boolean =>
+        Math.abs(px - c.x) <= c.w / 2 && Math.abs(py - c.y) <= c.d / 2;
+      let hit = corners.some(([px, py]) =>
+        kerfbendCapsuleDistanceMm(rec, px, py) < 1e-9);
+      for (const centre of rec.centres_mm) {
+        const [[ax, ay], [bx, by]] = kerfbendEndCentresMm(rec, centre);
+        for (let i = 0; i <= 20 && !hit; i++) {
+          const cx = ax + ((bx - ax) * i) / 20;
+          const cy = ay + ((by - ay) * i) / 20;
+          for (let j = 0; j < 24 && !hit; j++) {
+            const a = (j / 24) * 2 * Math.PI;
+            for (const rr of [0, rec.slot_width_mm / 4, rec.slot_width_mm / 2]) {
+              if (inClamp(cx + rr * Math.cos(a), cy + rr * Math.sin(a))) {
+                hit = true; break;
+              }
+            }
+          }
+        }
+      }
+      if (hit) {
+        fail("kerfbend_clamp_collision", `kerfbend layer ${layer.layer}: clamp ${c.id} at (${c.x},${c.y}) stands inside a kerf bend capsule — move the clamp in guides or hand-cut the kerf pattern`);
+      }
+    }
+  }
+  const levels = kerfbendStepdownLevels(rec);
+  const zFloor = part.top_z - rec.depth_mm;
+  const rOff = Math.max(0, (rec.slot_width_mm - rec.tool_dia_mm) / 2);
+  const nOff = Math.max(1, Math.ceil((2 * rOff) / (0.7 * rec.tool_dia_mm) - 1e-9));
+  const offsets = Array.from({ length: nOff + 1 }, (_, i) =>
+    -rOff + (2 * rOff * i) / nOff);
+  const moves: Move[] = [];
+  for (const centre of rec.centres_mm) {
+    const [[ax, ay], [bx, by]] = kerfbendEndCentresMm(rec, centre);
+    const ux = rec.orientation === "x" ? 1 : 0;
+    const uy = rec.orientation === "x" ? 0 : 1;
+    const px = -uy;
+    const py = ux;
+    for (let level = 1; level <= levels; level++) {
+      const z = part.top_z - (rec.depth_mm * level) / levels;
+      for (const off of offsets) {
+        const sx = ax + px * off;
+        const sy = ay + py * off;
+        const ex = bx + px * off;
+        const ey = by + py * off;
+        moves.push(mvRapid(sx, sy, clearanceZ), mvFeed(sx, sy, z));
+        moves.push(mvFeed(ex, ey, z), mvRapid(ex, ey, clearanceZ));
+      }
+      if (rOff > 0.01) {
+        // Contour: capsule offset around the centreline
+        // segment, arcs sampled at the end centres.
+        const pts: [number, number][] = [];
+        const arc = (cx: number, cy: number, a0: number) => {
+          for (let i = 0; i <= 12; i++) {
+            const a = a0 + (Math.PI * i) / 12;
+            pts.push([cx + rOff * Math.cos(a), cy + rOff * Math.sin(a)]);
+          }
+        };
+        if (rec.orientation === "x") {
+          arc(bx, by, -Math.PI / 2);
+          arc(ax, ay, Math.PI / 2);
+        } else {
+          arc(bx, by, 0);
+          arc(ax, ay, Math.PI);
+        }
+        moves.push(mvRapid(pts[0]![0], pts[0]![1], clearanceZ));
+        moves.push(mvFeed(pts[0]![0], pts[0]![1], z));
+        for (const [x, y] of pts.slice(1)) moves.push(mvFeed(x, y, z));
+        moves.push(mvFeed(pts[0]![0], pts[0]![1], z));
+        moves.push(mvRapid(pts[0]![0], pts[0]![1], clearanceZ));
+      }
+    }
+  }
+  return [{
+    operation: "kerfbend",
+    layer: layer.layer,
+    tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s,
+    plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "finish", stepdown_index: null },
+    z_mm: null,
+    z_top_mm: r3(part.top_z),
+    z_bottom_mm: r3(zFloor),
+    tabs: null,
+    moves,
+    skipped: [],
+    notes: [
+      `Kerf bend${rec.edge === "bottom" ? " (bottom opening, side-B flip setup, centres mirrored through the flip datum, before the side-B profile)" : " (before the profile)"}: ` +
+      `${rec.centres_mm.length} slots ${rec.slot_length_mm} x ${rec.slot_width_mm} mm depth ${rec.depth_mm} mm, ` +
+      `pitch ${rec.pitch_mm} mm pitch dev ${rec.pitch_dev_mm} mm alignment ${rec.alignment_mm} mm, ` +
+      `land ${rec.land_mm} mm edge land ${rec.edge_land_mm} mm, ` +
+      `thickness ${rec.thickness_mm} mm skin ${rec.skin_mm} mm ` +
+      `pattern span ${rec.pattern_span_mm} mm; ` +
+      `lands/wall surfaces and skin preserved; tool dia ${rec.tool_dia_mm} mm from ${rec.tool_source}; ` +
+      `contour + centreline clearing in ${levels} stepdown level${levels === 1 ? "" : "s"} to measured depth + retract` +
+      `${rec.bend ? `; bend clearance ${rec.bend.clearance_mm} mm neutral arc ${rec.bend.neutral_arc_mm} mm strain ${rec.bend.outer_strain_ratio} measured against recorded bend radius ${rec.bend.radius_mm} mm angle ${rec.bend.angle_deg} deg` : "; bend unmeasured"}`,
+    ],
+  }];
+}
+
 /** Modeled ogee edge pass (v428ogeeedge): the
  * recorded ogee bit enters outside the span corner at
  * tip height (wall point), traverses the edge contour
@@ -14418,7 +14591,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
           made = buildThreadMilling(jl, pl, tool, part, clearanceZ, cutLoops, tmCtx);
         }
       }
-      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "dado" || pl.operation === "mortise" || pl.operation === "tenon" || pl.operation === "biscuit" || pl.operation === "pocketscrew" || pl.operation === "hingecup" || pl.operation === "camlock" || pl.operation === "shelfpin" || pl.operation === "ventslot" || pl.operation === "orringgroove" || pl.operation === "foldvgroove" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail" || pl.operation === "astragal" || pl.operation === "ovolo" || pl.operation === "scotia" || pl.operation === "cavetto" || pl.operation === "tonguegroove" || pl.operation === "fingerjoint" || pl.operation === "halflap" || pl.operation === "bridle" || pl.operation === "rabbet") {
+      else if (pl.operation === "keyhole" || pl.operation === "tslot" || pl.operation === "dovetail" || pl.operation === "fluting" || pl.operation === "dado" || pl.operation === "mortise" || pl.operation === "tenon" || pl.operation === "biscuit" || pl.operation === "pocketscrew" || pl.operation === "hingecup" || pl.operation === "camlock" || pl.operation === "shelfpin" || pl.operation === "ventslot" || pl.operation === "orringgroove" || pl.operation === "kerfbend" || pl.operation === "foldvgroove" || pl.operation === "ogee" || pl.operation === "cove" || pl.operation === "bead" || pl.operation === "thumbnail" || pl.operation === "astragal" || pl.operation === "ovolo" || pl.operation === "scotia" || pl.operation === "cavetto" || pl.operation === "tonguegroove" || pl.operation === "fingerjoint" || pl.operation === "halflap" || pl.operation === "bridle" || pl.operation === "rabbet") {
         // Modeled keyhole slot (v428keyholeslot) /
         // T-slot groove (v428tslotgroove): a top layer
         // flies side A only, a bottom layer flies side
@@ -14429,8 +14602,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // the ctx below (side-A frame; flipped capsule
         // vs mirrored re-clamp is the same isometry).
         const khOp = pl.operation;
-        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : khOp === "thumbnail" ? "thumbnail edge" : khOp === "astragal" ? "astragal edge" : khOp === "ovolo" ? "ovolo edge" : khOp === "scotia" ? "scotia edge" : khOp === "cavetto" ? "cavetto edge" : khOp === "tonguegroove" ? "tongue/groove edge" : khOp === "fingerjoint" ? "pins/sockets edge" : khOp === "halflap" ? "half-lap edge" : khOp === "rabbet" ? "rabbet edge" : khOp === "dado" ? "dado groove" : khOp === "mortise" ? "mortise socket" : khOp === "tenon" ? "tenon cheek" : khOp === "biscuit" ? "biscuit slot" : khOp === "pocketscrew" ? "pocket-screw slot" : khOp === "hingecup" ? "hinge cup" : khOp === "camlock" ? "cam lock" : khOp === "shelfpin" ? "shelf-pin row" : khOp === "foldvgroove" ? "fold V-groove" : khOp === "ventslot" ? "vent slot array" : khOp === "orringgroove" ? "O-ring groove" : khOp === "bridle" ? "bridle tenon/mortise segment" : "keyhole";
-        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : khOp === "thumbnail" ? jl.est?.thumbnail : khOp === "astragal" ? jl.est?.astragal : khOp === "ovolo" ? jl.est?.ovolo : khOp === "scotia" ? jl.est?.scotia : khOp === "cavetto" ? jl.est?.cavetto : khOp === "tonguegroove" ? jl.est?.tonguegroove : khOp === "fingerjoint" ? jl.est?.fingerjoint : khOp === "halflap" ? jl.est?.halflap : khOp === "rabbet" ? jl.est?.rabbet : khOp === "dado" ? jl.est?.dado : khOp === "mortise" ? jl.est?.mortise : khOp === "tenon" ? jl.est?.tenon : khOp === "biscuit" ? jl.est?.biscuit : khOp === "pocketscrew" ? jl.est?.pocketscrew : khOp === "hingecup" ? jl.est?.hingecup : khOp === "camlock" ? jl.est?.camlock : khOp === "shelfpin" ? jl.est?.shelfpin : khOp === "foldvgroove" ? jl.est?.foldvgroove : khOp === "ventslot" ? jl.est?.ventslot : khOp === "orringgroove" ? jl.est?.orringgroove : khOp === "bridle" ? jl.est?.bridle : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
+        const khName = khOp === "tslot" ? "T-slot groove" : khOp === "dovetail" ? "dovetail groove" : khOp === "fluting" ? "fluting groove" : khOp === "ogee" ? "ogee edge" : khOp === "cove" ? "cove edge" : khOp === "bead" ? "bead edge" : khOp === "thumbnail" ? "thumbnail edge" : khOp === "astragal" ? "astragal edge" : khOp === "ovolo" ? "ovolo edge" : khOp === "scotia" ? "scotia edge" : khOp === "cavetto" ? "cavetto edge" : khOp === "tonguegroove" ? "tongue/groove edge" : khOp === "fingerjoint" ? "pins/sockets edge" : khOp === "halflap" ? "half-lap edge" : khOp === "rabbet" ? "rabbet edge" : khOp === "dado" ? "dado groove" : khOp === "mortise" ? "mortise socket" : khOp === "tenon" ? "tenon cheek" : khOp === "biscuit" ? "biscuit slot" : khOp === "pocketscrew" ? "pocket-screw slot" : khOp === "hingecup" ? "hinge cup" : khOp === "camlock" ? "cam lock" : khOp === "shelfpin" ? "shelf-pin row" : khOp === "foldvgroove" ? "fold V-groove" : khOp === "ventslot" ? "vent slot array" : khOp === "orringgroove" ? "O-ring groove" : khOp === "kerfbend" ? "kerf-bend living hinge" : khOp === "bridle" ? "bridle tenon/mortise segment" : "keyhole";
+        const edge = ((khOp === "tslot" ? jl.est?.tslot : khOp === "dovetail" ? jl.est?.dovetail : khOp === "fluting" ? jl.est?.fluting : khOp === "ogee" ? jl.est?.ogee : khOp === "cove" ? jl.est?.cove : khOp === "bead" ? jl.est?.bead : khOp === "thumbnail" ? jl.est?.thumbnail : khOp === "astragal" ? jl.est?.astragal : khOp === "ovolo" ? jl.est?.ovolo : khOp === "scotia" ? jl.est?.scotia : khOp === "cavetto" ? jl.est?.cavetto : khOp === "tonguegroove" ? jl.est?.tonguegroove : khOp === "fingerjoint" ? jl.est?.fingerjoint : khOp === "halflap" ? jl.est?.halflap : khOp === "rabbet" ? jl.est?.rabbet : khOp === "dado" ? jl.est?.dado : khOp === "mortise" ? jl.est?.mortise : khOp === "tenon" ? jl.est?.tenon : khOp === "biscuit" ? jl.est?.biscuit : khOp === "pocketscrew" ? jl.est?.pocketscrew : khOp === "hingecup" ? jl.est?.hingecup : khOp === "camlock" ? jl.est?.camlock : khOp === "shelfpin" ? jl.est?.shelfpin : khOp === "foldvgroove" ? jl.est?.foldvgroove : khOp === "ventslot" ? jl.est?.ventslot : khOp === "orringgroove" ? jl.est?.orringgroove : khOp === "kerfbend" ? jl.est?.kerfbend : khOp === "bridle" ? jl.est?.bridle : jl.est?.keyhole) as unknown as { edge?: string } | undefined)?.edge;
         if (jl.side === "bottom") {
           fail(`${khOp}_side_b_unsupported`, `${khOp} layer ${jl.layer} is marked side:"bottom" (synthetic census form) — a bottom layer carries its undercut capsule in the DXF and flies as a plan side-B layer; re-plan from the STEP or hand-cut the ${khName}`);
         }
@@ -14499,6 +14672,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildVentslot(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                 : khOp === "orringgroove"
                   ? buildOrringgroove(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
+                : khOp === "kerfbend"
+                  ? buildKerfbend(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                 : khOp === "ogee"
                   ? buildOgee(jl, pl, tool, bPart, clearanceZ, cutLoops, khCtx)
                 : khOp === "cove"
@@ -14532,7 +14707,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `${edge === "bottom_pocket_floor" ? "bottom pocket floor" : "bottom"} ${khName} in the flipped side-B frame (centreline ` +
                 "mirrored through the flip datum), after the side-B " +
                 `${edge === "bottom_pocket_floor" ? "host pocket" : ""}${khOp === "fluting" || khOp === "dado" || khOp === "mortise" || khOp === "tenon" ? "" : khOp === "biscuit" || khOp === "pocketscrew" || khOp === "hingecup" || khOp === "camlock" || khOp === "shelfpin" || khOp === "foldvgroove" || khOp === "orringgroove" ? "" : `${edge === "bottom_pocket_floor" ? " and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket`} and before the side-B profile`,
-                `${edge === "bottom_pocket_floor" ? "host pocket" : ""}${khOp === "fluting" || khOp === "dado" || khOp === "mortise" || khOp === "tenon" ? "" : khOp === "biscuit" || khOp === "pocketscrew" || khOp === "hingecup" || khOp === "camlock" || khOp === "shelfpin" || khOp === "ventslot" || khOp === "orringgroove" ? "" : `${edge === "bottom_pocket_floor" ? " and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket`} and before the side-B profile`,
+                `${edge === "bottom_pocket_floor" ? "host pocket" : ""}${khOp === "fluting" || khOp === "dado" || khOp === "mortise" || khOp === "tenon" ? "" : khOp === "biscuit" || khOp === "pocketscrew" || khOp === "hingecup" || khOp === "camlock" || khOp === "shelfpin" || khOp === "ventslot" || khOp === "orringgroove" || khOp === "kerfbend" ? "" : `${edge === "bottom_pocket_floor" ? " and " : ""}${khOp === "dovetail" ? "opening" : "entry/slot"} pocket`} and before the side-B profile`,
             );
           }
         } else {
@@ -14564,6 +14739,8 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
                   ? buildVentslot(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                 : khOp === "orringgroove"
                   ? buildOrringgroove(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
+                : khOp === "kerfbend"
+                  ? buildKerfbend(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                 : khOp === "ogee"
                   ? buildOgee(jl, pl, tool, part, clearanceZ, cutLoops, khCtx)
                 : khOp === "cove"

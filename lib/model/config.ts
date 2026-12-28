@@ -569,6 +569,30 @@ export interface OrringgrooveFlyConfig {
   ring_inner_dia_mm?: number;
 }
 
+/** Modeled kerf-bend living hinge fly
+ * (v428kerfbend): opt-in only — absent/false = prior
+ * classification byte-identical (the pattern reads as
+ * a generic pocket / second-side pocket, pitch/land/
+ * skin/bend unmeasured). fly=true asks the classifier
+ * to measure the modeled pattern (centres/length/
+ * width/depth/thickness/skin, pitch/dev/alignment,
+ * land/edge land, pattern span, face) from the solid
+ * and fly it before profile with a recorded endmill
+ * no wider than the slot: name it here (dia_mm) or
+ * record endmills in the tool crib (largest fitting).
+ * Optional bend_radius_mm + bend_angle_deg together
+ * record the bend so clearance/strain are measured;
+ * absent, bend is named unmeasured. Tool/bend data is
+ * NEVER invented; insufficient/tight bend / no
+ * matching tool names kerfbend_not_flown and census
+ * artifacts stand. */
+export interface KerfbendFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  bend_radius_mm?: number;
+  bend_angle_deg?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1351,6 +1375,11 @@ export interface Preferences {
    * + flies with a config/crib endmill no wider than
    * the groove width. */
   orringgroove?: OrringgrooveFlyConfig | false;
+  /** Modeled kerf-bend fly opt-in (v428kerfbend):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies with
+   * a config/crib endmill no wider than the slot. */
+  kerfbend?: KerfbendFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1716,6 +1745,9 @@ export interface RunConfig {
    * (v428orringgroove), same shape as
    * Preferences.orringgroove. */
   orringgroove?: OrringgrooveFlyConfig | false;
+  /** Modeled kerf-bend fly opt-in (v428kerfbend),
+   * same shape as Preferences.kerfbend. */
+  kerfbend?: KerfbendFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1952,6 +1984,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and
    * classification is byte-identical. Default OFF. */
   orringgroove_fly?: OrringgrooveFlyConfig;
+  /** Modeled kerf-bend fly (v428kerfbend): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  kerfbend_fly?: KerfbendFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

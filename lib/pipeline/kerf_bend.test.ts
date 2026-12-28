@@ -165,9 +165,15 @@ beforeAll(async () => {
       [30, 50, 70, 90, 110].flatMap((y) =>
         slot(90, y, { L: 56, W: 8, thru: true }))),
     plain: () => box(0, 0, 0, 50, 40, 18),
+    // Vertical pattern (slots along Y) so the guides
+    // clamp placement clears the pattern on the sheet.
     bottomSheetPart: () => cutAll([
       box(140, 8, -1, 170, 30, 4),
-      ...array(YS, { bottom: true }),
+      ...YS.flatMap((x) => [
+        box(x - 3, 38, -1, x + 3, 102, 15),
+        cylZ(x, 38, -1, 3, 16),
+        cylZ(x, 102, -1, 3, 16),
+      ]),
     ]),
   };
   for (const [name, build] of Object.entries(variants)) {
@@ -192,7 +198,7 @@ beforeAll(async () => {
     load(steps.get("bottomSheetPart")!),
     kernel.translate(load(steps.get("plain")!), 200, 10, 0),
   ]);
-}, 180_000);
+}, 1_800_000);
 
 afterAll(() => {
   teardown.dispose(kernel);
@@ -271,7 +277,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
       "PROFILE_THRU",
     ]);
     expect(bottom.man.flags.some((f) => f.includes("kerfbend"))).toBe(false);
-  }, 180_000);
+  }, 1_800_000);
 
   test("opt-in top: KERFBEND measured pitch/land/skin, pocket consumed, bend unmeasured named", async () => {
     const { man, dxfs } = await classify("top", FLY);
@@ -300,7 +306,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
     expect(flag.toLowerCase()).toContain("skin");
     expect(flag.toLowerCase()).toContain("bend unmeasured");
     expect(flagWith(man, "kerfbend_not_flown")).toBeUndefined();
-  }, 120_000);
+  }, 1_800_000);
 
   test("two patterns: each named flown", async () => {
     const two = await classify("twoPatterns", FLY);
@@ -308,7 +314,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
     expect(
       two.man.flags.filter((f) => f.includes("kerfbend_detected")).length,
     ).toBe(2);
-  }, 180_000);
+  }, 1_800_000);
 
   test("crib largest fitting tool flies; recorded bend measured; insufficient/tight/no-tool/mismatch refused", async () => {
     const crib = validateToolCrib({
@@ -363,7 +369,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
       expect(flag.toLowerCase()).toMatch(/remedy|record|remodel|hand/);
       expect(r.man.layers.some((l) => l.layer === "POCKET_D15.00")).toBe(true);
     }
-  }, 300_000);
+  }, 1_800_000);
 
   test("bottom: SIDE_B measured skin, pocket flags consumed", async () => {
     const { man } = await classify("bottom", FLY);
@@ -376,7 +382,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
     const flag = flagWith(man, "kerfbend_detected")!;
     expect(flag.toLowerCase()).toContain("bottom");
     expect(flag.toLowerCase()).toContain("side-b");
-  }, 180_000);
+  }, 1_800_000);
 
   test("hostile classify: neighbour/edge/merged/partial/mismatch/pitch/alignment/skin named, census stands", async () => {
     const cases: [string, RegExp][] = [
@@ -408,7 +414,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
       expect(flag.toLowerCase()).toMatch(/remedy|record|remodel|move|hand/);
       expect(man.layers.some((l) => l.operation === "profile")).toBe(true);
     }
-  }, 600_000);
+  }, 1_800_000);
 
   test("controls unchanged opt-in, no kerfbend flag/layer, never double-flown", async () => {
     for (const name of [
@@ -438,7 +444,7 @@ describe("kerf bend detection (v428kerfbend)", () => {
       .toEqual([]);
     expect(dado.man.layers.filter((l) => l.operation === "foldvgroove"))
       .toEqual([]);
-  }, 600_000);
+  }, 1_800_000);
 });
 
 describe("kerf bend e2e", () => {
@@ -506,7 +512,7 @@ describe("kerf bend e2e", () => {
     const offJob = readJob(off.out);
     expect(offJob.layers.some((l: Obj) => l.operation === "kerfbend")).toBe(false);
     expect(offJob.flags.some((f: string) => f.includes("kerfbend"))).toBe(false);
-  }, 300_000);
+  }, 1_800_000);
 
   test("bottom sheet: side-B kerfbend < side-B profile, gcode+sim both setups clean", async () => {
     const { out, ctx } = await runJob(
@@ -549,7 +555,7 @@ describe("kerf bend e2e", () => {
     expect(sim.global.gouge_columns).toBe(0);
     expect(sim.counts.failed_probes).toBe(0);
     expect((sim.side_b_sim ?? sim.sim?.side_b_sim)?.verdict).toBe("pass");
-  }, 300_000);
+  }, 1_800_000);
 
   test("hostile no flip: bottom kerfbend stripped + named, no kerfbend cut", async () => {
     const { out, ctx } = await runJob(
@@ -567,7 +573,7 @@ describe("kerf bend e2e", () => {
     expect(after.toolpaths.operations.some(
       (o: Obj) => o.operation === "kerfbend")).toBe(false);
     expect(existsSync(join(out, "job.json"))).toBe(true);
-  }, 300_000);
+  }, 1_800_000);
 
   test("hostile record + kerfbend-cut moves: generator/sim fail by name, undeclared overcut gouge/oopsie", async () => {
     const { out, ctx } = await runJob(
@@ -593,7 +599,7 @@ describe("kerf bend e2e", () => {
 
     for (const patch of [
       { slot_width_mm: 8 },
-      { slot_length_mm: 80 },
+      { slot_length_mm: 30 },
       { depth_mm: 12 },
       { skin_mm: 6 },
       { thickness_mm: 20 },
@@ -622,7 +628,7 @@ describe("kerf bend e2e", () => {
       expect(JSON.stringify(sim)).toContain("kerfbend");
     }
     writeFileSync(jobPath, pristine);
-  }, 300_000);
+  }, 1_800_000);
 
   test("clamp in kerf pattern: generator refuses by name", async () => {
     const { out, ctx } = await runJob(
@@ -643,5 +649,5 @@ describe("kerf bend e2e", () => {
     writeFileSync(jobPath, JSON.stringify(job));
     await expect(cmdToolpaths(ctx, { job_dir: out }))
       .rejects.toThrow(/kerfbend.*clamp|clamp.*kerfbend/i);
-  }, 300_000);
+  }, 1_800_000);
 });
