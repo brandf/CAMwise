@@ -123,16 +123,26 @@ beforeAll(async () => {
     const x0 = s.x0 ?? -5, x1 = s.x1 ?? 165;
     const zFace = edge === "top" ? 19 : -1;
     const zApex = edge === "top" ? 18 - depth : depth;
+    // Extend the walls 1 mm past the opening face along
+    // their slope, so the opening at the face measures
+    // exactly halfL/halfR (a vertical extension would
+    // steepen the wall and narrow the opening).
+    const extL = fh > 0
+      ? halfL + (halfL - fh) / depth
+      : halfL * (depth + 1) / depth;
+    const extR = fh > 0
+      ? halfR + (halfR - fh) / depth
+      : halfR * (depth + 1) / depth;
     const pts = fh > 0
       ? [
-          { x: x0, y: cy - halfL, z: zFace },
-          { x: x0, y: cy + halfR, z: zFace },
+          { x: x0, y: cy - extL, z: zFace },
+          { x: x0, y: cy + extR, z: zFace },
           { x: x0, y: cy + fh, z: zApex },
           { x: x0, y: cy - fh, z: zApex },
         ]
       : [
-          { x: x0, y: cy - halfL, z: zFace },
-          { x: x0, y: cy + halfR, z: zFace },
+          { x: x0, y: cy - extL, z: zFace },
+          { x: x0, y: cy + extR, z: zFace },
           { x: x0, y: cy, z: zApex },
         ];
     const face = raw.makeFace(raw.makeWire(
@@ -142,7 +152,7 @@ beforeAll(async () => {
   };
   const vCutY = (): ShapeHandle => {
     const pts = [
-      { x: 65, y: -5, z: 19 }, { x: 95, y: -5, z: 19 },
+      { x: 64, y: -5, z: 19 }, { x: 96, y: -5, z: 19 },
       { x: 80, y: -5, z: 3 },
     ];
     const face = raw.makeFace(raw.makeWire(
@@ -173,7 +183,7 @@ beforeAll(async () => {
     edgeClose: () => cutAll([vCutX({ cy: 16 })]),
     // Controls: shallow V engraving / fluting channel /
     // dado groove / top-edge chamfer / plain pocket.
-    shallowV: () => cutAll([vCutX({ depth: 4, half: 4, x0: 25, x1: 135 })]),
+    shallowV: () => cutAll([vCutX({ depth: 2, half: 2, x0: 25, x1: 135 })]),
     fluting: () => {
       const cylX = raw.translate(
         raw.rotate(raw.makeCylinder(6, 70),
@@ -471,7 +481,7 @@ describe("fold V-groove detection (v428foldvgroove)", () => {
     ).toEqual([]);
     const eng = await classify("shallowV", {
       ...FLY,
-      engraving: { fly: true, vbit_angle_deg: 90, vbit_dia_mm: 12 },
+      engraving: { fly: true, vbit_angle_deg: 90, vbit_dia_mm: 8 },
     });
     expect(fvLayers(eng.man)).toEqual([]);
     expect(
@@ -559,7 +569,7 @@ describe("fold V-groove e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "260x140x18",
+      "300x190x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

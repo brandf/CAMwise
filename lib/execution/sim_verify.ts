@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3240,6 +3240,106 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.fit
                 ? `; pin fit dia clearance ${rec.fit.dia_clearance_mm} mm depth clearance ${rec.fit.depth_clearance_mm} mm measured against recorded pin D${rec.fit.pin_dia_mm} length ${rec.fit.pin_length_mm} mm`
                 : "; pin fit unmeasured");
+          }
+        } else if (op === "foldvgroove") {
+          // Flown fold V-groove (v428foldvgroove): the
+          // intended V volume is declared in sim_validate
+          // from the validated record — never the moves.
+          // Here the recorded V-bit is checked against
+          // the toolpaths, apex probes must read cleared
+          // to the apex floor (the hinge skin below it
+          // stays), and probes just outside the opening
+          // band must still read the opening face. A
+          // missing/hostile record or wrong tool
+          // (ball-nose/endmill substituted) fails by name.
+          const rec = jl.foldvgroove;
+          const fvEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "v-bit";
+          });
+          const tool = fvEntry ? tools.get(fvEntry.tool_id) : undefined;
+          if (jl.foldvgroove_hostile || !rec) {
+            fail("foldvgroove_record_missing",
+              `foldvgroove layer ${jl.layer}: ${jl.foldvgroove_hostile ?? "no usable est.foldvgroove record"} — refusing to declare a guessed fold groove; re-plan from the STEP`);
+          } else if (!fvEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01 ||
+              typeof tool.angleDeg !== "number" ||
+              Math.abs(tool.angleDeg - rec.tool_angle_deg) > 0.01) {
+            fail("foldvgroove_tool_mismatch",
+              `layer ${jl.layer} foldvgroove record names a V-bit ${rec.tool_angle_deg} deg dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm angle ${tool.angleDeg}` : "no matching V-bit tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose/endmill never substituted)`);
+          } else {
+            const zOpening = fvEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const [sx, sy] = rec.start_mm;
+            const [ex, ey] = rec.end_mm;
+            const len = Math.max(rec.span_mm, 1e-9);
+            const ux = (ex - sx) / len, uy = (ey - sy) / len;
+            const nx = -uy, ny = ux;
+            for (const t of [0.25, 0.5, 0.75]) {
+              const p = { x: sx + t * (ex - sx), y: sy + t * (ey - sy) };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected apex floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: the V surface zFloor +
+            // depth - depthAt(d) at apex distance d
+            // (exactly the validated record, never the
+            // moves) — a traverse cutting a wall or the
+            // hinge skin reads gouge against it.
+            {
+              const halfW = rec.width_mm / 2;
+              const i0 = Math.max(0, Math.floor(
+                (Math.min(sx, ex) - halfW - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (Math.max(sx, ex) + halfW + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (Math.min(sy, ey) - halfW - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (Math.max(sy, ey) + halfW + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  const d = foldvgrooveApexDistanceMm(rec, cx, cy);
+                  if (d > halfW) continue;
+                  const surf = zFloor + rec.depth_mm -
+                    foldvgrooveDepthAtMm(rec, d);
+                  const idx = j * grid.nx + i;
+                  if (surf < F[idx]!) F[idx] = surf;
+                }
+              }
+            }
+            const wallOff = rec.width_mm / 2 + 1;
+            for (const sign of [1, -1]) {
+              const p = {
+                x: sx + 0.5 * (ex - sx) + sign * wallOff * nx,
+                y: sy + 0.5 * (ey - sy) + sign * wallOff * ny,
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            res.note =
+              `foldvgroove: apex (${sx},${sy})-(${ex},${ey}) ends ${rec.start_form}/${rec.end_form} ` +
+              `span ${rec.span_mm} mm width ${rec.width_mm} mm ` +
+              `depth ${rec.depth_mm} mm included angle ${rec.included_angle_deg} deg ` +
+              `thickness ${rec.thickness_mm} mm hinge skin ${rec.skin_mm} mm declared exactly from the ` +
+              `validated record; groove walls and hinge skin preserved in sim stock` +
+              (rec.fold_angle_deg !== undefined
+                ? `; fold clearance ${rec.fold_clearance_deg} deg measured against recorded fold angle ${rec.fold_angle_deg} deg`
+                : "; fold clearance unmeasured");
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

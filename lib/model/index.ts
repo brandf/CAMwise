@@ -22,6 +22,7 @@ export * from "./pocket_screw.ts";
 export * from "./hinge_cup.ts";
 export * from "./cam_lock.ts";
 export * from "./shelf_pin.ts";
+export * from "./fold_vgroove.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

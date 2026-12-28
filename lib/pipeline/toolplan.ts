@@ -85,6 +85,7 @@ import {
   validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels,
   validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels,
   validateShelfPinRecord, shelfpinStepdownLevels,
+  validateFoldVgrooveRecord, foldvgrooveStepdownLevels,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -22715,7 +22716,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22946,7 +22947,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "hingecup" || e.operation === "camlock" || e.operation === "shelfpin" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "hingecup" || e.operation === "camlock" || e.operation === "shelfpin" || e.operation === "foldvgroove" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27729,6 +27730,33 @@ export function estFluting(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
  * stopped-end transverse passes; plunge/retract per
  * level. Only called from the dado branch, record
  * validated. */
+/** Fold V-groove cutting-time estimate
+ * (v428foldvgroove): apex-line traverse at each
+ * stepdown level, plunge per level, retract. Only
+ * called from the foldvgroove branch, record
+ * validated. */
+export function estFoldvgroove(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.foldvgroove;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const span = rec?.span_mm ?? 0;
+  const levels = rec ? foldvgrooveStepdownLevels(rec).length : 1;
+  return (
+    levels * ((gap + depth) / plunge + span / feed) +
+    (gap + depth) / 50
+  );
+}
+
+/** Dado groove cutting-time estimate
+ * (v428dadoedge): contour + longitudinal passes
+ * across the measured width (exact-width = one
+ * centreline pass) at each stepdown level, plus
+ * stopped-end transverse passes; plunge/retract per
+ * level. Only called from the dado branch, record
+ * validated. */
 export function estDado(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   L = guardedDescriptorLayer(L);
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
@@ -28968,6 +28996,19 @@ export function planTools(
     const checked = validateShelfPinRecord(L.est.shelfpin);
     if ("error" in checked) {
       return { plans: [], error: `shelfpin layer ${L.layer} names no usable shelfpin record (${checked.error}) — the measured shelf-pin row and recorded tool are part of the design` };
+    }
+  }
+
+  // Fold V-groove layers (v428foldvgroove): the
+  // measured groove + recorded V-bit are part of the
+  // design — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "foldvgroove") continue;
+    const checked = validateFoldVgrooveRecord(L.est.foldvgroove);
+    if ("error" in checked) {
+      return { plans: [], error: `foldvgroove layer ${L.layer} names no usable foldvgroove record (${checked.error}) — the measured fold groove and recorded V-bit are part of the design` };
     }
   }
 
@@ -30509,6 +30550,20 @@ export function planTools(
             `Shelf pin${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: ${rec.centres_mm.length} holes dia ${pyFormatFixed(rec.hole_dia_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm pitch ${pyFormatFixed(rec.pitch_mm, 2)} mm pitch dev ${pyFormatFixed(rec.pitch_dev_mm, 2)} mm straightness ${pyFormatFixed(rec.straightness_mm, 2)} mm edge distance ${pyFormatFixed(rec.edge_distance_mm, 2)} mm edge land ${pyFormatFixed(rec.edge_land_mm, 2)} mm; tool dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; exact-dia centre plunges at measured depth before profile, floor/wall surfaces preserved${rec.fit ? `; pin fit dia clearance ${pyFormatFixed(rec.fit.dia_clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.fit.depth_clearance_mm, 2)} mm measured against recorded pin D${pyFormatFixed(rec.fit.pin_dia_mm, 2)} length ${pyFormatFixed(rec.fit.pin_length_mm, 2)} mm` : "; pin fit unmeasured"}`,
             estMemo(`shelfpin|${li}|${tool.id}`, () => estShelfpin(L, tool, st)),
           ));
+        } else if (op === "foldvgroove") {
+          // The V-bit comes from the layer's est record
+          // (config/crib data the classifier recorded —
+          // never a planner guess, ball-nose/endmill
+          // never substituted). Rank 1.72: before profile.
+          const rec = e.foldvgroove!;
+          const tool = makeVBitPlanTool(
+            rec.tool_angle_deg, rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "v-bit",
+            `Fold V-groove${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: apex (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) span ${pyFormatFixed(rec.span_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm included angle ${pyFormatFixed(rec.included_angle_deg, 2)} deg thickness ${pyFormatFixed(rec.thickness_mm, 2)} mm hinge skin ${pyFormatFixed(rec.skin_mm, 2)} mm; V-bit ${pyFormatFixed(rec.tool_angle_deg, 2)} deg dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; apex-line stepdown traverses at measured depth before profile, groove walls and hinge skin preserved${rec.fold_angle_deg !== undefined ? `; fold clearance ${pyFormatFixed(rec.fold_clearance_deg!, 2)} deg measured against recorded fold angle ${pyFormatFixed(rec.fold_angle_deg, 2)} deg` : "; fold clearance unmeasured"}`,
+            estMemo(`foldvgroove|${li}|${tool.id}`, () => estFoldvgroove(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -31059,7 +31114,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "foldvgroove" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

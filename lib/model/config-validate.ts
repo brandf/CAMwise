@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -803,6 +803,7 @@ const POCKETSCREW_KEYS = new Set(["fly", "dia_mm", "screw_head_dia_mm", "screw_h
 const HINGECUP_KEYS = new Set(["fly", "dia_mm", "hinge_cup_dia_mm", "hinge_cup_depth_mm", "hinge_pilot_spacing_mm", "hinge_pilot_dia_mm"]);
 const CAMLOCK_KEYS = new Set(["fly", "dia_mm", "cam_dia_mm", "cam_depth_mm", "cam_bolt_dia_mm"]);
 const SHELFPIN_KEYS = new Set(["fly", "dia_mm", "pin_dia_mm", "pin_length_mm"]);
+const FOLDVGROOVE_KEYS = new Set(["fly", "vbit_angle_deg", "vbit_dia_mm", "angle_tolerance_deg", "fold_angle_deg"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -1966,6 +1967,65 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "foldvgroove") {
+      // Modeled fold V-groove fly (v428foldvgroove):
+      // opt-in only, sibling of engraving/shelfpin.
+      // false = off; an object must name fly true/false;
+      // a config V-bit names BOTH angle and diameter (a
+      // half-named bit invents tool data); fold_angle_deg
+      // is the optional recorded interior fold corner
+      // angle. Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: foldvgroove_invalid: 'foldvgroove' must be false or an object {fly, vbit_angle_deg?, vbit_dia_mm?, angle_tolerance_deg?, fold_angle_deg?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, FOLDVGROOVE_KEYS, new Set(["fly"]), `${where}: foldvgroove`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: foldvgroove_fly_invalid: 'foldvgroove.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const hasAngle = "vbit_angle_deg" in value;
+        const hasDia = "vbit_dia_mm" in value;
+        if (hasAngle !== hasDia) {
+          configFail(
+            `${where}: foldvgroove_vbit_incomplete: 'foldvgroove.vbit_angle_deg' and 'foldvgroove.vbit_dia_mm' must be named together (a half-named V-bit would invent tool data)`,
+          );
+        }
+        if (hasAngle) {
+          const a = value["vbit_angle_deg"];
+          if (!isNum(a) || a <= 0 || a >= 180) {
+            configFail(
+              `${where}: foldvgroove_vbit_angle_invalid: 'foldvgroove.vbit_angle_deg' must be a number in (0, 180), got ${JSON.stringify(a)}`,
+            );
+          }
+          const d = value["vbit_dia_mm"];
+          if (!isNum(d) || d <= 0 || d > 1000) {
+            configFail(
+              `${where}: foldvgroove_vbit_dia_invalid: 'foldvgroove.vbit_dia_mm' must be a number in (0, 1000], got ${JSON.stringify(d)}`,
+            );
+          }
+        }
+        if ("angle_tolerance_deg" in value) {
+          const t = value["angle_tolerance_deg"];
+          if (!isNum(t) || t <= 0 || t > 15) {
+            configFail(
+              `${where}: foldvgroove_angle_tolerance_invalid: 'foldvgroove.angle_tolerance_deg' must be a number in (0, 15], got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if ("fold_angle_deg" in value) {
+          const t = value["fold_angle_deg"];
+          if (!isNum(t) || t <= 0 || t >= 180) {
+            configFail(
+              `${where}: foldvgroove_fold_angle_invalid: 'foldvgroove.fold_angle_deg' must be a number in (0, 180) (the recorded interior fold corner angle), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -2934,6 +2994,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["shelfpin"] !== undefined) {
     config.shelfpin = validated["shelfpin"] as RunConfig["shelfpin"];
   }
+  if (validated["foldvgroove"] !== undefined) {
+    config.foldvgroove = validated["foldvgroove"] as RunConfig["foldvgroove"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3502,6 +3565,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.shelfpin.fly
   ) {
     base.shelfpin_fly = { ...prefs.shelfpin };
+  }
+  // Modeled fold V-groove fly (v428foldvgroove): same
+  // opt-in resolution as shelfpin — config file wins
+  // over preferences, absent carries no key.
+  const fileFoldvgroove = file?.foldvgroove;
+  if (fileFoldvgroove !== undefined) {
+    if (fileFoldvgroove !== false && fileFoldvgroove.fly) {
+      base.foldvgroove_fly = { ...fileFoldvgroove };
+    }
+  } else if (
+    prefs?.foldvgroove !== undefined &&
+    prefs.foldvgroove !== false &&
+    prefs.foldvgroove.fly
+  ) {
+    base.foldvgroove_fly = { ...prefs.foldvgroove };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

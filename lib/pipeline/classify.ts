@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -360,6 +360,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config shelfpin in classifySolids. */
   shelfpinFly?: ShelfpinFlyConfig | null;
+  /** Modeled fold V-groove fly (v428foldvgroove): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from config
+   * foldvgroove in classifySolids. */
+  foldvgrooveFly?: FoldvgrooveFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15550,6 +15555,529 @@ async function classifySolid(
             : pocketEdge
               ? `; after the host pocket, before the profile`
               : ``),
+      );
+    }
+  }
+
+  // ---- modeled fold/miter-fold V-groove
+  // (v428foldvgroove): opt-in only (config
+  // foldvgroove.fly=true; default off byte-identical).
+  // A fold groove is a straight deep V (paired slanted
+  // planar walls meeting at a sharp apex line, opening
+  // on a face, spanning the panel open through both
+  // profile edges) leaving a measured hinge skin the
+  // panel folds on. Census reads it as post-process
+  // chamfer entries only (top and bottom) — here the
+  // apex span/endpoints, opening width, depth, included
+  // angle, panel thickness, hinge skin and face are
+  // MEASURED from the solid faces and flown in apex-line
+  // stepdown traverses only with a recorded config/crib
+  // V-bit whose angle matches the included angle and
+  // whose dia reaches the opening width (tool data never
+  // invented, no silent substitution). Recorded
+  // fold_angle_deg measures fold clearance, else named
+  // unmeasured. A bottom groove flies only side-B in a
+  // ready flip. No tool / angle mismatch / dia too
+  // small / stopped or flat-floor partial / skin too
+  // thin or thick / asymmetric walls / merged grooves /
+  // neighbour or profile-edge land / fold interference
+  // are named foldvgroove_not_flown /
+  // foldvgroove_ambiguous with the binding reason +
+  // remedy and the census artifacts stand — never
+  // guessed. The deep sharp V + hinge skin distinguishes
+  // it from shallow V engraving/v-carve (claimed
+  // earlier, depth<=4), the concave fluting channel,
+  // the flat-floor dado and the one-sided chamfer: those
+  // keep their ownership, never double-flown.
+  interface FoldVgrooveDetection {
+    layerName: string;
+    record: FoldVgrooveRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const foldvgrooveDetections: FoldVgrooveDetection[] = [];
+  if (opts.foldvgrooveFly?.fly) {
+    const fvCfg = opts.foldvgrooveFly;
+    const fvTol = 0.06;
+    const fvAngleTol =
+      fvCfg.angle_tolerance_deg ?? FOLDVGROOVE_ANGLE_TOL_DEG;
+    const fvRemedy =
+      "remedy: record a matching V-bit (config " +
+      "foldvgroove.vbit_angle_deg + vbit_dia_mm, or a v-bit " +
+      "VB<angle>-<dia> in the tool crib — a ball-nose/endmill " +
+      "is never silently substituted), remodel the groove to " +
+      "the recorded bit/fold, move the groove/feature, or " +
+      "hand-cut the fold groove with a V-bit router after " +
+      "the CNC cut";
+    const r3f = (v: number) => pyRound(v, 3) + 0;
+    interface FvPlaneGroup { n: Vec3; faces: FaceRec[] }
+    const fvPlaneGroups = new Map<string, FvPlaneGroup>();
+    for (const info of nonprismInfo) {
+      if (info.kind !== "chamfer") continue;
+      const f = info.face;
+      if (engravingFaces.has(f)) continue;
+      const n = f.normal;
+      if (Math.abs(n.z) < 0.15 || Math.abs(n.z) > 0.98) continue;
+      const d = n.x * f.center.x + n.y * f.center.y + n.z * f.center.z;
+      const key = [n.x, n.y, n.z, d].map((v) => pyRound(v, 3)).join(",");
+      const g = fvPlaneGroups.get(key) ?? { n, faces: [] };
+      g.faces.push(f);
+      fvPlaneGroups.set(key, g);
+    }
+    const fvProj = (
+      face: FaceRec, ux: number, uy: number, vx: number, vy: number,
+    ): { along: [number, number]; across: [number, number] } => {
+      const pts = wireSamplePoints(kernel, face.outer);
+      let a0 = Infinity, a1 = -Infinity, c0 = Infinity, c1 = -Infinity;
+      for (const p of pts) {
+        const a = p.x * ux + p.y * uy;
+        const c = p.x * vx + p.y * vy;
+        a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+        c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+      }
+      return { along: [a0, a1], across: [c0, c1] };
+    };
+    interface FvCand {
+      groups: [FvPlaneGroup, FvPlaneGroup];
+      face: "top" | "bottom";
+      ux: number; uy: number; vx: number; vy: number;
+      centreAcross: number;
+      along: [number, number];
+      width: number; depth: number; included: number;
+      halfA: number; halfB: number; gap: number;
+      faces: FaceRec[];
+    }
+    const fvCands: FvCand[] = [];
+    const fvGroups = [...fvPlaneGroups.values()];
+    const thickness = zmax - zmin;
+    for (let i = 0; i < fvGroups.length; i++) {
+      for (let j = i + 1; j < fvGroups.length; j++) {
+        const A = fvGroups[i]!;
+        const B = fvGroups[j]!;
+        const na = A.n;
+        const nb = B.n;
+        if (Math.sign(na.z) !== Math.sign(nb.z)) continue;
+        const ha = Math.hypot(na.x, na.y);
+        const hb = Math.hypot(nb.x, nb.y);
+        if (ha < 0.15 || hb < 0.15) continue;
+        // Horizontal normals opposite: the two walls of
+        // one groove, not two same-side chamfers.
+        if ((na.x * nb.x + na.y * nb.y) / (ha * hb) > -0.98) continue;
+        const face: "top" | "bottom" = na.z > 0 ? "top" : "bottom";
+        const allFaces = [...A.faces, ...B.faces];
+        const zLo = Math.min(...allFaces.map((f) => f.bbox.zmin));
+        const zHi = Math.max(...allFaces.map((f) => f.bbox.zmax));
+        const depth = face === "top" ? zmax - zLo : zHi - zmin;
+        const atFace = face === "top"
+          ? Math.abs(zHi - zmax) <= fvTol
+          : Math.abs(zLo - zmin) <= fvTol;
+        if (!atFace || !(depth >= FOLDVGROOVE_MIN_DEPTH_MM - 0.01)) {
+          continue;
+        }
+        const vx = na.x / ha;
+        const vy = na.y / ha;
+        const ux = -vy;
+        const uy = vx;
+        const projA = A.faces.map((f) => fvProj(f, ux, uy, vx, vy));
+        const projB = B.faces.map((f) => fvProj(f, ux, uy, vx, vy));
+        const acrossA: [number, number] = [
+          Math.min(...projA.map((p) => p.across[0])),
+          Math.max(...projA.map((p) => p.across[1])),
+        ];
+        const acrossB: [number, number] = [
+          Math.min(...projB.map((p) => p.across[0])),
+          Math.max(...projB.map((p) => p.across[1])),
+        ];
+        const lo = Math.min(acrossA[0], acrossB[0]);
+        const hi = Math.max(acrossA[1], acrossB[1]);
+        const width = hi - lo;
+        if (!(width >= FOLDVGROOVE_MIN_WIDTH_MM - 0.01)) continue;
+        const innerA = acrossA[0] <= acrossB[0] ? acrossA[1] : acrossA[0];
+        const innerB = acrossA[0] <= acrossB[0] ? acrossB[0] : acrossB[1];
+        const gap = Math.abs(innerB - innerA);
+        if (gap > width / 2) continue;
+        const alongLo = Math.max(
+          Math.min(...projA.map((p) => p.along[0])),
+          Math.min(...projB.map((p) => p.along[0])),
+        );
+        const alongHi = Math.min(
+          Math.max(...projA.map((p) => p.along[1])),
+          Math.max(...projB.map((p) => p.along[1])),
+        );
+        if (!(alongHi - alongLo >= Math.max(20, width))) continue;
+        // Wall half-angle from the vertical apex axis:
+        // the normal's z/horizontal ratio is tan of it.
+        const halfA = Math.atan2(Math.abs(na.z), ha) * 180 / Math.PI;
+        const halfB = Math.atan2(Math.abs(nb.z), hb) * 180 / Math.PI;
+        fvCands.push({
+          groups: [A, B], face, ux, uy, vx, vy,
+          centreAcross: (lo + hi) / 2,
+          along: [alongLo, alongHi],
+          width: r3f(width), depth: r3f(depth),
+          included: r3f(halfA + halfB),
+          halfA, halfB, gap,
+          faces: allFaces,
+        });
+      }
+    }
+    // Sharpest apex adjacency pairs first: a merged
+    // pair's cross-pairing (flat-floor gap) never steals
+    // a wall from its true sharp groove.
+    fvCands.sort((a, b) => a.gap - b.gap);
+    const fvPaired = new Set<FvPlaneGroup>();
+    const fvChosen: FvCand[] = [];
+    for (const cand of fvCands) {
+      if (fvPaired.has(cand.groups[0]) || fvPaired.has(cand.groups[1])) {
+        continue;
+      }
+      fvPaired.add(cand.groups[0]);
+      fvPaired.add(cand.groups[1]);
+      fvChosen.push(cand);
+    }
+    const fvPtAt = (cand: FvCand, along: number): [number, number] => [
+      r3f(cand.ux * along + cand.vx * cand.centreAcross),
+      r3f(cand.uy * along + cand.vy * cand.centreAcross),
+    ];
+    const fvSegDist = (
+      start: [number, number], end: [number, number],
+      px: number, py: number,
+    ): number => foldvgrooveApexDistanceMm(
+      { start_mm: start, end_mm: end }, px, py);
+    const fvProfileSegDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (const sg of profileSegs) {
+        if (sg.kind !== "line") continue;
+        best = Math.min(best, fvSegDist(
+          [sg.p1.x, sg.p1.y], [sg.p2.x, sg.p2.y], px, py));
+      }
+      return best;
+    };
+    for (const cand of fvChosen) {
+      const { face, width, depth, included } = cand;
+      const halfW = width / 2;
+      const skin = r3f(thickness - depth);
+      // Canonical apex orientation: lexicographically
+      // smaller endpoint first, so the record/layer
+      // centre do not depend on wall-normal direction.
+      const fvEnds = [
+        fvPtAt(cand, cand.along[0]), fvPtAt(cand, cand.along[1]),
+      ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const start = fvEnds[0]!;
+      const end = fvEnds[1]!;
+      const span = r3f(Math.hypot(end[0] - start[0], end[1] - start[1]));
+      const measured =
+        `${face} fold V-groove apex (${fmt(start[0])},${fmt(start[1])})-` +
+        `(${fmt(end[0])},${fmt(end[1])}) span ${fmt(span)} mm width ` +
+        `${fmt(width)} mm depth ${fmt(depth)} mm included angle ` +
+        `${fmt(included)} deg thickness ${fmt(thickness)} mm hinge ` +
+        `skin ${fmt(skin)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `foldvgroove_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${fvRemedy}; the census profile/post-process artifacts ` +
+            `stand`,
+        );
+      };
+      const ambiguous = (why: string): void => {
+        flags.push(
+          `foldvgroove_ambiguous: ${measured} — ${why}; no ` +
+            `foldvgroove layer proposed (named, not guessed); ` +
+            `${fvRemedy}`,
+        );
+      };
+      if (Math.abs(cand.halfA - cand.halfB) > 2) {
+        ambiguous(
+          `asymmetric walls (wall half-angles ${fmt(cand.halfA)} / ` +
+            `${fmt(cand.halfB)} deg) — a fold hinge is a symmetric ` +
+            `V, one V-bit cannot form both walls`,
+        );
+        continue;
+      }
+      if (cand.gap > 0.08) {
+        ambiguous(
+          `flat floor ${fmt(cand.gap)} mm wide truncates the apex ` +
+            `— a truncated/flat-floor channel is pocket/v-carve ` +
+            `geometry, not a sharp fold hinge`,
+        );
+        continue;
+      }
+      if (skin < FOLDVGROOVE_MIN_SKIN_MM - 0.01) {
+        notFlown(
+          `hinge skin ${fmt(skin)} mm is too thin (below the ` +
+            `${FOLDVGROOVE_MIN_SKIN_MM} mm minimum) — the groove ` +
+            `would cut through the hinge skin instead of folding ` +
+            `on it`,
+        );
+        continue;
+      }
+      if (skin > FOLDVGROOVE_MAX_SKIN_MM + 0.01) {
+        ambiguous(
+          `hinge skin ${fmt(skin)} mm is too thick to fold (above ` +
+            `the ${FOLDVGROOVE_MAX_SKIN_MM} mm maximum) — the ` +
+            `remaining web will not fold on the groove line, a ` +
+            `deep decorative V rather than a fold hinge`,
+        );
+        continue;
+      }
+      if (included < FOLDVGROOVE_MIN_ANGLE_DEG - 0.01 ||
+          included > FOLDVGROOVE_MAX_ANGLE_DEG + 0.01) {
+        ambiguous(
+          `included angle ${fmt(included)} deg is outside the fold ` +
+            `class ${FOLDVGROOVE_MIN_ANGLE_DEG}-` +
+            `${FOLDVGROOVE_MAX_ANGLE_DEG} deg`,
+        );
+        continue;
+      }
+      // A fold line spans the panel: both apex ends open
+      // through the profile edge. A stopped end is a
+      // flat end wall the cone cannot form.
+      const startOpen = fvProfileSegDist(start[0], start[1]) <= 0.2;
+      const endOpen = fvProfileSegDist(end[0], end[1]) <= 0.2;
+      if (!startOpen || !endOpen) {
+        notFlown(
+          `${!startOpen && !endOpen ? "both ends are" : "one end is"} ` +
+            `stopped/flat inside the profile (start open ` +
+            `${startOpen}, end open ${endOpen}) — a V-bit cone ` +
+            `cannot form a flat end wall and a fold line must ` +
+            `span the panel open through both profile edges`,
+        );
+        continue;
+      }
+      // Merged grooves: land between opening bands below
+      // the minimum (measured against every other chosen
+      // candidate on the same face, flown or not).
+      const merged = fvChosen.find((o) => {
+        if (o === cand || o.face !== face || o.gap > 0.08) return false;
+        const oStart = fvPtAt(o, o.along[0]);
+        const oEnd = fvPtAt(o, o.along[1]);
+        const d = Math.min(
+          fvSegDist(start, end, oStart[0], oStart[1]),
+          fvSegDist(start, end, oEnd[0], oEnd[1]),
+          fvSegDist(oStart, oEnd, start[0], start[1]),
+          fvSegDist(oStart, oEnd, end[0], end[1]),
+        );
+        return d < halfW + o.width / 2 + FOLDVGROOVE_MIN_LAND_MM - 0.01;
+      });
+      if (merged) {
+        ambiguous(
+          `merged grooves: the land to the neighbour fold groove ` +
+            `apex (${fmt(fvPtAt(merged, merged.along[0])[0])},` +
+            `${fmt(fvPtAt(merged, merged.along[0])[1])}) is below ` +
+            `the ${FOLDVGROOVE_MIN_LAND_MM} mm minimum — no land ` +
+            `stands between the opening bands`,
+        );
+        continue;
+      }
+      // Recorded tool: config V-bit wins, else a crib
+      // v-bit matching angle + dia (smallest dia that
+      // reaches); a non-matching recorded bit is carried
+      // into the validator so the refusal names the
+      // mismatch. A ball-nose/endmill never substitutes.
+      let fvTool: { angle: number; dia: number; source: string } | null =
+        null;
+      if (fvCfg.vbit_angle_deg !== undefined &&
+          fvCfg.vbit_dia_mm !== undefined) {
+        fvTool = {
+          angle: fvCfg.vbit_angle_deg, dia: fvCfg.vbit_dia_mm,
+          source: "config V-bit",
+        };
+      } else {
+        const cribVb = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "v-bit" &&
+            typeof t.angle_deg === "number")
+          .sort((a, b) => a.dia_mm - b.dia_mm ||
+            a.id.localeCompare(b.id));
+        const match = cribVb.find((t) =>
+          Math.abs(t.angle_deg! - included) <= fvAngleTol + 0.01 &&
+          t.dia_mm >= width - 0.05);
+        const chosen = match ?? cribVb[0];
+        if (chosen) {
+          fvTool = {
+            angle: chosen.angle_deg!, dia: chosen.dia_mm,
+            source: `tool crib ${chosen.id}`,
+          };
+        }
+      }
+      if (!fvTool) {
+        const other = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose" || t.kind === "endmill");
+        notFlown(
+          "no recorded V-bit: config names no vbit_angle_deg/" +
+            "vbit_dia_mm and the tool crib records no v-bit" +
+            (other
+              ? " (a crib ball-nose/endmill is recorded but is " +
+                "never silently substituted for a V-bit)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: FoldVgrooveRecord = {
+        start_mm: start,
+        end_mm: end,
+        start_form: "open",
+        end_form: "open",
+        span_mm: span,
+        width_mm: width,
+        depth_mm: depth,
+        included_angle_deg: included,
+        thickness_mm: r3f(thickness),
+        skin_mm: skin,
+        tool_angle_deg: fvTool.angle,
+        tool_dia_mm: fvTool.dia,
+        tool_source: fvTool.source,
+        angle_tolerance_deg: fvAngleTol,
+        ...(fvCfg.fold_angle_deg !== undefined
+          ? {
+              fold_angle_deg: fvCfg.fold_angle_deg,
+              fold_clearance_deg: r3f(fvCfg.fold_angle_deg - included),
+            }
+          : {}),
+        ...(face === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: r3f(zmin) }
+          : {}),
+      };
+      const validated = validateFoldVgrooveRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        fvSegDist(start, end, h.cx, h.cy) <
+          halfW + h.dia / 2 + FOLDVGROOVE_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the groove opening is below ` +
+            `${FOLDVGROOVE_MIN_LAND_MM} mm (apex distance ` +
+            `${fmt(fvSegDist(start, end, neighbourHole.cx, neighbourHole.cy))} mm) — ` +
+            `the apex traverse would break into the neighbour`,
+        );
+        continue;
+      }
+      // Profile-edge land: opening band long edges to
+      // profile segments that do not cross the band (the
+      // crossing end edges are the open ends themselves).
+      {
+        const bandPt = (along: number, perp: number): Pt => ({
+          x: cand.ux * along + cand.vx * (cand.centreAcross + perp),
+          y: cand.uy * along + cand.vy * (cand.centreAcross + perp),
+        });
+        const bandCorners = [
+          bandPt(cand.along[0], -halfW), bandPt(cand.along[1], -halfW),
+          bandPt(cand.along[1], halfW), bandPt(cand.along[0], halfW),
+        ];
+        const ptSeg = (
+          px: number, py: number,
+          ax: number, ay: number, bx: number, by: number,
+        ): number => fvSegDist([ax, ay], [bx, by], px, py);
+        const segSeg = (
+          a: Pt, b: Pt, c: Pt, d: Pt,
+        ): number => Math.min(
+          ptSeg(a.x, a.y, c.x, c.y, d.x, d.y),
+          ptSeg(b.x, b.y, c.x, c.y, d.x, d.y),
+          ptSeg(c.x, c.y, a.x, a.y, b.x, b.y),
+          ptSeg(d.x, d.y, a.x, a.y, b.x, b.y),
+        );
+        let edgeClear = Infinity;
+        for (const sg of profileSegs) {
+          if (sg.kind !== "line") continue;
+          // Skip profile segments crossing the band
+          // rectangle (the open-end edges).
+          const mid = {
+            x: (sg.p1.x + sg.p2.x) / 2, y: (sg.p1.y + sg.p2.y) / 2,
+          };
+          const crosses = [sg.p1, sg.p2, mid].some((p) =>
+            fvSegDist(start, end, p.x, p.y) <= halfW + 0.15 &&
+            Math.abs((p.x - start[0]) * cand.ux +
+              (p.y - start[1]) * cand.uy) <= span + 0.15 &&
+            Math.abs((p.x - end[0]) * cand.ux +
+              (p.y - end[1]) * cand.uy) <= span + 0.15);
+          const segLen = Math.hypot(
+            sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+          const sampledCross = crosses || Array.from(
+            { length: Math.max(2, Math.ceil(segLen / 2)) },
+            (_, i) => {
+              const t = i / Math.max(1, Math.ceil(segLen / 2));
+              return {
+                x: sg.p1.x + t * (sg.p2.x - sg.p1.x),
+                y: sg.p1.y + t * (sg.p2.y - sg.p1.y),
+              };
+            },
+          ).some((p) =>
+            fvSegDist(start, end, p.x, p.y) <= halfW + 0.15);
+          if (sampledCross) continue;
+          edgeClear = Math.min(
+            edgeClear,
+            segSeg(bandCorners[0]!, bandCorners[1]!, sg.p1, sg.p2),
+            segSeg(bandCorners[3]!, bandCorners[2]!, sg.p1, sg.p2),
+          );
+        }
+        if (edgeClear < FOLDVGROOVE_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge clearance ${fmt(edgeClear)} mm is below ` +
+              `${FOLDVGROOVE_MIN_LAND_MM} mm — the groove opening ` +
+              `would break out of the part edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Opening band outline about the apex line.
+      const bandPt = (along: number, perp: number): Pt => ({
+        x: r3f(cand.ux * along + cand.vx * (cand.centreAcross + perp)),
+        y: r3f(cand.uy * along + cand.vy * (cand.centreAcross + perp)),
+      });
+      const poly: Pt[] = [
+        bandPt(cand.along[0], -halfW), bandPt(cand.along[1], -halfW),
+        bandPt(cand.along[1], halfW), bandPt(cand.along[0], halfW),
+      ];
+      const segs: ClassSeg[] = poly.map((p, i) => ({
+        kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+      }));
+      const fvBase =
+        `FOLDVGROOVE${face === "bottom" ? "_SIDE_B" : ""}` +
+        `_A${fmt(included)}_L${fmt(span)}`;
+      const fvSame = foldvgrooveDetections.filter(
+        (d) => d.layerName === fvBase ||
+          d.layerName.startsWith(`${fvBase}_`)).length;
+      const layerName = fvSame === 0 ? fvBase : `${fvBase}_${fvSame + 1}`;
+      const grooveBbox: [number, number, number, number] = [
+        Math.min(...poly.map((p) => p.x)),
+        Math.min(...poly.map((p) => p.y)),
+        Math.max(...poly.map((p) => p.x)),
+        Math.max(...poly.map((p) => p.y)),
+      ];
+      // Consume the census artifacts the flown groove
+      // explains: the wall chamfer non-prismatic entries
+      // (post-process plan reads them later).
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      foldvgrooveDetections.push({
+        layerName, record, segs, poly, bbox: grooveBbox,
+      });
+      flags.push(
+        `foldvgroove_detected: ${layerName} ${measured} — flies ` +
+          `apex-line stepdown traverses at depth ${fmt(depth)} mm ` +
+          `with the recorded V-bit ${fmt(fvTool.angle)} deg dia ` +
+          `${fmt(fvTool.dia)} mm from ${fvTool.source} before the ` +
+          `profile, groove walls and hinge skin ${fmt(skin)} mm ` +
+          `preserved; ` +
+          (record.fold_angle_deg !== undefined
+            ? `fold clearance ${fmt(record.fold_clearance_deg!)} deg ` +
+              `measured against recorded fold angle ` +
+              `${fmt(record.fold_angle_deg)} deg`
+            : `fold clearance unmeasured (no recorded ` +
+              `fold_angle_deg)`) +
+          (face === "bottom"
+            ? `; bottom fold groove flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
       );
     }
   }
@@ -33847,6 +34375,17 @@ async function classifySolid(
           det.record.width_mm / 2 + 0.06))) {
       continue;
     }
+    // Fold V-groove opening (v428foldvgroove): a top
+    // inner wire lying wholly within a flown groove's
+    // opening band is the groove opening, not a through
+    // slot — consumed by the FOLDVGROOVE layer.
+    if (foldvgrooveDetections.length && poly.every((q) =>
+      foldvgrooveDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        foldvgrooveApexDistanceMm(det.record, q.x, q.y) <=
+          det.record.width_mm / 2 + 0.06))) {
+      continue;
+    }
     // Dado opening (v428dadoedge): a top inner wire
     // lying wholly within a flown dado rectangle is
     // the groove opening, not a through slot.
@@ -33969,6 +34508,17 @@ async function classifySolid(
         (det.record.edge === "bottom" ||
           det.record.edge === "bottom_pocket_floor") &&
         flutingCentrelineDistanceMm(det.record, q.x, q.y) <=
+          det.record.width_mm / 2 + 0.06))) {
+      continue;
+    }
+    // Bottom fold V-groove opening (v428foldvgroove):
+    // a bottom inner wire wholly within a flown bottom
+    // groove's opening band is the groove opening,
+    // never a recovered through cut.
+    if (foldvgrooveDetections.length && poly.every((q) =>
+      foldvgrooveDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        foldvgrooveApexDistanceMm(det.record, q.x, q.y) <=
           det.record.width_mm / 2 + 0.06))) {
       continue;
     }
@@ -41264,6 +41814,44 @@ async function classifySolid(
     );
   }
 
+  // Fold V-groove layers (v428foldvgroove): opening
+  // band outline + apex start; the generator flies the
+  // recorded V-bit along the apex line in stepdown
+  // traverses at measured depth before the profile — a
+  // bottom layer mirrored in the side-B flip setup.
+  // Each groove is its own layer (the record carries
+  // absolute apex endpoints).
+  for (const det of foldvgrooveDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "foldvgroove",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: rec.start_mm,
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          foldvgroove: rec,
+        },
+      },
+    );
+  }
+
   // Dado layers (v428dadoedge): groove rectangle
   // outline + groove centre; the generator flies the
   // recorded endmill contour/passes at measured depth
@@ -43678,6 +44266,7 @@ export async function classifySolids(
     hingecupFly: opts.hingecupFly ?? config.hingecup_fly ?? null,
     camlockFly: opts.camlockFly ?? config.camlock_fly ?? null,
     shelfpinFly: opts.shelfpinFly ?? config.shelfpin_fly ?? null,
+    foldvgrooveFly: opts.foldvgrooveFly ?? config.foldvgroove_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

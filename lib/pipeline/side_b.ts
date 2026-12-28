@@ -110,6 +110,8 @@ import {
   camlockDiscDistanceMm,
   validateShelfPinRecord,
   shelfpinDiscDistanceMm,
+  validateFoldVgrooveRecord,
+  foldvgrooveApexDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -536,6 +538,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.camlock?.edge === "bottom") ||
       (l.operation === "shelfpin" &&
         l.est?.shelfpin?.edge === "bottom") ||
+      (l.operation === "foldvgroove" &&
+        l.est?.foldvgroove?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -600,6 +604,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "camlock"
                     : l.operation === "shelfpin"
                       ? "shelfpin"
+                    : l.operation === "foldvgroove"
+                      ? "foldvgroove"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -711,6 +717,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-bore the bottom cam lock after the CNC cut (the housing is never pocket-cleared from side A)"
             : kind === "shelfpin"
             ? "hand-drill the bottom shelf-pin row after the CNC cut (the row is never drilled from side A)"
+            : kind === "foldvgroove"
+            ? "hand-cut the bottom fold V-groove with a V-bit router after the CNC cut (the groove is never cut from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1881,6 +1889,53 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "foldvgroove") {
+        // Bottom fold V-groove (v428foldvgroove): the
+        // opening band about the apex line. A hostile
+        // record strips by name — never a guessed fold
+        // line. Registration mirrors the fluting branch;
+        // the tab band is severed only when the hinge
+        // skin is thinner than the tab bridge (the skin
+        // itself is the bridge at the groove exits).
+        const checked = validateFoldVgrooveRecord(l.est?.foldvgroove);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the foldvgroove record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed fold groove; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        const halfW = rec.width_mm / 2;
+        extent = halfW;
+        extentFrom = "the apex line (opening band)";
+        hole = sheet.registration_holes.find((h) =>
+          foldvgrooveApexDistanceMm(rec, h.x_mm, h.y_mm) <
+            halfW + h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the opening band reaches ${fmt(halfW)} mm from the apex line and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "fold traverse would cut into the dowel datum";
+        }
+        const tabThicksFv = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        if (tabThicksFv.length &&
+            rec.skin_mm < Math.min(...tabThicksFv) - 1e-9) {
+          tabWhy =
+            `fold hinge skin ${fmt(rec.skin_mm)} mm is thinner than the ` +
+            `${fmt(Math.min(...tabThicksFv))} mm tab bridge and the groove ` +
+            "opens through both profile edges — flying it before the " +
+            "side-B profile would sever the tabs holding the part";
+        }
       } else if (kind === "pocketscrew") {
         // Bottom pocket-screw (v428pocketscrew): the
         // stepped slot outline. A hostile record strips
@@ -3032,6 +3087,22 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.fit
               ? `; pin fit dia clearance ${fmt(rec.fit.dia_clearance_mm)} mm depth clearance ${fmt(rec.fit.depth_clearance_mm)} mm measured`
               : "; pin fit unmeasured"),
+        );
+      } else if (kind === "foldvgroove") {
+        const rec = l.est.foldvgroove!;
+        flagOnce(
+          `[${l.part}] SIDE-B FOLDVGROOVE FLOWN: bottom fold V-groove ` +
+            `apex (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) span ` +
+            `${fmt(rec.span_mm)} mm width ${fmt(rec.width_mm)} mm ` +
+            `depth ${fmt(rec.depth_mm)} mm included angle ` +
+            `${fmt(rec.included_angle_deg)} deg hinge skin ` +
+            `${fmt(rec.skin_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "groove walls and hinge skin preserved" +
+            (rec.fold_angle_deg !== undefined
+              ? `; fold clearance ${fmt(rec.fold_clearance_deg ?? 0)} deg measured`
+              : "; fold clearance unmeasured"),
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -4805,7 +4876,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

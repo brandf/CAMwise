@@ -42,6 +42,7 @@ import type { PocketScrewRecord } from "./pocket_screw.ts";
 import type { HingeCupRecord } from "./hinge_cup.ts";
 import type { CamLockRecord } from "./cam_lock.ts";
 import type { ShelfPinRecord } from "./shelf_pin.ts";
+import type { FoldVgrooveRecord } from "./fold_vgroove.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -365,7 +366,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "foldvgroove" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2985,6 +2986,17 @@ export interface LayerEstimate {
    * loops are the hole circles; centres are the hole
    * centres. Absent elsewhere. */
   shelfpin?: ShelfPinRecord;
+  /** Modeled fold V-groove (v428foldvgroove): present
+   * only on a FOLDVGROOVE layer the opt-in classifier
+   * emitted — measured apex span/endpoints, opening
+   * width/depth, included angle, thickness, hinge
+   * skin, fold clearance (when measured) and the
+   * recorded config/crib V-bit (never invented); a
+   * bottom record carries edge="bottom" +
+   * opening_z_mm and flies only side-B. The layer loop
+   * is the opening band; centre is the apex start.
+   * Absent elsewhere. */
+  foldvgroove?: FoldVgrooveRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

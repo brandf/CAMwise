@@ -495,6 +495,34 @@ export interface ShelfpinFlyConfig {
   pin_length_mm?: number;
 }
 
+/** Modeled fold/miter-fold V-groove fly
+ * (v428foldvgroove): opt-in only — absent/false =
+ * prior classification byte-identical (the paired
+ * slanted walls read as post-process chamfers, groove
+ * angle/depth/apex/hinge skin unmeasured). fly=true
+ * asks the classifier to measure the modeled fold
+ * groove (apex span/endpoints, opening width, depth,
+ * included angle, thickness, remaining hinge skin,
+ * face) from the solid and fly it before profile with
+ * a recorded V-bit whose angle matches the included
+ * angle within angle_tolerance_deg (default 2) and
+ * whose dia reaches the opening width: name it here
+ * (vbit_angle_deg + vbit_dia_mm together) or record a
+ * v-bit in the tool crib. Optional fold_angle_deg
+ * records the desired interior fold corner angle so
+ * fold clearance (fold angle - included angle) is
+ * measured; absent, fold clearance is named
+ * unmeasured. Tool/fold data is NEVER invented;
+ * interference / no matching tool names
+ * foldvgroove_not_flown and census artifacts stand. */
+export interface FoldvgrooveFlyConfig {
+  fly: boolean;
+  vbit_angle_deg?: number;
+  vbit_dia_mm?: number;
+  angle_tolerance_deg?: number;
+  fold_angle_deg?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1261,6 +1289,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies with
    * a config/crib exact-dia tool. */
   shelfpin?: ShelfpinFlyConfig | false;
+  /** Modeled fold V-groove fly opt-in
+   * (v428foldvgroove): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib V-bit. */
+  foldvgroove?: FoldvgrooveFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1615,6 +1648,10 @@ export interface RunConfig {
   /** Modeled shelf-pin fly opt-in (v428shelfpin),
    * same shape as Preferences.shelfpin. */
   shelfpin?: ShelfpinFlyConfig | false;
+  /** Modeled fold V-groove fly opt-in
+   * (v428foldvgroove), same shape as
+   * Preferences.foldvgroove. */
+  foldvgroove?: FoldvgrooveFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1836,6 +1873,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   shelfpin_fly?: ShelfpinFlyConfig;
+  /** Modeled fold V-groove fly (v428foldvgroove):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  foldvgroove_fly?: FoldvgrooveFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
