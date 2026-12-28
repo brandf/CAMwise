@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -805,6 +805,7 @@ const CAVETTO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_heig
 const TONGUEGROOVE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"]);
 const FINGERJOINT_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pitch_mm", "pin_centre_offset_mm", "socket_centre_offset_mm"]);
 const HALFLAP_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "lower_thickness_mm", "upper_thickness_mm", "lower_length_mm", "upper_length_mm"]);
+const RABBET_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "top_remaining_mm", "bottom_remaining_mm", "top_width_mm", "bottom_width_mm"]);
 const BRIDLE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tenon_thickness_mm", "mortise_width_mm", "tenon_length_mm", "mortise_depth_mm", "tenon_segment_mm", "mortise_segment_mm", "corner_radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
@@ -2243,6 +2244,58 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "rabbet") {
+      // Modeled rabbet joint fly
+      // (v428rabbetedge): opt-in only. false =
+      // off; an object must name fly true/false; a
+      // config rabbet bit set names dia + profile
+      // height + top/bottom thickness + top/bottom
+      // length together (a half-named bit set would
+      // invent tool data; a halflap/tonguegroove/fingerjoint/
+      // scotia/cove/bead/core-box dia is not a
+      // rabbet bit set — never silently substituted).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: rabbet_invalid: 'rabbet' must be false or an object {fly, dia_mm?, profile_height_mm?, top_remaining_mm?, bottom_remaining_mm?, top_width_mm?, bottom_width_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, RABBET_KEYS, new Set(["fly"]), `${where}: rabbet`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: rabbet_fly_invalid: 'rabbet.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_height_mm",
+          "top_remaining_mm", "bottom_remaining_mm",
+          "top_width_mm", "bottom_width_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: rabbet_tool_incomplete: 'rabbet.dia_mm', 'profile_height_mm', 'top_remaining_mm', 'bottom_remaining_mm', 'top_width_mm' and 'bottom_width_mm' must be named together (a half-named rabbet bit set would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: rabbet_tool_invalid: 'rabbet.${k}' must be a number in (0, 1000] (the recorded rabbet bit set), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (value["dia_mm"] as number) / 2 <=
+              Math.max(value["top_width_mm"] as number,
+                value["bottom_width_mm"] as number)) {
+          configFail(
+            `${where}: rabbet_tool_invalid: rabbet bit dia ${value["dia_mm"]} mm leaves no bearing radius against top width ${value["top_width_mm"]} mm / bottom width ${value["bottom_width_mm"]} mm — record the real bit set`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "bridle") {
       // Modeled bridle joint fly
       // (v428bridleedge): opt-in only. false =
@@ -2572,6 +2625,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["halflap"] !== undefined) {
     config.halflap =
       validated["halflap"] as RunConfig["halflap"];
+  }
+  if (validated["rabbet"] !== undefined) {
+    config.rabbet =
+      validated["rabbet"] as RunConfig["rabbet"];
   }
   if (validated["bridle"] !== undefined) {
     config.bridle =
@@ -3146,6 +3203,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.halflap.fly
   ) {
     base.halflap_fly = { ...prefs.halflap };
+  }
+  // Modeled rabbet joint fly (v428rabbetedge):
+  // same opt-in resolution as fingerjoint — config
+  // file wins over preferences, absent no key.
+  const fileRabbet = file?.rabbet;
+  if (fileRabbet !== undefined) {
+    if (fileRabbet !== false && fileRabbet.fly) {
+      base.rabbet_fly = { ...fileRabbet };
+    }
+  } else if (
+    prefs?.rabbet !== undefined &&
+    prefs.rabbet !== false &&
+    prefs.rabbet.fly
+  ) {
+    base.rabbet_fly = { ...prefs.rabbet };
   }
   // Modeled bridle joint fly (v428bridleedge):
   // same opt-in resolution as halflap — config

@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, validateRabbetEdgeRecord, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, RabbetEdgeRecord, BridleEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -393,6 +393,17 @@ export type JobLayerGeometry = {
   /** Present-but-hostile halflap record: the sim
    * fails the layer by this name, never guesses. */
   halflap_hostile?: string;
+  /** Modeled rabbet edge (v428rabbetedge): the
+   * validated measured record on a rabbet layer,
+   * span endpoints + outward normal mirrored into
+   * the flipped frame for an bottom rabbet on
+   * side B. The sim declares exactly the depth
+   * waste volume as intended removal; step-floor/shoulder
+   * stay intended. */
+  rabbet?: RabbetEdgeRecord;
+  /** Present-but-hostile rabbet record: the sim
+   * fails the layer by this name, never guesses. */
+  rabbet_hostile?: string;
   /** Modeled bridle segment (v428bridleedge): the
    * validated measured record on a bridle layer,
    * span endpoints + outward normal mirrored into
@@ -690,7 +701,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "bridle") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "rabbet" || jl.operation === "bridle") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -780,6 +791,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       tonguegroove?: unknown;
       fingerjoint?: unknown;
       halflap?: unknown;
+      rabbet?: unknown;
       bridle?: unknown;
       roundover?: {
         radius_mm?: unknown; ball_dia_mm?: unknown;
@@ -2381,6 +2393,61 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         halflapRec = checked.record;
       }
     }
+    // Rabbet validation (v428rabbetedge): same form as
+    // fluting above — shared record validation plus
+    // layer depths, edge/setup pairing, bottom record
+    // mirrored into the flipped frame; hostile stands
+    // as rabbet_hostile so the sim fails by name.
+    let rabbetRec: RabbetEdgeRecord | undefined;
+    let rabbetHostile: string | undefined;
+    if (jl.operation === "rabbet") {
+      const checked = validateRabbetEdgeRecord(est?.rabbet);
+      if ("error" in checked) {
+        rabbetHostile = `rabbet_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.height_mm) > 0.01) {
+        rabbetHostile =
+          `rabbet_record_missing: rabbet layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `profile height ${checked.record.height_mm} mm — refusing to ` +
+          "declare a guessed rabbet joint profile";
+      } else if ((checked.record.edge === "bottom") !== (side === "B")) {
+        rabbetHostile =
+          `rabbet_record_missing: rabbet layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom bottom rabbet flies only in the ` +
+          "side-B flip setup and a top edge only from side A; " +
+          "refusing to declare a rabbet joint profile in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        rabbetHostile =
+          "rabbet_record_missing: bottom bottom rabbet layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        const startM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0],
+          checked.record.start_mm[1],
+        );
+        const tipM = mirrorPoint(
+          sheetPlan,
+          checked.record.start_mm[0] + checked.record.normal_mm[0],
+          checked.record.start_mm[1] + checked.record.normal_mm[1],
+        );
+        rabbetRec = {
+          ...checked.record,
+          start_mm: startM,
+          end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.end_mm[0],
+            checked.record.end_mm[1],
+          ),
+          normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+        };
+      } else {
+        rabbetRec = checked.record;
+      }
+    }
     // Bridle validation (v428bridleedge): same form as
     // fluting above — shared record validation plus
     // layer depths, edge/setup pairing, bottom record
@@ -2512,6 +2579,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(fingerjointHostile ? { fingerjoint_hostile: fingerjointHostile } : {}),
       ...(halflapRec ? { halflap: halflapRec } : {}),
       ...(halflapHostile ? { halflap_hostile: halflapHostile } : {}),
+      ...(rabbetRec ? { rabbet: rabbetRec } : {}),
+      ...(rabbetHostile ? { rabbet_hostile: rabbetHostile } : {}),
       ...(bridleRec ? { bridle: bridleRec } : {}),
       ...(bridleHostile ? { bridle_hostile: bridleHostile } : {}),
       ...(surface !== undefined ? { surface } : {}),

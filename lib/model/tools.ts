@@ -84,12 +84,17 @@ import {
   type HalflapEdgeRecord,
 } from "./halflap_edge.ts";
 import {
+  rabbetOffsetAtHeightMm,
+  rabbetUpperHeightAtOffsetMm,
+  type RabbetEdgeRecord,
+} from "./rabbet_edge.ts";
+import {
   bridleInVoidBandMm,
   bridleUpperHeightAtOffsetMm,
   type BridleEdgeRecord,
 } from "./bridle_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -126,6 +131,7 @@ export interface ToolProfile {
   tonguegrooveShape?: TonguegrooveProfileShape;
   fingerjointShape?: FingerjointProfileShape;
   halflapShape?: HalflapProfileShape;
+  rabbetShape?: RabbetProfileShape;
   bridleShape?: BridleProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
@@ -143,7 +149,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -242,7 +248,7 @@ export interface PlanToolEntry {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | "tenon" | "mortise" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | "top" | "bottom" | "tenon" | "mortise" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -268,6 +274,14 @@ export interface PlanToolEntry {
   upper_thickness_mm?: number | null;
   lower_length_mm?: number | null;
   upper_length_mm?: number | null;
+  /** Rabbet bit-set form (v428rabbetedge):
+   * top/bottom remaining thickness + length of the
+   * measured edge; joint + profile_width/height
+   * carry the form. */
+  top_remaining_mm?: number | null;
+  bottom_remaining_mm?: number | null;
+  top_width_mm?: number | null;
+  bottom_width_mm?: number | null;
   /** Bridle bit-set form (v428bridleedge):
    * tenon/mortise thickness/width, length/depth,
    * segment widths of the measured (corner radius rides corner_radius_mm above)
@@ -1365,6 +1379,86 @@ export function makeHalflap(
   };
 }
 
+/** Rabbet bit set (v428rabbetedge): top bit /
+ * bottom bit = cutter disc over the depth waste
+ * band, bearing over the remaining band; the
+ * rotating envelope radius at height z above the
+ * tip plane is bearing radius (dia/2 - rabbet width)
+ * + profile offset(z): dia/2 inside the waste band
+ * (disc reaches the shoulder), bearing outside it
+ * (shaft tangent at the wall outline preserves the
+ * remaining material); above the profile the shank continues at
+ * dia/2. heightAt is the step floor height; the sim
+ * removes exactly the validated waste interval
+ * from rabbetShape. The kind stays distinct from
+ * halflap/tonguegroove/fingerjoint/scotia/cove/bead/
+ * roundover/core-box: those bits are never silently
+ * substituted. Shape fields come from the validated
+ * measured record — never invented. */
+export interface RabbetProfileShape {
+  joint: "top" | "bottom";
+  profile_width_mm: number;
+  profile_height_mm: number;
+  remaining_thickness_mm: number;
+  depth_mm: number;
+  top_remaining_mm: number;
+  bottom_remaining_mm: number;
+  top_width_mm: number;
+  bottom_width_mm: number;
+}
+export function makeRabbet(
+  diameterMm: number, shape: RabbetProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  const bearing = R - shape.profile_width_mm;
+  if (!(bearing > 0) || !(shape.profile_height_mm > 0) ||
+      !(shape.remaining_thickness_mm > 0) ||
+      !(shape.depth_mm > 0) ||
+      !(shape.top_remaining_mm > 0) ||
+      !(shape.bottom_remaining_mm > 0) ||
+      !(shape.top_width_mm > 0) ||
+      !(shape.bottom_width_mm > 0)) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `rabbet bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm remaining thickness ` +
+      `${shape.remaining_thickness_mm} mm leaves no ` +
+      `positive bearing radius — record the real bit set`,
+    );
+  }
+  const rec: Pick<
+    RabbetEdgeRecord,
+    "joint" | "width_mm" | "height_mm" |
+    "remaining_thickness_mm" | "depth_mm"
+  > = {
+    joint: shape.joint,
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    remaining_thickness_mm: shape.remaining_thickness_mm,
+    depth_mm: shape.depth_mm,
+  };
+  return {
+    kind: "rabbet",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    rabbetShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z >= shape.profile_height_mm) return R;
+      return bearing + rabbetOffsetAtHeightMm(rec, z);
+    },
+    heightAt(r: number): number {
+      if (r <= bearing) return 0;
+      if (r >= R) return shape.profile_height_mm;
+      return rabbetUpperHeightAtOffsetMm(rec, r - bearing);
+    },
+  };
+}
+
 /** Bridle bit set (v428bridleedge): tenon bit =
  * paired cutter discs at the two cheek bands,
  * mortise bit = one disc at the channel band; the
@@ -1863,6 +1957,20 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
     );
     return pts;
   }
+  if (profile.kind === "rabbet" && profile.rabbetShape) {
+    const shape = profile.rabbetShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
   if (profile.kind === "bridle" && profile.bridleShape) {
     const shape = profile.bridleShape;
     const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
@@ -2273,6 +2381,36 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         upper_thickness_mm: tool.upper_thickness_mm,
         lower_length_mm: tool.lower_length_mm,
         upper_length_mm: tool.upper_length_mm,
+      });
+    }
+    case "rabbet": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          (tool.joint !== "top" && tool.joint !== "bottom") ||
+          typeof tool.top_remaining_mm !== "number" ||
+          typeof tool.bottom_remaining_mm !== "number" ||
+          typeof tool.top_width_mm !== "number" ||
+          typeof tool.bottom_width_mm !== "number") {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a rabbet bit with missing ` +
+          `joint form — needs joint, profile_width_mm, ` +
+          `profile_height_mm, top/bottom thickness and ` +
+          `top/bottom length from the measured record`,
+        );
+      }
+      const thickness = tool.joint === "top"
+        ? tool.top_remaining_mm : tool.bottom_remaining_mm;
+      return makeRabbet(dia, {
+        joint: tool.joint,
+        profile_width_mm: tool.profile_width_mm,
+        profile_height_mm: tool.profile_height_mm,
+        remaining_thickness_mm: thickness,
+        depth_mm: tool.profile_height_mm - thickness,
+        top_remaining_mm: tool.top_remaining_mm,
+        bottom_remaining_mm: tool.bottom_remaining_mm,
+        top_width_mm: tool.top_width_mm,
+        bottom_width_mm: tool.bottom_width_mm,
       });
     }
     case "bridle": {

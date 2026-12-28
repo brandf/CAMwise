@@ -116,6 +116,8 @@ import {
   fingerjointBandProjectionMm,
   validateHalflapEdgeRecord,
   halflapBandProjectionMm,
+  validateRabbetEdgeRecord,
+  rabbetBandProjectionMm,
   validateBridleEdgeRecord,
   bridleBandProjectionMm,
   ogeeMiterPairingProblem,
@@ -524,6 +526,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.fingerjoint?.edge === "bottom") ||
       (l.operation === "halflap" &&
         l.est?.halflap?.edge === "bottom") ||
+      (l.operation === "rabbet" &&
+        l.est?.rabbet?.edge === "bottom") ||
       (l.operation === "bridle" &&
         l.est?.bridle?.edge === "bottom") ||
       (l.operation === "roundover" &&
@@ -570,6 +574,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                         ? "fingerjoint"
                       : l.operation === "halflap"
                         ? "halflap"
+                      : l.operation === "rabbet"
+                        ? "rabbet"
                       : l.operation === "bridle"
                         ? "bridle"
               : "chamfer";
@@ -661,6 +667,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? hlTop
               ? "hand-cut the half-lap corner on a router table after the CNC cut (the corner pair flies together or not at all)"
               : "hand-cut the bottom half-lap edge on a router table after the CNC cut (the lap is never pocket-cleared from side A)"
+            : kind === "rabbet"
+            ? "hand-cut the bottom rabbet edge on a router table after the CNC cut (the step is never pocket-cleared from side A)"
             : kind === "bridle"
             ? brTop || brCorner
               ? "hand-cut the bridle corner on a router table after the CNC cut (the adjacent corner pair strips together pair-atomically: neither edge flies, and the joint is never pocket-cleared from side A)"
@@ -1973,6 +1981,47 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "halflap contour pass would cut into the dowel datum — " +
             "enlarge the stock / clamp_margin_mm so the registration holes clear the halflap disc envelope";
         }
+      } else if (kind === "rabbet") {
+        // Bottom rabbet (v428rabbetedge): the band
+        // from the wall outline inward by the rabbet
+        // width, bit envelope dia/2 outward. A hostile
+        // record strips by name — never a guessed rabbet
+        // profile. No tab refusal: the disc cuts only
+        // depth waste, the remaining material below
+        // retains the tab bridge across the profile
+        // line, so the pass cannot sever the tabs
+        // holding the part.
+        const checked = validateRabbetEdgeRecord(l.est?.rabbet);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the rabbet record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed rabbet joint profile; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.width_mm;
+        extentFrom = "the wall outline (rabbet band)";
+        hole = sheet.registration_holes.find((h) => {
+          const proj = rabbetBandProjectionMm(rec, h.x_mm, h.y_mm);
+          const ext = rec.tool.dia_mm / 2 + 2;
+          const bearing = rec.tool.dia_mm / 2 - rec.width_mm;
+          const alongC = Math.max(-ext,
+            Math.min(rec.span_length_mm + ext, proj.along));
+          return Math.hypot(proj.along - alongC,
+            proj.offset + bearing) <
+            rec.tool.dia_mm / 2 + h.diameter_mm / 2 - 1e-9;
+        });
+        if (hole) {
+          holeWhy =
+            `the rabbet band reaches ${fmt(rec.width_mm)} mm from the wall outline and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that band — the ` +
+            "rabbet contour pass would cut into the dowel datum — " +
+            "enlarge the stock / clamp_margin_mm so the registration holes clear the rabbet disc envelope";
+        }
       } else if (kind === "bridle") {
         // Bottom bridle segment (v428bridleedge):
         // the segment rectangle from the wall
@@ -2538,6 +2587,21 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                   `perpendicular ${c.partner_joint} partner — both ` +
                   `passes meet at the corner, mirrored`).join("; ")
               : ``),
+        );
+      } else if (kind === "rabbet") {
+        const rec = l.est.rabbet!;
+        flagOnce(
+          `[${l.part}] SIDE-B RABBET FLOWN: bottom ${rec.joint} rabbet edge ` +
+            `span (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) ` +
+            `rabbet width ${fmt(rec.width_mm)} mm height ${fmt(rec.height_mm)} mm ` +
+            `remaining thickness ${fmt(rec.remaining_thickness_mm)} mm rabbet depth ${fmt(rec.depth_mm)} mm ` +
+            `shoulder offset ${fmt(rec.shoulder_offset_mm)} mm ` +
+            (rec.mating
+              ? `mating clearance ${fmt(rec.mating.clearance_mm)} mm `
+              : "mating clearance unmeasured ") +
+            `flies as ${l.layer} in the flipped side-B frame before ` +
+            `the side-B profile, ${rec.joint} step-floor/shoulder surfaces preserved`,
         );
       } else if (kind === "bridle") {
         const rec = l.est.bridle!;
@@ -3981,7 +4045,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, rabbet: 1.72, bridle: 1.72, roundover: 1.8,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

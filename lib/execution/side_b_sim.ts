@@ -746,6 +746,28 @@ function mirrorHalflapBack(
   };
 }
 
+function mirrorRabbetBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["rabbet"] {
+  if (!l.rabbet) return l.rabbet;
+  const startM = mirrorPoint(
+    sheet, l.rabbet.start_mm[0], l.rabbet.start_mm[1],
+  );
+  const tipM = mirrorPoint(
+    sheet,
+    l.rabbet.start_mm[0] + l.rabbet.normal_mm[0],
+    l.rabbet.start_mm[1] + l.rabbet.normal_mm[1],
+  );
+  return {
+    ...l.rabbet,
+    start_mm: startM,
+    end_mm: mirrorPoint(
+      sheet, l.rabbet.end_mm[0], l.rabbet.end_mm[1],
+    ),
+    normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+  };
+}
+
 function mirrorBridleBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["bridle"] {
@@ -1369,6 +1391,7 @@ function verifySideBSimFrame(
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
           halflap: mirrorHalflapBack(l, sheet),
+          rabbet: mirrorRabbetBack(l, sheet),
           bridle: mirrorBridleBack(l, sheet),
           dogbone: mirrorDogboneBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
@@ -1403,6 +1426,7 @@ function verifySideBSimFrame(
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
           halflap: mirrorHalflapBack(l, sheet),
+          rabbet: mirrorRabbetBack(l, sheet),
           bridle: mirrorBridleBack(l, sheet),
           dogbone: mirrorDogboneBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),

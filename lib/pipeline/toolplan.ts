@@ -99,6 +99,8 @@ import {
   type FingerjointEdgeRecord,
   validateHalflapEdgeRecord, halflapCornerPairingProblem,
   type HalflapEdgeRecord,
+  validateRabbetEdgeRecord,
+  type RabbetEdgeRecord,
   validateBridleEdgeRecord, bridleCornerPairingProblem,
   type BridleEdgeRecord,
   threadOpeningOffsetMm,
@@ -1729,6 +1731,53 @@ export function makeHalflapPlanTool(
     lower_length_mm: pyRound(t.lower_length_mm, 3),
     upper_length_mm: pyRound(t.upper_length_mm, 3),
     name: `Halflap ${rec.joint === "lower" ? "Lower" : "Upper"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Lower thickness ${pyFormatFixed(t.lower_thickness_mm, 2)} mm Upper thickness ${pyFormatFixed(t.upper_thickness_mm, 2)} mm Lower length ${pyFormatFixed(t.lower_length_mm, 2)} mm Upper length ${pyFormatFixed(t.upper_length_mm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A rabbet plan tool, from the layer's est
+ * record (v428rabbetedge): id
+ * RA<dia>W<width>H<height> mirroring the crib form;
+ * the joint form fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * rabbet profile. The kind stays rabbet — a
+ * halflap/tonguegroove/fingerjoint/scotia/cove/bead/
+ * roundover/core-box bit is never silently
+ * substituted. */
+export function makeRabbetPlanTool(
+  rec: RabbetEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const cribId =
+    `RA${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  // Top and bottom bits are distinct tools in
+  // the set: distinct plan ids, crib rates by the
+  // set id.
+  const id = `${rec.joint === "top" ? "RAT" : "RAB"}` +
+    `${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(rec.width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id, cribId], t.dia_mm);
+  return {
+    id,
+    kind: "rabbet",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(rec.width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    joint: rec.joint,
+    top_remaining_mm: pyRound(t.top_remaining_mm, 3),
+    bottom_remaining_mm: pyRound(t.bottom_remaining_mm, 3),
+    top_width_mm: pyRound(t.top_width_mm, 3),
+    bottom_width_mm: pyRound(t.bottom_width_mm, 3),
+    name: `Rabbet ${rec.joint === "top" ? "Top" : "Bottom"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Top remaining ${pyFormatFixed(t.top_remaining_mm, 2)} mm Bottom remaining ${pyFormatFixed(t.bottom_remaining_mm, 2)} mm Top width ${pyFormatFixed(t.top_width_mm, 2)} mm Bottom width ${pyFormatFixed(t.bottom_width_mm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22657,7 +22706,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, rabbet: 1.72, bridle: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22667,7 +22716,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "bridle";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22888,7 +22937,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "rabbet" || e.operation === "bridle") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27960,6 +28009,33 @@ export function estHalflap(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Rabbet edge cutting-time estimate (v428rabbetedge):
+ * enter outside the corner at tip height, single
+ * contour traverse along the span (extended past both
+ * corners by the bit radius), retract; plus rapid
+ * across centres. Only called from the rabbet branch,
+ * record validated. */
+export function estRabbet(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.rabbet;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = (rec?.span_length_mm ?? 0) + (rec?.tool.dia_mm ?? 0);
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Bridle edge cutting-time estimate
  * (v428bridleedge): enter outside the mouth at
  * tip height, contour loops inset by the cutter
@@ -28942,6 +29018,19 @@ export function planTools(
     const checked = validateHalflapEdgeRecord(L.est.halflap);
     if ("error" in checked) {
       return { plans: [], error: `halflap layer ${L.layer} names no usable halflap record (${checked.error}) — the measured half-lap joint, mating clearance and recorded halflap bit set are part of the design` };
+    }
+  }
+
+  // Rabbet layers (v428rabbetedge): the measured
+  // joint + recorded bit set are part of the design
+  // — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed
+  // tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "rabbet") continue;
+    const checked = validateRabbetEdgeRecord(L.est.rabbet);
+    if ("error" in checked) {
+      return { plans: [], error: `rabbet layer ${L.layer} names no usable rabbet record (${checked.error}) — the measured rabbet joint, mating clearance and recorded rabbet bit set are part of the design` };
     }
   }
 
@@ -30141,6 +30230,21 @@ export function planTools(
             "halflap",
             `Halflap ${rec.joint} lap edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, lap length ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm lap thickness ${pyFormatFixed(rec.lap_thickness_mm, 2)} mm lap depth ${pyFormatFixed(rec.lap_depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm length clearance ${pyFormatFixed(rec.mating.length_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner lap on this part)"}; halflap bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} lap/shoulder surfaces preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`halflap|${li}|${tool.id}`, () => estHalflap(L, tool, st)),
+          ));
+         } else if (op === "rabbet") {
+          // The rabbet bit set comes from the
+          // layer's est record (config/crib data the
+          // classifier recorded — never a planner
+          // guess, halflap/tonguegroove/fingerjoint/scotia/cove/
+          // bead/roundover/core-box bits never
+          // substituted). Rank 1.72: before profile.
+          const rec = e.rabbet!;
+          const tool = makeRabbetPlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "rabbet",
+            `Rabbet ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, rabbet width ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm remaining thickness ${pyFormatFixed(rec.remaining_thickness_mm, 2)} mm rabbet depth ${pyFormatFixed(rec.depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm width clearance ${pyFormatFixed(rec.mating.width_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner rabbet on this part)"}; rabbet bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} step-floor/shoulder surfaces preserved`,
+            estMemo(`rabbet|${li}|${tool.id}`, () => estRabbet(L, tool, st)),
           ));
         } else if (op === "bridle") {
           // The bridle bit set comes from the

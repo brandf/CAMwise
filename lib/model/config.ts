@@ -600,6 +600,38 @@ export interface HalflapFlyConfig {
   upper_length_mm?: number;
 }
 
+/** Modeled rabbet edge joint fly
+ * (v428rabbetedge): opt-in only — absent/false
+ * = prior classification byte-identical (top rabbet
+ * reads as an unnamed pocket, bottom rabbet as manual
+ * second-side work, mating clearance unmeasured).
+ * fly=true asks the classifier to measure each
+ * modeled rabbet edge (span/terminations,
+ * width/remaining/depth, board height, shoulder
+ * position, mating clearance when a top + bottom
+ * pair measure on the part, face top/bottom) from
+ * the solid and fly it in one contour pass with a
+ * recorded rabbet bit set whose joint form
+ * matches the measured joint: name it here (dia_mm
+ * + profile_height_mm + top_remaining_mm +
+ * bottom_remaining_mm + top_width_mm +
+ * bottom_width_mm together) or record a rabbet
+ * bit set in the tool crib; a halflap/tonguegroove/
+ * fingerjoint/scotia/cove/bead/roundover/core-box
+ * bit is never silently substituted, and with
+ * neither matching, the edge is named
+ * rabbet_not_flown and its census artifacts
+ * stand. Tool data is NEVER invented. */
+export interface RabbetFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_height_mm?: number;
+  top_remaining_mm?: number;
+  bottom_remaining_mm?: number;
+  top_width_mm?: number;
+  bottom_width_mm?: number;
+}
+
 /** Modeled bridle (open mortise-tenon) edge joint
  * fly (v428bridleedge): opt-in only — absent/false
  * = prior classification byte-identical (tenon
@@ -1030,6 +1062,12 @@ export interface Preferences {
    * measures + flies with a config/crib halflap
    * bit set. */
   halflap?: HalflapFlyConfig | false;
+  /** Modeled rabbet joint fly opt-in
+   * (v428rabbetedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib rabbet
+   * bit set. */
+  rabbet?: RabbetFlyConfig | false;
   /** Modeled bridle joint fly opt-in
    * (v428bridleedge): absent/false = prior
    * classification byte-identical; {fly:true}
@@ -1329,6 +1367,10 @@ export interface RunConfig {
    * (v428halflapedge), same shape as
    * Preferences.halflap. */
   halflap?: HalflapFlyConfig | false;
+  /** Modeled rabbet joint fly opt-in
+   * (v428rabbetedge), same shape as
+   * Preferences.rabbet. */
+  rabbet?: RabbetFlyConfig | false;
   /** Modeled bridle joint fly opt-in
    * (v428bridleedge), same shape as
    * Preferences.bridle. */
@@ -1527,6 +1569,12 @@ export interface ResolvedConfig {
    * carries no key and classification is
    * byte-identical. Default OFF. */
   halflap_fly?: HalflapFlyConfig;
+  /** Modeled rabbet joint fly
+   * (v428rabbetedge): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default OFF. */
+  rabbet_fly?: RabbetFlyConfig;
   /** Modeled bridle joint fly
    * (v428bridleedge): present only when
    * config/preferences opt in with fly=true — absent

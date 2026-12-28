@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -382,6 +382,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config halflap
    * in classifySolids. */
   halflapFly?: HalflapFlyConfig | null;
+  /** Modeled rabbet joint fly
+   * (v428rabbetedge): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config rabbet
+   * in classifySolids. */
+  rabbetFly?: RabbetFlyConfig | null;
   /** Modeled bridle joint fly
    * (v428bridleedge): the opt-in config when
    * fly=true, null/absent = off and classification
@@ -23374,6 +23380,811 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled rabbet edge joint
+  // (v428rabbetedge): opt-in only (config
+  // rabbet.fly=true; default off byte-identical).
+  // A rabbet edge is a straight outer board edge
+  // with ONE step floor sharing a strip footprint
+  // on the solid boundary, a shoulder plane at the
+  // inner strip line, remaining thickness OUTSIDE
+  // the 35-65% rabbet band: top rabbet keeps the
+  // bottom material (step floor +Z, opens top),
+  // bottom rabbet keeps the top material (step
+  // floor -Z, opens bottom). Census reads the top
+  // rabbet as an unnamed pocket and the bottom
+  // rabbet as manual second-side work, mating
+  // clearance unmeasured — here span/terminations,
+  // width/remaining/depth, board height, shoulder
+  // position and face top/bottom are MEASURED from
+  // the solid faces, exactly one top + one bottom
+  // rabbet on the same part measure mating
+  // clearance (interference/bottoming refused by
+  // name; unpaired named clearance unmeasured), and
+  // each edge flies ONE contour pass before profile
+  // only with a recorded config/crib rabbeting bit
+  // set matching the measured step (tool data never
+  // invented, rabbet/tonguegroove/fingerjoint/
+  // scotia/cove/bead/astragal/thumbnail/ovolo/ogee/
+  // roundover/core-box bits never silently
+  // substituted). A bottom rabbet flies only side-B
+  // in a ready flip. No tool / profile mismatch /
+  // partial step span / adjacent perpendicular
+  // corner / non-perpendicular diagonal partner /
+  // neighbour clearance / mating interference are
+  // named rabbet_not_flown / rabbet_ambiguous
+  // pair-atomically with the binding reason + remedy
+  // and the census artifacts stand — never guessed.
+  // Distinct from rabbet ownership (remaining
+  // thickness near half — not claimed here),
+  // tongue-and-groove ownership (band pair, two
+  // cheeks/lips), fingerjoint ownership (>= 2
+  // bands), bridle ownership (central segment) and
+  // scotia/cove/bead form edges (cylindrical
+  // profiles — verify-first they do not claim this
+  // planar step): those keep their ownership, never
+  // double-flown.
+  interface RabbetDetection {
+    layerName: string;
+    record: RabbetEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const rabbetDetections: RabbetDetection[] = [];
+  if (opts.rabbetFly?.fly) {
+    const rbCfg = opts.rabbetFly;
+    const rbTol = 0.08;
+    const rbRemedy =
+      "remedy: record a matching rabbeting bit set (config " +
+      "rabbet.dia_mm + profile_height_mm + " +
+      "top_remaining_mm + bottom_remaining_mm + " +
+      "top_width_mm + bottom_width_mm, " +
+      "or a RA<dia>W<width>H<height> rabbeting bit set in " +
+      "the tool crib — a halflap/tonguegroove/fingerjoint/scotia/cove/" +
+      "bead/astragal/thumbnail/ovolo/ogee/roundover/core-box " +
+      "bit is never silently substituted), remodel the joint " +
+      "to the recorded bit set, or hand-cut the rabbet on a " +
+      "router table after the CNC cut";
+    interface RbCand {
+      joint: "top" | "bottom";
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      thickness: number; depth: number;
+      span: number; faceZ: number;
+      faces: FaceRec[];
+      /** Non-axis-aligned span direction: measured so
+       * it refuses non-perpendicular by name instead
+       * of vanishing (v428rabbetedge). */
+      diagonal?: boolean;
+      refusal?: string;
+      refusalAmbiguous?: boolean;
+      tool?: RabbetBitRecord;
+      toolSource?: string;
+    }
+    const rbCands: RbCand[] = [];
+    // Horizontal planar faces strictly inside the
+    // thickness, grouped by footprint: a rabbet is
+    // exactly ONE step floor whose strip footprint has
+    // its long side on the solid boundary and whose
+    // remaining thickness measures outside the
+    // 35-65% half-lap band. A footprint with 2 faces is
+    // tongue-and-groove, >= 4 is fingerjoint — never
+    // claimed here.
+    const rbHoriz = faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+      f.center.z > zmin + rbTol && f.center.z < zmax - rbTol);
+    const rbGroups = new Map<string, FaceRec[]>();
+    for (const f of rbHoriz) {
+      const k = [f.bbox.xmin, f.bbox.xmax, f.bbox.ymin, f.bbox.ymax]
+        .map((v) => Math.round(v / rbTol)).join(",");
+      const g = rbGroups.get(k) ?? [];
+      g.push(f);
+      rbGroups.set(k, g);
+    }
+    for (const group of rbGroups.values()) {
+      if (group.length !== 1) continue;
+      const f = group[0]!;
+      const joint = f.normal.z > 0.9 ? "top" as const
+        : f.normal.z < -0.9 ? "bottom" as const : null;
+      if (!joint) continue;
+      const height = zmax - zmin;
+      const thickness = joint === "top"
+        ? f.center.z - zmin : zmax - f.center.z;
+      if (thickness >= height * 0.35 && thickness <= height * 0.65) {
+        continue;
+      }
+      const a = f.bbox;
+      const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+      const span = Math.max(dx, dy), width = Math.min(dx, dy);
+      if (!(span >= 8) || !(width > 0.5)) continue;
+      const alongX = dx >= dy;
+      let normal: [number, number] | null = null;
+      let start: [number, number], end: [number, number];
+      let innerAcross: number;
+      if (alongX) {
+        if (Math.abs(a.ymin - bb.ymin) <= rbTol) {
+          normal = [0, -1]; innerAcross = a.ymax;
+          start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
+        } else if (Math.abs(a.ymax - bb.ymax) <= rbTol) {
+          normal = [0, 1]; innerAcross = a.ymin;
+          start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
+        } else continue;
+      } else {
+        if (Math.abs(a.xmin - bb.xmin) <= rbTol) {
+          normal = [-1, 0]; innerAcross = a.xmax;
+          start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
+        } else if (Math.abs(a.xmax - bb.xmax) <= rbTol) {
+          normal = [1, 0]; innerAcross = a.xmin;
+          start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
+        } else continue;
+      }
+      // Shoulder vertical plane at the inner across
+      // line, overlapping the span.
+      const shoulder = faces.some((sf) => {
+        if (sf.kind !== "plane" || Math.abs(sf.normal.z) > 0.1) {
+          return false;
+        }
+        const across = alongX ? sf.center.y : sf.center.x;
+        if (Math.abs(across - innerAcross) > rbTol) return false;
+        const fAlong0 = alongX ? sf.bbox.xmin : sf.bbox.ymin;
+        const fAlong1 = alongX ? sf.bbox.xmax : sf.bbox.ymax;
+        const sAlong0 = alongX ? a.xmin : a.ymin;
+        const sAlong1 = alongX ? a.xmax : a.ymax;
+        return fAlong0 < sAlong1 - rbTol && fAlong1 > sAlong0 + rbTol &&
+          sf.bbox.zmax > zmin + rbTol && sf.bbox.zmin < zmax - rbTol;
+      });
+      if (!shoulder) continue;
+      const solidAlong0 = alongX ? bb.xmin : bb.ymin;
+      const solidAlong1 = alongX ? bb.xmax : bb.ymax;
+      const spanAlong0 = alongX ? a.xmin : a.ymin;
+      const spanAlong1 = alongX ? a.xmax : a.ymax;
+      const termAt = (v: number): "corner" | "step" =>
+        Math.abs(v - solidAlong0) <= 0.15 ||
+          Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
+      rbCands.push({
+        joint,
+        edge: joint === "top" ? "top" : "bottom",
+        ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
+        start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
+        end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
+        normal,
+        termination: [termAt(spanAlong0), termAt(spanAlong1)],
+        width: pyRound(width, 3),
+        height: pyRound(height, 3),
+        thickness: pyRound(thickness, 3),
+        depth: pyRound(height - thickness, 3),
+        span: pyRound(span, 3),
+        faceZ: pyRound(joint === "top" ? zmax : zmin, 3),
+        faces: group,
+      });
+    }
+    // Diagonal partner measurement
+    // (v428rabbetedge): a non-axis-aligned rabbet
+    // edge measures from its vertical wall plane
+    // (z interval = remaining thickness from one face),
+    // the parallel shoulder plane one rabbet width
+    // inward (complementary z interval) and the
+    // horizontal step floor between them, so it
+    // refuses non-perpendicular by name instead of
+    // vanishing (diagonal bottom) or leaving a
+    // spurious axis fragment (diagonal top — the
+    // fragment candidate sharing the diagonal step
+    // floor is dropped). Band-pair tongue/groove and
+    // multi-band fingerjoint diagonals never match:
+    // their wall/shoulder z intervals are bands, not
+    // complementary step bands, and a second
+    // horizontal face in the strip disqualifies.
+    {
+      const rbWirePts = (f: FaceRec): Pt[] => {
+        const pts: Pt[] = [];
+        for (const e of wireEdgesOrdered(kernel, f.outer)) {
+          try {
+            const [a, b] = edgeOrientedEnds(kernel, e);
+            pts.push({ x: a.x, y: a.y }, { x: b.x, y: b.y });
+          } catch { /* chord only */ }
+        }
+        return pts;
+      };
+      const rbVert = faces.filter((f) =>
+        f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
+        Math.abs(f.normal.x) > 0.1 && Math.abs(f.normal.y) > 0.1);
+      const diagFaces = new Set<FaceRec>();
+      const diagCands: RbCand[] = [];
+      const height = zmax - zmin;
+      for (const wall of rbVert) {
+        const nx = wall.normal.x, ny = wall.normal.y;
+        const ux = -ny, uy = nx;
+        const wPts = rbWirePts(wall);
+        if (!wPts.length) continue;
+        const aOf = (q: Pt) => q.x * ux + q.y * uy;
+        const cOf = (q: Pt) => q.x * nx + q.y * ny;
+        const a0 = Math.min(...wPts.map(aOf));
+        const a1 = Math.max(...wPts.map(aOf));
+        if (!(a1 - a0 >= 8)) continue;
+        const cW = wall.center.x * nx + wall.center.y * ny;
+        let joint: "top" | "bottom" | null = null;
+        let thickness = 0, stepZ = 0;
+        if (Math.abs(wall.bbox.zmin - zmin) <= 0.15 &&
+            wall.bbox.zmax < zmax - rbTol) {
+          joint = "top";
+          thickness = wall.bbox.zmax - zmin;
+          stepZ = wall.bbox.zmax;
+        } else if (Math.abs(wall.bbox.zmax - zmax) <= 0.15 &&
+            wall.bbox.zmin > zmin + rbTol) {
+          joint = "bottom";
+          thickness = zmax - wall.bbox.zmin;
+          stepZ = wall.bbox.zmin;
+        } else continue;
+        if (thickness >= height * 0.35 &&
+            thickness <= height * 0.65) continue;
+        const shoulder = rbVert.find((sf) => {
+          if (sf === wall) return false;
+          if (sf.normal.x * nx + sf.normal.y * ny < 0.9) return false;
+          const cS = sf.center.x * nx + sf.center.y * ny;
+          if (!(cW - cS > 0.5)) return false;
+          const zOk = joint === "top"
+            ? Math.abs(sf.bbox.zmin - stepZ) <= 0.15 &&
+              Math.abs(sf.bbox.zmax - zmax) <= 0.15
+            : Math.abs(sf.bbox.zmin - zmin) <= 0.15 &&
+              Math.abs(sf.bbox.zmax - stepZ) <= 0.15;
+          if (!zOk) return false;
+          const sPts = rbWirePts(sf);
+          if (!sPts.length) return false;
+          const s0 = Math.min(...sPts.map(aOf));
+          const s1 = Math.max(...sPts.map(aOf));
+          return Math.min(s1, a1) - Math.max(s0, a0) >= 8;
+        });
+        if (!shoulder) continue;
+        const cS = shoulder.center.x * nx + shoulder.center.y * ny;
+        const width = cW - cS;
+        const stepFace = rbHoriz.find((f) => {
+          if (Math.abs(f.center.z - stepZ) > rbTol) return false;
+          if (joint === "top" ? f.normal.z < 0.9
+              : f.normal.z > -0.9) return false;
+          const cc = f.center.x * nx + f.center.y * ny;
+          const aa = f.center.x * ux + f.center.y * uy;
+          return cc >= cS - 0.15 && cc <= cW + 0.15 &&
+            aa >= a0 - 0.15 && aa <= a1 + 0.15;
+        });
+        if (!stepFace) continue;
+        const multiBand = rbHoriz.some((f) => {
+          if (f === stepFace) return false;
+          if (Math.abs(f.center.z - stepZ) <= rbTol) return false;
+          const cc = f.center.x * nx + f.center.y * ny;
+          const aa = f.center.x * ux + f.center.y * uy;
+          return cc >= cS - 0.15 && cc <= cW + 0.15 &&
+            aa >= a0 && aa <= a1;
+        });
+        if (multiBand) continue;
+        const ptAt = (a: number): [number, number] => [
+          pyRound(ux * a + nx * cW, 3) + 0,
+          pyRound(uy * a + ny * cW, 3) + 0,
+        ];
+        const start = ptAt(a0), end = ptAt(a1);
+        if (diagCands.some((c) => c.joint === joint &&
+            Math.hypot(c.start[0] - start[0],
+              c.start[1] - start[1]) <= 0.05 &&
+            Math.hypot(c.end[0] - end[0],
+              c.end[1] - end[1]) <= 0.05)) continue;
+        diagFaces.add(stepFace);
+        diagCands.push({
+          joint,
+          edge: joint === "top" ? "top" : "bottom",
+          ux, uy, start, end,
+          normal: [pyRound(nx, 3) + 0, pyRound(ny, 3) + 0],
+          termination: ["step", "step"],
+          width: pyRound(width, 3),
+          height: pyRound(height, 3),
+          thickness: pyRound(thickness, 3),
+          depth: pyRound(height - thickness, 3),
+          span: pyRound(a1 - a0, 3),
+          faceZ: pyRound(joint === "top" ? zmax : zmin, 3),
+          faces: [stepFace],
+          diagonal: true,
+          });
+      }
+      for (let i = rbCands.length - 1; i >= 0; i--) {
+        if (rbCands[i]!.faces.some((f) => diagFaces.has(f))) {
+          rbCands.splice(i, 1);
+        }
+      }
+      rbCands.push(...diagCands);
+    }
+    // Mating pairing: exactly one top + one bottom
+    // rabbet on the same part measure clearance
+    // against each other; otherwise clearance is
+    // unmeasured and named as such per edge.
+    const rbMating = new Map<RbCand, {
+      clearance: number; widthClearance: number;
+      problem?: string;
+      partnerThickness: number; partnerWidth: number;
+    }>();
+    const rbMatePair = (lo: RbCand, up: RbCand): void => {
+      const clearance = pyRound(
+        lo.height - lo.thickness - up.thickness, 3);
+      const widthClearance = pyRound(up.width - lo.width, 3);
+      const problem = !(clearance > 0)
+        ? `mating interference: top rabbet thickness ` +
+          `${fmt(lo.thickness)} mm + bottom rabbet thickness ` +
+          `${fmt(up.thickness)} mm does not clear board height ` +
+          `${fmt(lo.height)} mm (clearance ${fmt(clearance)} ` +
+          `mm) — the boards cannot mate flush`
+        : widthClearance < 0
+          ? `mating bottoming: bottom rabbet length ` +
+            `${fmt(up.width)} mm is shorter than top rabbet ` +
+            `width ${fmt(lo.width)} mm (width clearance ` +
+            `${fmt(widthClearance)} mm) — the shoulders ` +
+            `collide before the rabbets close`
+          : undefined;
+      rbMating.set(lo, {
+        clearance, widthClearance, problem,
+        partnerThickness: up.thickness, partnerWidth: up.width,
+      });
+      rbMating.set(up, {
+        clearance, widthClearance, problem,
+        partnerThickness: lo.thickness, partnerWidth: lo.width,
+      });
+    };
+    {
+      const tops = rbCands.filter(
+        (c) => c.joint === "top" && !c.diagonal);
+      const bottoms = rbCands.filter(
+        (c) => c.joint === "bottom" && !c.diagonal);
+      if (tops.length === 1 && bottoms.length === 1 &&
+          !rbMating.has(tops[0]!) && !rbMating.has(bottoms[0]!)) {
+        rbMatePair(tops[0]!, bottoms[0]!);
+      }
+    }
+    const rbSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    const rbToolOf = (): RabbetBitRecord | null => {
+      if (rbCfg.dia_mm !== undefined) {
+        return {
+          dia_mm: rbCfg.dia_mm,
+          profile_width_mm: Math.max(
+            rbCfg.top_width_mm!, rbCfg.bottom_width_mm!),
+          profile_height_mm: rbCfg.profile_height_mm!,
+          top_remaining_mm: rbCfg.top_remaining_mm!,
+          bottom_remaining_mm: rbCfg.bottom_remaining_mm!,
+          top_width_mm: rbCfg.top_width_mm!,
+          bottom_width_mm: rbCfg.bottom_width_mm!,
+        };
+      }
+      const cribRb = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "rabbet")
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const chosen = cribRb[0];
+      return chosen ? {
+        dia_mm: chosen.dia_mm,
+        profile_width_mm: chosen.profile_width_mm ?? 0,
+        profile_height_mm: chosen.profile_height_mm ?? 0,
+        top_remaining_mm: chosen.top_remaining_mm ?? 0,
+        bottom_remaining_mm: chosen.bottom_remaining_mm ?? 0,
+        top_width_mm: chosen.top_width_mm ?? 0,
+        bottom_width_mm: chosen.bottom_width_mm ?? 0,
+      } : null;
+    };
+    // Record builder (mating included) for
+    // validator checks and the flown layer alike.
+    const rbMakeRecord = (
+      cand: RbCand, tool: RabbetBitRecord, source: string,
+    ): RabbetEdgeRecord => {
+      const mating = rbMating.get(cand);
+      return {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        remaining_thickness_mm: cand.thickness,
+        depth_mm: cand.depth,
+        shoulder_offset_mm: cand.width,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            width_clearance_mm: mating.widthClearance,
+            partner_remaining_mm: mating.partnerThickness,
+            partner_width_mm: mating.partnerWidth,
+          },
+        } : {}),
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+    };
+    // Preliminary per-candidate refusals, then
+    // pair-atomic propagation across corner pairs,
+    // mating pairs and adjacent-ambiguous pairs: a
+    // refusal on one edge of a joint/corner refuses
+    // every connected edge by name, so half a joint
+    // or one side of a corner never flies alone.
+    // (The bottom rabbet's side-B strip without a ready
+    // flip is handled in side-B synthesis: a corner
+    // partner strips with it, an opposite mating
+    // top rabbet still flies side A named.)
+    const rbGraph = new Map<RbCand, Set<RbCand>>();
+    const rbLink = (a: RbCand, b: RbCand): void => {
+      if (!rbGraph.has(a)) rbGraph.set(a, new Set());
+      if (!rbGraph.has(b)) rbGraph.set(b, new Set());
+      rbGraph.get(a)!.add(b);
+      rbGraph.get(b)!.add(a);
+    };
+    for (const cand of rbCands) {
+      const mating = rbMating.get(cand);
+      if (mating?.problem) cand.refusal ??= mating.problem;
+      if (cand.diagonal) {
+        cand.refusal ??=
+          `non-perpendicular diagonal ${cand.joint} rabbet edge ` +
+          `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+          `(${fmt(cand.end[0])},${fmt(cand.end[1])}) — only a ` +
+          `perpendicular adjacent rabbet corner flies; ` +
+          `the diagonal edge and any edge meeting it are ` +
+          `named, not guessed (pair-atomic: neither flies)`;
+        cand.refusalAmbiguous = true;
+      }
+      const adjacent = rbCands.find((o) => o !== cand &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.98 &&
+        Math.min(
+          rbSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          rbSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          rbSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          rbSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        rbLink(cand, adjacent);
+        if (!cand.diagonal) {
+          cand.refusal ??= adjacent.diagonal
+            ? `adjacent non-perpendicular diagonal ` +
+              `${adjacent.joint} rabbet edge span ` +
+              `(${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge — only ` +
+              `a perpendicular adjacent rabbet corner ` +
+              `flies (pair-atomic: neither edge flies)`
+            : `adjacent perpendicular ${adjacent.joint} rabbet ` +
+              `edge span (${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge at a ` +
+              `corner that does not measure as the modeled ` +
+              `rabbet corner; no rabbet layer proposed ` +
+              `(named, not guessed; pair-atomic: neither ` +
+              `edge flies)`;
+          cand.refusalAmbiguous = true;
+        }
+      }
+      if (!cand.diagonal && cand.termination.includes("step")) {
+        cand.refusal ??=
+          `partial ${cand.joint} rabbet span with a step ` +
+          `termination into a sharp remainder — the rabbet ` +
+          `disc envelope would overcut the remainder past ` +
+          `the measured span end`;
+      }
+      let rbTool: RabbetBitRecord | null = null;
+      let rbSource = "";
+      if (rbCfg.dia_mm !== undefined) {
+        rbTool = rbToolOf();
+        rbSource = "config rabbet bit set";
+      } else {
+        const cribRb = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "rabbet")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribRb.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            RABBET_MATCH_TOL_MM &&
+          Math.abs((t.top_remaining_mm ?? -1) -
+            (cand.joint === "top" ? cand.thickness
+              : t.top_remaining_mm!)) <= RABBET_MATCH_TOL_MM &&
+          Math.abs((t.bottom_remaining_mm ?? -1) -
+            (cand.joint === "bottom" ? cand.thickness
+              : t.bottom_remaining_mm!)) <= RABBET_MATCH_TOL_MM &&
+          Math.abs((t.top_width_mm ?? -1) -
+            (cand.joint === "top" ? cand.width
+              : t.top_width_mm!)) <= RABBET_MATCH_TOL_MM &&
+          Math.abs((t.bottom_width_mm ?? -1) -
+            (cand.joint === "bottom" ? cand.width
+              : t.bottom_width_mm!)) <= RABBET_MATCH_TOL_MM);
+        const chosen = match ?? cribRb[0];
+        if (chosen) {
+          rbTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            top_remaining_mm: chosen.top_remaining_mm ?? 0,
+            bottom_remaining_mm: chosen.bottom_remaining_mm ?? 0,
+            top_width_mm: chosen.top_width_mm ?? 0,
+            bottom_width_mm: chosen.bottom_width_mm ?? 0,
+          };
+          rbSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!rbTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "halflap" ||
+          t.kind === "tonguegroove" ||
+          t.kind === "fingerjoint" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        cand.refusal ??=
+          "no recorded rabbet bit set: config names no " +
+          "rabbet bit set and the tool crib records no " +
+          "rabbet bit set" +
+          (wrong
+            ? " (a halflap/tonguegroove/fingerjoint/scotia/cove/bead/" +
+              "astragal/thumbnail/ovolo/ogee/cavetto/core-box/" +
+              "ball-nose bit is recorded but is never silently " +
+              "substituted for a rabbet bit set)"
+            : "") +
+          " — tool data is never invented";
+      } else {
+        cand.tool = rbTool;
+        cand.toolSource = rbSource;
+        if (!cand.diagonal) {
+          const validated = validateRabbetEdgeRecord(
+            rbMakeRecord(cand, rbTool, rbSource));
+          if ("error" in validated &&
+              !validated.error.includes("partial")) {
+            cand.refusal ??= validated.error;
+          }
+        }
+      }
+      const neighbourHole = holes.find((h) => {
+        const dx = cand.end[0] - cand.start[0];
+        const dy = cand.end[1] - cand.start[1];
+        const len = Math.max(cand.span, 1e-9);
+        const along = ((h.cx - cand.start[0]) * dx +
+          (h.cy - cand.start[1]) * dy) / len;
+        const offset = -((h.cx - cand.start[0]) * cand.normal[0] +
+          (h.cy - cand.start[1]) * cand.normal[1]);
+        return along >= -h.dia / 2 &&
+          along <= cand.span + h.dia / 2 &&
+          offset - h.dia / 2 <
+            cand.width + RABBET_MIN_LAND_MM - 0.01 &&
+          offset + h.dia / 2 > 0;
+      });
+      if (neighbourHole && !cand.diagonal) {
+        cand.refusal ??=
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+          `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+          `clearance to the ${cand.joint} rabbet band is below ` +
+          `${RABBET_MIN_LAND_MM} mm — the contour pass would ` +
+          `break into the neighbour`;
+      }
+    }
+    {
+      const tops = rbCands.filter(
+        (c) => c.joint === "top" && !c.diagonal);
+      const bottoms = rbCands.filter(
+        (c) => c.joint === "bottom" && !c.diagonal);
+      if (tops.length === 1 && bottoms.length === 1 &&
+          rbMating.has(tops[0]!)) {
+        rbLink(tops[0]!, bottoms[0]!);
+      }
+    }
+    for (const [a, partners] of rbGraph) {
+      for (const b of partners) {
+        if (!a.tool || !b.tool) continue;
+        const keys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "top_remaining_mm", "bottom_remaining_mm",
+          "top_width_mm", "bottom_width_mm",
+        ] as const;
+        if (keys.some((k) =>
+          Math.abs(a.tool![k] - b.tool![k]) >
+            RABBET_MATCH_TOL_MM)) {
+          const why =
+            `rabbet bit set mismatch across the joint ` +
+            `partner edges record different bit sets ` +
+            `(dia ${fmt(a.tool.dia_mm)} mm vs ` +
+            `${fmt(b.tool.dia_mm)} mm) — one recorded ` +
+            `rabbet bit set must match the measured ` +
+            `joint (pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          b.refusal ??= why;
+        }
+      }
+    }
+    {
+      const seen = new Set<RbCand>();
+      for (const cand of rbCands) {
+        if (seen.has(cand)) continue;
+        const comp: RbCand[] = [];
+        const queue = [cand];
+        seen.add(cand);
+        while (queue.length) {
+          const c = queue.pop()!;
+          comp.push(c);
+          for (const o of rbGraph.get(c) ?? []) {
+            if (!seen.has(o)) {
+              seen.add(o);
+              queue.push(o);
+            }
+          }
+        }
+        const binding = comp.find((c) => c.refusal);
+        if (!binding || comp.length < 2) continue;
+        for (const c of comp) {
+          if (!c.refusal) {
+            c.refusal =
+              `${binding.refusal} (pair-atomic: neither half ` +
+              `of the joint/corner flies)`;
+            c.refusalAmbiguous = binding.refusalAmbiguous;
+          }
+        }
+      }
+    }
+    for (const cand of rbCands) {
+      const measured =
+        `${cand.edge} ${cand.joint} rabbet edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `rabbet width ${fmt(cand.width)} mm height ` +
+        `${fmt(cand.height)} mm remaining thickness ` +
+        `${fmt(cand.thickness)} mm rabbet depth ${fmt(cand.depth)} mm ` +
+        `shoulder offset ${fmt(cand.width)} mm span ` +
+        `${fmt(cand.span)} mm`;
+      if (cand.refusal) {
+        flags.push(cand.refusalAmbiguous
+          ? `rabbet_ambiguous: ${measured} — ` +
+            `${cand.refusal}; ${rbRemedy}; the census ` +
+            `pocket/post artifacts stand`
+          : `rabbet_not_flown: ${measured} — NOT ` +
+            `FLOWN: ${cand.refusal}; ${rbRemedy}; the census ` +
+            `pocket/post artifacts stand`);
+        continue;
+      }
+      const mating = rbMating.get(cand);
+      const rbTool = cand.tool!;
+      const rbSource = cand.toolSource!;
+      const record = rbMakeRecord(cand, rbTool, rbSource);
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const rbBase =
+        `${cand.joint === "top" ? "RABBETTOP" : "RABBETBOTTOM"}` +
+        `${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const rbSame = rabbetDetections.filter(
+        (d) => d.layerName === rbBase ||
+          d.layerName.startsWith(`${rbBase}_`)).length;
+      const layerName = rbSame === 0 ? rbBase : `${rbBase}_${rbSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume census artifacts at the flown band:
+      // rabbet pockets, bottom-feature census,
+      // NOT-FROM-TOP flags at the band footprint,
+      // outline-differs post flag.
+      let rebate = 0;
+      for (const p of pockets) {
+        if (p.suppressed) continue;
+        const proj = rabbetBandProjectionMm(
+          record, p.face.center.x, p.face.center.y);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          p.suppressed = true;
+          rebate++;
+        }
+      }
+      for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+        const bf = bottomFeatures[i]!;
+        if (bf.type !== "pocket") continue;
+        const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+        const proj = rabbetBandProjectionMm(
+          record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          bottomFeatures.splice(i, 1);
+          rebate++;
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        if (f.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+          continue;
+        }
+        const m = /^POCKET NOT FROM TOP.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        if (m) {
+          const cx = (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2;
+          const cy = (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2;
+          const proj = rabbetBandProjectionMm(record, cx, cy);
+          if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+              proj.offset >= -0.1 &&
+              proj.offset <= cand.width + 1.1) {
+            flags.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      rabbetDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `rabbet_detected: ${layerName} ${measured} — flies a ` +
+          `single contour pass with the recorded rabbeting ` +
+          `bit set dia ${fmt(rbTool.dia_mm)} mm profile height ` +
+          `${fmt(rbTool.profile_height_mm)} mm top remaining ` +
+          `${fmt(rbTool.top_remaining_mm)} mm bottom remaining ` +
+          `${fmt(rbTool.bottom_remaining_mm)} mm top width ` +
+          `${fmt(rbTool.top_width_mm)} mm bottom width ` +
+          `${fmt(rbTool.bottom_width_mm)} mm from ` +
+          `${rbSource} before the profile, profile corrected ` +
+          `to the wall outline, ${cand.joint} step-floor/shoulder ` +
+          `surfaces preserved` +
+          `; ` +
+          (mating
+            ? `mating clearance ${fmt(mating.clearance)} mm ` +
+              `width clearance ${fmt(mating.widthClearance)} mm ` +
+              `measured against the partner rabbet`
+            : `mating clearance unmeasured (no partner ` +
+              `${cand.joint === "top" ? "bottom" : "top"} ` +
+              `rabbet measured on this part — clearance is ` +
+              `named unmeasured, never assumed)`) +
+          (rebate
+            ? `, ${rebate} pocket/bottom/post artifact(s) at the ${cand.joint} rabbet band suppressed (not a pocket)`
+            : "") +
+          (cand.edge === "bottom"
+            ? `; bottom ${cand.joint} rabbet flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled bridle (open mortise-tenon) edge
   // joint (v428bridleedge): opt-in only (config
   // bridle.fly=true; default off byte-identical).
@@ -36528,6 +37339,47 @@ async function classifySolid(
     );
   }
 
+  // Rabbet layers (v428rabbetedge): band outline
+  // + span midpoint; the generator flies the
+  // recorded rabbet bit set along the wall contour
+  // at profile height before the profile — a bottom
+  // layer mirrored in the side-B flip
+  // setup. Each edge is its own layer (the record
+  // carries absolute span endpoints).
+  for (const det of rabbetDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "rabbet",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          rabbet: rec,
+        },
+      },
+    );
+  }
+
   // Bridle layers (v428bridleedge): segment
   // outline + span midpoint; the generator flies
   // the recorded bridle bit set in contour loops
@@ -38145,6 +38997,7 @@ export async function classifySolids(
     tonguegrooveFly: opts.tonguegrooveFly ?? config.tonguegroove_fly ?? null,
     fingerjointFly: opts.fingerjointFly ?? config.fingerjoint_fly ?? null,
     halflapFly: opts.halflapFly ?? config.halflap_fly ?? null,
+    rabbetFly: opts.rabbetFly ?? config.rabbet_fly ?? null,
     bridleFly: opts.bridleFly ?? config.bridle_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };

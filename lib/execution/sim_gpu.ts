@@ -143,6 +143,9 @@ export const GPU_PROFILE_FINGERJOINT = 16;
 /** Halflap bit set (v428halflapedge): sampled
  * profile table (disc band). */
 export const GPU_PROFILE_HALFLAP = 17;
+/** Rabbeting bit set (v428rabbetedge): sampled
+ * profile table (disc band). */
+export const GPU_PROFILE_RABBET = 19;
 /** Bridle bit set (v428bridleedge): sampled
  * profile table (cheek/channel discs). */
 export const GPU_PROFILE_BRIDLE = 18;
@@ -192,6 +195,9 @@ export function gpuProfileKind(profile: ToolProfile): number {
     case "halflap": return GPU_PROFILE_HALFLAP;
     // Bridle (v428bridleedge): same sampled-table
     // form; kind 18 keys it apart.
+    // Rabbet (v428rabbetedge): same sampled-table
+    // form; kind 19 keys it apart.
+    case "rabbet": return GPU_PROFILE_RABBET;
     case "bridle": return GPU_PROFILE_BRIDLE;
     case "v-bit": return GPU_PROFILE_VBIT;
     case "bull-nose": return GPU_PROFILE_BULL;
