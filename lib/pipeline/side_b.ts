@@ -96,6 +96,8 @@ import {
   flutingCentrelineDistanceMm,
   validateDadoGrooveRecord,
   dadoRectDistanceMm,
+  validateMortiseEdgeRecord,
+  mortiseRectDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -508,6 +510,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           l.est?.fluting?.edge === "bottom_pocket_floor")) ||
       (l.operation === "dado" &&
         l.est?.dado?.edge === "bottom") ||
+      (l.operation === "mortise" &&
+        l.est?.mortise?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -558,6 +562,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                     ? "fluting"
                     : l.operation === "dado"
                       ? "dado"
+                    : l.operation === "mortise"
+                      ? "mortise"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -655,6 +661,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom fluting groove with a core-box router bit after the CNC cut (the channel is never through-cut from side A)"
             : kind === "dado"
             ? "hand-cut the bottom dado groove with a router after the CNC cut (the housing is never pocket-cleared from side A)"
+            : kind === "mortise"
+            ? "hand-cut the bottom mortise with a router after the CNC cut (the socket is never pocket-cleared from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1500,6 +1508,60 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           tabWhy =
             `dado depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksDd))} mm tab band and the groove rectangle ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "mortise") {
+        // Bottom mortise (v428mortiseedge): the socket
+        // rectangle. A hostile record strips by name —
+        // never a guessed socket. Registration/tab
+        // rules mirror the dado branch.
+        const checked = validateMortiseEdgeRecord(l.est?.mortise);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the mortise record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed socket; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.width_mm / 2;
+        extentFrom = "the centreline (mortise rectangle)";
+        hole = sheet.registration_holes.find((h) =>
+          mortiseRectDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the mortise rectangle ${fmt(rec.length_mm)}x${fmt(rec.width_mm)} mm and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that rectangle — the ` +
+            "mortise passes would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksMt = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessMt = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (profBb && tabThicksMt.length && thicknessMt !== undefined &&
+            rec.depth_mm >=
+              thicknessMt - Math.min(...tabThicksMt) - 1e-9 &&
+            [rec.start_mm, rec.end_mm].some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) <
+                rec.width_mm / 2 - 1e-9)) {
+          tabWhy =
+            `mortise depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksMt))} mm tab band and the mortise rectangle ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
@@ -2503,6 +2565,20 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "the side-B profile, floor/wall surfaces preserved" +
             (rec.mating
               ? `; mating clearance ${fmt(rec.mating.clearance_mm)} mm measured`
+              : "; mating clearance unmeasured"),
+        );
+      } else if (kind === "mortise") {
+        const rec = l.est.mortise!;
+        flagOnce(
+          `[${l.part}] SIDE-B MORTISE FLOWN: bottom mortise socket ` +
+            `end walls (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) length ` +
+            `${fmt(rec.length_mm)} mm width ${fmt(rec.width_mm)} mm ` +
+            `depth ${fmt(rec.depth_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "floor/wall surfaces preserved" +
+            (rec.mating
+              ? `; mating clearance thickness ${fmt(rec.mating.thickness_clearance_mm)} mm width ${fmt(rec.mating.width_clearance_mm)} mm depth ${fmt(rec.mating.depth_clearance_mm)} mm measured`
               : "; mating clearance unmeasured"),
         );
       } else if (kind === "ogee") {
@@ -4277,7 +4353,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

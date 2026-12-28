@@ -52,8 +52,8 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
-import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateDadoGrooveRecord, validateMortiseEdgeRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, validateHalflapEdgeRecord, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetCornerPairingProblem } from "../model/index.ts";
+import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, DadoGrooveRecord, MortiseEdgeRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -279,6 +279,16 @@ export type JobLayerGeometry = {
   /** Present-but-hostile dado record: the sim fails
    * the layer by this name, never guesses. */
   dado_hostile?: string;
+  /** Modeled closed mortise (v428mortiseedge): the
+   * validated measured record on a mortise layer, end
+   * walls mirrored into the flipped frame for a bottom
+   * mortise on side B. The sim declares exactly the
+   * mortise rectangle volume as intended removal;
+   * floor/walls stay intended material. */
+  mortise?: MortiseEdgeRecord;
+  /** Present-but-hostile mortise record: the sim fails
+   * the layer by this name, never guesses. */
+  mortise_hostile?: string;
   /** Present-but-hostile fluting record: the sim
    * fails the layer by this name, never guesses. */
   fluting_hostile?: string;
@@ -711,7 +721,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // Bottom keyhole on side B (v428keyholeslot): same
     // flipped band form, [thickness-floor, thickness],
     // undercut capsule mirrored like the profile's.
-    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "rabbet" || jl.operation === "dado" || jl.operation === "bridle") && !isBottom && !isRegistration;
+    const isBKeyhole = side === "B" && (jl.operation === "keyhole" || jl.operation === "tslot" || jl.operation === "dovetail" || jl.operation === "fluting" || jl.operation === "ogee" || jl.operation === "cove" || jl.operation === "bead" || jl.operation === "thumbnail" || jl.operation === "astragal" || jl.operation === "ovolo" || jl.operation === "scotia" || jl.operation === "cavetto" || jl.operation === "tonguegroove" || jl.operation === "fingerjoint" || jl.operation === "halflap" || jl.operation === "rabbet" || jl.operation === "dado" || jl.operation === "mortise" || jl.operation === "bridle") && !isBottom && !isRegistration;
     const zTop = jl.operation === "facing"
       ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : isBottom || isRegistration || isBProfile || isBChamfer || isBRoundover || isBCountersink || isBThread || isBEngraving || isBKeyhole
@@ -791,6 +801,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       dovetail?: unknown;
       fluting?: unknown;
       dado?: unknown;
+      mortise?: unknown;
       ogee?: unknown;
       cove?: unknown;
       bead?: unknown;
@@ -1586,6 +1597,61 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         };
       } else {
         dadoRec = checked.record;
+      }
+    }
+    // Mortise validation (v428mortiseedge): same form
+    // as dado above — shared record validation plus
+    // layer depths, edge/setup pairing, bottom record
+    // mirrored into the flipped frame; hostile stands
+    // as mortise_hostile so the sim fails by name.
+    let mortiseRec: MortiseEdgeRecord | undefined;
+    let mortiseHostile: string | undefined;
+    if (jl.operation === "mortise") {
+      const checked = validateMortiseEdgeRecord(est?.mortise);
+      if ("error" in checked) {
+        mortiseHostile = `mortise_record_missing: ${checked.error}`;
+      } else if (Math.abs(startDepth) > 0.01 ||
+          Math.abs(cutDepth - checked.record.depth_mm) > 0.01) {
+        mortiseHostile =
+          `mortise_record_missing: mortise layer start/cut depth ` +
+          `${startDepth}/${cutDepth} mm do not match the record ` +
+          `depth ${checked.record.depth_mm} mm — refusing to ` +
+          "declare a guessed mortise";
+      } else if (Math.abs((typeof jl.diameter === "number" ? jl.diameter : -1) - checked.record.width_mm) > 0.05) {
+        mortiseHostile =
+          `mortise_record_missing: mortise layer diameter ${jl.diameter} mm ` +
+          `does not match the record mortise width ` +
+          `${checked.record.width_mm} mm — refusing to declare ` +
+          "a guessed mortise";
+      } else if ((checked.record.edge === "bottom") !==
+          (side === "B")) {
+        mortiseHostile =
+          `mortise_record_missing: mortise layer edge is ` +
+          `${checked.record.edge ?? "top"} but it is dispositioned side ` +
+          `${side ?? "A"} — a bottom mortise flies only in the ` +
+          "side-B flip setup and a top mortise only from side A; " +
+          "refusing to declare a mortise in the wrong setup";
+      } else if (side === "B" && !sheetPlan) {
+        mortiseHostile =
+          "mortise_record_missing: bottom mortise layer has no ready " +
+          "flip datum for its sheet — the mirrored side-B frame " +
+          "cannot register";
+      } else if (side === "B" && sheetPlan) {
+        mortiseRec = {
+          ...checked.record,
+          start_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.start_mm[0],
+            checked.record.start_mm[1],
+          ),
+          end_mm: mirrorPoint(
+            sheetPlan,
+            checked.record.end_mm[0],
+            checked.record.end_mm[1],
+          ),
+        };
+      } else {
+        mortiseRec = checked.record;
       }
     }
     // Ogee validation (v428ogeeedge): same form as
@@ -2625,6 +2691,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ...(flutingHostile ? { fluting_hostile: flutingHostile } : {}),
       ...(dadoRec ? { dado: dadoRec } : {}),
       ...(dadoHostile ? { dado_hostile: dadoHostile } : {}),
+      ...(mortiseRec ? { mortise: mortiseRec } : {}),
+      ...(mortiseHostile ? { mortise_hostile: mortiseHostile } : {}),
       ...(ogeeRec ? { ogee: ogeeRec } : {}),
       ...(ogeeHostile ? { ogee_hostile: ogeeHostile } : {}),
       ...(coveRec ? { cove: coveRec } : {}),

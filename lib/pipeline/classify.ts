@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -329,6 +329,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * dado in classifySolids. */
   dadoFly?: DadoFlyConfig | null;
+  /** Modeled closed mortise fly (v428mortiseedge):
+   * the opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved from
+   * config mortise in classifySolids. */
+  mortiseFly?: MortiseFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15707,6 +15712,23 @@ async function classifySolid(
         endForm: endForm ?? "stopped",
         corners,
       };
+      // Closed deep socket = mortise territory
+      // (v428mortiseedge), never a housing groove:
+      // both end walls, width <= 30, span <= 6x width,
+      // depth >= 0.75x width. With mortise.fly on the
+      // mortise classifier owns it silently here;
+      // dado alone names the territory + remedy
+      // instead of misclaiming shelf clearance.
+      if (startForm === "stopped" && endForm === "stopped" &&
+          width <= 30 && span <= 6 * width &&
+          depth >= 0.75 * width) {
+        if (opts.mortiseFly?.fly) continue;
+        cand.refusal =
+          `closed deep socket: this stopped groove is a ` +
+          `mortise (tenon housing), not a dado housing ` +
+          `groove — remedy: record mortise.fly with a ` +
+          `recorded endmill/tenon, or hand-cut the mortise`;
+      }
       if (!startForm || !endForm) {
         cand.refusal =
           `partial groove: the ${!startForm ? "start" : "end"} ` +
@@ -15985,6 +16007,487 @@ async function classifySolid(
               `or an exactly-one span-matching shelf part)`) +
           (cand.edge === "bottom"
             ? `; bottom dado groove flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
+  // ---- modeled closed mortise (v428mortiseedge):
+  // opt-in only (config mortise.fly=true; default off
+  // byte-identical). A mortise is a closed rectangular
+  // blind socket (flat floor, four full-height vertical
+  // walls, stopped all sides) housing a tenon. Census
+  // reads it as a generic POCKET (top) or second-side
+  // pocket flag (bottom), length/width/depth/corner
+  // radius and mating tenon clearance unnamed — here
+  // length/width/depth/floor/walls/face are MEASURED
+  // from the solid faces and flown before profile only
+  // with a recorded config/crib endmill no wider than
+  // the mortise (exact-width single pass or smaller-bit
+  // contour + multi-passes; tool data never invented,
+  // ball-nose/wider refused). Mating clearance is
+  // measured against recorded tenon dims (config) or,
+  // in classifySolids, an exactly-one mating tenon
+  // part; else named unmeasured. A bottom mortise
+  // flies only side-B in a ready flip. No tool / tool
+  // wider than mortise / tenon interference or
+  // bottoming / merged or partial socket / neighbour
+  // or profile-edge land are named mortise_not_flown /
+  // mortise_ambiguous with binding reason + remedy and
+  // census artifacts stand — never guessed. Width
+  // 3..30, length 1.8..6x width, depth >= 0.75x width
+  // blind distinguishes it from a dado (shallow housing
+  // groove), a plain pocket (wide/shallow), a bridle
+  // (open edge segment) and dogbone relief (corner
+  // relief): those keep their ownership, never
+  // double-flown.
+  interface MortiseDetection {
+    layerName: string;
+    record: MortiseEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const mortiseDetections: MortiseDetection[] = [];
+  if (opts.mortiseFly?.fly) {
+    const mtCfg = opts.mortiseFly;
+    const mtTol = 0.06;
+    const mtRemedy =
+      "remedy: record an endmill no wider than the mortise " +
+      "(config mortise.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the mating tenon dims " +
+      "(mortise.tenon_thickness_mm/tenon_width_mm/" +
+      "tenon_length_mm), remodel the mortise/tenon, " +
+      "or hand-cut the mortise after the CNC cut";
+    interface MortiseCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      ux: number; uy: number; vx: number; vy: number;
+      width: number; length: number; depth: number;
+      floorZ: number; openingZ: number;
+      start: [number, number]; end: [number, number];
+      corners: Pt[];
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const mtCands: MortiseCand[] = [];
+    const mtProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const floorSegs = wireSegments(kernel, f.outer);
+      if (floorSegs.length !== 4 ||
+          floorSegs.some((s) => s.kind !== "line")) continue;
+      const pts: Pt[] = floorSegs.map(
+        (s) => (s as { p1: Pt }).p1);
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+      const corners = [...pts].sort((a, b) =>
+        Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+      const edges = corners.map((p, i) => {
+        const q = corners[(i + 1) % 4]!;
+        return Math.hypot(q.x - p.x, q.y - p.y);
+      });
+      const width = Math.min(...edges);
+      const length = Math.max(...edges);
+      if (!(width >= 3 && width <= 30)) continue;
+      if (length < 1.8 * width || length > 6 * width) continue;
+      if (Math.abs(edges[0]! - edges[2]!) > 0.1 ||
+          Math.abs(edges[1]! - edges[3]!) > 0.1) continue;
+      const top = f.normal.z > 0;
+      const depth = top ? zmax - f.z : f.z - zmin;
+      if (!(depth >= 0.75 * width) ||
+          depth >= (zmax - zmin) - 0.05) continue;
+      if (!f.inners.length &&
+          Math.abs(f.area - width * length) >
+            Math.max(0.05, width * length * 0.002)) continue;
+      const longIdx = edges.indexOf(length);
+      const p0 = corners[longIdx]!;
+      const p1 = corners[(longIdx + 1) % 4]!;
+      let ux = (p1.x - p0.x) / length, uy = (p1.y - p0.y) / length;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) {
+        ux = -ux; uy = -uy;
+      }
+      const vx = -uy, vy = ux;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height vertical walls on ALL FOUR sides:
+      // the closed-socket proof. A missing/partial/
+      // slanted wall belongs to a dado, bridle, tslot
+      // or dovetail — skipped silently unless the wall
+      // is present but partial-height (stepped socket),
+      // which is ambiguous and named.
+      const wallState = (
+        axis: "side" | "end", sign: number,
+      ): "full" | "partial" | "none" => {
+        let partial = false;
+        for (const w of faces) {
+          if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) continue;
+          const across = (w.center.x - cx) * vx + (w.center.y - cy) * vy;
+          const along = (w.center.x - cx) * ux + (w.center.y - cy) * uy;
+          if (axis === "side") {
+            if (Math.abs(across - sign * width / 2) > mtTol) continue;
+            if (Math.abs(along) > length / 2) continue;
+            if (w.normal.x * -sign * vx + w.normal.y * -sign * vy < 0.99) {
+              continue;
+            }
+          } else {
+            if (Math.abs(along - sign * length / 2) > mtTol) continue;
+            if (Math.abs(across) > width / 2) continue;
+            if (w.normal.x * -sign * ux + w.normal.y * -sign * uy < 0.99) {
+              continue;
+            }
+          }
+          if (w.bbox.zmin < zLo - mtTol || w.bbox.zmax > zHi + mtTol) {
+            continue;
+          }
+          const wpts = [
+            { x: w.bbox.xmin, y: w.bbox.ymin },
+            { x: w.bbox.xmin, y: w.bbox.ymax },
+            { x: w.bbox.xmax, y: w.bbox.ymin },
+            { x: w.bbox.xmax, y: w.bbox.ymax },
+          ];
+          const proj = wpts.map((q) => axis === "side"
+            ? (q.x - cx) * ux + (q.y - cy) * uy
+            : (q.x - cx) * vx + (q.y - cy) * vy);
+          const extent = Math.max(...proj) - Math.min(...proj);
+          const want = axis === "side" ? length : width;
+          if (Math.abs(w.bbox.zmin - zLo) <= mtTol &&
+              Math.abs(w.bbox.zmax - zHi) <= mtTol &&
+              extent >= want - 0.1) return "full";
+          if (extent >= want * 0.5) partial = true;
+        }
+        return partial ? "partial" : "none";
+      };
+      const states = [
+        wallState("side", 1), wallState("side", -1),
+        wallState("end", 1), wallState("end", -1),
+      ];
+      if (states.some((s) => s === "none")) continue;
+      const cand: MortiseCand = {
+        edge: top ? "top" : "bottom",
+        cx, cy, ux, uy, vx, vy,
+        width: pyRound(width, 3), length: pyRound(length, 3),
+        depth: pyRound(depth, 3),
+        floorZ: f.z, openingZ,
+        start: [
+          pyRound(cx - ux * length / 2, 3) + 0,
+          pyRound(cy - uy * length / 2, 3) + 0,
+        ],
+        end: [
+          pyRound(cx + ux * length / 2, 3) + 0,
+          pyRound(cy + uy * length / 2, 3) + 0,
+        ],
+        corners,
+      };
+      if (f.inners.length) {
+        cand.refusal =
+          `partial socket: the mortise floor carries ` +
+          `${f.inners.length} inner wire(s) (a hole/step ` +
+          `through the floor) — ambiguous mortise, no ` +
+          `mortise layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (states.some((s) => s === "partial")) {
+        cand.refusal =
+          `partial stepped socket: a mortise wall is ` +
+          `partial-height (the socket floor steps along ` +
+          `its length) — ambiguous mortise, no mortise ` +
+          `layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      }
+      mtCands.push(cand);
+    }
+    // Partial stepped socket: aligned candidates (same
+    // centreline/width/face) abutting along the length
+    // with different depths are one stepped socket, not
+    // two mortises — ambiguous, both refused.
+    for (const a of mtCands) {
+      for (const b of mtCands) {
+        if (a === b || a.edge !== b.edge || a.refusal) continue;
+        const across = Math.abs(
+          (b.cx - a.cx) * a.vx + (b.cy - a.cy) * a.vy);
+        const alongGap = Math.abs(
+          (b.cx - a.cx) * a.ux + (b.cy - a.cy) * a.uy) -
+          (a.length + b.length) / 2;
+        if (across <= mtTol && Math.abs(a.width - b.width) <= mtTol &&
+            Math.abs(alongGap) <= 0.15 &&
+            Math.abs(a.depth - b.depth) > mtTol) {
+          a.refusal =
+            `partial stepped socket: aligned socket segments ` +
+            `depth ${fmt(a.depth)} mm and ${fmt(b.depth)} mm ` +
+            `abut along the length — one stepped mortise, not ` +
+            `two; ambiguous, no mortise layer proposed ` +
+            `(named, not guessed)`;
+          a.ambiguous = true;
+        }
+      }
+    }
+    for (const cand of mtCands) {
+      const measured =
+        `${cand.edge} mortise socket (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) length ${fmt(cand.length)} mm ` +
+        `width ${fmt(cand.width)} mm depth ${fmt(cand.depth)} mm ` +
+        `floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "mortise_ambiguous" : "mortise_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${mtRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour mortise candidate.
+      const rectDist = (o: MortiseCand): number => {
+        const probe = (c: MortiseCand): Pt[] => [
+          ...c.corners, { x: c.cx, y: c.cy },
+          { x: c.start[0], y: c.start[1] },
+          { x: c.end[0], y: c.end[1] },
+        ];
+        const toRect = (c: MortiseCand, p: Pt): number => {
+          const along = (p.x - c.cx) * c.ux + (p.y - c.cy) * c.uy;
+          const across = (p.x - c.cx) * c.vx + (p.y - c.cy) * c.vy;
+          return Math.hypot(
+            Math.max(0, Math.abs(along) - c.length / 2),
+            Math.max(0, Math.abs(across) - c.width / 2),
+          );
+        };
+        return Math.min(
+          ...probe(cand).map((p) => toRect(o, p)),
+          ...probe(o).map((p) => toRect(cand, p)),
+        );
+      };
+      const merged = mtCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        rectDist(o) < MORTISE_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged sockets: land to the neighbour mortise ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${MORTISE_MIN_LAND_MM} mm minimum — the passes ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the mortise.
+      let mtTool: { dia: number; source: string } | null = null;
+      if (mtCfg.dia_mm !== undefined) {
+        mtTool = { dia: mtCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.width + MORTISE_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          mtTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!mtTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the mortise: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded mating tenon: clearances measured, or
+      // interference/bottoming refused by name.
+      let mating: MortiseEdgeRecord["mating"];
+      if (mtCfg.tenon_thickness_mm !== undefined &&
+          mtCfg.tenon_width_mm !== undefined &&
+          mtCfg.tenon_length_mm !== undefined) {
+        const thick = mtCfg.tenon_thickness_mm;
+        const twidth = mtCfg.tenon_width_mm;
+        const tlen = mtCfg.tenon_length_mm;
+        const clearances: [string, number][] = [
+          ["thickness", cand.width - thick],
+          ["width", cand.length - twidth],
+          ["depth (bottoming)", cand.depth - tlen],
+        ];
+        const bad = clearances.find(
+          ([, c]) => c <= MORTISE_MATCH_TOL_MM);
+        if (bad) {
+          notFlown(
+            `mating interference${bad[0].includes("depth") ? "/bottoming" : ""}: ` +
+              `recorded tenon ${fmt(thick)}x${fmt(twidth)}x${fmt(tlen)} mm ` +
+              `does not seat in the measured mortise ` +
+              `${fmt(cand.width)}x${fmt(cand.length)}x${fmt(cand.depth)} mm ` +
+              `(${bad[0]} clearance ${fmt(bad[1])} mm) — the tenon ` +
+              `would not seat in the socket`,
+          );
+          continue;
+        }
+        mating = {
+          tenon_thickness_mm: thick,
+          tenon_width_mm: twidth,
+          tenon_length_mm: tlen,
+          thickness_clearance_mm: pyRound(cand.width - thick, 3),
+          width_clearance_mm: pyRound(cand.length - twidth, 3),
+          depth_clearance_mm: pyRound(cand.depth - tlen, 3),
+          source: "recorded",
+        };
+      }
+      const record: MortiseEdgeRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        length_mm: cand.length,
+        width_mm: cand.width,
+        depth_mm: cand.depth,
+        tool_dia_mm: mtTool.dia,
+        tool_source: mtTool.source,
+        corner_radius_mm: pyRound(mtTool.dia / 2, 3),
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(mating ? { mating } : {}),
+      };
+      const validated = validateMortiseEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        mortiseRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + MORTISE_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the mortise wall is below ` +
+            `${MORTISE_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      if (profilePoly.length) {
+        // Wall land to the profile edge, sampled along
+        // the interior of all four walls.
+        let edgeClear = Infinity;
+        for (const sign of [1, -1]) {
+          for (let i = 1; i < 10; i++) {
+            const along = -cand.length / 2 + (cand.length * i) / 10;
+            edgeClear = Math.min(edgeClear, mtProfileDist(
+              cand.cx + cand.ux * along + cand.vx * sign * cand.width / 2,
+              cand.cy + cand.uy * along + cand.vy * sign * cand.width / 2,
+            ));
+            const across = -cand.width / 2 + (cand.width * i) / 10;
+            edgeClear = Math.min(edgeClear, mtProfileDist(
+              cand.cx + cand.ux * sign * cand.length / 2 + cand.vx * across,
+              cand.cy + cand.uy * sign * cand.length / 2 + cand.vy * across,
+            ));
+          }
+        }
+        if (edgeClear < MORTISE_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge land ${fmt(edgeClear)} mm from the ` +
+              `mortise wall is below ${MORTISE_MIN_LAND_MM} mm — ` +
+              `the socket wall would break out of the part ` +
+              `edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Consume census artifacts: the generic pocket
+      // (top) / second-side pocket feature + flag
+      // (bottom) this socket explains.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (Math.abs(p.z - cand.floorZ) <= mtTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            p.suppressed = true;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= mtTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const mtBase =
+        `MORTISE${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_L${fmt(cand.length)}_D${fmt(cand.depth)}`;
+      const mtSame = mortiseDetections.filter(
+        (d) => d.layerName === mtBase ||
+          d.layerName.startsWith(`${mtBase}_`)).length;
+      const layerName = mtSame === 0 ? mtBase : `${mtBase}_${mtSame + 1}`;
+      const poly = cand.corners;
+      mortiseDetections.push({
+        layerName, record,
+        segs: poly.map((p, i) => ({
+          kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+        })),
+        poly,
+        bbox: [
+          Math.min(...poly.map((p) => p.x)),
+          Math.min(...poly.map((p) => p.y)),
+          Math.max(...poly.map((p) => p.x)),
+          Math.max(...poly.map((p) => p.y)),
+        ],
+      });
+      const passes = mortisePassOffsetsMm(record).length;
+      flags.push(
+        `mortise_detected: ${layerName} ${measured} — flies ` +
+          (passes === 1
+            ? `a single exact-width centreline pass`
+            : `contour + ${passes} longitudinal passes`) +
+          ` at depth ${fmt(cand.depth)} mm with the recorded ` +
+          `endmill dia ${fmt(mtTool.dia)} mm from ${mtTool.source} ` +
+          `before the profile, floor/wall surfaces preserved` +
+          `; corners leave the tool-radius fillet ` +
+          `R${fmt(record.corner_radius_mm)} (square tenon corner ` +
+          `needs relief or hand squaring)` +
+          (mating
+            ? `; mating clearance thickness ${fmt(mating.thickness_clearance_mm)} mm ` +
+              `width ${fmt(mating.width_clearance_mm)} mm depth ` +
+              `${fmt(mating.depth_clearance_mm)} mm measured against ` +
+              `recorded tenon ${fmt(mating.tenon_thickness_mm)}x` +
+              `${fmt(mating.tenon_width_mm)}x${fmt(mating.tenon_length_mm)} mm`
+            : `; mating clearance unmeasured in this part ` +
+              `(measured only against recorded tenon dims ` +
+              `or an exactly-one mating tenon part)`) +
+          (cand.edge === "bottom"
+            ? `; bottom mortise flies side-B in a ready flip ` +
               `setup, stripped + named without one, never side A`
             : ``),
       );
@@ -30418,6 +30921,15 @@ async function classifySolid(
         dadoVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Mortise opening (v428mortiseedge): a top inner
+    // wire wholly within a flown mortise rectangle is
+    // the socket opening, not a through slot.
+    if (mortiseDetections.length && poly.every((q) =>
+      mortiseDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        mortiseVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -30478,6 +30990,16 @@ async function classifySolid(
       dadoDetections.some((det) =>
         det.record.edge === "bottom" &&
         dadoVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom mortise opening (v428mortiseedge): a
+    // bottom inner wire wholly within a flown bottom
+    // mortise rectangle is the socket opening, never a
+    // recovered through cut.
+    if (mortiseDetections.length && poly.every((q) =>
+      mortiseDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        mortiseVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -37720,6 +38242,46 @@ async function classifySolid(
     );
   }
 
+  // Mortise layers (v428mortiseedge): socket rectangle
+  // outline + socket centre; the generator flies the
+  // recorded endmill contour/passes at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each socket is its own
+  // layer (the record carries absolute end walls).
+  for (const det of mortiseDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "mortise",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          mortise: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -39816,6 +40378,7 @@ export async function classifySolids(
     dovetailFly: opts.dovetailFly ?? config.dovetail_fly ?? null,
     flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
     dadoFly: opts.dadoFly ?? config.dado_fly ?? null,
+    mortiseFly: opts.mortiseFly ?? config.mortise_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
@@ -40116,6 +40679,108 @@ export async function classifySolids(
           partManifests[i]!.flags.push(flag);
           jobFlags.push(flag);
         }
+      }
+    }
+  }
+
+  // Mortise mating tenon part (v428mortiseedge):
+  // clearance measured only where exactly-one other
+  // part is a mating tenon blank (its three bbox dims
+  // assign to tenon thickness/width/length seating
+  // with clearances in (0, 2] mm each). Two or more
+  // candidates = clearance stays unmeasured (named in
+  // the detected flag); an exactly-one near tenon that
+  // interferes/bottoms is named interference. A
+  // recorded tenon (config) already measured clearance
+  // in the classifier and is never overridden.
+  for (let i = 0; i < partManifests.length; i++) {
+    for (const layer of partManifests[i]!.layers) {
+      if (layer.operation !== "mortise" || !layer.est.mortise) continue;
+      const rec = layer.est.mortise;
+      if (rec.mating) continue;
+      type TenonFit = {
+        j: number; name: string;
+        thick: number; twidth: number; tlen: number;
+        bad: number;
+      };
+      const fits: TenonFit[] = [];
+      for (let j = 0; j < partInfos.length; j++) {
+        if (j === i) continue;
+        const info = partInfos[j]!;
+        const dims = [
+          info.footprint_mm[0], info.footprint_mm[1], info.height_mm,
+        ];
+        // All assignments of bbox dims to
+        // (thickness, width, length).
+        const perms: [number, number, number][] = [
+          [0, 1, 2], [0, 2, 1], [1, 0, 2],
+          [1, 2, 0], [2, 0, 1], [2, 1, 0],
+        ];
+        let best: TenonFit | null = null;
+        for (const [a, b, c] of perms) {
+          const thick = dims[a]!, twidth = dims[b]!, tlen = dims[c]!;
+          const clearances = [
+            rec.width_mm - thick,
+            rec.length_mm - twidth,
+            rec.depth_mm - tlen,
+          ];
+          const bad = clearances.filter(
+            (x) => !(x > 0 && x <= 2)).length;
+          const near = clearances.every((x) => x > -2 && x <= 2);
+          if (!near) continue;
+          if (!best || bad < best.bad) {
+            best = { j, name: info.name, thick, twidth, tlen, bad };
+          }
+        }
+        if (best) fits.push(best);
+      }
+      const seating = fits.filter((f) => f.bad === 0);
+      if (seating.length === 1) {
+        const fit = seating[0]!;
+        const mating = {
+          tenon_thickness_mm: fit.thick,
+          tenon_width_mm: fit.twidth,
+          tenon_length_mm: fit.tlen,
+          thickness_clearance_mm:
+            Math.round((rec.width_mm - fit.thick) * 1000) / 1000,
+          width_clearance_mm:
+            Math.round((rec.length_mm - fit.twidth) * 1000) / 1000,
+          depth_clearance_mm:
+            Math.round((rec.depth_mm - fit.tlen) * 1000) / 1000,
+          source: "measured_tenon_part" as const,
+        };
+        rec.mating = mating;
+        for (const jl of jobLayers) {
+          if (jl.operation === "mortise" && jl.est.mortise &&
+              jl.layer.endsWith(layer.layer)) {
+            jl.est.mortise.mating = mating;
+          }
+        }
+        const flag =
+          `mortise_mating: ${layer.layer} mating clearance ` +
+          `thickness ${mating.thickness_clearance_mm.toFixed(2)} mm ` +
+          `width ${mating.width_clearance_mm.toFixed(2)} mm depth ` +
+          `${mating.depth_clearance_mm.toFixed(2)} mm measured against ` +
+          `exactly-one mating tenon part ${fit.name} ` +
+          `(tenon ${fit.thick.toFixed(2)}x${fit.twidth.toFixed(2)}x` +
+          `${fit.tlen.toFixed(2)} mm) — the tenon seats in ` +
+          `the mortise as modeled`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      } else if (seating.length === 0 && fits.length === 1) {
+        const fit = fits[0]!;
+        const flag =
+          `mortise_mating: ${layer.layer} mating interference: ` +
+          `exactly-one near tenon part ${fit.name} ` +
+          `(tenon ${fit.thick.toFixed(2)}x${fit.twidth.toFixed(2)}x` +
+          `${fit.tlen.toFixed(2)} mm) does not seat in the ` +
+          `measured mortise ${rec.width_mm.toFixed(2)}x` +
+          `${rec.length_mm.toFixed(2)}x${rec.depth_mm.toFixed(2)} mm ` +
+          `— remodel the mortise larger/deeper or the tenon ` +
+          `smaller; remedy: record mortise tenon dims for the ` +
+          `true mating tenon or hand-fit the tenon after the CNC cut`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
       }
     }
   }

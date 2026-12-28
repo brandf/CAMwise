@@ -277,6 +277,21 @@ function mirrorDadoBack(
   };
 }
 
+function mirrorMortiseBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["mortise"] {
+  if (!l.mortise) return l.mortise;
+  return {
+    ...l.mortise,
+    start_mm: mirrorPoint(
+      sheet, l.mortise.start_mm[0], l.mortise.start_mm[1],
+    ),
+    end_mm: mirrorPoint(
+      sheet, l.mortise.end_mm[0], l.mortise.end_mm[1],
+    ),
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1418,6 +1433,7 @@ function verifySideBSimFrame(
           dovetail: mirrorDovetailBack(l, sheet),
           fluting: mirrorFlutingBack(l, sheet),
           dado: mirrorDadoBack(l, sheet),
+          mortise: mirrorMortiseBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1454,6 +1470,7 @@ function verifySideBSimFrame(
           dovetail: mirrorDovetailBack(l, sheet),
           fluting: mirrorFlutingBack(l, sheet),
           dado: mirrorDadoBack(l, sheet),
+          mortise: mirrorMortiseBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

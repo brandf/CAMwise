@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -2518,6 +2518,114 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `validated record; floor/wall surfaces preserved in sim stock` +
               (rec.mating
                 ? `; mating clearance ${rec.mating.clearance_mm} mm measured against shelf thickness ${rec.mating.shelf_thickness_mm} mm`
+                : "; mating clearance unmeasured");
+          }
+        } else if (op === "mortise") {
+          // Flown closed mortise (v428mortiseedge): the
+          // intended mortise rectangle is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded endmill
+          // is checked against the toolpaths, centreline
+          // probes must read cleared to the mortise
+          // floor, and probes just outside the walls
+          // must still read the opening face (the passes
+          // never wandered into the wall stock; the
+          // floor/walls are judged in the interval form
+          // against the declared rectangle, where
+          // cutting them reads gouge/oopsie). A missing/
+          // hostile record or wrong tool (ball-nose
+          // substituted) fails by name.
+          const rec = jl.mortise;
+          const mtEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = mtEntry ? tools.get(mtEntry.tool_id) : undefined;
+          if (jl.mortise_hostile || !rec) {
+            fail("mortise_record_missing",
+              `mortise layer ${jl.layer}: ${jl.mortise_hostile ?? "no usable est.mortise record"} — refusing to declare a guessed mortise; re-plan from the STEP`);
+          } else if (!mtEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("mortise_tool_mismatch",
+              `layer ${jl.layer} mortise record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = mtEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const [sx, sy] = rec.start_mm;
+            const [ex, ey] = rec.end_mm;
+            const len = Math.max(rec.length_mm, 1e-9);
+            const ux = (ex - sx) / len, uy = (ey - sy) / len;
+            const nx = -uy, ny = ux;
+            for (const t of [0.25, 0.5, 0.75]) {
+              const p = { x: sx + t * (ex - sx), y: sy + t * (ey - sy) };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: the mortise floor inside
+            // the declared rectangle (exactly the
+            // validated record, never the moves) — a
+            // pass cutting a wall reads gouge against it.
+            {
+              const halfW = rec.width_mm / 2;
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const i0 = Math.max(0, Math.floor(
+                (Math.min(sx, ex) - halfW - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (Math.max(sx, ex) + halfW + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (Math.min(sy, ey) - halfW - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (Math.max(sy, ey) + halfW + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  if (!mortiseVoidContainsMm(rec, cx, cy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zFloor < F[idx]!) F[idx] = zFloor;
+                }
+              }
+            }
+            const wallOff = rec.width_mm / 2 + 1;
+            for (const sign of [1, -1]) {
+              const p = {
+                x: sx + 0.5 * (ex - sx) + sign * wallOff * nx,
+                y: sy + 0.5 * (ey - sy) + sign * wallOff * ny,
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+              const q = {
+                x: (sign > 0 ? ex : sx) + sign * ux,
+                y: (sign > 0 ? ey : sy) + sign * uy,
+              };
+              const hq = heightAt(grid, q.x, q.y);
+              res.probes++;
+              if (hq < zOpening - tol) {
+                res.failed++;
+                if (zOpening - hq > res.worst_mm) res.worst_mm = zOpening - hq;
+              }
+            }
+            res.note =
+              `mortise: end walls (${sx},${sy})-(${ex},${ey}) ` +
+              `length ${rec.length_mm} mm width ${rec.width_mm} mm depth ${rec.depth_mm} mm ` +
+              `corner radius R${rec.corner_radius_mm} mm declared exactly from the ` +
+              `validated record; floor/wall surfaces preserved in sim stock` +
+              (rec.mating
+                ? `; mating clearance thickness ${rec.mating.thickness_clearance_mm} mm width ${rec.mating.width_clearance_mm} mm depth ${rec.mating.depth_clearance_mm} mm measured against tenon ${rec.mating.tenon_thickness_mm}x${rec.mating.tenon_width_mm}x${rec.mating.tenon_length_mm} mm`
                 : "; mating clearance unmeasured");
           }
         } else if (op === "ogee") {

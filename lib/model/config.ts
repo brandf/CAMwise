@@ -325,6 +325,35 @@ export interface DadoFlyConfig {
   shelf_thickness_mm?: number;
 }
 
+/** Modeled closed mortise fly (v428mortiseedge):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the closed blind socket reads as a
+ * generic pocket / second-side pocket, mating tenon
+ * clearance unmeasured). fly=true asks the classifier
+ * to measure the modeled mortise (length/width/depth/
+ * floor/walls/corner radius, face) from the solid and
+ * fly it before profile with a recorded endmill no
+ * wider than the mortise: name it here (dia_mm) or
+ * record endmills in the tool crib (largest no wider
+ * than the mortise); exact-width = one centreline
+ * pass, smaller = contour + multi-passes. Optional
+ * tenon_thickness_mm + tenon_width_mm +
+ * tenon_length_mm (all three together) record the
+ * mating tenon so thickness/width/depth clearances
+ * are measured; absent, clearance is measured only
+ * against an exactly-one mating tenon part in the
+ * job, else named unmeasured. Tool/tenon data is
+ * NEVER invented; interference/bottoming / no
+ * matching tool names mortise_not_flown and census
+ * artifacts stand. */
+export interface MortiseFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  tenon_thickness_mm?: number;
+  tenon_width_mm?: number;
+  tenon_length_mm?: number;
+}
+
 /** Modeled ogee edge fly (v428ogeeedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the S-curve edge reads as a rebate pocket / post-
@@ -1029,6 +1058,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies with
    * a config/crib endmill. */
   dado?: DadoFlyConfig | false;
+  /** Modeled closed mortise fly opt-in
+   * (v428mortiseedge): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib endmill. */
+  mortise?: MortiseFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1359,6 +1393,10 @@ export interface RunConfig {
   /** Modeled dado groove fly opt-in (v428dadoedge),
    * same shape as Preferences.dado. */
   dado?: DadoFlyConfig | false;
+  /** Modeled closed mortise fly opt-in
+   * (v428mortiseedge), same shape as
+   * Preferences.mortise. */
+  mortise?: MortiseFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1549,6 +1587,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   dado_fly?: DadoFlyConfig;
+  /** Modeled closed mortise fly (v428mortiseedge):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  mortise_fly?: MortiseFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
