@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3833,10 +3833,77 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     Math.hypot(
                       proj.along - (rec.span_length_mm + ext),
                       proj.offset + bearing));
-                  const surf = oF <= 0 || dEnd <= reach
+                  let surf = oF <= 0 || dEnd <= reach
                     ? zTip
                     : zTip + halflapUpperHeightAtOffsetMm(rec,
                         Math.min(rec.width_mm, oF));
+                  // Corner square (v428halflapcorner):
+                  // a column inside both adjacent bands
+                  // keeps only the material neither
+                  // band's waste intervals remove — a
+                  // mixed lower+upper corner is void
+                  // through the full height (the partner
+                  // waste mirrors in z across setups),
+                  // so the intended top is the union
+                  // material top, not the lap face.
+                  if (rec.corners?.length &&
+                      proj.along >= 0 &&
+                      proj.along <= rec.span_length_mm &&
+                      proj.offset >= 0 &&
+                      proj.offset <= rec.width_mm) {
+                    for (const c of rec.corners) {
+                      const pSpan = Math.hypot(
+                        c.partner_end_mm[0] - c.partner_start_mm[0],
+                        c.partner_end_mm[1] - c.partner_start_mm[1]);
+                      const pProj = halflapBandProjectionMm(
+                        {
+                          start_mm: c.partner_start_mm,
+                          end_mm: c.partner_end_mm,
+                          normal_mm: c.partner_normal_mm,
+                          span_length_mm: pSpan,
+                        }, cx, cy);
+                      if (pProj.along < 0 || pProj.along > pSpan ||
+                          pProj.offset < 0 ||
+                          pProj.offset > c.partner_width_mm) continue;
+                      const partnerVoids =
+                        halflapVoidIntervalsAtOffsetMm(
+                          {
+                            joint: c.partner_joint,
+                            width_mm: c.partner_width_mm,
+                            height_mm: c.partner_height_mm,
+                            lap_thickness_mm:
+                              c.partner_thickness_mm,
+                            lap_depth_mm: c.partner_height_mm -
+                              c.partner_thickness_mm,
+                          },
+                          Math.min(c.partner_width_mm,
+                            pProj.offset));
+                      const voids = [
+                        ...halflapVoidIntervalsAtOffsetMm(
+                          rec, Math.min(rec.width_mm, proj.offset)),
+                        ...(c.partner_joint === rec.joint
+                          ? partnerVoids
+                          : partnerVoids.map(([a, b]) =>
+                              [rec.height_mm - b,
+                                rec.height_mm - a] as
+                                [number, number])),
+                      ];
+                      let material: [number, number][] =
+                        [[0, rec.height_mm]];
+                      for (const [a, b] of voids) {
+                        material = material.flatMap(([m0, m1]) => {
+                          if (b <= m0 || a >= m1) return [[m0, m1]];
+                          const out: [number, number][] = [];
+                          if (a > m0) out.push([m0, a]);
+                          if (b < m1) out.push([b, m1]);
+                          return out;
+                        });
+                      }
+                      const top = material.length
+                        ? Math.max(...material.map((m) => m[1])) : 0;
+                      surf = Math.min(surf, zTip + top);
+                    }
+                  }
                   const idx = j * grid.nx + i;
                   if (surf < F[idx]!) F[idx] = surf;
                 }
@@ -3863,7 +3930,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.mating
                 ? `mating clearance ${rec.mating.clearance_mm} mm length clearance ${rec.mating.length_clearance_mm} mm `
                 : "mating clearance unmeasured ") +
-              `declared exactly from the validated record; ${rec.joint} lap/shoulder surfaces preserved in sim stock`;
+              `declared exactly from the validated record${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${c.corner_mm[0]},${c.corner_mm[1]}) seam to (${c.seam_end_mm[0]},${c.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; ${rec.joint} lap/shoulder surfaces preserved in sim stock`;
           }
         } else if (op === "bead") {
           // Flown bead edge (v428beadedge): the intended

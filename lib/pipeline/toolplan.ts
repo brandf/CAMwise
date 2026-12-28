@@ -97,7 +97,7 @@ import {
   type TonguegrooveEdgeRecord,
   validateFingerjointEdgeRecord, fingerjointCornerPairingProblem,
   type FingerjointEdgeRecord,
-  validateHalflapEdgeRecord,
+  validateHalflapEdgeRecord, halflapCornerPairingProblem,
   type HalflapEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
@@ -28829,6 +28829,26 @@ export function planTools(
     }
   }
 
+  // Adjacent corner pair (v428halflapcorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, HalflapEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "halflap") continue;
+      const checked = validateHalflapEdgeRecord(L.est.halflap);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = halflapCornerPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `halflap corner pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Halflap layers (v428halflapedge): the measured
   // joint + recorded bit set are part of the design
   // — a layer naming no usable record is
@@ -30003,7 +30023,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "halflap",
-            `Halflap ${rec.joint} lap edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, lap length ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm lap thickness ${pyFormatFixed(rec.lap_thickness_mm, 2)} mm lap depth ${pyFormatFixed(rec.lap_depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm length clearance ${pyFormatFixed(rec.mating.length_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner lap on this part)"}; halflap bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} lap/shoulder surfaces preserved`,
+            `Halflap ${rec.joint} lap edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, lap length ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm lap thickness ${pyFormatFixed(rec.lap_thickness_mm, 2)} mm lap depth ${pyFormatFixed(rec.lap_depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm length clearance ${pyFormatFixed(rec.mating.length_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner lap on this part)"}; halflap bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} lap/shoulder surfaces preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`halflap|${li}|${tool.id}`, () => estHalflap(L, tool, st)),
           ));
         } else if (op === "roundover") {

@@ -3066,8 +3066,12 @@ export function buildStockOverlay(
         }
       }
     } else if (l.operation === "halflap") {
-      // Half-lap edge (v428halflapedge):
-      // exactly the validated joint void volume from
+      // Half-lap edge (v428halflapedge, corner
+      // joint v428halflapcorner): exactly the
+      // validated joint void volume from
+      // at a corner the two adjacent waste bands
+      // union to exactly the modeled corner square
+      // (mixed lower+upper: void through);
       // the measured record — never the moves. Inside
       // the band: the lap-depth waste band
       // (halflapVoidIntervals); lap material below

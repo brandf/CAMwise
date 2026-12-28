@@ -157,7 +157,7 @@ import type {
   OrientationChoiceRecord,
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, FingerjointCornerRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -22423,9 +22423,16 @@ async function classifySolid(
   // cove/bead/astragal/thumbnail/ovolo/ogee/
   // roundover/core-box bits never silently
   // substituted). An upper (bottom) lap flies only
-  // side-B in a ready flip. No tool / profile
-  // mismatch / partial step span / adjacent
-  // perpendicular corner / neighbour clearance /
+  // side-B in a ready flip. Adjacent perpendicular
+  // edges meeting at a corner fly as a corner joint
+  // (v428halflapcorner): spans extend to the shared
+  // corner only when lap-face truncation offsets
+  // measure 0 or exactly the partner lap length,
+  // mixed pairs mate with measured clearance,
+  // same-joint pairs carry matching profiles, both
+  // passes meet at the corner. No tool / profile
+  // mismatch / partial step span / non-perpendicular
+  // diagonal partner / neighbour clearance /
   // mating interference are named halflap_not_flown
   // / halflap_ambiguous with the binding reason +
   // remedy and the census artifacts stand — never
@@ -22470,6 +22477,19 @@ async function classifySolid(
       thickness: number; depth: number;
       span: number; faceZ: number;
       faces: FaceRec[];
+      /** Non-axis-aligned span direction: measured so
+       * it refuses non-perpendicular by name instead
+       * of vanishing (v428halflapcorner). */
+      diagonal?: boolean;
+      corners: {
+        partner: HlCand;
+        corner: [number, number];
+        endIdx: 0 | 1;
+      }[];
+      refusal?: string;
+      refusalAmbiguous?: boolean;
+      tool?: HalflapBitRecord;
+      toolSource?: string;
     }
     const hlCands: HlCand[] = [];
     // Horizontal planar faces strictly inside the
@@ -22566,9 +22586,247 @@ async function classifySolid(
         span: pyRound(span, 3),
         faceZ: pyRound(joint === "lower" ? zmax : zmin, 3),
         faces: group,
+        corners: [],
       });
     }
-    // Mating pairing: exactly one lower + one upper
+    // Diagonal partner measurement
+    // (v428halflapcorner): a non-axis-aligned lap
+    // edge measures from its vertical wall plane
+    // (z interval = lap thickness from one face),
+    // the parallel shoulder plane one lap length
+    // inward (complementary z interval) and the
+    // horizontal lap face between them, so it
+    // refuses non-perpendicular by name instead of
+    // vanishing (diagonal upper) or leaving a
+    // spurious axis fragment (diagonal lower — the
+    // fragment candidate sharing the diagonal lap
+    // face is dropped). Band-pair tongue/groove and
+    // multi-band fingerjoint diagonals never match:
+    // their wall/shoulder z intervals are bands, not
+    // complementary lap halves, and a second
+    // horizontal face in the strip disqualifies.
+    {
+      const hlWirePts = (f: FaceRec): Pt[] => {
+        const pts: Pt[] = [];
+        for (const e of wireEdgesOrdered(kernel, f.outer)) {
+          try {
+            const [a, b] = edgeOrientedEnds(kernel, e);
+            pts.push({ x: a.x, y: a.y }, { x: b.x, y: b.y });
+          } catch { /* chord only */ }
+        }
+        return pts;
+      };
+      const hlVert = faces.filter((f) =>
+        f.kind === "plane" && Math.abs(f.normal.z) <= 0.1 &&
+        Math.abs(f.normal.x) > 0.1 && Math.abs(f.normal.y) > 0.1);
+      const diagFaces = new Set<FaceRec>();
+      const diagCands: HlCand[] = [];
+      const height = zmax - zmin;
+      for (const wall of hlVert) {
+        const nx = wall.normal.x, ny = wall.normal.y;
+        const ux = -ny, uy = nx;
+        const wPts = hlWirePts(wall);
+        if (!wPts.length) continue;
+        const aOf = (q: Pt) => q.x * ux + q.y * uy;
+        const cOf = (q: Pt) => q.x * nx + q.y * ny;
+        const a0 = Math.min(...wPts.map(aOf));
+        const a1 = Math.max(...wPts.map(aOf));
+        if (!(a1 - a0 >= 8)) continue;
+        const cW = wall.center.x * nx + wall.center.y * ny;
+        let joint: "lower" | "upper" | null = null;
+        let thickness = 0, lapZ = 0;
+        if (Math.abs(wall.bbox.zmin - zmin) <= 0.15 &&
+            wall.bbox.zmax < zmax - hlTol) {
+          joint = "lower";
+          thickness = wall.bbox.zmax - zmin;
+          lapZ = wall.bbox.zmax;
+        } else if (Math.abs(wall.bbox.zmax - zmax) <= 0.15 &&
+            wall.bbox.zmin > zmin + hlTol) {
+          joint = "upper";
+          thickness = zmax - wall.bbox.zmin;
+          lapZ = wall.bbox.zmin;
+        } else continue;
+        if (thickness < height * 0.35 ||
+            thickness > height * 0.65) continue;
+        const shoulder = hlVert.find((sf) => {
+          if (sf === wall) return false;
+          if (sf.normal.x * nx + sf.normal.y * ny < 0.9) return false;
+          const cS = sf.center.x * nx + sf.center.y * ny;
+          if (!(cW - cS > 0.5)) return false;
+          const zOk = joint === "lower"
+            ? Math.abs(sf.bbox.zmin - lapZ) <= 0.15 &&
+              Math.abs(sf.bbox.zmax - zmax) <= 0.15
+            : Math.abs(sf.bbox.zmin - zmin) <= 0.15 &&
+              Math.abs(sf.bbox.zmax - lapZ) <= 0.15;
+          if (!zOk) return false;
+          const sPts = hlWirePts(sf);
+          if (!sPts.length) return false;
+          const s0 = Math.min(...sPts.map(aOf));
+          const s1 = Math.max(...sPts.map(aOf));
+          return Math.min(s1, a1) - Math.max(s0, a0) >= 8;
+        });
+        if (!shoulder) continue;
+        const cS = shoulder.center.x * nx + shoulder.center.y * ny;
+        const width = cW - cS;
+        const lapFace = hlHoriz.find((f) => {
+          if (Math.abs(f.center.z - lapZ) > hlTol) return false;
+          if (joint === "lower" ? f.normal.z < 0.9
+              : f.normal.z > -0.9) return false;
+          const cc = f.center.x * nx + f.center.y * ny;
+          const aa = f.center.x * ux + f.center.y * uy;
+          return cc >= cS - 0.15 && cc <= cW + 0.15 &&
+            aa >= a0 - 0.15 && aa <= a1 + 0.15;
+        });
+        if (!lapFace) continue;
+        const multiBand = hlHoriz.some((f) => {
+          if (f === lapFace) return false;
+          if (Math.abs(f.center.z - lapZ) <= hlTol) return false;
+          const cc = f.center.x * nx + f.center.y * ny;
+          const aa = f.center.x * ux + f.center.y * uy;
+          return cc >= cS - 0.15 && cc <= cW + 0.15 &&
+            aa >= a0 && aa <= a1;
+        });
+        if (multiBand) continue;
+        const ptAt = (a: number): [number, number] => [
+          pyRound(ux * a + nx * cW, 3) + 0,
+          pyRound(uy * a + ny * cW, 3) + 0,
+        ];
+        const start = ptAt(a0), end = ptAt(a1);
+        if (diagCands.some((c) => c.joint === joint &&
+            Math.hypot(c.start[0] - start[0],
+              c.start[1] - start[1]) <= 0.05 &&
+            Math.hypot(c.end[0] - end[0],
+              c.end[1] - end[1]) <= 0.05)) continue;
+        diagFaces.add(lapFace);
+        diagCands.push({
+          joint,
+          edge: joint === "lower" ? "top" : "bottom",
+          ux, uy, start, end,
+          normal: [pyRound(nx, 3) + 0, pyRound(ny, 3) + 0],
+          termination: ["step", "step"],
+          width: pyRound(width, 3),
+          height: pyRound(height, 3),
+          thickness: pyRound(thickness, 3),
+          depth: pyRound(height - thickness, 3),
+          span: pyRound(a1 - a0, 3),
+          faceZ: pyRound(joint === "lower" ? zmax : zmin, 3),
+          faces: [lapFace],
+          diagonal: true,
+          corners: [],
+        });
+      }
+      for (let i = hlCands.length - 1; i >= 0; i--) {
+        if (hlCands[i]!.faces.some((f) => diagFaces.has(f))) {
+          hlCands.splice(i, 1);
+        }
+      }
+      hlCands.push(...diagCands);
+    }
+    // Corner pairing (v428halflapcorner): two
+    // perpendicular axis candidates whose wall lines
+    // meet at a shared corner, each span reaching
+    // the corner zone (endpoint truncation offset 0
+    // or exactly the partner lap length — the
+    // partner lap truncation, measured, never
+    // assumed), extend to the corner and carry
+    // reciprocal corner records. A near-corner pair
+    // whose truncation offsets measure neither, or
+    // whose same-joint profiles mismatch, is a
+    // corner refusal for both.
+    const hlCornerPairs: [HlCand, HlCand][] = [];
+    for (let i = 0; i < hlCands.length; i++) {
+      for (let j = i + 1; j < hlCands.length; j++) {
+        const a = hlCands[i]!, b = hlCands[j]!;
+        if (a.diagonal || b.diagonal) continue;
+        if (Math.abs(a.ux * b.ux + a.uy * b.uy) > 0.02) continue;
+        const det = a.ux * b.uy - a.uy * b.ux;
+        if (Math.abs(det) < 0.9) continue;
+        const dx = b.start[0] - a.start[0];
+        const dy = b.start[1] - a.start[1];
+        const t = (dx * b.uy - dy * b.ux) / det;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * t, 3) + 0,
+          pyRound(a.start[1] + a.uy * t, 3) + 0,
+        ];
+        const near = (
+          c: HlCand, partner: HlCand,
+        ): { endIdx: 0 | 1; offset: number } | null => {
+          const d0 = Math.hypot(
+            c.start[0] - corner[0], c.start[1] - corner[1]);
+          const d1 = Math.hypot(
+            c.end[0] - corner[0], c.end[1] - corner[1]);
+          const endIdx = d0 <= d1 ? 0 : 1;
+          const offset = Math.min(d0, d1);
+          if (offset > Math.max(c.width, partner.width) + 0.15) {
+            return null;
+          }
+          const far = endIdx === 0 ? c.end : c.start;
+          const dir: [number, number] = [
+            (far[0] - corner[0]) / Math.max(c.span, 1e-9),
+            (far[1] - corner[1]) / Math.max(c.span, 1e-9),
+          ];
+          if ((-partner.normal[0]) * dir[0] +
+              (-partner.normal[1]) * dir[1] < 0.98) return null;
+          return { endIdx: endIdx as 0 | 1, offset };
+        };
+        const na = near(a, b);
+        const nb = near(b, a);
+        if (!na || !nb) continue;
+        if (a.corners.some((c) => c.endIdx === na.endIdx) ||
+            b.corners.some((c) => c.endIdx === nb.endIdx)) continue;
+        const okOff = (o: number, partner: HlCand): boolean =>
+          Math.abs(o) <= 0.15 ||
+          Math.abs(o - partner.width) <= 0.15;
+        hlCornerPairs.push([a, b]);
+        a.corners.push({ partner: b, corner, endIdx: na.endIdx });
+        b.corners.push({ partner: a, corner, endIdx: nb.endIdx });
+        if (!okOff(na.offset, b) || !okOff(nb.offset, a)) {
+          const why =
+            `adjacent perpendicular ${b.joint} lap edge meets ` +
+            `this ${a.joint} lap edge at corner ` +
+            `(${fmt(corner[0])},${fmt(corner[1])}) but the ` +
+            `lap-face truncation offsets measure neither the ` +
+            `corner nor the partner lap length — the corner ` +
+            `geometry is not the modeled joint corner ` +
+            `(pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          a.refusalAmbiguous = true;
+          b.refusal ??= why;
+          b.refusalAmbiguous = true;
+        }
+        if (a.joint === b.joint &&
+            (Math.abs(a.width - b.width) > HALFLAP_MATCH_TOL_MM ||
+             Math.abs(a.thickness - b.thickness) >
+               HALFLAP_MATCH_TOL_MM ||
+             Math.abs(a.height - b.height) >
+               HALFLAP_MATCH_TOL_MM)) {
+          const why =
+            `adjacent corner partner ${b.joint} lap profile ` +
+            `lap length ${fmt(b.width)} mm lap thickness ` +
+            `${fmt(b.thickness)} mm height ${fmt(b.height)} mm ` +
+            `mismatches this ${a.joint} lap profile lap length ` +
+            `${fmt(a.width)} mm lap thickness ` +
+            `${fmt(a.thickness)} mm height ${fmt(a.height)} mm ` +
+            `at corner (${fmt(corner[0])},${fmt(corner[1])}) — ` +
+            `mismatched profiles at a corner cannot form one ` +
+            `joint (pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          b.refusal ??= why;
+        }
+        for (const [c, n] of [[a, na], [b, nb]] as const) {
+          if (n.endIdx === 0) c.start = [...corner];
+          else c.end = [...corner];
+          c.termination[n.endIdx] = "corner";
+          c.span = pyRound(Math.hypot(
+            c.end[0] - c.start[0], c.end[1] - c.start[1]), 3);
+        }
+      }
+    }
+    // Mating pairing: a mixed lower+upper corner
+    // pair measures clearance against each other;
+    // otherwise exactly one lower + one upper lap on
+    // the same part measure clearance; otherwise
+    // clearance is unmeasured and named per edge.
     // lap on the same part measure clearance against
     // each other; otherwise clearance is unmeasured
     // and named as such per edge.
@@ -22577,35 +22835,46 @@ async function classifySolid(
       problem?: string;
       partnerThickness: number; partnerWidth: number;
     }>();
+    const hlMatePair = (lo: HlCand, up: HlCand): void => {
+      const clearance = pyRound(
+        lo.height - lo.thickness - up.thickness, 3);
+      const lengthClearance = pyRound(up.width - lo.width, 3);
+      const problem = !(clearance > 0)
+        ? `mating interference: lower lap thickness ` +
+          `${fmt(lo.thickness)} mm + upper lap thickness ` +
+          `${fmt(up.thickness)} mm does not clear board height ` +
+          `${fmt(lo.height)} mm (clearance ${fmt(clearance)} ` +
+          `mm) — the boards cannot mate flush`
+        : lengthClearance < 0
+          ? `mating bottoming: upper lap length ` +
+            `${fmt(up.width)} mm is shorter than lower lap ` +
+            `length ${fmt(lo.width)} mm (length clearance ` +
+            `${fmt(lengthClearance)} mm) — the shoulders ` +
+            `collide before the laps close`
+          : undefined;
+      hlMating.set(lo, {
+        clearance, lengthClearance, problem,
+        partnerThickness: up.thickness, partnerWidth: up.width,
+      });
+      hlMating.set(up, {
+        clearance, lengthClearance, problem,
+        partnerThickness: lo.thickness, partnerWidth: lo.width,
+      });
+    };
+    for (const [a, b] of hlCornerPairs) {
+      if (a.joint === b.joint) continue;
+      const lo = a.joint === "lower" ? a : b;
+      const up = a.joint === "lower" ? b : a;
+      if (!hlMating.has(lo) && !hlMating.has(up)) hlMatePair(lo, up);
+    }
     {
-      const lowers = hlCands.filter((c) => c.joint === "lower");
-      const uppers = hlCands.filter((c) => c.joint === "upper");
-      if (lowers.length === 1 && uppers.length === 1) {
-        const lo = lowers[0]!, up = uppers[0]!;
-        const clearance = pyRound(
-          lo.height - lo.thickness - up.thickness, 3);
-        const lengthClearance = pyRound(up.width - lo.width, 3);
-        const problem = !(clearance > 0)
-          ? `mating interference: lower lap thickness ` +
-            `${fmt(lo.thickness)} mm + upper lap thickness ` +
-            `${fmt(up.thickness)} mm does not clear board height ` +
-            `${fmt(lo.height)} mm (clearance ${fmt(clearance)} ` +
-            `mm) — the boards cannot mate flush`
-          : lengthClearance < 0
-            ? `mating bottoming: upper lap length ` +
-              `${fmt(up.width)} mm is shorter than lower lap ` +
-              `length ${fmt(lo.width)} mm (length clearance ` +
-              `${fmt(lengthClearance)} mm) — the shoulders ` +
-              `collide before the laps close`
-            : undefined;
-        hlMating.set(lo, {
-          clearance, lengthClearance, problem,
-          partnerThickness: up.thickness, partnerWidth: up.width,
-        });
-        hlMating.set(up, {
-          clearance, lengthClearance, problem,
-          partnerThickness: lo.thickness, partnerWidth: lo.width,
-        });
+      const lowers = hlCands.filter(
+        (c) => c.joint === "lower" && !c.diagonal);
+      const uppers = hlCands.filter(
+        (c) => c.joint === "upper" && !c.diagonal);
+      if (lowers.length === 1 && uppers.length === 1 &&
+          !hlMating.has(lowers[0]!) && !hlMating.has(uppers[0]!)) {
+        hlMatePair(lowers[0]!, uppers[0]!);
       }
     }
     const hlSegDist = (
@@ -22646,97 +22915,93 @@ async function classifySolid(
         upper_length_mm: chosen.upper_length_mm ?? 0,
       } : null;
     };
-    // Pair-atomic refusal: a measured lower+upper
-    // pair flies together or not at all (the upper
-    // lap's side-B strip without a ready flip is the
-    // one named exception — the lower lap still
-    // flies side A and the strip is named) — a tool
-    // mismatch / partial / neighbour refusal on one
-    // half refuses both by name, so half a joint is
-    // never flown on a bit set that does not match
-    // the mating half.
-    const hlPairRefusal = new Map<HlCand, string>();
-    {
-      const paired = hlCands.filter((c) => hlMating.has(c));
-      if (paired.length === 2) {
-        let why: string | undefined;
-        const tool = hlToolOf();
-        for (const c of paired) {
-          if (c.termination.includes("step")) {
-            why = `partial ${c.joint} lap span with a step ` +
-              `termination into a sharp remainder — the halflap ` +
-              `disc envelope would overcut the remainder past ` +
-              `the measured span end (pair-atomic: neither half ` +
-              `flies)`;
-          }
-          const hole = holes.find((h) => {
-            const dx = c.end[0] - c.start[0];
-            const dy = c.end[1] - c.start[1];
-            const len = Math.max(c.span, 1e-9);
-            const along = ((h.cx - c.start[0]) * dx +
-              (h.cy - c.start[1]) * dy) / len;
-            const offset = -((h.cx - c.start[0]) * c.normal[0] +
-              (h.cy - c.start[1]) * c.normal[1]);
-            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
-              offset - h.dia / 2 < c.width + HALFLAP_MIN_LAND_MM - 0.01 &&
-              offset + h.dia / 2 > 0;
-          });
-          if (hole) {
-            why = `neighbour hole D${fmt(hole.dia)} at ` +
-              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
-              `${c.joint} lap band is below ${HALFLAP_MIN_LAND_MM} ` +
-              `mm — the contour pass would break into the ` +
-              `neighbour (pair-atomic: neither half flies)`;
-          }
-          if (tool) {
-            const rec: HalflapEdgeRecord = {
-              joint: c.joint, start_mm: c.start, end_mm: c.end,
-              normal_mm: c.normal, termination: c.termination,
-              width_mm: c.width, height_mm: c.height,
-              lap_thickness_mm: c.thickness, lap_depth_mm: c.depth,
-              shoulder_offset_mm: c.width,
-              span_length_mm: c.span, face_z_mm: c.faceZ,
-              tool, tool_source: "pair check",
-              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
-            };
-            const v = validateHalflapEdgeRecord(rec);
-            if ("error" in v && !v.error.includes("partial")) {
-              why = `${v.error} (pair-atomic: neither half flies)`;
-            }
-          }
-        }
-        if (why) for (const c of paired) hlPairRefusal.set(c, why);
-      }
-    }
-    for (const cand of hlCands) {
-      const measured =
-        `${cand.edge} ${cand.joint} lap edge span (${fmt(cand.start[0])},` +
-        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
-        `${fmt(cand.end[1])}) terminations ` +
-        `${cand.termination[0]}/${cand.termination[1]} ` +
-        `lap length ${fmt(cand.width)} mm height ` +
-        `${fmt(cand.height)} mm lap thickness ` +
-        `${fmt(cand.thickness)} mm lap depth ${fmt(cand.depth)} mm ` +
-        `shoulder offset ${fmt(cand.width)} mm span ` +
-        `${fmt(cand.span)} mm`;
-      const notFlown = (why: string): void => {
-        flags.push(
-          `halflap_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
-            `${hlRemedy}; the census pocket/post artifacts stand`,
-        );
-      };
+    // Record builder (corners + mating included) for
+    // validator checks and the flown layer alike.
+    const hlCornerRecord = (
+      c: HlCand,
+    ): HalflapCornerRecord[] | undefined =>
+      c.corners.length ? c.corners.map(({ partner, corner }) => ({
+        corner_mm: [...corner] as [number, number],
+        seam_end_mm: [
+          pyRound(corner[0] - c.normal[0] * c.width -
+            partner.normal[0] * partner.width, 3) + 0,
+          pyRound(corner[1] - c.normal[1] * c.width -
+            partner.normal[1] * partner.width, 3) + 0,
+        ] as [number, number],
+        partner_joint: partner.joint,
+        partner_start_mm: [...partner.start] as [number, number],
+        partner_end_mm: [...partner.end] as [number, number],
+        partner_normal_mm: [...partner.normal] as [number, number],
+        partner_width_mm: partner.width,
+        partner_height_mm: partner.height,
+        partner_thickness_mm: partner.thickness,
+      })) : undefined;
+    const hlMakeRecord = (
+      cand: HlCand, tool: HalflapBitRecord, source: string,
+    ): HalflapEdgeRecord => {
       const mating = hlMating.get(cand);
-      if (mating?.problem) {
-        notFlown(mating.problem);
-        continue;
-      }
-      const pairWhy = hlPairRefusal.get(cand);
-      if (pairWhy) {
-        notFlown(pairWhy);
-        continue;
+      const cornerRecs = hlCornerRecord(cand);
+      return {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        lap_thickness_mm: cand.thickness,
+        lap_depth_mm: cand.depth,
+        shoulder_offset_mm: cand.width,
+        span_length_mm: cand.span,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            length_clearance_mm: mating.lengthClearance,
+            partner_thickness_mm: mating.partnerThickness,
+            partner_width_mm: mating.partnerWidth,
+          },
+        } : {}),
+        tool,
+        tool_source: source,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(cornerRecs ? { corners: cornerRecs } : {}),
+      };
+    };
+    // Preliminary per-candidate refusals, then
+    // pair-atomic propagation across corner pairs,
+    // mating pairs and adjacent-ambiguous pairs: a
+    // refusal on one edge of a joint/corner refuses
+    // every connected edge by name, so half a joint
+    // or one side of a corner never flies alone.
+    // (The upper lap's side-B strip without a ready
+    // flip is handled in side-B synthesis: a corner
+    // partner strips with it, an opposite mating
+    // lower lap still flies side A named.)
+    const hlGraph = new Map<HlCand, Set<HlCand>>();
+    const hlLink = (a: HlCand, b: HlCand): void => {
+      if (!hlGraph.has(a)) hlGraph.set(a, new Set());
+      if (!hlGraph.has(b)) hlGraph.set(b, new Set());
+      hlGraph.get(a)!.add(b);
+      hlGraph.get(b)!.add(a);
+    };
+    for (const [a, b] of hlCornerPairs) hlLink(a, b);
+    for (const cand of hlCands) {
+      const mating = hlMating.get(cand);
+      if (mating?.problem) cand.refusal ??= mating.problem;
+      if (cand.diagonal) {
+        cand.refusal ??=
+          `non-perpendicular diagonal ${cand.joint} lap edge ` +
+          `span (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+          `(${fmt(cand.end[0])},${fmt(cand.end[1])}) — only a ` +
+          `perpendicular adjacent half-lap corner flies; ` +
+          `the diagonal edge and any edge meeting it are ` +
+          `named, not guessed (pair-atomic: neither flies)`;
+        cand.refusalAmbiguous = true;
       }
       const adjacent = hlCands.find((o) => o !== cand &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        !cand.corners.some((c) => c.partner === o) &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.98 &&
         Math.min(
           hlSegDist(cand.start, cand.end, o.start[0], o.start[1]),
           hlSegDist(cand.start, cand.end, o.end[0], o.end[1]),
@@ -22744,25 +23009,35 @@ async function classifySolid(
           hlSegDist(o.start, o.end, cand.end[0], cand.end[1]),
         ) < cand.width + o.width);
       if (adjacent) {
-        flags.push(
-          `halflap_ambiguous: ${measured} — adjacent ` +
-            `perpendicular ${adjacent.joint} lap edge span ` +
-            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
-            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
-            `this edge at a corner and neither straight contour ` +
-            `pass can form the corner without overcutting the ` +
-            `neighbour lap band; no halflap layer proposed ` +
-            `(named, not guessed); ${hlRemedy}`,
-        );
-        continue;
+        hlLink(cand, adjacent);
+        if (!cand.diagonal) {
+          cand.refusal ??= adjacent.diagonal
+            ? `adjacent non-perpendicular diagonal ` +
+              `${adjacent.joint} lap edge span ` +
+              `(${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge — only ` +
+              `a perpendicular adjacent half-lap corner ` +
+              `flies (pair-atomic: neither edge flies)`
+            : `adjacent perpendicular ${adjacent.joint} lap ` +
+              `edge span (${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge at a ` +
+              `corner that does not measure as the modeled ` +
+              `joint corner; no halflap layer proposed ` +
+              `(named, not guessed; pair-atomic: neither ` +
+              `edge flies)`;
+          cand.refusalAmbiguous = true;
+        }
       }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          `partial ${cand.joint} lap span with a step termination ` +
-            `into a sharp remainder — the halflap disc envelope ` +
-            `would overcut the remainder past the measured span end`,
-        );
-        continue;
+      if (!cand.diagonal && cand.termination.includes("step")) {
+        cand.refusal ??=
+          `partial ${cand.joint} lap span with a step ` +
+          `termination into a sharp remainder — the halflap ` +
+          `disc envelope would overcut the remainder past ` +
+          `the measured span end`;
       }
       let hlTool: HalflapBitRecord | null = null;
       let hlSource = "";
@@ -22813,68 +23088,151 @@ async function classifySolid(
           t.kind === "scotia" || t.kind === "cavetto" ||
           t.kind === "core-box" ||
           t.kind === "ball-nose");
-        notFlown(
+        cand.refusal ??=
           "no recorded halflap bit set: config names no " +
-            "halflap bit set and the tool crib records no " +
-            "halflap bit set" +
-            (wrong
-              ? " (a tonguegroove/fingerjoint/scotia/cove/bead/" +
-                "astragal/thumbnail/ovolo/ogee/cavetto/core-box/" +
-                "ball-nose bit is recorded but is never silently " +
-                "substituted for a halflap bit set)"
-              : "") +
-            " — tool data is never invented",
-        );
-        continue;
-      }
-      const record: HalflapEdgeRecord = {
-        joint: cand.joint,
-        start_mm: cand.start,
-        end_mm: cand.end,
-        normal_mm: cand.normal,
-        termination: cand.termination,
-        width_mm: cand.width,
-        height_mm: cand.height,
-        lap_thickness_mm: cand.thickness,
-        lap_depth_mm: cand.depth,
-        shoulder_offset_mm: cand.width,
-        span_length_mm: cand.span,
-        face_z_mm: cand.faceZ,
-        ...(mating ? {
-          mating: {
-            clearance_mm: mating.clearance,
-            length_clearance_mm: mating.lengthClearance,
-            partner_thickness_mm: mating.partnerThickness,
-            partner_width_mm: mating.partnerWidth,
-          },
-        } : {}),
-        tool: hlTool,
-        tool_source: hlSource,
-        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
-      };
-      const validated = validateHalflapEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
+          "halflap bit set and the tool crib records no " +
+          "halflap bit set" +
+          (wrong
+            ? " (a tonguegroove/fingerjoint/scotia/cove/bead/" +
+              "astragal/thumbnail/ovolo/ogee/cavetto/core-box/" +
+              "ball-nose bit is recorded but is never silently " +
+              "substituted for a halflap bit set)"
+            : "") +
+          " — tool data is never invented";
+      } else {
+        cand.tool = hlTool;
+        cand.toolSource = hlSource;
+        if (!cand.diagonal) {
+          const validated = validateHalflapEdgeRecord(
+            hlMakeRecord(cand, hlTool, hlSource));
+          if ("error" in validated &&
+              !validated.error.includes("partial")) {
+            cand.refusal ??= validated.error;
+          }
+        }
       }
       const neighbourHole = holes.find((h) => {
-        const proj = halflapBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + HALFLAP_MIN_LAND_MM - 0.01 &&
-          proj.offset + h.dia / 2 > 0;
+        const dx = cand.end[0] - cand.start[0];
+        const dy = cand.end[1] - cand.start[1];
+        const len = Math.max(cand.span, 1e-9);
+        const along = ((h.cx - cand.start[0]) * dx +
+          (h.cy - cand.start[1]) * dy) / len;
+        const offset = -((h.cx - cand.start[0]) * cand.normal[0] +
+          (h.cy - cand.start[1]) * cand.normal[1]);
+        return along >= -h.dia / 2 &&
+          along <= cand.span + h.dia / 2 &&
+          offset - h.dia / 2 <
+            cand.width + HALFLAP_MIN_LAND_MM - 0.01 &&
+          offset + h.dia / 2 > 0;
       });
-      if (neighbourHole) {
-        notFlown(
+      if (neighbourHole && !cand.diagonal) {
+        cand.refusal ??=
           `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the ${cand.joint} lap band is below ` +
-            `${HALFLAP_MIN_LAND_MM} mm — the contour pass would ` +
-            `break into the neighbour`,
-        );
+          `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+          `clearance to the ${cand.joint} lap band is below ` +
+          `${HALFLAP_MIN_LAND_MM} mm — the contour pass would ` +
+          `break into the neighbour`;
+      }
+    }
+    {
+      const lowers = hlCands.filter(
+        (c) => c.joint === "lower" && !c.diagonal);
+      const uppers = hlCands.filter(
+        (c) => c.joint === "upper" && !c.diagonal);
+      if (lowers.length === 1 && uppers.length === 1 &&
+          hlMating.has(lowers[0]!)) {
+        hlLink(lowers[0]!, uppers[0]!);
+      }
+    }
+    for (const [a, partners] of hlGraph) {
+      for (const b of partners) {
+        if (!a.tool || !b.tool) continue;
+        const keys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "lower_thickness_mm", "upper_thickness_mm",
+          "lower_length_mm", "upper_length_mm",
+        ] as const;
+        if (keys.some((k) =>
+          Math.abs(a.tool![k] - b.tool![k]) >
+            HALFLAP_MATCH_TOL_MM)) {
+          const why =
+            `halflap bit set mismatch across the joint ` +
+            `corner: partner edges record different bit sets ` +
+            `(dia ${fmt(a.tool.dia_mm)} mm vs ` +
+            `${fmt(b.tool.dia_mm)} mm) — one recorded ` +
+            `halflap bit set must match the measured ` +
+            `joint (pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          b.refusal ??= why;
+        }
+      }
+    }
+    {
+      const seen = new Set<HlCand>();
+      for (const cand of hlCands) {
+        if (seen.has(cand)) continue;
+        const comp: HlCand[] = [];
+        const queue = [cand];
+        seen.add(cand);
+        while (queue.length) {
+          const c = queue.pop()!;
+          comp.push(c);
+          for (const o of hlGraph.get(c) ?? []) {
+            if (!seen.has(o)) {
+              seen.add(o);
+              queue.push(o);
+            }
+          }
+        }
+        const binding = comp.find((c) => c.refusal);
+        if (!binding || comp.length < 2) continue;
+        for (const c of comp) {
+          if (!c.refusal) {
+            c.refusal =
+              `${binding.refusal} (pair-atomic: neither half ` +
+              `of the joint/corner flies)`;
+            c.refusalAmbiguous = binding.refusalAmbiguous;
+          }
+        }
+      }
+    }
+    for (const cand of hlCands) {
+      const cornerText = cand.corners.length
+        ? ` adjacent corner partner ` + cand.corners.map(
+            ({ partner, corner }) =>
+              `${partner.joint} lap span ` +
+              `(${fmt(partner.start[0])},${fmt(partner.start[1])})-` +
+              `(${fmt(partner.end[0])},${fmt(partner.end[1])}) at ` +
+              `corner (${fmt(corner[0])},${fmt(corner[1])}) seam to ` +
+              `(${fmt(corner[0] - cand.normal[0] * cand.width -
+                partner.normal[0] * partner.width)},` +
+              `${fmt(corner[1] - cand.normal[1] * cand.width -
+                partner.normal[1] * partner.width)})`).join("; ")
+        : ``;
+      const measured =
+        `${cand.edge} ${cand.joint} lap edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `lap length ${fmt(cand.width)} mm height ` +
+        `${fmt(cand.height)} mm lap thickness ` +
+        `${fmt(cand.thickness)} mm lap depth ${fmt(cand.depth)} mm ` +
+        `shoulder offset ${fmt(cand.width)} mm span ` +
+        `${fmt(cand.span)} mm${cornerText}`;
+      if (cand.refusal) {
+        flags.push(cand.refusalAmbiguous
+          ? `halflap_ambiguous: ${measured} — ` +
+            `${cand.refusal}; ${hlRemedy}; the census ` +
+            `pocket/post artifacts stand`
+          : `halflap_not_flown: ${measured} — NOT ` +
+            `FLOWN: ${cand.refusal}; ${hlRemedy}; the census ` +
+            `pocket/post artifacts stand`);
         continue;
       }
+      const mating = hlMating.get(cand);
+      const hlTool = cand.tool!;
+      const hlSource = cand.toolSource!;
+      const record = hlMakeRecord(cand, hlTool, hlSource);
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
       const corners: Pt[] = [
         { x: cand.start[0], y: cand.start[1] },
@@ -22977,7 +23335,19 @@ async function classifySolid(
           `${fmt(hlTool.upper_length_mm)} mm from ` +
           `${hlSource} before the profile, profile corrected ` +
           `to the wall outline, ${cand.joint} lap/shoulder ` +
-          `surfaces preserved; ` +
+          `surfaces preserved` +
+          (cand.corners.length
+            ? `; corner joint ` + cand.corners.map(
+                ({ partner, corner }) =>
+                  `(${fmt(corner[0])},${fmt(corner[1])}) seam to ` +
+                  `(${fmt(corner[0] - cand.normal[0] * cand.width -
+                    partner.normal[0] * partner.width)},` +
+                  `${fmt(corner[1] - cand.normal[1] * cand.width -
+                    partner.normal[1] * partner.width)}) with ` +
+                  `adjacent perpendicular ${partner.joint} partner ` +
+                  `— both contour passes meet at the corner, ` +
+                  `corner square preserved`).join("; ")
+            : ``) + `; ` +
           (mating
             ? `mating clearance ${fmt(mating.clearance)} mm ` +
               `length clearance ${fmt(mating.lengthClearance)} mm ` +

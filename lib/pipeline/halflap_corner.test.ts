@@ -549,8 +549,8 @@ describe("halflap corner e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom-uu", steps.get("sheetBottomUU")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
-      "320x175x18",
+        clamp_margin_mm: 58, web_min_mm: 40, ...FLY },
+      "360x220x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
@@ -599,8 +599,8 @@ describe("halflap corner e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom-lu", steps.get("sheetBottomLU")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
-      "320x175x18",
+        clamp_margin_mm: 58, web_min_mm: 40, ...FLY },
+      "360x220x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

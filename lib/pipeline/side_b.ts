@@ -123,7 +123,7 @@ import {
   astragalMiterPairingProblem,
   ovoloMiterPairingProblem,
   scotiaMiterPairingProblem,
-  cavettoMiterPairingProblem, tonguegrooveCornerPairingProblem, fingerjointCornerPairingProblem,
+  cavettoMiterPairingProblem, tonguegrooveCornerPairingProblem, fingerjointCornerPairingProblem, halflapCornerPairingProblem,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -598,8 +598,13 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           l.est?.roundover?.edge === "bottom_hole");
       const pocketChamfer = kind === "chamfer" &&
         l.est?.chamfer_edge?.ring === "pocket";
+      // A stripped halflap corner partner may be the
+      // top lower lap (v428halflapcorner): it strips
+      // with its bottom upper partner, named top-edge.
+      const hlTop = kind === "halflap" &&
+        l.est?.halflap?.edge !== "bottom";
       flagOnce(
-        `${kind}_not_flown: [${l.part}] bottom-${kind === "engraving" ? "face" : "edge"} ` +
+        `${kind}_not_flown: [${l.part}] ${hlTop ? "top" : "bottom"}-${kind === "engraving" ? "face" : "edge"} ` +
           (partial ? `partial ${kind} ${partial.kind} span ` : `${kind} `) +
           `layer ${l.layer} — ` +
           `NOT FLOWN: ${reason(l)}; remedy: give the sheet a ready flip setup ` +
@@ -639,7 +644,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             : kind === "fingerjoint"
             ? "hand-cut the bottom pins/sockets edge on a router table after the CNC cut (the joint is never pocket-cleared from side A)"
             : kind === "halflap"
-            ? "hand-cut the bottom half-lap edge on a router table after the CNC cut (the lap is never pocket-cleared from side A)"
+            ? hlTop
+              ? "hand-cut the half-lap corner on a router table after the CNC cut (the corner pair flies together or not at all)"
+              : "hand-cut the bottom half-lap edge on a router table after the CNC cut (the lap is never pocket-cleared from side A)"
             : kind === "countersink"
             ? "countersink the bottom hole on the drill press after the CNC cut"
             : internalRo
@@ -681,6 +688,55 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       }
     }
   };
+  // Halflap corner partner strip
+  // (v428halflapcorner): when a bottom upper lap
+  // strips (no ready flip), its adjacent corner
+  // partner — the top lower lap of a mixed corner,
+  // or the other upper lap — strips + names with
+  // it pair-atomic; one side of a corner never
+  // flies alone. An opposite mating lower lap with
+  // no corner record is untouched (still flies
+  // side A named).
+  const stripHalflapCornerPartners = (
+    stripped: JobLayer[], why: string,
+  ): void => {
+    const spanEq = (
+      a0: [number, number], a1: [number, number],
+      b0: [number, number], b1: [number, number],
+    ): boolean => {
+      const eq = (x: [number, number], y: [number, number]) =>
+        Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+      return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+    };
+    const gone = new Set(stripped.filter(
+      (l) => l.operation === "halflap"));
+    for (let changed = true; changed;) {
+      changed = false;
+      const targets = job.layers.filter((l) => {
+        if (l.operation !== "halflap" || gone.has(l)) return false;
+        const rec = l.est?.halflap;
+        if (!rec) return false;
+        return [...gone].some((o) => {
+          if (o.part !== l.part) return false;
+          const oRec = o.est?.halflap;
+          if (!oRec) return false;
+          return (rec.corners ?? []).some((c) => spanEq(
+              c.partner_start_mm, c.partner_end_mm,
+              oRec.start_mm, oRec.end_mm)) ||
+            (oRec.corners ?? []).some((c) => spanEq(
+              c.partner_start_mm, c.partner_end_mm,
+              rec.start_mm, rec.end_mm));
+        });
+      });
+      if (!targets.length) break;
+      for (const l of targets) gone.add(l);
+      stripBottomEdge(targets, () =>
+        `adjacent halflap corner partner is not flown: ${why}; ` +
+        "the corner pair flies together or not at all and " +
+        "never from side A alone");
+      changed = true;
+    }
+  };
 
   if (censusParts.length === 0) {
     stripBottomEdge(
@@ -688,6 +744,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       (l) => "no flip setup exists (no bottom features are censused, so no " +
         `side-B setup is planned) and a bottom ${l.operation} never flies from side A`,
     );
+    stripHalflapCornerPartners(bottomEdgeLayers,
+      "no flip setup exists, so there is no side-B setup " +
+      "to expose the bottom upper lap");
     return false;
   }
 
@@ -704,6 +763,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       () => `flip registration is ${flip ? "refused" : "absent"}, so there ` +
         "is no side-B setup to expose the bottom face",
     );
+    stripHalflapCornerPartners(bottomEdgeLayers,
+      "flip registration is not ready, so there is no " +
+      "side-B setup to expose the bottom upper lap");
     return false;
   }
 
@@ -794,6 +856,9 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
       () => "no bottom feature flies on side B, so no side-B program " +
         "exists to carry the bottom work",
     );
+    stripHalflapCornerPartners(bottomEdgeLayers,
+      "no bottom feature flies on side B, so no side-B " +
+      "program exists to carry the bottom upper lap");
     if (alreadyCutCount + throughCount + notFlownCount === censusTotal) {
       flagOnce(
         "SIDE-B NOT FLOWN: no side-B program required — every censused " +
@@ -2348,7 +2413,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               ? `mating clearance ${fmt(rec.mating.clearance_mm)} mm `
               : "mating clearance unmeasured ") +
             `flies as ${l.layer} in the flipped side-B frame before ` +
-            `the side-B profile, ${rec.joint} lap/shoulder surfaces preserved`,
+            `the side-B profile, ${rec.joint} lap/shoulder surfaces preserved` +
+            (rec.corners?.length
+              ? `; corner joint ` + rec.corners.map((c) =>
+                  `(${fmt(c.corner_mm[0])},${fmt(c.corner_mm[1])}) ` +
+                  `seam to (${fmt(c.seam_end_mm[0])},` +
+                  `${fmt(c.seam_end_mm[1])}) with adjacent ` +
+                  `perpendicular ${c.partner_joint} partner — both ` +
+                  `passes meet at the corner, mirrored`).join("; ")
+              : ``),
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -3169,6 +3242,89 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             if (strip.some((x) => x.l === partner)) continue;
             const lRec = l.est?.fingerjoint;
             const pRec = partner.est?.fingerjoint;
+            if (!lRec || !pRec) continue;
+            const linked =
+              (lRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                pRec.start_mm, pRec.end_mm)) ||
+              (pRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                lRec.start_mm, lRec.end_mm));
+            if (!linked) continue;
+            unfly(partner,
+              `adjacent corner partner layer ${l.layer} is not ` +
+              `flown: ${why}; the corner pair flies together ` +
+              `or not at all`);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // Halflap corner pair-atomic
+    // (v428halflapcorner): a stripped partner
+    // (registration/hostile/no flown sheet) strips
+    // the whole adjacent corner pair by name —
+    // including the top lower partner of a mixed
+    // corner — and an unpaired/asymmetric corner
+    // record strips both; one pass alone cannot
+    // form the corner.
+    {
+      const hlLayers = job.layers.filter(
+        (l) => l.operation === "halflap");
+      const spanEq = (
+        a0: [number, number], a1: [number, number],
+        b0: [number, number], b1: [number, number],
+      ): boolean => {
+        const eq = (x: [number, number], y: [number, number]) =>
+          Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+        return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+      };
+      const unfly = (l: JobLayer, why: string): void => {
+        if (strip.some((x) => x.l === l)) return;
+        strip.push({ l, why });
+        const fi = flownBottomEdge.indexOf(l);
+        if (fi >= 0) flownBottomEdge.splice(fi, 1);
+        job.flags = job.flags.filter((f) =>
+          !(f.includes("SIDE-B HALFLAP FLOWN") &&
+            f.includes(`flies as ${l.layer} `)));
+      };
+      for (let changed = true; changed;) {
+        changed = false;
+        const byPart = new Map<string, JobLayer[]>();
+        for (const l of hlLayers) {
+          if (strip.some((x) => x.l === l)) continue;
+          const key = l.part ?? "__single__";
+          byPart.set(key, [...(byPart.get(key) ?? []), l]);
+        }
+        for (const group of byPart.values()) {
+          const recs = group.flatMap((l) => {
+            const checked = validateHalflapEdgeRecord(
+              l.est?.halflap);
+            return "error" in checked ? [] : [checked.record];
+          });
+          const problem = halflapCornerPairingProblem(recs);
+          if (!problem) continue;
+          for (const l of group) {
+            const rec = l.est?.halflap;
+            const claimed = group.some((o) =>
+              o.est?.halflap?.corners?.some((c) => rec &&
+                spanEq(c.partner_start_mm, c.partner_end_mm,
+                  rec.start_mm, rec.end_mm)));
+            if (rec?.corners?.length || claimed) {
+              unfly(l,
+                `the halflap corner record is unpaired: ${problem}`);
+              changed = true;
+            }
+          }
+        }
+        for (const { l, why } of [...strip]) {
+          if (l.operation !== "halflap") continue;
+          for (const partner of hlLayers) {
+            if (partner === l || partner.part !== l.part) continue;
+            if (strip.some((x) => x.l === partner)) continue;
+            const lRec = l.est?.halflap;
+            const pRec = partner.est?.halflap;
             if (!lRec || !pRec) continue;
             const linked =
               (lRec.corners ?? []).some((c) => spanEq(
