@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -334,6 +334,11 @@ export interface ClassifyOptions {
    * and classification byte-identical. Resolved from
    * config mortise in classifySolids. */
   mortiseFly?: MortiseFlyConfig | null;
+  /** Modeled tenon fly (v428tenonedge): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config tenon in classifySolids. */
+  tenonFly?: TenonFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -26830,6 +26835,586 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled tenon (v428tenonedge): opt-in only
+  // (config tenon.fly=true; default off
+  // byte-identical). A tenon is a protruding tongue
+  // on a board end: shoulder wall at its root with
+  // side shoulders both sides, tip + side walls, and
+  // cheek plane(s) between the board faces (centred
+  // both cheeks, flush one cheek). Census reads each
+  // cheek as a generic POCKET (top) or second-side
+  // pocket flag (bottom), length/width/thickness/
+  // shoulder planes and mating mortise clearance
+  // unnamed — here shoulder/tip, length/width/
+  // thickness, cheek depth(s), side shoulders and
+  // board thickness are MEASURED from the solid faces
+  // and each cheek flown before profile only with a
+  // recorded config/crib endmill no wider than the
+  // tenon width (exact-width single pass or
+  // smaller-bit contour + multi-passes; tool data
+  // never invented, ball-nose/wider refused). Mating
+  // clearance is measured against recorded mortise
+  // dims (config) or, in classifySolids, an
+  // exactly-one mating mortise part; else named
+  // unmeasured. A bottom cheek flies only side-B in
+  // a ready flip. No tool / tool wider than width /
+  // mortise interference or bottoming / partial or
+  // stepped cheek / narrow side shoulder / neighbour
+  // land are named tenon_not_flown / tenon_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. A full-width lap (side
+  // shoulders ~0 both sides) is halflap territory, an
+  // open segment pair bridle, a closed socket
+  // mortise: those keep their ownership, never
+  // double-flown (overlap with their detections is
+  // skipped silently here).
+  interface TenonDetection {
+    layerName: string;
+    record: TenonEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const tenonDetections: TenonDetection[] = [];
+  if (opts.tenonFly?.fly) {
+    const tnCfg = opts.tenonFly;
+    const tnTol = 0.06;
+    const tnRemedy =
+      "remedy: record an endmill no wider than the tenon width " +
+      "(config tenon.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the mating mortise dims " +
+      "(tenon.mortise_width_mm/mortise_length_mm/" +
+      "mortise_depth_mm), remodel the tenon/mortise, " +
+      "or hand-cut the tenon after the CNC cut";
+    interface TenonCheek {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      ux: number; uy: number; vx: number; vy: number;
+      length: number; width: number; thickness: number;
+      cheekDepth: number; cheekZ: number; openingZ: number;
+      shoulder: [number, number]; tip: [number, number];
+      sideShoulders: [number, number];
+      corners: Pt[];
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const tnCheeks: TenonCheek[] = [];
+    // Vertical wall faces on a cheek-rectangle edge
+    // line: plane offset + normal direction + z span
+    // + extent along the edge, all measured.
+    const tnWall = (
+      cx: number, cy: number,
+      ux: number, uy: number, vx: number, vy: number,
+      axis: "along" | "across", sign: number, offset: number,
+      nSign: number,
+    ): { zmin: number; zmax: number; lo: number; hi: number }[] => {
+      const out: { zmin: number; zmax: number; lo: number; hi: number }[] = [];
+      for (const w of faces) {
+        if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) continue;
+        const along = (w.center.x - cx) * ux + (w.center.y - cy) * uy;
+        const across = (w.center.x - cx) * vx + (w.center.y - cy) * vy;
+        const off = axis === "along" ? along : across;
+        if (Math.abs(off - sign * offset) > tnTol) continue;
+        const nDot = axis === "along"
+          ? w.normal.x * nSign * ux + w.normal.y * nSign * uy
+          : w.normal.x * nSign * vx + w.normal.y * nSign * vy;
+        if (nDot < 0.99) continue;
+        const wpts = [
+          { x: w.bbox.xmin, y: w.bbox.ymin },
+          { x: w.bbox.xmin, y: w.bbox.ymax },
+          { x: w.bbox.xmax, y: w.bbox.ymin },
+          { x: w.bbox.xmax, y: w.bbox.ymax },
+        ];
+        const proj = wpts.map((q) => axis === "along"
+          ? (q.x - cx) * vx + (q.y - cy) * vy
+          : (q.x - cx) * ux + (q.y - cy) * uy);
+        out.push({
+          zmin: w.bbox.zmin, zmax: w.bbox.zmax,
+          lo: Math.min(...proj), hi: Math.max(...proj),
+        });
+      }
+      return out;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const cheekSegs = wireSegments(kernel, f.outer);
+      if (cheekSegs.length !== 4 ||
+          cheekSegs.some((s) => s.kind !== "line")) continue;
+      const pts: Pt[] = cheekSegs.map(
+        (s) => (s as { p1: Pt }).p1);
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+      const corners = [...pts].sort((a, b) =>
+        Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+      const edges = corners.map((p, i) => {
+        const q = corners[(i + 1) % 4]!;
+        return Math.hypot(q.x - p.x, q.y - p.y);
+      });
+      if (Math.abs(edges[0]! - edges[2]!) > 0.1 ||
+          Math.abs(edges[1]! - edges[3]!) > 0.1) continue;
+      const top = f.normal.z > 0;
+      const openingZ = top ? zmax : zmin;
+      const cheekDepth = top ? zmax - f.z : f.z - zmin;
+      if (!(cheekDepth >= 1)) continue;
+      if (!f.inners.length &&
+          Math.abs(f.area - edges[0]! * edges[1]!) >
+            Math.max(0.05, edges[0]! * edges[1]! * 0.002)) continue;
+      // Try both orientations: length along one edge
+      // pair, width across the other. The tenon proof
+      // is the wall pattern: shoulder wall rising to
+      // the opening face at the root end, tip + side
+      // walls spanning the tenon thickness away from
+      // the opening face on the other three sides. A
+      // pocket/mortise floor (walls all to the
+      // opening) and a dado floor never match.
+      for (const lengthIdx of [0, 1]) {
+        const length = edges[lengthIdx]!;
+        const width = edges[1 - lengthIdx]!;
+        if (!(length >= 6 && length <= 250)) continue;
+        if (!(width >= 6 && width <= 250)) continue;
+        const p0 = corners[lengthIdx]!;
+        const p1 = corners[(lengthIdx + 1) % 4]!;
+        let ux = (p1.x - p0.x) / length, uy = (p1.y - p0.y) / length;
+        // Both shoulder-end choices are tried by
+        // flipping u; the wall pattern decides.
+        for (const flip of [1, -1]) {
+          const uux = ux * flip, uuy = uy * flip;
+          const vx = -uuy, vy = uux;
+          // Shoulder wall: plane at the root end,
+          // normal toward the tip (+u), spanning cheek
+          // plane to opening face, covering the width.
+          const shoulderWalls = tnWall(
+            cx, cy, uux, uuy, vx, vy, "along", -1, length / 2, 1)
+            .filter((w) =>
+              (top
+                ? w.zmax >= zmax - tnTol && w.zmin <= f.z + tnTol
+                : w.zmin <= zmin + tnTol && w.zmax >= f.z - tnTol) &&
+              w.lo <= -width / 2 + 0.1 && w.hi >= width / 2 - 0.1);
+          if (!shoulderWalls.length) continue;
+          // Tip + side walls: thickness band away from
+          // the opening face.
+          const band = (
+            walls: { zmin: number; zmax: number; lo: number; hi: number }[],
+            wantLo: number, wantHi: number,
+          ): number | null => {
+            for (const w of walls) {
+              if (w.lo > wantLo + 0.1 || w.hi < wantHi - 0.1) continue;
+              if (top && Math.abs(w.zmax - f.z) <= tnTol &&
+                  w.zmin < f.z - 1) return f.z - w.zmin;
+              if (!top && Math.abs(w.zmin - f.z) <= tnTol &&
+                  w.zmax > f.z + 1) return w.zmax - f.z;
+            }
+            return null;
+          };
+          const tipT = band(
+            tnWall(cx, cy, uux, uuy, vx, vy, "along", 1, length / 2, 1),
+            -width / 2, width / 2);
+          const sideT1 = band(
+            tnWall(cx, cy, uux, uuy, vx, vy, "across", 1, width / 2, 1),
+            -length / 2, length / 2);
+          const sideT2 = band(
+            tnWall(cx, cy, uux, uuy, vx, vy, "across", -1, width / 2, -1),
+            -length / 2, length / 2);
+          if (tipT === null || sideT1 === null || sideT2 === null) continue;
+          const thickness = tipT;
+          if (Math.abs(sideT1 - thickness) > 0.1 ||
+              Math.abs(sideT2 - thickness) > 0.1) continue;
+          if (!(thickness >= 2)) continue;
+          // Side shoulders: combined across extent of
+          // the shoulder-plane faces beyond the tongue.
+          const shoulderFaces = tnWall(
+            cx, cy, uux, uuy, vx, vy, "along", -1, length / 2, 1);
+          const acrossLo = Math.min(...shoulderFaces.map((w) => w.lo));
+          const acrossHi = Math.max(...shoulderFaces.map((w) => w.hi));
+          const sideShoulders: [number, number] = [
+            pyRound(-width / 2 - acrossLo, 3) + 0,
+            pyRound(acrossHi - width / 2, 3) + 0,
+          ];
+          // Full-width lap: no side shoulder either
+          // side — halflap territory, silent.
+          if (sideShoulders[0] < 0.5 && sideShoulders[1] < 0.5) continue;
+          // Another joint's detection owns this
+          // rectangle (bridle/halflap/rabbet/mortise):
+          // never double-flown, silent here.
+          const owned = [
+            ...bridleDetections, ...halflapDetections,
+            ...rabbetDetections, ...mortiseDetections,
+          ].some((d) => pointInPolygon(cx, cy, d.poly));
+          if (owned) continue;
+          const cheek: TenonCheek = {
+            edge: top ? "top" : "bottom",
+            cx, cy, ux: uux, uy: uuy, vx, vy,
+            length: pyRound(length, 3), width: pyRound(width, 3),
+            thickness: pyRound(thickness, 3),
+            cheekDepth: pyRound(cheekDepth, 3),
+            cheekZ: f.z, openingZ,
+            shoulder: [
+              pyRound(cx - uux * length / 2, 3) + 0,
+              pyRound(cy - uuy * length / 2, 3) + 0,
+            ],
+            tip: [
+              pyRound(cx + uux * length / 2, 3) + 0,
+              pyRound(cy + uuy * length / 2, 3) + 0,
+            ],
+            sideShoulders,
+            corners,
+          };
+          if (f.inners.length) {
+            cheek.refusal =
+              `partial cheek: the tenon cheek carries ` +
+              `${f.inners.length} inner wire(s) (a hole/step ` +
+              `through the tenon) — ambiguous tenon, no tenon ` +
+              `layer proposed (named, not guessed)`;
+            cheek.ambiguous = true;
+          } else if (Math.min(...sideShoulders) < 4) {
+            cheek.refusal =
+              `narrow side shoulder: measured side shoulders ` +
+              `${fmt(sideShoulders[0])}/${fmt(sideShoulders[1])} mm — ` +
+              `a side shoulder under 4 mm leaves no shoulder land ` +
+              `to seat against; ambiguous tenon, no tenon layer ` +
+              `proposed (named, not guessed)`;
+            cheek.ambiguous = true;
+          }
+          tnCheeks.push(cheek);
+        }
+      }
+    }
+    // Pair cheeks into tenons: same rectangle (centre,
+    // length, width) top+bottom = centred; a lone
+    // cheek whose other cheek depth measures ~0 =
+    // flush; a lone cheek with a real other-cheek
+    // depth but no opposite cheek face = partial /
+    // stepped cheek, ambiguous.
+    interface TenonGroup {
+      cheeks: TenonCheek[];
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const tnGroups: TenonGroup[] = [];
+    const tnUsed = new Set<TenonCheek>();
+    for (const cheek of tnCheeks) {
+      if (tnUsed.has(cheek)) continue;
+      const partner = tnCheeks.find((o) =>
+        o !== cheek && !tnUsed.has(o) && o.edge !== cheek.edge &&
+        Math.abs(o.cx - cheek.cx) <= tnTol &&
+        Math.abs(o.cy - cheek.cy) <= tnTol &&
+        Math.abs(o.length - cheek.length) <= 0.1 &&
+        Math.abs(o.width - cheek.width) <= 0.1 &&
+        Math.abs(o.thickness - cheek.thickness) <= 0.1);
+      tnUsed.add(cheek);
+      if (partner) tnUsed.add(partner);
+      const cheeks = partner ? [cheek, partner] : [cheek];
+      const group: TenonGroup = { cheeks };
+      const refused = cheeks.find((c) => c.refusal);
+      if (refused) {
+        group.refusal = refused.refusal;
+        group.ambiguous = refused.ambiguous;
+      } else if (!partner) {
+        const other = (zmax - zmin) - cheek.cheekDepth - cheek.thickness;
+        if (other > 0.5) {
+          group.refusal =
+            `partial stepped cheek: the ${cheek.edge} cheek ` +
+            `measures depth ${fmt(cheek.cheekDepth)} mm and ` +
+            `thickness ${fmt(cheek.thickness)} mm leaving ` +
+            `${fmt(other)} mm of other cheek with no measured ` +
+            `opposite cheek plane (the cheek steps or is ` +
+            `interrupted) — ambiguous tenon, no tenon layer ` +
+            `proposed (named, not guessed)`;
+          group.ambiguous = true;
+        }
+      }
+      tnGroups.push(group);
+    }
+    // Fingerjoint territory: three or more aligned
+    // tongues on one shoulder line are pins, not
+    // tenons — ambiguous, named, never claimed here.
+    for (const group of tnGroups) {
+      if (group.refusal) continue;
+      const c0 = group.cheeks[0]!;
+      const aligned = tnGroups.filter((g) => {
+        const c = g.cheeks[0]!;
+        return Math.abs(c.ux - c0.ux) < 0.01 &&
+          Math.abs(c.uy - c0.uy) < 0.01 &&
+          Math.abs((c.shoulder[0] - c0.shoulder[0]) * c0.ux +
+            (c.shoulder[1] - c0.shoulder[1]) * c0.uy) <= tnTol;
+      });
+      if (aligned.length >= 3) {
+        group.refusal =
+          `aligned tongues: ${aligned.length} tongues share one ` +
+          `shoulder line — fingerjoint pin territory, not ` +
+          `tenons; ambiguous, no tenon layer proposed ` +
+          `(named, not guessed)`;
+        group.ambiguous = true;
+      }
+    }
+    for (const group of tnGroups) {
+      const c0 = group.cheeks[0]!;
+      const measured =
+        `tenon (${fmt(c0.shoulder[0])},${fmt(c0.shoulder[1])})-` +
+        `(${fmt(c0.tip[0])},${fmt(c0.tip[1])}) length ${fmt(c0.length)} mm ` +
+        `width ${fmt(c0.width)} mm thickness ${fmt(c0.thickness)} mm ` +
+        `side shoulders ${fmt(c0.sideShoulders[0])}/` +
+        `${fmt(c0.sideShoulders[1])} mm cheek depth(s) ` +
+        group.cheeks.map((c) =>
+          `${c.edge} ${fmt(c.cheekDepth)}`).join("/") + ` mm`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "tenon_ambiguous" : "tenon_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${tnRemedy}`,
+        );
+      };
+      if (group.refusal) {
+        notFlown(group.refusal, group.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour tenon group.
+      const rectDist = (o: TenonGroup): number => {
+        const a = c0;
+        const b = o.cheeks[0]!;
+        const probe = (c: TenonCheek): Pt[] => [
+          ...c.corners, { x: c.cx, y: c.cy },
+        ];
+        const toRect = (c: TenonCheek, p: Pt): number => {
+          const along = (p.x - c.cx) * c.ux + (p.y - c.cy) * c.uy;
+          const across = (p.x - c.cx) * c.vx + (p.y - c.cy) * c.vy;
+          return Math.hypot(
+            Math.max(0, Math.abs(along) - c.length / 2),
+            Math.max(0, Math.abs(across) - c.width / 2),
+          );
+        };
+        return Math.min(
+          ...probe(a).map((p) => toRect(b, p)),
+          ...probe(b).map((p) => toRect(a, p)),
+        );
+      };
+      const merged = tnGroups.find((o) =>
+        o !== group && rectDist(o) < TENON_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged tongues: land to the neighbour tenon at ` +
+            `(${fmt(merged.cheeks[0]!.cx)},${fmt(merged.cheeks[0]!.cy)}) ` +
+            `is below the ${TENON_MIN_LAND_MM} mm minimum — the ` +
+            `cheek passes would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the
+      // largest crib endmill no wider than the width.
+      let tnTool: { dia: number; source: string } | null = null;
+      if (tnCfg.dia_mm !== undefined) {
+        tnTool = { dia: tnCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= c0.width + TENON_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          tnTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!tnTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the tenon width: " +
+            "config names no dia_mm and the tool crib records " +
+            "no fitting endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded mating mortise: clearances measured,
+      // or interference/bottoming refused by name.
+      let mating: TenonEdgeRecord["mating"];
+      if (tnCfg.mortise_width_mm !== undefined &&
+          tnCfg.mortise_length_mm !== undefined &&
+          tnCfg.mortise_depth_mm !== undefined) {
+        const mWidth = tnCfg.mortise_width_mm;
+        const mLength = tnCfg.mortise_length_mm;
+        const mDepth = tnCfg.mortise_depth_mm;
+        const clearances: [string, number][] = [
+          ["thickness", mWidth - c0.thickness],
+          ["width", mLength - c0.width],
+          ["depth (bottoming)", mDepth - c0.length],
+        ];
+        const bad = clearances.find(
+          ([, c]) => c <= TENON_MATCH_TOL_MM);
+        if (bad) {
+          notFlown(
+            `mating interference${bad[0].includes("depth") ? "/bottoming" : ""}: ` +
+              `measured tenon ${fmt(c0.thickness)}x${fmt(c0.width)}x` +
+              `${fmt(c0.length)} mm does not seat in the recorded ` +
+              `mortise ${fmt(mWidth)}x${fmt(mLength)}x${fmt(mDepth)} mm ` +
+              `(${bad[0]} clearance ${fmt(bad[1])} mm) — the tenon ` +
+              `would not seat in the socket`,
+          );
+          continue;
+        }
+        mating = {
+          mortise_width_mm: mWidth,
+          mortise_length_mm: mLength,
+          mortise_depth_mm: mDepth,
+          thickness_clearance_mm: pyRound(mWidth - c0.thickness, 3),
+          width_clearance_mm: pyRound(mLength - c0.width, 3),
+          depth_clearance_mm: pyRound(mDepth - c0.length, 3),
+          source: "recorded",
+        };
+      }
+      // Neighbour hole land to the cheek rectangle.
+      const probeRec: TenonEdgeRecord = {
+        shoulder_mm: c0.shoulder,
+        tip_mm: c0.tip,
+        length_mm: c0.length,
+        width_mm: c0.width,
+        thickness_mm: c0.thickness,
+        cheek_depth_mm: c0.cheekDepth,
+        other_cheek_depth_mm: pyRound(
+          (zmax - zmin) - c0.cheekDepth - c0.thickness, 3),
+        board_thickness_mm: pyRound(zmax - zmin, 3),
+        shoulder_side_mm: c0.sideShoulders,
+        opening_z_mm: c0.openingZ,
+        cheek_z_mm: c0.cheekZ,
+        tool_dia_mm: tnTool.dia,
+        tool_source: tnTool.source,
+        corner_radius_mm: pyRound(tnTool.dia / 2, 3),
+        ...(mating ? { mating } : {}),
+      };
+      const neighbourHole = holes.find((h) =>
+        tenonRectDistanceMm(probeRec, h.cx, h.cy) <
+          h.dia / 2 + TENON_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the tenon cheek/shoulder is below ` +
+            `${TENON_MIN_LAND_MM} mm — the cheek contour pass ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      // Fly each cheek: validate the record, consume
+      // the census artifact that cheek explains, emit
+      // its layer + detected flag. Pair-atomic: a
+      // hostile record on either cheek refuses both.
+      const records: { cheek: TenonCheek; record: TenonEdgeRecord }[] = [];
+      let hostile: string | null = null;
+      for (const cheek of group.cheeks) {
+        const record: TenonEdgeRecord = {
+          ...probeRec,
+          cheek_depth_mm: cheek.cheekDepth,
+          other_cheek_depth_mm: pyRound(
+            (zmax - zmin) - cheek.cheekDepth - cheek.thickness, 3),
+          opening_z_mm: cheek.openingZ,
+          cheek_z_mm: cheek.cheekZ,
+          ...(cheek.edge === "bottom"
+            ? { edge: "bottom" as const }
+            : {}),
+        };
+        const validated = validateTenonEdgeRecord(record);
+        if ("error" in validated) {
+          hostile = validated.error;
+          break;
+        }
+        records.push({ cheek, record: validated.record });
+      }
+      if (hostile) {
+        notFlown(hostile);
+        continue;
+      }
+      for (const { cheek, record } of records) {
+        if (cheek.edge === "top") {
+          for (const p of pockets) {
+            if (Math.abs(p.z - cheek.cheekZ) <= tnTol &&
+                Math.abs(p.face.center.x - cheek.cx) <= 0.5 &&
+                Math.abs(p.face.center.y - cheek.cy) <= 0.5) {
+              p.suppressed = true;
+            }
+          }
+        } else {
+          for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+            const bf = bottomFeatures[i]!;
+            if (bf.type !== "pocket") continue;
+            const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+            if (Math.abs((fx0 + fx1) / 2 - cheek.cx) <= 0.5 &&
+                Math.abs((fy0 + fy1) / 2 - cheek.cy) <= 0.5 &&
+                Math.abs(bf.floor_z_mm - cheek.cheekZ) <= tnTol) {
+              bottomFeatures.splice(i, 1);
+            }
+          }
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+                flags[i]!.includes(
+                  `depth ${fmt(cheek.cheekDepth)} from the bottom face`)) {
+              flags.splice(i, 1);
+            }
+          }
+        }
+        const tnBase =
+          `TENON${cheek.edge === "bottom" ? "_SIDE_B" : ""}` +
+          `_W${fmt(cheek.width)}_L${fmt(cheek.length)}` +
+          `_T${fmt(cheek.thickness)}_C${fmt(cheek.cheekDepth)}`;
+        const tnSame = tenonDetections.filter(
+          (d) => d.layerName === tnBase ||
+            d.layerName.startsWith(`${tnBase}_`)).length;
+        const layerName = tnSame === 0 ? tnBase : `${tnBase}_${tnSame + 1}`;
+        const poly = cheek.corners;
+        tenonDetections.push({
+          layerName, record,
+          segs: poly.map((p, i) => ({
+            kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+          })),
+          poly,
+          bbox: [
+            Math.min(...poly.map((p) => p.x)),
+            Math.min(...poly.map((p) => p.y)),
+            Math.max(...poly.map((p) => p.x)),
+            Math.max(...poly.map((p) => p.y)),
+          ],
+        });
+        const passes = tenonPassOffsetsMm(record).length;
+        flags.push(
+          `tenon_detected: ${layerName} ${measured} — ` +
+            `${cheek.edge} cheek flies ` +
+            (passes === 1
+              ? `a single exact-width centreline pass`
+              : `contour + ${passes} longitudinal passes`) +
+            ` at cheek depth ${fmt(cheek.cheekDepth)} mm with the ` +
+            `recorded endmill dia ${fmt(tnTool.dia)} mm from ` +
+            `${tnTool.source} before the profile, cheek/shoulder ` +
+            `surfaces preserved; shoulder corner-relief discs ` +
+            `R${fmt(record.corner_radius_mm)} tangent to ` +
+            `shoulder/side walls clear the corner post; the ` +
+            `sharp root corner stands as the profile-tool ` +
+            `fillet wedge (mortise corner needs relief or ` +
+            `hand squaring)` +
+            (mating
+              ? `; mating clearance thickness ${fmt(mating.thickness_clearance_mm)} mm ` +
+                `width ${fmt(mating.width_clearance_mm)} mm depth ` +
+                `${fmt(mating.depth_clearance_mm)} mm measured against ` +
+                `recorded mortise ${fmt(mating.mortise_width_mm)}x` +
+                `${fmt(mating.mortise_length_mm)}x` +
+                `${fmt(mating.mortise_depth_mm)} mm`
+              : `; mating clearance unmeasured in this part ` +
+                `(measured only against recorded mortise dims ` +
+                `or an exactly-one mating mortise part)`) +
+            (cheek.edge === "bottom"
+              ? `; bottom cheek flies side-B in a ready flip ` +
+                `setup, stripped + named without one, never side A`
+              : ``),
+        );
+      }
+    }
+  }
+
   // ---- modeled finger/box joint edge
   // (v428fingerjointedge): opt-in only (config
   // fingerjoint.fly=true; default off
@@ -30930,6 +31515,16 @@ async function classifySolid(
         mortiseVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Tenon cheek opening (v428tenonedge): a top
+    // inner wire wholly within a flown tenon cheek
+    // rectangle is the cheek opening, not a through
+    // slot.
+    if (tenonDetections.length && poly.every((q) =>
+      tenonDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        tenonVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -31000,6 +31595,16 @@ async function classifySolid(
       mortiseDetections.some((det) =>
         det.record.edge === "bottom" &&
         mortiseVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom tenon cheek opening (v428tenonedge): a
+    // bottom inner wire wholly within a flown bottom
+    // cheek rectangle is the cheek opening, never a
+    // recovered through cut.
+    if (tenonDetections.length && poly.every((q) =>
+      tenonDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        tenonVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -38282,6 +38887,42 @@ async function classifySolid(
     );
   }
 
+  // Tenon layers (v428tenonedge): cheek rectangle
+  // outline + cheek centre; the generator flies the
+  // recorded endmill contour/passes at measured cheek
+  // depth before the profile — a bottom-cheek layer
+  // mirrored in the side-B flip setup. Each cheek is
+  // its own layer (the record carries absolute
+  // shoulder/tip planes).
+  for (const det of tenonDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "tenon",
+      0,
+      rec.cheek_depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.shoulder_mm[0] + rec.tip_mm[0]) / 2, 3) + 0,
+          pyRound((rec.shoulder_mm[1] + rec.tip_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(rec.cheek_z_mm, 3),
+        depth_total: pyRound(rec.cheek_depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.cheek_depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          tenon: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -40379,6 +41020,7 @@ export async function classifySolids(
     flutingFly: opts.flutingFly ?? config.fluting_fly ?? null,
     dadoFly: opts.dadoFly ?? config.dado_fly ?? null,
     mortiseFly: opts.mortiseFly ?? config.mortise_fly ?? null,
+    tenonFly: opts.tenonFly ?? config.tenon_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
@@ -40779,6 +41421,120 @@ export async function classifySolids(
           `— remodel the mortise larger/deeper or the tenon ` +
           `smaller; remedy: record mortise tenon dims for the ` +
           `true mating tenon or hand-fit the tenon after the CNC cut`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      }
+    }
+  }
+
+  // Tenon mating mortise part (v428tenonedge):
+  // clearance measured only where exactly-one other
+  // part carries a mating mortise record (its socket
+  // width/length/depth seating the measured tenon
+  // thickness/width/length with clearances in
+  // (0, 2] mm each). Two or more candidates =
+  // clearance stays unmeasured (named in the detected
+  // flag); an exactly-one near mortise that
+  // interferes/bottoms is named interference. A
+  // recorded mortise (config) already measured
+  // clearance in the classifier and is never
+  // overridden. Cheek layers of one tenon share the
+  // mating record; the flag names the tenon once.
+  for (let i = 0; i < partManifests.length; i++) {
+    const tenonGroups = new Map<string, typeof partManifests[number]["layers"]>();
+    for (const layer of partManifests[i]!.layers) {
+      if (layer.operation !== "tenon" || !layer.est.tenon) continue;
+      const rec = layer.est.tenon;
+      const key = [
+        rec.shoulder_mm.join(","), rec.tip_mm.join(","),
+        rec.length_mm, rec.width_mm, rec.thickness_mm,
+      ].join("|");
+      const group = tenonGroups.get(key) ?? [];
+      group.push(layer);
+      tenonGroups.set(key, group);
+    }
+    for (const group of tenonGroups.values()) {
+      const layer = group[0]!;
+      const rec = layer.est.tenon!;
+      if (rec.mating) continue;
+      type MortiseFit = {
+        j: number; name: string;
+        mWidth: number; mLength: number; mDepth: number;
+        bad: number;
+      };
+      const fits: MortiseFit[] = [];
+      for (let j = 0; j < partManifests.length; j++) {
+        if (j === i) continue;
+        let best: MortiseFit | null = null;
+        for (const other of partManifests[j]!.layers) {
+          if (other.operation !== "mortise" || !other.est.mortise) continue;
+          const m = other.est.mortise;
+          const clearances = [
+            m.width_mm - rec.thickness_mm,
+            m.length_mm - rec.width_mm,
+            m.depth_mm - rec.length_mm,
+          ];
+          const bad = clearances.filter(
+            (x) => !(x > 0 && x <= 2)).length;
+          const near = clearances.every((x) => x > -2 && x <= 2);
+          if (!near) continue;
+          if (!best || bad < best.bad) {
+            best = {
+              j, name: partInfos[j]!.name,
+              mWidth: m.width_mm, mLength: m.length_mm,
+              mDepth: m.depth_mm, bad,
+            };
+          }
+        }
+        if (best) fits.push(best);
+      }
+      const seating = fits.filter((f) => f.bad === 0);
+      if (seating.length === 1) {
+        const fit = seating[0]!;
+        const mating = {
+          mortise_width_mm: fit.mWidth,
+          mortise_length_mm: fit.mLength,
+          mortise_depth_mm: fit.mDepth,
+          thickness_clearance_mm:
+            Math.round((fit.mWidth - rec.thickness_mm) * 1000) / 1000,
+          width_clearance_mm:
+            Math.round((fit.mLength - rec.width_mm) * 1000) / 1000,
+          depth_clearance_mm:
+            Math.round((fit.mDepth - rec.length_mm) * 1000) / 1000,
+          source: "measured_mortise_part" as const,
+        };
+        for (const gl of group) {
+          if (gl.est.tenon) gl.est.tenon.mating = mating;
+        }
+        for (const jl of jobLayers) {
+          if (jl.operation === "tenon" && jl.est.tenon &&
+              group.some((gl) => jl.layer.endsWith(gl.layer))) {
+            jl.est.tenon.mating = mating;
+          }
+        }
+        const flag =
+          `tenon_mating: ${layer.layer} mating clearance ` +
+          `thickness ${mating.thickness_clearance_mm.toFixed(2)} mm ` +
+          `width ${mating.width_clearance_mm.toFixed(2)} mm depth ` +
+          `${mating.depth_clearance_mm.toFixed(2)} mm measured against ` +
+          `exactly-one mating mortise part ${fit.name} ` +
+          `(mortise ${fit.mWidth.toFixed(2)}x${fit.mLength.toFixed(2)}x` +
+          `${fit.mDepth.toFixed(2)} mm) — the tenon seats in ` +
+          `the mortise as modeled`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      } else if (seating.length === 0 && fits.length === 1) {
+        const fit = fits[0]!;
+        const flag =
+          `tenon_mating: ${layer.layer} mating interference: ` +
+          `exactly-one near mortise part ${fit.name} ` +
+          `(mortise ${fit.mWidth.toFixed(2)}x${fit.mLength.toFixed(2)}x` +
+          `${fit.mDepth.toFixed(2)} mm) does not seat the ` +
+          `measured tenon ${rec.thickness_mm.toFixed(2)}x` +
+          `${rec.width_mm.toFixed(2)}x${rec.length_mm.toFixed(2)} mm ` +
+          `— remodel the mortise larger/deeper or the tenon ` +
+          `smaller; remedy: record tenon mortise dims for the ` +
+          `true mating mortise or hand-fit the tenon after the CNC cut`;
         partManifests[i]!.flags.push(flag);
         jobFlags.push(flag);
       }

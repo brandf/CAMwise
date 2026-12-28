@@ -354,6 +354,37 @@ export interface MortiseFlyConfig {
   tenon_length_mm?: number;
 }
 
+/** Modeled tenon fly (v428tenonedge): opt-in only —
+ * absent/false = prior classification byte-identical
+ * (the protruding tongue reads as a generic pocket /
+ * second-side pocket, mating mortise clearance
+ * unmeasured). fly=true asks the classifier to
+ * measure the modeled tenon (shoulder/tip planes,
+ * length/width/thickness, cheek depth(s), side
+ * shoulders, board thickness) from the solid and fly
+ * each cheek before profile with a recorded endmill
+ * no wider than the tenon width: name it here
+ * (dia_mm) or record endmills in the tool crib
+ * (largest no wider than the width); exact-width =
+ * one centreline pass, smaller = contour +
+ * multi-passes. Optional mortise_width_mm +
+ * mortise_length_mm + mortise_depth_mm (all three
+ * together) record the mating mortise so
+ * thickness/width/depth clearances are measured;
+ * absent, clearance is measured only against an
+ * exactly-one mating mortise part in the job, else
+ * named unmeasured. Tool/mortise data is NEVER
+ * invented; interference/bottoming / no matching
+ * tool names tenon_not_flown and census artifacts
+ * stand. */
+export interface TenonFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  mortise_width_mm?: number;
+  mortise_length_mm?: number;
+  mortise_depth_mm?: number;
+}
+
 /** Modeled ogee edge fly (v428ogeeedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the S-curve edge reads as a rebate pocket / post-
@@ -1063,6 +1094,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib endmill. */
   mortise?: MortiseFlyConfig | false;
+  /** Modeled tenon fly opt-in (v428tenonedge):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies each
+   * cheek with a config/crib endmill. */
+  tenon?: TenonFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1397,6 +1433,11 @@ export interface RunConfig {
    * (v428mortiseedge), same shape as
    * Preferences.mortise. */
   mortise?: MortiseFlyConfig | false;
+  /** Modeled tenon fly opt-in (v428tenonedge):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies each
+   * cheek with a config/crib endmill. */
+  tenon?: TenonFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1592,6 +1633,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   mortise_fly?: MortiseFlyConfig;
+  /** Modeled tenon fly (v428tenonedge): present only
+   * when config/preferences opt in with fly=true —
+   * absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  tenon_fly?: TenonFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

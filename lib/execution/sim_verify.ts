@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -2626,6 +2626,109 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `validated record; floor/wall surfaces preserved in sim stock` +
               (rec.mating
                 ? `; mating clearance thickness ${rec.mating.thickness_clearance_mm} mm width ${rec.mating.width_clearance_mm} mm depth ${rec.mating.depth_clearance_mm} mm measured against tenon ${rec.mating.tenon_thickness_mm}x${rec.mating.tenon_width_mm}x${rec.mating.tenon_length_mm} mm`
+                : "; mating clearance unmeasured");
+          }
+        } else if (op === "tenon") {
+          // Flown modeled tenon cheek (v428tenonedge): the
+          // intended cheek rectangle is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded endmill
+          // is checked against the toolpaths, centreline
+          // probes must read cleared to the cheek
+          // plane, and a probe behind the shoulder
+          // must still read the opening face (the passes
+          // never wandered into the shoulder stock; the
+          // cheek/shoulder are judged in the interval form
+          // against the declared rectangle, where
+          // cutting them reads gouge/oopsie). A missing/
+          // hostile record or wrong tool (ball-nose
+          // substituted) fails by name.
+          const rec = jl.tenon;
+          const tnEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = tnEntry ? tools.get(tnEntry.tool_id) : undefined;
+          if (jl.tenon_hostile || !rec) {
+            fail("tenon_record_missing",
+              `tenon layer ${jl.layer}: ${jl.tenon_hostile ?? "no usable est.tenon record"} — refusing to declare a guessed tenon; re-plan from the STEP`);
+          } else if (!tnEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("tenon_tool_mismatch",
+              `layer ${jl.layer} tenon record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = tnEntry.z_top_mm;
+            const zFloor = zOpening - rec.cheek_depth_mm;
+            const [sx, sy] = rec.shoulder_mm;
+            const [ex, ey] = rec.tip_mm;
+            const len = Math.max(rec.length_mm, 1e-9);
+            const ux = (ex - sx) / len, uy = (ey - sy) / len;
+            for (const t of [0.25, 0.5, 0.75]) {
+              const p = { x: sx + t * (ex - sx), y: sy + t * (ey - sy) };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected cheek=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: the cheek plane inside
+            // the declared rectangle (exactly the
+            // validated record, never the moves) — a
+            // pass cutting a wall reads gouge against it.
+            {
+              const halfW = rec.width_mm / 2;
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const i0 = Math.max(0, Math.floor(
+                (Math.min(sx, ex) - halfW - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (Math.max(sx, ex) + halfW + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (Math.min(sy, ey) - halfW - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (Math.max(sy, ey) + halfW + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  const idx = j * grid.nx + i;
+                  if (tenonReliefContainsMm(rec, cx, cy)) {
+                    const zRelief = zFloor - rec.thickness_mm;
+                    if (zRelief < F[idx]!) F[idx] = zRelief;
+                  } else if (tenonVoidContainsMm(rec, cx, cy)) {
+                    if (zFloor < F[idx]!) F[idx] = zFloor;
+                  }
+                }
+              }
+            }
+            // Shoulder probe: just behind the shoulder
+            // plane on the centreline the board face
+            // must still read the opening height (the
+            // cheek passes never cut into the shoulder
+            // stock). Side/tip neighbours are profile
+            // waste, judged by the profile itself.
+            {
+              const p = { x: sx - ux, y: sy - uy };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed shoulder probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected shoulder top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            res.note =
+              `tenon: shoulder (${sx},${sy}) tip (${ex},${ey}) ` +
+              `length ${rec.length_mm} mm width ${rec.width_mm} mm thickness ${rec.thickness_mm} mm cheek depth ${rec.cheek_depth_mm} mm ` +
+              `corner radius R${rec.corner_radius_mm} mm declared exactly from the ` +
+              `validated record; cheek/shoulder surfaces preserved in sim stock` +
+              (rec.mating
+                ? `; mating clearance thickness ${rec.mating.thickness_clearance_mm} mm width ${rec.mating.width_clearance_mm} mm depth ${rec.mating.depth_clearance_mm} mm measured against mortise ${rec.mating.mortise_width_mm}x${rec.mating.mortise_length_mm}x${rec.mating.mortise_depth_mm} mm`
                 : "; mating clearance unmeasured");
           }
         } else if (op === "ogee") {

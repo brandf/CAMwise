@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, tenonFrame, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2434,6 +2434,76 @@ export function buildStockOverlay(
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
+    } else if (l.operation === "tenon") {
+      // Modeled tenon cheek (v428tenonedge): exactly the
+      // validated cheek rectangle volume from the
+      // measured record — never the moves. Flat cheek plane,
+      // shoulder/tip/side walls, corners rounded at the
+      // recorded tool radius; the cheek/shoulder material
+      // outside that rectangle stays intended, so a
+      // pass that cuts the shoulder/cheek reads gouge/oopsie. No
+      // record = no void: the flown cheek then reads
+      // as unexpected removal.
+      const rec = l.tenon;
+      if (rec) {
+        const halfW = rec.width_mm / 2;
+        const ext = rec.tool_dia_mm / 2 + 4;
+        const minX = Math.min(rec.shoulder_mm[0], rec.tip_mm[0]) - halfW - ext;
+        const maxX = Math.max(rec.shoulder_mm[0], rec.tip_mm[0]) + halfW + ext;
+        const minY = Math.min(rec.shoulder_mm[1], rec.tip_mm[1]) - halfW - ext;
+        const maxY = Math.max(rec.shoulder_mm[1], rec.tip_mm[1]) + halfW + ext;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const m = new Uint8Array(nx * ny);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (tenonVoidContainsMm(rec, cx, cy)) {
+              m[j * nx + i] = 1;
+            }
+          }
+        }
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        voids.push({
+          mask: cropMask(m, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm,
+          hiMm: l.z_top_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+        });
+        markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+        // Shoulder corner-relief discs cut through the
+        // thickness band below the cheek plane (waste
+        // quadrant only, tangent to shoulder/side
+        // walls): declare exactly the discs there, so
+        // the cleared profile wedge is intended and a
+        // relief disc wandering into the shoulder reads
+        // gouge/oopsie.
+        const rm = new Uint8Array(nx * ny);
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            if (tenonReliefContainsMm(rec, cx, cy)) {
+              rm[j * nx + i] = 1;
+            }
+          }
+        }
+        voids.push({
+          mask: cropMask(rm, nx, bbox),
+          bbox,
+          loMm: l.z_bottom_mm - rec.thickness_mm,
+          hiMm: l.z_bottom_mm,
+          layer: l.layer,
+          part: p,
+          skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
+        });
+        markMaskEdges(rm, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
     } else if (l.operation === "ogee") {
       // Ogee edge (v428ogeeedge, miter corner
       // v428ogeemitercorner): exactly the validated
@@ -3907,6 +3977,50 @@ export function buildStockOverlay(
     if (!holeLayers.has(pm.layer)) continue;
     for (let c = 0; c < pm.mask.length; c++) {
       if (pm.mask[c] && partAt[c] === pm.part + 1) partAt[c] = 0;
+    }
+  }
+  // Tenon shoulder fillet wedge (v428tenonedge): a
+  // sharp concave shoulder corner cannot be cleared
+  // by the round profile disc — the wedge in the
+  // waste quadrant square (profile radius along the
+  // tongue from the shoulder plane, profile radius
+  // out from the side wall, outside the profile disc)
+  // stands as the root fillet, intended material of
+  // the part (the mortise corner needs relief/hand
+  // squaring, named in the tenon flag). Mark exactly
+  // those columns footprint so the wedge is neither
+  // kerf extra nor a release bridge; cheek/relief
+  // voids still declare their cuts inside it.
+  for (const l of loaded.layers) {
+    if (l.operation !== "tenon" || !l.tenon) continue;
+    const p = partIndex.get(l.part ?? "__single__")!;
+    const rp = (kerfDiamByPart[p] ?? 0) / 2;
+    if (!(rp > 0)) continue;
+    const rec = l.tenon;
+    const { ux, uy, vx, vy } = tenonFrame(rec);
+    const reach = rec.width_mm / 2 + rp;
+    const minX = Math.min(rec.shoulder_mm[0], rec.tip_mm[0]) - reach - rp;
+    const maxX = Math.max(rec.shoulder_mm[0], rec.tip_mm[0]) + reach + rp;
+    const minY = Math.min(rec.shoulder_mm[1], rec.tip_mm[1]) - reach - rp;
+    const maxY = Math.max(rec.shoulder_mm[1], rec.tip_mm[1]) + reach + rp;
+    const [wi0, wi1] = colsInRange(x0, pitchMm, nx - 1, minX, maxX);
+    const [wj0, wj1] = colsInRange(y0, pitchMm, ny - 1, minY, maxY);
+    for (let j = wj0; j <= wj1; j++) {
+      const cy = y0 + (j + 0.5) * pitchMm;
+      for (let i = wi0; i <= wi1; i++) {
+        const cx = x0 + (i + 0.5) * pitchMm;
+        const along = (cx - rec.shoulder_mm[0]) * ux +
+          (cy - rec.shoulder_mm[1]) * uy;
+        const across = Math.abs((cx - rec.shoulder_mm[0]) * vx +
+          (cy - rec.shoulder_mm[1]) * vy);
+        if (along < 0 || along > rp) continue;
+        if (across < rec.width_mm / 2 || across > reach) continue;
+        // Outside the profile disc (centre at along=rp,
+        // across=reach): the wedge the disc cannot reach.
+        if (Math.hypot(along - rp, across - reach) <= rp) continue;
+        const col = j * nx + i;
+        if (partAt[col] === 0) partAt[col] = p + 1;
+      }
     }
   }
   // Hole interiors (see the holeAt field doc): every masked

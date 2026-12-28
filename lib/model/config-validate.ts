@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -797,6 +797,7 @@ const DOVETAIL_KEYS = new Set(["fly", "cutter_dia_mm", "angle_deg", "cutter_heig
 const FLUTING_KEYS = new Set(["fly", "radius_mm"]);
 const DADO_KEYS = new Set(["fly", "dia_mm", "shelf_thickness_mm"]);
 const MORTISE_KEYS = new Set(["fly", "dia_mm", "tenon_thickness_mm", "tenon_width_mm", "tenon_length_mm"]);
+const TENON_KEYS = new Set(["fly", "dia_mm", "mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -1761,6 +1762,46 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "tenon") {
+      // Modeled tenon fly
+      // (v428tenonedge): opt-in only, sibling of
+      // dado. false = off; an object must name fly
+      // true/false; a config endmill names dia_mm and
+      // the mating mortise names width/length/depth
+      // together (tool/mortise data never invented, a
+      // half-named mortise would guess clearance).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: tenon_invalid: 'tenon' must be false or an object {fly, dia_mm?, mortise_width_mm?, mortise_length_mm?, mortise_depth_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, TENON_KEYS, new Set(["fly"]), `${where}: tenon`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: tenon_fly_invalid: 'tenon.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: tenon_tool_invalid: 'tenon.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "mating mortise dimension"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+        const mortiseKeys = ["mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"]
+          .filter((k) => k in value);
+        if (mortiseKeys.length !== 0 && mortiseKeys.length !== 3) {
+          configFail(
+            `${where}: tenon_mortise_invalid: 'tenon' mortise dims must name mortise_width_mm + mortise_length_mm + mortise_depth_mm together (got ${mortiseKeys.join(", ")}) — a half-named mortise would guess the mating clearance`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "ogee") {
       // Modeled ogee edge fly (v428ogeeedge): opt-in
       // only, sibling of fluting. false = off; an object
@@ -2671,6 +2712,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["mortise"] !== undefined) {
     config.mortise = validated["mortise"] as RunConfig["mortise"];
   }
+  if (validated["tenon"] !== undefined) {
+    config.tenon = validated["tenon"] as RunConfig["tenon"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3149,6 +3193,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.mortise.fly
   ) {
     base.mortise_fly = { ...prefs.mortise };
+  }
+  // Modeled tenon fly (v428tenonedge): same opt-in
+  // resolution as mortise — config file wins over
+  // preferences, absent carries no key.
+  const fileTenon = file?.tenon;
+  if (fileTenon !== undefined) {
+    if (fileTenon !== false && fileTenon.fly) {
+      base.tenon_fly = { ...fileTenon };
+    }
+  } else if (
+    prefs?.tenon !== undefined &&
+    prefs.tenon !== false &&
+    prefs.tenon.fly
+  ) {
+    base.tenon_fly = { ...prefs.tenon };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

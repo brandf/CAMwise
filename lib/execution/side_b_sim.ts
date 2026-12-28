@@ -292,6 +292,21 @@ function mirrorMortiseBack(
   };
 }
 
+function mirrorTenonBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["tenon"] {
+  if (!l.tenon) return l.tenon;
+  return {
+    ...l.tenon,
+    shoulder_mm: mirrorPoint(
+      sheet, l.tenon.shoulder_mm[0], l.tenon.shoulder_mm[1],
+    ),
+    tip_mm: mirrorPoint(
+      sheet, l.tenon.tip_mm[0], l.tenon.tip_mm[1],
+    ),
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1434,6 +1449,7 @@ function verifySideBSimFrame(
           fluting: mirrorFlutingBack(l, sheet),
           dado: mirrorDadoBack(l, sheet),
           mortise: mirrorMortiseBack(l, sheet),
+          tenon: mirrorTenonBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1471,6 +1487,7 @@ function verifySideBSimFrame(
           fluting: mirrorFlutingBack(l, sheet),
           dado: mirrorDadoBack(l, sheet),
           mortise: mirrorMortiseBack(l, sheet),
+          tenon: mirrorTenonBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

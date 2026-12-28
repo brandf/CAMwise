@@ -16,6 +16,7 @@ export * from "./dovetail_groove.ts";
 export * from "./fluting_groove.ts";
 export * from "./dado_groove.ts";
 export * from "./mortise_edge.ts";
+export * from "./tenon_edge.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

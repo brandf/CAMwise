@@ -39,8 +39,10 @@
 // (tool data never invented, no silent substitution,
 // ball-nose/wider refused), contour+passes, census
 // artifacts consumed, cheek/shoulder surfaces
-// preserved, sharp shoulder corners leave the
-// recorded tool-radius fillet (named). Bottom cheek
+// preserved, shoulder corner-relief discs tangent
+// to shoulder/side walls clear the corner post and
+// the sharp root corner stands as the profile-tool
+// fillet wedge (named). Bottom cheek
 // side-B only in a ready flip mirrored; no-flip
 // strip+name, never side A. Ambiguous/partial/
 // no-tool/mismatch/neighbour/clamp/hostile refused
@@ -141,6 +143,9 @@ beforeAll(async () => {
       plate(30), box(60, 56.8, 4, 84.4, 63.2, 31)),
     tightMortisePart: () => cut(
       plate(30), box(60, 57.2, 4, 84.4, 62.8, 31)),
+    // Centred tenon + a bottom pocket in the board:
+    // flown second-side work makes the flip ready.
+    centeredSheetPart: () => cut(board(), box(20, 10, -1, 50, 30, 4)),
   };
   for (const [name, build] of Object.entries(variants)) {
     const step = join(root, `${name}.step`);
@@ -161,7 +166,7 @@ beforeAll(async () => {
     steps.set(name, step);
   };
   compound("sheetCentered", [
-    load(steps.get("centered")!),
+    load(steps.get("centeredSheetPart")!),
     kernel.translate(load(steps.get("plain")!), 200, 10, 0),
   ]);
   compound("mortiseJob", [
@@ -322,7 +327,7 @@ describe("tenon detection (v428tenonedge)", () => {
       tools: [
         { id: "EM6.35", kind: "endmill", dia_mm: 6.35, native_label: "1/4in" },
         { id: "EM9.53", kind: "endmill", dia_mm: 9.53, native_label: "3/8in" },
-        { id: "EM25.40", kind: "endmill", dia_mm: 25.4, native_label: "1in" },
+        { id: "EM25.00", kind: "endmill", dia_mm: 25, native_label: "25mm" },
       ],
     });
     const { man } = await classify(
@@ -376,7 +381,7 @@ describe("tenon detection (v428tenonedge)", () => {
       two.man.flags.filter((f) => f.includes("tenon_detected")).length,
     ).toBeGreaterThanOrEqual(2);
     const job = await classify("mortiseJob", {
-      ...FLY, mortise: { fly: true, dia_mm: 6 },
+      ...FLY, mortise: { fly: true, dia_mm: 3 },
     });
     const rec = tenonLayers(job.man)[0]!.est.tenon;
     expect(rec.mating.mortise_width_mm).toBeCloseTo(6.4, 3);
@@ -386,11 +391,11 @@ describe("tenon detection (v428tenonedge)", () => {
     expect(job.man.flags.some((f) =>
       f.toLowerCase().includes("clearance"))).toBe(true);
     const twoM = await classify("twoMortises", {
-      ...FLY, mortise: { fly: true, dia_mm: 6 },
+      ...FLY, mortise: { fly: true, dia_mm: 3 },
     });
     expect(tenonLayers(twoM.man)[0]!.est.tenon.mating).toBeUndefined();
     const tight = await classify("tightMortiseJob", {
-      ...FLY, mortise: { fly: true, dia_mm: 6 },
+      ...FLY, mortise: { fly: true, dia_mm: 3 },
     });
     expect(tenonLayers(tight.man)[0]!.est.tenon.mating).toBeUndefined();
     expect(tight.man.flags.some((f) =>
@@ -437,7 +442,7 @@ describe("tenon detection (v428tenonedge)", () => {
     // Mortise + tenon both opt-ins on the socket:
     // mortise owns it, no tenon layer/flag.
     const sock = await classify("mortiseSocket", {
-      ...FLY, mortise: { fly: true, dia_mm: 6 },
+      ...FLY, mortise: { fly: true, dia_mm: 3 },
     });
     expect(tenonLayers(sock.man)).toEqual([]);
     expect(sock.man.layers.filter((l) => l.operation === "mortise").length)
@@ -465,6 +470,7 @@ describe("tenon e2e", () => {
     const on = await runJob(
       "e2e-top", steps.get("flushBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      "220x140x18",
     );
     await cmdToolpaths(on.ctx, { job_dir: on.out });
     const job = readJob(on.out);

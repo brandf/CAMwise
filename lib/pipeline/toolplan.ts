@@ -79,6 +79,7 @@ import {
   validateFlutingGrooveRecord,
   validateDadoGrooveRecord, dadoPassOffsetsMm, dadoStepdownLevels,
   validateMortiseEdgeRecord, mortisePassOffsetsMm, mortiseStepdownLevels,
+  validateTenonEdgeRecord, tenonPassOffsetsMm, tenonStepdownLevels,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -22709,7 +22710,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22940,7 +22941,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27769,6 +27770,31 @@ export function estMortise(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Tenon cheek cutting-time estimate
+ * (v428tenonedge): contour + longitudinal passes
+ * across the measured width (exact-width = one
+ * centreline pass) at each stepdown level, plus
+ * shoulder/tip transverse passes; plunge/retract per
+ * level. Only called from the tenon branch, record
+ * validated. */
+export function estTenon(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.tenon;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.cheek_depth_mm ?? L.est.depth_mm ?? 0;
+  const length = rec?.length_mm ?? 0;
+  const passes = rec ? tenonPassOffsetsMm(rec).length : 1;
+  const levels = rec ? tenonStepdownLevels(rec) : 1;
+  const transverse = rec ? 2 * rec.width_mm : 0;
+  const cutLength = levels * (passes * length + transverse);
+  return (
+    levels * ((gap + depth) / plunge + (gap + depth) / 50) +
+    cutLength / feed
+  );
+}
+
 /** Ogee edge cutting-time estimate (v428ogeeedge):
  * enter outside the corner at tip height, single
  * contour traverse along the span (extended past both
@@ -28739,6 +28765,19 @@ export function planTools(
     const checked = validateMortiseEdgeRecord(L.est.mortise);
     if ("error" in checked) {
       return { plans: [], error: `mortise layer ${L.layer} names no usable mortise record (${checked.error}) — the measured closed mortise and recorded endmill are part of the design` };
+    }
+  }
+
+  // Tenon layers (v428tenonedge): the measured
+  // tenon + recorded endmill are part of the design —
+  // a layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "tenon") continue;
+    const checked = validateTenonEdgeRecord(L.est.tenon);
+    if ("error" in checked) {
+      return { plans: [], error: `tenon layer ${L.layer} names no usable tenon record (${checked.error}) — the measured tenon and recorded endmill are part of the design` };
     }
   }
 
@@ -30202,6 +30241,19 @@ export function planTools(
             `Closed mortise${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: end walls (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}), length ${pyFormatFixed(rec.length_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm corner radius R${pyFormatFixed(rec.corner_radius_mm, 2)} mm; endmill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; ${mortisePassOffsetsMm(rec).length === 1 ? "single exact-width centreline pass" : `contour + ${mortisePassOffsetsMm(rec).length} longitudinal passes`} at measured depth before profile, floor/wall surfaces preserved${rec.mating ? `; mating clearance thickness ${pyFormatFixed(rec.mating.thickness_clearance_mm, 2)} mm width ${pyFormatFixed(rec.mating.width_clearance_mm, 2)} mm depth ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm measured against tenon ${pyFormatFixed(rec.mating.tenon_thickness_mm, 2)}x${pyFormatFixed(rec.mating.tenon_width_mm, 2)}x${pyFormatFixed(rec.mating.tenon_length_mm, 2)} mm (${rec.mating.source})` : "; mating clearance unmeasured"}`,
             estMemo(`mortise|${li}|${tool.id}`, () => estMortise(L, tool, st)),
           ));
+        } else if (op === "tenon") {
+          // The endmill comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, ball-nose
+          // never substituted). Rank 1.72: before profile.
+          const rec = e.tenon!;
+          const tool = makeEndmill(rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "endmill",
+            `Modeled tenon${rec.edge === "bottom" ? " (bottom cheek, side-B flip setup before the side-B profile)" : " (top cheek)"}: shoulder (${pyFormatFixed(rec.shoulder_mm[0], 2)},${pyFormatFixed(rec.shoulder_mm[1], 2)}) tip (${pyFormatFixed(rec.tip_mm[0], 2)},${pyFormatFixed(rec.tip_mm[1], 2)}), length ${pyFormatFixed(rec.length_mm, 2)} mm width ${pyFormatFixed(rec.width_mm, 2)} mm thickness ${pyFormatFixed(rec.thickness_mm, 2)} mm cheek depth ${pyFormatFixed(rec.cheek_depth_mm, 2)} mm side shoulders ${pyFormatFixed(rec.shoulder_side_mm[0], 2)}/${pyFormatFixed(rec.shoulder_side_mm[1], 2)} mm corner radius R${pyFormatFixed(rec.corner_radius_mm, 2)} mm; endmill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; ${tenonPassOffsetsMm(rec).length === 1 ? "single exact-width centreline pass" : `contour + ${tenonPassOffsetsMm(rec).length} longitudinal passes`} at measured cheek depth before profile, cheek/shoulder surfaces preserved${rec.mating ? `; mating clearance thickness ${pyFormatFixed(rec.mating.thickness_clearance_mm, 2)} mm width ${pyFormatFixed(rec.mating.width_clearance_mm, 2)} mm depth ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm measured against mortise ${pyFormatFixed(rec.mating.mortise_width_mm, 2)}x${pyFormatFixed(rec.mating.mortise_length_mm, 2)}x${pyFormatFixed(rec.mating.mortise_depth_mm, 2)} mm (${rec.mating.source})` : "; mating clearance unmeasured"}`,
+            estMemo(`tenon|${li}|${tool.id}`, () => estTenon(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -30752,7 +30804,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {
