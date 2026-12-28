@@ -2930,11 +2930,14 @@ export function buildStockOverlay(
         markMaskEdges(mUpper, edgeAt, nx, vi0, vi1, vj0, vj1);
       }
     } else if (l.operation === "tonguegroove") {
-      // Tongue-and-groove edge (v428tonguegrooveedge):
-      // exactly the validated joint void volume from
+      // Tongue-and-groove edge (v428tonguegrooveedge,
+      // corner joint v428tonguegroovecorner): exactly
+      // the validated joint void volume from
       // the measured record — never the moves. Inside
       // the band: tongue = two cheek voids, groove =
       // one channel void (tonguegrooveVoidIntervals);
+      // at a corner the two adjacent bands union to
+      // exactly the modeled corner square;
       // tongue band / groove lips stay intended, so a
       // contour pass cutting them reads gouge/oopsie.
       // Top / flipped-frame bottom (z_bottom = tip

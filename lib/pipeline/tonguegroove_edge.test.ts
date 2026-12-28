@@ -422,7 +422,8 @@ describe("tonguegroove edge detection (v428tonguegrooveedge)", () => {
       ["top", { tonguegroove: { fly: true, ...BIT, profile_height_mm: 17 } }, /height|mismatch/],
       ["top", { tonguegroove: { fly: true, ...BIT, dia_mm: 16 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
+      // adjacent corner pair flies since
+      // v428tonguegroovecorner (tonguegroove_corner.test.ts)
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
       ["interference", { tonguegroove: { fly: true, ...BIT, groove_width_mm: 5.8 } }, /interference|clearance|mate|mating/],
       ["centreMismatch", FLY, /centre|mismatch|clearance|mate|mating/],

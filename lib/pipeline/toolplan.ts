@@ -93,7 +93,7 @@ import {
   type ScotiaEdgeRecord,
   validateCavettoEdgeRecord,
   type CavettoEdgeRecord,
-  validateTonguegrooveEdgeRecord,
+  validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem,
   type TonguegrooveEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
@@ -28607,6 +28607,26 @@ export function planTools(
     }
   }
 
+  // Adjacent corner pair (v428tonguegroovecorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, TonguegrooveEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "tonguegroove") continue;
+      const checked = validateTonguegrooveEdgeRecord(L.est.tonguegroove);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = tonguegrooveCornerPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `tonguegroove corner pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Tonguegroove layers (v428tonguegrooveedge): the
   // measured joint + recorded bit set are part of
   // the design — a layer naming no usable record is
@@ -29751,7 +29771,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "tonguegroove",
-            `Tonguegroove ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "tongue" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tongue" ? "tongue thickness" : "groove width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; tonguegroove bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved`,
+            `Tonguegroove ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "tongue" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tongue" ? "tongue thickness" : "groove width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; tonguegroove bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`tonguegroove|${li}|${tool.id}`, () => estTonguegroove(L, tool, st)),
           ));
         } else if (op === "roundover") {

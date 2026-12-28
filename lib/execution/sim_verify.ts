@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3439,10 +3439,69 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
                     Math.hypot(
                       proj.along - (rec.span_length_mm + ext),
                       proj.offset + bearing));
-                  const surf = oF <= 0 || dEnd <= reach
+                  let surf = oF <= 0 || dEnd <= reach
                     ? zTip
                     : zTip + tonguegrooveUpperHeightAtOffsetMm(rec,
                         Math.min(rec.width_mm, oF));
+                  // Corner square (v428tonguegroovecorner):
+                  // a column inside both adjacent bands
+                  // keeps only the material neither band's
+                  // void intervals remove — a mixed
+                  // tongue+groove corner is void through
+                  // the full height (cheeks + channel),
+                  // so the intended top is the union
+                  // material top, not min(upper surfaces).
+                  if (rec.corners?.length &&
+                      proj.along >= 0 &&
+                      proj.along <= rec.span_length_mm &&
+                      proj.offset >= 0 &&
+                      proj.offset <= rec.width_mm) {
+                    for (const c of rec.corners) {
+                      const pSpan = Math.hypot(
+                        c.partner_end_mm[0] - c.partner_start_mm[0],
+                        c.partner_end_mm[1] - c.partner_start_mm[1]);
+                      const pProj = tonguegrooveBandProjectionMm(
+                        {
+                          start_mm: c.partner_start_mm,
+                          end_mm: c.partner_end_mm,
+                          normal_mm: c.partner_normal_mm,
+                          span_length_mm: pSpan,
+                        }, cx, cy);
+                      if (pProj.along < 0 || pProj.along > pSpan ||
+                          pProj.offset < 0 ||
+                          pProj.offset > c.partner_width_mm) continue;
+                      const voids = [
+                        ...tonguegrooveVoidIntervalsAtOffsetMm(
+                          rec, Math.min(rec.width_mm, proj.offset)),
+                        ...tonguegrooveVoidIntervalsAtOffsetMm(
+                          {
+                            joint: c.partner_joint,
+                            width_mm: c.partner_width_mm,
+                            height_mm: c.partner_height_mm,
+                            band_thickness_mm: c.partner_band_mm,
+                            centre_offset_mm:
+                              c.partner_centre_offset_mm,
+                            face_cheek_mm: c.partner_face_cheek_mm,
+                            tip_cheek_mm: c.partner_tip_cheek_mm,
+                          },
+                          Math.min(c.partner_width_mm, pProj.offset)),
+                      ];
+                      let material: [number, number][] =
+                        [[0, rec.height_mm]];
+                      for (const [a, b] of voids) {
+                        material = material.flatMap(([m0, m1]) => {
+                          if (b <= m0 || a >= m1) return [[m0, m1]];
+                          const out: [number, number][] = [];
+                          if (a > m0) out.push([m0, a]);
+                          if (b < m1) out.push([b, m1]);
+                          return out;
+                        });
+                      }
+                      const top = material.length
+                        ? Math.max(...material.map((m) => m[1])) : 0;
+                      surf = Math.min(surf, zTip + top);
+                    }
+                  }
                   const idx = j * grid.nx + i;
                   if (surf < F[idx]!) F[idx] = surf;
                 }
@@ -3469,7 +3528,7 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.mating
                 ? `mating clearance ${rec.mating.clearance_mm} mm depth clearance ${rec.mating.depth_clearance_mm} mm centre mismatch ${rec.mating.centre_mismatch_mm} mm `
                 : "mating clearance unmeasured ") +
-              `declared exactly from the validated record; ${rec.joint} surface preserved in sim stock`;
+              `declared exactly from the validated record${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${c.corner_mm[0]},${c.corner_mm[1]}) seam to (${c.seam_end_mm[0]},${c.seam_end_mm[1]}) declared as the union of both adjacent bands`).join("; ") : ``}; ${rec.joint} surface preserved in sim stock`;
           }
         } else if (op === "bead") {
           // Flown bead edge (v428beadedge): the intended

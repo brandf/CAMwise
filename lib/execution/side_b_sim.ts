@@ -633,6 +633,28 @@ function mirrorTonguegrooveBack(
       sheet, l.tonguegroove.end_mm[0], l.tonguegroove.end_mm[1],
     ),
     normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+    ...(l.tonguegroove.corners ? {
+      corners: l.tonguegroove.corners.map((c) => {
+        const pStartM = mirrorPoint(
+          sheet, c.partner_start_mm[0], c.partner_start_mm[1]);
+        const pTipM = mirrorPoint(
+          sheet,
+          c.partner_start_mm[0] + c.partner_normal_mm[0],
+          c.partner_start_mm[1] + c.partner_normal_mm[1]);
+        return {
+          ...c,
+          corner_mm: mirrorPoint(sheet, c.corner_mm[0], c.corner_mm[1]),
+          seam_end_mm: mirrorPoint(
+            sheet, c.seam_end_mm[0], c.seam_end_mm[1]),
+          partner_start_mm: pStartM,
+          partner_end_mm: mirrorPoint(
+            sheet, c.partner_end_mm[0], c.partner_end_mm[1]),
+          partner_normal_mm: [
+            pTipM[0] - pStartM[0], pTipM[1] - pStartM[1],
+          ] as [number, number],
+        };
+      }),
+    } : {}),
   };
 }
 

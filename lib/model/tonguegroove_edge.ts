@@ -97,6 +97,31 @@ export interface TonguegrooveMatingRecord {
   partner_centre_offset_mm: number;
 }
 
+/** One measured corner on a tonguegroove record
+ * (v428tonguegroovecorner): this span endpoint is
+ * the shared corner with a perpendicular partner
+ * tongue/groove edge whose measured span/normal/
+ * joint/profile are recorded here. seam_end_mm is
+ * the inner corner of the corner square (corner +
+ * own inward x width + partner inward x partner
+ * width). A same-joint partner profile must match
+ * this edge; a mixed partner must mate with the
+ * measured clearance in the mating record. */
+export interface TonguegrooveCornerRecord {
+  corner_mm: [number, number];
+  seam_end_mm: [number, number];
+  partner_joint: "tongue" | "groove";
+  partner_start_mm: [number, number];
+  partner_end_mm: [number, number];
+  partner_normal_mm: [number, number];
+  partner_width_mm: number;
+  partner_height_mm: number;
+  partner_band_mm: number;
+  partner_centre_offset_mm: number;
+  partner_face_cheek_mm: number;
+  partner_tip_cheek_mm: number;
+}
+
 /** The measured tongue/groove record on a
  * TONGUE/GROOVE layer (est.tonguegroove).
  * Start/end are the span endpoints on the wall
@@ -127,12 +152,19 @@ export interface TonguegrooveEdgeRecord {
   tool: TonguegrooveBitRecord;
   tool_source: string;
   edge?: "bottom";
+  /** Measured corners (adjacent perpendicular
+   * tongue/groove partner at a span endpoint), one
+   * per corner endpoint; absent = no adjacent
+   * partner. */
+  corners?: TonguegrooveCornerRecord[];
 }
 
 const finite = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v);
 const pt = (v: unknown): v is [number, number] =>
   Array.isArray(v) && v.length === 2 && v.every(finite);
+const dist = (a: [number, number], b: [number, number]): number =>
+  Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Validate a stored tonguegroove record. Returns
  * the record or an error sentence naming the
@@ -399,6 +431,226 @@ export function validateTonguegrooveEdgeRecord(
         `the wall; record a larger-dia tonguegroove bit set`,
     };
   }
+  // Corner records (v428tonguegroovecorner): each
+  // corner is a distinct span endpoint with a corner
+  // termination, shared with a perpendicular partner
+  // whose inward direction runs along this span away
+  // from the corner (convex quadrant), whose profile
+  // matches (same joint) or mates with the measured
+  // clearance (mixed joint), seam one band width
+  // inward from both walls.
+  let corners: TonguegrooveCornerRecord[] | undefined;
+  if (r.corners !== undefined) {
+    if (!Array.isArray(r.corners) || r.corners.length < 1 ||
+        r.corners.length > 2) {
+      return {
+        error:
+          `corners ${JSON.stringify(r.corners)} is not one or two ` +
+          `measured tonguegroove corners — refusing to fly a ` +
+          `guessed adjacent tongue/groove corner`,
+      };
+    }
+    corners = [];
+    const seenEnds = new Set<number>();
+    for (const rawC of r.corners) {
+      if (typeof rawC !== "object" || rawC === null ||
+          Array.isArray(rawC)) {
+        return { error: "tonguegroove corner is not a measured record" };
+      }
+      const c = rawC as Record<string, unknown>;
+      if (c.partner_joint !== "tongue" && c.partner_joint !== "groove") {
+        return {
+          error:
+            `corner partner_joint ${JSON.stringify(c.partner_joint)} ` +
+            `is not a measured tongue/groove partner — refusing ` +
+            `to guess which half of the joint meets at the corner`,
+        };
+      }
+      if (!pt(c.corner_mm) || !pt(c.seam_end_mm) ||
+          !pt(c.partner_start_mm) || !pt(c.partner_end_mm) ||
+          !pt(c.partner_normal_mm)) {
+        return {
+          error:
+            "corner corner/seam_end/partner span/normal are not " +
+            "measured [x,y] points — the corner geometry is part " +
+            "of the design; re-plan from the STEP",
+        };
+      }
+      for (const key of [
+        "partner_width_mm", "partner_height_mm", "partner_band_mm",
+        "partner_centre_offset_mm", "partner_face_cheek_mm",
+        "partner_tip_cheek_mm",
+      ] as const) {
+        if (!finite(c[key]) || (c[key] as number) <= 0 ||
+            (c[key] as number) > 1000) {
+          return {
+            error:
+              `corner ${key} ${JSON.stringify(c[key])} is not a ` +
+              `measured partner profile dimension`,
+          };
+        }
+      }
+      const corner = c.corner_mm;
+      const endIdx = dist(corner, [sx, sy]) <= 0.05 ? 0
+        : dist(corner, [ex, ey]) <= 0.05 ? 1 : -1;
+      if (endIdx < 0 || seenEnds.has(endIdx)) {
+        return {
+          error:
+            `tonguegroove corner (${corner[0]},${corner[1]}) is ` +
+            `not a distinct measured span endpoint ` +
+            `(${sx},${sy})-(${ex},${ey}) — refusing to form a ` +
+            `corner at a guessed point`,
+        };
+      }
+      seenEnds.add(endIdx);
+      if (term[endIdx] !== "corner") {
+        return {
+          error:
+            `tonguegroove corner (${corner[0]},${corner[1]}) ` +
+            `sits on a ${term[endIdx]} termination — a partial ` +
+            `step span cannot meet a partner at the corner; ` +
+            `model the ${joint} to the corner or hand-cut it ` +
+            `on a router table`,
+        };
+      }
+      const pJoint = c.partner_joint;
+      const pStart = c.partner_start_mm;
+      const pEnd = c.partner_end_mm;
+      const pNormal = c.partner_normal_mm;
+      if (Math.min(dist(corner, pStart), dist(corner, pEnd)) > 0.05) {
+        return {
+          error:
+            `corner partner span (${pStart[0]},${pStart[1]})-` +
+            `(${pEnd[0]},${pEnd[1]}) does not share the corner ` +
+            `(${corner[0]},${corner[1]}) — refusing to fly an ` +
+            `adjacent edge that does not meet this one`,
+        };
+      }
+      const pLen = dist(pStart, pEnd);
+      if (!(pLen > 0) ||
+          Math.abs(Math.hypot(pNormal[0], pNormal[1]) - 1) > 0.01 ||
+          Math.abs(((pEnd[0] - pStart[0]) * pNormal[0] +
+            (pEnd[1] - pStart[1]) * pNormal[1]) / pLen) > 0.01) {
+        return {
+          error:
+            `corner partner normal (${pNormal[0]},${pNormal[1]}) ` +
+            `is not the unit outward normal perpendicular to ` +
+            `the partner span — refusing a guessed corner`,
+        };
+      }
+      if (Math.abs(nx * pNormal[0] + ny * pNormal[1]) > 0.02) {
+        return {
+          error:
+            `corner partner edge is non-perpendicular to this ` +
+            `edge (outward normals (${nx},${ny}) and ` +
+            `(${pNormal[0]},${pNormal[1]})) — only a ` +
+            `perpendicular adjacent tongue/groove corner ` +
+            `flies; hand-cut the corner on a router table`,
+        };
+      }
+      const ownDir: [number, number] = endIdx === 0
+        ? [(ex - sx) / spanDist, (ey - sy) / spanDist]
+        : [(sx - ex) / spanDist, (sy - ey) / spanDist];
+      const pFar = dist(corner, pStart) <= 0.05 ? pEnd : pStart;
+      const pDir: [number, number] = [
+        (pFar[0] - corner[0]) / pLen, (pFar[1] - corner[1]) / pLen,
+      ];
+      if ((-pNormal[0]) * ownDir[0] + (-pNormal[1]) * ownDir[1] < 0.98 ||
+          (-nx) * pDir[0] + (-ny) * pDir[1] < 0.98) {
+        return {
+          error:
+            `corner partner span does not leave the corner ` +
+            `(${corner[0]},${corner[1]}) into the material ` +
+            `quadrant of this edge — not a measured convex ` +
+            `tongue/groove corner; re-plan from the STEP`,
+        };
+      }
+      const pWidth = c.partner_width_mm as number;
+      const pHeight = c.partner_height_mm as number;
+      const pBand = c.partner_band_mm as number;
+      const pCentre = c.partner_centre_offset_mm as number;
+      const pFace = c.partner_face_cheek_mm as number;
+      const pTip = c.partner_tip_cheek_mm as number;
+      if (Math.abs(pHeight - (pTip + pBand + pFace)) > tol ||
+          Math.abs(pCentre - (pTip + pBand / 2)) > tol ||
+          Math.abs(pHeight - height) > TONGUEGROOVE_MATCH_TOL_MM) {
+        return {
+          error:
+            `corner partner profile width ${pWidth} mm height ` +
+            `${pHeight} mm band ${pBand} mm centre offset ` +
+            `${pCentre} mm face cheek/lip ${pFace} mm tip ` +
+            `cheek/lip ${pTip} mm is not a measured partner ` +
+            `joint on this board height ${height} mm — ` +
+            `inconsistent tonguegroove corner record; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      if (pJoint === joint) {
+        if (Math.abs(pWidth - width) > TONGUEGROOVE_MATCH_TOL_MM ||
+            Math.abs(pBand - band) > TONGUEGROOVE_MATCH_TOL_MM ||
+            Math.abs(pCentre - centre) > TONGUEGROOVE_MATCH_TOL_MM ||
+            Math.abs(pFace - faceCheek) > TONGUEGROOVE_MATCH_TOL_MM ||
+            Math.abs(pTip - tipCheek) > TONGUEGROOVE_MATCH_TOL_MM) {
+          return {
+            error:
+              `corner partner ${pJoint} profile width ${pWidth} ` +
+              `mm band ${pBand} mm centre offset ${pCentre} mm ` +
+              `face cheek/lip ${pFace} mm tip cheek/lip ` +
+              `${pTip} mm mismatches this ${joint} profile ` +
+              `width ${width} mm band ${band} mm centre offset ` +
+              `${centre} mm face cheek/lip ${faceCheek} mm tip ` +
+              `cheek/lip ${tipCheek} mm — mismatched profiles ` +
+              `at a corner cannot form one joint; remodel both ` +
+              `edges to one profile or hand-cut the corner on ` +
+              `a router table`,
+          };
+        }
+      } else if (!mating ||
+          Math.abs(mating.partner_band_mm - pBand) > tol ||
+          Math.abs(mating.partner_width_mm - pWidth) > tol ||
+          Math.abs(mating.partner_centre_offset_mm - pCentre) > tol) {
+        return {
+          error:
+            `corner partner ${pJoint} band ${pBand} mm width ` +
+            `${pWidth} mm centre offset ${pCentre} mm carries ` +
+            `no measured mating clearance against this ` +
+            `${joint} — a mixed tongue+groove corner flies ` +
+            `only with measured clearance as modeled; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      const seam = c.seam_end_mm;
+      const seamWant: [number, number] = [
+        corner[0] - nx * width - pNormal[0] * pWidth,
+        corner[1] - ny * width - pNormal[1] * pWidth,
+      ];
+      if (dist(seam, seamWant) > 0.05) {
+        return {
+          error:
+            `corner seam end (${seam[0]},${seam[1]}) is not ` +
+            `the measured seam end ` +
+            `(${seamWant[0].toFixed(2)},${seamWant[1].toFixed(2)}) ` +
+            `one band width inward from both walls — ` +
+            `inconsistent tonguegroove corner record; ` +
+            `re-plan from the STEP`,
+        };
+      }
+      corners.push({
+        corner_mm: [corner[0], corner[1]],
+        seam_end_mm: [seam[0], seam[1]],
+        partner_joint: pJoint,
+        partner_start_mm: [pStart[0], pStart[1]],
+        partner_end_mm: [pEnd[0], pEnd[1]],
+        partner_normal_mm: [pNormal[0], pNormal[1]],
+        partner_width_mm: pWidth,
+        partner_height_mm: pHeight,
+        partner_band_mm: pBand,
+        partner_centre_offset_mm: pCentre,
+        partner_face_cheek_mm: pFace,
+        partner_tip_cheek_mm: pTip,
+      });
+    }
+  }
   if (r.edge !== undefined && r.edge !== "bottom") {
     return {
       error:
@@ -426,8 +678,102 @@ export function validateTonguegrooveEdgeRecord(
       tool,
       tool_source: typeof r.tool_source === "string" ? r.tool_source : "",
       ...(r.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      ...(corners ? { corners } : {}),
     },
   };
+}
+
+/** Cross-record corner pairing check
+ * (v428tonguegroovecorner): every corner must have
+ * its reciprocal partner record in the same set
+ * (same face, partner span/joint matching a record,
+ * that record carrying the reciprocal corner at the
+ * same corner naming this span, partner profile
+ * matching the record it names). A one-sided/
+ * asymmetric corner is hostile — the pair flies
+ * together or not at all. Returns an error sentence
+ * naming the defect, or null when paired. */
+export function tonguegrooveCornerPairingProblem(
+  records: TonguegrooveEdgeRecord[],
+): string | null {
+  const ptEq = (
+    a: [number, number], b: [number, number],
+  ): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 0.05;
+  const spanEq = (
+    a0: [number, number], a1: [number, number],
+    b0: [number, number], b1: [number, number],
+  ): boolean =>
+    (ptEq(a0, b0) && ptEq(a1, b1)) || (ptEq(a0, b1) && ptEq(a1, b0));
+  for (const rec of records) {
+    for (const c of rec.corners ?? []) {
+      const partner = records.find((o) => o !== rec &&
+        (o.edge ?? "top") === (rec.edge ?? "top") &&
+        o.joint === c.partner_joint &&
+        spanEq(o.start_mm, o.end_mm,
+          c.partner_start_mm, c.partner_end_mm));
+      if (!partner) {
+        return (
+          `tonguegroove corner (${c.corner_mm[0]},` +
+          `${c.corner_mm[1]}) names partner ${c.partner_joint} ` +
+          `span (${c.partner_start_mm[0]},` +
+          `${c.partner_start_mm[1]})-(${c.partner_end_mm[0]},` +
+          `${c.partner_end_mm[1]}) but no partner tonguegroove ` +
+          `record carries that span — the corner pair flies ` +
+          `together or not at all; re-plan from the STEP`
+        );
+      }
+      const reciprocal = (partner.corners ?? []).some((pc) =>
+        ptEq(pc.corner_mm, c.corner_mm) &&
+        pc.partner_joint === rec.joint &&
+        spanEq(pc.partner_start_mm, pc.partner_end_mm,
+          rec.start_mm, rec.end_mm));
+      if (!reciprocal) {
+        return (
+          `tonguegroove corner (${c.corner_mm[0]},` +
+          `${c.corner_mm[1]}) is asymmetric: the partner ` +
+          `${partner.joint} edge span ` +
+          `(${partner.start_mm[0]},${partner.start_mm[1]})-` +
+          `(${partner.end_mm[0]},${partner.end_mm[1]}) carries ` +
+          `no reciprocal corner record — the corner pair ` +
+          `flies together or not at all; re-plan from the STEP`
+        );
+      }
+      if (Math.abs(partner.width_mm - c.partner_width_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.height_mm - c.partner_height_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.band_thickness_mm - c.partner_band_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.centre_offset_mm -
+            c.partner_centre_offset_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.face_cheek_mm -
+            c.partner_face_cheek_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.tip_cheek_mm - c.partner_tip_cheek_mm) >
+            TONGUEGROOVE_MATCH_TOL_MM ||
+          Math.abs(partner.normal_mm[0] - c.partner_normal_mm[0]) >
+            0.01 ||
+          Math.abs(partner.normal_mm[1] - c.partner_normal_mm[1]) >
+            0.01) {
+        return (
+          `tonguegroove corner partner ${partner.joint} profile ` +
+          `width ${partner.width_mm} mm height ` +
+          `${partner.height_mm} mm band ` +
+          `${partner.band_thickness_mm} mm centre offset ` +
+          `${partner.centre_offset_mm} mm mismatches the ` +
+          `corner record partner width ${c.partner_width_mm} ` +
+          `mm height ${c.partner_height_mm} mm band ` +
+          `${c.partner_band_mm} mm centre offset ` +
+          `${c.partner_centre_offset_mm} mm at corner ` +
+          `(${c.corner_mm[0]},${c.corner_mm[1]}) — ` +
+          `mismatched corner profiles cannot form one joint; ` +
+          `re-plan from the STEP`
+        );
+      }
+    }
+  }
+  return null;
 }
 
 type TonguegrooveShape = Pick<

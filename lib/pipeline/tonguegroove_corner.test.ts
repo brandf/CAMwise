@@ -529,6 +529,7 @@ describe("tonguegroove corner e2e", () => {
     expect(tgIdx.length).toBe(2);
     expect(profIdx).toBeGreaterThan(Math.max(...tgIdx));
     await cmdSim(on.ctx, { job_dir: on.out, verify: true });
+    await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm" });
     await cmdGcode(on.ctx, { job_dir: on.out, post: "masso-mm", verify: true });
     const sim = simVerifyEnvelope(on.out) as Obj;
     console.log(
@@ -548,8 +549,8 @@ describe("tonguegroove corner e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
-      "320x175x18",
+        clamp_margin_mm: 60, web_min_mm: 40, ...FLY },
+      "360x220x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
@@ -647,9 +648,9 @@ describe("tonguegroove corner e2e", () => {
       (rec) => { rec.corners[0].partner_width_mm = 12; },
       (rec) => { rec.corners[0].partner_band_mm = 9; },
       (rec) => { rec.corners[0].partner_centre_offset_mm = 14; },
-      (rec) => { rec.corners[0].partner_normal_mm = [0, -1]; },
+      (rec) => { rec.corners[0].partner_normal_mm = [...rec.normal_mm]; },
       (rec) => { rec.corners[0].partner_end_mm = [0, 40]; },
-      (rec) => { rec.corners[0].partner_joint = "tongue"; },
+      (rec) => { rec.corners[0].partner_joint = rec.joint; },
       (rec) => { delete rec.corners; },
     ];
     for (const patch of patches) {

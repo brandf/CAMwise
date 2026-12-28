@@ -119,7 +119,7 @@ import {
   astragalMiterPairingProblem,
   ovoloMiterPairingProblem,
   scotiaMiterPairingProblem,
-  cavettoMiterPairingProblem,
+  cavettoMiterPairingProblem, tonguegrooveCornerPairingProblem,
   type BottomFeature,
   type Job,
   type JobLayer,
@@ -2198,7 +2198,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               ? `mating clearance ${fmt(rec.mating.clearance_mm)} mm `
               : "mating clearance unmeasured ") +
             `flies as ${l.layer} in the flipped side-B frame before ` +
-            `the side-B profile, ${rec.joint} surface preserved`,
+            `the side-B profile, ${rec.joint} surface preserved` +
+            (rec.corners?.length
+              ? `; corner joint ` + rec.corners.map((c) =>
+                  `(${fmt(c.corner_mm[0])},${fmt(c.corner_mm[1])}) ` +
+                  `seam to (${fmt(c.seam_end_mm[0])},` +
+                  `${fmt(c.seam_end_mm[1])}) with adjacent ` +
+                  `perpendicular ${c.partner_joint} partner — both ` +
+                  `passes meet at the corner, mirrored`).join("; ")
+              : ``),
         );
       } else if (kind === "countersink") {
         const rec = l.est.countersink!;
@@ -2870,6 +2878,87 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `adjacent miter partner layer ${l.layer} is not ` +
               `flown: ${why}; the miter pair flies together or ` +
               `not at all`);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // Tonguegroove corner pair-atomic
+    // (v428tonguegroovecorner): a stripped partner
+    // (registration/hostile/no flown sheet) strips
+    // the whole adjacent corner pair by name, and an
+    // unpaired/asymmetric corner record strips both
+    // — one bottom pass alone cannot form the corner.
+    {
+      const tgLayers = bottomEdgeLayers.filter(
+        (l) => l.operation === "tonguegroove");
+      const spanEq = (
+        a0: [number, number], a1: [number, number],
+        b0: [number, number], b1: [number, number],
+      ): boolean => {
+        const eq = (x: [number, number], y: [number, number]) =>
+          Math.hypot(x[0] - y[0], x[1] - y[1]) <= 0.05;
+        return (eq(a0, b0) && eq(a1, b1)) || (eq(a0, b1) && eq(a1, b0));
+      };
+      const unfly = (l: JobLayer, why: string): void => {
+        if (strip.some((x) => x.l === l)) return;
+        strip.push({ l, why });
+        const fi = flownBottomEdge.indexOf(l);
+        if (fi >= 0) flownBottomEdge.splice(fi, 1);
+        job.flags = job.flags.filter((f) =>
+          !(f.includes("SIDE-B TONGUEGROOVE FLOWN") &&
+            f.includes(`flies as ${l.layer} `)));
+      };
+      for (let changed = true; changed;) {
+        changed = false;
+        const byPart = new Map<string, JobLayer[]>();
+        for (const l of tgLayers) {
+          if (strip.some((x) => x.l === l)) continue;
+          const key = l.part ?? "__single__";
+          byPart.set(key, [...(byPart.get(key) ?? []), l]);
+        }
+        for (const group of byPart.values()) {
+          const recs = group.flatMap((l) => {
+            const checked = validateTonguegrooveEdgeRecord(
+              l.est?.tonguegroove);
+            return "error" in checked ? [] : [checked.record];
+          });
+          const problem = tonguegrooveCornerPairingProblem(recs);
+          if (!problem) continue;
+          for (const l of group) {
+            const rec = l.est?.tonguegroove;
+            const claimed = group.some((o) =>
+              o.est?.tonguegroove?.corners?.some((c) => rec &&
+                spanEq(c.partner_start_mm, c.partner_end_mm,
+                  rec.start_mm, rec.end_mm)));
+            if (rec?.corners?.length || claimed) {
+              unfly(l,
+                `the tonguegroove corner record is unpaired: ${problem}`);
+              changed = true;
+            }
+          }
+        }
+        for (const { l, why } of [...strip]) {
+          if (l.operation !== "tonguegroove") continue;
+          for (const partner of tgLayers) {
+            if (partner === l || partner.part !== l.part) continue;
+            if (strip.some((x) => x.l === partner)) continue;
+            const lRec = l.est?.tonguegroove;
+            const pRec = partner.est?.tonguegroove;
+            if (!lRec || !pRec) continue;
+            const linked =
+              (lRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                pRec.start_mm, pRec.end_mm)) ||
+              (pRec.corners ?? []).some((c) => spanEq(
+                c.partner_start_mm, c.partner_end_mm,
+                lRec.start_mm, lRec.end_mm));
+            if (!linked) continue;
+            unfly(partner,
+              `adjacent corner partner layer ${l.layer} is not ` +
+              `flown: ${why}; the corner pair flies together ` +
+              `or not at all`);
             changed = true;
           }
         }
