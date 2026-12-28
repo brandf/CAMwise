@@ -613,6 +613,29 @@ export interface CommonlineFlyConfig {
   dia_mm?: number;
 }
 
+/** Modeled pencil trace fly (v428penciltrace):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the valley reads as post-process
+ * chamfer/fillet + through-cut, contact line/leftover
+ * unmeasured). fly=true asks the classifier to measure
+ * the modeled valley (contact line/fillet radius/
+ * depth/opening width/wall angle/edge land) from the
+ * solid and fly valley finishing passes + a final
+ * pencil trace along the contact line before profile
+ * with a recorded ball-nose fitting the fillet: name
+ * it here (ball_dia_mm) or record ball-noses in the
+ * tool crib (largest fitting). Optional
+ * raster_stepover_mm records the raster stepover the
+ * leftover scallop is measured against; absent, half
+ * the ball dia. Tool/stepover data is NEVER invented;
+ * no matching tool names penciltrace_not_flown and
+ * census artifacts stand. */
+export interface PenciltraceFlyConfig {
+  fly: boolean;
+  ball_dia_mm?: number;
+  raster_stepover_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1405,6 +1428,12 @@ export interface Preferences {
    * byte-identical; {fly:true} packs an eligible pair
    * at one kerf and flies the shared edge once. */
   commonline?: CommonlineFlyConfig | false;
+  /** Modeled pencil trace fly opt-in
+   * (v428penciltrace): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + traces with a config/crib ball-nose
+   * fitting the fillet. */
+  penciltrace?: PenciltraceFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1777,6 +1806,10 @@ export interface RunConfig {
    * (v428commonline), same shape as
    * Preferences.commonline. */
   commonline?: CommonlineFlyConfig | false;
+  /** Modeled pencil trace fly opt-in
+   * (v428penciltrace), same shape as
+   * Preferences.penciltrace. */
+  penciltrace?: PenciltraceFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2023,6 +2056,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and layout is
    * byte-identical. Default stays OFF. */
   commonline_fly?: CommonlineFlyConfig;
+  /** Modeled pencil trace fly (v428penciltrace):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default OFF. */
+  penciltrace_fly?: PenciltraceFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

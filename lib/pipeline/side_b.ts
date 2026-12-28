@@ -113,6 +113,8 @@ import {
   validateFoldVgrooveRecord,
   validateVentSlotRecord,
   validateKerfBendRecord,
+  validatePencilTraceRecord,
+  penciltraceRectDistanceMm,
   foldvgrooveApexDistanceMm,
   ventslotCapsuleDistanceMm,
   validateOrringGrooveRecord,
@@ -552,6 +554,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.orringgroove?.edge === "bottom") ||
       (l.operation === "kerfbend" &&
         l.est?.kerfbend?.edge === "bottom") ||
+      (l.operation === "penciltrace" &&
+        l.est?.penciltrace?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -624,6 +628,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "orringgroove"
                     : l.operation === "kerfbend"
                       ? "kerfbend"
+                    : l.operation === "penciltrace"
+                      ? "penciltrace"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -743,6 +749,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom O-ring groove with a router after the CNC cut (the groove is never pocket-cleared from side A)"
             : kind === "kerfbend"
             ? "hand-cut the bottom kerf-bend pattern with a router after the CNC cut (the pattern is never cut from side A, the skin would sever)"
+            : kind === "penciltrace"
+            ? "hand-finish the bottom valley contact line after the CNC cut (the valley is never traced from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -2117,6 +2125,56 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
+      } else if (kind === "penciltrace") {
+        // Bottom pencil valley (v428penciltrace): the
+        // opening rectangle. A hostile record strips by
+        // name — never a guessed valley. Registration/
+        // tab rules mirror the kerfbend branch; the
+        // measured edge land keeps the tab bridge.
+        const checked = validatePencilTraceRecord(l.est?.penciltrace);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the penciltrace record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed valley; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.opening_width_mm / 2;
+        extentFrom = "the contact line (valley opening)";
+        hole = sheet.registration_holes.find((h) =>
+          penciltraceRectDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `a pencil valley opening ${fmt(rec.length_mm)}x` +
+            `${fmt(rec.opening_width_mm)} mm and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that opening — the ` +
+            "finishing passes would cut into the dowel datum";
+        }
+        const tabThicksPt = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessPt = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (tabThicksPt.length && thicknessPt !== undefined &&
+            rec.depth_mm >=
+              thicknessPt - Math.min(...tabThicksPt) - 1e-9 &&
+            rec.edge_land_mm < 0.5) {
+          tabWhy =
+            `pencil valley depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksPt))} mm tab band and the valley opening ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
       } else if (kind === "pocketscrew") {
         // Bottom pocket-screw (v428pocketscrew): the
         // stepped slot outline. A hostile record strips
@@ -3326,6 +3384,20 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.bend
               ? `; bend clearance ${fmt(rec.bend.clearance_mm)} mm strain ${fmt(rec.bend.outer_strain_ratio)} measured`
               : "; bend unmeasured"),
+        );
+      } else if (kind === "penciltrace") {
+        const rec = l.est.penciltrace!;
+        flagOnce(
+          `[${l.part}] SIDE-B PENCILTRACE FLOWN: bottom pencil valley ` +
+            `contact line (${fmt(rec.start_mm[0])},${fmt(rec.start_mm[1])})-` +
+            `(${fmt(rec.end_mm[0])},${fmt(rec.end_mm[1])}) length ` +
+            `${fmt(rec.length_mm)} mm fillet R${fmt(rec.fillet_radius_mm)} ` +
+            `mm depth ${fmt(rec.depth_mm)} mm opening width ` +
+            `${fmt(rec.opening_width_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "valley surfaces preserved; raster leftover " +
+            `${rec.raster_leftover_mm.toFixed(3)} mm reduced to ` +
+            `pencil leftover ${rec.pencil_leftover_mm.toFixed(3)} mm`,
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -5099,7 +5171,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

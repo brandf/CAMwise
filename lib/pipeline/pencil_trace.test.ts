@@ -191,9 +191,9 @@ beforeAll(async () => {
     // Bottom valley (vertical, sheet-friendly) + bottom
     // pocket originating the flip.
     bottomSheetPart: () => cutAll(
-      [valley({ bottom: true, vertical: true, centre: 90, start: 20, len: 100 }),
-        box(150, 10, -1, 175, 35, 4)],
-      box(0, 0, 0, 180, 140, 18),
+      [valley({ bottom: true, vertical: true, centre: 70, start: 15, len: 70 }),
+        box(110, 10, -1, 135, 35, 4)],
+      box(0, 0, 0, 140, 100, 18),
     ),
   };
   for (const [name, build] of Object.entries(variants)) {
@@ -216,7 +216,7 @@ beforeAll(async () => {
   };
   compound("sheetBottom", [
     load(steps.get("bottomSheetPart")!),
-    kernel.translate(load(steps.get("plain")!), 200, 10, 0),
+    kernel.translate(load(steps.get("plain")!), 160, 10, 0),
   ]);
 }, 1_800_000);
 
@@ -513,7 +513,7 @@ describe("pencil trace e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "280x190x18",
+      "250x150x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });

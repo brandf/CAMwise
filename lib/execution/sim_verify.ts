@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, penciltraceTraceEndsMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3750,6 +3750,128 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `${rec.area_saving_mm2} mm2, ${rec.tab_count} tab bridge(s); ` +
               `declared exactly from the validated record; both part ` +
               `surfaces preserved in sim stock`;
+          }
+        } else if (op === "penciltrace") {
+          // Flown pencil valley (v428penciltrace): the
+          // intended valley opening is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded ball-nose
+          // is checked against the toolpaths, contact
+          // line probes must read cleared to the valley
+          // bottom (pencil leftover zero), wall probes
+          // must read the valley surface, and land
+          // probes outside the opening must still read
+          // the opening face. A missing/hostile record
+          // or wrong tool (endmill/core-box substituted)
+          // fails by name.
+          const rec = jl.penciltrace;
+          const ptEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "ball-nose";
+          });
+          const tool = ptEntry ? tools.get(ptEntry.tool_id) : undefined;
+          if (jl.penciltrace_hostile || !rec) {
+            fail("penciltrace_record_missing",
+              `penciltrace layer ${jl.layer}: ${jl.penciltrace_hostile ?? "no usable est.penciltrace record"} — refusing to declare a guessed valley; re-plan from the STEP`);
+          } else if (!ptEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.ball_dia_mm) > 0.01) {
+            fail("penciltrace_tool_mismatch",
+              `layer ${jl.layer} penciltrace record names a ball dia ${rec.ball_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching ball-nose tool"} — the verifier checks the recorded tool, never a guessed one (endmill/core-box never substituted)`);
+          } else {
+            const zOpening = ptEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const { vx, vy } = penciltraceFrame(rec);
+            const [traceStart, traceEnd] = penciltraceTraceEndsMm(rec);
+            const mid: [number, number] = [
+              (rec.start_mm[0] + rec.end_mm[0]) / 2,
+              (rec.start_mm[1] + rec.end_mm[1]) / 2,
+            ];
+            for (const [px, py] of [traceStart, mid, traceEnd]) {
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected valley bottom=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            for (const sign of [-1, 1]) {
+              const across = sign * (rec.opening_width_mm / 2 - 2);
+              const px = mid[0] + vx * across;
+              const py = mid[1] + vy * across;
+              const want = zOpening -
+                penciltraceSurfaceDepthMm(rec, across);
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (h > want + tol + rec.raster_leftover_mm) {
+                res.failed++;
+                if (h - want > res.worst_mm) res.worst_mm = h - want;
+              }
+              const landAcross = sign * (rec.opening_width_mm / 2 + 3);
+              const lx = mid[0] + vx * landAcross;
+              const ly = mid[1] + vy * landAcross;
+              const lh = heightAt(grid, lx, ly);
+              res.probes++;
+              if (lh < zOpening - tol) {
+                res.failed++;
+                if (zOpening - lh > res.worst_mm) {
+                  res.worst_mm = zOpening - lh;
+                }
+              }
+            }
+            // Intended floor F: valley surface inside
+            // the declared opening rectangle (exactly
+            // the validated record, never the moves) — a
+            // pass cutting a wall/land reads gouge.
+            {
+              const ext = rec.ball_dia_mm / 2 + 4;
+              const halfOpen = rec.opening_width_mm / 2;
+              const corners = [
+                [rec.start_mm[0] - vx * halfOpen, rec.start_mm[1] - vy * halfOpen],
+                [rec.end_mm[0] - vx * halfOpen, rec.end_mm[1] - vy * halfOpen],
+                [rec.end_mm[0] + vx * halfOpen, rec.end_mm[1] + vy * halfOpen],
+                [rec.start_mm[0] + vx * halfOpen, rec.start_mm[1] + vy * halfOpen],
+              ];
+              const minX = Math.min(...corners.map(([x]) => x!));
+              const maxX = Math.max(...corners.map(([x]) => x!));
+              const minY = Math.min(...corners.map(([, y]) => y!));
+              const maxY = Math.max(...corners.map(([, y]) => y!));
+              const i0 = Math.max(0, Math.floor(
+                (minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!penciltraceVoidContainsMm(rec, gx, gy)) continue;
+                  const dx = gx - rec.start_mm[0];
+                  const dy = gy - rec.start_mm[1];
+                  const across = dx * vx + dy * vy;
+                  const want = zOpening -
+                    penciltraceSurfaceDepthMm(rec, across);
+                  const idx = j * grid.nx + i;
+                  if (want < F[idx]!) F[idx] = want;
+                }
+              }
+            }
+            res.note =
+              `penciltrace: contact line ` +
+              `(${rec.start_mm[0]},${rec.start_mm[1]})-` +
+              `(${rec.end_mm[0]},${rec.end_mm[1]}) length ` +
+              `${rec.length_mm} mm fillet R${rec.fillet_radius_mm} ` +
+              `mm depth ${rec.depth_mm} mm opening width ` +
+              `${rec.opening_width_mm} mm declared exactly from ` +
+              `the validated record; valley surfaces/lands ` +
+              `preserved in sim stock; raster leftover ` +
+              `${rec.raster_leftover_mm} mm reduced to pencil ` +
+              `leftover ${rec.pencil_leftover_mm} mm`;
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

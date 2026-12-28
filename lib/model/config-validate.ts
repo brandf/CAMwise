@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -808,6 +808,7 @@ const VENTSLOT_KEYS = new Set(["fly", "dia_mm", "required_open_area_mm2"]);
 const ORRINGGROOVE_KEYS = new Set(["fly", "dia_mm", "ring_cross_section_mm", "ring_inner_dia_mm"]);
 const KERFBEND_KEYS = new Set(["fly", "dia_mm", "bend_radius_mm", "bend_angle_deg"]);
 const COMMONLINE_KEYS = new Set(["fly", "dia_mm"]);
+const PENCILTRACE_KEYS = new Set(["fly", "ball_dia_mm", "raster_stepover_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2206,6 +2207,37 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "penciltrace") {
+      // Modeled pencil trace fly (v428penciltrace):
+      // opt-in only, sibling of kerfbend. false = off;
+      // an object must name fly true/false; a config
+      // tool names ball_dia_mm and the raster names
+      // raster_stepover_mm (tool/stepover data never
+      // invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: penciltrace_invalid: 'penciltrace' must be false or an object {fly, ball_dia_mm?, raster_stepover_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, PENCILTRACE_KEYS, new Set(["fly"]), `${where}: penciltrace`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: penciltrace_fly_invalid: 'penciltrace.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["ball_dia_mm", "raster_stepover_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: penciltrace_tool_invalid: 'penciltrace.${k}' must be a number in (0, 1000] (the recorded ${k === "ball_dia_mm" ? "ball-nose diameter" : "raster stepover"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3190,6 +3222,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["commonline"] !== undefined) {
     config.commonline = validated["commonline"] as RunConfig["commonline"];
   }
+  if (validated["penciltrace"] !== undefined) {
+    config.penciltrace = validated["penciltrace"] as RunConfig["penciltrace"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3833,6 +3868,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.commonline.fly
   ) {
     base.commonline_fly = { ...prefs.commonline };
+  }
+  // Modeled pencil trace fly (v428penciltrace):
+  // same opt-in resolution as kerfbend — config file
+  // wins over preferences, absent carries no key.
+  const filePenciltrace = file?.penciltrace;
+  if (filePenciltrace !== undefined) {
+    if (filePenciltrace !== false && filePenciltrace.fly) {
+      base.penciltrace_fly = { ...filePenciltrace };
+    }
+  } else if (
+    prefs?.penciltrace !== undefined &&
+    prefs.penciltrace !== false &&
+    prefs.penciltrace.fly
+  ) {
+    base.penciltrace_fly = { ...prefs.penciltrace };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -380,6 +380,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config kerfbend in classifySolids. */
   kerfbendFly?: KerfbendFlyConfig | null;
+  /** Modeled pencil trace fly (v428penciltrace):
+   * the opt-in config when fly=true, null/absent =
+   * off and classification byte-identical. Resolved
+   * from config penciltrace in classifySolids. */
+  penciltraceFly?: PenciltraceFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -14766,6 +14771,445 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled pencil trace valley
+  // (v428penciltrace): opt-in only (config
+  // penciltrace.fly=true; default off byte-identical).
+  // A pencil valley is a straight internal valley: two
+  // symmetric slanted planar walls tangent to a concave
+  // fillet arc (radius R, stopped flat ends) opening on
+  // a face. Census reads it as post-process chamfer/
+  // fillet entries + a THROUGH_CUT opening (top) or
+  // post work only (bottom), contact line length/depth/
+  // leftover scallop unnamed — here the contact line
+  // endpoints/length, fillet radius, depth, opening
+  // width, wall angle and edge land are MEASURED from
+  // the solid faces (concave cylinder + tangent wall
+  // planes, never assumed), the raster scallop leftover
+  // on the contact line is measured from the recorded/
+  // default stepover, and valley finishing passes plus
+  // a final pencil trace along the contact line fly
+  // before the profile only with a recorded config/crib
+  // ball-nose fitting the fillet (tool data never
+  // invented, endmill/core-box/wider/tiny refused). A
+  // bottom valley flies only side-B in a ready flip.
+  // No tool / tool mismatch / asymmetric or merged
+  // valley / neighbour or profile-edge land / depth or
+  // radius out of territory are named
+  // penciltrace_not_flown / penciltrace_ambiguous with
+  // binding reason + remedy and census artifacts stand
+  // — never guessed. The tangent-wall pair distinguishes
+  // it from fluting (half-round channel, no walls), a
+  // fold V-groove (sharp apex), a pocket-floor fillet
+  // (one-sided arc) and plain pocket/V/trapezoid
+  // controls: those keep their ownership, never
+  // double-flown. Diagonal valleys are not claimed.
+  interface PenciltraceDetection {
+    layerName: string;
+    record: PencilTraceRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const penciltraceDetections: PenciltraceDetection[] = [];
+  const penciltraceFaces = new Set<FaceRec>();
+  if (opts.penciltraceFly?.fly) {
+    const ptCfg = opts.penciltraceFly;
+    const ptTol = 0.06;
+    const ptRemedy =
+      "remedy: record a ball-nose fitting the fillet " +
+      "(config penciltrace.ball_dia_mm, or a ball-nose " +
+      "BN<dia> in the tool crib — an endmill/core-box is " +
+      "never silently substituted), remodel the valley " +
+      "symmetric with surviving lands, move the " +
+      "valley/feature, or hand-finish the valley contact " +
+      "line after the CNC cut";
+    interface PtCand {
+      edge: "top" | "bottom";
+      R: number; ux: number; uy: number; vx: number; vy: number;
+      centreAcross: number;
+      start: [number, number]; end: [number, number];
+      length: number; depth: number; openingWidth: number;
+      wallAngleDeg: number; phiLDeg: number; phiRDeg: number;
+      wallAngleLDeg: number; wallAngleRDeg: number;
+      openingCentreOffset: number;
+      faces: FaceRec[];
+      walls: FaceRec[];
+      oneSided: boolean;
+    }
+    const ptCands: PtCand[] = [];
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      if (!(Math.abs(ax.x) > 0.98 || Math.abs(ax.y) > 0.98)) continue;
+      const R = data.radius;
+      if (!(R >= 1.5 && R <= 16)) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      // Concave only: normal toward the cylinder axis.
+      if (f.normal.x * wx + f.normal.y * wy + f.normal.z * wz >= -0.1) {
+        continue;
+      }
+      const centreAcross = loc.x * vx + loc.y * vy;
+      let a0 = Infinity, a1 = -Infinity, p0 = Infinity, p1 = -Infinity;
+      for (const q of wireSamplePoints(kernel, f.outer)) {
+        const a = q.x * ux + q.y * uy;
+        const p = q.x * vx + q.y * vy - centreAcross;
+        a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+        p0 = Math.min(p0, p); p1 = Math.max(p1, p);
+      }
+      if (!Number.isFinite(a0)) continue;
+      // Valley arc spans both sides of the contact
+      // line; a one-sided span is a fillet/cove.
+      if (!(p0 < -0.2 * R) || !(p1 > 0.2 * R)) continue;
+      const length = a1 - a0;
+      if (!(length >= 25)) continue;
+      const topFacing = wz < 0;
+      const edge: PtCand["edge"] = topFacing ? "top" : "bottom";
+      const depth = topFacing
+        ? zmax - (loc.z - R)
+        : (loc.z + R) - zmin;
+      if (!(depth > 0.5)) continue;
+      const phiLDeg = Math.asin(Math.min(1, Math.abs(p0) / R)) * 180 / Math.PI;
+      const phiRDeg = Math.asin(Math.min(1, Math.abs(p1) / R)) * 180 / Math.PI;
+      // Tangent slanted wall planes on each side.
+      interface PtWall {
+        face: FaceRec; angleDeg: number;
+        acrossLo: number; acrossHi: number;
+      }
+      const wallsL: PtWall[] = [];
+      const wallsR: PtWall[] = [];
+      for (const g of faces) {
+        if (g.kind !== "plane" || engravingFaces.has(g)) continue;
+        const n = g.normal;
+        const nAcross = n.x * vx + n.y * vy;
+        const nAlong = n.x * ux + n.y * uy;
+        if (Math.abs(nAlong) > 0.05) continue;
+        if (Math.abs(nAcross) < 0.3 || Math.abs(nAcross) > 0.95) continue;
+        if (topFacing ? n.z < 0.3 : n.z > -0.3) continue;
+        if (Math.abs(n.z) > 0.95) continue;
+        let ga0 = Infinity, ga1 = -Infinity;
+        let gp0 = Infinity, gp1 = -Infinity;
+        for (const q of wireSamplePoints(kernel, g.outer)) {
+          const a = q.x * ux + q.y * uy;
+          const p = q.x * vx + q.y * vy - centreAcross;
+          ga0 = Math.min(ga0, a); ga1 = Math.max(ga1, a);
+          gp0 = Math.min(gp0, p); gp1 = Math.max(gp1, p);
+        }
+        if (!Number.isFinite(ga0)) continue;
+        if (Math.abs(ga0 - a0) > 1 || Math.abs(ga1 - a1) > 1) continue;
+        const gzLo = g.bbox.zmin, gzHi = g.bbox.zmax;
+        const tangentZ = topFacing ? f.bbox.zmax : f.bbox.zmin;
+        const openingZ = topFacing ? zmax : zmin;
+        const zNear = topFacing ? gzLo : gzHi;
+        const zFar = topFacing ? gzHi : gzLo;
+        if (Math.abs(zNear - tangentZ) > 0.35 ||
+            Math.abs(zFar - openingZ) > 0.35) continue;
+        const angleDeg = Math.atan2(Math.abs(nAcross), Math.abs(n.z)) *
+          180 / Math.PI;
+        const wall: PtWall = {
+          face: g, angleDeg, acrossLo: gp0, acrossHi: gp1,
+        };
+        if (gp1 <= p0 + 0.35 && gp0 < p0 - 0.15) wallsL.push(wall);
+        else if (gp0 >= p1 - 0.35 && gp1 > p1 + 0.15) wallsR.push(wall);
+      }
+      // No tangent wall either side: fluting channel /
+      // pocket fillet territory, not claimed here.
+      if (!wallsL.length && !wallsR.length) continue;
+      const wallL = wallsL.sort((a, b) => b.acrossHi - a.acrossHi)[0];
+      const wallR = wallsR.sort((a, b) => a.acrossLo - b.acrossLo)[0];
+      const openingLo = wallL ? wallL.acrossLo : p0;
+      const openingHi = wallR ? wallR.acrossHi : p1;
+      const ptAt = (along: number): [number, number] => [
+        pyRound(ux * along + vx * centreAcross, 3) + 0,
+        pyRound(uy * along + vy * centreAcross, 3) + 0,
+      ];
+      const ends = [ptAt(a0), ptAt(a1)]
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      ptCands.push({
+        edge, R, ux, uy, vx, vy, centreAcross,
+        start: ends[0]!, end: ends[1]!,
+        length: pyRound(length, 3),
+        depth: pyRound(depth, 3),
+        openingWidth: pyRound(openingHi - openingLo, 3),
+        wallAngleDeg: pyRound(
+          ((wallL?.angleDeg ?? phiLDeg) + (wallR?.angleDeg ?? phiRDeg)) / 2, 3),
+        phiLDeg, phiRDeg,
+        wallAngleLDeg: wallL?.angleDeg ?? phiLDeg,
+        wallAngleRDeg: wallR?.angleDeg ?? phiRDeg,
+        openingCentreOffset: (openingLo + openingHi) / 2,
+        faces: [f],
+        walls: [wallL?.face, wallR?.face]
+          .filter((w): w is FaceRec => w !== undefined),
+        oneSided: !wallL || !wallR,
+      });
+    }
+    const ptProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const cand of ptCands) {
+      const { edge, R, depth, length } = cand;
+      const measured =
+        `${edge} pencil valley contact line ` +
+        `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) length ` +
+        `${fmt(length)} mm fillet R${fmt(R)} mm depth ` +
+        `${fmt(depth)} mm opening width ` +
+        `${fmt(cand.openingWidth)} mm wall angle ` +
+        `${fmt(cand.wallAngleDeg)} deg`;
+      const notFlown = (why: string, ambiguous = false): void => {
+        flags.push(
+          `${ambiguous ? "penciltrace_ambiguous" : "penciltrace_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${ptRemedy}; the ` +
+            `census post-process/through-cut artifacts stand`,
+        );
+      };
+      if (cand.oneSided) {
+        notFlown(
+          "one-sided valley: a tangent wall stands on only " +
+            "one side of the fillet arc — ambiguous valley, " +
+            "the contact line is not an internal fillet " +
+            "intersection (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      if (Math.abs(cand.phiLDeg - cand.phiRDeg) > 3 ||
+          Math.abs(cand.wallAngleLDeg - cand.wallAngleRDeg) > 3 ||
+          Math.abs(cand.openingCentreOffset) > 0.3) {
+        notFlown(
+          `asymmetric walls: fillet tangent angles ` +
+            `${fmt(cand.phiLDeg)}/${fmt(cand.phiRDeg)} deg, wall ` +
+            `angles ${fmt(cand.wallAngleLDeg)}/` +
+            `${fmt(cand.wallAngleRDeg)} deg, opening centre ` +
+            `offset ${fmt(cand.openingCentreOffset)} mm — ` +
+            `ambiguous valley, a symmetric pencil trace ` +
+            `cannot follow an asymmetric contact line ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      // Opening rectangle corners (edge land / segs).
+      const halfOpen = cand.openingWidth / 2;
+      const corner = (alongPt: [number, number], across: number): Pt => ({
+        x: alongPt[0] + cand.vx * across,
+        y: alongPt[1] + cand.vy * across,
+      });
+      const corners = [
+        corner(cand.start, -halfOpen), corner(cand.end, -halfOpen),
+        corner(cand.end, halfOpen), corner(cand.start, halfOpen),
+      ];
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the valley edge " +
+            "land against — the edge position is part of " +
+            "the design",
+        );
+        continue;
+      }
+      let edgeLand = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i]!;
+        const b = corners[(i + 1) % 4]!;
+        for (let j = 0; j <= 20; j++) {
+          edgeLand = Math.min(edgeLand, ptProfileDist(
+            a.x + ((b.x - a.x) * j) / 20,
+            a.y + ((b.y - a.y) * j) / 20,
+          ));
+        }
+      }
+      edgeLand = pyRound(edgeLand, 3);
+      // Recorded ball-nose: config wins, else largest
+      // fitting crib ball-nose. Endmill/core-box never
+      // substitutes.
+      let ptTool: { dia: number; source: string } | null = null;
+      if (ptCfg.ball_dia_mm !== undefined) {
+        ptTool = { dia: ptCfg.ball_dia_mm, source: "config ball-nose" };
+      } else {
+        const cribBn = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "ball-nose" &&
+            t.dia_mm <= 2 * R + PENCILTRACE_MATCH_TOL_MM &&
+            t.dia_mm >= R - PENCILTRACE_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribBn.length) {
+          ptTool = {
+            dia: cribBn[0]!.dia_mm,
+            source: `tool crib ${cribBn[0]!.id}`,
+          };
+        }
+      }
+      if (!ptTool) {
+        const other = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "endmill" || t.kind === "core-box");
+        notFlown(
+          "no recorded tool fitting the fillet: config names " +
+            "no ball_dia_mm and the tool crib records no " +
+            "fitting ball-nose" +
+            (other
+              ? " (a crib endmill/core-box is recorded but is " +
+                "never silently substituted for a ball-nose)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const stepover = ptCfg.raster_stepover_mm ?? ptTool.dia / 2;
+      const intervals = penciltraceIntervals({
+        fillet_radius_mm: R, depth_mm: depth,
+        wall_angle_deg: cand.wallAngleDeg,
+        raster_stepover_mm: stepover,
+      });
+      const profileLen = penciltraceProfileLengthMm({
+        fillet_radius_mm: R, depth_mm: depth,
+        wall_angle_deg: cand.wallAngleDeg,
+      });
+      const actualStepover = pyRound(profileLen / intervals, 3);
+      const rasterLeftover = pyRound(penciltraceRasterLeftoverMm(
+        R, ptTool.dia, actualStepover), 6);
+      const record: PencilTraceRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        length_mm: length,
+        fillet_radius_mm: pyRound(R, 3),
+        depth_mm: depth,
+        opening_width_mm: cand.openingWidth,
+        wall_angle_deg: cand.wallAngleDeg,
+        edge_land_mm: edgeLand,
+        ball_dia_mm: ptTool.dia,
+        tool_source: ptTool.source,
+        raster_stepover_mm: pyRound(stepover, 3),
+        actual_stepover_mm: actualStepover,
+        pass_count: intervals + 1,
+        levels: penciltraceLevels({
+          depth_mm: depth, ball_dia_mm: ptTool.dia,
+        }),
+        raster_leftover_mm: rasterLeftover,
+        pencil_leftover_mm: 0,
+        leftover_reduction_mm: rasterLeftover,
+        wall_clearance_mm: pyRound(
+          (R - ptTool.dia / 2) *
+            (1 - Math.cos(cand.wallAngleDeg * Math.PI / 180)), 3),
+        trace_length_mm: pyRound(length - ptTool.dia, 3),
+        ...(edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: zmin }
+          : {}),
+      };
+      const validated = validatePencilTraceRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        penciltraceRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + PENCILTRACE_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the valley opening is below ` +
+            `${PENCILTRACE_MIN_LAND_MM} mm — the finishing ` +
+            `passes would break into the neighbour`,
+        );
+        continue;
+      }
+      const mergedNear = ptCands.some((o) => {
+        if (o === cand || o.edge !== edge) return false;
+        // Land between opening rectangles: centreline
+        // distance minus both half openings (parallel
+        // valleys), measured from the candidates.
+        const d = Math.min(
+          Math.hypot(o.start[0] - cand.start[0], o.start[1] - cand.start[1]),
+          Math.hypot(o.end[0] - cand.end[0], o.end[1] - cand.end[1]),
+        );
+        return d - (o.openingWidth + cand.openingWidth) / 2 <
+          PENCILTRACE_MIN_LAND_MM - 0.01;
+      });
+      if (mergedNear) {
+        notFlown(
+          "merged valleys: land between valley openings is " +
+            `below the ${PENCILTRACE_MIN_LAND_MM} mm minimum ` +
+            "— ambiguous valley pair, no land stands between " +
+            "the openings (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      // Consume census artifacts: fillet + wall
+      // non-prismatic entries. The THROUGH_CUT opening
+      // wire is consumed where through cuts are built.
+      const flownFaces = new Set([...cand.faces, ...cand.walls]);
+      for (const face of flownFaces) penciltraceFaces.add(face);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      const ptBase =
+        `PENCILTRACE${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_R${fmt(R)}_L${fmt(length)}`;
+      const ptSame = penciltraceDetections.filter(
+        (d) => d.layerName === ptBase ||
+          d.layerName.startsWith(`${ptBase}_`)).length;
+      const layerName = ptSame === 0 ? ptBase : `${ptBase}_${ptSame + 1}`;
+      const segs: ClassSeg[] = corners.map((a, i) => ({
+        kind: "line" as const, p1: a, p2: corners[(i + 1) % 4]!,
+      }));
+      penciltraceDetections.push({
+        layerName, record, segs, poly: corners,
+        bbox: [
+          Math.min(...corners.map((q) => q.x)),
+          Math.min(...corners.map((q) => q.y)),
+          Math.max(...corners.map((q) => q.x)),
+          Math.max(...corners.map((q) => q.y)),
+        ],
+      });
+      flags.push(
+        `penciltrace_detected: ${layerName} ${measured} ` +
+          `edge land ${fmt(edgeLand)} mm — flies ` +
+          `${record.pass_count} valley finishing passes at ` +
+          `actual stepover ${fmt(actualStepover)} mm in ` +
+          `${record.levels} levels plus a pencil trace along ` +
+          `the contact line (trace length ` +
+          `${fmt(record.trace_length_mm)} mm) with the ` +
+          `recorded ball-nose dia ${fmt(ptTool.dia)} mm from ` +
+          `${ptTool.source} before the profile, valley ` +
+          `surfaces preserved; raster leftover ` +
+          `${record.raster_leftover_mm.toFixed(3)} mm on the ` +
+          `contact line reduced to pencil leftover ` +
+          `${record.pencil_leftover_mm.toFixed(3)} mm ` +
+          `(reduction ${record.leftover_reduction_mm.toFixed(3)} mm, ` +
+          `wall clearance ${fmt(record.wall_clearance_mm)} mm)` +
+          (edge === "bottom"
+            ? `; bottom valley flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled fluting groove (v428flutinggroove,
   // pocket-floor v428pocketfloorfluting):
   // opt-in only (config fluting.fly=true; default off
@@ -14827,7 +15271,7 @@ async function classifySolid(
     }
     const flGroups = new Map<string, FlGroup>();
     for (const f of faces) {
-      if (f.kind !== "cylinder" || engravingFaces.has(f)) continue;
+      if (f.kind !== "cylinder" || engravingFaces.has(f) || penciltraceFaces.has(f)) continue;
       const data = kernel.surfaceData(f.handle);
       if (data.kind !== "cylinder") continue;
       const ax = data.axis;
@@ -35785,6 +36229,16 @@ async function classifySolid(
     // wire lying wholly within a flown groove's width
     // of its centreline(s) is the groove opening, not
     // a through slot — consumed by the ENGRAVING layer.
+    // Pencil valley opening (v428penciltrace): a top
+    // inner wire wholly within a flown valley opening
+    // rectangle is the valley opening, not a through
+    // slot.
+    if (penciltraceDetections.length && poly.every((q) =>
+      penciltraceDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        penciltraceVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     // Fluting opening (v428flutinggroove): a top inner
     // wire lying wholly within a flown channel's width
     // of its centreline is the channel opening, not a
@@ -35950,6 +36404,16 @@ async function classifySolid(
     // a bottom inner wire wholly within a flown bottom
     // groove's band is the groove opening, never a
     // recovered through cut.
+    // Bottom pencil valley opening (v428penciltrace):
+    // a bottom inner wire wholly within a flown bottom
+    // valley opening rectangle is the valley opening,
+    // never a recovered through cut.
+    if (penciltraceDetections.length && poly.every((q) =>
+      penciltraceDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        penciltraceVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     // Bottom fluting opening (v428flutinggroove): a
     // bottom inner wire wholly within a flown bottom
     // channel's band is the channel opening, never a
@@ -43253,6 +43717,54 @@ async function classifySolid(
     );
   }
 
+  // Pencil trace layers (v428penciltrace): valley
+  // opening rectangle + contact line midpoint; the
+  // generator flies the recorded ball-nose valley
+  // finishing passes + contact-line pencil trace at
+  // measured depth before the profile — a bottom
+  // layer mirrored in the side-B flip setup. Each
+  // valley is its own layer (the record carries
+  // absolute contact line endpoints).
+  for (const det of penciltraceDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "penciltrace",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.opening_width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.opening_width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          penciltrace: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = [[
+      pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+      pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+    ]];
+    layer.est.loop_count = 1;
+  }
+
   // Fluting layers (v428flutinggroove): opening
   // capsule outline + start centre; the generator
   // flies the recorded core-box bit along the channel
@@ -45887,6 +46399,7 @@ export async function classifySolids(
     ventslotFly: opts.ventslotFly ?? config.ventslot_fly ?? null,
     orringgrooveFly: opts.orringgrooveFly ?? config.orringgroove_fly ?? null,
     kerfbendFly: opts.kerfbendFly ?? config.kerfbend_fly ?? null,
+    penciltraceFly: opts.penciltraceFly ?? config.penciltrace_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

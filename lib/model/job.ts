@@ -47,6 +47,7 @@ import type { VentSlotRecord } from "./vent_slot.ts";
 import type { OrringGrooveRecord } from "./orring_groove.ts";
 import type { KerfBendRecord } from "./kerf_bend.ts";
 import type { CommonLineRecord } from "./common_line.ts";
+import type { PencilTraceRecord } from "./pencil_trace.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -370,7 +371,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "commonline" | "foldvgroove" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "penciltrace" | "commonline" | "foldvgroove" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3046,6 +3047,17 @@ export interface LayerEstimate {
    * profile generator/pricing never re-fly it. */
   commonline?: CommonLineRecord;
   commonline_trim_mm?: number;
+  /** Modeled pencil trace (v428penciltrace): present
+   * only on a PENCILTRACE layer the opt-in classifier
+   * emitted — measured contact line/fillet radius/
+   * depth/opening width/wall angle/edge land, raster
+   * vs pencil leftover, and the recorded config/crib
+   * ball-nose (never invented); a bottom record
+   * carries edge="bottom" + opening_z_mm and flies
+   * only side-B. The layer loop is the valley opening
+   * rectangle; centre is the contact line midpoint.
+   * Absent elsewhere. */
+  penciltrace?: PencilTraceRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,
