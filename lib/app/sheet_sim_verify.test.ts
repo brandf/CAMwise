@@ -148,7 +148,7 @@ function writeJob(dir: string, job: Obj): void {
 
 describe("v428sheetsimsep per-sheet sim separation", () => {
   test("e2e multi-sheet: per-sheet gcode verified, sim clean, per-sheet verdicts correct; hostile sheet-1 shallow and sheet-2 shift named per sheet", async () => {
-    const dir = await planGuidesToolpaths(drillStep, "drill", "130x85x12");
+    const dir = await planGuidesToolpaths(drillStep, "drill", "150x85x12");
     await cmdGcode(ctx(), { job_dir: dir });
     const planned = readJob(dir);
     // Superposition precondition: one part per sheet, both
@@ -254,7 +254,7 @@ describe("v428sheetsimsep per-sheet sim separation", () => {
   }, 300_000);
 
   test("pocket check B: sheet-1 corner extra unmasked per sheet", async () => {
-    const dir = await planGuidesToolpaths(pocketStep, "pocket", "130x85x12");
+    const dir = await planGuidesToolpaths(pocketStep, "pocket", "150x85x12");
     const planned = readJob(dir);
     expect(planned.sheets.map((s: Obj) => s.parts)).toEqual([["P01_P01"], ["P02_P02"]]);
     const body = simVerifyEnvelope(dir) as Obj;

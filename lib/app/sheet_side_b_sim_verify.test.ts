@@ -55,6 +55,12 @@
 // on sheet 2; single-sheet two-sided control carries no
 // sheets section.
 //
+// v428fullpassh1real: multi-sheet material enlarged
+// 130x85 -> 150x85 — the 130 sheet admits one clear
+// clamp only and guides refuse it by name under
+// v428loopkeepout (see sheet_sim_verify census +
+// hostile pin); layout/superposition unchanged.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/sheet_side_b_sim_verify.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
@@ -116,7 +122,7 @@ function ctx() {
 }
 
 async function planGuidesToolpaths(
-  step: string, name: string, material = "130x85x12",
+  step: string, name: string, material = "150x85x12",
 ): Promise<string> {
   const out = join(mkdtempSync(join(SCRATCH, `sheetsideb-${name}-`)), "job");
   await teardown.track(cmdPlan(ctx(), { step, out, material }));

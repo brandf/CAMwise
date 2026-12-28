@@ -1578,7 +1578,16 @@ export function buildStockOverlay(
       // its flat intended floor.
       const partialBand = floorRo?.roundover?.partial !== undefined ||
         baseRos.some((q) => q.roundover?.partial !== undefined);
-      if (l.floor_fillet_radius_mm == null && (baseRos.length || partialBand)) {
+      // A flown pocket_floor ring alone (no island_base
+      // ring, no partial) also takes the bands form
+      // (v428fullpassh1real): the scalar all-boundary
+      // surface raised the arc around a sharp island
+      // base too, so the flown flat pocket floor read
+      // as a stock_oopsie ring around the island
+      // (27.7 mm3 on the floor+island-top e2e). The arc
+      // belongs only to the boundary whose ring flew.
+      if (l.floor_fillet_radius_mm == null &&
+          (baseRos.length || partialBand || floorRo)) {
         const w = vi1 - vi0 + 1;
         loAt = new Float32Array(w * (vj1 - vj0 + 1)).fill(l.z_bottom_mm);
         const bands: { loop: (typeof l.loops)[number]; radius: number;
