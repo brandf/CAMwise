@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -355,6 +355,11 @@ export interface ClassifyOptions {
    * config hingecup in classifySolids. */
   hingecupFly?: HingecupFlyConfig | null;
   camlockFly?: CamlockFlyConfig | null;
+  /** Modeled shelf-pin fly (v428shelfpin): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config shelfpin in classifySolids. */
+  shelfpinFly?: ShelfpinFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -18510,6 +18515,340 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled shelf-pin hole pattern
+  // (v428shelfpin): opt-in only (config
+  // shelfpin.fly=true; default off byte-identical). A
+  // shelf-pin row is a uniform blind row of >= 4 equal
+  // holes on a straight axis-aligned line at a measured
+  // edge distance, pitch uniform so pins seat and
+  // shelves sit level. Census reads it as generic
+  // DRILLs (top) or second-side hole flags (bottom),
+  // pitch/edge/straightness/fit unnamed — here
+  // centres/dia/depth/pitch/dev/straightness/edge
+  // distance/land and face are MEASURED from the solid
+  // holes and the row flown before profile only with a
+  // recorded config/crib tool exact-dia to the hole
+  // (tool/pin data never invented, ball-nose/wider/
+  // smaller refused). Pin fit is measured against
+  // recorded pin dims (config); else named unmeasured.
+  // A bottom row flies only side-B in a ready flip. No
+  // tool / tool mismatch / fit interference or
+  // bottoming / merged or partial row / pitch or
+  // straightness mismatch / neighbour or profile-edge
+  // land are named shelfpin_not_flown /
+  // shelfpin_ambiguous with binding reason + remedy and
+  // census artifacts stand — never guessed. Dia 4..7,
+  // depth 6..16, >= 4 holes, pitch 16..64 uniform
+  // distinguishes it from a plain hole/drill pattern
+  // (< 4 / through / outside class), hinge-cup pilots
+  // and a dado groove: those keep their ownership,
+  // never double-flown. Diagonal rows are not claimed.
+  interface ShelfpinDetection {
+    layerName: string;
+    record: ShelfPinRecord;
+    segs: ClassSeg[];
+    bbox: [number, number, number, number];
+  }
+  const shelfpinDetections: ShelfpinDetection[] = [];
+  const shelfpinClaimed = new Set<HoleRec>();
+  if (opts.shelfpinFly?.fly) {
+    const spCfg = opts.shelfpinFly;
+    const spRemedy =
+      "remedy: record a tool exact-dia to the hole " +
+      "(config shelfpin.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the pin dims " +
+      "(shelfpin.pin_dia_mm/pin_length_mm), remodel the " +
+      "row uniform/straight, or hand-drill the shelf-pin row after the CNC cut";
+    const spProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    interface ShelfpinCluster {
+      edge: "top" | "bottom";
+      holes: HoleRec[];
+    }
+    const spClusters: ShelfpinCluster[] = [];
+    for (const edge of ["top", "bottom"] as const) {
+      const kind = edge === "top" ? "blind_top" : "blind_bottom";
+      const pool = holes.filter((h) =>
+        h.dia >= 4 && h.dia <= 7 &&
+        (h.kind === kind || h.kind === "thru"));
+      // A through-only row is a plain drill pattern,
+      // never claimed: a cluster must carry blind
+      // holes on this face to be shelf-pin territory
+      // (a mixed row is partial and named).
+      for (const axis of ["x", "y"] as const) {
+        const sorted = [...pool].sort((a, b) =>
+          axis === "x" ? a.cx - b.cx || a.cy - b.cy
+            : a.cy - b.cy || a.cx - b.cx);
+        let group: HoleRec[] = [];
+        const flush = () => {
+          if (group.length >= 4 &&
+              group.some((h) => h.kind === kind)) {
+            spClusters.push({ edge, holes: [...group] });
+          }
+          group = [];
+        };
+        for (const h of sorted) {
+          const coord = axis === "x" ? h.cx : h.cy;
+          const first = group.length
+            ? (axis === "x" ? group[0]!.cx : group[0]!.cy) : coord;
+          if (group.length && Math.abs(coord - first) > 2) flush();
+          group.push(h);
+        }
+        flush();
+      }
+    }
+    const spProcessed = new Set<HoleRec>();
+    for (const cluster of spClusters) {
+      if (cluster.holes.some((h) => spProcessed.has(h))) continue;
+      for (const h of cluster.holes) spProcessed.add(h);
+      const vertical =
+        Math.max(...cluster.holes.map((h) => h.cy)) -
+          Math.min(...cluster.holes.map((h) => h.cy)) >=
+        Math.max(...cluster.holes.map((h) => h.cx)) -
+          Math.min(...cluster.holes.map((h) => h.cx));
+      const rowHoles = [...cluster.holes].sort((a, b) =>
+        vertical ? a.cy - b.cy || a.cx - b.cx
+          : a.cx - b.cx || a.cy - b.cy);
+      const centres: [number, number][] = rowHoles.map((h) =>
+        [pyRound(h.cx, 3) + 0, pyRound(h.cy, 3) + 0]);
+      const dia = pyRound(rowHoles[0]!.dia, 3);
+      const depthOf = (h: HoleRec) => pyRound(
+        cluster.edge === "top" ? zmax - h.z0 : h.z1 - zmin, 3);
+      const depth = depthOf(rowHoles[0]!);
+      const pattern = shelfpinPatternMm(centres);
+      const measured =
+        `${cluster.edge} shelf-pin row ${rowHoles.length} holes ` +
+        `dia ${fmt(dia)} mm depth ${fmt(depth)} mm pitch ` +
+        `${fmt(pattern.pitch_mm)} mm centres ` +
+        centres.map(([x, y]) => `(${fmt(x)},${fmt(y)})`).join(" ");
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "shelfpin_ambiguous" : "shelfpin_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${spRemedy}`,
+        );
+      };
+      const kind = cluster.edge === "top" ? "blind_top" : "blind_bottom";
+      if (rowHoles.some((h) => h.kind !== kind)) {
+        notFlown(
+          "partial row: a hole in the row is through, a shelf-pin " +
+            "row is blind holes seating pins — ambiguous shelf-pin " +
+            "row, no shelfpin layer proposed (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      if (rowHoles.some((h) => Math.abs(h.dia - dia) > 0.1)) {
+        notFlown(
+          `hole dia mismatch: row dias ` +
+            `${rowHoles.map((h) => fmt(h.dia)).join("/")} mm are not ` +
+            `an equal shelf-pin row — ambiguous shelf-pin row ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      if (rowHoles.some((h) => Math.abs(depthOf(h) - depth) > 0.1)) {
+        notFlown(
+          `hole depth mismatch: row depths ` +
+            `${rowHoles.map((h) => fmt(depthOf(h))).join("/")} mm are ` +
+            `not an equal shelf-pin row — ambiguous shelf-pin row ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      if (!(dia >= 4 && dia <= 7) || !(depth >= 6 && depth <= 16) ||
+          depth >= (zmax - zmin) - 2.5) {
+        notFlown(
+          `hole dia ${fmt(dia)} mm depth ${fmt(depth)} mm is outside ` +
+            `the shelf-pin territory (dia 4..7, depth 6..16) — ` +
+            `ambiguous shelf-pin row (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      if (pattern.straightness_mm > SHELFPIN_PATTERN_TOL_MM) {
+        notFlown(
+          `row straightness ${fmt(pattern.straightness_mm)} mm exceeds ` +
+            `the ${SHELFPIN_PATTERN_TOL_MM} mm cap — pins would not ` +
+            `seat level; ambiguous shelf-pin row (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      if (!(pattern.pitch_mm >= 16 && pattern.pitch_mm <= 64) ||
+          pattern.pitch_dev_mm > SHELFPIN_PATTERN_TOL_MM) {
+        notFlown(
+          `row pitch ${fmt(pattern.pitch_mm)} mm pitch dev ` +
+            `${fmt(pattern.pitch_dev_mm)} mm is outside the uniform ` +
+            `shelf-pin pitch (16..64, dev <= ` +
+            `${SHELFPIN_PATTERN_TOL_MM}) — ambiguous shelf-pin row ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const mergedHole = holes.find((h) =>
+        !rowHoles.includes(h) &&
+        spClusters.some((c) => c !== cluster && c.holes.includes(h)) &&
+        rowHoles.some((r) =>
+          Math.hypot(h.cx - r.cx, h.cy - r.cy) - dia / 2 - h.dia / 2 <
+            SHELFPIN_MIN_LAND_MM - 0.01));
+      if (mergedHole) {
+        notFlown(
+          `merged rows: land to the neighbour shelf-pin row hole ` +
+            `at (${fmt(mergedHole.cx)},${fmt(mergedHole.cy)}) is below ` +
+            `the ${SHELFPIN_MIN_LAND_MM} mm minimum — the holes ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        !rowHoles.includes(h) &&
+        rowHoles.some((r) =>
+          Math.hypot(h.cx - r.cx, h.cy - r.cy) - dia / 2 - h.dia / 2 <
+            SHELFPIN_MIN_LAND_MM - 0.01));
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to a row hole wall is below ` +
+            `${SHELFPIN_MIN_LAND_MM} mm — the plunge would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the row edge distance " +
+            "against — the edge position is part of the design",
+        );
+        continue;
+      }
+      const edgeDistance = pyRound(
+        Math.min(...centres.map(([x, y]) => spProfileDist(x, y))), 3);
+      // Recorded tool: config dia wins, else an
+      // exact-dia crib endmill.
+      let spTool: { dia: number; source: string } | null = null;
+      if (spCfg.dia_mm !== undefined) {
+        spTool = { dia: spCfg.dia_mm, source: "config tool" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            Math.abs(t.dia_mm - dia) <= SHELFPIN_MATCH_TOL_MM);
+        if (cribEm.length) {
+          spTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!spTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded tool exact-dia to the hole: config " +
+            "names no dia_mm and the tool crib records no exact-dia " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      let fit: ShelfPinRecord["fit"];
+      if (spCfg.pin_dia_mm !== undefined &&
+          spCfg.pin_length_mm !== undefined) {
+        fit = {
+          pin_dia_mm: spCfg.pin_dia_mm,
+          pin_length_mm: spCfg.pin_length_mm,
+          dia_clearance_mm: pyRound(dia - spCfg.pin_dia_mm, 3),
+          depth_clearance_mm: pyRound(depth - spCfg.pin_length_mm, 3),
+        };
+      }
+      const record: ShelfPinRecord = {
+        centres_mm: centres,
+        hole_dia_mm: dia,
+        depth_mm: depth,
+        pitch_mm: pyRound(pattern.pitch_mm, 3),
+        pitch_dev_mm: pyRound(pattern.pitch_dev_mm, 3),
+        straightness_mm: pyRound(pattern.straightness_mm, 3),
+        edge_distance_mm: edgeDistance,
+        edge_land_mm: pyRound(edgeDistance - dia / 2, 3),
+        tool_dia_mm: spTool.dia,
+        tool_source: spTool.source,
+        ...(cluster.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: zmin }
+          : {}),
+        ...(fit ? { fit } : {}),
+      };
+      const validated = validateShelfPinRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      for (const h of rowHoles) shelfpinClaimed.add(h);
+      const spBase =
+        `SHELFPIN${cluster.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_D${fmt(dia)}_DEPTH${fmt(depth)}` +
+        `_PITCH${fmt(record.pitch_mm)}_N${rowHoles.length}`;
+      const spSame = shelfpinDetections.filter(
+        (d) => d.layerName === spBase ||
+          d.layerName.startsWith(`${spBase}_`)).length;
+      const layerName = spSame === 0 ? spBase : `${spBase}_${spSame + 1}`;
+      shelfpinDetections.push({
+        layerName, record,
+        segs: centres.map(([x, y]) => ({
+          kind: "circle" as const,
+          c: { x, y },
+          r: dia / 2,
+        })),
+        bbox: [
+          Math.min(...centres.map(([x]) => x)) - dia / 2,
+          Math.min(...centres.map(([, y]) => y)) - dia / 2,
+          Math.max(...centres.map(([x]) => x)) + dia / 2,
+          Math.max(...centres.map(([, y]) => y)) + dia / 2,
+        ],
+      });
+      flags.push(
+        `shelfpin_detected: ${layerName} ${measured} ` +
+          `pitch dev ${fmt(record.pitch_dev_mm)} mm straightness ` +
+          `${fmt(record.straightness_mm)} mm edge distance ` +
+          `${fmt(edgeDistance)} mm edge land ` +
+          `${fmt(record.edge_land_mm)} mm — flies exact-dia ` +
+          `centre plunges at depth ${fmt(depth)} mm with the recorded ` +
+          `tool dia ${fmt(spTool.dia)} mm from ${spTool.source} ` +
+          `before the profile, floor/wall surfaces preserved` +
+          (fit
+            ? `; pin fit dia clearance ${fmt(fit.dia_clearance_mm)} mm ` +
+              `depth clearance ${fmt(fit.depth_clearance_mm)} mm ` +
+              `measured against recorded pin D${fmt(fit.pin_dia_mm)} ` +
+              `length ${fmt(fit.pin_length_mm)} mm`
+            : `; pin fit unmeasured in this part ` +
+              `(measured only against recorded pin dims)`) +
+          (cluster.edge === "bottom"
+            ? `; bottom shelf-pin row flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -33572,6 +33911,15 @@ async function classifySolid(
         camlockVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Shelf-pin opening (v428shelfpin): a top inner
+    // wire wholly within a flown hole disc is the hole
+    // opening, not a through slot.
+    if (shelfpinDetections.length && poly.every((q) =>
+      shelfpinDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        shelfpinVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -33692,6 +34040,16 @@ async function classifySolid(
       camlockDetections.some((det) =>
         det.record.edge === "bottom" &&
         camlockVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom shelf-pin opening (v428shelfpin): a
+    // bottom inner wire wholly within a flown bottom
+    // hole disc is the hole opening, never a recovered
+    // through cut.
+    if (shelfpinDetections.length && poly.every((q) =>
+      shelfpinDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        shelfpinVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -39017,6 +39375,10 @@ async function classifySolid(
       Math.abs(det.record.centre_mm[0] - h.cx) <= 0.5 &&
       Math.abs(det.record.centre_mm[1] - h.cy) <= 0.5 &&
       Math.abs(det.record.housing_dia_mm - h.dia) <= 0.1)) continue;
+    // Shelf-pin row (v428shelfpin): claimed holes fly
+    // as the SHELFPIN layer (side-B in a flip), never
+    // also as generic drill / second-side census.
+    if (shelfpinClaimed.has(h)) continue;
     // Counterbore thread census correction
     // (v428counterborethread, v428bottompocketcbore
     // bottom pocket floor): a flown counterbore
@@ -41170,6 +41532,49 @@ async function classifySolid(
     );
   }
 
+  // Shelf-pin layers (v428shelfpin): hole circle
+  // outlines + hole centres; the generator flies the
+  // recorded exact-dia tool plunges at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each row is its own layer
+  // (the record carries absolute centres).
+  for (const det of shelfpinDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "shelfpin",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [rec.centres_mm[0]![0], rec.centres_mm[0]![1]],
+        diameter: pyRound(rec.hole_dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: pyRound(
+            rec.centres_mm.length * Math.PI * (rec.hole_dia_mm / 2) ** 2, 3),
+          min_width_mm: pyRound(rec.hole_dia_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: pyRound(
+            rec.centres_mm.length * Math.PI * rec.hole_dia_mm, 3),
+          bbox_mm: det.bbox,
+          loop_count: rec.centres_mm.length,
+          shelfpin: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = rec.centres_mm.map(
+      ([x, y]): [number, number] => [x, y]);
+    layer.est.loop_count = rec.centres_mm.length;
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -43272,6 +43677,7 @@ export async function classifySolids(
     pocketScrewFly: opts.pocketScrewFly ?? config.pocketscrew_fly ?? null,
     hingecupFly: opts.hingecupFly ?? config.hingecup_fly ?? null,
     camlockFly: opts.camlockFly ?? config.camlock_fly ?? null,
+    shelfpinFly: opts.shelfpinFly ?? config.shelfpin_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

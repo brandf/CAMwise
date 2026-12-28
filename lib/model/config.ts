@@ -472,6 +472,29 @@ export interface CamlockFlyConfig {
   cam_bolt_dia_mm?: number;
 }
 
+/** Modeled shelf-pin fly (v428shelfpin): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the row reads as generic drills /
+ * second-side holes, pitch/edge/fit unmeasured).
+ * fly=true asks the classifier to measure the modeled
+ * row (centres/dia/depth, pitch/dev/straightness,
+ * edge distance/land, face) from the solid and fly it
+ * before profile with a recorded tool exact-dia to
+ * the hole: name it here (dia_mm) or record endmills
+ * in the tool crib (exact-dia match). Optional
+ * pin_dia_mm + pin_length_mm (both together) record
+ * the pin so fit clearances are measured; absent, fit
+ * is named unmeasured. Tool/pin data is NEVER
+ * invented; interference/bottoming / no matching tool
+ * names shelfpin_not_flown and census artifacts
+ * stand. */
+export interface ShelfpinFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  pin_dia_mm?: number;
+  pin_length_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1233,6 +1256,11 @@ export interface Preferences {
    * a config/crib endmill. */
   hingecup?: HingecupFlyConfig | false;
   camlock?: CamlockFlyConfig | false;
+  /** Modeled shelf-pin fly opt-in (v428shelfpin):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies with
+   * a config/crib exact-dia tool. */
+  shelfpin?: ShelfpinFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1584,6 +1612,9 @@ export interface RunConfig {
    * same shape as Preferences.hingecup. */
   hingecup?: HingecupFlyConfig | false;
   camlock?: CamlockFlyConfig | false;
+  /** Modeled shelf-pin fly opt-in (v428shelfpin),
+   * same shape as Preferences.shelfpin. */
+  shelfpin?: ShelfpinFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1800,6 +1831,11 @@ export interface ResolvedConfig {
    * byte-identical. Default stays OFF. */
   hingecup_fly?: HingecupFlyConfig;
   camlock_fly?: CamlockFlyConfig;
+  /** Modeled shelf-pin fly (v428shelfpin): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  shelfpin_fly?: ShelfpinFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

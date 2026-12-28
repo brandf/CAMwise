@@ -108,6 +108,8 @@ import {
   hingecupDiscDistanceMm,
   validateCamLockRecord,
   camlockDiscDistanceMm,
+  validateShelfPinRecord,
+  shelfpinDiscDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -532,6 +534,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.hingecup?.edge === "bottom") ||
       (l.operation === "camlock" &&
         l.est?.camlock?.edge === "bottom") ||
+      (l.operation === "shelfpin" &&
+        l.est?.shelfpin?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -594,6 +598,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "hingecup"
                     : l.operation === "camlock"
                       ? "camlock"
+                    : l.operation === "shelfpin"
+                      ? "shelfpin"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -703,6 +709,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-bore the bottom hinge cup after the CNC cut (the cup is never pocket-cleared from side A)"
             : kind === "camlock"
             ? "hand-bore the bottom cam lock after the CNC cut (the housing is never pocket-cleared from side A)"
+            : kind === "shelfpin"
+            ? "hand-drill the bottom shelf-pin row after the CNC cut (the row is never drilled from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1816,6 +1824,60 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           tabWhy =
             `cam lock depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksHc))} mm tab band and the housing disc ` +
+            "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "shelfpin") {
+        // Bottom shelf-pin row (v428shelfpin): the
+        // hole discs. A hostile record strips by name —
+        // never a guessed row. Registration/tab rules
+        // mirror the hingecup branch.
+        const checked = validateShelfPinRecord(l.est?.shelfpin);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the shelfpin record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed shelf-pin row; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.hole_dia_mm / 2;
+        extentFrom = "a hole centre (shelf-pin disc)";
+        hole = sheet.registration_holes.find((h) =>
+          shelfpinDiscDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `a shelf-pin hole disc D${fmt(rec.hole_dia_mm)} mm and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that disc — the ` +
+            "plunge would cut into the dowel datum";
+        }
+        const profBb = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.est.bbox_mm;
+        const tabThicksSp = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessSp = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (profBb && tabThicksSp.length && thicknessSp !== undefined &&
+            rec.depth_mm >=
+              thicknessSp - Math.min(...tabThicksSp) - 1e-9 &&
+            rec.centres_mm.some(([cx, cy]) =>
+              Math.min(cx - profBb[0], profBb[2] - cx,
+                cy - profBb[1], profBb[3] - cy) <
+                rec.hole_dia_mm / 2 - 1e-9)) {
+          tabWhy =
+            `shelf-pin depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksSp))} mm tab band and a hole disc ` +
             "reaches the profile edge — flying it before the side-B " +
             "profile would sever the tabs holding the part";
         }
@@ -2957,6 +3019,19 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.seat
               ? `; cam seat dia clearance ${fmt(rec.seat.dia_clearance_mm)} mm depth clearance ${fmt(rec.seat.depth_clearance_mm)} mm measured`
               : "; cam seat unmeasured"),
+        );
+      } else if (kind === "shelfpin") {
+        const rec = l.est.shelfpin!;
+        flagOnce(
+          `[${l.part}] SIDE-B SHELFPIN FLOWN: bottom shelf-pin row ` +
+            `${rec.centres_mm.length} holes dia ${fmt(rec.hole_dia_mm)} mm ` +
+            `depth ${fmt(rec.depth_mm)} mm pitch ${fmt(rec.pitch_mm)} mm ` +
+            `edge distance ${fmt(rec.edge_distance_mm)} mm flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "floor/wall surfaces preserved" +
+            (rec.fit
+              ? `; pin fit dia clearance ${fmt(rec.fit.dia_clearance_mm)} mm depth clearance ${fmt(rec.fit.depth_clearance_mm)} mm measured`
+              : "; pin fit unmeasured"),
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -4730,7 +4805,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

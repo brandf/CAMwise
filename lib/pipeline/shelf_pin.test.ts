@@ -3,8 +3,8 @@
 //
 // Verify-first on base v4 b6f577f9 (probe, TMPDIR=
 // tmp-scratch, node_modules copied sibling, never bun
-// install; cabinet side 160x180x18, row x=37,
-// y=42/74/106/138 pitch 32, D5 depth 11):
+// install; cabinet side 180x140x18, row y=37,
+// x=42/74/106/138 pitch 32, D5 depth 11):
 // - top: generic DRILL + PROFILE_THRU, no flags —
 //   pitch/edge distance/straightness/pin fit unnamed.
 // - bottom: PROFILE_THRU + HOLE NOT FROM TOP flags —
@@ -85,7 +85,7 @@ beforeAll(async () => {
   const solid = (s: ShapeHandle) =>
     raw.getSubShapes(s, "solid")[0] as ShapeHandle;
   const cut = (a: ShapeHandle, b: ShapeHandle) => solid(raw.cut(a, b));
-  const plate = () => box(0, 0, 0, 160, 180, 18);
+  const plate = () => box(0, 0, 0, 180, 140, 18);
   const cylZ = (cx: number, cy: number, z: number, r: number, h: number) =>
     raw.translate(raw.makeCylinder(r, h), cx, cy, z);
   const cutAll = (cutters: ShapeHandle[], base?: ShapeHandle) => {
@@ -93,51 +93,51 @@ beforeAll(async () => {
     for (const c of cutters) p = cut(p, c);
     return p;
   };
-  // Shelf-pin row D5 depth 11, x=37 (edge distance
-  // 37, edge land 34.5), y=42..138 pitch 32.
+  // Shelf-pin row D5 depth 11, y=37 (edge distance
+  // 37, edge land 34.5), x=42..138 pitch 32.
   // Top floor z7 / bottom floor z11.
   const hole = (cx: number, cy: number, bottom = false, r = 2.5, depth = 11) =>
     cylZ(cx, cy, bottom ? -1 : 18 - depth, r, depth + 1);
-  const row = (cx = 37, bottom = false) =>
-    [42, 74, 106, 138].map((y) => hole(cx, y, bottom));
+  const row = (cy = 37, bottom = false) =>
+    [42, 74, 106, 138].map((x) => hole(x, cy, bottom));
   const variants: Record<string, () => ShapeHandle> = {
     top: () => cutAll(row()),
     bottom: () => cutAll(row(37, true)),
-    twoRows: () => cutAll([...row(37), ...row(123)]),
+    twoRows: () => cutAll([...row(37), ...row(103)]),
     mergedRows: () => cutAll([...row(37), ...row(43)]),
-    neighbourHole: () => cutAll([...row(), cylZ(43.5, 90, -1, 3, 20)]),
+    neighbourHole: () => cutAll([...row(), cylZ(74, 43.5, -1, 3, 20)]),
     edgeClose: () => cutAll(row(3.5)),
-    extraHole: () => cutAll([...row(), hole(37, 154)]),
+    extraHole: () => cutAll([...row(), hole(154, 37)]),
     mismatchDia: () => cutAll([
-      hole(37, 42), hole(37, 74), hole(37, 106, false, 3), hole(37, 138),
+      hole(42, 37), hole(74, 37), hole(106, 37, false, 3), hole(138, 37),
     ]),
     mismatchDepth: () => cutAll([
-      hole(37, 42), hole(37, 74), hole(37, 106, false, 2.5, 8), hole(37, 138),
+      hole(42, 37), hole(74, 37), hole(106, 37, false, 2.5, 8), hole(138, 37),
     ]),
     pitchIrregular: () => cutAll(
-      [42, 74, 106, 146].map((y) => hole(37, y))),
+      [42, 74, 106, 146].map((x) => hole(x, 37))),
     straightness: () => cutAll([
-      hole(37, 42), hole(38.2, 74), hole(37, 106), hole(37, 138),
+      hole(42, 37), hole(74, 38.2), hole(106, 37), hole(138, 37),
     ]),
     partialThru: () => cutAll([
-      hole(37, 42), hole(37, 74), hole(37, 106),
-      cylZ(37, 138, -1, 2.5, 20),
+      hole(42, 37), hole(74, 37), hole(106, 37),
+      cylZ(138, 37, -1, 2.5, 20),
     ]),
     pitchTight: () => cutAll(
-      [42, 54, 66, 78].map((y) => hole(37, y))),
-    threeRow: () => cutAll([42, 74, 106].map((y) => hole(37, y))),
+      [42, 54, 66, 78].map((x) => hole(x, 37))),
+    threeRow: () => cutAll([42, 74, 106].map((x) => hole(x, 37))),
     thruRow: () => cutAll(
-      [42, 74, 106, 138].map((y) => cylZ(37, y, -1, 2.5, 20))),
-    plainHole: () => cutAll([cylZ(80, 90, -1, 3, 20)]),
-    plainPocket: () => cutAll([box(50, 60, 12, 110, 120, 19)]),
-    dadoGroove: () => cutAll([box(70.8, -1, 12, 89.2, 181, 19)]),
+      [42, 74, 106, 138].map((x) => cylZ(x, 37, -1, 2.5, 20))),
+    plainHole: () => cutAll([cylZ(90, 70, -1, 3, 20)]),
+    plainPocket: () => cutAll([box(60, 50, 12, 120, 110, 19)]),
+    dadoGroove: () => cutAll([box(-1, 60.8, 12, 181, 79.2, 19)]),
     hingeCup: () => cutAll([
-      cylZ(80, 90, 6, 17.5, 13),
-      cylZ(80, 67.5, 10, 1.5, 9), cylZ(80, 112.5, 10, 1.5, 9),
+      cylZ(90, 70, 6, 17.5, 13),
+      cylZ(67.5, 70, 10, 1.5, 9), cylZ(112.5, 70, 10, 1.5, 9),
     ]),
     plain: () => box(0, 0, 0, 50, 40, 18),
     bottomSheetPart: () => cutAll([
-      ...row(37, true), box(120, 8, -1, 150, 30, 4),
+      ...row(37, true), box(140, 8, -1, 170, 30, 4),
     ]),
   };
   for (const [name, build] of Object.entries(variants)) {
@@ -245,10 +245,10 @@ describe("shelf pin detection (v428shelfpin)", () => {
     expect(dd.length).toBe(1);
     expect(dd[0]!.layer).toContain("SHELFPIN");
     expect(dd[0]!.centres).toEqual(
-      [[37, 42], [37, 74], [37, 106], [37, 138]]);
+      [[42, 37], [74, 37], [106, 37], [138, 37]]);
     const rec = dd[0]!.est.shelfpin;
     expect(rec.centres_mm).toEqual(
-      [[37, 42], [37, 74], [37, 106], [37, 138]]);
+      [[42, 37], [74, 37], [106, 37], [138, 37]]);
     expect(rec.hole_dia_mm).toBeCloseTo(5, 3);
     expect(rec.depth_mm).toBeCloseTo(11, 3);
     expect(rec.pitch_mm).toBeCloseTo(32, 3);
@@ -433,9 +433,9 @@ describe("shelf pin e2e", () => {
     expect(ops.some((o) => o.operation === "drill")).toBe(false);
     const feeds = (ops[ddIdx]!.moves as Obj[]).filter((m) => m.t === "feed");
     // Plunge to floor Z7 at each measured centre.
-    for (const y of [42, 74, 106, 138]) {
+    for (const x of [42, 74, 106, 138]) {
       expect(feeds.some((m) =>
-        Math.abs(m.x - 37) < 0.01 && Math.abs(m.y - y) < 0.01 &&
+        Math.abs(m.x - x) < 0.01 && Math.abs(m.y - 37) < 0.01 &&
         Math.abs(m.z - 7) < 0.01)).toBe(true);
     }
     expect(ops[ddIdx]!.notes.join(" ").toLowerCase()).toContain("floor");
@@ -468,7 +468,7 @@ describe("shelf pin e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "380x220x18",
+      "280x190x18",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
@@ -537,7 +537,7 @@ describe("shelf pin e2e", () => {
     const cutMoves = JSON.parse(pristine) as Obj;
     for (const o of cutMoves.toolpaths.operations) {
       if (o.operation !== "shelfpin") continue;
-      for (const m of o.moves) if (m.t === "feed" && m.z < 15) m.x += 3;
+      for (const m of o.moves) if (m.t === "feed" && m.z < 15) m.y += 3;
     }
     writeFileSync(jobPath, JSON.stringify(cutMoves));
     const simCut = simVerifyEnvelope(out) as Obj;
@@ -553,7 +553,7 @@ describe("shelf pin e2e", () => {
       { tool_dia_mm: 6.35 },
       { pitch_mm: 30 },
       { edge_distance_mm: 99 },
-      { centres_mm: [[37, 42], [37, 74], [37, 106], [37, 140]] },
+      { centres_mm: [[42, 37], [74, 37], [106, 37], [140, 37]] },
       {
         fit: {
           pin_dia_mm: 4.8, pin_length_mm: 10,

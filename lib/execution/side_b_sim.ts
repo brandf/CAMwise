@@ -379,6 +379,17 @@ function mirrorCamlockBack(
   };
 }
 
+function mirrorShelfpinBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["shelfpin"] {
+  if (!l.shelfpin) return l.shelfpin;
+  return {
+    ...l.shelfpin,
+    centres_mm: l.shelfpin.centres_mm.map(([x, y]) =>
+      mirrorPoint(sheet, x, y)),
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1526,6 +1537,7 @@ function verifySideBSimFrame(
           pocketscrew: mirrorPocketScrewBack(l, sheet),
           hingecup: mirrorHingecupBack(l, sheet),
           camlock: mirrorCamlockBack(l, sheet),
+          shelfpin: mirrorShelfpinBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1568,6 +1580,7 @@ function verifySideBSimFrame(
           pocketscrew: mirrorPocketScrewBack(l, sheet),
           hingecup: mirrorHingecupBack(l, sheet),
           camlock: mirrorCamlockBack(l, sheet),
+          shelfpin: mirrorShelfpinBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

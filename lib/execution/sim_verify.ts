@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -3149,6 +3149,97 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.seat
                 ? `; cam seat dia clearance ${rec.seat.dia_clearance_mm} mm depth clearance ${rec.seat.depth_clearance_mm} mm bolt dia diff ${rec.seat.bolt_dia_diff_mm} mm measured against recorded cam lock D${rec.seat.cam_dia_mm} depth ${rec.seat.cam_depth_mm} mm`
                 : "; cam seat unmeasured");
+          }
+        } else if (op === "shelfpin") {
+          // Flown shelf-pin row (v428shelfpin): the
+          // intended hole discs are declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded tool is
+          // checked against the toolpaths, floor probes
+          // at each centre must read cleared to the hole
+          // floor, and probes just outside each wall
+          // must still read the opening face. A
+          // missing/hostile record or wrong tool
+          // (ball-nose substituted) fails by name.
+          const rec = jl.shelfpin;
+          const spEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = spEntry ? tools.get(spEntry.tool_id) : undefined;
+          if (jl.shelfpin_hostile || !rec) {
+            fail("shelfpin_record_missing",
+              `shelfpin layer ${jl.layer}: ${jl.shelfpin_hostile ?? "no usable est.shelfpin record"} — refusing to declare a guessed shelf-pin row; re-plan from the STEP`);
+          } else if (!spEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("shelfpin_tool_mismatch",
+              `layer ${jl.layer} shelfpin record names a tool dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = spEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            for (const [cx, cy] of rec.centres_mm) {
+              const h = heightAt(grid, cx, cy);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${cx.toFixed(2)},${cy.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+              for (const [fx, fy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
+                const p = {
+                  x: cx + fx * (rec.hole_dia_mm / 2 + 1),
+                  y: cy + fy * (rec.hole_dia_mm / 2 + 1),
+                };
+                const wh = heightAt(grid, p.x, p.y);
+                res.probes++;
+                if (wh < zOpening - tol) {
+                  res.failed++;
+                  if (zOpening - wh > res.worst_mm) res.worst_mm = zOpening - wh;
+                  if (process.env.SIM_VERIFY_DEBUG) {
+                    console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${wh.toFixed(2)}`);
+                  }
+                }
+              }
+            }
+            // Intended floor F: the hole floors inside
+            // the declared discs (exactly the validated
+            // record, never the moves) — a plunge
+            // cutting the wall reads gouge against it.
+            {
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const minX = Math.min(...rec.centres_mm.map(([x]) => x));
+              const maxX = Math.max(...rec.centres_mm.map(([x]) => x));
+              const minY = Math.min(...rec.centres_mm.map(([, y]) => y));
+              const maxY = Math.max(...rec.centres_mm.map(([, y]) => y));
+              const i0 = Math.max(0, Math.floor(
+                (minX - rec.hole_dia_mm / 2 - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + rec.hole_dia_mm / 2 + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - rec.hole_dia_mm / 2 - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + rec.hole_dia_mm / 2 + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!shelfpinVoidContainsMm(rec, gx, gy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zFloor < F[idx]!) F[idx] = zFloor;
+                }
+              }
+            }
+            res.note =
+              `shelfpin: ${rec.centres_mm.length} holes dia ${rec.hole_dia_mm} mm ` +
+              `depth ${rec.depth_mm} mm pitch ${rec.pitch_mm} mm ` +
+              `pitch dev ${rec.pitch_dev_mm} mm straightness ${rec.straightness_mm} mm ` +
+              `edge distance ${rec.edge_distance_mm} mm declared exactly from the ` +
+              `validated record; floor/wall surfaces preserved in sim stock` +
+              (rec.fit
+                ? `; pin fit dia clearance ${rec.fit.dia_clearance_mm} mm depth clearance ${rec.fit.depth_clearance_mm} mm measured against recorded pin D${rec.fit.pin_dia_mm} length ${rec.fit.pin_length_mm} mm`
+                : "; pin fit unmeasured");
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended
