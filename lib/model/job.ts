@@ -37,6 +37,7 @@ import type { FlutingGrooveRecord } from "./fluting_groove.ts";
 import type { DadoGrooveRecord } from "./dado_groove.ts";
 import type { MortiseEdgeRecord } from "./mortise_edge.ts";
 import type { TenonEdgeRecord } from "./tenon_edge.ts";
+import type { BiscuitSlotRecord } from "./biscuit_slot.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -360,7 +361,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -2907,8 +2908,8 @@ export interface LayerEstimate {
   dado?: DadoGrooveRecord;
   /** Modeled closed mortise (v428mortiseedge):
    * present only on a MORTISE layer the opt-in
-   * classifier emitted — measured length/width/depth,
-   * corner radius, mating tenon clearances (when
+   * classifier emitted — measured span/width/depth/size class,
+   * corner radius, biscuit clearances (when
    * measured) and the recorded config/crib endmill dia
    * (never invented); a bottom record carries
    * edge="bottom" + opening_z_mm and flies only
@@ -2927,6 +2928,17 @@ export interface LayerEstimate {
    * rectangle outline; centres are the cheek centres.
    * Absent elsewhere. */
   tenon?: TenonEdgeRecord;
+  /** Modeled biscuit slot (v428biscuitslot):
+   * present only on a BISCUIT layer the opt-in
+   * classifier emitted — measured length/width/depth,
+   * corner radius, mating tenon clearances (when
+   * measured) and the recorded config/crib endmill dia
+   * (never invented); a bottom record carries
+   * edge="bottom" + opening_z_mm and flies only
+   * side-B. The layer loops are the biscuit slot rectangle
+   * outline; centres are the slot centres. Absent
+   * elsewhere. */
+  biscuit?: BiscuitSlotRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

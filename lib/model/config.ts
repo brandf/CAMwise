@@ -327,8 +327,8 @@ export interface DadoFlyConfig {
 
 /** Modeled closed mortise fly (v428mortiseedge):
  * opt-in only — absent/false = prior classification
- * byte-identical (the closed blind socket reads as a
- * generic pocket / second-side pocket, mating tenon
+ * byte-identical (the shallow wide slot reads as a
+ * generic pocket / second-side pocket, biscuit
  * clearance unmeasured). fly=true asks the classifier
  * to measure the modeled mortise (length/width/depth/
  * floor/walls/corner radius, face) from the solid and
@@ -339,10 +339,10 @@ export interface DadoFlyConfig {
  * pass, smaller = contour + multi-passes. Optional
  * tenon_thickness_mm + tenon_width_mm +
  * tenon_length_mm (all three together) record the
- * mating tenon so thickness/width/depth clearances
+ * biscuit so span/width/depth clearances
  * are measured; absent, clearance is measured only
- * against an exactly-one mating tenon part in the
- * job, else named unmeasured. Tool/tenon data is
+ * against an exactly-one mating slot in the
+ * job, else named unmeasured. Tool/biscuit data is
  * NEVER invented; interference/bottoming / no
  * matching tool names mortise_not_flown and census
  * artifacts stand. */
@@ -352,6 +352,35 @@ export interface MortiseFlyConfig {
   tenon_thickness_mm?: number;
   tenon_width_mm?: number;
   tenon_length_mm?: number;
+}
+/** Modeled biscuit slot fly (v428biscuitslot):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the closed blind socket reads as a
+ * generic pocket / second-side pocket, mating tenon
+ * clearance unmeasured). fly=true asks the classifier
+ * to measure the modeled biscuit slot (span/width/depth/
+ * size class/
+ * floor/walls/corner radius, face) from the solid and
+ * fly it before profile with a recorded endmill no
+ * wider than the slot: name it here (dia_mm) or
+ * record endmills in the tool crib (largest no wider
+ * than the slot); exact-width = one centreline
+ * pass, smaller = contour + multi-passes. Optional
+ * biscuit_width_mm + biscuit_length_mm +
+ * biscuit_thickness_mm (all three together) record the
+ * mating tenon so thickness/width/depth clearances
+ * are measured; absent, clearance is measured only
+ * against an exactly-one mating tenon part in the
+ * job, else named unmeasured. Tool/tenon data is
+ * NEVER invented; interference/bottoming / no
+ * matching tool names biscuit_not_flown and census
+ * artifacts stand. */
+export interface BiscuitFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  biscuit_width_mm?: number;
+  biscuit_length_mm?: number;
+  biscuit_thickness_mm?: number;
 }
 
 /** Modeled tenon fly (v428tenonedge): opt-in only —
@@ -1099,6 +1128,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies each
    * cheek with a config/crib endmill. */
   tenon?: TenonFlyConfig | false;
+  /** Modeled closed biscuit fly opt-in
+   * (v428biscuitslot): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib endmill. */
+  biscuit?: BiscuitFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1438,6 +1472,10 @@ export interface RunConfig {
    * byte-identical; {fly:true} measures + flies each
    * cheek with a config/crib endmill. */
   tenon?: TenonFlyConfig | false;
+  /** Modeled closed biscuit fly opt-in
+   * (v428biscuitslot), same shape as
+   * Preferences.biscuit. */
+  biscuit?: BiscuitFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1638,6 +1676,11 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   tenon_fly?: TenonFlyConfig;
+  /** Modeled closed biscuit fly (v428biscuitslot):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  biscuit_fly?: BiscuitFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

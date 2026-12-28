@@ -300,7 +300,7 @@ describe("biscuit detection (v428biscuitslot)", () => {
       tools: [
         { id: "EM6.35", kind: "endmill", dia_mm: 6.35, native_label: "1/4in" },
         { id: "EM12.70", kind: "endmill", dia_mm: 12.7, native_label: "1/2in" },
-        { id: "EM25.40", kind: "endmill", dia_mm: 25.4, native_label: "1in" },
+        { id: "EM25.40", kind: "endmill", dia_mm: 25.4, native_label: "25.4mm" },
       ],
     });
     const { man } = await classify(

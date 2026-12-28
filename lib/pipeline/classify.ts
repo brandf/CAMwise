@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -339,6 +339,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config tenon in classifySolids. */
   tenonFly?: TenonFlyConfig | null;
+  /** Modeled closed biscuit fly (v428biscuitslot):
+   * the opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved from
+   * config biscuit in classifySolids. */
+  biscuitFly?: BiscuitFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15734,6 +15739,24 @@ async function classifySolid(
           `groove — remedy: record mortise.fly with a ` +
           `recorded endmill/tenon, or hand-cut the mortise`;
       }
+      // Shallow wide closed slot = biscuit territory
+      // (v428biscuitslot), never a housing groove: both
+      // end walls, span 35..75, width 10..28, span
+      // <= 4x width, depth 2.5..7 and < 0.5x width.
+      // With biscuit.fly on the biscuit classifier owns
+      // it silently here; dado alone names the territory
+      // + remedy instead of misclaiming shelf clearance.
+      if (startForm === "stopped" && endForm === "stopped" &&
+          span >= 35 && span <= 75 && width >= 10 && width <= 28 &&
+          span <= 4 * width && depth >= 2.5 && depth <= 7 &&
+          depth < 0.5 * width) {
+        if (opts.biscuitFly?.fly) continue;
+        cand.refusal =
+          `shallow wide closed slot: this stopped groove is a ` +
+          `biscuit/loose-tenon slot, not a dado housing ` +
+          `groove — remedy: record biscuit.fly with a ` +
+          `recorded endmill/biscuit, or hand-cut the slot`;
+      }
       if (!startForm || !endForm) {
         cand.refusal =
           `partial groove: the ${!startForm ? "start" : "end"} ` +
@@ -16493,6 +16516,491 @@ async function classifySolid(
               `or an exactly-one mating tenon part)`) +
           (cand.edge === "bottom"
             ? `; bottom mortise flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
+  // ---- modeled biscuit/loose-tenon slot
+  // (v428biscuitslot): opt-in only (config
+  // biscuit.fly=true; default off byte-identical). A
+  // biscuit slot is a closed rectangular shallow wide
+  // blind slot (flat floor, four full-height vertical
+  // walls, stopped all sides) seating a biscuit flat
+  // in the face. Census reads it as a generic POCKET
+  // (top) or second-side pocket flag (bottom), span/
+  // width/depth/size class and biscuit clearance
+  // unnamed — here span/width/depth/floor/walls/size
+  // class/face are MEASURED from the solid faces and
+  // flown before profile only with a recorded
+  // config/crib endmill no wider than the slot
+  // (exact-width single pass or smaller-bit contour +
+  // multi-passes; tool/biscuit data never invented,
+  // ball-nose/wider refused). Biscuit clearance is
+  // measured against recorded biscuit dims (config)
+  // or, in classifySolids, an exactly-one mating slot;
+  // else named unmeasured. A bottom slot flies only
+  // side-B in a ready flip. No tool / tool wider than
+  // slot / biscuit interference or bottoming / merged
+  // or partial slot / neighbour or profile-edge land
+  // are named biscuit_not_flown / biscuit_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. Span 35..75, width 10..28,
+  // span 1.8..4x width, depth 2.5..7 and < 0.5x width
+  // distinguishes it from a mortise (deep socket), a
+  // dado (housing groove), a keyhole (entry + undercut)
+  // and a plain pocket (outside the size class): those
+  // keep their ownership, never double-flown.
+  interface BiscuitDetection {
+    layerName: string;
+    record: BiscuitSlotRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const biscuitDetections: BiscuitDetection[] = [];
+  if (opts.biscuitFly?.fly) {
+    const bsCfg = opts.biscuitFly;
+    const bsTol = 0.06;
+    const bsRemedy =
+      "remedy: record an endmill no wider than the slot " +
+      "(config biscuit.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the biscuit dims " +
+      "(biscuit.biscuit_length_mm/biscuit_width_mm/" +
+      "biscuit_thickness_mm), remodel the slot/biscuit, " +
+      "or hand-cut the biscuit slot after the CNC cut";
+    interface BiscuitCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      ux: number; uy: number; vx: number; vy: number;
+      width: number; span: number; depth: number;
+      floorZ: number; openingZ: number;
+      start: [number, number]; end: [number, number];
+      corners: Pt[];
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const bsCands: BiscuitCand[] = [];
+    const bsProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const floorSegs = wireSegments(kernel, f.outer);
+      if (floorSegs.length !== 4 ||
+          floorSegs.some((s) => s.kind !== "line")) continue;
+      const pts: Pt[] = floorSegs.map(
+        (s) => (s as { p1: Pt }).p1);
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+      const corners = [...pts].sort((a, b) =>
+        Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+      const edges = corners.map((p, i) => {
+        const q = corners[(i + 1) % 4]!;
+        return Math.hypot(q.x - p.x, q.y - p.y);
+      });
+      const width = Math.min(...edges);
+      const span = Math.max(...edges);
+      if (!(width >= 10 && width <= 28)) continue;
+      if (span < 35 || span > 75) continue;
+      if (span < 1.8 * width || span > 4 * width) continue;
+      if (Math.abs(edges[0]! - edges[2]!) > 0.1 ||
+          Math.abs(edges[1]! - edges[3]!) > 0.1) continue;
+      const top = f.normal.z > 0;
+      const depth = top ? zmax - f.z : f.z - zmin;
+      if (!(depth >= 2.5 && depth <= 7) || depth >= 0.5 * width ||
+          depth >= (zmax - zmin) - 0.05) continue;
+      if (!f.inners.length &&
+          Math.abs(f.area - width * span) >
+            Math.max(0.05, width * span * 0.002)) continue;
+      const longIdx = edges.indexOf(span);
+      const p0 = corners[longIdx]!;
+      const p1 = corners[(longIdx + 1) % 4]!;
+      let ux = (p1.x - p0.x) / span, uy = (p1.y - p0.y) / span;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) {
+        ux = -ux; uy = -uy;
+      }
+      const vx = -uy, vy = ux;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height vertical walls on ALL FOUR sides:
+      // the closed-slot proof. A missing/partial/
+      // slanted wall belongs to a dado, bridle, tslot
+      // or dovetail — skipped silently unless the wall
+      // is present but partial-height (stepped slot),
+      // which is ambiguous and named.
+      const wallState = (
+        axis: "side" | "end", sign: number,
+      ): "full" | "partial" | "none" => {
+        let partial = false;
+        for (const w of faces) {
+          if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) continue;
+          const across = (w.center.x - cx) * vx + (w.center.y - cy) * vy;
+          const along = (w.center.x - cx) * ux + (w.center.y - cy) * uy;
+          if (axis === "side") {
+            if (Math.abs(across - sign * width / 2) > bsTol) continue;
+            if (Math.abs(along) > span / 2) continue;
+            if (w.normal.x * -sign * vx + w.normal.y * -sign * vy < 0.99) {
+              continue;
+            }
+          } else {
+            if (Math.abs(along - sign * span / 2) > bsTol) continue;
+            if (Math.abs(across) > width / 2) continue;
+            if (w.normal.x * -sign * ux + w.normal.y * -sign * uy < 0.99) {
+              continue;
+            }
+          }
+          if (w.bbox.zmin < zLo - bsTol || w.bbox.zmax > zHi + bsTol) {
+            continue;
+          }
+          const wpts = [
+            { x: w.bbox.xmin, y: w.bbox.ymin },
+            { x: w.bbox.xmin, y: w.bbox.ymax },
+            { x: w.bbox.xmax, y: w.bbox.ymin },
+            { x: w.bbox.xmax, y: w.bbox.ymax },
+          ];
+          const proj = wpts.map((q) => axis === "side"
+            ? (q.x - cx) * ux + (q.y - cy) * uy
+            : (q.x - cx) * vx + (q.y - cy) * vy);
+          const extent = Math.max(...proj) - Math.min(...proj);
+          const want = axis === "side" ? span : width;
+          if (Math.abs(w.bbox.zmin - zLo) <= bsTol &&
+              Math.abs(w.bbox.zmax - zHi) <= bsTol &&
+              extent >= want - 0.1) return "full";
+          if (extent >= want * 0.5) partial = true;
+        }
+        return partial ? "partial" : "none";
+      };
+      const states = [
+        wallState("side", 1), wallState("side", -1),
+        wallState("end", 1), wallState("end", -1),
+      ];
+      if (states.some((s) => s === "none")) continue;
+      const cand: BiscuitCand = {
+        edge: top ? "top" : "bottom",
+        cx, cy, ux, uy, vx, vy,
+        width: pyRound(width, 3), span: pyRound(span, 3),
+        depth: pyRound(depth, 3),
+        floorZ: f.z, openingZ,
+        start: [
+          pyRound(cx - ux * span / 2, 3) + 0,
+          pyRound(cy - uy * span / 2, 3) + 0,
+        ],
+        end: [
+          pyRound(cx + ux * span / 2, 3) + 0,
+          pyRound(cy + uy * span / 2, 3) + 0,
+        ],
+        corners,
+      };
+      if (f.inners.length) {
+        cand.refusal =
+          `partial slot: the biscuit slot floor carries ` +
+          `${f.inners.length} inner wire(s) (a hole/step ` +
+          `through the floor) — ambiguous biscuit slot, no ` +
+          `biscuit layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (states.some((s) => s === "partial")) {
+        cand.refusal =
+          `partial stepped slot: a biscuit slot wall is ` +
+          `partial-height (the slot floor steps along ` +
+          `its span) — ambiguous biscuit slot, no biscuit ` +
+          `layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      }
+      bsCands.push(cand);
+    }
+    // Partial stepped slot: aligned candidates (same
+    // centreline/width/face) abutting along the length
+    // with different depths are one stepped slot, not
+    // two biscuits — ambiguous, both refused.
+    for (const a of bsCands) {
+      for (const b of bsCands) {
+        if (a === b || a.edge !== b.edge || a.refusal) continue;
+        const across = Math.abs(
+          (b.cx - a.cx) * a.vx + (b.cy - a.cy) * a.vy);
+        const alongGap = Math.abs(
+          (b.cx - a.cx) * a.ux + (b.cy - a.cy) * a.uy) -
+          (a.span + b.span) / 2;
+        if (across <= bsTol && Math.abs(a.width - b.width) <= bsTol &&
+            Math.abs(alongGap) <= 0.15 &&
+            Math.abs(a.depth - b.depth) > bsTol) {
+          a.refusal =
+            `partial stepped slot: aligned slot segments ` +
+            `depth ${fmt(a.depth)} mm and ${fmt(b.depth)} mm ` +
+            `abut along the span — one stepped biscuit slot, not ` +
+            `two; ambiguous, no biscuit layer proposed ` +
+            `(named, not guessed)`;
+          a.ambiguous = true;
+        }
+      }
+    }
+    for (const cand of bsCands) {
+      const measured =
+        `${cand.edge} biscuit slot (${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) span ${fmt(cand.span)} mm ` +
+        `width ${fmt(cand.width)} mm depth ${fmt(cand.depth)} mm ` +
+        `size class ${biscuitSizeClass(cand.span)} ` +
+        `floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "biscuit_ambiguous" : "biscuit_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${bsRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour biscuit slot candidate.
+      const rectDist = (o: BiscuitCand): number => {
+        const probe = (c: BiscuitCand): Pt[] => [
+          ...c.corners, { x: c.cx, y: c.cy },
+          { x: c.start[0], y: c.start[1] },
+          { x: c.end[0], y: c.end[1] },
+        ];
+        const toRect = (c: BiscuitCand, p: Pt): number => {
+          const along = (p.x - c.cx) * c.ux + (p.y - c.cy) * c.uy;
+          const across = (p.x - c.cx) * c.vx + (p.y - c.cy) * c.vy;
+          return Math.hypot(
+            Math.max(0, Math.abs(along) - c.span / 2),
+            Math.max(0, Math.abs(across) - c.width / 2),
+          );
+        };
+        return Math.min(
+          ...probe(cand).map((p) => toRect(o, p)),
+          ...probe(o).map((p) => toRect(cand, p)),
+        );
+      };
+      const merged = bsCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        rectDist(o) < BISCUIT_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged slots: land to the neighbour biscuit slot ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${BISCUIT_MIN_LAND_MM} mm minimum — the passes ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the biscuit.
+      let bsTool: { dia: number; source: string } | null = null;
+      if (bsCfg.dia_mm !== undefined) {
+        bsTool = { dia: bsCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.width + BISCUIT_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          bsTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!bsTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the slot: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded biscuit: clearances measured, or
+      // interference/bottoming refused by name.
+      let mating: BiscuitSlotRecord["mating"];
+      if (bsCfg.biscuit_length_mm !== undefined &&
+          bsCfg.biscuit_width_mm !== undefined &&
+          bsCfg.biscuit_thickness_mm !== undefined) {
+        const blen = bsCfg.biscuit_length_mm;
+        const bwid = bsCfg.biscuit_width_mm;
+        const bthick = bsCfg.biscuit_thickness_mm;
+        const clearances: [string, number][] = [
+          ["span", cand.span - blen],
+          ["width", cand.width - bwid],
+          ["depth (bottoming)", cand.depth - bthick],
+        ];
+        const bad = clearances.find(
+          ([, c]) => c <= BISCUIT_MATCH_TOL_MM);
+        if (bad) {
+          notFlown(
+            `mating interference${bad[0].includes("depth") ? "/bottoming" : ""}: ` +
+              `recorded biscuit ${fmt(blen)}x${fmt(bwid)}x${fmt(bthick)} mm ` +
+              `does not seat in the measured biscuit slot ` +
+              `${fmt(cand.span)}x${fmt(cand.width)}x${fmt(cand.depth)} mm ` +
+              `(${bad[0]} clearance ${fmt(bad[1])} mm) — the biscuit ` +
+              `would not seat in the slot`,
+          );
+          continue;
+        }
+        mating = {
+          biscuit_length_mm: blen,
+          biscuit_width_mm: bwid,
+          biscuit_thickness_mm: bthick,
+          span_clearance_mm: pyRound(cand.span - blen, 3),
+          width_clearance_mm: pyRound(cand.width - bwid, 3),
+          depth_clearance_mm: pyRound(cand.depth - bthick, 3),
+          source: "recorded",
+        };
+      }
+      const record: BiscuitSlotRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        span_mm: cand.span,
+        size_class: biscuitSizeClass(cand.span),
+        width_mm: cand.width,
+        depth_mm: cand.depth,
+        tool_dia_mm: bsTool.dia,
+        tool_source: bsTool.source,
+        corner_radius_mm: pyRound(bsTool.dia / 2, 3),
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(mating ? { mating } : {}),
+      };
+      const validated = validateBiscuitSlotRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        biscuitRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + BISCUIT_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the biscuit slot wall is below ` +
+            `${BISCUIT_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      if (profilePoly.length) {
+        // Wall land to the profile edge, sampled along
+        // the interior of all four walls.
+        let edgeClear = Infinity;
+        for (const sign of [1, -1]) {
+          for (let i = 1; i < 10; i++) {
+            const along = -cand.span / 2 + (cand.span * i) / 10;
+            edgeClear = Math.min(edgeClear, bsProfileDist(
+              cand.cx + cand.ux * along + cand.vx * sign * cand.width / 2,
+              cand.cy + cand.uy * along + cand.vy * sign * cand.width / 2,
+            ));
+            const across = -cand.width / 2 + (cand.width * i) / 10;
+            edgeClear = Math.min(edgeClear, bsProfileDist(
+              cand.cx + cand.ux * sign * cand.span / 2 + cand.vx * across,
+              cand.cy + cand.uy * sign * cand.span / 2 + cand.vy * across,
+            ));
+          }
+        }
+        if (edgeClear < BISCUIT_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge land ${fmt(edgeClear)} mm from the ` +
+              `biscuit wall is below ${BISCUIT_MIN_LAND_MM} mm — ` +
+              `the slot wall would break out of the part ` +
+              `edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Consume census artifacts: the generic pocket
+      // (top) / second-side pocket feature + flag
+      // (bottom) this slot explains.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (Math.abs(p.z - cand.floorZ) <= bsTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            p.suppressed = true;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= bsTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const bsBase =
+        `BISCUIT${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_L${fmt(cand.span)}_D${fmt(cand.depth)}`;
+      const bsSame = biscuitDetections.filter(
+        (d) => d.layerName === bsBase ||
+          d.layerName.startsWith(`${bsBase}_`)).length;
+      const layerName = bsSame === 0 ? bsBase : `${bsBase}_${bsSame + 1}`;
+      const poly = cand.corners;
+      biscuitDetections.push({
+        layerName, record,
+        segs: poly.map((p, i) => ({
+          kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+        })),
+        poly,
+        bbox: [
+          Math.min(...poly.map((p) => p.x)),
+          Math.min(...poly.map((p) => p.y)),
+          Math.max(...poly.map((p) => p.x)),
+          Math.max(...poly.map((p) => p.y)),
+        ],
+      });
+      const passes = biscuitPassOffsetsMm(record).length;
+      flags.push(
+        `biscuit_detected: ${layerName} ${measured} — flies ` +
+          (passes === 1
+            ? `a single exact-width centreline pass`
+            : `contour + ${passes} longitudinal passes`) +
+          ` at depth ${fmt(cand.depth)} mm with the recorded ` +
+          `endmill dia ${fmt(bsTool.dia)} mm from ${bsTool.source} ` +
+          `before the profile, floor/wall surfaces preserved` +
+          `; corners leave the tool-radius fillet ` +
+          `R${fmt(record.corner_radius_mm)} (square biscuit corner ` +
+          `needs relief or hand squaring)` +
+          (mating
+            ? `; biscuit clearance span ${fmt(mating.span_clearance_mm)} mm ` +
+              `width ${fmt(mating.width_clearance_mm)} mm depth ` +
+              `${fmt(mating.depth_clearance_mm)} mm measured against ` +
+              `recorded biscuit ${fmt(mating.biscuit_length_mm)}x` +
+              `${fmt(mating.biscuit_width_mm)}x${fmt(mating.biscuit_thickness_mm)} mm`
+            : `; biscuit clearance unmeasured in this part ` +
+              `(measured only against recorded biscuit dims ` +
+              `or an exactly-one mating slot)`) +
+          (cand.edge === "bottom"
+            ? `; bottom biscuit slot flies side-B in a ready flip ` +
               `setup, stripped + named without one, never side A`
             : ``),
       );
@@ -31525,6 +32033,15 @@ async function classifySolid(
         tenonVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Biscuit opening (v428biscuitslot): a top inner
+    // wire wholly within a flown biscuit rectangle is
+    // the slot opening, not a through slot.
+    if (biscuitDetections.length && poly.every((q) =>
+      biscuitDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        biscuitVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -31605,6 +32122,16 @@ async function classifySolid(
       tenonDetections.some((det) =>
         det.record.edge === "bottom" &&
         tenonVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom biscuit opening (v428biscuitslot): a
+    // bottom inner wire wholly within a flown bottom
+    // biscuit rectangle is the slot opening, never a
+    // recovered through cut.
+    if (biscuitDetections.length && poly.every((q) =>
+      biscuitDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        biscuitVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -38923,6 +39450,46 @@ async function classifySolid(
     );
   }
 
+  // Biscuit layers (v428biscuitslot): slot rectangle
+  // outline + slot centre; the generator flies the
+  // recorded endmill contour/passes at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each slot is its own
+  // layer (the record carries absolute end walls).
+  for (const det of biscuitDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "biscuit",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          biscuit: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -41021,6 +41588,7 @@ export async function classifySolids(
     dadoFly: opts.dadoFly ?? config.dado_fly ?? null,
     mortiseFly: opts.mortiseFly ?? config.mortise_fly ?? null,
     tenonFly: opts.tenonFly ?? config.tenon_fly ?? null,
+    biscuitFly: opts.biscuitFly ?? config.biscuit_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
@@ -41535,6 +42103,97 @@ export async function classifySolids(
           `— remodel the mortise larger/deeper or the tenon ` +
           `smaller; remedy: record tenon mortise dims for the ` +
           `true mating mortise or hand-fit the tenon after the CNC cut`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      }
+    }
+  }
+
+  // Biscuit mating slot (v428biscuitslot): clearance
+  // measured only where exactly-one other part carries
+  // a mating biscuit slot whose span/width/depth match
+  // this slot within 2 mm each (pair alignment
+  // clearances are the absolute differences). Two or
+  // more matching slots = clearance stays unmeasured
+  // (named in the detected flag); an exactly-one near
+  // slot that mismatches is named mismatch. A recorded
+  // biscuit (config) already measured clearance in the
+  // classifier and is never overridden.
+  for (let i = 0; i < partManifests.length; i++) {
+    for (const layer of partManifests[i]!.layers) {
+      if (layer.operation !== "biscuit" || !layer.est.biscuit) continue;
+      const rec = layer.est.biscuit;
+      if (rec.mating) continue;
+      type SlotFit = {
+        j: number; name: string;
+        span: number; width: number; depth: number;
+        bad: number;
+      };
+      const fits: SlotFit[] = [];
+      for (let j = 0; j < partManifests.length; j++) {
+        if (j === i) continue;
+        for (const other of partManifests[j]!.layers) {
+          if (other.operation !== "biscuit" || !other.est.biscuit) continue;
+          const o = other.est.biscuit;
+          const diffs = [
+            Math.abs(rec.span_mm - o.span_mm),
+            Math.abs(rec.width_mm - o.width_mm),
+            Math.abs(rec.depth_mm - o.depth_mm),
+          ];
+          const bad = diffs.filter((x) => x > 2).length;
+          const near = diffs.every((x) => x <= 5);
+          if (!near) continue;
+          fits.push({
+            j, name: partInfos[j]!.name,
+            span: o.span_mm, width: o.width_mm, depth: o.depth_mm,
+            bad,
+          });
+        }
+      }
+      const seating = fits.filter((f) => f.bad === 0);
+      if (seating.length === 1) {
+        const fit = seating[0]!;
+        const mating = {
+          biscuit_length_mm: fit.span,
+          biscuit_width_mm: fit.width,
+          biscuit_thickness_mm: fit.depth,
+          span_clearance_mm:
+            Math.round(Math.abs(rec.span_mm - fit.span) * 1000) / 1000,
+          width_clearance_mm:
+            Math.round(Math.abs(rec.width_mm - fit.width) * 1000) / 1000,
+          depth_clearance_mm:
+            Math.round(Math.abs(rec.depth_mm - fit.depth) * 1000) / 1000,
+          source: "measured_mating_slot" as const,
+        };
+        rec.mating = mating;
+        for (const jl of jobLayers) {
+          if (jl.operation === "biscuit" && jl.est.biscuit &&
+              jl.layer.endsWith(layer.layer)) {
+            jl.est.biscuit.mating = mating;
+          }
+        }
+        const flag =
+          `biscuit_mating: ${layer.layer} mating clearance ` +
+          `span ${mating.span_clearance_mm.toFixed(2)} mm ` +
+          `width ${mating.width_clearance_mm.toFixed(2)} mm depth ` +
+          `${mating.depth_clearance_mm.toFixed(2)} mm measured against ` +
+          `exactly-one mating slot part ${fit.name} ` +
+          `(slot ${fit.span.toFixed(2)}x${fit.width.toFixed(2)}x` +
+          `${fit.depth.toFixed(2)} mm) — the pair matches as modeled ` +
+          `so the biscuit seats across both slots`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      } else if (seating.length === 0 && fits.length === 1) {
+        const fit = fits[0]!;
+        const flag =
+          `biscuit_mating: ${layer.layer} mating mismatch/interference: ` +
+          `exactly-one near mating slot part ${fit.name} ` +
+          `(slot ${fit.span.toFixed(2)}x${fit.width.toFixed(2)}x` +
+          `${fit.depth.toFixed(2)} mm) does not match the ` +
+          `measured biscuit slot ${rec.span_mm.toFixed(2)}x` +
+          `${rec.width_mm.toFixed(2)}x${rec.depth_mm.toFixed(2)} mm ` +
+          `— remodel the pair to match; remedy: record biscuit ` +
+          `dims for the true biscuit or hand-fit after the CNC cut`;
         partManifests[i]!.flags.push(flag);
         jobFlags.push(flag);
       }
