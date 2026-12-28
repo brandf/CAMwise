@@ -88,6 +88,35 @@
 // narrow/no-tool named; flag-off no roundover layer;
 // pocket-top control in topPlusFloor classify leg.
 //
+// v428fullpassh1real census (Dec 27 full pass, base
+// v4 5d056f2a): e2e leg below red, sim stock_oopsie
+// 27.7 mm3 over 23136 columns max depth 1.30 mm,
+// worst cluster at the island centre (50,30), extra
+// 3.1 mm3 floor-fillet scallop decomposed. Isolation:
+// dropping island/floor roundover ops, pocket D2,
+// profile, or pocket D6 finish ops leaves the oopsie
+// byte-identical — the flown pocket floor (z6) reads
+// against a raised design void floor. Root cause in
+// sim_validate pocket void: when the floor fillet is
+// flown via the pocket_floor roundover (bull-nose
+// record suppressed), rc falls to the scalar
+// filletLoAtCropped all-boundary surface, which raises
+// the void floor along the fillet arc around EVERY
+// mask boundary — including the sharp island base
+// (island-top fillet is at the top, base is sharp),
+// where the intended floor is flat z6. The
+// v428islandbasefillet bands form (arc only along
+// each flown ring's own boundary, sharp opposite
+// boundary flat) triggers only with an island_base
+// ring or a partial span, missing the floor-ring-only
+// + island case. Predicted ring: island perimeter
+// 40 mm x arc integral 0.86 mm2 ~= 34 mm3 before
+// boundary-excuse columns, matching 27.7. M2 fix:
+// bands form whenever a flown pocket_floor ring
+// supplies the arc; bull-nose scalar unchanged;
+// oopsie gate itself untouched (hostile lowered
+// pocket still fails stock_oopsie by name).
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/pocket_floor_fillet.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {

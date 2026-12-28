@@ -42,6 +42,29 @@
 // sheet 1 clean; pocket check-B extra unmasked per sheet;
 // single-sheet control carries no sheet_sim.
 //
+// v428fullpassh1real census (Dec 27 full pass, base
+// v4 5d056f2a): both multi-sheet legs here and in
+// sheet_side_b_sim_verify now refuse in guides with
+// guides_clamp_balance_insufficient — single-clamp
+// branch, NOT the rated-insufficient branch (fixture
+// clamp is unrated top_down). Decomposition: the
+// 130x85 fixture sheet admits exactly one clamp
+// clearing every keep-out, test-tt-clamp at (100,6);
+// best near-miss (95,6) sits 10.04 mm from the profile
+// outline vs 11.35 mm required (5 keep-out + 6.35
+// profile tool dia), 1.31 mm short, and the 30 mm
+// clamp separation blocks the remaining east-strip
+// candidates. That is the intended v428loopkeepout
+// (6380eddb) refusal, landed after this suite: the
+// fixture was under-clamped single-contact and guides
+// used to emit it warn-only. Fix is the fixture, per
+// the refusal's own remedy (larger material), never
+// weakening the keep-out/refusal: M2 enlarges the
+// multi-sheet material to 150x85 (layout 21.35 and the
+// superposition precondition unchanged, second part
+// still does not fit one sheet) and pins the original
+// 130x85 refusal by name below.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/sheet_sim_verify.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import {
@@ -250,6 +273,19 @@ describe("v428sheetsimsep per-sheet sim separation", () => {
     const p01 = body.validation.parts.find((p: Obj) => p.part === "P01_P01");
     expect(p01.extra_volume_mm3).toBeGreaterThan(0);
     expect(p01.verdict).toBe("fail");
+  }, 300_000);
+
+  test("hostile under-clamped sheet: original 130x85 refuses guides_clamp_balance_insufficient by name", async () => {
+    const out = join(mkdtempSync(join(SCRATCH, "sheetsim-hostile-")), "job");
+    await teardown.track(cmdPlan(ctx(), { step: drillStep, out, material: "130x85x12" }));
+    let err = "";
+    try {
+      await cmdGuides(ctx(), { job_dir: out });
+    } catch (e) {
+      err = `${(e as Obj).errorName ?? ""} ${(e as Error).message}`;
+    }
+    expect(err).toContain("guides_clamp_balance_insufficient");
+    expect(err).toContain("only one clamp position");
   }, 300_000);
 
   test("single-sheet control: no sheet_sim section, verify unchanged", async () => {
