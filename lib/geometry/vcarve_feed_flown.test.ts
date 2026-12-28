@@ -19,6 +19,9 @@
 // not the healed erosion contour.
 //
 // Run: bun test lib/geometry/vcarve_feed_flown.test.ts (pure).
+// v428fullpassh3env: explicit 60 s test timeouts — solo the
+// file runs 2.6 s, but bun's 5 s default tripped at 5.3 s
+// under full-pass contention; assertions unchanged.
 import { describe, test, expect } from "bun:test";
 import { vcarveContourTraversal, vcarveFlatStats } from "./offset.ts";
 import type { Loop, Seg } from "./loops.ts";
@@ -64,12 +67,12 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     const fallback = vcarveFlatStats(bump(5), 6, 0.5);
     expect(fallback.boundaryFeedMm).toBeCloseTo(153.822, 2);
     expect(fallback.feedMm).toBeCloseTo(2646.812, 2);
-  });
+  }, 60_000);
 
   test("two bumps r5, toolR 6: both gaps priced (delta 10.183)", () => {
     const s = vcarveFlatStats(twoBumps(5), 6, 0.5, { rasterInsetMm: 6 });
     expect(s.boundaryFeedMm).toBeCloseTo(225.217, 2);
-  });
+  }, 60_000);
 
   test("gapless controls byte-identical: bump r5 toolR 3 (d<r), rect", () => {
     // d<r: guarded contour continuous, flown == seg-sum 200.558;
@@ -80,7 +83,7 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
       .toBeCloseTo(181.707, 2);
     expect(vcarveFlatStats(rect, 6, 0.5, { rasterInsetMm: 6 }).boundaryFeedMm)
       .toBeCloseTo(152.0, 9);
-  });
+  }, 60_000);
 
   test("traversal: gapped line flies the chord to its end", () => {
     // Seg-sum 90 (40+20+10+20); flown 120 — the third seg is
@@ -89,7 +92,7 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     const t = vcarveContourTraversal(rect, [lobe], 1);
     expect(t.feedMm).toBeCloseTo(120, 9);
     expect(t.plunges).toBe(1);
-  });
+  }, 60_000);
 
   test("traversal: gapped arc flies the shifted-centre arc", () => {
     // Prev end (40,10), arc start (50,10): contourMoves emits
@@ -101,7 +104,7 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     // Continuous arc control: flown == seg-sum exactly.
     const cont: Seg[] = [line(10, 10, 50, 10), arc(50, 20, 10, -90 * D, 90 * D), line(50, 30, 10, 30), line(10, 30, 10, 10)];
     expect(vcarveContourTraversal(rect, [cont], 1).feedMm).toBeCloseTo(131.416, 2);
-  });
+  }, 60_000);
 
   test("traversal: closing gap is not flown, not priced", () => {
     // Last seg ends (10,20), first starts (10,10): contourMoves
@@ -109,7 +112,7 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     // the start), so feed is the seg-sum 110, no closing chord.
     const lobe: Seg[] = [line(10, 10, 50, 10), line(50, 10, 50, 30), line(50, 30, 10, 30), line(10, 30, 10, 20)];
     expect(vcarveContourTraversal(rect, [lobe], 1).feedMm).toBeCloseTo(110, 9);
-  });
+  }, 60_000);
 
   test("hostile: NaN propagates, negative-r gapped arc reads |r| flown", () => {
     const nan: Seg[] = [line(10, 10, NaN, 10), line(50, 10, 50, 30)];
@@ -121,5 +124,5 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     // seg-sum's negative arc term (58.584).
     const neg: Seg[] = [line(10, 10, 40, 10), arc(50, 20, -10, -90 * D, 90 * D), line(50, 30, 10, 30), line(10, 30, 10, 10)];
     expect(vcarveContourTraversal(rect, [neg], 1).feedMm).toBeCloseTo(149.699, 2);
-  });
+  }, 60_000);
 });

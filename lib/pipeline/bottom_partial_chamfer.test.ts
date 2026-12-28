@@ -78,7 +78,16 @@
 // chamfer layer/flag/op.
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/pipeline/bottom_partial_chamfer.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v428fullpassh3env): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg (bead_edge OOM-killed solo at 3869 MB in its
+// second e2e sim); force a full GC between tests so each
+// leg starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
+
 import {
   copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync,
   readFileSync, readdirSync, rmSync, writeFileSync,

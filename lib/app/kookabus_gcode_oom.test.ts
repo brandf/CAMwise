@@ -65,6 +65,29 @@
 // bounded-memory fix must meet. Move/op counts and
 // posted move counts pin byte-identical output shape.
 //
+// v428fullpassh3env: the fixture now plans at
+// clamp_margin_mm 20 (bench preferences value). At the
+// default margin 15 the fresh plan places one clamp
+// (465,6) and v428loopkeepout refuses guides
+// guides_clamp_balance_insufficient (near miss 13.42 mm
+// vs 14.53 mm keep-out; refusal remedy margin >= 17) —
+// reproduced solo Dec 28: plan rc=0, guides rc=1, so
+// toolpaths/gcode never ran. The refusal and the
+// margin-20 placement stay pinned by clamp_loop_keepout;
+// RSS bar and verified/round-trip assertions unchanged.
+// Stats pin decomposed (not a five-job pin): the
+// 452 ops / 1,506,900 moves / 188 MB job premise was
+// retired by v428em1cavityrest bulk+rest split of the
+// P02 cavity (EM1 whole-pocket 66,514 moves/level ->
+// bulk 18,714x10 + rest 1,665x20; stock_oopsie header
+// already records 462 ops / 334,366 moves). Measured
+// first-hand Dec 28 at BOTH margins 15 and 20:
+// 462 ops, 334,366 moves (rapid 9,076 feed 324,149
+// arc 1,141), job.json 42,508,811 B at margin 15,
+// toolpaths peak 371 MB. Exact-stats equality kept
+// at the decomposed values; size/posted floors set
+// below the measured job, RSS bar unchanged.
+//
 // Run: TMPDIR=~/workspace/tmp-scratch bun test
 //   lib/app/kookabus_gcode_oom.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
@@ -97,7 +120,7 @@ const stages: Record<string, Obj> = {};
 const stageRc: Record<string, number | null> = {};
 
 const CHILD = `
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const REPO = process.argv[2];
 const ROOT = process.argv[3];
@@ -134,7 +157,10 @@ for (const f of ["machine.json", "clamps.json"]) {
       join(REPO, "lib/pipeline/testdata/guides-fixture", f), dst);
   }
 }
-const ctx = { json: true, configPath: null,
+writeFileSync(join(ROOT, "config20.json"),
+  JSON.stringify({ clamp_margin_mm: 20 }));
+const ctx = { json: true,
+  configPath: join(ROOT, "config20.json"),
   home: join(ROOT, "home"), signal: null };
 const jobDir = join(ROOT, "job");
 try {
@@ -215,15 +241,15 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-  test("plan/guides/toolpaths controls: 452 ops, 1,506,900 moves, peaks under bar", () => {
+  test("plan/guides/toolpaths controls: 462 ops, 334,366 moves, peaks under bar", () => {
     expect(stageRc.plan).toBe(0);
     expect(stageRc.guides).toBe(0);
     expect(stageRc.toolpaths).toBe(0);
     expect(stages.toolpaths.stats).toEqual({
-      arc: 2101, feed: 1484471, moves: 1506900,
-      operations: 452, rapid: 20328,
+      arc: 1141, feed: 324149, moves: 334366,
+      operations: 462, rapid: 9076,
     });
-    expect(stages.toolpaths.files["job.json"]).toBeGreaterThan(150_000_000);
+    expect(stages.toolpaths.files["job.json"]).toBeGreaterThan(40_000_000);
     expect(stages.plan.peakRSS_MB).toBeLessThan(RSS_BAR_MB);
     expect(stages.guides.peakRSS_MB).toBeLessThan(RSS_BAR_MB);
     expect(stages.toolpaths.peakRSS_MB).toBeLessThan(RSS_BAR_MB);
@@ -239,7 +265,7 @@ afterAll(() => {
     expect(gcodes.every((g) => g.verified === true)).toBe(true);
     expect(stages.gcode.roundtrip.mismatched).toBe(0);
     expect(stages.gcode.roundtrip.verified).toBe(true);
-    expect(stages.gcode.posted.moves.total).toBeGreaterThan(1_500_000);
+    expect(stages.gcode.posted.moves.total).toBeGreaterThan(300_000);
     expect(stages.gcode.peakRSS_MB).toBeLessThan(RSS_BAR_MB);
   });
 });

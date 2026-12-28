@@ -51,7 +51,16 @@
 // clean, plug one-sided).
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/inlay_multisheet.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v428fullpassh3env): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg (bead_edge OOM-killed solo at 3869 MB in its
+// second e2e sim); force a full GC between tests so each
+// leg starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
+
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync,
   readFileSync, readdirSync, rmSync, writeFileSync,
@@ -273,7 +282,7 @@ describe("multi-sheet inlay e2e (210x110 material forces 2 female sheets)", () =
       expect(off.sheets).toEqual(female.sheets);
       expect(off.layout).toEqual(female.layout);
     },
-    900_000,
+    1_800_000, // v428fullpassh3env: e2e measured 1043s under sibling load (sim ok), 900s bar tripped
   );
 });
 
@@ -330,7 +339,7 @@ describe("flip inlay e2e (bottom pocket + inlay pair)", () => {
       expect(plugDone.gcode.every((g: Obj) => g.verified === true)).toBe(true);
       await expectSimClean("plug-flip", plugDir);
     },
-    900_000,
+    1_800_000, // v428fullpassh3env: e2e measured 1043s under sibling load (sim ok), 900s bar tripped
   );
 });
 

@@ -61,7 +61,16 @@
 // 1 mm deep named side_b_gouge.
 //
 // Run: bun test lib/app/kookabus_sideb_gouge.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v428fullpassh3env): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg (bead_edge OOM-killed solo at 3869 MB in its
+// second e2e sim); force a full GC between tests so each
+// leg starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
+
 import {
   copyFileSync,
   mkdirSync,

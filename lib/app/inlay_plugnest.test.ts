@@ -47,7 +47,16 @@
 // baseline reported (110x160 vs 110x180).
 //
 // Run: TMPDIR=~/workspace/tmp-scratch bun test lib/app/inlay_plugnest.test.ts
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, test, expect, beforeAll, afterAll, afterEach,
+} from "bun:test";
+// fullpass_h3_env_gc (v428fullpassh3env): e2e legs run
+// back to back in one bun process and peak RSS grows leg
+// over leg (bead_edge OOM-killed solo at 3869 MB in its
+// second e2e sim); force a full GC between tests so each
+// leg starts from a collected heap. Assertions unchanged.
+afterEach(() => { Bun.gc(true); });
+
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, writeFileSync,
@@ -252,7 +261,7 @@ describe("plug nesting e2e (wide+tall signs -> rotated true-shape plug sheet)", 
       expect(off.suggested_material).toEqual(female.suggested_material);
       expect(layerNames(off).some((n: string) => n.includes("_MALE"))).toBe(false);
     },
-    900_000,
+    1_800_000, // v428fullpassh3env: e2e measured 1043s under sibling load (sim ok), 900s bar tripped
   );
 });
 
