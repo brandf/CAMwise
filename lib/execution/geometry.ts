@@ -52,7 +52,7 @@ import {
 import type { Loop, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, DogboneReliefRecord, DogboneCensus, EngravingRecord } from "../geometry/index.ts";
 import { mirrorEngravingRecord, mirrorPartialChamferSpan, mirrorPartialRoundoverSpan, partialSpanContourError, validateFinishBoundary, validateFinishConstantScallop, validatePartialSpan, validatePartialRoundoverSpan, partialRoundoverContourError, validateDogboneCensus, validateDogboneRelief, dogboneCornerOnLoops, validateEngravingRecord } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
-import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord } from "../model/index.ts";
+import { bottomOutlineLoops, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pocketFloorPassCount, roundoverPassCount, roundoverRadiusBitPlacement, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, validateTslotGrooveRecord, validateDovetailGrooveRecord, validateFlutingGrooveRecord, validateOgeeEdgeRecord, validateCoveEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaMiterPairingProblem, cavettoMiterPairingProblem, validateCavettoEdgeRecord, validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointCornerPairingProblem } from "../model/index.ts";
 import type { BottomOutline, KeyholeSlotRecord, ThreadMillingRecord, TslotGrooveRecord, DovetailGrooveRecord, FlutingGrooveRecord, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, FlipRegistration, FlipSheetPlan, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord } from "../model/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 
@@ -2243,6 +2243,33 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
             checked.record.end_mm[1],
           ),
           normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+          // Corner records mirror with the span
+          // (v428fingerjointcorner).
+          ...(checked.record.corners ? {
+            corners: checked.record.corners.map((c) => {
+              const pStartM = mirrorPoint(
+                sheetPlan,
+                c.partner_start_mm[0], c.partner_start_mm[1]);
+              const pTipM = mirrorPoint(
+                sheetPlan,
+                c.partner_start_mm[0] + c.partner_normal_mm[0],
+                c.partner_start_mm[1] + c.partner_normal_mm[1]);
+              return {
+                ...c,
+                corner_mm: mirrorPoint(
+                  sheetPlan, c.corner_mm[0], c.corner_mm[1]),
+                seam_end_mm: mirrorPoint(
+                  sheetPlan, c.seam_end_mm[0], c.seam_end_mm[1]),
+                partner_start_mm: pStartM,
+                partner_end_mm: mirrorPoint(
+                  sheetPlan,
+                  c.partner_end_mm[0], c.partner_end_mm[1]),
+                partner_normal_mm: [
+                  pTipM[0] - pStartM[0], pTipM[1] - pStartM[1],
+                ] as [number, number],
+              };
+            }),
+          } : {}),
         };
       } else {
         fingerjointRec = checked.record;
@@ -2584,6 +2611,39 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
         l.tonguegroove_hostile =
           `tonguegroove_corner_unpaired: ${problem}`;
         delete l.tonguegroove;
+      }
+    }
+  }
+  // Fingerjoint corner pairing
+  // (v428fingerjointcorner): a corner record whose
+  // partner is missing/asymmetric/mismatched is
+  // hostile in the sim — the pair declares together
+  // or not at all, never a guessed one-sided corner.
+  {
+    const groups = new Map<string, typeof outLayers>();
+    for (const l of outLayers) {
+      if (l.operation !== "fingerjoint" || !l.fingerjoint) continue;
+      const key = `${l.part ?? ""}|${l.side ?? "A"}`;
+      groups.set(key, [...(groups.get(key) ?? []), l]);
+    }
+    for (const group of groups.values()) {
+      const problem = fingerjointCornerPairingProblem(
+        group.map((l) => l.fingerjoint!));
+      if (!problem) continue;
+      for (const l of group) {
+        if (!l.fingerjoint?.corners?.length &&
+            !group.some((o) => o.fingerjoint?.corners?.some((c) =>
+              Math.hypot(
+                c.partner_start_mm[0] - l.fingerjoint!.start_mm[0],
+                c.partner_start_mm[1] - l.fingerjoint!.start_mm[1]) <= 0.05 ||
+              Math.hypot(
+                c.partner_start_mm[0] - l.fingerjoint!.end_mm[0],
+                c.partner_start_mm[1] - l.fingerjoint!.end_mm[1]) <= 0.05))) {
+          continue;
+        }
+        l.fingerjoint_hostile =
+          `fingerjoint_corner_unpaired: ${problem}`;
+        delete l.fingerjoint;
       }
     }
   }

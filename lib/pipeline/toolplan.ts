@@ -95,7 +95,7 @@ import {
   type CavettoEdgeRecord,
   validateTonguegrooveEdgeRecord, tonguegrooveCornerPairingProblem,
   type TonguegrooveEdgeRecord,
-  validateFingerjointEdgeRecord,
+  validateFingerjointEdgeRecord, fingerjointCornerPairingProblem,
   type FingerjointEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
@@ -28720,6 +28720,26 @@ export function planTools(
     }
   }
 
+  // Adjacent corner pair (v428fingerjointcorner)
+  // is atomic in planning too: a missing/asymmetric/
+  // mismatched partner record is unplannable by name.
+  {
+    const byPart = new Map<string, FingerjointEdgeRecord[]>();
+    for (const L of layers) {
+      if (L.operation !== "fingerjoint") continue;
+      const checked = validateFingerjointEdgeRecord(L.est.fingerjoint);
+      if ("error" in checked) continue;
+      const key = L.part ?? "__single__";
+      byPart.set(key, [...(byPart.get(key) ?? []), checked.record]);
+    }
+    for (const recs of byPart.values()) {
+      const problem = fingerjointCornerPairingProblem(recs);
+      if (problem) {
+        return { plans: [], error: `fingerjoint corner pair unplannable: ${problem}` };
+      }
+    }
+  }
+
   // Fingerjoint layers (v428fingerjointedge): the
   // measured joint + recorded bit set are part of
   // the design — a layer naming no usable record is
@@ -29879,7 +29899,7 @@ export function planTools(
           assigned.push(entry(
             tool,
             "fingerjoint",
-            `Fingerjoint ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "pins" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "pins" ? "pin thickness" : "socket width"} ${pyFormatFixed(rec.band_width_mm, 2)} mm count ${rec.count} pitch ${pyFormatFixed(rec.pitch_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; fingerjoint bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved`,
+            `Fingerjoint ${rec.joint} edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, ${rec.joint === "pins" ? "protrusion" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "pins" ? "pin thickness" : "socket width"} ${pyFormatFixed(rec.band_width_mm, 2)} mm count ${rec.count} pitch ${pyFormatFixed(rec.pitch_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm face cheek/lip ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip cheek/lip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; fingerjoint bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} surface preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`fingerjoint|${li}|${tool.id}`, () => estFingerjoint(L, tool, st)),
           ));
         } else if (op === "roundover") {

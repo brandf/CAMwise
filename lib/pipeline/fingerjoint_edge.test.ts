@@ -454,7 +454,7 @@ describe("fingerjoint edge detection (v428fingerjointedge)", () => {
     expect(flagWith(man, "POCKET NOT FROM TOP")).toBeUndefined();
   }, 60_000);
 
-  test("hostile classify: no tool/mismatch/bearing/partial/adjacent/neighbour/interference/centre named, census stands", async () => {
+  test("hostile classify: no tool/mismatch/bearing/partial/neighbour/interference/centre named, census stands (adjacent corner flies, v428fingerjointcorner)", async () => {
     const cases: [string, Obj, RegExp][] = [
       ["top", { fingerjoint: { fly: true } }, /tool|crib|fingerjoint bit/],
       ["top", { fingerjoint: { fly: true, ...BIT, pin_thickness_mm: 3 } }, /pin thickness|mismatch/],
@@ -467,7 +467,6 @@ describe("fingerjoint edge detection (v428fingerjointedge)", () => {
       ["top", { fingerjoint: { fly: true, ...BIT, pin_centre_offset_mm: 5 } }, /centre|mismatch/],
       ["top", { fingerjoint: { fly: true, ...BIT, dia_mm: 16 } }, /dia|bearing|width/],
       ["partial", FLY, /partial|step|termination|span/],
-      ["adjacent", FLY, /adjacent|corner|neighbour/],
       ["neighbourHole", FLY, /neighbour|hole|clearance/],
       ["interference", { fingerjoint: { fly: true, ...BIT, socket_width_mm: 3.8 } }, /interference|clearance|mate|mating/],
       ["centreMismatch", { fingerjoint: { fly: true, ...BIT, socket_centre_offset_mm: 6.5 } }, /centre|mismatch|clearance|mate|mating/],

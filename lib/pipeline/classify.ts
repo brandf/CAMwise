@@ -157,7 +157,7 @@ import type {
   OrientationChoiceRecord,
 } from "../model/index.ts";
 import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, FingerjointCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -22420,9 +22420,17 @@ async function classifySolid(
   // never invented, tonguegroove/scotia/cove/bead/
   // astragal/thumbnail/ovolo/ogee/roundover/core-box
   // bits never silently substituted). A bottom
-  // joint flies only side-B in a ready flip. No
+  // joint flies only side-B in a ready flip.
+  // Adjacent perpendicular edges meeting at a
+  // corner fly as a corner joint
+  // (v428fingerjointcorner): spans extend to the
+  // shared corner only when band-face truncation
+  // offsets measure 0 or exactly the partner width,
+  // mixed pairs mate with measured clearance,
+  // same-joint pairs carry matching profiles, both
+  // passes meet at the corner. No
   // tool / profile mismatch / partial step span /
-  // adjacent perpendicular corner / neighbour
+  // non-perpendicular diagonal partner / neighbour
   // clearance / mating interference are named
   // fingerjoint_not_flown / fingerjoint_ambiguous
   // with the binding reason + remedy and the census
@@ -22472,155 +22480,502 @@ async function classifySolid(
       faceCheek: number; tipCheek: number;
       span: number; faceZ: number;
       faces: FaceRec[];
+      diagonal?: boolean;
+      faceAlong: [number, number][];
+      corners: {
+        partner: FjCand;
+        corner: [number, number];
+        endIdx: 0 | 1;
+      }[];
+      refusal?: string;
+      refusalAmbiguous?: boolean;
+      tool?: FingerjointBitRecord;
+      toolSource?: string;
     }
-    const fjCands: FjCand[] = [];
     // Horizontal planar faces strictly inside the
-    // thickness, grouped by footprint: a finger
-    // joint is >= 2 alternating bands whose faces
-    // share one footprint with its long side on the
-    // solid boundary. A single band pair is
-    // tongue-and-groove ownership, never claimed.
+    // thickness: one band is a pair (pin band
+    // material lo -Z / hi +Z, socket channel void
+    // lo +Z / hi -Z) whose wire polygons share one
+    // across extent and a wall-line edge on the
+    // solid boundary, with vertical wall + shoulder/
+    // socket-bottom planes measuring. Wire-measured,
+    // not bbox-identical (v428fingerjointcorner):
+    // at an adjacent corner the partner band
+    // truncates some band faces, so face extents
+    // differ at the corner end (mismatched-centre
+    // pairs vanished under identical-bbox grouping),
+    // and a diagonal partner's faces are rotated
+    // trapezoids whose wall edge measures the
+    // diagonal span so it refuses non-perpendicular
+    // by name. Same-band pairs along one wall merge
+    // (corner-square + strip), then >= 2 uniform
+    // bands on one wall form the candidate — a
+    // single band is tongue-and-groove ownership,
+    // never claimed here.
     const fjHoriz = faces.filter((f) =>
       f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
       f.center.z > zmin + fjTol && f.center.z < zmax - fjTol);
-    const fjGroups = new Map<string, FaceRec[]>();
-    for (const f of fjHoriz) {
-      const k = [f.bbox.xmin, f.bbox.xmax, f.bbox.ymin, f.bbox.ymax]
-        .map((v) => Math.round(v / fjTol)).join(",");
-      const g = fjGroups.get(k) ?? [];
-      g.push(f);
-      fjGroups.set(k, g);
+    interface FjWireEdge {
+      a: Pt; b: Pt; len: number; ux: number; uy: number;
     }
-    for (const group of fjGroups.values()) {
-      if (group.length < 4 || group.length % 2 !== 0) continue;
-      const sorted = [...group].sort((a, b) => a.center.z - b.center.z);
-      // Joint kind from alternating face normals:
-      // pins material bands (-,+,-,+...), socket
-      // channel bands (+,-,+,-...).
-      const isPins = sorted.every((f, i) =>
-        i % 2 === 0 ? f.normal.z < -0.9 : f.normal.z > 0.9);
-      const isSockets = sorted.every((f, i) =>
-        i % 2 === 0 ? f.normal.z > 0.9 : f.normal.z < -0.9);
-      if (!isPins && !isSockets) continue;
-      const joint = isPins ? "pins" as const : "sockets" as const;
-      const a = sorted[0]!.bbox;
-      const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
-      const span = Math.max(dx, dy), width = Math.min(dx, dy);
-      if (!(span >= 8) || !(width > 0.5)) continue;
-      const count = sorted.length / 2;
-      const bands: [number, number][] = [];
-      for (let i = 0; i < count; i++) {
-        bands.push([sorted[2 * i]!.center.z, sorted[2 * i + 1]!.center.z]);
-      }
-      const band = bands[0]![1] - bands[0]![0];
-      const pitch = count > 1
-        ? (bands[1]![0] + bands[1]![1] - bands[0]![0] - bands[0]![1]) / 2
-        : 0;
-      // Uniform band width + pitch (canonical finger
-      // bit form); non-uniform multi-band profiles
-      // are not claimed (census stands).
-      const uniform = bands.every(([lo, hi], i) =>
-        Math.abs(hi - lo - band) <= fjTol &&
-        (i === 0 || Math.abs(
-          (lo + hi) / 2 - (bands[i - 1]![0] + bands[i - 1]![1]) / 2 -
-          pitch) <= fjTol));
-      if (!uniform || !(band > 0.05) || !(pitch > band + 0.05)) continue;
-      const alongX = dx >= dy;
-      let normal: [number, number] | null = null;
-      let start: [number, number], end: [number, number];
-      let innerAcross: number;
-      if (alongX) {
-        if (Math.abs(a.ymin - bb.ymin) <= fjTol) {
-          normal = [0, -1]; innerAcross = a.ymax;
-          start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
-        } else if (Math.abs(a.ymax - bb.ymax) <= fjTol) {
-          normal = [0, 1]; innerAcross = a.ymin;
-          start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
-        } else continue;
-      } else {
-        if (Math.abs(a.xmin - bb.xmin) <= fjTol) {
-          normal = [-1, 0]; innerAcross = a.xmax;
-          start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
-        } else if (Math.abs(a.xmax - bb.xmax) <= fjTol) {
-          normal = [1, 0]; innerAcross = a.xmin;
-          start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
-        } else continue;
-      }
-      // Shoulder / socket-bottom vertical plane at
-      // the inner across line, overlapping the span.
-      const shoulder = faces.some((f) => {
-        if (f.kind !== "plane" || Math.abs(f.normal.z) > 0.1) {
-          return false;
+    const fjWireCache = new Map<FaceRec, {
+      edges: FjWireEdge[]; pts: Pt[];
+    }>();
+    const fjWire = (f: FaceRec): { edges: FjWireEdge[]; pts: Pt[] } => {
+      const hit = fjWireCache.get(f);
+      if (hit) return hit;
+      const edges: FjWireEdge[] = [];
+      const pts: Pt[] = [];
+      for (const e of wireEdgesOrdered(kernel, f.outer)) {
+        let a: Vec3, b: Vec3;
+        try {
+          [a, b] = edgeOrientedEnds(kernel, e);
+        } catch {
+          continue;
         }
-        const across = alongX ? f.center.y : f.center.x;
-        if (Math.abs(across - innerAcross) > fjTol) return false;
-        const fAlong0 = alongX ? f.bbox.xmin : f.bbox.ymin;
-        const fAlong1 = alongX ? f.bbox.xmax : f.bbox.ymax;
-        const sAlong0 = alongX ? a.xmin : a.ymin;
-        const sAlong1 = alongX ? a.xmax : a.ymax;
-        return fAlong0 < sAlong1 - fjTol && fAlong1 > sAlong0 + fjTol &&
-          f.bbox.zmax > zmin + fjTol && f.bbox.zmin < zmax - fjTol;
+        pts.push({ x: a.x, y: a.y }, { x: b.x, y: b.y });
+        let isLine = false;
+        try {
+          isLine = kernel.curveType(e) === "line";
+        } catch { /* chord only, not a direction */ }
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (isLine && len > 0.01) {
+          edges.push({
+            a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, len,
+            ux: (b.x - a.x) / len, uy: (b.y - a.y) / len,
+          });
+        }
+      }
+      const out = { edges, pts };
+      fjWireCache.set(f, out);
+      return out;
+    };
+    interface FjPair {
+      joint: "pins" | "sockets";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      width: number; band: number;
+      loZ: number; hiZ: number;
+      faces: FaceRec[];
+      faceAlong: [number, number][];
+      diagonal?: boolean;
+    }
+    const fjPairs: FjPair[] = [];
+    const fjSeen = new Set<string>();
+    for (const lo of fjHoriz) {
+      for (const hi of fjHoriz) {
+        if (hi.center.z <= lo.center.z + fjTol) continue;
+        const joint = lo.normal.z < -0.9 && hi.normal.z > 0.9
+          ? "pins" as const
+          : lo.normal.z > 0.9 && hi.normal.z < -0.9
+            ? "sockets" as const : null;
+        if (!joint) continue;
+        const loWire = fjWire(lo);
+        const hiWire = fjWire(hi);
+        if (!loWire.edges.length || !hiWire.edges.length) continue;
+        const dirs: [number, number][] = [];
+        for (const w of [loWire, hiWire]) {
+          const longest = w.edges.reduce(
+            (m, e) => e.len > m.len ? e : m, w.edges[0]!);
+          let [ux, uy] = [longest.ux, longest.uy];
+          if (ux < -0.01 || (Math.abs(ux) <= 0.01 && uy < 0)) {
+            ux = -ux; uy = -uy;
+          }
+          if (!dirs.some(([dx, dy]) =>
+            Math.abs(dx * ux + dy * uy) > 0.99)) {
+            dirs.push([ux, uy]);
+          }
+        }
+        for (const [ux, uy] of dirs) {
+          const vx = -uy, vy = ux;
+          const proj = (w: { pts: Pt[] }) => {
+            let a0 = Infinity, a1 = -Infinity;
+            let c0 = Infinity, c1 = -Infinity;
+            for (const q of w.pts) {
+              const a = q.x * ux + q.y * uy;
+              const c = q.x * vx + q.y * vy;
+              a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+              c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+            }
+            return { a0, a1, c0, c1 };
+          };
+          const lp = proj(loWire);
+          const hp = proj(hiWire);
+          const widthLo = lp.c1 - lp.c0;
+          const widthHi = hp.c1 - hp.c0;
+          if (Math.abs(widthLo - widthHi) > 0.15 ||
+              Math.abs(lp.c0 - hp.c0) > 0.15 ||
+              Math.abs(lp.c1 - hp.c1) > 0.15) continue;
+          const width = (widthLo + widthHi) / 2;
+          if (!(width > 0.5)) continue;
+          for (const wallAtMin of [true, false]) {
+            const wallAcross = wallAtMin ? lp.c0 : lp.c1;
+            const innerAcross = wallAtMin ? lp.c1 : lp.c0;
+            const s = wallAtMin ? 1 : -1;
+            const normal: [number, number] = [-s * vx, -s * vy];
+            const wallExtent = (
+              w: { edges: FjWireEdge[] },
+            ): [number, number] | null => {
+              let a0 = Infinity, a1 = -Infinity, total = 0;
+              for (const e of w.edges) {
+                if (Math.abs(e.ux * ux + e.uy * uy) < 0.99) continue;
+                const ca = e.a.x * vx + e.a.y * vy;
+                const cb = e.b.x * vx + e.b.y * vy;
+                if (Math.abs(ca - wallAcross) > 0.15 ||
+                    Math.abs(cb - wallAcross) > 0.15) continue;
+                total += e.len;
+                for (const q of [e.a, e.b]) {
+                  const a = q.x * ux + q.y * uy;
+                  a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+                }
+              }
+              return total >= 4 && a1 > a0 ? [a0, a1] : null;
+            };
+            const loWall = wallExtent(loWire);
+            const hiWall = wallExtent(hiWire);
+            if (!loWall || !hiWall) continue;
+            const overlap = Math.min(loWall[1], hiWall[1]) -
+              Math.max(loWall[0], hiWall[0]);
+            if (overlap < 8) continue;
+            const spanA0 = Math.min(loWall[0], hiWall[0]);
+            const spanA1 = Math.max(loWall[1], hiWall[1]);
+            if (!(spanA1 - spanA0 >= 8)) continue;
+            const areaOk = (
+              f: FaceRec, wall: [number, number],
+            ): boolean => {
+              const ratio = f.area /
+                Math.max((wall[1] - wall[0]) * width, 1e-9);
+              return ratio >= 0.8 && ratio <= 1.3;
+            };
+            if (!areaOk(lo, loWall) || !areaOk(hi, hiWall)) continue;
+            const vertPlane = (acrossLine: number): boolean =>
+              faces.some((f) => {
+                if (f.kind !== "plane" ||
+                    Math.abs(f.normal.z) > 0.1) return false;
+                if (f.normal.x * normal[0] +
+                    f.normal.y * normal[1] < 0.9) return false;
+                if (Math.abs(f.center.x * vx + f.center.y * vy -
+                    acrossLine) > 0.15) return false;
+                let f0 = Infinity, f1 = -Infinity;
+                for (const [px, py] of [
+                  [f.bbox.xmin, f.bbox.ymin],
+                  [f.bbox.xmin, f.bbox.ymax],
+                  [f.bbox.xmax, f.bbox.ymin],
+                  [f.bbox.xmax, f.bbox.ymax],
+                ] as const) {
+                  const a = px * ux + py * uy;
+                  f0 = Math.min(f0, a); f1 = Math.max(f1, a);
+                }
+                return Math.min(f1, spanA1) -
+                    Math.max(f0, spanA0) > 0.5 &&
+                  f.bbox.zmax > zmin + fjTol &&
+                  f.bbox.zmin < zmax - fjTol;
+              });
+            if (!vertPlane(wallAcross) || !vertPlane(innerAcross)) {
+              continue;
+            }
+            const ptAt = (a: number): [number, number] => [
+              pyRound(ux * a + vx * wallAcross, 3) + 0,
+              pyRound(uy * a + vy * wallAcross, 3) + 0,
+            ];
+            const start = ptAt(spanA0);
+            const end = ptAt(spanA1);
+            const key = `${joint},${start},${end},` +
+              `${normal},${lo.center.z},${hi.center.z}`;
+            if (fjSeen.has(key)) continue;
+            fjSeen.add(key);
+            fjPairs.push({
+              joint, ux, uy, start, end,
+              normal: [
+                pyRound(normal[0], 3) + 0,
+                pyRound(normal[1], 3) + 0,
+              ],
+              width: pyRound(width, 3),
+              band: pyRound(hi.center.z - lo.center.z, 3),
+              loZ: lo.center.z, hiZ: hi.center.z,
+              faces: [lo, hi],
+              faceAlong: [
+                [lp.a0, lp.a1], [hp.a0, hp.a1],
+              ],
+              ...(Math.abs(ux) > 0.01 && Math.abs(uy) > 0.01
+                ? { diagonal: true } : {}),
+            });
+          }
+        }
+      }
+    }
+    // Merge same-band pairs along one wall whose
+    // spans overlap/touch (corner square + strip,
+    // diagonal-cut fragments): one band, union span.
+    const fjAlong = (p: FjPair): [number, number] => {
+      const a0 = p.start[0] * p.ux + p.start[1] * p.uy;
+      const a1 = p.end[0] * p.ux + p.end[1] * p.uy;
+      return [Math.min(a0, a1), Math.max(a0, a1)];
+    };
+    const fjMerged: FjPair[] = [];
+    for (const p of fjPairs) {
+      const [pa0, pa1] = fjAlong(p);
+      const hit = fjMerged.find((q) => {
+        if (q.joint !== p.joint ||
+            Math.abs(q.ux * p.ux + q.uy * p.uy) < 0.99 ||
+            Math.abs(q.normal[0] - p.normal[0]) > 0.01 ||
+            Math.abs(q.normal[1] - p.normal[1]) > 0.01 ||
+            Math.abs(q.width - p.width) > 0.15 ||
+            Math.abs(q.band - p.band) > fjTol ||
+            Math.abs(q.loZ - p.loZ) > fjTol ||
+            Math.abs(q.hiZ - p.hiZ) > fjTol) return false;
+        const wallQ = q.start[0] * q.normal[0] +
+          q.start[1] * q.normal[1];
+        const wallP = p.start[0] * p.normal[0] +
+          p.start[1] * p.normal[1];
+        if (Math.abs(wallQ - wallP) > 0.15) return false;
+        const [qa0, qa1] = fjAlong(q);
+        return pa0 <= qa1 + 0.15 && qa0 <= pa1 + 0.15;
       });
-      if (!shoulder) continue;
+      if (!hit) {
+        fjMerged.push({ ...p, faces: [...p.faces],
+          faceAlong: [...p.faceAlong] });
+        continue;
+      }
+      const [ha0, ha1] = fjAlong(hit);
+      const a0 = Math.min(ha0, pa0), a1 = Math.max(ha1, pa1);
+      const vx = -hit.uy, vy = hit.ux;
+      const wallAcross = hit.start[0] * vx + hit.start[1] * vy;
+      hit.start = [
+        pyRound(hit.ux * a0 + vx * wallAcross, 3) + 0,
+        pyRound(hit.uy * a0 + vy * wallAcross, 3) + 0,
+      ];
+      hit.end = [
+        pyRound(hit.ux * a1 + vx * wallAcross, 3) + 0,
+        pyRound(hit.uy * a1 + vy * wallAcross, 3) + 0,
+      ];
+      for (const f of p.faces) {
+        if (!hit.faces.includes(f)) hit.faces.push(f);
+      }
+      hit.faceAlong.push(...p.faceAlong);
+    }
+    // Group merged bands on one wall into multi-band
+    // candidates: same joint/normal/wall/width/band,
+    // spans overlapping, >= 2 bands uniform pitch.
+    const fjCandsAll: FjCand[] = [];
+    const fjUsedPair = new Set<FjPair>();
+    for (const seed of fjMerged) {
+      if (fjUsedPair.has(seed)) continue;
+      const [sa0, sa1] = fjAlong(seed);
+      const group = fjMerged.filter((q) => {
+        if (q.joint !== seed.joint ||
+            Math.abs(q.ux * seed.ux + q.uy * seed.uy) < 0.99 ||
+            Math.abs(q.normal[0] - seed.normal[0]) > 0.01 ||
+            Math.abs(q.normal[1] - seed.normal[1]) > 0.01 ||
+            Math.abs(q.width - seed.width) > 0.15 ||
+            Math.abs(q.band - seed.band) > fjTol) return false;
+        const wallQ = q.start[0] * q.normal[0] +
+          q.start[1] * q.normal[1];
+        const wallS = seed.start[0] * seed.normal[0] +
+          seed.start[1] * seed.normal[1];
+        if (Math.abs(wallQ - wallS) > 0.15) return false;
+        const [qa0, qa1] = fjAlong(q);
+        const overlap = Math.min(qa1, sa1) - Math.max(qa0, sa0);
+        return overlap > 0.5 * Math.min(qa1 - qa0, sa1 - sa0);
+      });
+      for (const q of group) fjUsedPair.add(q);
+      if (group.length < 2) continue;
+      const bands = [...group].sort((a, b) => a.loZ - b.loZ);
+      const count = bands.length;
+      const band = seed.band;
+      const centres = bands.map((b) => (b.loZ + b.hiZ) / 2);
+      const pitch = (centres[count - 1]! - centres[0]!) / (count - 1);
+      const uniform = bands.every((b, i) =>
+        Math.abs(b.hiZ - b.loZ - band) <= fjTol &&
+        (i === 0 || Math.abs(
+          centres[i]! - centres[i - 1]! - pitch) <= fjTol));
+      if (!uniform || !(band > 0.05) || !(pitch > band + 0.05)) {
+        continue;
+      }
       const height = zmax - zmin;
-      const meanCentre = bands.reduce(
-        (acc, [lo, hi]) => acc + (lo + hi) / 2, 0) / count;
-      // Face: pattern centre toward the face the
-      // joint references; exactly centred flies
-      // side A.
+      const meanCentre = centres.reduce((a, c) => a + c, 0) / count;
       const edge = meanCentre >= (zmin + zmax) / 2 - fjTol
         ? "top" as const : "bottom" as const;
-      const firstLo = bands[0]![0], lastHi = bands[count - 1]![1];
+      const firstLo = bands[0]!.loZ, lastHi = bands[count - 1]!.hiZ;
       const faceCheek = edge === "top" ? zmax - lastHi : firstLo - zmin;
       const tipCheek = edge === "top" ? firstLo - zmin : zmax - lastHi;
       if (!(faceCheek > 0.05) || !(tipCheek > 0.05)) continue;
-      const centreOffset = tipCheek + band / 2;
-      const solidAlong0 = alongX ? bb.xmin : bb.ymin;
-      const solidAlong1 = alongX ? bb.xmax : bb.ymax;
-      const spanAlong0 = alongX ? a.xmin : a.ymin;
-      const spanAlong1 = alongX ? a.xmax : a.ymax;
-      const termAt = (v: number): "corner" | "step" =>
-        Math.abs(v - solidAlong0) <= 0.15 ||
-          Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
-      fjCands.push({
-        joint, edge,
-        ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
-        start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
-        end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
-        normal,
-        termination: [termAt(spanAlong0), termAt(spanAlong1)],
-        width: pyRound(width, 3),
+      const a0 = Math.min(...bands.map((b) => fjAlong(b)[0]));
+      const a1 = Math.max(...bands.map((b) => fjAlong(b)[1]));
+      const vx = -seed.uy, vy = seed.ux;
+      const wallAcross = seed.start[0] * vx + seed.start[1] * vy;
+      const ptAt = (a: number): [number, number] => [
+        pyRound(seed.ux * a + vx * wallAcross, 3) + 0,
+        pyRound(seed.uy * a + vy * wallAcross, 3) + 0,
+      ];
+      const diagonal = !!seed.diagonal;
+      let termination: FjCand["termination"] = ["step", "step"];
+      if (!diagonal) {
+        let solid0 = Infinity, solid1 = -Infinity;
+        for (const [px, py] of [
+          [bb.xmin, bb.ymin], [bb.xmin, bb.ymax],
+          [bb.xmax, bb.ymin], [bb.xmax, bb.ymax],
+        ] as const) {
+          const a = px * seed.ux + py * seed.uy;
+          solid0 = Math.min(solid0, a);
+          solid1 = Math.max(solid1, a);
+        }
+        const termAt = (v: number): "corner" | "step" =>
+          Math.abs(v - solid0) <= 0.15 ||
+            Math.abs(v - solid1) <= 0.15 ? "corner" : "step";
+        termination = [termAt(a0), termAt(a1)];
+      }
+      fjCandsAll.push({
+        joint: seed.joint, edge,
+        ux: seed.ux, uy: seed.uy,
+        start: ptAt(a0), end: ptAt(a1),
+        normal: seed.normal,
+        termination,
+        width: seed.width,
         height: pyRound(height, 3),
         band: pyRound(band, 3),
         count,
         pitch: pyRound(pitch, 3),
-        centreOffset: pyRound(centreOffset, 3),
+        centreOffset: pyRound(tipCheek + band / 2, 3),
         faceCheek: pyRound(faceCheek, 3),
         tipCheek: pyRound(tipCheek, 3),
-        span: pyRound(span, 3),
+        span: pyRound(a1 - a0, 3),
         faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
-        faces: sorted,
+        faces: [...new Set(bands.flatMap((b) => b.faces))],
+        ...(diagonal ? { diagonal: true } : {}),
+        faceAlong: bands.flatMap((b) => b.faceAlong),
+        corners: [],
       });
     }
-    // Mating pairing: exactly one pins + one
-    // sockets edge on the same face measure
-    // clearance against each other; otherwise
-    // clearance is unmeasured and named as such
-    // per edge.
-    const fjMating = new Map<FjCand, {
+    // Interleaved spurious candidates (the void
+    // bands between pins read as sockets and vice
+    // versa) share faces with the true candidate on
+    // the same wall: keep the candidate carrying
+    // more band faces, drop parallel face-sharing
+    // rivals. Perpendicular corner partners may
+    // share corner-square faces legitimately.
+    const fjCands: FjCand[] = [];
+    for (const cand of [...fjCandsAll].sort(
+      (a, b) => b.faces.length - a.faces.length)) {
+      const rival = fjCands.some((o) =>
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) > 0.99 &&
+        Math.abs(o.normal[0] - cand.normal[0]) <= 0.01 &&
+        Math.abs(o.normal[1] - cand.normal[1]) <= 0.01 &&
+        o.faces.some((f) => cand.faces.includes(f)));
+      if (!rival) fjCands.push(cand);
+    }
+    // Corner pairing (v428fingerjointcorner): two
+    // perpendicular axis candidates on the same face
+    // whose wall lines meet at a shared corner, each
+    // span reaching the corner zone (endpoint offset
+    // 0 or exactly the partner width, each band-face
+    // extent offset 0 or exactly the partner width —
+    // the partner band truncation, measured, never
+    // assumed), extend to the corner and carry
+    // reciprocal corner records. A near-corner pair
+    // whose truncation offsets measure neither is a
+    // corner mismatch refusal for both.
+    const fjCornerPairs: [FjCand, FjCand][] = [];
+    for (let i = 0; i < fjCands.length; i++) {
+      for (let j = i + 1; j < fjCands.length; j++) {
+        const a = fjCands[i]!, b = fjCands[j]!;
+        if (a.diagonal || b.diagonal || a.edge !== b.edge) continue;
+        if (Math.abs(a.ux * b.ux + a.uy * b.uy) > 0.02) continue;
+        const det = a.ux * b.uy - a.uy * b.ux;
+        if (Math.abs(det) < 0.9) continue;
+        const dx = b.start[0] - a.start[0];
+        const dy = b.start[1] - a.start[1];
+        const t = (dx * b.uy - dy * b.ux) / det;
+        const corner: [number, number] = [
+          pyRound(a.start[0] + a.ux * t, 3) + 0,
+          pyRound(a.start[1] + a.uy * t, 3) + 0,
+        ];
+        const near = (
+          c: FjCand, partner: FjCand,
+        ): { endIdx: 0 | 1; offset: number } | null => {
+          const d0 = Math.hypot(
+            c.start[0] - corner[0], c.start[1] - corner[1]);
+          const d1 = Math.hypot(
+            c.end[0] - corner[0], c.end[1] - corner[1]);
+          const endIdx = d0 <= d1 ? 0 : 1;
+          const offset = Math.min(d0, d1);
+          if (offset > Math.max(c.width, partner.width) + 0.15) {
+            return null;
+          }
+          const far = endIdx === 0 ? c.end : c.start;
+          const dir: [number, number] = [
+            (far[0] - corner[0]) / Math.max(c.span, 1e-9),
+            (far[1] - corner[1]) / Math.max(c.span, 1e-9),
+          ];
+          if ((-partner.normal[0]) * dir[0] +
+              (-partner.normal[1]) * dir[1] < 0.98) return null;
+          return { endIdx: endIdx as 0 | 1, offset };
+        };
+        const na = near(a, b);
+        const nb = near(b, a);
+        if (!na || !nb) continue;
+        if (a.corners.some((c) => c.endIdx === na.endIdx) ||
+            b.corners.some((c) => c.endIdx === nb.endIdx)) continue;
+        const truncOk = (
+          c: FjCand, partner: FjCand,
+          n: { endIdx: 0 | 1; offset: number },
+        ): boolean => {
+          const okOff = (o: number): boolean =>
+            Math.abs(o) <= 0.15 ||
+            Math.abs(o - partner.width) <= 0.15;
+          if (!okOff(n.offset)) return false;
+          const cornerAlong = corner[0] * c.ux + corner[1] * c.uy;
+          const far = n.endIdx === 0 ? c.end : c.start;
+          const sign = Math.sign(
+            (far[0] - corner[0]) * c.ux +
+            (far[1] - corner[1]) * c.uy) || 1;
+          return c.faceAlong.every(([f0, f1]) => {
+            const nearOff = sign > 0
+              ? f0 - cornerAlong : cornerAlong - f1;
+            return okOff(nearOff);
+          });
+        };
+        fjCornerPairs.push([a, b]);
+        a.corners.push({ partner: b, corner, endIdx: na.endIdx });
+        b.corners.push({ partner: a, corner, endIdx: nb.endIdx });
+        if (!truncOk(a, b, na) || !truncOk(b, a, nb)) {
+          const why =
+            `adjacent perpendicular ${b.joint} edge meets this ` +
+            `${a.joint} edge at corner (${fmt(corner[0])},` +
+            `${fmt(corner[1])}) but the band-face truncation ` +
+            `offsets measure neither the corner nor the ` +
+            `partner band width — the corner geometry is not ` +
+            `the modeled joint corner (pair-atomic: neither ` +
+            `edge flies)`;
+          a.refusal ??= why;
+          a.refusalAmbiguous = true;
+          b.refusal ??= why;
+          b.refusalAmbiguous = true;
+        }
+        for (const [c, n] of [[a, na], [b, nb]] as const) {
+          if (n.endIdx === 0) c.start = [...corner];
+          else c.end = [...corner];
+          c.termination[n.endIdx] = "corner";
+          c.span = pyRound(Math.hypot(
+            c.end[0] - c.start[0], c.end[1] - c.start[1]), 3);
+        }
+      }
+    }
+    // Mating pairing: a mixed pins+sockets corner
+    // pair measures clearance against each other;
+    // otherwise exactly one pins + one sockets on
+    // the same face measure clearance; otherwise
+    // clearance is unmeasured and named per edge.
+    interface FjMating {
       clearance: number; depthClearance: number;
       centreMismatch: number; problem?: string;
       partnerBand: number; partnerWidth: number;
       partnerCentre: number; partnerPitch: number;
       partnerCount: number;
-    }>();
-    for (const edge of ["top", "bottom"] as const) {
-      const pinsEdges = fjCands.filter(
-        (c) => c.joint === "pins" && c.edge === edge);
-      const socketEdges = fjCands.filter(
-        (c) => c.joint === "sockets" && c.edge === edge);
-      if (pinsEdges.length !== 1 || socketEdges.length !== 1) continue;
-      const t = pinsEdges[0]!, g = socketEdges[0]!;
+    }
+    const fjMating = new Map<FjCand, FjMating>();
+    const fjMatePair = (t: FjCand, g: FjCand): void => {
       const clearance = pyRound(g.band - t.band, 3);
       const depthClearance = pyRound(g.width - t.width, 3);
       const centreMismatch = pyRound(
@@ -22660,6 +23015,22 @@ async function classifySolid(
         partnerCentre: t.centreOffset, partnerPitch: t.pitch,
         partnerCount: t.count,
       });
+    };
+    for (const [a, b] of fjCornerPairs) {
+      if (a.joint === b.joint) continue;
+      const t = a.joint === "pins" ? a : b;
+      const g = a.joint === "pins" ? b : a;
+      if (!fjMating.has(t) && !fjMating.has(g)) fjMatePair(t, g);
+    }
+    for (const edge of ["top", "bottom"] as const) {
+      const pinsEdges = fjCands.filter(
+        (c) => c.joint === "pins" && c.edge === edge && !c.diagonal);
+      const socketEdges = fjCands.filter(
+        (c) => c.joint === "sockets" && c.edge === edge && !c.diagonal);
+      if (pinsEdges.length !== 1 || socketEdges.length !== 1) continue;
+      if (fjMating.has(pinsEdges[0]!) ||
+          fjMating.has(socketEdges[0]!)) continue;
+      fjMatePair(pinsEdges[0]!, socketEdges[0]!);
     }
     const fjSegDist = (
       a: [number, number], b: [number, number],
@@ -22672,254 +23043,36 @@ async function classifySolid(
         : 0;
       return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
     };
-    // Pair-atomic refusal: a measured pins+sockets
-    // pair flies together or not at all — a tool
-    // mismatch / partial / adjacent / neighbour
-    // refusal on one half refuses both by name, so
-    // half a joint is never flown on a bit set that
-    // does not match the mating half.
-    const fjPairRefusal = new Map<FjCand, string>();
-    {
-      const paired = fjCands.filter((c) => fjMating.has(c));
-      if (paired.length === 2) {
-        let why: string | undefined;
-        const toolOf = (): FingerjointBitRecord | null => {
-          if (fjCfg.dia_mm !== undefined) {
-            return {
-              dia_mm: fjCfg.dia_mm,
-              profile_width_mm: Math.max(
-                fjCfg.pin_protrusion_mm!, fjCfg.socket_depth_mm!),
-              profile_height_mm: fjCfg.profile_height_mm!,
-              pin_thickness_mm: fjCfg.pin_thickness_mm!,
-              socket_width_mm: fjCfg.socket_width_mm!,
-              pin_protrusion_mm: fjCfg.pin_protrusion_mm!,
-              socket_depth_mm: fjCfg.socket_depth_mm!,
-              pin_count: fjCfg.pin_count!,
-              pitch_mm: fjCfg.pitch_mm!,
-              pin_centre_offset_mm: fjCfg.pin_centre_offset_mm!,
-              socket_centre_offset_mm: fjCfg.socket_centre_offset_mm!,
-            };
-          }
-          const cribTg = (opts.toolCrib?.tools ?? [])
-            .filter((t) => t.kind === "fingerjoint")
-            .sort((a, b) => a.id.localeCompare(b.id));
-          const chosen = cribTg[0];
-          return chosen ? {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            pin_thickness_mm: chosen.pin_thickness_mm ?? 0,
-            socket_width_mm: chosen.socket_width_mm ?? 0,
-            pin_protrusion_mm: chosen.pin_protrusion_mm ?? 0,
-            socket_depth_mm: chosen.socket_depth_mm ?? 0,
-            pin_count: chosen.pin_count ?? 0,
-            pitch_mm: chosen.pitch_mm ?? 0,
-            pin_centre_offset_mm: chosen.pin_centre_offset_mm ?? 0,
-            socket_centre_offset_mm: chosen.socket_centre_offset_mm ?? 0,
-          } : null;
-        };
-        const tool = toolOf();
-        for (const c of paired) {
-          if (c.termination.includes("step")) {
-            why = `partial ${c.joint} span with a step termination ` +
-              `into a sharp remainder — the fingerjoint disc ` +
-              `envelope would overcut the remainder past the ` +
-              `measured span end (pair-atomic: neither half flies)`;
-          }
-          const hole = holes.find((h) => {
-            const dx = c.end[0] - c.start[0];
-            const dy = c.end[1] - c.start[1];
-            const len = Math.max(c.span, 1e-9);
-            const along = ((h.cx - c.start[0]) * dx +
-              (h.cy - c.start[1]) * dy) / len;
-            const offset = -((h.cx - c.start[0]) * c.normal[0] +
-              (h.cy - c.start[1]) * c.normal[1]);
-            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
-              offset - h.dia / 2 < c.width + FINGERJOINT_MIN_LAND_MM - 0.01 &&
-              offset + h.dia / 2 > 0;
-          });
-          if (hole) {
-            why = `neighbour hole D${fmt(hole.dia)} at ` +
-              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
-              `${c.joint} band is below ${FINGERJOINT_MIN_LAND_MM} mm ` +
-              `— the contour pass would break into the neighbour ` +
-              `(pair-atomic: neither half flies)`;
-          }
-          if (tool) {
-            const rec: FingerjointEdgeRecord = {
-              joint: c.joint, start_mm: c.start, end_mm: c.end,
-              normal_mm: c.normal, termination: c.termination,
-              width_mm: c.width, height_mm: c.height,
-              band_width_mm: c.band, count: c.count,
-              pitch_mm: c.pitch,
-              centre_offset_mm: c.centreOffset,
-              face_cheek_mm: c.faceCheek, tip_cheek_mm: c.tipCheek,
-              span_length_mm: c.span, face_z_mm: c.faceZ,
-              tool, tool_source: "pair check",
-              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
-            };
-            const v = validateFingerjointEdgeRecord(rec);
-            if ("error" in v && !v.error.includes("partial")) {
-              why = `${v.error} (pair-atomic: neither half flies)`;
-            }
-          }
-        }
-        if (why) for (const c of paired) fjPairRefusal.set(c, why);
-      }
-    }
-    for (const cand of fjCands) {
-      const cheekWord = cand.joint === "pins" ? "cheek" : "lip";
-      const measured =
-        `${cand.edge} ${cand.joint} edge span (${fmt(cand.start[0])},` +
-        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
-        `${fmt(cand.end[1])}) terminations ` +
-        `${cand.termination[0]}/${cand.termination[1]} ` +
-        `${cand.joint === "pins" ? "protrusion" : "depth"} ` +
-        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
-        `${cand.joint === "pins" ? "pin thickness" : "socket width"} ` +
-        `${fmt(cand.band)} mm count ${cand.count} pitch ` +
-        `${fmt(cand.pitch)} mm centre offset ` +
-        `${fmt(cand.centreOffset)} mm face ${cheekWord} ` +
-        `${fmt(cand.faceCheek)} mm tip ${cheekWord} ` +
-        `${fmt(cand.tipCheek)} mm span ${fmt(cand.span)} mm`;
-      const notFlown = (why: string): void => {
-        flags.push(
-          `fingerjoint_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
-            `${fjRemedy}; the census pocket/post artifacts stand`,
-        );
-      };
+    const fjCornerRecord = (
+      c: FjCand,
+    ): FingerjointCornerRecord[] | undefined =>
+      c.corners.length ? c.corners.map(({ partner, corner }) => ({
+        corner_mm: [...corner] as [number, number],
+        seam_end_mm: [
+          pyRound(corner[0] - c.normal[0] * c.width -
+            partner.normal[0] * partner.width, 3) + 0,
+          pyRound(corner[1] - c.normal[1] * c.width -
+            partner.normal[1] * partner.width, 3) + 0,
+        ] as [number, number],
+        partner_joint: partner.joint,
+        partner_start_mm: [...partner.start] as [number, number],
+        partner_end_mm: [...partner.end] as [number, number],
+        partner_normal_mm: [...partner.normal] as [number, number],
+        partner_width_mm: partner.width,
+        partner_height_mm: partner.height,
+        partner_band_mm: partner.band,
+        partner_count: partner.count,
+        partner_pitch_mm: partner.pitch,
+        partner_centre_offset_mm: partner.centreOffset,
+        partner_face_cheek_mm: partner.faceCheek,
+        partner_tip_cheek_mm: partner.tipCheek,
+      })) : undefined;
+    const fjMakeRecord = (
+      cand: FjCand, tool: FingerjointBitRecord, source: string,
+    ): FingerjointEdgeRecord => {
       const mating = fjMating.get(cand);
-      if (mating?.problem) {
-        notFlown(mating.problem);
-        continue;
-      }
-      const pairWhy = fjPairRefusal.get(cand);
-      if (pairWhy) {
-        notFlown(pairWhy);
-        continue;
-      }
-      const adjacent = fjCands.find((o) => o !== cand &&
-        o.edge === cand.edge &&
-        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
-        Math.min(
-          fjSegDist(cand.start, cand.end, o.start[0], o.start[1]),
-          fjSegDist(cand.start, cand.end, o.end[0], o.end[1]),
-          fjSegDist(o.start, o.end, cand.start[0], cand.start[1]),
-          fjSegDist(o.start, o.end, cand.end[0], cand.end[1]),
-        ) < cand.width + o.width);
-      if (adjacent) {
-        flags.push(
-          `fingerjoint_ambiguous: ${measured} — adjacent ` +
-            `perpendicular ${adjacent.joint} edge span ` +
-            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
-            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
-            `this edge at a corner and neither straight contour ` +
-            `pass can form the corner without overcutting the ` +
-            `neighbour band; no tonguegroove layer proposed ` +
-            `(named, not guessed); ${fjRemedy}`,
-        );
-        continue;
-      }
-      if (cand.termination.includes("step")) {
-        notFlown(
-          `partial ${cand.joint} span with a step termination ` +
-            `into a sharp remainder — the fingerjoint disc ` +
-            `envelope would overcut the remainder past the ` +
-            `measured span end`,
-        );
-        continue;
-      }
-      let fjTool: FingerjointBitRecord | null = null;
-      let fjSource = "";
-      if (fjCfg.dia_mm !== undefined) {
-        fjTool = {
-          dia_mm: fjCfg.dia_mm,
-          profile_width_mm: Math.max(
-            fjCfg.pin_protrusion_mm!, fjCfg.socket_depth_mm!),
-          profile_height_mm: fjCfg.profile_height_mm!,
-          pin_thickness_mm: fjCfg.pin_thickness_mm!,
-          socket_width_mm: fjCfg.socket_width_mm!,
-          pin_protrusion_mm: fjCfg.pin_protrusion_mm!,
-          socket_depth_mm: fjCfg.socket_depth_mm!,
-          pin_count: fjCfg.pin_count!,
-          pitch_mm: fjCfg.pitch_mm!,
-          pin_centre_offset_mm: fjCfg.pin_centre_offset_mm!,
-          socket_centre_offset_mm: fjCfg.socket_centre_offset_mm!,
-        };
-        fjSource = "config fingerjoint bit set";
-      } else {
-        const cribTg = (opts.toolCrib?.tools ?? [])
-          .filter((t) => t.kind === "fingerjoint")
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const match = cribTg.find((t) =>
-          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          t.pin_count === cand.count &&
-          Math.abs((t.pitch_mm ?? -1) - cand.pitch) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.pin_thickness_mm ?? -1) -
-            (cand.joint === "pins" ? cand.band : t.pin_thickness_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.socket_width_mm ?? -1) -
-            (cand.joint === "sockets" ? cand.band : t.socket_width_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.pin_protrusion_mm ?? -1) -
-            (cand.joint === "pins" ? cand.width : t.pin_protrusion_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.socket_depth_mm ?? -1) -
-            (cand.joint === "sockets" ? cand.width : t.socket_depth_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.pin_centre_offset_mm ?? -1) -
-            (cand.joint === "pins" ? cand.centreOffset
-              : t.pin_centre_offset_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM &&
-          Math.abs((t.socket_centre_offset_mm ?? -1) -
-            (cand.joint === "sockets" ? cand.centreOffset
-              : t.socket_centre_offset_mm!)) <=
-            FINGERJOINT_MATCH_TOL_MM);
-        const chosen = match ?? cribTg[0];
-        if (chosen) {
-          fjTool = {
-            dia_mm: chosen.dia_mm,
-            profile_width_mm: chosen.profile_width_mm ?? 0,
-            profile_height_mm: chosen.profile_height_mm ?? 0,
-            pin_thickness_mm: chosen.pin_thickness_mm ?? 0,
-            socket_width_mm: chosen.socket_width_mm ?? 0,
-            pin_protrusion_mm: chosen.pin_protrusion_mm ?? 0,
-            socket_depth_mm: chosen.socket_depth_mm ?? 0,
-            pin_count: chosen.pin_count ?? 0,
-            pitch_mm: chosen.pitch_mm ?? 0,
-            pin_centre_offset_mm: chosen.pin_centre_offset_mm ?? 0,
-            socket_centre_offset_mm: chosen.socket_centre_offset_mm ?? 0,
-          };
-          fjSource = `tool crib ${chosen.id}`;
-        }
-      }
-      if (!fjTool) {
-        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
-          t.kind === "tonguegroove" ||
-          t.kind === "radius-bit" || t.kind === "bead" ||
-          t.kind === "astragal" ||
-          t.kind === "thumbnail" || t.kind === "cove" ||
-          t.kind === "ogee" || t.kind === "ovolo" ||
-          t.kind === "scotia" || t.kind === "cavetto" ||
-          t.kind === "core-box" ||
-          t.kind === "ball-nose");
-        notFlown(
-          "no recorded fingerjoint bit set: config names no " +
-            "fingerjoint bit set and the tool crib records no " +
-            "fingerjoint bit set" +
-            (wrong
-              ? " (a tonguegroove/scotia/cove/bead/astragal/thumbnail/" +
-                "ovolo/ogee/cavetto/core-box/ball-nose bit is " +
-                "recorded but is never silently substituted for " +
-                "a fingerjoint bit set)"
-              : "") +
-            " — tool data is never invented",
-        );
-        continue;
-      }
-      const record: FingerjointEdgeRecord = {
+      const cornerRecs = fjCornerRecord(cand);
+      return {
         joint: cand.joint,
         start_mm: cand.start,
         end_mm: cand.end,
@@ -22947,35 +23100,295 @@ async function classifySolid(
             partner_count: mating.partnerCount,
           },
         } : {}),
-        tool: fjTool,
-        tool_source: fjSource,
+        tool,
+        tool_source: source,
         ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+        ...(cornerRecs ? { corners: cornerRecs } : {}),
       };
-      const validated = validateFingerjointEdgeRecord(record);
-      if ("error" in validated) {
-        notFlown(validated.error);
-        continue;
+    };
+    // Preliminary per-candidate refusals, then
+    // pair-atomic propagation across corner pairs,
+    // mating pairs and adjacent-ambiguous pairs.
+    const fjGraph = new Map<FjCand, Set<FjCand>>();
+    const fjLink = (a: FjCand, b: FjCand): void => {
+      if (!fjGraph.has(a)) fjGraph.set(a, new Set());
+      if (!fjGraph.has(b)) fjGraph.set(b, new Set());
+      fjGraph.get(a)!.add(b);
+      fjGraph.get(b)!.add(a);
+    };
+    for (const [a, b] of fjCornerPairs) fjLink(a, b);
+    for (const cand of fjCands) {
+      const mating = fjMating.get(cand);
+      if (mating?.problem) cand.refusal ??= mating.problem;
+      if (cand.diagonal) {
+        cand.refusal ??=
+          `non-perpendicular diagonal ${cand.joint} edge span ` +
+          `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+          `(${fmt(cand.end[0])},${fmt(cand.end[1])}) — only a ` +
+          `perpendicular adjacent pins/sockets corner flies; ` +
+          `the diagonal edge and any edge meeting it are ` +
+          `named, not guessed (pair-atomic: neither flies)`;
+        cand.refusalAmbiguous = true;
+      }
+      const adjacent = fjCands.find((o) => o !== cand &&
+        o.edge === cand.edge &&
+        !cand.corners.some((c) => c.partner === o) &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.98 &&
+        Math.min(
+          fjSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          fjSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          fjSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          fjSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        fjLink(cand, adjacent);
+        if (!cand.diagonal) {
+          cand.refusal ??= adjacent.diagonal
+            ? `adjacent non-perpendicular diagonal ` +
+              `${adjacent.joint} edge span ` +
+              `(${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge — only ` +
+              `a perpendicular adjacent pins/sockets corner ` +
+              `flies (pair-atomic: neither edge flies)`
+            : `adjacent perpendicular ${adjacent.joint} edge ` +
+              `span (${fmt(adjacent.start[0])},` +
+              `${fmt(adjacent.start[1])})-` +
+              `(${fmt(adjacent.end[0])},` +
+              `${fmt(adjacent.end[1])}) meets this edge at a ` +
+              `corner that does not measure as the modeled ` +
+              `joint corner; no fingerjoint layer proposed ` +
+              `(named, not guessed; pair-atomic: neither ` +
+              `edge flies)`;
+          cand.refusalAmbiguous = true;
+        }
+      }
+      if (!cand.diagonal && cand.termination.includes("step")) {
+        cand.refusal ??=
+          `partial ${cand.joint} span with a step termination ` +
+          `into a sharp remainder — the fingerjoint disc ` +
+          `envelope would overcut the remainder past the ` +
+          `measured span end`;
+      }
+      let fjTool: FingerjointBitRecord | null = null;
+      let fjSource = "";
+      if (fjCfg.dia_mm !== undefined) {
+        fjTool = {
+          dia_mm: fjCfg.dia_mm,
+          profile_width_mm: Math.max(
+            fjCfg.pin_protrusion_mm!, fjCfg.socket_depth_mm!),
+          profile_height_mm: fjCfg.profile_height_mm!,
+          pin_thickness_mm: fjCfg.pin_thickness_mm!,
+          socket_width_mm: fjCfg.socket_width_mm!,
+          pin_protrusion_mm: fjCfg.pin_protrusion_mm!,
+          socket_depth_mm: fjCfg.socket_depth_mm!,
+          pin_count: fjCfg.pin_count!,
+          pitch_mm: fjCfg.pitch_mm!,
+          pin_centre_offset_mm: fjCfg.pin_centre_offset_mm!,
+          socket_centre_offset_mm: fjCfg.socket_centre_offset_mm!,
+        };
+        fjSource = "config fingerjoint bit set";
+      } else {
+        const cribFj = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "fingerjoint")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribFj.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          t.pin_count === cand.count &&
+          Math.abs((t.pitch_mm ?? -1) - cand.pitch) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_thickness_mm ?? -1) -
+            (cand.joint === "pins" ? cand.band : t.pin_thickness_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_width_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.band : t.socket_width_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_protrusion_mm ?? -1) -
+            (cand.joint === "pins" ? cand.width : t.pin_protrusion_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_depth_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.width : t.socket_depth_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.pin_centre_offset_mm ?? -1) -
+            (cand.joint === "pins" ? cand.centreOffset
+              : t.pin_centre_offset_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM &&
+          Math.abs((t.socket_centre_offset_mm ?? -1) -
+            (cand.joint === "sockets" ? cand.centreOffset
+              : t.socket_centre_offset_mm!)) <=
+            FINGERJOINT_MATCH_TOL_MM);
+        const chosen = match ?? cribFj[0];
+        if (chosen) {
+          fjTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            pin_thickness_mm: chosen.pin_thickness_mm ?? 0,
+            socket_width_mm: chosen.socket_width_mm ?? 0,
+            pin_protrusion_mm: chosen.pin_protrusion_mm ?? 0,
+            socket_depth_mm: chosen.socket_depth_mm ?? 0,
+            pin_count: chosen.pin_count ?? 0,
+            pitch_mm: chosen.pitch_mm ?? 0,
+            pin_centre_offset_mm: chosen.pin_centre_offset_mm ?? 0,
+            socket_centre_offset_mm: chosen.socket_centre_offset_mm ?? 0,
+          };
+          fjSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!fjTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "tonguegroove" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        cand.refusal ??=
+          "no recorded fingerjoint bit set: config names no " +
+          "fingerjoint bit set and the tool crib records no " +
+          "fingerjoint bit set" +
+          (wrong
+            ? " (a tonguegroove/scotia/cove/bead/astragal/thumbnail/" +
+              "ovolo/ogee/cavetto/core-box/ball-nose bit is " +
+              "recorded but is never silently substituted for " +
+              "a fingerjoint bit set)"
+            : "") +
+          " — tool data is never invented";
+      } else {
+        cand.tool = fjTool;
+        cand.toolSource = fjSource;
+        if (!cand.diagonal) {
+          const validated = validateFingerjointEdgeRecord(
+            fjMakeRecord(cand, fjTool, fjSource));
+          if ("error" in validated &&
+              !validated.error.includes("partial")) {
+            cand.refusal ??= validated.error;
+          }
+        }
       }
       const neighbourHole = holes.find((h) => {
-        const proj = fingerjointBandProjectionMm(record, h.cx, h.cy);
-        if (proj.along < -h.dia / 2 ||
-            proj.along > cand.span + h.dia / 2) return false;
-        return proj.offset - h.dia / 2 <
-          cand.width + FINGERJOINT_MIN_LAND_MM - 0.01 &&
-          proj.offset + h.dia / 2 > 0;
+        const dx = cand.end[0] - cand.start[0];
+        const dy = cand.end[1] - cand.start[1];
+        const len = Math.max(cand.span, 1e-9);
+        const along = ((h.cx - cand.start[0]) * dx +
+          (h.cy - cand.start[1]) * dy) / len;
+        const offset = -((h.cx - cand.start[0]) * cand.normal[0] +
+          (h.cy - cand.start[1]) * cand.normal[1]);
+        return along >= -h.dia / 2 &&
+          along <= cand.span + h.dia / 2 &&
+          offset - h.dia / 2 <
+            cand.width + FINGERJOINT_MIN_LAND_MM - 0.01 &&
+          offset + h.dia / 2 > 0;
       });
-      if (neighbourHole) {
-        notFlown(
+      if (neighbourHole && !cand.diagonal) {
+        cand.refusal ??=
           `neighbour hole D${fmt(neighbourHole.dia)} at ` +
-            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
-            `clearance to the ${cand.joint} band is below ` +
-            `${FINGERJOINT_MIN_LAND_MM} mm — the contour pass ` +
-            `would break into the neighbour`,
-        );
+          `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+          `clearance to the ${cand.joint} band is below ` +
+          `${FINGERJOINT_MIN_LAND_MM} mm — the contour pass ` +
+          `would break into the neighbour`;
+      }
+    }
+    for (const edge of ["top", "bottom"] as const) {
+      const pinsEdges = fjCands.filter(
+        (c) => c.joint === "pins" && c.edge === edge && !c.diagonal);
+      const socketEdges = fjCands.filter(
+        (c) => c.joint === "sockets" && c.edge === edge && !c.diagonal);
+      if (pinsEdges.length === 1 && socketEdges.length === 1 &&
+          fjMating.has(pinsEdges[0]!)) {
+        fjLink(pinsEdges[0]!, socketEdges[0]!);
+      }
+    }
+    for (const [a, partners] of fjGraph) {
+      for (const b of partners) {
+        if (!a.tool || !b.tool) continue;
+        const keys = [
+          "dia_mm", "profile_width_mm", "profile_height_mm",
+          "pin_thickness_mm", "socket_width_mm",
+          "pin_protrusion_mm", "socket_depth_mm",
+          "pitch_mm", "pin_centre_offset_mm",
+          "socket_centre_offset_mm",
+        ] as const;
+        if (a.tool.pin_count !== b.tool.pin_count ||
+            keys.some((k) =>
+              Math.abs(a.tool![k] - b.tool![k]) >
+                FINGERJOINT_MATCH_TOL_MM)) {
+          const why =
+            `fingerjoint bit set mismatch across the joint ` +
+            `corner: partner edges record different bit sets ` +
+            `(dia ${fmt(a.tool.dia_mm)} mm vs ` +
+            `${fmt(b.tool.dia_mm)} mm) — one recorded ` +
+            `fingerjoint bit set must match the measured ` +
+            `joint (pair-atomic: neither edge flies)`;
+          a.refusal ??= why;
+          b.refusal ??= why;
+        }
+      }
+    }
+    {
+      const seen = new Set<FjCand>();
+      for (const cand of fjCands) {
+        if (seen.has(cand)) continue;
+        const comp: FjCand[] = [];
+        const queue = [cand];
+        seen.add(cand);
+        while (queue.length) {
+          const c = queue.pop()!;
+          comp.push(c);
+          for (const o of fjGraph.get(c) ?? []) {
+            if (!seen.has(o)) {
+              seen.add(o);
+              queue.push(o);
+            }
+          }
+        }
+        const binding = comp.find((c) => c.refusal);
+        if (!binding || comp.length < 2) continue;
+        for (const c of comp) {
+          if (!c.refusal) {
+            c.refusal =
+              `${binding.refusal} (pair-atomic: neither half ` +
+              `of the joint/corner flies)`;
+            c.refusalAmbiguous = binding.refusalAmbiguous;
+          }
+        }
+      }
+    }
+    for (const cand of fjCands) {
+      const cheekWord = cand.joint === "pins" ? "cheek" : "lip";
+      const measured =
+        `${cand.edge} ${cand.joint} edge span (${fmt(cand.start[0])},` +
+        `${fmt(cand.start[1])})-(${fmt(cand.end[0])},` +
+        `${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} ` +
+        `${cand.joint === "pins" ? "protrusion" : "depth"} ` +
+        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `${cand.joint === "pins" ? "pin thickness" : "socket width"} ` +
+        `${fmt(cand.band)} mm count ${cand.count} pitch ` +
+        `${fmt(cand.pitch)} mm centre offset ` +
+        `${fmt(cand.centreOffset)} mm face ${cheekWord} ` +
+        `${fmt(cand.faceCheek)} mm tip ${cheekWord} ` +
+        `${fmt(cand.tipCheek)} mm span ${fmt(cand.span)} mm`;
+      if (cand.refusal) {
+        flags.push(cand.refusalAmbiguous
+          ? `fingerjoint_ambiguous: ${measured} — ` +
+            `${cand.refusal}; ${fjRemedy}; the census ` +
+            `pocket/post artifacts stand`
+          : `fingerjoint_not_flown: ${measured} — NOT ` +
+            `FLOWN: ${cand.refusal}; ${fjRemedy}; the census ` +
+            `pocket/post artifacts stand`);
         continue;
       }
+      const fjTool = cand.tool!;
+      const fjSource = cand.toolSource!;
+      const mating = fjMating.get(cand);
+      const record = fjMakeRecord(cand, fjTool, fjSource);
       const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
-      const corners: Pt[] = [
+      const bandCorners: Pt[] = [
         { x: cand.start[0], y: cand.start[1] },
         { x: cand.end[0], y: cand.end[1] },
         {
@@ -22987,10 +23400,10 @@ async function classifySolid(
           y: cand.start[1] + inw[1] * cand.width,
         },
       ];
-      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+      const bandSegs: ClassSeg[] = bandCorners.map((p, i) => ({
         kind: "line" as const,
         p1: p,
-        p2: corners[(i + 1) % corners.length]!,
+        p2: bandCorners[(i + 1) % bandCorners.length]!,
       }));
       const fjBase =
         `${cand.joint === "pins" ? "FINGERPINS" : "FINGERSOCKETS"}` +
@@ -23001,15 +23414,17 @@ async function classifySolid(
           d.layerName.startsWith(`${fjBase}_`)).length;
       const layerName = fjSame === 0 ? fjBase : `${fjBase}_${fjSame + 1}`;
       const bandBbox: [number, number, number, number] = [
-        Math.min(...corners.map((p) => p.x)),
-        Math.min(...corners.map((p) => p.y)),
-        Math.max(...corners.map((p) => p.x)),
-        Math.max(...corners.map((p) => p.y)),
+        Math.min(...bandCorners.map((p) => p.x)),
+        Math.min(...bandCorners.map((p) => p.y)),
+        Math.max(...bandCorners.map((p) => p.x)),
+        Math.max(...bandCorners.map((p) => p.y)),
       ];
       // Consume census artifacts at the flown band:
       // rebate/socket pockets, bottom-feature cheek
       // census, NOT-FROM-TOP flags at the band
-      // footprint, outline-differs post flag.
+      // footprint, outline-differs post flag. At a
+      // corner the extended band covers the corner
+      // square artifacts too.
       let rebate = 0;
       for (const p of pockets) {
         if (p.suppressed) continue;
@@ -23063,11 +23478,11 @@ async function classifySolid(
       }
       fingerjointDetections.push({
         layerName, record, segs: bandSegs,
-        poly: corners, bbox: bandBbox,
+        poly: bandCorners, bbox: bandBbox,
       });
       flags.push(
         `fingerjoint_detected: ${layerName} ${measured} — flies a ` +
-          `single contour pass with the recorded tonguegroove ` +
+          `single contour pass with the recorded fingerjoint ` +
           `bit set dia ${fmt(fjTool.dia_mm)} mm profile height ` +
           `${fmt(fjTool.profile_height_mm)} mm pin thickness ` +
           `${fmt(fjTool.pin_thickness_mm)} mm socket width ` +
@@ -23077,6 +23492,19 @@ async function classifySolid(
           `${fjTool.pin_count} pitch ${fmt(fjTool.pitch_mm)} mm from ` +
           `${fjSource} before the profile, profile corrected ` +
           `to the wall outline, ${cand.joint} surface preserved; ` +
+          (cand.corners.length
+            ? cand.corners.map(({ partner, corner }) =>
+                `corner joint at (${fmt(corner[0])},` +
+                `${fmt(corner[1])}) seam to ` +
+                `(${fmt(corner[0] - cand.normal[0] * cand.width - partner.normal[0] * partner.width)},` +
+                `${fmt(corner[1] - cand.normal[1] * cand.width - partner.normal[1] * partner.width)}) ` +
+                `with adjacent perpendicular ${partner.joint} ` +
+                `partner span (${fmt(partner.start[0])},` +
+                `${fmt(partner.start[1])})-` +
+                `(${fmt(partner.end[0])},${fmt(partner.end[1])}) ` +
+                `— both contour passes meet at the corner, ` +
+                `corner square preserved; `).join("")
+            : ``) +
           (mating
             ? `mating clearance ${fmt(mating.clearance)} mm ` +
               `depth clearance ${fmt(mating.depthClearance)} mm ` +

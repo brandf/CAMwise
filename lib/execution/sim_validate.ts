@@ -2998,11 +2998,14 @@ export function buildStockOverlay(
         }
       }
     } else if (l.operation === "fingerjoint") {
-      // Finger/box edge (v428fingerjointedge):
-      // exactly the validated joint void volume from
+      // Finger/box edge (v428fingerjointedge,
+      // corner joint v428fingerjointcorner): exactly
+      // the validated joint void volume from
       // the measured record — never the moves. Inside
       // the band: pins = void bands between/around,
       // sockets = channel voids (fingerjointVoidIntervals);
+      // at a corner the two adjacent bands union to
+      // exactly the modeled corner square;
       // pins / socket lands stay intended, so a
       // contour pass cutting them reads gouge/oopsie.
       // Top / flipped-frame bottom (z_bottom = tip
