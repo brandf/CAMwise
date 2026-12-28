@@ -600,6 +600,45 @@ export interface HalflapFlyConfig {
   upper_length_mm?: number;
 }
 
+/** Modeled bridle (open mortise-tenon) edge joint
+ * fly (v428bridleedge): opt-in only — absent/false
+ * = prior classification byte-identical (tenon
+ * reads as unnamed pockets + second-side work,
+ * mortise as manual undercut work, mating
+ * clearance unmeasured). fly=true asks the
+ * classifier to measure each modeled bridle edge
+ * (segment span/terminations, tenon length/mortise
+ * depth, tenon thickness/mortise channel width,
+ * cheek/lip thickness, centre offset, corner
+ * radius, board height, mating clearance when a
+ * tenon + mortise pair measure on the part, face
+ * top/bottom) from the solid and fly it in
+ * contour loops with a recorded bridle bit set
+ * whose joint form matches the measured joint:
+ * name it here (dia_mm + profile_height_mm +
+ * tenon_thickness_mm + mortise_width_mm +
+ * tenon_length_mm + mortise_depth_mm +
+ * tenon_segment_mm + mortise_segment_mm +
+ * corner_radius_mm together) or record a bridle
+ * bit set in the tool crib; a tonguegroove/
+ * fingerjoint/halflap/scotia/cove/bead/roundover/
+ * core-box bit is never silently substituted, and
+ * with neither matching, the edge is named
+ * bridle_not_flown and its census artifacts
+ * stand. Tool data is NEVER invented. */
+export interface BridleFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  profile_height_mm?: number;
+  tenon_thickness_mm?: number;
+  mortise_width_mm?: number;
+  tenon_length_mm?: number;
+  mortise_depth_mm?: number;
+  tenon_segment_mm?: number;
+  mortise_segment_mm?: number;
+  corner_radius_mm?: number;
+}
+
 /** Modeled bead edge fly (v428beadedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the bead reads as a rebate pocket + post-process
@@ -991,6 +1030,12 @@ export interface Preferences {
    * measures + flies with a config/crib halflap
    * bit set. */
   halflap?: HalflapFlyConfig | false;
+  /** Modeled bridle joint fly opt-in
+   * (v428bridleedge): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + flies with a config/crib bridle
+   * bit set. */
+  bridle?: BridleFlyConfig | false;
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -1284,6 +1329,10 @@ export interface RunConfig {
    * (v428halflapedge), same shape as
    * Preferences.halflap. */
   halflap?: HalflapFlyConfig | false;
+  /** Modeled bridle joint fly opt-in
+   * (v428bridleedge), same shape as
+   * Preferences.bridle. */
+  bridle?: BridleFlyConfig | false;
   web_min_mm?: number;
   /** Max drill diameter the search / classifier considers
    * (Python's config supports it; V4.7 resolves it — the
@@ -1478,6 +1527,12 @@ export interface ResolvedConfig {
    * carries no key and classification is
    * byte-identical. Default OFF. */
   halflap_fly?: HalflapFlyConfig;
+  /** Modeled bridle joint fly
+   * (v428bridleedge): present only when
+   * config/preferences opt in with fly=true — absent
+   * carries no key and classification is
+   * byte-identical. Default OFF. */
+  bridle_fly?: BridleFlyConfig;
   /** True-shape nesting (v428trueshapenest, default
    * adjudication v428nestdefault): tri-state — true when
    * the config file / preferences opt in (adjudication

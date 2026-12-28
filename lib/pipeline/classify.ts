@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -382,6 +382,12 @@ export interface ClassifyOptions {
    * byte-identical. Resolved from config halflap
    * in classifySolids. */
   halflapFly?: HalflapFlyConfig | null;
+  /** Modeled bridle joint fly
+   * (v428bridleedge): the opt-in config when
+   * fly=true, null/absent = off and classification
+   * byte-identical. Resolved from config bridle
+   * in classifySolids. */
+  bridleFly?: BridleFlyConfig | null;
   /** The run's tool crib, for the chamfer V-bit search
    * (a crib v-bit flies; no crib/config bit = named
    * chamfer_not_flown, never invented). Null/absent =
@@ -23368,6 +23374,909 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled bridle (open mortise-tenon) edge
+  // joint (v428bridleedge): opt-in only (config
+  // bridle.fly=true; default off byte-identical).
+  // A bridle edge is a CENTRAL segment of a straight
+  // outer board edge carrying a band pair (tenon =
+  // band material between cheek faces, mortise =
+  // channel void between lip faces) with step/step
+  // shoulder terminations, side walls at both
+  // segment ends and a measured inner corner
+  // radius. Census reads the tenon cheeks as
+  // unnamed pockets + second-side work and the
+  // mortise as manual undercut work, mating
+  // clearance unmeasured — here span/terminations,
+  // segment width, tenon length/mortise depth,
+  // tenon thickness/mortise channel width, cheek/
+  // lip thickness, centre offset, corner radius,
+  // board height and face top/bottom are MEASURED
+  // from the solid faces, a tenon + mortise pair on
+  // the same part/face measures mating clearance
+  // (thickness/depth/segment/centre; interference/
+  // bottoming/mismatch refused by name), and each
+  // edge flies contour loops inset by the cutter
+  // radius before profile only with a recorded
+  // config/crib bridle bit set matching the
+  // measured joint (tool data never invented,
+  // tonguegroove/fingerjoint/halflap/scotia/cove/
+  // bead/astragal/thumbnail/ovolo/ogee/roundover/
+  // core-box bits never silently substituted). A
+  // bottom joint flies only side-B in a ready flip.
+  // No tool / profile mismatch / partial corner
+  // segment / sharp inner corner / adjacent
+  // perpendicular corner / neighbour clearance /
+  // mating interference are named bridle_not_flown
+  // / bridle_ambiguous with the binding reason +
+  // remedy and the census artifacts stand — never
+  // guessed. Distinct from tongue-and-groove
+  // ownership (full-span corner/corner band — not
+  // claimed here), fingerjoint ownership (>= 2
+  // bands), half-lap ownership (one lap face),
+  // rebate/step ownership and scotia/cove/bead
+  // form edges (cylindrical profiles — verify-first
+  // they do not claim this planar joint): those
+  // keep their ownership, never double-flown.
+  interface BridleDetection {
+    layerName: string;
+    record: BridleEdgeRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const bridleDetections: BridleDetection[] = [];
+  if (opts.bridleFly?.fly) {
+    const brCfg = opts.bridleFly;
+    const brTol = 0.08;
+    const brRemedy =
+      "remedy: record a matching bridle bit set (config " +
+      "bridle.dia_mm + profile_height_mm + " +
+      "tenon_thickness_mm + mortise_width_mm + " +
+      "tenon_length_mm + mortise_depth_mm + " +
+      "tenon_segment_mm + mortise_segment_mm + " +
+      "corner_radius_mm, or a MT<dia>W<width>H<height> " +
+      "bridle bit set in the tool crib — a tonguegroove/" +
+      "fingerjoint/halflap/scotia/cove/bead/astragal/" +
+      "thumbnail/ovolo/ogee/roundover/core-box bit is " +
+      "never silently substituted), remodel the joint " +
+      "to the recorded bit set, or hand-cut the bridle " +
+      "joint on a router table after the CNC cut";
+    interface BrCand {
+      joint: "tenon" | "mortise";
+      edge: "top" | "bottom";
+      ux: number; uy: number;
+      start: [number, number]; end: [number, number];
+      normal: [number, number];
+      termination: ["corner" | "step", "corner" | "step"];
+      width: number; height: number;
+      band: number; centreOffset: number;
+      faceCheek: number; tipCheek: number;
+      span: number; segCentre: number;
+      cornerR: number; faceZ: number;
+      faces: FaceRec[];
+    }
+    const brCands: BrCand[] = [];
+    // Horizontal planar faces strictly inside the
+    // thickness. The modeled filleted inner corners
+    // fragment each band surface into many coplanar
+    // pieces (boolean seams), so surfaces are
+    // measured per wall side: fragments at one
+    // (z, normal-sign) touching a wall line group
+    // into along-contiguous segment spans, and the
+    // segment width is the deepest across extent of
+    // same-(z, sign) fragments inside that span. A
+    // bridle segment is a lo/hi surface pair sharing
+    // wall + span + width (tenon band material
+    // lo -Z / hi +Z, mortise channel void lo +Z /
+    // hi -Z). One surface is a half-lap/rebate,
+    // multi-band is fingerjoint, a full-span
+    // corner/corner pair is tongue-and-groove —
+    // never claimed here. Per-wall grouping (not
+    // footprint clustering) keeps adjacent
+    // perpendicular segments as two candidates so
+    // the corner refuses ambiguous by name.
+    const brHoriz = faces.filter((f) =>
+      f.kind === "plane" && Math.abs(f.normal.z) > 0.9 &&
+      f.center.z > zmin + brTol && f.center.z < zmax - brTol);
+    interface BrSurf {
+      wall: number; z: number; sign: number;
+      along0: number; along1: number; width: number;
+      bbox: { xmin: number; xmax: number; ymin: number; ymax: number };
+      faces: FaceRec[];
+    }
+    const brSurfs: BrSurf[] = [];
+    const brWalls = [
+      { alongX: true, wallAcross: bb.ymin, inward: 1 },
+      { alongX: true, wallAcross: bb.ymax, inward: -1 },
+      { alongX: false, wallAcross: bb.xmin, inward: 1 },
+      { alongX: false, wallAcross: bb.xmax, inward: -1 },
+    ];
+    brWalls.forEach((w, wall) => {
+      const acrossOff = (f: FaceRec): [number, number] => {
+        const c0 = w.alongX ? f.bbox.ymin : f.bbox.xmin;
+        const c1 = w.alongX ? f.bbox.ymax : f.bbox.xmax;
+        const o0 = (c0 - w.wallAcross) * w.inward;
+        const o1 = (c1 - w.wallAcross) * w.inward;
+        return [Math.min(o0, o1), Math.max(o0, o1)];
+      };
+      const alongOf = (f: FaceRec): [number, number] =>
+        w.alongX ? [f.bbox.xmin, f.bbox.xmax]
+          : [f.bbox.ymin, f.bbox.ymax];
+      const byKey = new Map<string, FaceRec[]>();
+      for (const f of brHoriz) {
+        const [off0, off1] = acrossOff(f);
+        if (off0 > brTol || off1 <= brTol) continue;
+        const k = `${Math.round(f.center.z * 20)},` +
+          `${f.normal.z > 0 ? 1 : -1}`;
+        const g = byKey.get(k) ?? [];
+        g.push(f);
+        byKey.set(k, g);
+      }
+      for (const g of byKey.values()) {
+        const sorted = [...g].sort(
+          (a, b) => alongOf(a)[0] - alongOf(b)[0]);
+        let run: FaceRec[] = [];
+        let runEnd = -Infinity;
+        const flush = (): void => {
+          if (!run.length) return;
+          const along0 = Math.min(...run.map((f) => alongOf(f)[0]));
+          const along1 = Math.max(...run.map((f) => alongOf(f)[1]));
+          const z = run[0]!.center.z;
+          const sign = run[0]!.normal.z > 0 ? 1 : -1;
+          let width = 0;
+          const surfFaces: FaceRec[] = [];
+          for (const f of brHoriz) {
+            if (Math.abs(f.center.z - z) > brTol) continue;
+            if ((f.normal.z > 0 ? 1 : -1) !== sign) continue;
+            const [a0, a1] = alongOf(f);
+            if (a0 < along0 - brTol || a1 > along1 + brTol) continue;
+            const [off0, off1] = acrossOff(f);
+            if (off0 < -brTol || off1 <= brTol) continue;
+            width = Math.max(width, off1);
+            surfFaces.push(f);
+          }
+          if (!(width > 0.5)) return;
+          const bbox = w.alongX
+            ? {
+              xmin: along0, xmax: along1,
+              ymin: w.inward > 0 ? bb.ymin : bb.ymax - width,
+              ymax: w.inward > 0 ? bb.ymin + width : bb.ymax,
+            }
+            : {
+              xmin: w.inward > 0 ? bb.xmin : bb.xmax - width,
+              xmax: w.inward > 0 ? bb.xmin + width : bb.xmax,
+              ymin: along0, ymax: along1,
+            };
+          brSurfs.push({
+            wall, z, sign, along0, along1, width, bbox,
+            faces: surfFaces,
+          });
+        };
+        for (const f of sorted) {
+          const [a0, a1] = alongOf(f);
+          if (run.length && a0 > runEnd + 0.15) {
+            flush();
+            run = [];
+            runEnd = -Infinity;
+          }
+          run.push(f);
+          runEnd = Math.max(runEnd, a1);
+        }
+        flush();
+      }
+    });
+    interface BrPair {
+      joint: "tenon" | "mortise";
+      loZ: number; hiZ: number;
+      bbox: BrSurf["bbox"]; faces: FaceRec[];
+    }
+    const brPairs: BrPair[] = [];
+    for (const loS of brSurfs) {
+      for (const hiS of brSurfs) {
+        if (hiS.z <= loS.z + brTol) continue;
+        if (loS.wall !== hiS.wall) continue;
+        if (Math.abs(loS.along0 - hiS.along0) > 0.15 ||
+            Math.abs(loS.along1 - hiS.along1) > 0.15 ||
+            Math.abs(loS.width - hiS.width) > 0.15) continue;
+        const joint = loS.sign < 0 && hiS.sign > 0
+          ? "tenon" as const
+          : loS.sign > 0 && hiS.sign < 0
+            ? "mortise" as const : null;
+        if (!joint) continue;
+        // Multi-band guard: more than two surfaces on
+        // this wall/span/width is a finger joint,
+        // never a single bridle band.
+        const siblings = brSurfs.filter((s2) =>
+          s2.wall === loS.wall &&
+          Math.abs(s2.along0 - loS.along0) <= 0.15 &&
+          Math.abs(s2.along1 - loS.along1) <= 0.15 &&
+          Math.abs(s2.width - loS.width) <= 0.15);
+        if (siblings.length !== 2) continue;
+        brPairs.push({
+          joint, loZ: loS.z, hiZ: hiS.z, bbox: loS.bbox,
+          faces: [...loS.faces, ...hiS.faces],
+        });
+      }
+    }
+    for (const pair of brPairs) {
+      const joint = pair.joint;
+      const group = pair.faces;
+      const lo = { center: { z: pair.loZ }, bbox: pair.bbox };
+      const hi = { center: { z: pair.hiZ }, bbox: pair.bbox };
+      const a = lo.bbox;
+      const dx = a.xmax - a.xmin, dy = a.ymax - a.ymin;
+      const span = Math.max(dx, dy), width = Math.min(dx, dy);
+      if (!(span >= 8) || !(width > 0.5) || !(span > width)) continue;
+      const alongX = dx >= dy;
+      let normal: [number, number] | null = null;
+      let start: [number, number], end: [number, number];
+      let innerAcross: number;
+      if (alongX) {
+        if (Math.abs(a.ymin - bb.ymin) <= brTol) {
+          normal = [0, -1]; innerAcross = a.ymax;
+          start = [a.xmin, a.ymin]; end = [a.xmax, a.ymin];
+        } else if (Math.abs(a.ymax - bb.ymax) <= brTol) {
+          normal = [0, 1]; innerAcross = a.ymin;
+          start = [a.xmin, a.ymax]; end = [a.xmax, a.ymax];
+        } else continue;
+      } else {
+        if (Math.abs(a.xmin - bb.xmin) <= brTol) {
+          normal = [-1, 0]; innerAcross = a.xmax;
+          start = [a.xmin, a.ymin]; end = [a.xmin, a.ymax];
+        } else if (Math.abs(a.xmax - bb.xmax) <= brTol) {
+          normal = [1, 0]; innerAcross = a.xmin;
+          start = [a.xmax, a.ymin]; end = [a.xmax, a.ymax];
+        } else continue;
+      }
+      const solidAlong0 = alongX ? bb.xmin : bb.ymin;
+      const solidAlong1 = alongX ? bb.xmax : bb.ymax;
+      const spanAlong0 = alongX ? a.xmin : a.ymin;
+      const spanAlong1 = alongX ? a.xmax : a.ymax;
+      const termAt = (v: number): "corner" | "step" =>
+        Math.abs(v - solidAlong0) <= 0.15 ||
+          Math.abs(v - solidAlong1) <= 0.15 ? "corner" : "step";
+      const termination: BrCand["termination"] =
+        [termAt(spanAlong0), termAt(spanAlong1)];
+      // Full-span corner/corner is tongue-and-groove
+      // ownership — never claimed here.
+      if (termination[0] === "corner" &&
+          termination[1] === "corner") continue;
+      // Shoulder/bottom vertical plane at the inner
+      // across line, overlapping the span.
+      const innerPlane = faces.some((sf) => {
+        if (sf.kind !== "plane" || Math.abs(sf.normal.z) > 0.1) {
+          return false;
+        }
+        const across = alongX ? sf.center.y : sf.center.x;
+        if (Math.abs(across - innerAcross) > brTol) return false;
+        const fAlong0 = alongX ? sf.bbox.xmin : sf.bbox.ymin;
+        const fAlong1 = alongX ? sf.bbox.xmax : sf.bbox.ymax;
+        return fAlong0 < spanAlong1 - brTol &&
+          fAlong1 > spanAlong0 + brTol &&
+          sf.bbox.zmax > zmin + brTol &&
+          sf.bbox.zmin < zmax - brTol;
+      });
+      if (!innerPlane) continue;
+      // Side walls at both segment ends: vertical
+      // planes on the along-end lines, across extent
+      // inside the width, z overlapping the band.
+      const sideExtent = (alongLine: number): number | null => {
+        let best: number | null = null;
+        for (const sf of faces) {
+          if (sf.kind !== "plane" ||
+              Math.abs(sf.normal.z) > 0.1) continue;
+          const alongC = alongX ? sf.center.x : sf.center.y;
+          if (Math.abs(alongC - alongLine) > brTol) continue;
+          const nAlong = alongX ? sf.normal.x : sf.normal.y;
+          if (Math.abs(nAlong) < 0.9) continue;
+          if (sf.bbox.zmax < lo.center.z - brTol ||
+              sf.bbox.zmin > hi.center.z + brTol) continue;
+          const across0 = alongX ? sf.bbox.ymin : sf.bbox.xmin;
+          const across1 = alongX ? sf.bbox.ymax : sf.bbox.xmax;
+          const wallAcross = alongX
+            ? (normal![1] < 0 ? a.ymin : a.ymax)
+            : (normal![0] < 0 ? a.xmin : a.xmax);
+          const inward = alongX ? -normal![1] : -normal![0];
+          const off0 = (across0 - wallAcross) * inward;
+          const off1 = (across1 - wallAcross) * inward;
+          const loOff = Math.min(off0, off1);
+          const hiOff = Math.max(off0, off1);
+          if (loOff < -brTol || hiOff > width + brTol) continue;
+          const ext = hiOff - Math.max(loOff, 0);
+          if (best === null || ext > best) best = ext;
+        }
+        return best;
+      };
+      const side0 = sideExtent(spanAlong0);
+      const side1 = sideExtent(spanAlong1);
+      // A corner-terminated end has no side wall
+      // (the segment runs into the board corner) —
+      // measured partial, refused by name below.
+      if (termination[0] === "step" && side0 === null) continue;
+      if (termination[1] === "step" && side1 === null) continue;
+      // Inner corner radius measured from the
+      // vertical fillet cylinders at the segment
+      // ends: centre inset r from the end line and
+      // width-r from the wall (the side-wall plane
+      // itself spans the full width at band height,
+      // so its extent does not measure the radius).
+      // No fillet at a step end is a sharp inner
+      // corner (radius 0, refused by name below);
+      // disagreeing end radii likewise measure 0 —
+      // one bit set cannot form both.
+      const filletR = (endIdx: 0 | 1): number | null => {
+        if (termination[endIdx] === "corner") return null;
+        const wallAcross = alongX
+          ? (normal![1] < 0 ? a.ymin : a.ymax)
+          : (normal![0] < 0 ? a.xmin : a.xmax);
+        const inward = alongX ? -normal![1] : -normal![0];
+        for (const c of cylZ) {
+          if (!(c.r > 0.05) || c.r > width + brTol) continue;
+          const cAlong = alongX ? c.cx : c.cy;
+          const cAcross = alongX ? c.cy : c.cx;
+          const off = (cAcross - wallAcross) * inward;
+          if (Math.abs(off + c.r - width) > 0.15) continue;
+          const endAlong = endIdx === 0
+            ? spanAlong0 + c.r : spanAlong1 - c.r;
+          if (Math.abs(cAlong - endAlong) > 0.15) continue;
+          if (c.z1 < zmin + brTol || c.z0 > zmax - brTol) continue;
+          return c.r;
+        }
+        return 0;
+      };
+      const fillet0 = filletR(0);
+      const fillet1 = filletR(1);
+      const cornerR = fillet0 !== null && fillet1 !== null &&
+          Math.abs(fillet0 - fillet1) > 0.05
+        ? 0 : Math.max(fillet0 ?? 0, fillet1 ?? 0);
+      const height = zmax - zmin;
+      const band = hi.center.z - lo.center.z;
+      const centreZ = (lo.center.z + hi.center.z) / 2;
+      const edge = centreZ >= (zmin + zmax) / 2 - brTol
+        ? "top" as const : "bottom" as const;
+      const faceCheek = edge === "top"
+        ? zmax - hi.center.z : lo.center.z - zmin;
+      const tipCheek = edge === "top"
+        ? lo.center.z - zmin : zmax - hi.center.z;
+      if (!(faceCheek > 0.05) || !(tipCheek > 0.05)) continue;
+      brCands.push({
+        joint, edge,
+        ux: alongX ? 1 : 0, uy: alongX ? 0 : 1,
+        start: [pyRound(start[0], 3) + 0, pyRound(start[1], 3) + 0],
+        end: [pyRound(end[0], 3) + 0, pyRound(end[1], 3) + 0],
+        normal, termination,
+        width: pyRound(width, 3),
+        height: pyRound(height, 3),
+        band: pyRound(band, 3),
+        centreOffset: pyRound(tipCheek + band / 2, 3),
+        faceCheek: pyRound(faceCheek, 3),
+        tipCheek: pyRound(tipCheek, 3),
+        span: pyRound(span, 3),
+        segCentre: pyRound(
+          (spanAlong0 + spanAlong1) / 2 - solidAlong0, 3),
+        cornerR: pyRound(cornerR, 3),
+        faceZ: pyRound(edge === "top" ? zmax : zmin, 3),
+        faces: group,
+      });
+    }
+    // Mating pairing: exactly one tenon + one
+    // mortise on the same part/face measure
+    // clearance against each other; otherwise
+    // clearance is unmeasured and named as such.
+    interface BrMating {
+      clearance: number; depthClearance: number;
+      spanClearance: number; centreMismatch: number;
+      segMismatch: number; problem?: string;
+      partnerBand: number; partnerWidth: number;
+      partnerCentre: number; partnerSpan: number;
+      partnerSegCentre: number;
+    }
+    const brMating = new Map<BrCand, BrMating>();
+    for (const edge of ["top", "bottom"] as const) {
+      const tenons = brCands.filter(
+        (c) => c.joint === "tenon" && c.edge === edge);
+      const mortises = brCands.filter(
+        (c) => c.joint === "mortise" && c.edge === edge);
+      if (tenons.length !== 1 || mortises.length !== 1) continue;
+      const t = tenons[0]!, m = mortises[0]!;
+      const clearance = pyRound(m.band - t.band, 3);
+      const depthClearance = pyRound(m.width - t.width, 3);
+      const spanClearance = pyRound(m.span - t.span, 3);
+      const centreMismatch = pyRound(
+        Math.abs(m.centreOffset - t.centreOffset), 3);
+      const segMismatch = pyRound(
+        Math.abs(m.segCentre - t.segCentre), 3);
+      const problem = !(clearance > 0)
+        ? `mating interference: mortise channel width ` +
+          `${fmt(m.band)} mm does not clear tenon thickness ` +
+          `${fmt(t.band)} mm (clearance ${fmt(clearance)} ` +
+          `mm) — the boards cannot mate`
+        : depthClearance < 0
+          ? `mating bottoming: mortise depth ${fmt(m.width)} ` +
+            `mm is shallower than tenon length ${fmt(t.width)} ` +
+            `mm (depth clearance ${fmt(depthClearance)} mm) — ` +
+            `the tenon bottoms before the shoulders close`
+          : !(spanClearance > 0)
+            ? `mating segment interference: mortise segment ` +
+              `width ${fmt(m.span)} mm does not clear tenon ` +
+              `segment width ${fmt(t.span)} mm (segment ` +
+              `clearance ${fmt(spanClearance)} mm) — the ` +
+              `tenon cannot enter the mortise`
+            : centreMismatch > clearance / 2 + 0.01
+              ? `mating centre mismatch ${fmt(centreMismatch)} ` +
+                `mm exceeds half the clearance ` +
+                `${fmt(clearance)} mm (tenon centre offset ` +
+                `${fmt(t.centreOffset)} mm, mortise centre ` +
+                `offset ${fmt(m.centreOffset)} mm) — the ` +
+                `tenon cannot enter the mortise centred`
+              : segMismatch > spanClearance / 2 + 0.01
+                ? `mating segment centre mismatch ` +
+                  `${fmt(segMismatch)} mm exceeds half the ` +
+                  `segment clearance ${fmt(spanClearance)} mm ` +
+                  `(tenon segment centre offset ` +
+                  `${fmt(t.segCentre)} mm, mortise segment ` +
+                  `centre offset ${fmt(m.segCentre)} mm) — ` +
+                  `the tenon segment cannot enter the ` +
+                  `mortise segment aligned to the board edge`
+                : undefined;
+      brMating.set(t, {
+        clearance, depthClearance, spanClearance,
+        centreMismatch, segMismatch, problem,
+        partnerBand: m.band, partnerWidth: m.width,
+        partnerCentre: m.centreOffset, partnerSpan: m.span,
+        partnerSegCentre: m.segCentre,
+      });
+      brMating.set(m, {
+        clearance, depthClearance, spanClearance,
+        centreMismatch, segMismatch, problem,
+        partnerBand: t.band, partnerWidth: t.width,
+        partnerCentre: t.centreOffset, partnerSpan: t.span,
+        partnerSegCentre: t.segCentre,
+      });
+    }
+    const brSegDist = (
+      a: [number, number], b: [number, number],
+      px: number, py: number,
+    ): number => {
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0
+        ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2))
+        : 0;
+      return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
+    };
+    const brToolOf = (): BridleBitRecord | null => {
+      if (brCfg.dia_mm !== undefined) {
+        return {
+          dia_mm: brCfg.dia_mm,
+          profile_width_mm: Math.max(
+            brCfg.tenon_length_mm!, brCfg.mortise_depth_mm!),
+          profile_height_mm: brCfg.profile_height_mm!,
+          tenon_thickness_mm: brCfg.tenon_thickness_mm!,
+          mortise_width_mm: brCfg.mortise_width_mm!,
+          tenon_length_mm: brCfg.tenon_length_mm!,
+          mortise_depth_mm: brCfg.mortise_depth_mm!,
+          tenon_segment_mm: brCfg.tenon_segment_mm!,
+          mortise_segment_mm: brCfg.mortise_segment_mm!,
+          corner_radius_mm: brCfg.corner_radius_mm!,
+        };
+      }
+      const cribBr = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "bridle")
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const chosen = cribBr[0];
+      return chosen ? {
+        dia_mm: chosen.dia_mm,
+        profile_width_mm: chosen.profile_width_mm ?? 0,
+        profile_height_mm: chosen.profile_height_mm ?? 0,
+        tenon_thickness_mm: chosen.tenon_thickness_mm ?? 0,
+        mortise_width_mm: chosen.mortise_width_mm ?? 0,
+        tenon_length_mm: chosen.tenon_length_mm ?? 0,
+        mortise_depth_mm: chosen.mortise_depth_mm ?? 0,
+        tenon_segment_mm: chosen.tenon_segment_mm ?? 0,
+        mortise_segment_mm: chosen.mortise_segment_mm ?? 0,
+        corner_radius_mm: chosen.corner_radius_mm ?? 0,
+      } : null;
+    };
+    // Pair-atomic refusal: a measured tenon+mortise
+    // pair flies together or not at all — a tool
+    // mismatch / partial / sharp-corner / neighbour
+    // refusal on one half refuses both by name, so
+    // half a joint is never flown on a bit set that
+    // does not match the mating half.
+    const brPairRefusal = new Map<BrCand, string>();
+    {
+      const paired = brCands.filter((c) => brMating.has(c));
+      if (paired.length === 2) {
+        let why: string | undefined;
+        const tool = brToolOf();
+        for (const c of paired) {
+          if (c.termination.includes("corner")) {
+            why = `partial ${c.joint} segment with a corner ` +
+              `termination — a bridle segment stands between ` +
+              `two measured shoulders/side walls (step/step) ` +
+              `(pair-atomic: neither half flies)`;
+          }
+          const hole = holes.find((h) => {
+            const dx = c.end[0] - c.start[0];
+            const dy = c.end[1] - c.start[1];
+            const len = Math.max(c.span, 1e-9);
+            const along = ((h.cx - c.start[0]) * dx +
+              (h.cy - c.start[1]) * dy) / len;
+            const offset = -((h.cx - c.start[0]) * c.normal[0] +
+              (h.cy - c.start[1]) * c.normal[1]);
+            return along >= -h.dia / 2 && along <= c.span + h.dia / 2 &&
+              offset - h.dia / 2 < c.width + BRIDLE_MIN_LAND_MM - 0.01 &&
+              offset + h.dia / 2 > 0;
+          });
+          if (hole) {
+            why = `neighbour hole D${fmt(hole.dia)} at ` +
+              `(${fmt(hole.cx)},${fmt(hole.cy)}) clearance to the ` +
+              `${c.joint} segment is below ${BRIDLE_MIN_LAND_MM} ` +
+              `mm — the contour loops would break into the ` +
+              `neighbour (pair-atomic: neither half flies)`;
+          }
+          if (tool) {
+            const rec: BridleEdgeRecord = {
+              joint: c.joint, start_mm: c.start, end_mm: c.end,
+              normal_mm: c.normal, termination: c.termination,
+              width_mm: c.width, height_mm: c.height,
+              band_thickness_mm: c.band,
+              centre_offset_mm: c.centreOffset,
+              face_cheek_mm: c.faceCheek,
+              tip_cheek_mm: c.tipCheek,
+              span_length_mm: c.span,
+              segment_centre_offset_mm: c.segCentre,
+              corner_radius_mm: c.cornerR,
+              face_z_mm: c.faceZ,
+              tool, tool_source: "pair check",
+              ...(c.edge === "bottom" ? { edge: "bottom" as const } : {}),
+            };
+            const v = validateBridleEdgeRecord(rec);
+            if ("error" in v && !v.error.includes("partial")) {
+              why = `${v.error} (pair-atomic: neither half flies)`;
+            }
+          }
+        }
+        if (why) for (const c of paired) brPairRefusal.set(c, why);
+      }
+    }
+    for (const cand of brCands) {
+      const measured =
+        `${cand.edge} ${cand.joint} segment span ` +
+        `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) terminations ` +
+        `${cand.termination[0]}/${cand.termination[1]} segment ` +
+        `width ${fmt(cand.span)} mm ` +
+        `${cand.joint === "tenon" ? "length" : "depth"} ` +
+        `${fmt(cand.width)} mm height ${fmt(cand.height)} mm ` +
+        `${cand.joint === "tenon" ? "thickness" : "channel width"} ` +
+        `${fmt(cand.band)} mm cheek/lip face ` +
+        `${fmt(cand.faceCheek)} mm tip ${fmt(cand.tipCheek)} mm ` +
+        `centre offset ${fmt(cand.centreOffset)} mm corner ` +
+        `radius ${fmt(cand.cornerR)} mm`;
+      const notFlown = (why: string): void => {
+        flags.push(
+          `bridle_not_flown: ${measured} — NOT FLOWN: ${why}; ` +
+            `${brRemedy}; the census pocket/post artifacts stand`,
+        );
+      };
+      const mating = brMating.get(cand);
+      if (mating?.problem) {
+        notFlown(mating.problem);
+        continue;
+      }
+      const pairWhy = brPairRefusal.get(cand);
+      if (pairWhy) {
+        notFlown(pairWhy);
+        continue;
+      }
+      const adjacent = brCands.find((o) => o !== cand &&
+        Math.abs(o.ux * cand.ux + o.uy * cand.uy) < 0.5 &&
+        Math.min(
+          brSegDist(cand.start, cand.end, o.start[0], o.start[1]),
+          brSegDist(cand.start, cand.end, o.end[0], o.end[1]),
+          brSegDist(o.start, o.end, cand.start[0], cand.start[1]),
+          brSegDist(o.start, o.end, cand.end[0], cand.end[1]),
+        ) < cand.width + o.width);
+      if (adjacent) {
+        flags.push(
+          `bridle_ambiguous: ${measured} — adjacent ` +
+            `perpendicular ${adjacent.joint} segment span ` +
+            `(${fmt(adjacent.start[0])},${fmt(adjacent.start[1])})-` +
+            `(${fmt(adjacent.end[0])},${fmt(adjacent.end[1])}) meets ` +
+            `this segment at a corner and neither contour-loop ` +
+            `pass can form the corner without overcutting the ` +
+            `neighbour segment; no bridle layer proposed ` +
+            `(named, not guessed); ${brRemedy}`,
+        );
+        continue;
+      }
+      if (cand.termination.includes("corner")) {
+        notFlown(
+          `partial ${cand.joint} segment with a corner ` +
+            `termination — a bridle segment stands between two ` +
+            `measured shoulders/side walls (step/step)`,
+        );
+        continue;
+      }
+      let brTool: BridleBitRecord | null = null;
+      let brSource = "";
+      if (brCfg.dia_mm !== undefined) {
+        brTool = brToolOf();
+        brSource = "config bridle bit set";
+      } else {
+        const cribBr = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "bridle")
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const match = cribBr.find((t) =>
+          Math.abs((t.profile_height_mm ?? -1) - cand.height) <=
+            BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.tenon_thickness_mm ?? -1) -
+            (cand.joint === "tenon" ? cand.band
+              : t.tenon_thickness_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.mortise_width_mm ?? -1) -
+            (cand.joint === "mortise" ? cand.band
+              : t.mortise_width_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.tenon_length_mm ?? -1) -
+            (cand.joint === "tenon" ? cand.width
+              : t.tenon_length_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.mortise_depth_mm ?? -1) -
+            (cand.joint === "mortise" ? cand.width
+              : t.mortise_depth_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.tenon_segment_mm ?? -1) -
+            (cand.joint === "tenon" ? cand.span
+              : t.tenon_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.mortise_segment_mm ?? -1) -
+            (cand.joint === "mortise" ? cand.span
+              : t.mortise_segment_mm!)) <= BRIDLE_MATCH_TOL_MM &&
+          Math.abs((t.corner_radius_mm ?? -1) - cand.cornerR) <=
+            BRIDLE_MATCH_TOL_MM);
+        const chosen = match ?? cribBr[0];
+        if (chosen) {
+          brTool = {
+            dia_mm: chosen.dia_mm,
+            profile_width_mm: chosen.profile_width_mm ?? 0,
+            profile_height_mm: chosen.profile_height_mm ?? 0,
+            tenon_thickness_mm: chosen.tenon_thickness_mm ?? 0,
+            mortise_width_mm: chosen.mortise_width_mm ?? 0,
+            tenon_length_mm: chosen.tenon_length_mm ?? 0,
+            mortise_depth_mm: chosen.mortise_depth_mm ?? 0,
+            tenon_segment_mm: chosen.tenon_segment_mm ?? 0,
+            mortise_segment_mm: chosen.mortise_segment_mm ?? 0,
+            corner_radius_mm: chosen.corner_radius_mm ?? 0,
+          };
+          brSource = `tool crib ${chosen.id}`;
+        }
+      }
+      if (!brTool) {
+        const wrong = (opts.toolCrib?.tools ?? []).some((t) =>
+          t.kind === "tonguegroove" ||
+          t.kind === "fingerjoint" ||
+          t.kind === "halflap" ||
+          t.kind === "radius-bit" || t.kind === "bead" ||
+          t.kind === "astragal" ||
+          t.kind === "thumbnail" || t.kind === "cove" ||
+          t.kind === "ogee" || t.kind === "ovolo" ||
+          t.kind === "scotia" || t.kind === "cavetto" ||
+          t.kind === "core-box" ||
+          t.kind === "ball-nose");
+        notFlown(
+          "no recorded bridle bit set: config names no " +
+            "bridle bit set and the tool crib records no " +
+            "bridle bit set" +
+            (wrong
+              ? " (a tonguegroove/fingerjoint/halflap/scotia/" +
+                "cove/bead/astragal/thumbnail/ovolo/ogee/" +
+                "cavetto/core-box/ball-nose bit is recorded " +
+                "but is never silently substituted for a " +
+                "bridle bit set)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const record: BridleEdgeRecord = {
+        joint: cand.joint,
+        start_mm: cand.start,
+        end_mm: cand.end,
+        normal_mm: cand.normal,
+        termination: cand.termination,
+        width_mm: cand.width,
+        height_mm: cand.height,
+        band_thickness_mm: cand.band,
+        centre_offset_mm: cand.centreOffset,
+        face_cheek_mm: cand.faceCheek,
+        tip_cheek_mm: cand.tipCheek,
+        span_length_mm: cand.span,
+        segment_centre_offset_mm: cand.segCentre,
+        corner_radius_mm: cand.cornerR,
+        face_z_mm: cand.faceZ,
+        ...(mating ? {
+          mating: {
+            clearance_mm: mating.clearance,
+            depth_clearance_mm: mating.depthClearance,
+            span_clearance_mm: mating.spanClearance,
+            centre_mismatch_mm: mating.centreMismatch,
+            segment_centre_mismatch_mm: mating.segMismatch,
+            partner_band_mm: mating.partnerBand,
+            partner_width_mm: mating.partnerWidth,
+            partner_centre_offset_mm: mating.partnerCentre,
+            partner_span_mm: mating.partnerSpan,
+            partner_segment_centre_offset_mm:
+              mating.partnerSegCentre,
+          },
+        } : {}),
+        tool: brTool,
+        tool_source: brSource,
+        ...(cand.edge === "bottom" ? { edge: "bottom" as const } : {}),
+      };
+      const validated = validateBridleEdgeRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) => {
+        const proj = bridleBandProjectionMm(record, h.cx, h.cy);
+        if (proj.along < -h.dia / 2 ||
+            proj.along > cand.span + h.dia / 2) return false;
+        return proj.offset - h.dia / 2 <
+          cand.width + BRIDLE_MIN_LAND_MM - 0.01 &&
+          proj.offset + h.dia / 2 > 0;
+      });
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `clearance to the ${cand.joint} segment is below ` +
+            `${BRIDLE_MIN_LAND_MM} mm — the contour loops would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      const inw: [number, number] = [-cand.normal[0], -cand.normal[1]];
+      const corners: Pt[] = [
+        { x: cand.start[0], y: cand.start[1] },
+        { x: cand.end[0], y: cand.end[1] },
+        {
+          x: cand.end[0] + inw[0] * cand.width,
+          y: cand.end[1] + inw[1] * cand.width,
+        },
+        {
+          x: cand.start[0] + inw[0] * cand.width,
+          y: cand.start[1] + inw[1] * cand.width,
+        },
+      ];
+      const bandSegs: ClassSeg[] = corners.map((p, i) => ({
+        kind: "line" as const,
+        p1: p,
+        p2: corners[(i + 1) % corners.length]!,
+      }));
+      const brBase =
+        `${cand.joint === "tenon" ? "BRIDLETENON" : "BRIDLEMORTISE"}` +
+        `${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_W${fmt(cand.width)}_H${fmt(cand.height)}_L${fmt(cand.span)}`;
+      const brSame = bridleDetections.filter(
+        (d) => d.layerName === brBase ||
+          d.layerName.startsWith(`${brBase}_`)).length;
+      const layerName = brSame === 0 ? brBase : `${brBase}_${brSame + 1}`;
+      const bandBbox: [number, number, number, number] = [
+        Math.min(...corners.map((p) => p.x)),
+        Math.min(...corners.map((p) => p.y)),
+        Math.max(...corners.map((p) => p.x)),
+        Math.max(...corners.map((p) => p.y)),
+      ];
+      // Consume census artifacts at the flown
+      // segment: cheek/channel pockets, bottom-
+      // feature census, NOT-FROM-TOP + PARTIAL
+      // CYLINDER fillet flags at the segment
+      // footprint, outline-differs post flag.
+      let rebate = 0;
+      for (const p of pockets) {
+        if (p.suppressed) continue;
+        const proj = bridleBandProjectionMm(
+          record, p.face.center.x, p.face.center.y);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          p.suppressed = true;
+          rebate++;
+        }
+      }
+      for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+        const bf = bottomFeatures[i]!;
+        if (bf.type !== "pocket") continue;
+        const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+        const proj = bridleBandProjectionMm(
+          record, (fx0 + fx1) / 2, (fy0 + fy1) / 2);
+        if (proj.along >= -0.1 && proj.along <= cand.span + 0.1 &&
+            proj.offset >= -0.1 &&
+            proj.offset <= cand.width + 1.1) {
+          bottomFeatures.splice(i, 1);
+          rebate++;
+        }
+      }
+      for (let i = flags.length - 1; i >= 0; i--) {
+        const f = flags[i]!;
+        if (f.startsWith("PROFILE OUTLINE DIFFERS")) {
+          flags.splice(i, 1);
+          continue;
+        }
+        const m = /^POCKET NOT FROM TOP.*footprint \((-?[\d.]+),(-?[\d.]+)\)\.\.\((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        const pc = /^PARTIAL CYLINDER.*centre \((-?[\d.]+),(-?[\d.]+)\)/
+          .exec(f);
+        const cx = m
+          ? (parseFloat(m[1]!) + parseFloat(m[3]!)) / 2
+          : pc ? parseFloat(pc[1]!) : null;
+        const cy = m
+          ? (parseFloat(m[2]!) + parseFloat(m[4]!)) / 2
+          : pc ? parseFloat(pc[2]!) : null;
+        if (cx !== null && cy !== null) {
+          const proj = bridleBandProjectionMm(record, cx, cy);
+          if (proj.along >= -1.1 && proj.along <= cand.span + 1.1 &&
+              proj.offset >= -1.1 &&
+              proj.offset <= cand.width + 1.1) {
+            flags.splice(i, 1);
+            rebate++;
+          }
+        }
+      }
+      const flownFaces = new Set(cand.faces);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      bridleDetections.push({
+        layerName, record, segs: bandSegs,
+        poly: corners, bbox: bandBbox,
+      });
+      flags.push(
+        `bridle_detected: ${layerName} ${measured} — flies ` +
+          `contour loops with the recorded bridle bit set dia ` +
+          `${fmt(brTool.dia_mm)} mm profile height ` +
+          `${fmt(brTool.profile_height_mm)} mm tenon thickness ` +
+          `${fmt(brTool.tenon_thickness_mm)} mm mortise width ` +
+          `${fmt(brTool.mortise_width_mm)} mm tenon length ` +
+          `${fmt(brTool.tenon_length_mm)} mm mortise depth ` +
+          `${fmt(brTool.mortise_depth_mm)} mm tenon segment ` +
+          `${fmt(brTool.tenon_segment_mm)} mm mortise segment ` +
+          `${fmt(brTool.mortise_segment_mm)} mm corner radius ` +
+          `${fmt(brTool.corner_radius_mm)} mm from ${brSource} ` +
+          `before the profile, profile follows the modeled ` +
+          `outline (shoulder steps preserved), ${cand.joint} ` +
+          `cheek/lip/shoulder surfaces ` +
+          `preserved; ` +
+          (mating
+            ? `mating clearance ${fmt(mating.clearance)} mm ` +
+              `depth clearance ${fmt(mating.depthClearance)} mm ` +
+              `segment clearance ${fmt(mating.spanClearance)} mm ` +
+              `centre mismatch ${fmt(mating.centreMismatch)} mm ` +
+              `measured against the partner ` +
+              `${cand.joint === "tenon" ? "mortise" : "tenon"}`
+            : `mating clearance unmeasured (no partner ` +
+              `${cand.joint === "tenon" ? "mortise" : "tenon"} ` +
+              `measured on this part — clearance is named ` +
+              `unmeasured, never assumed)`) +
+          (rebate
+            ? `, ${rebate} pocket/bottom/post artifact(s) at the ${cand.joint} segment suppressed (not a pocket)`
+            : "") +
+          (cand.joint === "tenon"
+            ? `; tenon root reentrant profile corners need ` +
+              `dogbone_relief opt-in (or hand relief) — a round ` +
+              `profile tool otherwise leaves a corner wedge ` +
+              `attaching the part to the shoulder waste`
+            : ``) +
+          (cand.edge === "bottom"
+            ? `; bottom ${cand.joint} flies side-B in a ready ` +
+              `flip setup, stripped + named without one, never ` +
+              `side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled finger/box joint edge
   // (v428fingerjointedge): opt-in only (config
   // fingerjoint.fly=true; default off
@@ -35150,6 +36059,47 @@ async function classifySolid(
     );
   }
 
+  // Bridle layers (v428bridleedge): segment
+  // outline + span midpoint; the generator flies
+  // the recorded bridle bit set in contour loops
+  // inset by the cutter radius before the profile
+  // — a bottom layer mirrored in the side-B flip
+  // setup. Each edge is its own layer (the record
+  // carries absolute span endpoints).
+  for (const det of bridleDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "bridle",
+      0,
+      rec.height_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.tool.dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? rec.face_z_mm + rec.height_mm
+            : rec.face_z_mm - rec.height_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.height_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.width_mm, 3),
+          depth_mm: pyRound(rec.height_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          bridle: rec,
+        },
+      },
+    );
+  }
+
   // Roundover layers (v428roundoverfly top,
   // v428bottomedgesideb bottom,
   // v428pocketholeroundover pocket-top/hole-edge,
@@ -36726,6 +37676,7 @@ export async function classifySolids(
     tonguegrooveFly: opts.tonguegrooveFly ?? config.tonguegroove_fly ?? null,
     fingerjointFly: opts.fingerjointFly ?? config.fingerjoint_fly ?? null,
     halflapFly: opts.halflapFly ?? config.halflap_fly ?? null,
+    bridleFly: opts.bridleFly ?? config.bridle_fly ?? null,
     toolCrib: opts.toolCrib ?? config.tool_crib ?? null,
   };
   let material: MaterialSpec | null;

@@ -779,7 +779,7 @@ const PREF_KEYS = new Set([
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting",
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -805,6 +805,7 @@ const CAVETTO_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_heig
 const TONGUEGROOVE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tongue_thickness_mm", "groove_width_mm", "tongue_protrusion_mm", "groove_depth_mm"]);
 const FINGERJOINT_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "pin_thickness_mm", "socket_width_mm", "pin_protrusion_mm", "socket_depth_mm", "pin_count", "pitch_mm", "pin_centre_offset_mm", "socket_centre_offset_mm"]);
 const HALFLAP_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "lower_thickness_mm", "upper_thickness_mm", "lower_length_mm", "upper_length_mm"]);
+const BRIDLE_KEYS = new Set(["fly", "dia_mm", "profile_height_mm", "tenon_thickness_mm", "mortise_width_mm", "tenon_length_mm", "mortise_depth_mm", "tenon_segment_mm", "mortise_segment_mm", "corner_radius_mm"]);
 const ROUNDOVER_KEYS = new Set(["fly", "ball_dia_mm", "scallop_mm", "radius_tolerance_mm", "radius_bit_radius_mm", "radius_bit_dia_mm", "prefer"]);
 const Z_ZERO_VALUES = new Set(["top", "bottom"]);
 const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
@@ -2242,6 +2243,66 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "bridle") {
+      // Modeled bridle joint fly
+      // (v428bridleedge): opt-in only. false =
+      // off; an object must name fly true/false; a
+      // config bridle bit set names dia + profile
+      // height + tenon/mortise thickness/width +
+      // length/depth + segment widths + corner
+      // radius together (a half-named bit set would
+      // invent tool data; a tonguegroove/fingerjoint/
+      // halflap/scotia/cove/bead/core-box dia is not
+      // a bridle bit set — never silently
+      // substituted). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: bridle_invalid: 'bridle' must be false or an object {fly, dia_mm?, profile_height_mm?, tenon_thickness_mm?, mortise_width_mm?, tenon_length_mm?, mortise_depth_mm?, tenon_segment_mm?, mortise_segment_mm?, corner_radius_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, BRIDLE_KEYS, new Set(["fly"]), `${where}: bridle`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: bridle_fly_invalid: 'bridle.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        const toolKeys = [
+          "dia_mm", "profile_height_mm",
+          "tenon_thickness_mm", "mortise_width_mm",
+          "tenon_length_mm", "mortise_depth_mm",
+          "tenon_segment_mm", "mortise_segment_mm",
+          "corner_radius_mm",
+        ] as const;
+        const named = toolKeys.filter((k) => k in value);
+        if (named.length > 0 && named.length < toolKeys.length) {
+          configFail(
+            `${where}: bridle_tool_incomplete: 'bridle.dia_mm', 'profile_height_mm', 'tenon_thickness_mm', 'mortise_width_mm', 'tenon_length_mm', 'mortise_depth_mm', 'tenon_segment_mm', 'mortise_segment_mm' and 'corner_radius_mm' must be named together (a half-named bridle bit set would invent tool data)`,
+          );
+        }
+        for (const k of named) {
+          const t = value[k];
+          if (!isNum(t) || t <= 0 || t > 1000) {
+            configFail(
+              `${where}: bridle_tool_invalid: 'bridle.${k}' must be a number in (0, 1000] (the recorded bridle bit set), got ${JSON.stringify(t)}`,
+            );
+          }
+        }
+        if (named.length === toolKeys.length &&
+            (Math.abs((value["dia_mm"] as number) / 2 -
+                (value["corner_radius_mm"] as number)) > 0.05 ||
+              (value["dia_mm"] as number) >=
+                Math.min(value["tenon_segment_mm"] as number,
+                  value["mortise_segment_mm"] as number) ||
+              (value["dia_mm"] as number) / 2 >
+                Math.min(value["tenon_length_mm"] as number,
+                  value["mortise_depth_mm"] as number) + 0.05)) {
+          configFail(
+            `${where}: bridle_tool_invalid: bridle bit dia ${value["dia_mm"]} mm does not fit corner radius ${value["corner_radius_mm"]} mm / tenon segment ${value["tenon_segment_mm"]} mm / mortise segment ${value["mortise_segment_mm"]} mm / tenon length ${value["tenon_length_mm"]} mm / mortise depth ${value["mortise_depth_mm"]} mm (dia/2 must equal the corner radius and dia must fit the segment) — record the real bit set`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "vcarve") {
       if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
       checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
@@ -2511,6 +2572,10 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["halflap"] !== undefined) {
     config.halflap =
       validated["halflap"] as RunConfig["halflap"];
+  }
+  if (validated["bridle"] !== undefined) {
+    config.bridle =
+      validated["bridle"] as RunConfig["bridle"];
   }
   if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
   if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
@@ -3081,6 +3146,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.halflap.fly
   ) {
     base.halflap_fly = { ...prefs.halflap };
+  }
+  // Modeled bridle joint fly (v428bridleedge):
+  // same opt-in resolution as halflap — config
+  // file wins over preferences, absent no key.
+  const fileBridle = file?.bridle;
+  if (fileBridle !== undefined) {
+    if (fileBridle !== false && fileBridle.fly) {
+      base.bridle_fly = { ...fileBridle };
+    }
+  } else if (
+    prefs?.bridle !== undefined &&
+    prefs.bridle !== false &&
+    prefs.bridle.fly
+  ) {
+    base.bridle_fly = { ...prefs.bridle };
   }
   const fileInlay = file?.vcarve?.inlay;
   if (fileInlay !== undefined && fileInlay !== false) {

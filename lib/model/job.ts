@@ -45,6 +45,7 @@ import type { CavettoEdgeRecord } from "./cavetto_edge.ts";
 import type { TonguegrooveEdgeRecord } from "./tonguegroove_edge.ts";
 import type { FingerjointEdgeRecord } from "./fingerjoint_edge.ts";
 import type { HalflapEdgeRecord } from "./halflap_edge.ts";
+import type { BridleEdgeRecord } from "./bridle_edge.ts";
 export type { ThreadMillingRecord };
 import type { ContourArcCluster, DogboneCensus, DogboneReliefRecord, EngravingRecord, FilledTrimRecord, FinishSurface, PartialChamferSpan, PartialRoundoverSpan, PocketNotch } from "../geometry/index.ts";
 
@@ -355,7 +356,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3018,6 +3019,16 @@ export interface LayerEstimate {
    * bit set (never invented). The layer loops are
    * the lap band outline. */
   halflap?: HalflapEdgeRecord;
+  /** Modeled bridle (open mortise-tenon) edge
+   * joint (v428bridleedge): present only on a
+   * BRIDLETENON/BRIDLEMORTISE layer the opt-in
+   * classifier proposed — the measured joint
+   * (segment span/terminations, length/depth,
+   * thickness/channel, cheeks/lips, corner radius,
+   * mating clearance when paired) and the recorded
+   * bridle bit set (never invented). The layer
+   * loops are the segment band outline. */
+  bridle?: BridleEdgeRecord;
   /** Modeled engraving groove (v428engraving): present
    * only on an ENGRAVING layer the opt-in classifier
    * emitted — measured profile/width/depth/face, the
@@ -3438,7 +3449,7 @@ export interface PlanRestNotFlown {
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -3551,7 +3562,7 @@ export interface PlanLayer {
  * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
   dia_mm: number;
   /** Flute direction (V4.21d), endmills only: "compression" is the
    * through-cut bit (up-cut at the tip, down-cut above — clean faces
@@ -3646,7 +3657,7 @@ export interface PlanTool {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | "tenon" | "mortise" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -3672,6 +3683,17 @@ export interface PlanTool {
   upper_thickness_mm?: number | null;
   lower_length_mm?: number | null;
   upper_length_mm?: number | null;
+  /** Bridle bit-set form (v428bridleedge):
+   * tenon/mortise thickness/width, length/depth,
+   * segment widths of the measured (corner radius rides corner_radius_mm above)
+   * edge; joint + centre_offset + cheeks above
+   * carry the rest, profile_width/height the form. */
+  tenon_thickness_mm?: number | null;
+  mortise_width_mm?: number | null;
+  tenon_length_mm?: number | null;
+  mortise_depth_mm?: number | null;
+  tenon_segment_mm?: number | null;
+  mortise_segment_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

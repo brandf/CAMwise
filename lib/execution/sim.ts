@@ -669,7 +669,7 @@ import {
 import type { SimGrid, ChunkPlanes } from "./sim_grid.ts";
 import {
   isReentrant, beadLowerHeightAtOffsetMm,
-  beadUpperHeightAtOffsetMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, halflapVoidIntervalsAtOffsetMm,
+  beadUpperHeightAtOffsetMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, halflapVoidIntervalsAtOffsetMm, bridleVoidIntervalsAtOffsetMm,
 } from "../model/index.ts";
 
 /** Which side of the stock a segment cuts (the move's side
@@ -1116,7 +1116,7 @@ function sweepSegmentIntervals(
   const fp1z = grid.topMm - p1.z;
   // The tier this segment needs in any chunk it touches.
   const needTier = Math.max(
-    reentrant || profile.kind === "bead" || profile.kind === "astragal" || profile.kind === "ovolo" || profile.kind === "scotia" || profile.kind === "cavetto" || profile.kind === "tonguegroove" || profile.kind === "fingerjoint" || profile.kind === "halflap" ? 2 : 0,
+    reentrant || profile.kind === "bead" || profile.kind === "astragal" || profile.kind === "ovolo" || profile.kind === "scotia" || profile.kind === "cavetto" || profile.kind === "tonguegroove" || profile.kind === "fingerjoint" || profile.kind === "halflap" || profile.kind === "bridle" ? 2 : 0,
     side === "bottom" ? 1 : 0);
   let changed = 0;
   const applyColumn = (i: number, j: number, cx: number, cy: number): void => {
@@ -1615,6 +1615,64 @@ function sweepSegmentIntervals(
       const zMax = Math.max(p0.z, p0.z + dz);
       const bands: [number, number][] =
         halflapVoidIntervalsAtOffsetMm(recShape, o).map(
+          ([a, b]) => side !== "bottom"
+            ? [zMin + a, zMax + b] as [number, number]
+            : [zMin - b, zMax - a] as [number, number]);
+      for (const [bLo, bHi] of bands) {
+        const cLo = Math.fround(bLo);
+        const cHi = Math.fround(bHi);
+        if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
+          if (chunk.tier >= MAX_INTERVALS) {
+            throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+          }
+          chunk = promoteChunk(grid, ccx, ccy, (chunk.tier + 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+          if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
+            throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+          }
+        }
+      }
+      changed++;
+      return;
+    }
+    if (profile.kind === "bridle" && profile.bridleShape) {
+      // Bridle bit set (v428bridleedge): paired
+      // cheek discs / channel disc — at column
+      // distance d from the axis contour-loop
+      // segment the bit removes exactly the
+      // validated void intervals (cheek bands /
+      // channel band) when d <= dia/2; tenon/lips
+      // between/around them stay. Bottom side:
+      // bands mirrored below the tip. A plunge/
+      // retract sweeps the union over the tip
+      // z-range. Band edges f32 like the reentrant
+      // path.
+      const shape = profile.bridleShape;
+      const relx = cx - p0sx;
+      const rely = cy - p0sy;
+      let t = 0;
+      if (dds > 0) {
+        t = (relx * dxs + rely * dys) / dds;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+      const qx = relx - t * dxs;
+      const qy = rely - t * dys;
+      const d = Math.sqrt(qx * qx + qy * qy);
+      if (d > profile.radiusMm) return;
+      const recShape = {
+        joint: shape.joint,
+        width_mm: shape.profile_width_mm,
+        height_mm: shape.profile_height_mm,
+        band_thickness_mm: shape.band_thickness_mm,
+        centre_offset_mm: shape.centre_offset_mm,
+        face_cheek_mm: shape.face_cheek_mm,
+        tip_cheek_mm: shape.tip_cheek_mm,
+        span_length_mm: shape.span_length_mm,
+        corner_radius_mm: shape.corner_radius_mm,
+      };
+      const zMin = Math.min(p0.z, p0.z + dz);
+      const zMax = Math.max(p0.z, p0.z + dz);
+      const bands: [number, number][] =
+        bridleVoidIntervalsAtOffsetMm(recShape, 0).map(
           ([a, b]) => side !== "bottom"
             ? [zMin + a, zMax + b] as [number, number]
             : [zMin - b, zMax - a] as [number, number]);

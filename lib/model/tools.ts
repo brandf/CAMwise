@@ -83,8 +83,13 @@ import {
   halflapUpperHeightAtOffsetMm,
   type HalflapEdgeRecord,
 } from "./halflap_edge.ts";
+import {
+  bridleInVoidBandMm,
+  bridleUpperHeightAtOffsetMm,
+  type BridleEdgeRecord,
+} from "./bridle_edge.ts";
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -121,6 +126,7 @@ export interface ToolProfile {
   tonguegrooveShape?: TonguegrooveProfileShape;
   fingerjointShape?: FingerjointProfileShape;
   halflapShape?: HalflapProfileShape;
+  bridleShape?: BridleProfileShape;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -137,7 +143,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot" | "radius-bit" | "thread-mill" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
 
 /** The flute direction of an endmill (V4.21d): which way the
  * flutes push the chips. "up-cut" lifts chips out of the cut
@@ -236,7 +242,7 @@ export interface PlanToolEntry {
    * protrusion / depth / centre offset / cheeks of
    * the measured edge; profile_width/height carry
    * the form. */
-  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | null;
+  joint?: "tongue" | "groove" | "pins" | "sockets" | "lower" | "upper" | "tenon" | "mortise" | null;
   tongue_thickness_mm?: number | null;
   groove_width_mm?: number | null;
   tongue_protrusion_mm?: number | null;
@@ -262,6 +268,17 @@ export interface PlanToolEntry {
   upper_thickness_mm?: number | null;
   lower_length_mm?: number | null;
   upper_length_mm?: number | null;
+  /** Bridle bit-set form (v428bridleedge):
+   * tenon/mortise thickness/width, length/depth,
+   * segment widths of the measured (corner radius rides corner_radius_mm above)
+   * edge; joint + centre_offset + cheeks above
+   * carry the rest, profile_width/height the form. */
+  tenon_thickness_mm?: number | null;
+  mortise_width_mm?: number | null;
+  tenon_length_mm?: number | null;
+  mortise_depth_mm?: number | null;
+  tenon_segment_mm?: number | null;
+  mortise_segment_mm?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -1348,6 +1365,99 @@ export function makeHalflap(
   };
 }
 
+/** Bridle bit set (v428bridleedge): tenon bit =
+ * paired cutter discs at the two cheek bands,
+ * mortise bit = one disc at the channel band; the
+ * rotating envelope radius at height z above the
+ * tip plane is dia/2 inside a void band and 0
+ * outside it (no shaft material in the tenon band
+ * / mortise lips). The axis runs contour loops
+ * inset by dia/2 from the segment side walls and
+ * shoulder/bottom, exiting the mouth, so the disc
+ * union is exactly the modeled segment volume
+ * with inner corner radius dia/2. heightAt is the
+ * upper void surface; the sim removes exactly the
+ * validated void intervals from bridleShape. The
+ * kind stays distinct from tonguegroove/
+ * fingerjoint/halflap/scotia/cove/bead/roundover/
+ * core-box: those bits are never silently
+ * substituted. Shape fields come from the
+ * validated measured record — never invented. */
+export interface BridleProfileShape {
+  joint: "tenon" | "mortise";
+  profile_width_mm: number;
+  profile_height_mm: number;
+  band_thickness_mm: number;
+  centre_offset_mm: number;
+  face_cheek_mm: number;
+  tip_cheek_mm: number;
+  span_length_mm: number;
+  corner_radius_mm: number;
+  tenon_thickness_mm: number;
+  mortise_width_mm: number;
+  tenon_length_mm: number;
+  mortise_depth_mm: number;
+  tenon_segment_mm: number;
+  mortise_segment_mm: number;
+}
+export function makeBridle(
+  diameterMm: number, shape: BridleProfileShape,
+): ToolProfile {
+  const d = checkDiameter(diameterMm);
+  const R = d / 2;
+  if (!(shape.profile_height_mm > 0) ||
+      !(shape.band_thickness_mm > 0) ||
+      !(shape.face_cheek_mm > 0) ||
+      !(shape.tip_cheek_mm > 0) ||
+      Math.abs(R - shape.corner_radius_mm) > 0.05 ||
+      d >= shape.span_length_mm) {
+    throw new CamwiseError(
+      "tool_invalid",
+      `bridle bit dia ${d} mm profile width ` +
+      `${shape.profile_width_mm} mm height ` +
+      `${shape.profile_height_mm} mm corner radius ` +
+      `${shape.corner_radius_mm} mm segment ` +
+      `${shape.span_length_mm} mm does not fit the ` +
+      `measured joint (dia/2 must equal the corner ` +
+      `radius and dia must fit the segment) — record ` +
+      `the real bit set`,
+    );
+  }
+  const rec: Pick<
+    BridleEdgeRecord,
+    "joint" | "width_mm" | "height_mm" |
+    "band_thickness_mm" | "centre_offset_mm" |
+    "face_cheek_mm" | "tip_cheek_mm" |
+    "span_length_mm" | "corner_radius_mm"
+  > = {
+    joint: shape.joint,
+    width_mm: shape.profile_width_mm,
+    height_mm: shape.profile_height_mm,
+    band_thickness_mm: shape.band_thickness_mm,
+    centre_offset_mm: shape.centre_offset_mm,
+    face_cheek_mm: shape.face_cheek_mm,
+    tip_cheek_mm: shape.tip_cheek_mm,
+    span_length_mm: shape.span_length_mm,
+    corner_radius_mm: shape.corner_radius_mm,
+  };
+  return {
+    kind: "bridle",
+    diameterMm: d,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    bridleShape: shape,
+    radiusMm: R,
+    radiusAt(z: number): number {
+      if (z < 0 || z >= shape.profile_height_mm) return 0;
+      return bridleInVoidBandMm(rec, z) ? R : 0;
+    },
+    heightAt(r: number): number {
+      if (r <= 0) return 0;
+      return bridleUpperHeightAtOffsetMm(rec, 0);
+    },
+  };
+}
+
 /** V-bit (cone from a sharp tip): r(z) = z * tan(theta/2), so
  * h(r) = r / tan(theta/2). The cone is capped at the stated
  * diameter — beyond it the bit does not exist. */
@@ -1741,6 +1851,20 @@ export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
   }
   if (profile.kind === "halflap" && profile.halflapShape) {
     const shape = profile.halflapShape;
+    const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+    const steps = 64;
+    for (let k = 0; k <= steps; k++) {
+      const z = (shape.profile_height_mm * k) / steps;
+      pts.push({ r: profile.radiusAt(z), z });
+    }
+    pts.push(
+      { r: profile.radiusMm, z: shape.profile_height_mm },
+      { r: 0, z: shape.profile_height_mm },
+    );
+    return pts;
+  }
+  if (profile.kind === "bridle" && profile.bridleShape) {
+    const shape = profile.bridleShape;
     const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
     const steps = 64;
     for (let k = 0; k <= steps; k++) {
@@ -2149,6 +2273,50 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         upper_thickness_mm: tool.upper_thickness_mm,
         lower_length_mm: tool.lower_length_mm,
         upper_length_mm: tool.upper_length_mm,
+      });
+    }
+    case "bridle": {
+      if (typeof tool.profile_width_mm !== "number" ||
+          typeof tool.profile_height_mm !== "number" ||
+          (tool.joint !== "tenon" && tool.joint !== "mortise") ||
+          typeof tool.tenon_thickness_mm !== "number" ||
+          typeof tool.mortise_width_mm !== "number" ||
+          typeof tool.tenon_length_mm !== "number" ||
+          typeof tool.mortise_depth_mm !== "number" ||
+          typeof tool.tenon_segment_mm !== "number" ||
+          typeof tool.mortise_segment_mm !== "number" ||
+          typeof tool.corner_radius_mm !== "number" ||
+          typeof tool.centre_offset_mm !== "number" ||
+          typeof tool.face_cheek_mm !== "number" ||
+          typeof tool.tip_cheek_mm !== "number") {
+        throw new CamwiseError(
+          "tool_invalid",
+          `plan tool ${tool.id} is a bridle bit with missing ` +
+          `joint form — needs joint, profile_width_mm, ` +
+          `profile_height_mm, tenon/mortise thickness, ` +
+          `length/depth, segment widths, corner radius, ` +
+          `centre offset and cheeks from the measured record`,
+        );
+      }
+      return makeBridle(dia, {
+        joint: tool.joint,
+        profile_width_mm: tool.joint === "tenon"
+          ? tool.tenon_length_mm : tool.mortise_depth_mm,
+        profile_height_mm: tool.profile_height_mm,
+        band_thickness_mm: tool.joint === "tenon"
+          ? tool.tenon_thickness_mm : tool.mortise_width_mm,
+        centre_offset_mm: tool.centre_offset_mm,
+        face_cheek_mm: tool.face_cheek_mm,
+        tip_cheek_mm: tool.tip_cheek_mm,
+        span_length_mm: tool.joint === "tenon"
+          ? tool.tenon_segment_mm : tool.mortise_segment_mm,
+        corner_radius_mm: tool.corner_radius_mm,
+        tenon_thickness_mm: tool.tenon_thickness_mm,
+        mortise_width_mm: tool.mortise_width_mm,
+        tenon_length_mm: tool.tenon_length_mm,
+        mortise_depth_mm: tool.mortise_depth_mm,
+        tenon_segment_mm: tool.tenon_segment_mm,
+        mortise_segment_mm: tool.mortise_segment_mm,
       });
     }
     case "v-bit": {

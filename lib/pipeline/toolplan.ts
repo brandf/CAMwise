@@ -99,6 +99,8 @@ import {
   type FingerjointEdgeRecord,
   validateHalflapEdgeRecord, halflapCornerPairingProblem,
   type HalflapEdgeRecord,
+  validateBridleEdgeRecord,
+  type BridleEdgeRecord,
   threadOpeningOffsetMm,
   REST_CORNER_ENTRY_EXT_MM,
   roundoverRadiusBitPlacement,
@@ -1727,6 +1729,59 @@ export function makeHalflapPlanTool(
     lower_length_mm: pyRound(t.lower_length_mm, 3),
     upper_length_mm: pyRound(t.upper_length_mm, 3),
     name: `Halflap ${rec.joint === "lower" ? "Lower" : "Upper"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Lower thickness ${pyFormatFixed(t.lower_thickness_mm, 2)} mm Upper thickness ${pyFormatFixed(t.upper_thickness_mm, 2)} mm Lower length ${pyFormatFixed(t.lower_length_mm, 2)} mm Upper length ${pyFormatFixed(t.upper_length_mm, 2)} mm`,
+    feed_mm_s: pyRound(rates.feed, 2),
+    plunge_mm_s: pyRound(rates.plunge, 2),
+    spindle_rpm: Math.trunc(rates.spindle),
+    stepdown_mm: pyRound(rates.stepdown, 3),
+    stepover_mm: pyRound((t.dia_mm * (rates.stepoverPct ?? st.stepover_pct)) / 100.0, 3),
+    tool_number: 0,
+    ...(rates.defaultsSource ? { defaults_source: rates.defaultsSource } : {}),
+    ...(rates.feedsDerivation ? { feeds_derivation: rates.feedsDerivation } : {}),
+    holder: rates.holder,
+  };
+}
+
+/** A bridle plan tool, from the layer's est
+ * record (v428bridleedge): id
+ * MT<dia>W<width>H<height> mirroring the crib form;
+ * the joint form fields ride the plan tool so the
+ * generator/sim envelope is exactly the measured
+ * tenon/mortise profile. The kind stays bridle — a
+ * tonguegroove/fingerjoint/halflap/scotia/cove/
+ * bead/roundover/core-box bit is never silently
+ * substituted. */
+export function makeBridlePlanTool(
+  rec: BridleEdgeRecord, st: ToolplanSettings,
+): PlanTool {
+  const t = rec.tool;
+  const cribId =
+    `MT${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(t.profile_width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  // Tenon and mortise bits are distinct tools in
+  // the set: distinct plan ids, crib rates by the
+  // set id.
+  const id = `${rec.joint === "tenon" ? "MTT" : "MTM"}` +
+    `${pyFormatFixed(t.dia_mm, 2)}W${pyFormatFixed(rec.width_mm, 2)}` +
+    `H${pyFormatFixed(t.profile_height_mm, 2)}`;
+  const rates = cribRates(st, [id, cribId], t.dia_mm);
+  return {
+    id,
+    kind: "bridle",
+    dia_mm: pyRound(t.dia_mm, 4),
+    profile_width_mm: pyRound(rec.width_mm, 3),
+    profile_height_mm: pyRound(t.profile_height_mm, 3),
+    joint: rec.joint,
+    centre_offset_mm: pyRound(rec.centre_offset_mm, 3),
+    face_cheek_mm: pyRound(rec.face_cheek_mm, 3),
+    tip_cheek_mm: pyRound(rec.tip_cheek_mm, 3),
+    tenon_thickness_mm: pyRound(t.tenon_thickness_mm, 3),
+    mortise_width_mm: pyRound(t.mortise_width_mm, 3),
+    tenon_length_mm: pyRound(t.tenon_length_mm, 3),
+    mortise_depth_mm: pyRound(t.mortise_depth_mm, 3),
+    tenon_segment_mm: pyRound(t.tenon_segment_mm, 3),
+    mortise_segment_mm: pyRound(t.mortise_segment_mm, 3),
+    corner_radius_mm: pyRound(t.corner_radius_mm, 3),
+    name: `Bridle ${rec.joint === "tenon" ? "Tenon" : "Mortise"} Cutter ${pyFormatFixed(t.dia_mm, 2)} mm Profile ${pyFormatFixed(rec.width_mm, 2)}x${pyFormatFixed(t.profile_height_mm, 2)} mm Tenon thickness ${pyFormatFixed(t.tenon_thickness_mm, 2)} mm Mortise width ${pyFormatFixed(t.mortise_width_mm, 2)} mm Tenon length ${pyFormatFixed(t.tenon_length_mm, 2)} mm Mortise depth ${pyFormatFixed(t.mortise_depth_mm, 2)} mm Corner radius ${pyFormatFixed(t.corner_radius_mm, 2)} mm`,
     feed_mm_s: pyRound(rates.feed, 2),
     plunge_mm_s: pyRound(rates.plunge, 2),
     spindle_rpm: Math.trunc(rates.spindle),
@@ -22602,7 +22657,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, roundover: 1.8, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22612,7 +22667,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit" | "ball-nose" | "radius-bit" | "thread-mill" | "t-slot" | "dovetail" | "core-box" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "bridle";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -22833,7 +22888,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27905,6 +27960,34 @@ export function estHalflap(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettin
   );
 }
 
+/** Bridle edge cutting-time estimate
+ * (v428bridleedge): enter outside the mouth at
+ * tip height, contour loops inset by the cutter
+ * radius covering the segment rectangle, retract;
+ * plus rapid across centres. Only called from the
+ * bridle branch, record validated. */
+export function estBridle(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const centres = Math.max(1, L.centres?.length ?? L.est.loop_count ?? 1);
+  const rec = L.est.bridle;
+  const gap = clearanceGapMm(L, st);
+  const height = rec?.height_mm ?? L.est.depth_mm ?? 0;
+  const length = 2 * ((rec?.span_length_mm ?? 0) +
+    (rec?.width_mm ?? 0)) * 2;
+  const bb = L.est.bbox_mm;
+  const spread = bb ? Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) : 0;
+  return (
+    centres * (
+      (gap + height) / plunge +
+      length / feed +
+      (gap + height) / 50
+    ) +
+    (centres > 1 ? spread / 50 : 0)
+  );
+}
+
 /** Dovetail groove cutting-time estimate
  * (v428dovetailgroove): plunge in the entry widening
  * (or enter at the open end) to the floor, traverse
@@ -28859,6 +28942,19 @@ export function planTools(
     const checked = validateHalflapEdgeRecord(L.est.halflap);
     if ("error" in checked) {
       return { plans: [], error: `halflap layer ${L.layer} names no usable halflap record (${checked.error}) — the measured half-lap joint, mating clearance and recorded halflap bit set are part of the design` };
+    }
+  }
+
+  // Bridle layers (v428bridleedge): the measured
+  // joint + recorded bit set are part of the design
+  // — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed
+  // tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "bridle") continue;
+    const checked = validateBridleEdgeRecord(L.est.bridle);
+    if ("error" in checked) {
+      return { plans: [], error: `bridle layer ${L.layer} names no usable bridle record (${checked.error}) — the measured bridle joint, mating clearance and recorded bridle bit set are part of the design` };
     }
   }
 
@@ -30025,6 +30121,22 @@ export function planTools(
             "halflap",
             `Halflap ${rec.joint} lap edge${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, lap length ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm lap thickness ${pyFormatFixed(rec.lap_thickness_mm, 2)} mm lap depth ${pyFormatFixed(rec.lap_depth_mm, 2)} mm shoulder offset ${pyFormatFixed(rec.shoulder_offset_mm, 2)} mm span ${pyFormatFixed(rec.span_length_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm length clearance ${pyFormatFixed(rec.mating.length_clearance_mm, 2)} mm` : "mating clearance unmeasured (no partner lap on this part)"}; halflap bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; single contour pass before profile, ${rec.joint} lap/shoulder surfaces preserved${rec.corners?.length ? `; corner joint ` + rec.corners.map((c) => `(${pyFormatFixed(c.corner_mm[0], 2)},${pyFormatFixed(c.corner_mm[1], 2)}) seam to (${pyFormatFixed(c.seam_end_mm[0], 2)},${pyFormatFixed(c.seam_end_mm[1], 2)}) with adjacent perpendicular ${c.partner_joint} partner span (${pyFormatFixed(c.partner_start_mm[0], 2)},${pyFormatFixed(c.partner_start_mm[1], 2)})-(${pyFormatFixed(c.partner_end_mm[0], 2)},${pyFormatFixed(c.partner_end_mm[1], 2)}) — both contour passes meet at the corner, corner square preserved`).join("; ") : ``}`,
             estMemo(`halflap|${li}|${tool.id}`, () => estHalflap(L, tool, st)),
+          ));
+        } else if (op === "bridle") {
+          // The bridle bit set comes from the
+          // layer's est record (config/crib data the
+          // classifier recorded — never a planner
+          // guess, tonguegroove/fingerjoint/halflap/
+          // scotia/cove/bead/roundover/core-box bits
+          // never substituted). Rank 1.72: before
+          // profile.
+          const rec = e.bridle!;
+          const tool = makeBridlePlanTool(rec, st);
+          assigned.push(entry(
+            tool,
+            "bridle",
+            `Bridle ${rec.joint} segment${rec.edge === "bottom" ? " (bottom face, side-B flip setup before the side-B profile)" : ""}: span (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) terminations ${rec.termination[0]}/${rec.termination[1]}, segment width ${pyFormatFixed(rec.span_length_mm, 2)} mm ${rec.joint === "tenon" ? "length" : "depth"} ${pyFormatFixed(rec.width_mm, 2)} mm height ${pyFormatFixed(rec.height_mm, 2)} mm ${rec.joint === "tenon" ? "thickness" : "channel width"} ${pyFormatFixed(rec.band_thickness_mm, 2)} mm cheek/lip face ${pyFormatFixed(rec.face_cheek_mm, 2)} mm tip ${pyFormatFixed(rec.tip_cheek_mm, 2)} mm centre offset ${pyFormatFixed(rec.centre_offset_mm, 2)} mm corner radius ${pyFormatFixed(rec.corner_radius_mm, 2)} mm; ${rec.mating ? `mating clearance ${pyFormatFixed(rec.mating.clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.mating.depth_clearance_mm, 2)} mm segment clearance ${pyFormatFixed(rec.mating.span_clearance_mm, 2)} mm centre mismatch ${pyFormatFixed(rec.mating.centre_mismatch_mm, 2)} mm` : "mating clearance unmeasured (no partner edge on this part/face)"}; bridle bit dia ${pyFormatFixed(rec.tool.dia_mm, 2)} mm from ${rec.tool_source}; contour loops before profile, ${rec.joint} cheek/lip/shoulder surfaces preserved`,
+            estMemo(`bridle|${li}|${tool.id}`, () => estBridle(L, tool, st)),
           ));
         } else if (op === "roundover") {
           // The tool comes from the layer's est

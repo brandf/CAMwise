@@ -565,10 +565,23 @@ describe("bridle edge e2e", () => {
   const chosen = (job: Obj) =>
     job.tool_plan.plans.find((p: Obj) => p.id === job.tool_plan.chosen);
 
+  // The tenon root is a reentrant profile corner
+  // (shoulder step): a round profile tool leaves a
+  // corner wedge attaching the part to the shoulder
+  // waste (sim stock_not_released by name), relieved
+  // by the existing dogbone_relief opt-in; tabs off
+  // (vacuum hold-down) because tab placement on the
+  // concave outline puts a tab in the relief reach.
+  const E2E = {
+    toolplan: {
+      tool_change_seconds: 120,
+      tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
+    },
+    dogbone_relief: { fly: true },
+  };
   test("top sheet: tenon+mortise contour loops < profile, gcode+sim clean surfaces preserved clearance as modeled; flag-off none", async () => {
     const on = await runJob(
-      "e2e-top", steps.get("top")!,
-      { toolplan: { tool_change_seconds: 120 }, ...FLY },
+      "e2e-top", steps.get("top")!, { ...E2E, ...FLY },
     );
     await cmdToolpaths(on.ctx, { job_dir: on.out });
     const job = readJob(on.out);
@@ -619,8 +632,7 @@ describe("bridle edge e2e", () => {
   test("bottom sheet: side-B tenon+mortise < side-B profile, gcode+sim both setups clean", async () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
-      { toolplan: { tool_change_seconds: 120 },
-        clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
+      { ...E2E, clamp_margin_mm: 45, web_min_mm: 40, ...FLY },
       "320x175x18",
     );
     await cmdGuides(ctx, { job_dir: out });

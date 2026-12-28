@@ -746,6 +746,61 @@ function mirrorHalflapBack(
   };
 }
 
+function mirrorBridleBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["bridle"] {
+  if (!l.bridle) return l.bridle;
+  const startM = mirrorPoint(
+    sheet, l.bridle.start_mm[0], l.bridle.start_mm[1],
+  );
+  const tipM = mirrorPoint(
+    sheet,
+    l.bridle.start_mm[0] + l.bridle.normal_mm[0],
+    l.bridle.start_mm[1] + l.bridle.normal_mm[1],
+  );
+  return {
+    ...l.bridle,
+    start_mm: startM,
+    end_mm: mirrorPoint(
+      sheet, l.bridle.end_mm[0], l.bridle.end_mm[1],
+    ),
+    normal_mm: [tipM[0] - startM[0], tipM[1] - startM[1]],
+  };
+}
+
+function mirrorDogboneBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["dogbone"] {
+  if (!l.dogbone) return l.dogbone;
+  // Geometry mirrors the relief record into the
+  // flipped frame; validation runs in the side-A
+  // frame, so mirror it back (its own inverse) or
+  // the declared relief disc stands opposite the
+  // flown plunge and the relief reads oopsie
+  // (measured bridle bottom sheet: 166.5 mm3).
+  const vertical = sheet.frame.axis === "vertical";
+  const mp = (pt: [number, number]): [number, number] =>
+    mirrorPoint(sheet, pt[0], pt[1]);
+  const md = (d: [number, number]): [number, number] =>
+    vertical ? [-d[0], d[1]] : [d[0], -d[1]];
+  return {
+    ...l.dogbone,
+    record: {
+      ...l.dogbone.record,
+      corners: l.dogbone.record.corners.map((c) => ({
+        ...c,
+        corner_mm: mp(c.corner_mm),
+        centre_mm: mp(c.centre_mm),
+        wall_dirs_mm: [md(c.wall_dirs_mm[0]), md(c.wall_dirs_mm[1])] as
+          [[number, number], [number, number]],
+      })),
+      refused: l.dogbone.record.refused.map((r) => ({
+        ...r, corner_mm: mp(r.corner_mm),
+      })),
+    },
+  };
+}
+
 function mirrorKeyholeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["keyhole"] {
@@ -1292,6 +1347,8 @@ function verifySideBSimFrame(
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
           halflap: mirrorHalflapBack(l, sheet),
+          bridle: mirrorBridleBack(l, sheet),
+          dogbone: mirrorDogboneBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
@@ -1324,6 +1381,8 @@ function verifySideBSimFrame(
           tonguegroove: mirrorTonguegrooveBack(l, sheet),
           fingerjoint: mirrorFingerjointBack(l, sheet),
           halflap: mirrorHalflapBack(l, sheet),
+          bridle: mirrorBridleBack(l, sheet),
+          dogbone: mirrorDogboneBack(l, sheet),
           z_bottom_mm: round3(thickness - l.z_top_mm),
           z_top_mm: round3(thickness - l.z_bottom_mm),
         });
