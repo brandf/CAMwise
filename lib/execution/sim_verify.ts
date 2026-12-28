@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -2957,6 +2957,102 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.mating
                 ? `; screw clearance head ${rec.mating.head_clearance_mm} mm seat ${rec.mating.seat_clearance_mm} mm shank ${rec.mating.shank_clearance_mm} mm penetration ${rec.mating.penetration_mm} mm measured against recorded screw head D${rec.mating.screw_head_dia_mm} shank D${rec.mating.screw_shank_dia_mm} length ${rec.mating.screw_length_mm} mm`
                 : "; screw clearance unmeasured");
+          }
+        } else if (op === "hingecup") {
+          // Flown hinge cup (v428hingecup): the
+          // intended cup disc is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded endmill
+          // is checked against the toolpaths, floor
+          // probes must read cleared to the cup floor,
+          // and probes just outside the wall must still
+          // read the opening face (the rings never
+          // wandered into the wall stock; the floor/
+          // wall are judged in the interval form
+          // against the declared disc, where cutting
+          // them reads gouge/oopsie). A missing/hostile
+          // record or wrong tool (ball-nose substituted)
+          // fails by name.
+          const rec = jl.hingecup;
+          const hcEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = hcEntry ? tools.get(hcEntry.tool_id) : undefined;
+          if (jl.hingecup_hostile || !rec) {
+            fail("hingecup_record_missing",
+              `hingecup layer ${jl.layer}: ${jl.hingecup_hostile ?? "no usable est.hingecup record"} — refusing to declare a guessed hinge cup; re-plan from the STEP`);
+          } else if (!hcEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("hingecup_tool_mismatch",
+              `layer ${jl.layer} hingecup record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = hcEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const [cx, cy] = rec.centre_mm;
+            for (const [fx, fy] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]] as [number, number][]) {
+              const p = {
+                x: cx + fx * rec.cup_dia_mm / 2,
+                y: cy + fy * rec.cup_dia_mm / 2,
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            // Intended floor F: the cup floor inside the
+            // declared disc (exactly the validated
+            // record, never the moves) — a ring cutting
+            // the wall reads gouge against it.
+            {
+              const ext = rec.tool_dia_mm / 2 + 4;
+              const i0 = Math.max(0, Math.floor(
+                (cx - rec.cup_dia_mm / 2 - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (cx + rec.cup_dia_mm / 2 + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (cy - rec.cup_dia_mm / 2 - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (cy + rec.cup_dia_mm / 2 + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!hingecupVoidContainsMm(rec, gx, gy)) continue;
+                  const idx = j * grid.nx + i;
+                  if (zFloor < F[idx]!) F[idx] = zFloor;
+                }
+              }
+            }
+            for (const [fx, fy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
+              const p = {
+                x: cx + fx * (rec.cup_dia_mm / 2 + 1),
+                y: cy + fy * (rec.cup_dia_mm / 2 + 1),
+              };
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            res.note =
+              `hingecup: centre (${cx},${cy}) cup dia ${rec.cup_dia_mm} mm ` +
+              `depth ${rec.depth_mm} mm pilots D${rec.pilot_dia_mm} ` +
+              `spacing ${rec.pilot_spacing_mm} mm edge distance ` +
+              `${rec.edge_distance_mm} mm declared exactly from the ` +
+              `validated record; floor/wall surfaces preserved in sim stock` +
+              (rec.seat
+                ? `; hinge seat dia clearance ${rec.seat.dia_clearance_mm} mm depth clearance ${rec.seat.depth_clearance_mm} mm spacing diff ${rec.seat.spacing_diff_mm} mm measured against recorded hinge cup D${rec.seat.hinge_cup_dia_mm} depth ${rec.seat.hinge_cup_depth_mm} mm`
+                : "; hinge seat unmeasured");
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

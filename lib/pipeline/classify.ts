@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -349,6 +349,11 @@ export interface ClassifyOptions {
    * and classification byte-identical. Resolved from
    * config pocketscrew in classifySolids. */
   pocketScrewFly?: PocketScrewFlyConfig | null;
+  /** Modeled hinge cup fly (v428hingecup): the
+   * opt-in config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config hingecup in classifySolids. */
+  hingecupFly?: HingecupFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -17698,6 +17703,418 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled hinge cup boring
+  // (v428hingecup): opt-in only (config
+  // hingecup.fly=true; default off byte-identical). A
+  // hinge cup is a shallow wide round blind cup (flat
+  // floor, full-height cylindrical wall) with exactly
+  // two equal blind screw pilots whose midpoint sits
+  // at the cup centre. Census reads it as a generic
+  // POCKET + DRILL pilots (top) or second-side
+  // pocket/hole flags (bottom), cup/pilot/edge/seat
+  // unnamed — here centre/dia/depth/floor/wall, pilot
+  // pattern, edge distance/land and face are MEASURED
+  // from the solid faces and the cup flown before
+  // profile only with a recorded config/crib endmill
+  // no wider than the cup (exact-dia plunge or
+  // smaller-bit contour + concentric clearing rings;
+  // tool/hinge data never invented, ball-nose/wider
+  // refused); pilots fly as the measured drill layers.
+  // Hinge seat is measured against recorded hinge dims
+  // (config); else named unmeasured. A bottom cup
+  // flies only side-B in a ready flip. No tool / tool
+  // wider than cup / seat interference or bottoming /
+  // merged or partial cup / pilot pattern mismatch /
+  // neighbour or profile-edge land are named
+  // hingecup_not_flown / hingecup_ambiguous with
+  // binding reason + remedy and census artifacts stand
+  // — never guessed. Dia 24..42, depth 7..15 and
+  // < 0.6x dia, pilots dia 2..5.5 spacing 32..58
+  // distinguishes it from a plain pocket/bore (no
+  // pilot pattern / through / outside class), a
+  // mortise/biscuit slot (rectangular) and a dado
+  // (groove): those keep their ownership, never
+  // double-flown.
+  interface HingecupDetection {
+    layerName: string;
+    record: HingeCupRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const hingecupDetections: HingecupDetection[] = [];
+  if (opts.hingecupFly?.fly) {
+    const hcCfg = opts.hingecupFly;
+    const hcTol = 0.06;
+    const hcRemedy =
+      "remedy: record an endmill no wider than the cup " +
+      "(config hingecup.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the hinge dims " +
+      "(hingecup.hinge_cup_dia_mm/hinge_cup_depth_mm/" +
+      "hinge_pilot_spacing_mm/hinge_pilot_dia_mm), remodel the " +
+      "cup/pilot pattern, or hand-bore the hinge cup after the CNC cut";
+    interface HingecupCand {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      dia: number; depth: number;
+      floorZ: number; openingZ: number;
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const hcCands: HingecupCand[] = [];
+    const hcProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const circ = wireIsSingleCircle(kernel, f.outer);
+      if (!circ) continue;
+      const dia = pyRound(2 * circ.r, 3);
+      if (!(dia >= 24 && dia <= 42)) continue;
+      const top = f.normal.z > 0;
+      const depth = pyRound(top ? zmax - f.z : f.z - zmin, 3);
+      if (!(depth >= 7 && depth <= 15) || depth >= 0.6 * dia ||
+          depth >= (zmax - zmin) - 2.5) continue;
+      const openingZ = top ? zmax : zmin;
+      const zLo = Math.min(f.z, openingZ), zHi = Math.max(f.z, openingZ);
+      // Full-height cylindrical wall: the closed-cup
+      // proof. A missing wall belongs to another
+      // feature — skipped; a partial-height wall is a
+      // stepped cup, ambiguous and named.
+      let wallFull = false;
+      let wallPartial = false;
+      for (const c of cylZ) {
+        if (Math.abs(c.cx - circ.cx) > hcTol ||
+            Math.abs(c.cy - circ.cy) > hcTol ||
+            Math.abs(2 * c.r - dia) > 0.1) continue;
+        if (c.z0 < zLo - hcTol || c.z1 > zHi + hcTol) continue;
+        if (Math.abs(c.z0 - zLo) <= hcTol &&
+            Math.abs(c.z1 - zHi) <= hcTol) wallFull = true;
+        else if (c.z1 - c.z0 >= depth * 0.5) wallPartial = true;
+      }
+      if (!wallFull && !wallPartial) continue;
+      const cand: HingecupCand = {
+        edge: top ? "top" : "bottom",
+        cx: pyRound(circ.cx, 3) + 0, cy: pyRound(circ.cy, 3) + 0,
+        dia, depth, floorZ: f.z, openingZ,
+      };
+      if (f.inners.length) {
+        cand.refusal =
+          `partial cup: the hinge cup floor carries ` +
+          `${f.inners.length} inner wire(s) (a hole/step ` +
+          `through the floor) — ambiguous hinge cup, no ` +
+          `hingecup layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (!wallFull) {
+        cand.refusal =
+          `partial stepped cup: the hinge cup wall is ` +
+          `partial-height (the cup floor steps) — ambiguous ` +
+          `hinge cup, no hingecup layer proposed (named, not guessed)`;
+        cand.ambiguous = true;
+      } else if (Math.abs(f.area - Math.PI * circ.r * circ.r) >
+          Math.max(0.05, Math.PI * circ.r * circ.r * 0.002)) {
+        continue;
+      }
+      hcCands.push(cand);
+    }
+    for (const cand of hcCands) {
+      const measured =
+        `${cand.edge} hinge cup centre (${fmt(cand.cx)},${fmt(cand.cy)}) ` +
+        `dia ${fmt(cand.dia)} mm depth ${fmt(cand.depth)} mm ` +
+        `floor Z ${fmt(cand.floorZ)}`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "hingecup_ambiguous" : "hingecup_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${hcRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour hinge cup candidate.
+      const merged = hcCands.find((o) =>
+        o !== cand && o.edge === cand.edge &&
+        Math.hypot(o.cx - cand.cx, o.cy - cand.cy) -
+          (o.dia + cand.dia) / 2 < HINGECUP_MIN_LAND_MM - 0.01);
+      if (merged) {
+        notFlown(
+          `merged cups: land to the neighbour hinge cup ` +
+            `at (${fmt(merged.cx)},${fmt(merged.cy)}) is below ` +
+            `the ${HINGECUP_MIN_LAND_MM} mm minimum — the rings ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Pilot pattern: exactly two equal blind pilots
+      // on the opening face around the cup.
+      const pilotKind = cand.edge === "top" ? "blind_top" : "blind_bottom";
+      const pilots = holes.filter((h) => {
+        if (h.kind !== pilotKind) return false;
+        if (!(h.dia >= 2 && h.dia <= 6)) return false;
+        const dist = Math.hypot(h.cx - cand.cx, h.cy - cand.cy);
+        return dist >= 12 && dist <= 32 &&
+          dist > cand.dia / 2 - h.dia / 2;
+      }).sort((a, b) => a.cx - b.cx || a.cy - b.cy);
+      if (pilots.length !== 2) {
+        notFlown(
+          `partial pilot pattern: ${pilots.length} blind pilot ` +
+            `hole(s) around the cup, a hinge cup pattern is ` +
+            `exactly two equal pilots — ambiguous hinge cup, ` +
+            `no hingecup layer proposed (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const [pa, pb] = pilots as [typeof pilots[0], typeof pilots[0]];
+      const pilotDepthOf = (h: typeof pa) =>
+        pyRound(cand.edge === "top" ? zmax - h.z0 : h.z1 - zmin, 3);
+      const pilotDia = pyRound(pa.dia, 3);
+      const pilotDepth = pilotDepthOf(pa);
+      const spacing = pyRound(Math.hypot(pb.cx - pa.cx, pb.cy - pa.cy), 3);
+      const offset = pyRound(Math.hypot(
+        (pa.cx + pb.cx) / 2 - cand.cx, (pa.cy + pb.cy) / 2 - cand.cy,
+      ), 3);
+      if (Math.abs(pb.dia - pa.dia) > 0.1 ||
+          Math.abs(pilotDepthOf(pb) - pilotDepth) > 0.1) {
+        notFlown(
+          `pilot mismatch: pilots D${fmt(pa.dia)} depth ` +
+            `${fmt(pilotDepth)} mm and D${fmt(pb.dia)} depth ` +
+            `${fmt(pilotDepthOf(pb))} mm are not an equal hinge ` +
+            `screw pair — ambiguous hinge cup (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      if (!(spacing >= 32 && spacing <= 58) || offset > 4 ||
+          !(pilotDia >= 2 && pilotDia <= 5.5) ||
+          !(pilotDepth >= 3 && pilotDepth <= 15)) {
+        notFlown(
+          `pilot pattern spacing ${fmt(spacing)} mm offset ` +
+            `${fmt(offset)} mm dia ${fmt(pilotDia)} mm depth ` +
+            `${fmt(pilotDepth)} mm is outside the hinge screw ` +
+            `pattern (spacing 32..58, offset <= 4, dia 2..5.5, ` +
+            `depth 3..15) — ambiguous hinge cup (named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const pilotLand = Math.min(...pilots.map((h) =>
+        Math.hypot(h.cx - cand.cx, h.cy - cand.cy) -
+        cand.dia / 2 - h.dia / 2));
+      if (pilotLand < HINGECUP_MIN_LAND_MM - 0.01) {
+        notFlown(
+          `pilot land ${fmt(pilotLand)} mm to the cup wall is ` +
+            `below the ${HINGECUP_MIN_LAND_MM} mm minimum — the ` +
+            `pilot would break into the cup`,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the cup.
+      let hcTool: { dia: number; source: string } | null = null;
+      if (hcCfg.dia_mm !== undefined) {
+        hcTool = { dia: hcCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= cand.dia + HINGECUP_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          hcTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!hcTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the cup: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded hinge: seat clearances measured, or
+      // interference/bottoming/mismatch refused by name
+      // (the shared validator owns the arithmetic).
+      let seat: HingeCupRecord["seat"];
+      if (hcCfg.hinge_cup_dia_mm !== undefined &&
+          hcCfg.hinge_cup_depth_mm !== undefined &&
+          hcCfg.hinge_pilot_spacing_mm !== undefined &&
+          hcCfg.hinge_pilot_dia_mm !== undefined) {
+        seat = {
+          hinge_cup_dia_mm: hcCfg.hinge_cup_dia_mm,
+          hinge_cup_depth_mm: hcCfg.hinge_cup_depth_mm,
+          hinge_pilot_spacing_mm: hcCfg.hinge_pilot_spacing_mm,
+          hinge_pilot_dia_mm: hcCfg.hinge_pilot_dia_mm,
+          dia_clearance_mm: pyRound(cand.dia - hcCfg.hinge_cup_dia_mm, 3),
+          depth_clearance_mm: pyRound(cand.depth - hcCfg.hinge_cup_depth_mm, 3),
+          spacing_diff_mm: pyRound(
+            Math.abs(spacing - hcCfg.hinge_pilot_spacing_mm), 3),
+          pilot_dia_diff_mm: pyRound(
+            Math.abs(pilotDia - hcCfg.hinge_pilot_dia_mm), 3),
+        };
+      }
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the cup edge distance " +
+            "against — the door-edge position is part of the design",
+        );
+        continue;
+      }
+      const edgeDistance = pyRound(hcProfileDist(cand.cx, cand.cy), 3);
+      const record: HingeCupRecord = {
+        centre_mm: [cand.cx, cand.cy],
+        cup_dia_mm: cand.dia,
+        depth_mm: cand.depth,
+        edge_distance_mm: edgeDistance,
+        edge_land_mm: pyRound(edgeDistance - cand.dia / 2, 3),
+        pilot_centres_mm: [
+          [pyRound(pa.cx, 3) + 0, pyRound(pa.cy, 3) + 0],
+          [pyRound(pb.cx, 3) + 0, pyRound(pb.cy, 3) + 0],
+        ],
+        pilot_dia_mm: pilotDia,
+        pilot_depth_mm: pilotDepth,
+        pilot_spacing_mm: spacing,
+        pilot_offset_mm: offset,
+        tool_dia_mm: hcTool.dia,
+        tool_source: hcTool.source,
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: cand.openingZ }
+          : {}),
+        ...(seat ? { seat } : {}),
+      };
+      const validated = validateHingeCupRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        !pilots.includes(h) &&
+        Math.hypot(h.cx - cand.cx, h.cy - cand.cy) -
+          cand.dia / 2 - h.dia / 2 < HINGECUP_MIN_LAND_MM - 0.01 &&
+        Math.hypot(h.cx - cand.cx, h.cy - cand.cy) > cand.dia / 2);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the cup wall is below ` +
+            `${HINGECUP_MIN_LAND_MM} mm — the contour ring would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      // Consume census artifacts: the generic pocket
+      // (top) / second-side pocket feature + flag
+      // (bottom) this cup explains. Pilots stand as the
+      // measured drill / second-side hole artifacts.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          if (Math.abs(p.z - cand.floorZ) <= hcTol &&
+              Math.abs(p.face.center.x - cand.cx) <= 0.5 &&
+              Math.abs(p.face.center.y - cand.cy) <= 0.5) {
+            p.suppressed = true;
+          }
+        }
+      } else {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          if (Math.abs((fx0 + fx1) / 2 - cand.cx) <= 0.5 &&
+              Math.abs((fy0 + fy1) / 2 - cand.cy) <= 0.5 &&
+              Math.abs(bf.floor_z_mm - cand.floorZ) <= hcTol) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+        for (let i = flags.length - 1; i >= 0; i--) {
+          if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+              flags[i]!.includes(
+                `depth ${fmt(cand.depth)} from the bottom face`)) {
+            flags.splice(i, 1);
+          }
+        }
+      }
+      const hcBase =
+        `HINGECUP${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_D${fmt(cand.dia)}_DEPTH${fmt(cand.depth)}`;
+      const hcSame = hingecupDetections.filter(
+        (d) => d.layerName === hcBase ||
+          d.layerName.startsWith(`${hcBase}_`)).length;
+      const layerName = hcSame === 0 ? hcBase : `${hcBase}_${hcSame + 1}`;
+      const poly: Pt[] = Array.from({ length: 72 }, (_, i) => {
+        const a = (i / 72) * 2 * Math.PI;
+        return {
+          x: cand.cx + (cand.dia / 2) * Math.cos(a),
+          y: cand.cy + (cand.dia / 2) * Math.sin(a),
+        };
+      });
+      hingecupDetections.push({
+        layerName, record,
+        segs: [{
+          kind: "circle" as const,
+          c: { x: cand.cx, y: cand.cy },
+          r: cand.dia / 2,
+        }],
+        poly,
+        bbox: [
+          cand.cx - cand.dia / 2, cand.cy - cand.dia / 2,
+          cand.cx + cand.dia / 2, cand.cy + cand.dia / 2,
+        ],
+      });
+      const rings = hingecupRingRadiiMm(record).length;
+      flags.push(
+        `hingecup_detected: ${layerName} ${measured} ` +
+          `pilots D${fmt(pilotDia)} depth ${fmt(pilotDepth)} mm ` +
+          `spacing ${fmt(spacing)} mm offset ${fmt(offset)} mm ` +
+          `edge distance ${fmt(edgeDistance)} mm edge land ` +
+          `${fmt(record.edge_land_mm)} mm — flies ` +
+          (rings === 1 && Math.abs(hcTool.dia - cand.dia) <= HINGECUP_MATCH_TOL_MM
+            ? `a single exact-dia centre plunge`
+            : `contour + ${rings} concentric clearing rings`) +
+          ` at depth ${fmt(cand.depth)} mm with the recorded ` +
+          `endmill dia ${fmt(hcTool.dia)} mm from ${hcTool.source} ` +
+          `before the profile, floor/wall surfaces preserved; ` +
+          `pilots fly as the measured drill layers` +
+          (seat
+            ? `; hinge seat dia clearance ${fmt(seat.dia_clearance_mm)} mm ` +
+              `depth clearance ${fmt(seat.depth_clearance_mm)} mm ` +
+              `spacing diff ${fmt(seat.spacing_diff_mm)} mm pilot dia ` +
+              `diff ${fmt(seat.pilot_dia_diff_mm)} mm measured against ` +
+              `recorded hinge cup D${fmt(seat.hinge_cup_dia_mm)} depth ` +
+              `${fmt(seat.hinge_cup_depth_mm)} mm pilot spacing ` +
+              `${fmt(seat.hinge_pilot_spacing_mm)} mm`
+            : `; hinge seat unmeasured in this part ` +
+              `(measured only against recorded hinge dims)`) +
+          (cand.edge === "bottom"
+            ? `; bottom hinge cup flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -32742,6 +33159,15 @@ async function classifySolid(
         pocketScrewVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Hinge cup opening (v428hingecup): a top inner
+    // wire wholly within a flown cup disc is the cup
+    // opening, not a through slot.
+    if (hingecupDetections.length && poly.every((q) =>
+      hingecupDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        hingecupVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -32842,6 +33268,16 @@ async function classifySolid(
       pocketScrewDetections.some((det) =>
         det.record.edge === "bottom" &&
         pocketScrewVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom hinge cup opening (v428hingecup): a
+    // bottom inner wire wholly within a flown bottom
+    // cup disc is the cup opening, never a recovered
+    // through cut.
+    if (hingecupDetections.length && poly.every((q) =>
+      hingecupDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        hingecupVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -40238,6 +40674,43 @@ async function classifySolid(
     );
   }
 
+  // Hinge cup layers (v428hingecup): cup circle
+  // outline + cup centre; the generator flies the
+  // recorded endmill contour/rings at measured depth
+  // before the profile — a bottom layer mirrored in
+  // the side-B flip setup. Each cup is its own layer
+  // (the record carries absolute centre/pilots).
+  for (const det of hingecupDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "hingecup",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [rec.centre_mm[0], rec.centre_mm[1]],
+        diameter: pyRound(rec.cup_dia_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: pyRound(Math.PI * (rec.cup_dia_mm / 2) ** 2, 3),
+          min_width_mm: pyRound(rec.cup_dia_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: pyRound(Math.PI * rec.cup_dia_mm, 3),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          hingecup: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -42338,6 +42811,7 @@ export async function classifySolids(
     tenonFly: opts.tenonFly ?? config.tenon_fly ?? null,
     biscuitFly: opts.biscuitFly ?? config.biscuit_fly ?? null,
     pocketScrewFly: opts.pocketScrewFly ?? config.pocketscrew_fly ?? null,
+    hingecupFly: opts.hingecupFly ?? config.hingecup_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,

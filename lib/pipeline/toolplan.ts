@@ -82,6 +82,7 @@ import {
   validateTenonEdgeRecord, tenonPassOffsetsMm, tenonStepdownLevels,
   validateBiscuitSlotRecord, biscuitPassOffsetsMm, biscuitStepdownLevels,
   validatePocketScrewRecord, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels,
+  validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -22712,7 +22713,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -22943,7 +22944,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     // same part is a hard dependency — rank 1.72 alone
     // does not stop tool grouping pulling the unique
     // keyhole bit before the pocket that opens its slot.
-    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
+    if (e.operation === "keyhole" || e.operation === "tslot" || e.operation === "dovetail" || e.operation === "fluting" || e.operation === "dado" || e.operation === "mortise" || e.operation === "tenon" || e.operation === "biscuit" || e.operation === "pocketscrew" || e.operation === "hingecup" || e.operation === "ogee" || e.operation === "cove" || e.operation === "bead" || e.operation === "thumbnail" || e.operation === "astragal" || e.operation === "ovolo" || e.operation === "scotia" || e.operation === "cavetto" || e.operation === "tonguegroove" || e.operation === "fingerjoint" || e.operation === "halflap" || e.operation === "bridle" || e.operation === "rabbet") {
       for (let j = 0; j < n; j++) {
         if (j === i || partArr[j] !== partArr[i]) continue;
         const op = entries[j]!.operation;
@@ -27857,6 +27858,28 @@ export function estPocketScrew(L: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   );
 }
 
+/** Hinge cup cutting-time estimate
+ * (v428hingecup): contour + concentric clearing
+ * rings (exact-dia = one centre plunge) at each
+ * stepdown level; plunge/retract per level. Only
+ * called from the hingecup branch, record validated. */
+export function estHingecup(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.hingecup;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const radii = rec ? hingecupRingRadiiMm(rec) : [0];
+  const levels = rec ? hingecupStepdownLevels(rec) : 1;
+  const cutLength = levels * radii.reduce(
+    (sum, rr) => sum + 2 * Math.PI * rr + 2 * rr, 0);
+  return (
+    levels * ((gap + depth) / plunge + (gap + depth) / 50) +
+    cutLength / feed
+  );
+}
+
 /** Ogee edge cutting-time estimate (v428ogeeedge):
  * enter outside the corner at tip height, single
  * contour traverse along the span (extended past both
@@ -28866,6 +28889,19 @@ export function planTools(
     const checked = validatePocketScrewRecord(L.est.pocketscrew);
     if ("error" in checked) {
       return { plans: [], error: `pocketscrew layer ${L.layer} names no usable pocketscrew record (${checked.error}) — the measured pocket-screw slot and recorded endmill are part of the design` };
+    }
+  }
+
+  // Hinge cup layers (v428hingecup): the measured
+  // cup + recorded endmill are part of the design — a
+  // layer naming no usable record is unplannable,
+  // refused by name, never a guessed tool
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "hingecup") continue;
+    const checked = validateHingeCupRecord(L.est.hingecup);
+    if ("error" in checked) {
+      return { plans: [], error: `hingecup layer ${L.layer} names no usable hingecup record (${checked.error}) — the measured hinge cup and recorded endmill are part of the design` };
     }
   }
 
@@ -30368,6 +30404,19 @@ export function planTools(
             `Pocket-screw slot${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: entry (${pyFormatFixed(rec.entry_mm[0], 2)},${pyFormatFixed(rec.entry_mm[1], 2)}) seat (${pyFormatFixed(rec.seat_mm[0], 2)},${pyFormatFixed(rec.seat_mm[1], 2)}) exit (${pyFormatFixed(rec.exit_mm[0], 2)},${pyFormatFixed(rec.exit_mm[1], 2)}), head ${pyFormatFixed(rec.head_length_mm, 2)}x${pyFormatFixed(rec.head_width_mm, 2)} depth ${pyFormatFixed(rec.head_depth_mm, 2)} mm pilot ${pyFormatFixed(rec.pilot_length_mm, 2)}x${pyFormatFixed(rec.pilot_width_mm, 2)} depth ${pyFormatFixed(rec.pilot_depth_mm, 2)} mm angle ${pyFormatFixed(rec.angle_deg, 2)} deg corner radius R${pyFormatFixed(rec.corner_radius_mm, 2)} mm; endmill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; head contour + passes then pilot passes to the exit at measured depths before profile, seat/floor/wall surfaces preserved${rec.mating ? `; screw clearance head ${pyFormatFixed(rec.mating.head_clearance_mm, 2)} mm seat ${pyFormatFixed(rec.mating.seat_clearance_mm, 2)} mm shank ${pyFormatFixed(rec.mating.shank_clearance_mm, 2)} mm penetration ${pyFormatFixed(rec.mating.penetration_mm, 2)} mm measured against recorded screw head D${pyFormatFixed(rec.mating.screw_head_dia_mm, 2)} shank D${pyFormatFixed(rec.mating.screw_shank_dia_mm, 2)} length ${pyFormatFixed(rec.mating.screw_length_mm, 2)} mm` : "; screw clearance unmeasured"}`,
             estMemo(`pocketscrew|${li}|${tool.id}`, () => estPocketScrew(L, tool, st)),
           ));
+        } else if (op === "hingecup") {
+          // The endmill comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, ball-nose
+          // never substituted). Rank 1.72: before profile.
+          const rec = e.hingecup!;
+          const tool = makeEndmill(rec.tool_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "endmill",
+            `Hinge cup${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: centre (${pyFormatFixed(rec.centre_mm[0], 2)},${pyFormatFixed(rec.centre_mm[1], 2)}), cup dia ${pyFormatFixed(rec.cup_dia_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm pilots D${pyFormatFixed(rec.pilot_dia_mm, 2)} depth ${pyFormatFixed(rec.pilot_depth_mm, 2)} mm spacing ${pyFormatFixed(rec.pilot_spacing_mm, 2)} mm edge distance ${pyFormatFixed(rec.edge_distance_mm, 2)} mm edge land ${pyFormatFixed(rec.edge_land_mm, 2)} mm; endmill dia ${pyFormatFixed(rec.tool_dia_mm, 2)} mm from ${rec.tool_source}; ${hingecupRingRadiiMm(rec).length === 1 && Math.abs(rec.tool_dia_mm - rec.cup_dia_mm) <= 0.05 ? "single exact-dia centre plunge" : `contour + ${hingecupRingRadiiMm(rec).length} concentric clearing rings`} at measured depth before profile, floor/wall surfaces preserved, pilots fly as the measured drill layers${rec.seat ? `; hinge seat dia clearance ${pyFormatFixed(rec.seat.dia_clearance_mm, 2)} mm depth clearance ${pyFormatFixed(rec.seat.depth_clearance_mm, 2)} mm spacing diff ${pyFormatFixed(rec.seat.spacing_diff_mm, 2)} mm pilot dia diff ${pyFormatFixed(rec.seat.pilot_dia_diff_mm, 2)} mm measured against recorded hinge cup D${pyFormatFixed(rec.seat.hinge_cup_dia_mm, 2)} depth ${pyFormatFixed(rec.seat.hinge_cup_depth_mm, 2)} mm` : "; hinge seat unmeasured"}`,
+            estMemo(`hingecup|${li}|${tool.id}`, () => estHingecup(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -30918,7 +30967,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

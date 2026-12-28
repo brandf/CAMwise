@@ -340,6 +340,30 @@ function mirrorPocketScrewBack(
   };
 }
 
+function mirrorHingecupBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["hingecup"] {
+  if (!l.hingecup) return l.hingecup;
+  return {
+    ...l.hingecup,
+    centre_mm: mirrorPoint(
+      sheet, l.hingecup.centre_mm[0], l.hingecup.centre_mm[1],
+    ),
+    pilot_centres_mm: [
+      mirrorPoint(
+        sheet,
+        l.hingecup.pilot_centres_mm[0][0],
+        l.hingecup.pilot_centres_mm[0][1],
+      ),
+      mirrorPoint(
+        sheet,
+        l.hingecup.pilot_centres_mm[1][0],
+        l.hingecup.pilot_centres_mm[1][1],
+      ),
+    ],
+  };
+}
+
 function mirrorOgeeBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["ogee"] {
@@ -1485,6 +1509,7 @@ function verifySideBSimFrame(
           tenon: mirrorTenonBack(l, sheet),
           biscuit: mirrorBiscuitBack(l, sheet),
           pocketscrew: mirrorPocketScrewBack(l, sheet),
+          hingecup: mirrorHingecupBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1525,6 +1550,7 @@ function verifySideBSimFrame(
           tenon: mirrorTenonBack(l, sheet),
           biscuit: mirrorBiscuitBack(l, sheet),
           pocketscrew: mirrorPocketScrewBack(l, sheet),
+          hingecup: mirrorHingecupBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

@@ -415,6 +415,35 @@ export interface PocketScrewFlyConfig {
   screw_length_mm?: number;
 }
 
+/** Modeled hinge cup fly (v428hingecup): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the cup reads as a generic pocket /
+ * second-side pocket, pilots as generic drills,
+ * hinge seat unmeasured). fly=true asks the
+ * classifier to measure the modeled cup (centre/dia/
+ * depth/floor, pilot pattern, edge distance/land,
+ * face) from the solid and fly the cup before profile
+ * with a recorded endmill no wider than the cup: name
+ * it here (dia_mm) or record endmills in the tool
+ * crib (largest no wider than the cup); exact-dia =
+ * one centre plunge, smaller = contour + concentric
+ * clearing rings. Optional hinge_cup_dia_mm +
+ * hinge_cup_depth_mm + hinge_pilot_spacing_mm +
+ * hinge_pilot_dia_mm (all four together) record the
+ * hinge so seat clearances are measured; absent, seat
+ * is named unmeasured. Tool/hinge data is NEVER
+ * invented; interference/bottoming / no matching
+ * tool names hingecup_not_flown and census artifacts
+ * stand. */
+export interface HingecupFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  hinge_cup_dia_mm?: number;
+  hinge_cup_depth_mm?: number;
+  hinge_pilot_spacing_mm?: number;
+  hinge_pilot_dia_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1170,6 +1199,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib endmill. */
   pocketscrew?: PocketScrewFlyConfig | false;
+  /** Modeled hinge cup fly opt-in (v428hingecup):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies with
+   * a config/crib endmill. */
+  hingecup?: HingecupFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1517,6 +1551,9 @@ export interface RunConfig {
    * (v428pocketscrew), same shape as
    * Preferences.pocketscrew. */
   pocketscrew?: PocketScrewFlyConfig | false;
+  /** Modeled hinge cup fly opt-in (v428hingecup),
+   * same shape as Preferences.hingecup. */
+  hingecup?: HingecupFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1727,6 +1764,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   pocketscrew_fly?: PocketScrewFlyConfig;
+  /** Modeled hinge cup fly (v428hingecup): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  hingecup_fly?: HingecupFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

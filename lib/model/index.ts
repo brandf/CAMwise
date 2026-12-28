@@ -19,6 +19,7 @@ export * from "./mortise_edge.ts";
 export * from "./tenon_edge.ts";
 export * from "./biscuit_slot.ts";
 export * from "./pocket_screw.ts";
+export * from "./hinge_cup.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

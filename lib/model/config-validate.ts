@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
+  "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -800,6 +800,7 @@ const MORTISE_KEYS = new Set(["fly", "dia_mm", "tenon_thickness_mm", "tenon_widt
 const TENON_KEYS = new Set(["fly", "dia_mm", "mortise_width_mm", "mortise_length_mm", "mortise_depth_mm"]);
 const BISCUIT_KEYS = new Set(["fly", "dia_mm", "biscuit_width_mm", "biscuit_length_mm", "biscuit_thickness_mm"]);
 const POCKETSCREW_KEYS = new Set(["fly", "dia_mm", "screw_head_dia_mm", "screw_head_height_mm", "screw_shank_dia_mm", "screw_length_mm"]);
+const HINGECUP_KEYS = new Set(["fly", "dia_mm", "hinge_cup_dia_mm", "hinge_cup_depth_mm", "hinge_pilot_spacing_mm", "hinge_pilot_dia_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -1844,6 +1845,46 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "hingecup") {
+      // Modeled hinge cup fly (v428hingecup): opt-in
+      // only, sibling of biscuit. false = off; an
+      // object must name fly true/false; a config
+      // endmill names dia_mm and the hinge names cup
+      // dia/depth + pilot spacing/dia together
+      // (tool/hinge data never invented, a half-named
+      // hinge would guess the seat). Hostile values
+      // refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: hingecup_invalid: 'hingecup' must be false or an object {fly, dia_mm?, hinge_cup_dia_mm?, hinge_cup_depth_mm?, hinge_pilot_spacing_mm?, hinge_pilot_dia_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, HINGECUP_KEYS, new Set(["fly"]), `${where}: hingecup`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: hingecup_fly_invalid: 'hingecup.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "hinge_cup_dia_mm", "hinge_cup_depth_mm", "hinge_pilot_spacing_mm", "hinge_pilot_dia_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: hingecup_tool_invalid: 'hingecup.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "hinge dimension"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+        const hingeKeys = ["hinge_cup_dia_mm", "hinge_cup_depth_mm", "hinge_pilot_spacing_mm", "hinge_pilot_dia_mm"]
+          .filter((k) => k in value);
+        if (hingeKeys.length !== 0 && hingeKeys.length !== 4) {
+          configFail(
+            `${where}: hingecup_dims_invalid: 'hingecup' hinge dims must name hinge_cup_dia_mm + hinge_cup_depth_mm + hinge_pilot_spacing_mm + hinge_pilot_dia_mm together (got ${hingeKeys.join(", ")}) — a half-named hinge would guess the seat clearance`,
+          );
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -2803,6 +2844,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["pocketscrew"] !== undefined) {
     config.pocketscrew = validated["pocketscrew"] as RunConfig["pocketscrew"];
   }
+  if (validated["hingecup"] !== undefined) {
+    config.hingecup = validated["hingecup"] as RunConfig["hingecup"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -3326,6 +3370,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.pocketscrew.fly
   ) {
     base.pocketscrew_fly = { ...prefs.pocketscrew };
+  }
+  // Modeled hinge cup fly (v428hingecup): same
+  // opt-in resolution as biscuit — config file wins
+  // over preferences, absent carries no key.
+  const fileHingecup = file?.hingecup;
+  if (fileHingecup !== undefined) {
+    if (fileHingecup !== false && fileHingecup.fly) {
+      base.hingecup_fly = { ...fileHingecup };
+    }
+  } else if (
+    prefs?.hingecup !== undefined &&
+    prefs.hingecup !== false &&
+    prefs.hingecup.fly
+  ) {
+    base.hingecup_fly = { ...prefs.hingecup };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over
