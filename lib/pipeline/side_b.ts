@@ -102,6 +102,8 @@ import {
   tenonRectDistanceMm,
   validateBiscuitSlotRecord,
   biscuitRectDistanceMm,
+  validatePocketScrewRecord,
+  pocketScrewRectDistanceMm,
   validateOgeeEdgeRecord,
   ogeeBandProjectionMm,
   validateCoveEdgeRecord,
@@ -520,6 +522,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         l.est?.tenon?.edge === "bottom") ||
       (l.operation === "biscuit" &&
         l.est?.biscuit?.edge === "bottom") ||
+      (l.operation === "pocketscrew" &&
+        l.est?.pocketscrew?.edge === "bottom") ||
       (l.operation === "ogee" &&
         l.est?.ogee?.edge === "bottom") ||
       (l.operation === "cove" &&
@@ -576,6 +580,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
                       ? "tenon"
                     : l.operation === "biscuit"
                       ? "biscuit"
+                    : l.operation === "pocketscrew"
+                      ? "pocketscrew"
                     : l.operation === "ogee"
                       ? "ogee"
                     : l.operation === "cove"
@@ -679,6 +685,8 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             ? "hand-cut the bottom tenon cheek with a router after the CNC cut (the cheek is never pocket-cleared from side A)"
             : kind === "biscuit"
             ? "hand-cut the bottom biscuit slot with a router after the CNC cut (the slot is never pocket-cleared from side A)"
+            : kind === "pocketscrew"
+            ? "hand-cut the bottom pocket-screw slot with a router after the CNC cut (the stepped slot is never pocket-cleared from side A)"
             : kind === "ogee"
             ? "hand-cut the bottom ogee edge on a router table after the CNC cut (the S-curve is never rebated from side A)"
             : kind === "cove"
@@ -1687,6 +1695,56 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             `biscuit depth ${fmt(rec.depth_mm)} mm from the bottom face reaches the ` +
             `${fmt(Math.min(...tabThicksBs))} mm tab band and the biscuit rectangle ` +
             "reaches the profile edge — flying it before the side-B " +
+            "profile would sever the tabs holding the part";
+        }
+      } else if (kind === "pocketscrew") {
+        // Bottom pocket-screw (v428pocketscrew): the
+        // stepped slot outline. A hostile record strips
+        // by name — never a guessed slot. Registration/
+        // tab rules mirror the biscuit branch; the pilot
+        // always reaches the profile edge at the exit,
+        // so pilot depth in the tab band severs tabs.
+        const checked = validatePocketScrewRecord(l.est?.pocketscrew);
+        if ("error" in checked || checked.record.edge !== "bottom") {
+          strip.push({
+            l,
+            why: `the pocketscrew record is hostile/inconsistent (` +
+              `${"error" in checked ? checked.error : "edge is not bottom"}) — ` +
+              "refusing to fly a guessed slot; re-plan from the STEP",
+          });
+          continue;
+        }
+        const rec = checked.record;
+        extent = rec.head_width_mm / 2;
+        extentFrom = "the centreline (stepped pocket-screw slot)";
+        hole = sheet.registration_holes.find((h) =>
+          pocketScrewRectDistanceMm(rec, h.x_mm, h.y_mm) <
+            h.diameter_mm / 2 - 1e-9);
+        if (hole) {
+          holeWhy =
+            `the stepped pocket-screw slot seat ` +
+            `(${fmt(rec.seat_mm[0])},${fmt(rec.seat_mm[1])}) exit ` +
+            `(${fmt(rec.exit_mm[0])},${fmt(rec.exit_mm[1])}) and registration ` +
+            `hole at (${fmt(hole.x_mm)},${fmt(hole.y_mm)}) ` +
+            `D${fmt(hole.diameter_mm)} sits inside that slot — the ` +
+            "pocket-screw passes would cut into the dowel datum";
+        }
+        const tabThicksPs = plans.flatMap((plan) =>
+          plan.layers
+            .filter((x) => x.operation === "profile" &&
+              job.layers.find((jl) => jl.layer === x.layer)?.part === l.part &&
+              x.tabs !== null)
+            .map((x) => x.tabs!.thickness_mm),
+        );
+        const thicknessPs = job.layers.find(
+          (jl) => jl.operation === "profile" && jl.part === l.part,
+        )?.cut_depth;
+        if (tabThicksPs.length && thicknessPs !== undefined &&
+            rec.pilot_depth_mm >=
+              thicknessPs - Math.min(...tabThicksPs) - 1e-9) {
+          tabWhy =
+            `pocketscrew pilot depth ${fmt(rec.pilot_depth_mm)} mm from the bottom face reaches the ` +
+            `${fmt(Math.min(...tabThicksPs))} mm tab band at the exit edge — flying it before the side-B ` +
             "profile would sever the tabs holding the part";
         }
       } else if (kind === "ogee") {
@@ -2732,6 +2790,23 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
             (rec.mating
               ? `; biscuit clearance span ${fmt(rec.mating.span_clearance_mm)} mm width ${fmt(rec.mating.width_clearance_mm)} mm depth ${fmt(rec.mating.depth_clearance_mm)} mm measured`
               : "; biscuit clearance unmeasured"),
+        );
+      } else if (kind === "pocketscrew") {
+        const rec = l.est.pocketscrew!;
+        flagOnce(
+          `[${l.part}] SIDE-B POCKETSCREW FLOWN: bottom pocket-screw slot ` +
+            `entry (${fmt(rec.entry_mm[0])},${fmt(rec.entry_mm[1])}) seat ` +
+            `(${fmt(rec.seat_mm[0])},${fmt(rec.seat_mm[1])}) exit ` +
+            `(${fmt(rec.exit_mm[0])},${fmt(rec.exit_mm[1])}) head ` +
+            `${fmt(rec.head_length_mm)}x${fmt(rec.head_width_mm)} depth ` +
+            `${fmt(rec.head_depth_mm)} mm pilot ${fmt(rec.pilot_length_mm)}x` +
+            `${fmt(rec.pilot_width_mm)} depth ${fmt(rec.pilot_depth_mm)} mm ` +
+            `angle ${fmt(rec.angle_deg)} deg flies as ${l.layer} in the ` +
+            "flipped side-B frame before the side-B profile, " +
+            "seat/floor/wall surfaces preserved" +
+            (rec.mating
+              ? `; screw clearance head ${fmt(rec.mating.head_clearance_mm)} mm seat ${fmt(rec.mating.seat_clearance_mm)} mm shank ${fmt(rec.mating.shank_clearance_mm)} mm penetration ${fmt(rec.mating.penetration_mm)} mm measured`
+              : "; screw clearance unmeasured"),
         );
       } else if (kind === "ogee") {
         const rec = l.est.ogee!;
@@ -4505,7 +4580,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
     // the stored plan order.
     const bottomRank: Record<string, number> = {
       engraving: 1.55, chamfer: 1.6, countersink: 1.7,
-      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
+      thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, rabbet: 1.72,
     };
     const bottomEdgePlan = existing
       .filter((l) => bottomEdgeNames.has(l.layer))

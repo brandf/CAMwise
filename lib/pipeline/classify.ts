@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -344,6 +344,11 @@ export interface ClassifyOptions {
    * and classification byte-identical. Resolved from
    * config biscuit in classifySolids. */
   biscuitFly?: BiscuitFlyConfig | null;
+  /** Modeled pocket-screw slot fly (v428pocketscrew):
+   * the opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved from
+   * config pocketscrew in classifySolids. */
+  pocketScrewFly?: PocketScrewFlyConfig | null;
   /** Modeled ogee edge fly (v428ogeeedge): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -17007,6 +17012,692 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled pocket-screw slot (v428pocketscrew):
+  // opt-in only (config pocketscrew.fly=true; default
+  // off byte-identical). A pocket-screw slot is the
+  // open stepped form a router cuts: a rectangular
+  // head pocket (flat seat floor) abutting a narrower,
+  // deeper pilot slot exiting a profile edge face;
+  // the implied screw axis runs seat step -> exit
+  // point at atan((pilot_depth-head_depth) /
+  // pilot_length) below the opening face. Census reads
+  // it as generic POCKETs (top) or second-side pocket
+  // flags (bottom), angle/entry/exit/seat and screw
+  // clearance unnamed — here entry/seat/exit/angle/
+  // head+pilot dims/face are MEASURED from the solid
+  // faces and flown before profile only with a
+  // recorded config/crib endmill no wider than the
+  // pilot slot (exact-width pilot centreline or
+  // smaller-bit contour + multi-passes; tool/screw
+  // data never invented, ball-nose/wider refused).
+  // Screw clearance is measured against recorded screw
+  // dims and, in classifySolids, penetration against
+  // an exactly-one mating part's thickness; else named
+  // unmeasured. A bottom slot flies only side-B in a
+  // ready flip. A CLOSED angled tunnel (coaxial
+  // head/pilot cylinders under a roof) is measured and
+  // refused by name: no vertical tool reaches the
+  // pilot floor without cutting the tunnel roof, so it
+  // is not flyable on 3-axis preserving its surfaces —
+  // remodel as the open stepped slot or jig-drill it.
+  // No tool / tool wider than pilot / screw
+  // interference / merged or partial slot / neighbour
+  // or profile-edge land are named
+  // pocketscrew_not_flown / pocketscrew_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. The stepped head+pilot
+  // exiting an edge distinguishes it from a countersink
+  // (vertical cone), thread milling (vertical tapped
+  // hole), a biscuit slot (closed shallow wide slot),
+  // a mortise (closed deep socket), a dado (groove
+  // across a face) and plain pocket/counterbore
+  // controls: those keep their ownership, never
+  // double-flown.
+  interface PocketScrewDetection {
+    layerName: string;
+    record: PocketScrewRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const pocketScrewDetections: PocketScrewDetection[] = [];
+  if (opts.pocketScrewFly?.fly) {
+    const psCfg = opts.pocketScrewFly;
+    const psTol = 0.06;
+    const psRemedy =
+      "remedy: record an endmill no wider than the pilot slot " +
+      "(config pocketscrew.dia_mm, or an EM<dia> endmill in the tool " +
+      "crib), record the screw dims " +
+      "(pocketscrew.screw_head_dia_mm/screw_head_height_mm/" +
+      "screw_shank_dia_mm/screw_length_mm), remodel the slot/screw, " +
+      "or hand-cut/drill the pocket screw after the CNC cut";
+    // Closed angled tunnel: coaxial non-Z cylinder pair
+    // (head + pilot) angled 6..30 deg from the face.
+    interface TunnelCyl {
+      r: number; ax: number; ay: number; az: number;
+      cx: number; cy: number; cz: number;
+    }
+    const tunnelCyls: TunnelCyl[] = [];
+    for (const f of faces) {
+      if (f.kind !== "cylinder") continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      const sinA = Math.abs(ax.z);
+      if (sinA < Math.sin((6 * Math.PI) / 180) ||
+          sinA > Math.sin((30 * Math.PI) / 180)) continue;
+      tunnelCyls.push({
+        r: data.radius, ax: ax.x, ay: ax.y, az: ax.z,
+        cx: data.location.x, cy: data.location.y, cz: data.location.z,
+      });
+    }
+    for (const headC of tunnelCyls) {
+      if (!(headC.r * 2 >= 7 && headC.r * 2 <= 12)) continue;
+      const pilotC = tunnelCyls.find((o) => {
+        if (o === headC || !(o.r * 2 >= 3 && o.r * 2 <= 6.5)) return false;
+        const dot = Math.abs(
+          headC.ax * o.ax + headC.ay * o.ay + headC.az * o.az);
+        if (dot < 0.99) return false;
+        // Coaxial: centre offset perpendicular to axis.
+        const dx = o.cx - headC.cx, dy = o.cy - headC.cy;
+        const dz = o.cz - headC.cz;
+        const along = dx * headC.ax + dy * headC.ay + dz * headC.az;
+        const perp = Math.hypot(
+          dx - along * headC.ax, dy - along * headC.ay,
+          dz - along * headC.az);
+        return perp <= 1.0;
+      });
+      if (!pilotC) continue;
+      const angleDeg =
+        (Math.asin(Math.abs(headC.az)) * 180) / Math.PI;
+      flags.push(
+        `pocketscrew_not_flown: closed angled pocket-screw tunnel ` +
+          `head D${fmt(headC.r * 2)} pilot D${fmt(pilotC.r * 2)} ` +
+          `angle ${fmt(angleDeg)} deg at (${fmt(headC.cx)},${fmt(headC.cy)}) ` +
+          `— NOT FLOWN: a closed tunnel roof cannot be preserved on a ` +
+          `3-axis vertical spindle (any vertical tool reaching the pilot ` +
+          `floor cuts the roof); remedy: remodel as the open stepped ` +
+          `pocket-screw slot (head pocket + pilot slot exiting the edge) ` +
+          `for the CNC, or drill it with a pocket-hole jig by hand ` +
+          `after the CNC cut`,
+      );
+      break;
+    }
+    interface PsFloor {
+      edge: "top" | "bottom";
+      cx: number; cy: number;
+      ux: number; uy: number; vx: number; vy: number;
+      length: number; width: number; depth: number;
+      floorZ: number; openingZ: number;
+      corners: Pt[];
+      inners: number;
+    }
+    const psFloors: PsFloor[] = [];
+    for (const f of faces) {
+      if (f.kind !== "plane" || Math.abs(f.normal.z) < 0.99) continue;
+      if (Math.abs(f.z - zmax) < 0.05 || Math.abs(f.z - zmin) < 0.05) continue;
+      const floorSegs = wireSegments(kernel, f.outer);
+      if (floorSegs.length < 4 ||
+          floorSegs.some((seg) => seg.kind !== "line")) continue;
+      // Rectangle frame from the longest floor edge;
+      // the step splits the head floor's seat edge
+      // into segments, so the wire may carry >4 lines
+      // with every point on the rectangle perimeter.
+      const pts: Pt[] = floorSegs.map(
+        (seg) => (seg as { p1: Pt }).p1);
+      let ux = 1, uy = 0, longest = 0;
+      for (const seg of floorSegs) {
+        const a = (seg as { p1: Pt }).p1;
+        const b = (seg as { p2: Pt }).p2;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len > longest) {
+          longest = len;
+          ux = (b.x - a.x) / len; uy = (b.y - a.y) / len;
+        }
+      }
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) {
+        ux = -ux; uy = -uy;
+      }
+      const vx = -uy, vy = ux;
+      const alongs = pts.map((q) => q.x * ux + q.y * uy);
+      const acrosses = pts.map((q) => q.x * vx + q.y * vy);
+      const a0 = Math.min(...alongs), a1 = Math.max(...alongs);
+      const c0 = Math.min(...acrosses), c1 = Math.max(...acrosses);
+      const length = a1 - a0;
+      const width = c1 - c0;
+      if (!(length >= width) || !(width > 0)) continue;
+      const onPerimeter = pts.every((q, i) =>
+        Math.abs(alongs[i]! - a0) < 0.06 ||
+        Math.abs(alongs[i]! - a1) < 0.06 ||
+        Math.abs(acrosses[i]! - c0) < 0.06 ||
+        Math.abs(acrosses[i]! - c1) < 0.06);
+      if (!onPerimeter) continue;
+      if (!f.inners.length &&
+          Math.abs(f.area - width * length) >
+            Math.max(0.05, width * length * 0.002)) continue;
+      const top = f.normal.z > 0;
+      const depth = top ? zmax - f.z : f.z - zmin;
+      if (!(depth > 0) || depth >= (zmax - zmin) - 0.05) continue;
+      const midA = (a0 + a1) / 2, midC = (c0 + c1) / 2;
+      const cx = ux * midA + vx * midC;
+      const cy = uy * midA + vy * midC;
+      const corners: Pt[] = [
+        [a0, c0], [a1, c0], [a1, c1], [a0, c1],
+      ].map(([a, c]) => ({
+        x: ux * a! + vx * c!, y: uy * a! + vy * c!,
+      }));
+      psFloors.push({
+        edge: top ? "top" : "bottom",
+        cx, cy, ux, uy, vx: -uy, vy: ux,
+        length: pyRound(length, 3), width: pyRound(width, 3),
+        depth: pyRound(depth, 3),
+        floorZ: f.z, openingZ: top ? zmax : zmin,
+        corners, inners: f.inners.length,
+      });
+    }
+    const psProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    interface PsCand {
+      edge: "top" | "bottom";
+      head: PsFloor; pilot: PsFloor;
+      ux: number; uy: number; vx: number; vy: number;
+      seat: [number, number]; exit: [number, number];
+      entry: [number, number];
+      angle: number;
+      refusal?: string;
+      ambiguous?: boolean;
+    }
+    const psCands: PsCand[] = [];
+    const isHead = (f: PsFloor) =>
+      f.length >= 18 && f.length <= 45 &&
+      f.width >= 9 && f.width <= 18 &&
+      f.depth >= 2.5 && f.depth <= 9;
+    const isPilot = (f: PsFloor) =>
+      f.length >= 12 && f.length <= 45 &&
+      f.width >= 3.5 && f.width <= 9;
+    for (const pilot of psFloors.filter(isPilot)) {
+      // Pilot axis points from seat to exit: try both
+      // signs; the exit end must sit on the profile.
+      for (const sign of [1, -1]) {
+        const ux = pilot.ux * sign, uy = pilot.uy * sign;
+        const vx = -uy, vy = ux;
+        const seat: [number, number] = [
+          pyRound(pilot.cx - ux * pilot.length / 2, 3) + 0,
+          pyRound(pilot.cy - uy * pilot.length / 2, 3) + 0,
+        ];
+        const exit: [number, number] = [
+          pyRound(pilot.cx + ux * pilot.length / 2, 3) + 0,
+          pyRound(pilot.cy + uy * pilot.length / 2, 3) + 0,
+        ];
+        // Exit point is the centre of the opening in
+        // the profile edge: the profile outline runs
+        // around the notch, half a pilot width away.
+        if (profilePoly.length &&
+            psProfileDist(exit[0], exit[1]) > pilot.width / 2 + psTol) {
+          continue;
+        }
+        // A vertical end wall at the pilot far end is a
+        // closed stepped pocket, not an exit.
+        const endWall = faces.some((w) => {
+          if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) return false;
+          const rx = w.center.x - seat[0], ry = w.center.y - seat[1];
+          const along = rx * ux + ry * uy;
+          const across = rx * vx + ry * vy;
+          return Math.abs(along - pilot.length) <= psTol &&
+            Math.abs(across) <= pilot.width / 2 &&
+            (w.normal.x * -ux + w.normal.y * -uy) > 0.99;
+        });
+        if (endWall) continue;
+        // Head floor abutting the seat, centreline
+        // aligned, on the entry side.
+        const abutting = psFloors.filter((h) => {
+          if (h === pilot || h.edge !== pilot.edge) return false;
+          if (Math.abs(h.ux * ux + h.uy * uy) < 0.999) return false;
+          const across = (h.cx - seat[0]) * vx + (h.cy - seat[1]) * vy;
+          if (Math.abs(across) > psTol) return false;
+          const along = (h.cx - seat[0]) * ux + (h.cy - seat[1]) * uy;
+          return Math.abs(along + h.length / 2) <= 0.15;
+        });
+        if (!abutting.length) continue;
+        const head = abutting.find(isHead);
+        const entry: [number, number] = head
+          ? [pyRound(head.cx, 3) + 0, pyRound(head.cy, 3) + 0]
+          : [seat[0], seat[1]];
+        const cand: PsCand = {
+          edge: pilot.edge,
+          head: head ?? abutting[0]!, pilot,
+          ux, uy, vx, vy, seat, exit, entry,
+          angle: head
+            ? pocketScrewAngleDeg({
+                head_depth_mm: head.depth,
+                pilot_depth_mm: pilot.depth,
+                pilot_length_mm: pilot.length,
+              })
+            : 0,
+        };
+        if (!head || abutting.length > 1) {
+          cand.refusal =
+            `partial stepped slot: the head pocket floor abutting ` +
+            `the pilot slot at seat (${fmt(seat[0])},${fmt(seat[1])}) ` +
+            `is stepped or outside the head-pocket territory ` +
+            `(${abutting.map((h) => `${fmt(h.length)}x${fmt(h.width)} depth ${fmt(h.depth)}`).join(", ")}) ` +
+            `— ambiguous pocket-screw slot, no pocketscrew layer ` +
+            `proposed (named, not guessed)`;
+          cand.ambiguous = true;
+        } else if (pilot.width > head.width - 2.5 ||
+            pilot.depth < head.depth + 2.5 ||
+            cand.angle < 6 || cand.angle > 30) {
+          continue;
+        } else if (head.inners || pilot.inners) {
+          cand.refusal =
+            `partial slot: the ${pilot.inners ? "pilot" : "head"} floor ` +
+            `carries an inner wire (a hole/step through the floor) ` +
+            `— ambiguous pocket-screw slot, no pocketscrew layer ` +
+            `proposed (named, not guessed)`;
+          cand.ambiguous = true;
+        } else {
+          // Full-height walls: head sides + entry end,
+          // pilot sides, seat step wall. A missing or
+          // partial wall is a partial slot, named.
+          const wall = (
+            alongPos: number, acrossPos: number,
+            nAlong: number, nAcross: number,
+            zA: number, zB: number, extent: number,
+            alongExtent: boolean,
+          ): boolean => {
+            const zLo = Math.min(zA, zB), zHi = Math.max(zA, zB);
+            for (const w of faces) {
+              if (w.kind !== "plane" || Math.abs(w.normal.z) > 0.05) continue;
+              const rx = w.center.x - seat[0], ry = w.center.y - seat[1];
+              const along = rx * ux + ry * uy;
+              const across = rx * vx + ry * vy;
+              if (alongExtent) {
+                if (Math.abs(across - acrossPos) > psTol) continue;
+                if (Math.abs(along - alongPos) > extent / 2) continue;
+              } else {
+                if (Math.abs(along - alongPos) > psTol) continue;
+                if (Math.abs(across - acrossPos) > extent / 2) continue;
+              }
+              const nA = w.normal.x * ux + w.normal.y * uy;
+              const nC = w.normal.x * vx + w.normal.y * vy;
+              if (nA * nAlong + nC * nAcross < 0.99) continue;
+              if (w.bbox.zmin > zLo + psTol ||
+                  w.bbox.zmax < zHi - psTol) continue;
+              const wpts = [
+                { x: w.bbox.xmin, y: w.bbox.ymin },
+                { x: w.bbox.xmin, y: w.bbox.ymax },
+                { x: w.bbox.xmax, y: w.bbox.ymin },
+                { x: w.bbox.xmax, y: w.bbox.ymax },
+              ];
+              const proj = wpts.map((q) => alongExtent
+                ? (q.x - seat[0]) * ux + (q.y - seat[1]) * uy
+                : (q.x - seat[0]) * vx + (q.y - seat[1]) * vy);
+              if (Math.max(...proj) - Math.min(...proj) >= extent - 0.1) {
+                return true;
+              }
+            }
+            return false;
+          };
+          const openingZ = pilot.openingZ;
+          const wallsOk =
+            wall(-head.length / 2, head.width / 2, 0, -1,
+              head.floorZ, openingZ, head.length, true) &&
+            wall(-head.length / 2, -head.width / 2, 0, 1,
+              head.floorZ, openingZ, head.length, true) &&
+            wall(-head.length, 0, 1, 0,
+              head.floorZ, openingZ, head.width, false) &&
+            wall(pilot.length / 2, pilot.width / 2, 0, -1,
+              pilot.floorZ, openingZ, pilot.length, true) &&
+            wall(pilot.length / 2, -pilot.width / 2, 0, 1,
+              pilot.floorZ, openingZ, pilot.length, true) &&
+            wall(0, 0, 1, 0, pilot.floorZ, head.floorZ,
+              pilot.width, false);
+          if (!wallsOk) {
+            cand.refusal =
+              `partial slot: a head/pilot/step wall of the stepped ` +
+              `slot at seat (${fmt(seat[0])},${fmt(seat[1])}) is ` +
+              `missing or partial-height — ambiguous pocket-screw ` +
+              `slot, no pocketscrew layer proposed (named, not guessed)`;
+            cand.ambiguous = true;
+          }
+        }
+        psCands.push(cand);
+        break;
+      }
+    }
+    for (const cand of psCands) {
+      const { head, pilot } = cand;
+      const measured =
+        `${cand.edge} pocket-screw slot entry (${fmt(cand.entry[0])},${fmt(cand.entry[1])}) ` +
+        `seat (${fmt(cand.seat[0])},${fmt(cand.seat[1])}) ` +
+        `exit (${fmt(cand.exit[0])},${fmt(cand.exit[1])}) ` +
+        `head ${fmt(head.length)}x${fmt(head.width)} depth ${fmt(head.depth)} mm ` +
+        `pilot ${fmt(pilot.length)}x${fmt(pilot.width)} depth ${fmt(pilot.depth)} mm ` +
+        `angle ${fmt(cand.angle)} deg`;
+      const notFlown = (why: string, ambiguous = false) => {
+        flags.push(
+          `${ambiguous ? "pocketscrew_ambiguous" : "pocketscrew_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${psRemedy}`,
+        );
+      };
+      if (cand.refusal) {
+        notFlown(cand.refusal, cand.ambiguous);
+        continue;
+      }
+      // Merged / land to a neighbour pocket-screw slot.
+      const candRecordProbe = {
+        entry_mm: cand.entry, seat_mm: cand.seat, exit_mm: cand.exit,
+        head_length_mm: head.length, head_width_mm: head.width,
+        head_depth_mm: head.depth, pilot_length_mm: pilot.length,
+        pilot_width_mm: pilot.width, pilot_depth_mm: pilot.depth,
+        angle_deg: pyRound(cand.angle, 3), tool_dia_mm: 1,
+        tool_source: "", corner_radius_mm: 0.5,
+      } as PocketScrewRecord;
+      const merged = psCands.find((o) => {
+        if (o === cand || o.edge !== cand.edge || o.refusal) return false;
+        const pts: [number, number][] = [
+          o.entry, o.seat, o.exit,
+          ...o.head.corners.map((p) => [p.x, p.y] as [number, number]),
+          ...o.pilot.corners.map((p) => [p.x, p.y] as [number, number]),
+        ];
+        return pts.some(([px, py]) =>
+          pocketScrewRectDistanceMm(candRecordProbe, px, py) <
+            POCKETSCREW_MIN_LAND_MM - 0.01);
+      });
+      if (merged) {
+        notFlown(
+          `merged slots: land to the neighbour pocket-screw slot ` +
+            `at seat (${fmt(merged.seat[0])},${fmt(merged.seat[1])}) is below ` +
+            `the ${POCKETSCREW_MIN_LAND_MM} mm minimum — the passes ` +
+            `would break into each other`,
+          true,
+        );
+        continue;
+      }
+      // Recorded tool: config dia wins, else the largest
+      // crib endmill no wider than the pilot slot.
+      let psTool: { dia: number; source: string } | null = null;
+      if (psCfg.dia_mm !== undefined) {
+        psTool = { dia: psCfg.dia_mm, source: "config endmill" };
+      } else {
+        const cribEm = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "endmill" &&
+            t.dia_mm <= pilot.width + POCKETSCREW_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribEm.length) {
+          psTool = {
+            dia: cribEm[0]!.dia_mm,
+            source: `tool crib ${cribEm[0]!.id}`,
+          };
+        }
+      }
+      if (!psTool) {
+        const ball = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "ball-nose");
+        notFlown(
+          "no recorded endmill no wider than the pilot slot: config " +
+            "names no dia_mm and the tool crib records no fitting " +
+            "endmill" +
+            (ball
+              ? " (a crib ball-nose is recorded but a ball-nose is " +
+                "never silently substituted for an endmill)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      // Recorded screw: clearances measured, or
+      // interference / short screw refused by name.
+      let mating: PocketScrewRecord["mating"];
+      if (psCfg.screw_head_dia_mm !== undefined &&
+          psCfg.screw_head_height_mm !== undefined &&
+          psCfg.screw_shank_dia_mm !== undefined &&
+          psCfg.screw_length_mm !== undefined) {
+        const axisLen = pocketScrewAxisLengthMm({
+          head_depth_mm: head.depth,
+          pilot_depth_mm: pilot.depth,
+          pilot_length_mm: pilot.length,
+        });
+        const clearances: [string, number][] = [
+          ["head", head.width - psCfg.screw_head_dia_mm],
+          ["seat", head.depth - psCfg.screw_head_height_mm],
+          ["shank", pilot.width - psCfg.screw_shank_dia_mm],
+          ["penetration past the exit (screw length)",
+            psCfg.screw_length_mm - axisLen],
+        ];
+        const bad = clearances.find(
+          ([, c]) => c <= POCKETSCREW_MATCH_TOL_MM);
+        if (bad) {
+          notFlown(
+            `mating interference: recorded screw head ` +
+              `D${fmt(psCfg.screw_head_dia_mm)} height ` +
+              `${fmt(psCfg.screw_head_height_mm)} shank ` +
+              `D${fmt(psCfg.screw_shank_dia_mm)} length ` +
+              `${fmt(psCfg.screw_length_mm)} mm does not seat in / ` +
+              `reach through the measured slot (${bad[0]} clearance ` +
+              `${fmt(bad[1])} mm) — the screw would not seat or ` +
+              `never reach the mating part`,
+          );
+          continue;
+        }
+        mating = {
+          screw_head_dia_mm: psCfg.screw_head_dia_mm,
+          screw_head_height_mm: psCfg.screw_head_height_mm,
+          screw_shank_dia_mm: psCfg.screw_shank_dia_mm,
+          screw_length_mm: psCfg.screw_length_mm,
+          head_clearance_mm:
+            pyRound(head.width - psCfg.screw_head_dia_mm, 3),
+          seat_clearance_mm:
+            pyRound(head.depth - psCfg.screw_head_height_mm, 3),
+          shank_clearance_mm:
+            pyRound(pilot.width - psCfg.screw_shank_dia_mm, 3),
+          penetration_mm:
+            pyRound(psCfg.screw_length_mm - axisLen, 3),
+          source: "recorded",
+        };
+      }
+      const record: PocketScrewRecord = {
+        entry_mm: cand.entry,
+        seat_mm: cand.seat,
+        exit_mm: cand.exit,
+        head_length_mm: head.length,
+        head_width_mm: head.width,
+        head_depth_mm: head.depth,
+        pilot_length_mm: pilot.length,
+        pilot_width_mm: pilot.width,
+        pilot_depth_mm: pilot.depth,
+        angle_deg: pyRound(cand.angle, 3),
+        tool_dia_mm: psTool.dia,
+        tool_source: psTool.source,
+        corner_radius_mm: pyRound(psTool.dia / 2, 3),
+        ...(cand.edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: pilot.openingZ }
+          : {}),
+        ...(mating ? { mating } : {}),
+      };
+      const validated = validatePocketScrewRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        pocketScrewRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + POCKETSCREW_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the pocket-screw wall is below ` +
+            `${POCKETSCREW_MIN_LAND_MM} mm — the contour pass would ` +
+            `break into the neighbour`,
+        );
+        continue;
+      }
+      if (profilePoly.length) {
+        // Wall land to the profile edge, sampled along
+        // the head/pilot walls; segments of the slot's
+        // own notch in the profile are not land.
+        const ownSeg = (a: Pt, b: Pt): boolean =>
+          pocketScrewRectDistanceMm(
+            record, (a.x + b.x) / 2, (a.y + b.y) / 2) <= 0.1;
+        const landDist = (px: number, py: number): number => {
+          let best = Infinity;
+          for (let i = 0; i < profilePoly.length; i++) {
+            const a = profilePoly[i]!;
+            const b = profilePoly[(i + 1) % profilePoly.length]!;
+            if (ownSeg(a, b)) continue;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const l2 = dx * dx + dy * dy;
+            const t = l2 > 0
+              ? Math.max(0, Math.min(1,
+                  ((px - a.x) * dx + (py - a.y) * dy) / l2))
+              : 0;
+            best = Math.min(best,
+              Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+          }
+          return best;
+        };
+        let edgeClear = Infinity;
+        const sample = (along: number, across: number) => {
+          edgeClear = Math.min(edgeClear, landDist(
+            cand.seat[0] + cand.ux * along + cand.vx * across,
+            cand.seat[1] + cand.uy * along + cand.vy * across,
+          ));
+        };
+        for (let i = 1; i < 10; i++) {
+          sample(-head.length + (head.length * i) / 10, head.width / 2);
+          sample(-head.length + (head.length * i) / 10, -head.width / 2);
+          sample((pilot.length * i) / 10, pilot.width / 2);
+          sample((pilot.length * i) / 10, -pilot.width / 2);
+          sample(-head.length, -head.width / 2 + (head.width * i) / 10);
+        }
+        if (edgeClear < POCKETSCREW_MIN_LAND_MM - 0.01) {
+          notFlown(
+            `profile edge land ${fmt(edgeClear)} mm from the ` +
+              `pocket-screw wall is below ${POCKETSCREW_MIN_LAND_MM} mm — ` +
+              `the slot wall would break out of the part ` +
+              `edge or leave no land`,
+          );
+          continue;
+        }
+      }
+      // Consume census artifacts: the generic pockets
+      // (top) / second-side pocket features + flags
+      // (bottom) this slot explains.
+      if (cand.edge === "top") {
+        for (const p of pockets) {
+          for (const fl of [head, pilot]) {
+            if (Math.abs(p.z - fl.floorZ) <= psTol &&
+                Math.abs(p.face.center.x - fl.cx) <= 0.5 &&
+                Math.abs(p.face.center.y - fl.cy) <= 0.5) {
+              p.suppressed = true;
+            }
+          }
+        }
+      } else {
+        for (const fl of [head, pilot]) {
+          for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+            const bf = bottomFeatures[i]!;
+            if (bf.type !== "pocket") continue;
+            const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+            if (Math.abs((fx0 + fx1) / 2 - fl.cx) <= 0.5 &&
+                Math.abs((fy0 + fy1) / 2 - fl.cy) <= 0.5 &&
+                Math.abs(bf.floor_z_mm - fl.floorZ) <= psTol) {
+              bottomFeatures.splice(i, 1);
+            }
+          }
+          const xs = fl.corners.map((p) => p.x);
+          const ys = fl.corners.map((p) => p.y);
+          const footprint =
+            `footprint (${fmt(Math.min(...xs))},${fmt(Math.min(...ys))})..` +
+            `(${fmt(Math.max(...xs))},${fmt(Math.max(...ys))})`;
+          for (let i = flags.length - 1; i >= 0; i--) {
+            if (flags[i]!.startsWith("POCKET NOT FROM TOP") &&
+                flags[i]!.includes(footprint) &&
+                flags[i]!.includes(
+                  `depth ${fmt(fl.depth)} from the bottom face`)) {
+              flags.splice(i, 1);
+            }
+          }
+        }
+      }
+      const psBase =
+        `POCKETSCREW${cand.edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_A${fmt(cand.angle)}_W${fmt(pilot.width)}_D${fmt(pilot.depth)}`;
+      const psSame = pocketScrewDetections.filter(
+        (d) => d.layerName === psBase ||
+          d.layerName.startsWith(`${psBase}_`)).length;
+      const layerName = psSame === 0 ? psBase : `${psBase}_${psSame + 1}`;
+      const framePt = (along: number, across: number): Pt => ({
+        x: cand.seat[0] + cand.ux * along + cand.vx * across,
+        y: cand.seat[1] + cand.uy * along + cand.vy * across,
+      });
+      const poly: Pt[] = [
+        framePt(-head.length, -head.width / 2),
+        framePt(0, -head.width / 2),
+        framePt(0, -pilot.width / 2),
+        framePt(pilot.length, -pilot.width / 2),
+        framePt(pilot.length, pilot.width / 2),
+        framePt(0, pilot.width / 2),
+        framePt(0, head.width / 2),
+        framePt(-head.length, head.width / 2),
+      ];
+      pocketScrewDetections.push({
+        layerName, record,
+        segs: poly.map((p, i) => ({
+          kind: "line" as const, p1: p, p2: poly[(i + 1) % poly.length]!,
+        })),
+        poly,
+        bbox: [
+          Math.min(...poly.map((p) => p.x)),
+          Math.min(...poly.map((p) => p.y)),
+          Math.max(...poly.map((p) => p.x)),
+          Math.max(...poly.map((p) => p.y)),
+        ],
+      });
+      const pilotPasses =
+        pocketScrewPassOffsetsMm(pilot.width, psTool.dia).length;
+      flags.push(
+        `pocketscrew_detected: ${layerName} ${measured} — flies ` +
+          `head contour + passes then ` +
+          (pilotPasses === 1
+            ? `a single exact-width pilot centreline pass to the exit`
+            : `${pilotPasses} pilot passes to the exit`) +
+          ` with the recorded endmill dia ${fmt(psTool.dia)} mm from ` +
+          `${psTool.source} before the profile, seat/floor/wall ` +
+          `surfaces preserved; corners leave the tool-radius fillet ` +
+          `R${fmt(record.corner_radius_mm)}` +
+          (mating
+            ? `; screw clearance head ${fmt(mating.head_clearance_mm)} mm ` +
+              `seat ${fmt(mating.seat_clearance_mm)} mm shank ` +
+              `${fmt(mating.shank_clearance_mm)} mm penetration past exit ` +
+              `${fmt(mating.penetration_mm)} mm measured against recorded ` +
+              `screw head D${fmt(mating.screw_head_dia_mm)} shank ` +
+              `D${fmt(mating.screw_shank_dia_mm)} length ` +
+              `${fmt(mating.screw_length_mm)} mm (penetration vs mating ` +
+              `thickness measured only with exactly-one mating part)`
+            : `; screw clearance unmeasured in this part ` +
+              `(measured only against recorded screw dims)`) +
+          (cand.edge === "bottom"
+            ? `; bottom pocket-screw slot flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled ogee edge profile (v428ogeeedge):
   // opt-in only (config ogee.fly=true; default off
   // byte-identical). An ogee edge is a straight outer
@@ -32042,6 +32733,15 @@ async function classifySolid(
         biscuitVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Pocket-screw opening (v428pocketscrew): a top
+    // inner wire wholly within a flown stepped slot is
+    // the slot opening, not a through slot.
+    if (pocketScrewDetections.length && poly.every((q) =>
+      pocketScrewDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        pocketScrewVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
     if (engravingDetections.length && poly.every((q) =>
       engravingDetections.some((det) =>
         det.record.face === "top" &&
@@ -32132,6 +32832,16 @@ async function classifySolid(
       biscuitDetections.some((det) =>
         det.record.edge === "bottom" &&
         biscuitVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom pocket-screw opening (v428pocketscrew): a
+    // bottom inner wire wholly within a flown bottom
+    // stepped slot is the slot opening, never a
+    // recovered through cut.
+    if (pocketScrewDetections.length && poly.every((q) =>
+      pocketScrewDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        pocketScrewVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
     if (engravingDetections.length && poly.every((q) =>
@@ -39490,6 +40200,44 @@ async function classifySolid(
     );
   }
 
+  // Pocket-screw layers (v428pocketscrew): stepped
+  // slot outline + seat centre; the generator flies
+  // the recorded endmill head contour/passes then
+  // pilot passes to the exit before the profile — a
+  // bottom layer mirrored in the side-B flip setup.
+  // Each slot is its own layer (the record carries
+  // absolute entry/seat/exit points).
+  for (const det of pocketScrewDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "pocketscrew",
+      0,
+      rec.pilot_depth_mm,
+      det.segs,
+      {
+        centre: [rec.seat_mm[0], rec.seat_mm[1]],
+        diameter: pyRound(rec.pilot_width_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.pilot_depth_mm
+            : zmax - rec.pilot_depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.pilot_depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.pilot_width_mm, 3),
+          depth_mm: pyRound(rec.pilot_depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          pocketscrew: rec,
+        },
+      },
+    );
+  }
+
   // Ogee layers (v428ogeeedge): S band outline +
   // span midpoint; the generator flies the recorded
   // ogee bit along the wall contour at profile height
@@ -41589,6 +42337,7 @@ export async function classifySolids(
     mortiseFly: opts.mortiseFly ?? config.mortise_fly ?? null,
     tenonFly: opts.tenonFly ?? config.tenon_fly ?? null,
     biscuitFly: opts.biscuitFly ?? config.biscuit_fly ?? null,
+    pocketScrewFly: opts.pocketScrewFly ?? config.pocketscrew_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,
     beadFly: opts.beadFly ?? config.bead_fly ?? null,
@@ -42194,6 +42943,70 @@ export async function classifySolids(
           `${rec.width_mm.toFixed(2)}x${rec.depth_mm.toFixed(2)} mm ` +
           `— remodel the pair to match; remedy: record biscuit ` +
           `dims for the true biscuit or hand-fit after the CNC cut`;
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      }
+    }
+  }
+
+  // Pocket-screw mating part (v428pocketscrew):
+  // penetration past the exit is measured against the
+  // mating part's thickness only where the job carries
+  // exactly-one other part (the mating part) and a
+  // recorded screw already measured penetration in the
+  // classifier. Two or more other parts = penetration
+  // into the mating part stays unmeasured (named); a
+  // mating part thinner than the penetration along the
+  // screw axis is named poke-through.
+  for (let i = 0; i < partManifests.length; i++) {
+    for (const layer of partManifests[i]!.layers) {
+      if (layer.operation !== "pocketscrew" ||
+          !layer.est.pocketscrew?.mating) continue;
+      const rec = layer.est.pocketscrew;
+      const mating = rec.mating!;
+      if (mating.mating_thickness_mm !== undefined) continue;
+      const others = partManifests
+        .map((_, j) => j).filter((j) => j !== i);
+      if (others.length === 1) {
+        const j = others[0]!;
+        const thickness = partInfos[j]!.height_mm;
+        const remaining =
+          Math.round((thickness /
+            Math.cos((rec.angle_deg * Math.PI) / 180) -
+            mating.penetration_mm) * 1000) / 1000;
+        mating.mating_thickness_mm = thickness;
+        mating.mating_remaining_mm = remaining;
+        for (const jl of jobLayers) {
+          if (jl.operation === "pocketscrew" &&
+              jl.est.pocketscrew?.mating &&
+              jl.layer.endsWith(layer.layer)) {
+            jl.est.pocketscrew.mating.mating_thickness_mm = thickness;
+            jl.est.pocketscrew.mating.mating_remaining_mm = remaining;
+          }
+        }
+        const flag =
+          `pocketscrew_mating: ${layer.layer} screw penetration ` +
+          `${mating.penetration_mm.toFixed(2)} mm past the exit ` +
+          `measured against exactly-one mating part ` +
+          `${partInfos[j]!.name} thickness ${thickness.toFixed(2)} mm ` +
+          `at angle ${rec.angle_deg.toFixed(2)} deg — ` +
+          (remaining > 0
+            ? `${remaining.toFixed(2)} mm of mating stock remains ` +
+              `before poke-through, the screw seats as modeled`
+            : `poke-through: the recorded screw passes through the ` +
+              `mating part by ${(-remaining).toFixed(2)} mm along ` +
+              `the axis; remedy: record a shorter screw or a ` +
+              `thicker mating part, or hand-fit after the CNC cut`);
+        partManifests[i]!.flags.push(flag);
+        jobFlags.push(flag);
+      } else if (others.length > 1) {
+        const flag =
+          `pocketscrew_mating: ${layer.layer} screw penetration ` +
+          `${mating.penetration_mm.toFixed(2)} mm past the exit is ` +
+          `unmeasured against a mating part (${others.length} other ` +
+          `parts in the job, not exactly-one) — remedy: record the ` +
+          `mating thickness with the screw dims or hand-fit after ` +
+          `the CNC cut`;
         partManifests[i]!.flags.push(flag);
         jobFlags.push(flag);
       }

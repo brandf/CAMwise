@@ -59,7 +59,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
-import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, tenonFrame, biscuitVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, roundoverTipDepthMm, keyholeCentrelineDistanceMm, tslotCentrelineDistanceMm, dovetailCentrelineDistanceMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, tenonFrame, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, beadLowerHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, astragalLowerHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, ovoloLowerHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, scotiaLowerHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, cavettoLowerHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveVoidIntervalsAtOffsetMm, fingerjointBandProjectionMm, fingerjointVoidIntervalsAtOffsetMm, halflapBandProjectionMm, halflapVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleVoidIntervalsAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { Loop, Pt, Seg, PartialChamferGeom } from "../geometry/index.ts";
 import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, validateFinishBoundary, distToLoopExact, partialAxisPoints, partialDesignFloorMm, partialGrooveFloorMm, partialGrooveReachMm, partialRoundoverSpanDistanceMm, partialRoundoverSpanCoordMm, engravingGrooveFloorMm, engravingEnvelopeFloorMm, engravingStrokeSamplePoints } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
@@ -2546,6 +2546,72 @@ export function buildStockOverlay(
           skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
         });
         markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+      }
+    } else if (l.operation === "pocketscrew") {
+      // Pocket-screw slot (v428pocketscrew): exactly
+      // the validated stepped slot volume from the
+      // measured record — never the moves. Head
+      // rectangle void down to the seat floor plus
+      // pilot rectangle void down to the pilot floor
+      // (square at the seat step and exit edge, head
+      // corners rounded at the recorded tool radius);
+      // seat/floor/wall material outside those
+      // rectangles stays intended, so a pass that cuts
+      // a wall or the seat reads gouge/oopsie. No
+      // record = no void: the flown slot then reads as
+      // unexpected removal.
+      const rec = l.pocketscrew;
+      if (rec) {
+        const halfW = rec.head_width_mm / 2;
+        const ext = rec.tool_dia_mm / 2 + 4 + rec.head_length_mm / 2;
+        const xs = [rec.entry_mm[0], rec.seat_mm[0], rec.exit_mm[0]];
+        const ys = [rec.entry_mm[1], rec.seat_mm[1], rec.exit_mm[1]];
+        const minX = Math.min(...xs) - halfW - ext;
+        const maxX = Math.max(...xs) + halfW + ext;
+        const minY = Math.min(...ys) - halfW - ext;
+        const maxY = Math.max(...ys) + halfW + ext;
+        const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+        const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+        const bbox = { i0: vi0, i1: vi1, j0: vj0, j1: vj1 };
+        const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+        const skippedFlag = plannerSkippedLayers.has(l.layer) ||
+          l.loops.some((_, li) => skipped.has(li));
+        // Head void band: opening face at z_top in the
+        // flown frame; transformed back to the side-A
+        // frame a bottom slot's opening face is z_bottom.
+        const headLo = rec.edge === "bottom" &&
+            l.transformed_from_side_b
+          ? l.z_bottom_mm
+          : l.z_top_mm - rec.head_depth_mm;
+        const headHi = rec.edge === "bottom" &&
+            l.transformed_from_side_b
+          ? l.z_bottom_mm + rec.head_depth_mm
+          : l.z_top_mm;
+        for (const [contains, loMm, hiMm] of [
+          [pocketScrewHeadVoidContainsMm, headLo, headHi],
+          [pocketScrewPilotVoidContainsMm, l.z_bottom_mm, l.z_top_mm],
+        ] as const) {
+          const m = new Uint8Array(nx * ny);
+          for (let j = vj0; j <= vj1; j++) {
+            const cy = y0 + (j + 0.5) * pitchMm;
+            for (let i = vi0; i <= vi1; i++) {
+              const cx = x0 + (i + 0.5) * pitchMm;
+              if (contains(rec, cx, cy)) {
+                m[j * nx + i] = 1;
+              }
+            }
+          }
+          voids.push({
+            mask: cropMask(m, nx, bbox),
+            bbox,
+            loMm,
+            hiMm,
+            layer: l.layer,
+            part: p,
+            skipped: skippedFlag,
+          });
+          markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+        }
       }
     } else if (l.operation === "ogee") {
       // Ogee edge (v428ogeeedge, miter corner

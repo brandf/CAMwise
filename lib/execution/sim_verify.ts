@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -2838,6 +2838,125 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               (rec.mating
                 ? `; biscuit clearance span ${rec.mating.span_clearance_mm} mm width ${rec.mating.width_clearance_mm} mm depth ${rec.mating.depth_clearance_mm} mm measured against biscuit/mating slot ${rec.mating.biscuit_length_mm}x${rec.mating.biscuit_width_mm}x${rec.mating.biscuit_thickness_mm} mm`
                 : "; biscuit clearance unmeasured");
+          }
+        } else if (op === "pocketscrew") {
+          // Flown pocket-screw slot (v428pocketscrew):
+          // the intended stepped slot is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded endmill
+          // is checked against the toolpaths, head/seat
+          // and pilot centreline probes must read
+          // cleared to their floors, and probes just
+          // outside the walls must still read the
+          // opening face (the passes never wandered
+          // into the wall stock; seat/floors/walls are
+          // judged in the interval form against the
+          // declared stepped void, where cutting them
+          // reads gouge/oopsie). A missing/hostile
+          // record or wrong tool (ball-nose substituted)
+          // fails by name.
+          const rec = jl.pocketscrew;
+          const psEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "flat";
+          });
+          const tool = psEntry ? tools.get(psEntry.tool_id) : undefined;
+          if (jl.pocketscrew_hostile || !rec) {
+            fail("pocketscrew_record_missing",
+              `pocketscrew layer ${jl.layer}: ${jl.pocketscrew_hostile ?? "no usable est.pocketscrew record"} — refusing to declare a guessed pocket-screw slot; re-plan from the STEP`);
+          } else if (!psEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.01) {
+            fail("pocketscrew_tool_mismatch",
+              `layer ${jl.layer} pocketscrew record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill tool"} — the verifier checks the recorded tool, never a guessed one (ball-nose never substituted)`);
+          } else {
+            const zOpening = psEntry.z_top_mm;
+            const zSeat = zOpening - rec.head_depth_mm;
+            const zPilot = zOpening - rec.pilot_depth_mm;
+            const { ux, uy, vx, vy } = pocketScrewFrame(rec);
+            const ptAt = (along: number, across: number) => ({
+              x: rec.seat_mm[0] + ux * along + vx * across,
+              y: rec.seat_mm[1] + uy * along + vy * across,
+            });
+            const floorProbe = (
+              along: number, across: number, zFloor: number,
+            ) => {
+              const p = ptAt(along, across);
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            };
+            floorProbe(-rec.head_length_mm / 2, 0, zSeat);
+            floorProbe(-rec.head_length_mm / 4, 0, zSeat);
+            for (const t of [0.25, 0.5, 0.75]) {
+              floorProbe(t * rec.pilot_length_mm, 0, zPilot);
+            }
+            // Intended floors F: seat floor inside the
+            // declared head rectangle, pilot floor
+            // inside the declared pilot rectangle
+            // (exactly the validated record, never the
+            // moves) — a pass cutting a wall/seat reads
+            // gouge against it.
+            {
+              const halfW = rec.head_width_mm / 2;
+              const ext = rec.tool_dia_mm / 2 + 4 + rec.head_length_mm / 2;
+              const xs = [rec.entry_mm[0], rec.seat_mm[0], rec.exit_mm[0]];
+              const ys = [rec.entry_mm[1], rec.seat_mm[1], rec.exit_mm[1]];
+              const i0 = Math.max(0, Math.floor(
+                (Math.min(...xs) - halfW - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (Math.max(...xs) + halfW + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (Math.min(...ys) - halfW - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (Math.max(...ys) + halfW + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const cy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const cx = grid.x0 + (i + 0.5) * pitch;
+                  const idx = j * grid.nx + i;
+                  if (pocketScrewHeadVoidContainsMm(rec, cx, cy) &&
+                      zSeat < F[idx]!) F[idx] = zSeat;
+                  if (pocketScrewPilotVoidContainsMm(rec, cx, cy) &&
+                      zPilot < F[idx]!) F[idx] = zPilot;
+                }
+              }
+            }
+            const wallProbe = (along: number, across: number) => {
+              const p = ptAt(along, across);
+              const h = heightAt(grid, p.x, p.y);
+              res.probes++;
+              if (h < zOpening - tol) {
+                res.failed++;
+                if (zOpening - h > res.worst_mm) res.worst_mm = zOpening - h;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed wall probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected wall top=${zOpening.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            };
+            for (const sign of [1, -1]) {
+              wallProbe(-rec.head_length_mm / 2,
+                sign * (rec.head_width_mm / 2 + 1));
+              wallProbe(rec.pilot_length_mm / 2,
+                sign * (rec.pilot_width_mm / 2 + 1));
+            }
+            wallProbe(-rec.head_length_mm - 1, 0);
+            res.note =
+              `pocketscrew: entry (${rec.entry_mm[0]},${rec.entry_mm[1]}) ` +
+              `seat (${rec.seat_mm[0]},${rec.seat_mm[1]}) exit (${rec.exit_mm[0]},${rec.exit_mm[1]}) ` +
+              `head ${rec.head_length_mm}x${rec.head_width_mm} depth ${rec.head_depth_mm} mm ` +
+              `pilot ${rec.pilot_length_mm}x${rec.pilot_width_mm} depth ${rec.pilot_depth_mm} mm ` +
+              `angle ${rec.angle_deg} deg corner radius R${rec.corner_radius_mm} mm ` +
+              `declared exactly from the validated record; seat/floor/wall ` +
+              `surfaces preserved in sim stock` +
+              (rec.mating
+                ? `; screw clearance head ${rec.mating.head_clearance_mm} mm seat ${rec.mating.seat_clearance_mm} mm shank ${rec.mating.shank_clearance_mm} mm penetration ${rec.mating.penetration_mm} mm measured against recorded screw head D${rec.mating.screw_head_dia_mm} shank D${rec.mating.screw_shank_dia_mm} length ${rec.mating.screw_length_mm} mm`
+                : "; screw clearance unmeasured");
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended

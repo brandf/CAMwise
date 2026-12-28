@@ -382,6 +382,38 @@ export interface BiscuitFlyConfig {
   biscuit_length_mm?: number;
   biscuit_thickness_mm?: number;
 }
+/** Modeled pocket-screw slot fly (v428pocketscrew):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (the open stepped slot reads as
+ * generic pockets / second-side pockets, screw angle/
+ * entry/exit/seat/clearance unmeasured; a closed
+ * angled tunnel reads as post-process work). fly=true
+ * asks the classifier to measure the modeled stepped
+ * pocket-screw slot (head pocket, seat step, pilot
+ * slot, exit point, implied screw angle, face) from
+ * the solid and fly it before profile with a recorded
+ * endmill no wider than the pilot slot: name it here
+ * (dia_mm) or record endmills in the tool crib
+ * (largest no wider than the pilot); exact-width =
+ * one centreline pilot pass, smaller = contour +
+ * multi-passes. Optional screw_head_dia_mm +
+ * screw_head_height_mm + screw_shank_dia_mm +
+ * screw_length_mm (all four together) record the
+ * screw so head/seat/shank clearances and penetration
+ * past the exit are measured (penetration vs mating
+ * thickness only with exactly-one mating part);
+ * absent, clearance is named unmeasured. Tool/screw
+ * data is NEVER invented; interference / no matching
+ * tool / closed angled tunnel names
+ * pocketscrew_not_flown and census artifacts stand. */
+export interface PocketScrewFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  screw_head_dia_mm?: number;
+  screw_head_height_mm?: number;
+  screw_shank_dia_mm?: number;
+  screw_length_mm?: number;
+}
 
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
@@ -1133,6 +1165,11 @@ export interface Preferences {
    * classification byte-identical; {fly:true} measures
    * + flies with a config/crib endmill. */
   biscuit?: BiscuitFlyConfig | false;
+  /** Modeled pocket-screw slot fly opt-in
+   * (v428pocketscrew): absent/false = prior
+   * classification byte-identical; {fly:true} measures
+   * + flies with a config/crib endmill. */
+  pocketscrew?: PocketScrewFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -1476,6 +1513,10 @@ export interface RunConfig {
    * (v428biscuitslot), same shape as
    * Preferences.biscuit. */
   biscuit?: BiscuitFlyConfig | false;
+  /** Modeled pocket-screw slot fly opt-in
+   * (v428pocketscrew), same shape as
+   * Preferences.pocketscrew. */
+  pocketscrew?: PocketScrewFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -1681,6 +1722,11 @@ export interface ResolvedConfig {
    * fly=true — absent carries no key and classification
    * is byte-identical. Default stays OFF. */
   biscuit_fly?: BiscuitFlyConfig;
+  /** Modeled pocket-screw slot fly (v428pocketscrew):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and classification
+   * is byte-identical. Default stays OFF. */
+  pocketscrew_fly?: PocketScrewFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
