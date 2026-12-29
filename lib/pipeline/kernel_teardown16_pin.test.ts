@@ -107,6 +107,37 @@
 // the census expected set (38 tracked + sibling 3 + 8
 // local-finally = 49).
 //
+// v428kernelcensus3 measurement (base ce21364b, Dec 28
+// full-pass I1): census RED 3 pass/1 fail, +25
+// unclassified, not the brief's +7 — the 7 named at the
+// Dec 28 full pass (biscuit_slot, bridle_corner,
+// dado_groove, mortise_edge, rabbet_corner, rabbet_edge,
+// tenon_edge) plus 18 kernel suites landed since that
+// pass (cam_lock, common_line, flowline, fold_vgroove,
+// helical_bore, hinge_cup, kerf_bend, lead_in_out,
+// orring_groove, peck_drill, pencil_trace, pocket_screw,
+// ramp_entry, shelf_pin, spiral_finish, trochoidal_slot,
+// vent_slot, waterline). 144 kernel-creating suites
+// found, 119 classified (108 tracked + sibling 3 + 8
+// local-finally), 0 missing. Per-suite teardown
+// discipline verified first-hand (no blanket-add): 24 of
+// the 25 already carry tracked teardown from birth —
+// kernel_teardown import, teardown.dispose(kernel) in
+// afterAll, no bare/guarded dispose, exactly 1
+// teardown.track site at the shared classify helper's
+// classifyStep(kernel, ...) heavy leg. The exception is
+// common_line: teardown.dispose(kernel) in afterAll but
+// 0 track sites — its suite kernel only builds STEP
+// fixtures synchronously in beforeAll and the heavy leg
+// is the shared runJob helper's cmdPlan (the side_b_*
+// form, which tracks that leg). That discipline is
+// genuinely missing, not a classification choice: M2
+// wires teardown.track around runJob's cmdPlan, then
+// classifies all 25 into TRACKED at min 1 (133 tracked +
+// sibling 3 + 8 local-finally = 144). No suite is
+// SIBLING_THREE or LOCAL_FINALLY form. Census leg stays
+// RED +25 in M1 as the failing leg for M2.
+//
 // Run: bun test lib/pipeline/kernel_teardown16_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
