@@ -37,6 +37,7 @@ export * from "./rigid_tapping.ts";
 export * from "./helical_bore.ts";
 export * from "./trochoidal_slot.ts";
 export * from "./ramp_entry.ts";
+export * from "./plunge_roughing.ts";
 export * from "./spiral_finish.ts";
 export * from "./flatland_finish.ts";
 export * from "./lead_in_out.ts";

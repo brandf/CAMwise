@@ -850,6 +850,31 @@ export interface RampentryFlyConfig {
   stepover_mm?: number;
 }
 
+/** Plunge roughing fly (v428plungeroughing):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (generic/adaptive lateral pocket
+ * clearing full depth). fly=true asks the classifier
+ * to measure a deep rectangular blind pocket and
+ * plunge-rough it axially on a measured grid with a
+ * recorded endmill (dia_mm here, or the largest
+ * fitting endmill in the tool crib), leaving a
+ * measured wall/floor allowance for the finish
+ * sequence (wall-ring levels + floor raster).
+ * Optional pitch_mm (0.4..0.85 dia; absent 0.7 dia),
+ * wall_allowance_mm / floor_allowance_mm
+ * (0.3..2.0; absent 0.8). Tool data is NEVER
+ * invented and no silent substitution; no fitting
+ * endmill / shallow / slot / allowance or overlap
+ * out of band names plungeroughing_not_flown and
+ * the generic pocket stands. */
+export interface PlungeroughingFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  pitch_mm?: number;
+  wall_allowance_mm?: number;
+  floor_allowance_mm?: number;
+}
+
 /** Spiral finish fly (v428spiralfinish): opt-in
  * only — absent/false = prior classification
  * byte-identical (generic pocket clearing, floor
@@ -1792,6 +1817,12 @@ export interface Preferences {
    * blind pockets with a config/crib endmill at a
    * recorded ramp angle. */
   rampentry?: RampentryFlyConfig | false;
+  /** Plunge roughing fly opt-in
+   * (v428plungeroughing): absent/false = prior
+   * classification byte-identical; {fly:true}
+   * measures + plunge-roughs deep pockets with a
+   * config/crib endmill. */
+  plungeroughing?: PlungeroughingFlyConfig | false;
   /** Spiral finish fly opt-in (v428spiralfinish):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2223,6 +2254,10 @@ export interface RunConfig {
   /** Ramp entry fly opt-in (v428rampentry),
    * same shape as Preferences.rampentry. */
   rampentry?: RampentryFlyConfig | false;
+  /** Plunge roughing fly opt-in
+   * (v428plungeroughing), same shape as
+   * Preferences.plungeroughing. */
+  plungeroughing?: PlungeroughingFlyConfig | false;
   /** Spiral finish fly opt-in (v428spiralfinish),
    * same shape as Preferences.spiralfinish. */
   spiralfinish?: SpiralfinishFlyConfig | false;
@@ -2531,6 +2566,12 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   rampentry_fly?: RampentryFlyConfig;
+  /** Plunge roughing fly (v428plungeroughing):
+   * present only when config/preferences opt in with
+   * fly=true — absent carries no key and
+   * classification is byte-identical. Default stays
+   * OFF. */
+  plungeroughing_fly?: PlungeroughingFlyConfig;
   /** Spiral finish fly (v428spiralfinish): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

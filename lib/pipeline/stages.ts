@@ -2561,6 +2561,22 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.plungeroughing !== undefined) {
+            // Plunge roughing pocket rects
+            // (v428plungeroughing) move with the census
+            // footprint.
+            f.plungeroughing = {
+              ...f.plungeroughing,
+              pockets_mm: f.plungeroughing.pockets_mm.map(([x0, y0, x1, y1]) => {
+                const [ax, ay] = pt(x0, y0);
+                const [bx, by] = pt(x1, y1);
+                return [
+                  pyRound(Math.min(ax, bx), 3), pyRound(Math.min(ay, by), 3),
+                  pyRound(Math.max(ax, bx), 3), pyRound(Math.max(ay, by), 3),
+                ] as [number, number, number, number];
+              }),
+            };
+          }
           if (f.spiralfinish !== undefined) {
             // Spiral finish disc centres (v428spiralfinish)
             // move with the census footprint.
@@ -3368,6 +3384,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ...L.est,
               rampentry: {
                 ...rr,
+                pockets_mm: pockets.map(([x0, y0, x1, y1]: [number, number, number, number]) => {
+                  const [ax, ay] = pt(x0, y0);
+                  const [bx, by] = pt(x1, y1);
+                  return [
+                    pyRound(Math.min(ax, bx), 3) + 0,
+                    pyRound(Math.min(ay, by), 3) + 0,
+                    pyRound(Math.max(ax, bx), 3) + 0,
+                    pyRound(Math.max(ay, by), 3) + 0,
+                  ];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.plungeroughing !== undefined) {
+          const pr = L.est.plungeroughing as unknown as Record<string, unknown>;
+          const pockets = pr.pockets_mm;
+          const finiteRect = (v: unknown): v is [number, number, number, number] =>
+            Array.isArray(v) && v.length === 4 &&
+            v.every((n) => Number.isFinite(n));
+          if (Array.isArray(pockets) && pockets.length >= 1 &&
+              pockets.every(finiteRect)) {
+            L.est = {
+              ...L.est,
+              plungeroughing: {
+                ...pr,
                 pockets_mm: pockets.map(([x0, y0, x1, y1]: [number, number, number, number]) => {
                   const [ax, ay] = pt(x0, y0);
                   const [bx, by] = pt(x1, y1);

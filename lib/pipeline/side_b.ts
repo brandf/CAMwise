@@ -1100,7 +1100,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         }
         const base =
           f.type === "pocket"
-            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : f.spiralfinish ? "SPIRALFINISH" : f.flatlandfinish ? "FLATLANDFINISH" : "POCKET"}_D${fmt(f.depth_mm)}`
+            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : f.plungeroughing ? "PLUNGEROUGHING" : f.spiralfinish ? "SPIRALFINISH" : f.flatlandfinish ? "FLATLANDFINISH" : "POCKET"}_D${fmt(f.depth_mm)}`
             : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : f.helicalbore ? "HELICALBORE" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
@@ -5040,6 +5040,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           loop_count: v ? 1 + v.outline.inners.length : 1,
           ...(f.trochoidalslot ? { trochoidalslot: f.trochoidalslot } : {}),
           ...(f.rampentry ? { rampentry: f.rampentry } : {}),
+          ...(f.plungeroughing ? { plungeroughing: f.plungeroughing } : {}),
           ...(f.spiralfinish ? { spiralfinish: f.spiralfinish } : {}),
           ...(f.flatlandfinish ? { flatlandfinish: f.flatlandfinish } : {}),
         },
@@ -5302,6 +5303,64 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `${rec.ring_count} clearing rings, axial engagement ` +
               `${rec.axial_per_dia_mm} mm per tool-dia vs plunge ` +
               `${rec.plunge_angle_deg} deg, recorded endmill dia ` +
+              `${rec.tool_dia_mm} mm, before the side-B profile`,
+            side: "B",
+          });
+          continue;
+        }
+        // Plunge roughing (v428plungeroughing): the
+        // recorded endmill flies the measured plunge
+        // grid + finish side-B — never generic
+        // pocket/cavity split or another tool
+        // substituted.
+        if (f.plungeroughing) {
+          const rec = f.plungeroughing;
+          let tool = plan.tools.find((t) =>
+            t.kind === "endmill" &&
+            Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((t) => t.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              name: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          const finishMm = rec.pockets_mm.length * (
+            rec.finish_level_count * 2 *
+              ((rec.pocket_length_mm - rec.tool_dia_mm) +
+               (rec.pocket_width_mm - rec.tool_dia_mm)) +
+            rec.floor_raster_rows * rec.pocket_length_mm);
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: Math.round(
+              (finishMm / Math.max(tool.feed_mm_s, 0.1) +
+               rec.plunge_count * rec.plunge_depth_mm /
+                 Math.max(tool.plunge_mm_s, 0.1)) * 10) / 10,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `plungeroughing side-B plunge roughing in the ` +
+              `flipped frame, depth ${fmt(f.depth_mm)} from the former ` +
+              `bottom face — plunge grid ${rec.grid_cols}x${rec.grid_rows} ` +
+              `= ${rec.plunge_count} plunges at pitch ` +
+              `${rec.pitch_length_mm}x${rec.pitch_width_mm} mm (overlap ` +
+              `${rec.overlap_mm} mm), wall allowance ` +
+              `${rec.wall_allowance_mm} mm / floor allowance ` +
+              `${rec.floor_allowance_mm} mm, then finish wall-ring ` +
+              `levels + floor raster, recorded endmill dia ` +
               `${rec.tool_dia_mm} mm, before the side-B profile`,
             side: "B",
           });

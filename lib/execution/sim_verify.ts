@@ -1734,6 +1734,101 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "pocket" && (jl.plungeroughing_hostile || jl.plungeroughing)) {
+          // Plunge roughing (v428plungeroughing):
+          // hostile record / wrong tool / moves outside
+          // the pocket, below the floor, plunge grid not
+          // first at the measured inset/allowance, or
+          // finish not after the grid fail by name; the
+          // pocket void declaration below is the pocket
+          // volume.
+          const rec = jl.plungeroughing;
+          if (jl.plungeroughing_hostile || !rec) {
+            fail("plungeroughing_record_missing",
+              `plungeroughing layer ${jl.layer}: ${jl.plungeroughing_hostile ?? "no usable est.plungeroughing record"} — refusing to declare a guessed grid; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("plungeroughing_tool_mismatch",
+                `layer ${jl.layer} plungeroughing record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted tool`);
+            } else {
+              const rt = rec.tool_dia_mm / 2;
+              const plungeZ = floor + rec.floor_allowance_mm;
+              let bad = "";
+              let plungeBottoms = 0;
+              if (entries.length < rec.finish_level_count + 2) {
+                bad = `${entries.length} entries for plunge grid + ` +
+                  `${rec.finish_level_count} finish levels + floor raster`;
+              }
+              for (let ei = 0; ei < entries.length && !bad; ei++) {
+                const e = entries[ei]!;
+                let prev: { x: number; y: number; z: number } | null = null;
+                for (const m of e.moves) {
+                  const p = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  if (m.t === "feed" || m.t === "arc") {
+                    if (p.z < floor - 0.05) {
+                      bad = `move z ${p.z} below pocket floor ${floor}`;
+                      break;
+                    }
+                    if (p.z <= floor + rec.pocket_depth_mm + 0.05 &&
+                        !rec.pockets_mm.some((r) =>
+                          p.x >= r[0] + rt - 0.05 && p.x <= r[2] - rt + 0.05 &&
+                          p.y >= r[1] + rt - 0.05 && p.y <= r[3] - rt + 0.05)) {
+                      bad = `move (${p.x},${p.y},${p.z}) outside the pocket walls`;
+                      break;
+                    }
+                    if (ei === 0) {
+                      // Plunge grid first: axial feeds
+                      // only, bottoms at floor + floor
+                      // allowance, centres inset tool
+                      // radius + wall allowance.
+                      if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 0.01) {
+                        bad = `plunge grid feed to (${p.x},${p.y}) is not axial`;
+                        break;
+                      }
+                      if (Math.abs(p.z - plungeZ) <= 0.05) {
+                        plungeBottoms++;
+                        if (!rec.pockets_mm.some((r) =>
+                            p.x >= r[0] + rec.grid_inset_mm - 0.05 &&
+                            p.x <= r[2] - rec.grid_inset_mm + 0.05 &&
+                            p.y >= r[1] + rec.grid_inset_mm - 0.05 &&
+                            p.y <= r[3] - rec.grid_inset_mm + 0.05)) {
+                          bad = `plunge centre (${p.x},${p.y}) inside the wall allowance`;
+                          break;
+                        }
+                      } else if (p.z < plungeZ - 0.05) {
+                        bad = `plunge z ${p.z} below floor + floor allowance ${plungeZ}`;
+                        break;
+                      }
+                    }
+                  }
+                  prev = p;
+                }
+              }
+              if (!bad && plungeBottoms !== rec.plunge_count) {
+                bad = `${plungeBottoms} plunge bottoms at floor + ` +
+                  `allowance for record plunge count ${rec.plunge_count}`;
+              }
+              if (!bad) {
+                const last = entries[entries.length - 1]!;
+                const lastMinZ = Math.min(...last.moves.map((m) =>
+                  ((m as { end?: { z: number } }).end ??
+                    (m as unknown as { z: number })).z));
+                if (Math.abs(lastMinZ - floor) > 0.05) {
+                  bad = `finish floor raster min z ${lastMinZ} != pocket floor ${floor}`;
+                }
+              }
+              if (bad) {
+                fail("plungeroughing_moves_mismatch",
+                  `layer ${jl.layer} plunge roughing moves do not match the record: ${bad} — re-plan from the STEP`);
+              } else {
+                res.note = `plungeroughing: deep pocket ${rec.pocket_length_mm}x${rec.pocket_width_mm} depth ${rec.pocket_depth_mm}, plunge grid ${rec.grid_cols}x${rec.grid_rows} = ${rec.plunge_count} plunges at pitch ${rec.pitch_length_mm}x${rec.pitch_width_mm} mm overlap ${rec.overlap_mm} mm, wall allowance ${rec.wall_allowance_mm} mm / floor allowance ${rec.floor_allowance_mm} mm, finish after grid, recorded endmill declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "pocket" && (jl.spiralfinish_hostile || jl.spiralfinish)) {
           // Spiral finish (v428spiralfinish): hostile
           // record / wrong tool / moves outside the

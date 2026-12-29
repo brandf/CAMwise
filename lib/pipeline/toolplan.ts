@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord,
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validatePlungeRoughingRecord, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4175,6 +4175,35 @@ function estRampEntry(
   const rapidMm = rec.pockets_mm.length * rec.level_count *
     (2 * clearanceGapMm(layer, st) + rec.pocket_depth_mm);
   return feedMm / feed + rapidMm / RAPID_MM_S;
+}
+
+/** Plunge roughing (v428plungeroughing), as
+ * generated: per pocket the axial plunge grid
+ * (plunge feed down, rapid retract per plunge),
+ * then finish wall-ring levels + floor raster at
+ * feed; rapids between entries at clearance. */
+function estPlungeRoughing(
+  layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
+): number {
+  const rec = layer.est.plungeroughing!;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  let feedMm = 0;
+  for (const s of rec.pockets_mm) {
+    const dx = s[2] - s[0];
+    const dy = s[3] - s[1];
+    const ringMm = 2 * ((dx - rec.tool_dia_mm) +
+      (dy - rec.tool_dia_mm));
+    const rasterMm = rec.floor_raster_rows *
+      Math.max(dx, dy) + Math.min(dx, dy);
+    feedMm += rec.finish_level_count * ringMm + rasterMm;
+  }
+  const plungeMm = rec.plunge_count * rec.plunge_depth_mm;
+  const rapidMm = rec.plunge_count *
+    (2 * clearanceGapMm(layer, st) + rec.plunge_depth_mm) +
+    rec.pockets_mm.length * (rec.finish_level_count + 1) *
+    (2 * clearanceGapMm(layer, st) + rec.pocket_depth_mm);
+  return feedMm / feed + plungeMm / plunge + rapidMm / RAPID_MM_S;
 }
 
 /** Spiral finish (v428spiralfinish), as generated:
@@ -29686,6 +29715,24 @@ export function planTools(
     }
   }
 
+  // Plunge roughing layers (v428plungeroughing):
+  // the measured deep pocket + recorded endmill/grid
+  // are part of the design — a pocket layer naming a
+  // hostile record is unplannable, refused by name,
+  // never generic-pocketed or adaptive-cleared
+  // instead (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "pocket" || L.est.plungeroughing === undefined) continue;
+    const checked = validatePlungeRoughingRecord(L.est.plungeroughing);
+    if ("error" in checked) {
+      return { plans: [], error: `plungeroughing layer ${L.layer} names no usable plungeroughing record (${checked.error}) — the measured deep pocket and recorded endmill/grid are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.pocket_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `plungeroughing layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.pocket_depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Spiral finish layers (v428spiralfinish): the
   // measured disc + recorded ball-nose/endmill are
   // part of the design — a pocket layer naming a
@@ -30253,6 +30300,17 @@ export function planTools(
       emSizes.push(rec.tool_dia_mm);
     }
   }
+  // Plunge roughing (v428plungeroughing): the
+  // recorded endmill dia joins the candidate sizes
+  // (only when a plungeroughing layer exists —
+  // default plans unchanged); the pocket branch
+  // below forces it in every plan.
+  for (const L of layers) {
+    const rec = L.operation === "pocket" ? L.est.plungeroughing : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   // Spiral finish (v428spiralfinish): the recorded
   // endmill dia joins the candidate sizes (only when
   // a spiralfinish endmill layer exists — default
@@ -30682,6 +30740,35 @@ export function planTools(
             `${rec.tool_dia_mm} mm`,
             estMemo(`rampentry|${li}|${tool.id}`,
               () => estRampEntry(L, tool, st))));
+        } else if (op === "pocket" && L.est.plungeroughing !== undefined) {
+          // Plunge roughing (v428plungeroughing): the
+          // recorded endmill flies the measured plunge
+          // grid + finish in every plan — never generic
+          // pocket clearing, adaptive morph, a
+          // finish/rest pair, or another tool
+          // substituted. A candidate set without the
+          // recorded dia dies.
+          const rec = L.est.plungeroughing;
+          const tool = [...emSet]
+            .map((d) => emTools.get(d)!)
+            .find((t) => Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            ok = false;
+            break;
+          }
+          assigned.push(entry(tool, "rough",
+            `plungeroughing plunge roughing: deep pocket ` +
+            `${rec.pocket_length_mm}x${rec.pocket_width_mm} depth ` +
+            `${rec.pocket_depth_mm} mm, plunge grid ${rec.grid_cols}x` +
+            `${rec.grid_rows} = ${rec.plunge_count} plunges at pitch ` +
+            `${rec.pitch_length_mm}x${rec.pitch_width_mm} mm (overlap ` +
+            `${rec.overlap_mm} mm), wall allowance ` +
+            `${rec.wall_allowance_mm} mm / floor allowance ` +
+            `${rec.floor_allowance_mm} mm, then finish ` +
+            `${rec.finish_level_count} wall-ring levels + floor raster, ` +
+            `recorded endmill dia ${rec.tool_dia_mm} mm`,
+            estMemo(`plungeroughing|${li}|${tool.id}`,
+              () => estPlungeRoughing(L, tool, st))));
         } else if (op === "pocket" && L.est.spiralfinish !== undefined) {
           // Spiral finish (v428spiralfinish): the
           // recorded ball-nose/endmill flies the
@@ -32217,6 +32304,7 @@ export function planTools(
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
               e._L.est.rampentry === undefined &&
+              e._L.est.plungeroughing === undefined &&
               e._L.est.spiralfinish === undefined &&
               e._L.est.flatlandfinish === undefined
               ? {
@@ -32236,6 +32324,7 @@ export function planTools(
             note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
               e._L.est.rampentry === undefined &&
+              e._L.est.plungeroughing === undefined &&
               e._L.est.spiralfinish === undefined &&
               e._L.est.flatlandfinish === undefined
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`

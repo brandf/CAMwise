@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validatePlungeRoughingRecord, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateRigidTappingRecord, validateOnionSkinRecord } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord, OnionSkinRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -3549,6 +3549,236 @@ function buildRampEntry(
 }
 
 
+/** Plunge roughing (v428plungeroughing): measured
+ * axial plunge grid inside a deep pocket (centres
+ * inset tool radius + wall allowance, actual pitch
+ * at most the recorded pitch so discs overlap),
+ * plunging to floor + floor allowance, then the
+ * finish sequence — wall-ring levels at the finish
+ * stepdown removing the wall allowance, floor
+ * raster at the finish stepover removing the floor
+ * allowance and inter-plunge cusps — recorded
+ * endmill only. Pocket rects derive from the flown
+ * loops (layout/mirror frame), validated against
+ * the record; a hostile record, substituted tool,
+ * adaptive/generic plan, or clamp/neighbour over
+ * the pocket refuses by name. */
+function buildPlungeRoughing(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool,
+  clearanceZ: number, loops: Loop[], zTop: number, zBot: number,
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  const checked = validatePlungeRoughingRecord(
+    (layer.est as { plungeroughing?: unknown } | undefined)?.plungeroughing);
+  if ("error" in checked) {
+    fail("plungeroughing_record_missing",
+      `plungeroughing layer ${layer.layer} carries no usable est.plungeroughing record (${checked.error}) — refusing to guess the grid; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (tool.kind !== "endmill" ||
+      Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.05) {
+    fail("plungeroughing_tool_mismatch",
+      `plungeroughing layer ${layer.layer} was classified for a recorded endmill dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm — never substituted`);
+  }
+  if ((plan.kind !== "rough" && plan.kind !== "endmill") ||
+      (plan.allowance_mm ?? 0) > 0 ||
+      (plan as { clearing?: unknown }).clearing !== undefined) {
+    fail("plungeroughing_plan_mismatch",
+      `plungeroughing layer ${layer.layer} plan kind ${plan.kind} allowance ${plan.allowance_mm} clearing ${JSON.stringify((plan as { clearing?: unknown }).clearing)} is not the measured plunge rough — generic/adaptive/finish clearing never substitutes; re-plan from the STEP`);
+  }
+  if (Math.abs(layer.cut_depth - rec.pocket_depth_mm) > 0.05 ||
+      Math.abs(layer.start_depth) > 0.05 ||
+      Math.abs((zTop - zBot) - rec.pocket_depth_mm) > 0.05) {
+    fail("plungeroughing_record_mismatch",
+      `plungeroughing layer ${layer.layer}: start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.pocket_depth_mm} mm — refusing to fly a guessed grid; re-plan from the STEP`);
+  }
+  const rects = loops
+    .filter((lp) => lp.closed)
+    .map((lp) => {
+      const pts = loopPoints(lp);
+      return [
+        Math.min(...pts.map((p) => p.x)), Math.min(...pts.map((p) => p.y)),
+        Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y)),
+      ] as [number, number, number, number];
+    })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (rects.length !== rec.pockets_mm.length) {
+    fail("plungeroughing_pockets_mismatch",
+      `plungeroughing layer ${layer.layer} carries ${rects.length} pocket loops but the record measured ${rec.pockets_mm.length} pockets — refusing to guess which pockets fly`);
+  }
+  const want = [...rec.pockets_mm].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i]!;
+    const w = Math.min(r[2] - r[0], r[3] - r[1]);
+    const len = Math.max(r[2] - r[0], r[3] - r[1]);
+    const ww = Math.min(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    const wl = Math.max(want[i]![2] - want[i]![0], want[i]![3] - want[i]![1]);
+    if (Math.abs(w - rec.pocket_width_mm) > 0.05 ||
+        Math.abs(w - ww) > 0.05 || Math.abs(len - wl) > 0.05 ||
+        (rec.edge === "top" &&
+          r.some((v, k) => Math.abs(v - want[i]![k]!) > 0.05))) {
+      fail("plungeroughing_pockets_mismatch",
+        `plungeroughing layer ${layer.layer} pocket loop (${r.join(",")}) does not match the record pocket (${want[i]!.join(",")}) width ${rec.pocket_width_mm} mm — re-plan from the STEP`);
+    }
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        pt.x > r[0] && pt.x < r[2] && pt.y > r[1] && pt.y < r[3])) {
+        fail("plungeroughing_neighbour_collision",
+          `plungeroughing layer ${layer.layer}: neighbour part ${ko.name} stands inside the pocket (${r.join(",")}) — move the parts apart or hand-cut the pocket`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      if (cl.x + cl.w / 2 > r[0] && cl.x - cl.w / 2 < r[2] &&
+          cl.y + cl.d / 2 > r[1] && cl.y - cl.d / 2 < r[3]) {
+        fail("plungeroughing_clamp_collision",
+          `plungeroughing layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the pocket (${r.join(",")}) — move the clamp in guides or hand-cut the pocket`);
+      }
+    }
+  }
+  const toolR = rec.tool_dia_mm / 2;
+  const plungeZ = zBot + rec.floor_allowance_mm;
+  const entries: ToolpathEntry[] = [];
+  // Plunge grid first: axial plunges only, each
+  // retracting to clearance before the next centre,
+  // leaving the measured wall/floor allowance.
+  const plungeEntry: ToolpathEntry = {
+    operation: "pocket", layer: layer.layer, tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "rough", stepdown_index: 0 },
+    z_mm: r3(plungeZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+    tabs: null, moves: [], skipped: [],
+    notes: [
+      `plungeroughing plunge grid: deep pocket ` +
+      `${rec.pocket_length_mm}x${rec.pocket_width_mm} depth ` +
+      `${rec.pocket_depth_mm} mm, ${rec.grid_cols}x${rec.grid_rows} = ` +
+      `${rec.plunge_count} axial plunges at pitch ` +
+      `${rec.pitch_length_mm}x${rec.pitch_width_mm} mm (recorded pitch ` +
+      `${rec.pitch_mm} mm, overlap ${rec.overlap_mm} mm), centres inset ` +
+      `${rec.grid_inset_mm} mm leaving wall allowance ` +
+      `${rec.wall_allowance_mm} mm, plunge depth ` +
+      `${rec.plunge_depth_mm} mm leaving floor allowance ` +
+      `${rec.floor_allowance_mm} mm, recorded endmill dia ` +
+      `${rec.tool_dia_mm} mm` +
+      (rec.edge === "bottom"
+        ? ", side-B bottom pocket in the flipped frame" : ""),
+    ],
+  };
+  for (const r of rects) {
+    const alongX = (r[2] - r[0]) >= (r[3] - r[1]);
+    const cols = alongX ? rec.grid_cols : rec.grid_rows;
+    const rows = alongX ? rec.grid_rows : rec.grid_cols;
+    const x0 = r[0] + rec.grid_inset_mm;
+    const x1 = r[2] - rec.grid_inset_mm;
+    const y0 = r[1] + rec.grid_inset_mm;
+    const y1 = r[3] - rec.grid_inset_mm;
+    for (let row = 0; row < rows; row++) {
+      const y = rows === 1 ? (y0 + y1) / 2
+        : y0 + ((y1 - y0) * row) / (rows - 1);
+      // Boustrophedon centre order keeps rapids short;
+      // every plunge is axial with a full retract.
+      for (let ci = 0; ci < cols; ci++) {
+        const col = row % 2 === 0 ? ci : cols - 1 - ci;
+        const x = cols === 1 ? (x0 + x1) / 2
+          : x0 + ((x1 - x0) * col) / (cols - 1);
+        plungeEntry.moves.push(mvRapid(x, y, clearanceZ));
+        plungeEntry.moves.push(mvFeed(x, y, plungeZ));
+        plungeEntry.moves.push(mvRapid(x, y, clearanceZ));
+      }
+    }
+  }
+  entries.push(plungeEntry);
+  // Finish wall-ring levels: centre inset one tool
+  // radius, descending the finish stepdown per level,
+  // removing the wall allowance (and the corner stock
+  // the grid discs never reached) level by level.
+  for (let li = 0; li < rec.finish_level_count; li++) {
+    const levelZ = li === rec.finish_level_count - 1
+      ? zBot
+      : zTop - rec.finish_actual_stepdown_mm * (li + 1);
+    const entry: ToolpathEntry = {
+      operation: "pocket", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: li + 1 },
+      z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [],
+      notes: li === 0 ? [
+        `plungeroughing finish wall ring: ${rec.finish_level_count} ` +
+        `levels at stepdown ${rec.finish_actual_stepdown_mm} mm removing ` +
+        `wall allowance ${rec.wall_allowance_mm} mm after the plunge grid`,
+      ] : [
+        `plungeroughing finish wall ring level ${li + 1}`,
+      ],
+    };
+    for (const r of rects) {
+      const corners: [number, number][] = [
+        [r[0] + toolR, r[1] + toolR], [r[2] - toolR, r[1] + toolR],
+        [r[2] - toolR, r[3] - toolR], [r[0] + toolR, r[3] - toolR],
+      ];
+      entry.moves.push(mvRapid(corners[0]![0], corners[0]![1], clearanceZ));
+      entry.moves.push(mvFeed(corners[0]![0], corners[0]![1], levelZ));
+      for (let i = 1; i <= 4; i++) {
+        const c = corners[i % 4]!;
+        entry.moves.push(mvFeed(c[0], c[1], levelZ));
+      }
+      entry.moves.push(mvRapid(corners[0]![0], corners[0]![1], clearanceZ));
+    }
+    entries.push(entry);
+  }
+  // Finish floor raster last at the floor: rows
+  // across the width at most finish stepover apart,
+  // centre inset one tool radius from every wall,
+  // removing the floor allowance and the cusps
+  // between plunge discs.
+  const floorEntry: ToolpathEntry = {
+    operation: "pocket", layer: layer.layer, tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+    spindle_rpm: tool.spindle_rpm,
+    pass: { kind: "rough", stepdown_index: rec.finish_level_count + 1 },
+    z_mm: r3(zBot), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+    tabs: null, moves: [], skipped: [],
+    notes: [
+      `plungeroughing finish floor raster: ${rec.floor_raster_rows} rows ` +
+      `at stepover ${rec.finish_stepover_mm} mm removing floor allowance ` +
+      `${rec.floor_allowance_mm} mm and inter-plunge cusps last`,
+    ],
+  };
+  for (const r of rects) {
+    const alongX = (r[2] - r[0]) >= (r[3] - r[1]);
+    // Rows run along the length, stepping across the
+    // width; centre inset tool radius from the walls.
+    const a0 = (alongX ? r[0] : r[1]) + toolR;
+    const a1 = (alongX ? r[2] : r[3]) - toolR;
+    const b0 = (alongX ? r[1] : r[0]) + toolR;
+    const b1 = (alongX ? r[3] : r[2]) - toolR;
+    const rows = rec.floor_raster_rows;
+    for (let row = 0; row < rows; row++) {
+      const b = rows === 1 ? (b0 + b1) / 2
+        : b0 + ((b1 - b0) * row) / (rows - 1);
+      const aStart = row % 2 === 0 ? a0 : a1;
+      const aEnd = row % 2 === 0 ? a1 : a0;
+      const pt = (a: number): [number, number] =>
+        alongX ? [a, b] : [b, a];
+      if (row === 0) {
+        const [sx, sy] = pt(aStart);
+        floorEntry.moves.push(mvRapid(sx, sy, clearanceZ));
+        floorEntry.moves.push(mvFeed(sx, sy, zBot));
+      } else {
+        const [sx, sy] = pt(aStart);
+        floorEntry.moves.push(mvFeed(sx, sy, zBot));
+      }
+      const [ex, ey] = pt(aEnd);
+      floorEntry.moves.push(mvFeed(ex, ey, zBot));
+      if (row === rows - 1) {
+        floorEntry.moves.push(mvRapid(ex, ey, clearanceZ));
+      }
+    }
+  }
+  entries.push(floorEntry);
+  return entries;
+}
+
 /** Spiral finish (v428spiralfinish): measured
  * Archimedean spiral finishing of a circular pocket
  * floor — helical wall-ring entry descending one
@@ -3900,6 +4130,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   if ((layer.est as { rampentry?: unknown } | undefined)
         ?.rampentry !== undefined) {
     return buildRampEntry(
+      layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
+  }
+  // Plunge roughing (v428plungeroughing): measured
+  // plunge grid + finish replace generic pocket
+  // clearing on this layer, recorded endmill only.
+  if ((layer.est as { plungeroughing?: unknown } | undefined)
+        ?.plungeroughing !== undefined) {
+    return buildPlungeRoughing(
       layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
   }
   const toolR = tool.dia_mm / 2;

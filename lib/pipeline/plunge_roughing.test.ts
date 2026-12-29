@@ -100,12 +100,12 @@ beforeAll(async () => {
     through: () => cutAll([box(40, 25, -1, 120, 75, 37)]),
     plain: () => plate(),
     bottomDeep: () => cutAll([box(40, 25, -1, 120, 75, 24)]),
-    // Bottom sheet part 140x100x36: bottom deep
-    // pocket 80x50 depth24 + bottom step originating
+    // Bottom sheet part 120x90x36: bottom deep
+    // pocket 70x45 depth24 + bottom step originating
     // the flip.
     bottomSheetPart: () => cutAll(
-      [box(30, 25, -1, 110, 75, 24), box(115, 6, -1, 135, 26, 4)],
-      box(0, 0, 0, 140, 100, 36),
+      [box(25, 22, -1, 95, 67, 24), box(100, 6, -1, 118, 24, 4)],
+      box(0, 0, 0, 120, 90, 36),
     ),
     plainSmall: () => box(0, 0, 0, 40, 30, 36),
   };
@@ -129,7 +129,7 @@ beforeAll(async () => {
   };
   compound("sheetBottom", [
     load(steps.get("bottomSheetPart")!),
-    kernel.translate(load(steps.get("plainSmall")!), 155, 8, 0),
+    kernel.translate(load(steps.get("plainSmall")!), 135, 8, 0),
   ]);
 }, 1_800_000);
 
@@ -444,13 +444,14 @@ describe("plunge-roughing e2e", () => {
     const { out, ctx } = await runJob(
       "e2e-bottom", steps.get("sheetBottom")!,
       { toolplan: { tool_change_seconds: 120 }, ...FLY },
-      "210x125x36",
+      "260x160x36",
     );
     await cmdGuides(ctx, { job_dir: out });
     await cmdToolpaths(ctx, { job_dir: out });
     const job = readJob(out);
     const ops = (job.toolpaths.operations as Obj[])
-      .filter((o) => o.operation === "pocket" && o.side === "B");
+      .filter((o) => o.operation === "pocket" && o.side === "B" &&
+        o.layer.includes("PLUNGEROUGHING"));
     expect(ops.length).toBeGreaterThan(2);
     expect(ops[0]!.notes.join(" ").toLowerCase()).toContain("plunge grid");
     const rec = job.layers

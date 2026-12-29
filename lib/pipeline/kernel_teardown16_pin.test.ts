@@ -338,6 +338,10 @@ const TRACKED: Record<string, number> = {
   // from birth at the shared classify helper's
   // classifyStep(kernel, ...).
   "lib/pipeline/rigid_tapping.test.ts": 1,
+  // v428plungeroughing: plunge_roughing tracked
+  // teardown from birth at the shared classify
+  // helper's classifyStep(kernel, ...).
+  "lib/pipeline/plunge_roughing.test.ts": 1,
 };
 
 // Local-finally kernels (v428kernelcensus2 class (b) in the

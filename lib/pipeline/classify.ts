@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateHelicalBoreRecord, helicalboreRevolutions, helicalboreClearingRadii, HELICALBORE_MIN_LAND_MM, HELICALBORE_MIN_DIA_MM, HELICALBORE_MAX_DIA_MM, HELICALBORE_MIN_DEPTH_MM, HELICALBORE_MAX_DEPTH_MM, HELICALBORE_MIN_RATIO, HELICALBORE_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, validateSpiralFinishRecord, spiralfinishLevels, spiralfinishSpiralLengthMm, spiralfinishScallopMm, spiralfinishRasterRows, spiralfinishRasterLengthMm, SPIRALFINISH_MIN_LAND_MM, SPIRALFINISH_MIN_DIA_RATIO, SPIRALFINISH_MAX_DIA_RATIO, validateFlatlandFinishRecord, flatlandfinishLevels, flatlandfinishScallopMm, flatlandfinishRasterRows, flatlandfinishRasterLengthMm, flatlandfinishCornerResidualAreaMm2, FLATLANDFINISH_MIN_LAND_MM, FLATLANDFINISH_MIN_WIDTH_RATIO, FLATLANDFINISH_MAX_WIDTH_RATIO, FLATLANDFINISH_CLEARING_FRACTION, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM, validateSpotDrillRecord, spotdrillDepthMm, SPOTDRILL_MIN_LAND_MM, SPOTDRILL_MIN_HOLE_DIA_MM, SPOTDRILL_MAX_HOLE_DIA_MM, SPOTDRILL_MIN_RATIO, SPOTDRILL_MAX_RATIO, SPOTDRILL_MIN_ANGLE_DEG, SPOTDRILL_MAX_ANGLE_DEG, validateReamerFinishRecord, validateRigidTappingRecord, RIGIDTAPPING_MIN_LAND_MM, RIGIDTAPPING_MIN_MAJOR_MM, RIGIDTAPPING_MAX_MAJOR_MM, RIGIDTAPPING_MIN_PITCH_MM, RIGIDTAPPING_MAX_PITCH_MM, RIGIDTAPPING_MIN_RPM, RIGIDTAPPING_MAX_RPM, RIGIDTAPPING_MAX_DEPTH_RATIO, REAMERFINISH_MIN_LAND_MM, REAMERFINISH_MIN_HOLE_DIA_MM, REAMERFINISH_MAX_HOLE_DIA_MM, REAMERFINISH_MIN_STOCK_MM, REAMERFINISH_MAX_STOCK_MM, REAMERFINISH_DEFAULT_STOCK_MM, validateOnionSkinRecord, onionskinSkinMm, ONIONSKIN_MIN_SKIN_MM, ONIONSKIN_MAX_SKIN_MM, ONIONSKIN_MIN_DEPTH_MM, ONIONSKIN_MAX_DEPTH_MM, ONIONSKIN_MIN_PERIMETER_MM, ONIONSKIN_MAX_PERIMETER_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, HelicalboreFlyConfig, HelicalBoreRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, SpiralfinishFlyConfig, SpiralFinishRecord, FlatlandfinishFlyConfig, FlatlandFinishRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord, SpotdrillFlyConfig, SpotDrillRecord, ReamerfinishFlyConfig, ReamerFinishRecord, RigidtappingFlyConfig, RigidTappingRecord, OnionskinFlyConfig, OnionSkinRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateHelicalBoreRecord, helicalboreRevolutions, helicalboreClearingRadii, HELICALBORE_MIN_LAND_MM, HELICALBORE_MIN_DIA_MM, HELICALBORE_MAX_DIA_MM, HELICALBORE_MIN_DEPTH_MM, HELICALBORE_MAX_DEPTH_MM, HELICALBORE_MIN_RATIO, HELICALBORE_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, validatePlungeRoughingRecord, plungeroughingGridCount, plungeroughingFinishLevels, plungeroughingFloorRows, PLUNGEROUGHING_MIN_LAND_MM, PLUNGEROUGHING_MIN_DEPTH_MM, PLUNGEROUGHING_MAX_DEPTH_MM, PLUNGEROUGHING_MIN_DEPTH_DIA_RATIO, PLUNGEROUGHING_MAX_ASPECT, PLUNGEROUGHING_MIN_WIDTH_RATIO, PLUNGEROUGHING_MAX_WIDTH_RATIO, PLUNGEROUGHING_MIN_PITCH_FRACTION, PLUNGEROUGHING_MAX_PITCH_FRACTION, PLUNGEROUGHING_DEFAULT_PITCH_FRACTION, PLUNGEROUGHING_MIN_ALLOWANCE_MM, PLUNGEROUGHING_MAX_ALLOWANCE_MM, PLUNGEROUGHING_DEFAULT_ALLOWANCE_MM, validateSpiralFinishRecord, spiralfinishLevels, spiralfinishSpiralLengthMm, spiralfinishScallopMm, spiralfinishRasterRows, spiralfinishRasterLengthMm, SPIRALFINISH_MIN_LAND_MM, SPIRALFINISH_MIN_DIA_RATIO, SPIRALFINISH_MAX_DIA_RATIO, validateFlatlandFinishRecord, flatlandfinishLevels, flatlandfinishScallopMm, flatlandfinishRasterRows, flatlandfinishRasterLengthMm, flatlandfinishCornerResidualAreaMm2, FLATLANDFINISH_MIN_LAND_MM, FLATLANDFINISH_MIN_WIDTH_RATIO, FLATLANDFINISH_MAX_WIDTH_RATIO, FLATLANDFINISH_CLEARING_FRACTION, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM, validateSpotDrillRecord, spotdrillDepthMm, SPOTDRILL_MIN_LAND_MM, SPOTDRILL_MIN_HOLE_DIA_MM, SPOTDRILL_MAX_HOLE_DIA_MM, SPOTDRILL_MIN_RATIO, SPOTDRILL_MAX_RATIO, SPOTDRILL_MIN_ANGLE_DEG, SPOTDRILL_MAX_ANGLE_DEG, validateReamerFinishRecord, validateRigidTappingRecord, RIGIDTAPPING_MIN_LAND_MM, RIGIDTAPPING_MIN_MAJOR_MM, RIGIDTAPPING_MAX_MAJOR_MM, RIGIDTAPPING_MIN_PITCH_MM, RIGIDTAPPING_MAX_PITCH_MM, RIGIDTAPPING_MIN_RPM, RIGIDTAPPING_MAX_RPM, RIGIDTAPPING_MAX_DEPTH_RATIO, REAMERFINISH_MIN_LAND_MM, REAMERFINISH_MIN_HOLE_DIA_MM, REAMERFINISH_MAX_HOLE_DIA_MM, REAMERFINISH_MIN_STOCK_MM, REAMERFINISH_MAX_STOCK_MM, REAMERFINISH_DEFAULT_STOCK_MM, validateOnionSkinRecord, onionskinSkinMm, ONIONSKIN_MIN_SKIN_MM, ONIONSKIN_MAX_SKIN_MM, ONIONSKIN_MIN_DEPTH_MM, ONIONSKIN_MAX_DEPTH_MM, ONIONSKIN_MIN_PERIMETER_MM, ONIONSKIN_MAX_PERIMETER_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, HelicalboreFlyConfig, HelicalBoreRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, PlungeroughingFlyConfig, PlungeRoughingRecord, SpiralfinishFlyConfig, SpiralFinishRecord, FlatlandfinishFlyConfig, FlatlandFinishRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord, SpotdrillFlyConfig, SpotDrillRecord, ReamerfinishFlyConfig, ReamerFinishRecord, RigidtappingFlyConfig, RigidTappingRecord, OnionskinFlyConfig, OnionSkinRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -430,6 +430,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config rampentry in classifySolids. */
   rampentryFly?: RampentryFlyConfig | null;
+  /** Plunge roughing fly (v428plungeroughing): the
+   * opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved from
+   * config plungeroughing in classifySolids. */
+  plungeroughingFly?: PlungeroughingFlyConfig | null;
   /** Spiral finish fly (v428spiralfinish): the opt-in
    * config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from
@@ -3274,6 +3279,37 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         };
       } else {
         delete e0.rampentry;
+      }
+    } else if (k === "plungeroughing") {
+      // Plunge roughing (v428plungeroughing):
+      // same-name (same length/width/depth/tool/grid)
+      // pockets merge into one layer — pocket rects
+      // concatenate, plunge count follows pockets x
+      // grid, tightest edge land governs; a side
+      // without a record (or a different measured
+      // pocket/tool/grid) drops it (never
+      // subset-flown).
+      const cur = e0.plungeroughing;
+      const inc = v as PlungeRoughingRecord | undefined;
+      if (cur && inc &&
+          cur.pocket_length_mm === inc.pocket_length_mm &&
+          cur.pocket_width_mm === inc.pocket_width_mm &&
+          cur.pocket_depth_mm === inc.pocket_depth_mm &&
+          cur.tool_dia_mm === inc.tool_dia_mm &&
+          cur.pitch_mm === inc.pitch_mm &&
+          cur.wall_allowance_mm === inc.wall_allowance_mm &&
+          cur.floor_allowance_mm === inc.floor_allowance_mm &&
+          cur.grid_cols === inc.grid_cols &&
+          cur.grid_rows === inc.grid_rows) {
+        const pockets = [...cur.pockets_mm, ...inc.pockets_mm];
+        e0.plungeroughing = {
+          ...cur,
+          pockets_mm: pockets,
+          plunge_count: pockets.length * cur.grid_cols * cur.grid_rows,
+          edge_land_mm: Math.min(cur.edge_land_mm, inc.edge_land_mm),
+        };
+      } else {
+        delete e0.plungeroughing;
       }
     } else if (k === "spiralfinish") {
       // Spiral finish (v428spiralfinish): same-name
@@ -45438,12 +45474,307 @@ async function classifySolid(
     }
   }
 
+  // Plunge roughing (v428plungeroughing): opt-in
+  // only (config plungeroughing.fly=true; default
+  // off byte-identical generic/adaptive pocket). A
+  // deep axis-aligned rectangular blind pocket
+  // (depth >= 12 and >= 1.5 dia, aspect < 3; slot
+  // territory excluded) is plunge-roughed axially on
+  // a measured grid — centres inset tool radius +
+  // wall allowance, actual pitch at most the
+  // recorded pitch so discs overlap by the measured
+  // overlap, plunging to floor + floor allowance —
+  // then the finish sequence (wall-ring levels +
+  // floor raster) flies before profile. Adaptive
+  // clearing, trochoidal slot, ramp entry, flatland/
+  // spiral finishing never double-fly this layer: a
+  // pocket another opt-in claimed names
+  // plungeroughing_not_flown and that strategy
+  // stands. Ambiguous (rounded/island) / shallow /
+  // slot aspect / neighbour or profile-edge land /
+  // tool too large or small / pitch or allowance out
+  // of the measured band refuse by name binding +
+  // remedy and the generic pocket stands. Bottom
+  // pockets census side-B.
+  const plungeRemedy =
+    "remedy: record an endmill fitting the pocket width " +
+    "(config plungeroughing.dia_mm, or an endmill in " +
+    "the tool crib — tool data never invented, no " +
+    "silent substitution), record pitch_mm in " +
+    "0.4..0.85 dia (overlap band) and " +
+    "wall_allowance_mm / floor_allowance_mm in " +
+    "0.3..2.0, remodel as an axis-aligned " +
+    "rectangular deep blind pocket with surviving " +
+    "land, move the pocket/feature, or hand-cut / " +
+    "generic-pocket the pocket";
+  const plungeAttempt = (
+    rect: [number, number, number, number], depth: number,
+    edge: "top" | "bottom", rectangular: boolean, innerCount: number,
+  ): { record: PlungeRoughingRecord; source: string } |
+     { refusal: string } | null => {
+    const cfg = opts.plungeroughingFly;
+    if (!cfg?.fly) return null;
+    const dx = rect[2] - rect[0];
+    const dy = rect[3] - rect[1];
+    const width = Math.min(dx, dy);
+    const length = Math.max(dx, dy);
+    if (!(width > 0)) return null;
+    const refuse = (why: string) => ({
+      refusal:
+        `plungeroughing_not_flown: pocket ${fmt(length)}x${fmt(width)} ` +
+        `depth ${fmt(depth)} at (${fmt(rect[0])},${fmt(rect[1])})..` +
+        `(${fmt(rect[2])},${fmt(rect[3])}) not flown — ${why}; ` +
+        `generic pocket stands; ${plungeRemedy}`,
+    });
+    if (!rectangular || innerCount > 0) {
+      return refuse(
+        `ambiguous pocket outline (rounded/non-rectangular corners` +
+        `${innerCount > 0 ? " or island inner wire" : ""}) — ` +
+        `plunge roughing is measured on a rectangular pocket only`);
+    }
+    const aspect = length / width;
+    if (aspect >= PLUNGEROUGHING_MAX_ASPECT) {
+      return refuse(
+        `slot aspect ${aspect.toFixed(2)} at/above plungeroughing ` +
+        `territory < ${PLUNGEROUGHING_MAX_ASPECT} (trochoidal slot ` +
+        `territory, never double-flown)`);
+    }
+    if (!(depth >= PLUNGEROUGHING_MIN_DEPTH_MM &&
+          depth <= PLUNGEROUGHING_MAX_DEPTH_MM)) {
+      return refuse(
+        `${depth < PLUNGEROUGHING_MIN_DEPTH_MM ? "shallow" : "deep"} ` +
+        `pocket depth ${fmt(depth)} mm outside deep territory ` +
+        `${PLUNGEROUGHING_MIN_DEPTH_MM}..` +
+        `${PLUNGEROUGHING_MAX_DEPTH_MM} (not a deep cavity)`);
+    }
+    if (!(width >= 8 && width <= 220 && length <= 220)) {
+      return refuse(
+        `pocket ${fmt(length)}x${fmt(width)} mm outside territory ` +
+        `width 8..220, length <= 220`);
+    }
+    const edgeLand = Math.min(
+      rect[0] - bb.xmin, bb.xmax - rect[2],
+      rect[1] - bb.ymin, bb.ymax - rect[3]);
+    if (edgeLand < PLUNGEROUGHING_MIN_LAND_MM) {
+      return refuse(
+        `profile-edge land ${edgeLand.toFixed(2)} mm below ` +
+        `${PLUNGEROUGHING_MIN_LAND_MM} mm clearance`);
+    }
+    for (const h of holes) {
+      const nx = Math.max(rect[0], Math.min(h.cx, rect[2]));
+      const ny = Math.max(rect[1], Math.min(h.cy, rect[3]));
+      const gap = Math.hypot(h.cx - nx, h.cy - ny) - h.dia / 2;
+      const inside = h.cx > rect[0] && h.cx < rect[2] &&
+        h.cy > rect[1] && h.cy < rect[3];
+      if (!inside && gap < 2 * PLUNGEROUGHING_MIN_LAND_MM) {
+        return refuse(
+          `neighbour hole dia ${fmt(h.dia)} at (${fmt(h.cx)},` +
+          `${fmt(h.cy)}) leaves land ${gap.toFixed(2)} mm — ` +
+          `ambiguous pocket wall, plunge breakout unmeasured`);
+      }
+    }
+    const wallAllowance = cfg.wall_allowance_mm ??
+      PLUNGEROUGHING_DEFAULT_ALLOWANCE_MM;
+    const floorAllowance = cfg.floor_allowance_mm ??
+      PLUNGEROUGHING_DEFAULT_ALLOWANCE_MM;
+    for (const [name, v] of [
+      ["wall allowance", wallAllowance],
+      ["floor allowance", floorAllowance],
+    ] as const) {
+      if (!(v >= PLUNGEROUGHING_MIN_ALLOWANCE_MM &&
+            v <= PLUNGEROUGHING_MAX_ALLOWANCE_MM)) {
+        return refuse(
+          `recorded ${name} ${v} mm outside measured band ` +
+          `${PLUNGEROUGHING_MIN_ALLOWANCE_MM}..` +
+          `${PLUNGEROUGHING_MAX_ALLOWANCE_MM} mm`);
+      }
+    }
+    const fits = (dia: number): boolean => {
+      const ratio = width / dia;
+      if (!(ratio >= PLUNGEROUGHING_MIN_WIDTH_RATIO &&
+            ratio <= PLUNGEROUGHING_MAX_WIDTH_RATIO)) return false;
+      if (depth / dia < PLUNGEROUGHING_MIN_DEPTH_DIA_RATIO) return false;
+      const pitch = cfg.pitch_mm ??
+        PLUNGEROUGHING_DEFAULT_PITCH_FRACTION * dia;
+      const frac = pitch / dia;
+      if (!(frac >= PLUNGEROUGHING_MIN_PITCH_FRACTION &&
+            frac <= PLUNGEROUGHING_MAX_PITCH_FRACTION)) return false;
+      const inset = dia / 2 + wallAllowance;
+      return plungeroughingGridCount(length, inset, pitch) >= 2 &&
+        plungeroughingGridCount(width, inset, pitch) >= 2;
+    };
+    let dia: number;
+    let source: string;
+    if (cfg.dia_mm !== undefined) {
+      dia = cfg.dia_mm;
+      source = "config plungeroughing.dia_mm";
+    } else {
+      const crib = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "endmill" && fits(t.dia_mm))
+        .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+      if (!crib) {
+        return refuse(
+          `no recorded endmill fitting pocket width ${fmt(width)} mm ` +
+          `at depth ${fmt(depth)} mm in config or tool crib ` +
+          `(tool data never invented)`);
+      }
+      dia = crib.dia_mm;
+      source = `tool crib ${crib.id}`;
+    }
+    const widthRatio = width / dia;
+    if (widthRatio < PLUNGEROUGHING_MIN_WIDTH_RATIO) {
+      return refuse(
+        `recorded tool dia ${dia} mm too large for pocket width ` +
+        `${fmt(width)} mm: width/dia ${widthRatio.toFixed(2)} below ` +
+        `${PLUNGEROUGHING_MIN_WIDTH_RATIO} (no grid room; tool mismatch)`);
+    }
+    if (widthRatio > PLUNGEROUGHING_MAX_WIDTH_RATIO) {
+      return refuse(
+        `recorded tool dia ${dia} mm too small for pocket width ` +
+        `${fmt(width)} mm: width/dia ${widthRatio.toFixed(2)} above ` +
+        `${PLUNGEROUGHING_MAX_WIDTH_RATIO} (rest-tool territory; tool mismatch)`);
+    }
+    if (depth / dia < PLUNGEROUGHING_MIN_DEPTH_DIA_RATIO) {
+      return refuse(
+        `depth/tool dia ${(depth / dia).toFixed(2)} below deep ` +
+        `territory ${PLUNGEROUGHING_MIN_DEPTH_DIA_RATIO} for recorded ` +
+        `tool dia ${dia} mm (tool mismatch)`);
+    }
+    const pitch = cfg.pitch_mm ??
+      PLUNGEROUGHING_DEFAULT_PITCH_FRACTION * dia;
+    const pitchFrac = pitch / dia;
+    if (!(pitchFrac >= PLUNGEROUGHING_MIN_PITCH_FRACTION &&
+          pitchFrac <= PLUNGEROUGHING_MAX_PITCH_FRACTION)) {
+      return refuse(
+        `recorded pitch ${pitch} mm is ${pitchFrac.toFixed(2)} of tool ` +
+        `dia ${dia} mm, outside overlap band ` +
+        `${PLUNGEROUGHING_MIN_PITCH_FRACTION}..` +
+        `${PLUNGEROUGHING_MAX_PITCH_FRACTION} dia (overlap ` +
+        `${(dia - pitch).toFixed(2)} mm)`);
+    }
+    const inset = dia / 2 + wallAllowance;
+    const cols = plungeroughingGridCount(length, inset, pitch);
+    const rows = plungeroughingGridCount(width, inset, pitch);
+    if (cols < 2 || rows < 2) {
+      return refuse(
+        `plunge grid ${cols}x${rows} at pitch ${fmt(pitch)} mm inset ` +
+        `${fmt(inset)} mm is not a grid — pocket too small for the ` +
+        `recorded tool/allowance`);
+    }
+    const pitchLength = (length - 2 * inset) / (cols - 1);
+    const pitchWidth = (width - 2 * inset) / (rows - 1);
+    const overlap = dia - Math.max(pitchLength, pitchWidth);
+    const finishStepdown = dia / 2;
+    const finishLevels = plungeroughingFinishLevels(depth, finishStepdown);
+    const finishStepover = dia / 2;
+    const record: PlungeRoughingRecord = {
+      edge,
+      pockets_mm: [[
+        pyRound(rect[0], 3), pyRound(rect[1], 3),
+        pyRound(rect[2], 3), pyRound(rect[3], 3),
+      ]],
+      pocket_width_mm: pyRound(width, 3),
+      pocket_length_mm: pyRound(length, 3),
+      pocket_depth_mm: pyRound(depth, 3),
+      tool_dia_mm: pyRound(dia, 3),
+      pitch_mm: pyRound(pitch, 3),
+      pitch_length_mm: pyRound(pitchLength, 3),
+      pitch_width_mm: pyRound(pitchWidth, 3),
+      grid_cols: cols,
+      grid_rows: rows,
+      plunge_count: cols * rows,
+      grid_inset_mm: pyRound(inset, 3),
+      overlap_mm: pyRound(overlap, 3),
+      overlap_ratio: pyRound(overlap / dia, 3),
+      wall_allowance_mm: pyRound(wallAllowance, 3),
+      floor_allowance_mm: pyRound(floorAllowance, 3),
+      plunge_depth_mm: pyRound(depth - floorAllowance, 3),
+      depth_dia_ratio: pyRound(depth / dia, 3),
+      finish_stepdown_mm: pyRound(finishStepdown, 3),
+      finish_level_count: finishLevels,
+      finish_actual_stepdown_mm: pyRound(depth / finishLevels, 3),
+      finish_stepover_mm: pyRound(finishStepover, 3),
+      floor_raster_rows: plungeroughingFloorRows(
+        width, dia, finishStepover),
+      edge_land_mm: pyRound(edgeLand, 3),
+    };
+    const checked = validatePlungeRoughingRecord(record);
+    if ("error" in checked) return refuse(checked.error);
+    return { record: checked.record, source };
+  };
+  const plungeFlag = (
+    name: string, rec: PlungeRoughingRecord, source: string,
+  ): string =>
+    `plungeroughing_detected: ${name} ${rec.edge === "bottom" ? "bottom " : ""}` +
+    `deep pocket ${fmt(rec.pocket_length_mm)}x${fmt(rec.pocket_width_mm)} depth ` +
+    `${fmt(rec.pocket_depth_mm)} measured — plunge grid ` +
+    `${rec.grid_cols}x${rec.grid_rows} = ${rec.plunge_count} plunges at pitch ` +
+    `${fmt(rec.pitch_length_mm)}x${fmt(rec.pitch_width_mm)} mm (recorded pitch ` +
+    `${fmt(rec.pitch_mm)} mm, overlap ${fmt(rec.overlap_mm)} mm), inset ` +
+    `${fmt(rec.grid_inset_mm)} mm leaving wall allowance ` +
+    `${fmt(rec.wall_allowance_mm)} mm / floor allowance ` +
+    `${fmt(rec.floor_allowance_mm)} mm, plunge depth ` +
+    `${fmt(rec.plunge_depth_mm)} mm (depth/dia ${fmt(rec.depth_dia_ratio)}), ` +
+    `then finish ${rec.finish_level_count} wall-ring levels + ` +
+    `${rec.floor_raster_rows}-row floor raster, recorded endmill dia ` +
+    `${fmt(rec.tool_dia_mm)} mm (${source})` +
+    (rec.edge === "bottom"
+      ? "; flies side-B only in a ready flip, never side A"
+      : ", plunge grid before finish and profile");
+  const plungeClaimedRefusal = (
+    rect: [number, number, number, number], depth: number,
+    claimedBy: string,
+  ): string | null => {
+    if (!opts.plungeroughingFly?.fly) return null;
+    const width = Math.min(rect[2] - rect[0], rect[3] - rect[1]);
+    const length = Math.max(rect[2] - rect[0], rect[3] - rect[1]);
+    return `plungeroughing_not_flown: pocket ${fmt(length)}x${fmt(width)} ` +
+      `depth ${fmt(depth)} at (${fmt(rect[0])},${fmt(rect[1])})..` +
+      `(${fmt(rect[2])},${fmt(rect[3])}) not flown — ${claimedBy} already ` +
+      `claims this pocket (never double-flown); ${claimedBy} stands; ` +
+      `${plungeRemedy}`;
+  };
+  // Bottom pockets: attach the measured record to the
+  // censused bottom pocket; side-B flies it in a
+  // ready flip, else it is named not flown. A bottom
+  // pocket already claimed by trochoidal/ramp/spiral/
+  // flatland is never double-flown.
+  for (const bf of bottomFeatures) {
+    if (bf.type !== "pocket") continue;
+    const claimedBy = bf.trochoidalslot ? "trochoidalslot"
+      : bf.rampentry ? "rampentry"
+      : bf.spiralfinish ? "spiralfinish"
+      : bf.flatlandfinish ? "flatlandfinish" : null;
+    if (claimedBy) {
+      const refusal = plungeClaimedRefusal(
+        bf.footprint_mm, bf.depth_mm, claimedBy);
+      if (refusal) flags.push(refusal);
+      continue;
+    }
+    const fp = bf.footprint_mm;
+    const rectArea = Math.abs((fp[2] - fp[0]) * (fp[3] - fp[1]));
+    const rectangular = bf.outline_mm === undefined &&
+      Math.abs((bf.area_mm2 ?? rectArea) - rectArea) <=
+        Math.max(0.01, rectArea * 0.001);
+    const plunge = plungeAttempt(fp, bf.depth_mm, "bottom", rectangular, 0);
+    if (plunge && "refusal" in plunge) flags.push(plunge.refusal);
+    if (plunge && "record" in plunge) {
+      bf.plungeroughing = plunge.record;
+      flags.push(plungeFlag(
+        `PLUNGEROUGHING_L${fmt(plunge.record.pocket_length_mm)}` +
+        `_W${fmt(plunge.record.pocket_width_mm)}` +
+        `_D${fmt(plunge.record.pocket_depth_mm)}_SIDE_B`,
+        plunge.record, plunge.source));
+    }
+  }
+
   // Deferred flatland bottom refusals: a bottom
   // pocket another opt-in claimed (trochoidal/ramp)
   // is never double-flagged.
   for (const bf of bottomFeatures) {
     const refusal = flatlandBottomRefusals.get(bf);
     if (refusal && !bf.trochoidalslot && !bf.rampentry &&
+        !bf.plungeroughing &&
         !bf.spiralfinish && !bf.flatlandfinish) {
       flags.push(refusal);
     }
@@ -45863,6 +46194,9 @@ async function classifySolid(
         extra.est.flatlandfinish = flatland.record;
         flags.push(flatlandFlag(name, flatland.record, flatland.source));
         claimed = true;
+        const plungeRefusal = plungeClaimedRefusal(
+          rect, p.cut, "flatlandfinish");
+        if (plungeRefusal) flags.push(plungeRefusal);
       } else if (circular) {
         const spiral = spiralAttempt(
           discCentre, discRadius, p.cut, "top", true,
@@ -45875,6 +46209,18 @@ async function classifySolid(
           extra.est.spiralfinish = spiral.record;
           flags.push(spiralFlag(name, spiral.record, spiral.source));
           claimed = true;
+        }
+        if (claimed) {
+          const plungeRefusal = plungeClaimedRefusal(
+            rect, p.cut, "spiralfinish");
+          if (plungeRefusal) flags.push(plungeRefusal);
+        } else {
+          // Plunge roughing (v428plungeroughing): a
+          // circular pocket is ambiguous territory —
+          // named, never grid-flown.
+          const plunge = plungeAttempt(
+            rect, p.cut, "top", false, p.inner.length);
+          if (plunge && "refusal" in plunge) flags.push(plunge.refusal);
         }
       } else {
         const troch = trochAttempt(
@@ -45903,6 +46249,32 @@ async function classifySolid(
               `_D${fmt(ramp.record.pocket_depth_mm)}`;
             extra.est.rampentry = ramp.record;
             flags.push(rampFlag(name, ramp.record, ramp.source));
+            claimed = true;
+          }
+        }
+        if (claimed) {
+          const plungeRefusal = plungeClaimedRefusal(
+            rect, p.cut,
+            extra.est.trochoidalslot ? "trochoidalslot" : "rampentry");
+          if (plungeRefusal) flags.push(plungeRefusal);
+        }
+        // Plunge roughing (v428plungeroughing): a deep
+        // rectangular blind pocket replaces the generic
+        // pocket layer (same outline/depth, plunge grid
+        // + finish in the generator); a refusal names
+        // why and the generic pocket stands. A pocket
+        // already claimed by trochoidal/ramp is never
+        // double-flown (named above).
+        if (!claimed) {
+          const plunge = plungeAttempt(
+            rect, p.cut, "top", rectangular, p.inner.length);
+          if (plunge && "refusal" in plunge) flags.push(plunge.refusal);
+          if (plunge && "record" in plunge) {
+            name = `PLUNGEROUGHING_L${fmt(plunge.record.pocket_length_mm)}` +
+              `_W${fmt(plunge.record.pocket_width_mm)}` +
+              `_D${fmt(plunge.record.pocket_depth_mm)}`;
+            extra.est.plungeroughing = plunge.record;
+            flags.push(plungeFlag(name, plunge.record, plunge.source));
             claimed = true;
           }
         }
@@ -50358,6 +50730,7 @@ export async function classifySolids(
     helicalboreFly: opts.helicalboreFly ?? config.helicalbore_fly ?? null,
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
     rampentryFly: opts.rampentryFly ?? config.rampentry_fly ?? null,
+    plungeroughingFly: opts.plungeroughingFly ?? config.plungeroughing_fly ?? null,
     spiralfinishFly: opts.spiralfinishFly ?? config.spiralfinish_fly ?? null,
     flatlandfinishFly: opts.flatlandfinishFly ?? config.flatlandfinish_fly ?? null,
     leadinoutFly: opts.leadinoutFly ?? config.leadinout_fly ?? null,

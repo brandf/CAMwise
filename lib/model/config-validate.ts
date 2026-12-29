@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish", "rigidtapping", "onionskin",
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "plungeroughing", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish", "rigidtapping", "onionskin",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -818,6 +818,7 @@ const RIGIDTAPPING_KEYS = new Set(["fly", "thread", "tap_dia_mm", "tap_pitch_mm"
 const HELICALBORE_KEYS = new Set(["fly", "dia_mm", "pitch_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
+const PLUNGEROUGHING_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "wall_allowance_mm", "floor_allowance_mm"]);
 const SPIRALFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const FLATLANDFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
@@ -2329,6 +2330,38 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "plungeroughing") {
+      // Plunge roughing fly (v428plungeroughing):
+      // opt-in only, sibling of rampentry. false =
+      // off; an object must name fly true/false; a
+      // config endmill names dia_mm, the grid names
+      // pitch_mm / wall_allowance_mm /
+      // floor_allowance_mm (tool data never
+      // invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: plungeroughing_invalid: 'plungeroughing' must be false or an object {fly, dia_mm?, pitch_mm?, wall_allowance_mm?, floor_allowance_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, PLUNGEROUGHING_KEYS, new Set(["fly"]), `${where}: plungeroughing`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: plungeroughing_fly_invalid: 'plungeroughing.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "pitch_mm", "wall_allowance_mm", "floor_allowance_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: plungeroughing_tool_invalid: 'plungeroughing.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : k === "pitch_mm" ? "grid pitch" : k === "wall_allowance_mm" ? "wall allowance" : "floor allowance"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "spiralfinish") {
       // Spiral finish fly (v428spiralfinish): opt-in
       // only, sibling of rampentry. false = off; an
@@ -3726,6 +3759,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["rampentry"] !== undefined) {
     config.rampentry = validated["rampentry"] as RunConfig["rampentry"];
   }
+  if (validated["plungeroughing"] !== undefined) {
+    config.plungeroughing = validated["plungeroughing"] as RunConfig["plungeroughing"];
+  }
   if (validated["spiralfinish"] !== undefined) {
     config.spiralfinish = validated["spiralfinish"] as RunConfig["spiralfinish"];
   }
@@ -4531,6 +4567,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.rampentry.fly
   ) {
     base.rampentry_fly = { ...prefs.rampentry };
+  }
+  // Plunge roughing fly (v428plungeroughing): same
+  // opt-in resolution as rampentry — config file
+  // wins over preferences, absent carries no key.
+  const filePlungeroughing = file?.plungeroughing;
+  if (filePlungeroughing !== undefined) {
+    if (filePlungeroughing !== false && filePlungeroughing.fly) {
+      base.plungeroughing_fly = { ...filePlungeroughing };
+    }
+  } else if (
+    prefs?.plungeroughing !== undefined &&
+    prefs.plungeroughing !== false &&
+    prefs.plungeroughing.fly
+  ) {
+    base.plungeroughing_fly = { ...prefs.plungeroughing };
   }
   // Spiral finish fly (v428spiralfinish): same
   // opt-in resolution as rampentry — config file
