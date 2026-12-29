@@ -1691,6 +1691,85 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "pocket" && (jl.spiralfinish_hostile || jl.spiralfinish)) {
+          // Spiral finish (v428spiralfinish): hostile
+          // record / wrong tool / moves outside the
+          // disc, below the floor, centre not crossed
+          // once per level, or spiral travel not matching
+          // the record fail by name; the pocket void
+          // declaration below is the pocket volume.
+          const rec = jl.spiralfinish;
+          if (jl.spiralfinish_hostile || !rec) {
+            fail("spiralfinish_record_missing",
+              `spiralfinish layer ${jl.layer}: ${jl.spiralfinish_hostile ?? "no usable est.spiralfinish record"} — refusing to declare a guessed finish; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            const wantKind = rec.tool_kind === "endmill" ? "flat" : "ball-nose";
+            if (!tool || tool.kind !== wantKind ||
+                Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("spiralfinish_tool_mismatch",
+                `layer ${jl.layer} spiralfinish record names a ${rec.tool_kind} dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a substituted tool`);
+            } else {
+              let bad = "";
+              let feedCount = 0;
+              let centreHits = 0;
+              let travel = 0;
+              for (const e of entries) {
+                let prev: { x: number; y: number; z: number } | null = null;
+                for (const m of e.moves) {
+                  const p = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  if (m.t === "feed" || m.t === "arc") {
+                    feedCount++;
+                    if (p.z < floor - 0.05) {
+                      bad = `move z ${p.z} below pocket floor ${floor}`;
+                      break;
+                    }
+                    if (p.z <= floor + rec.depth_mm + 0.05 &&
+                        !rec.centres_mm.some(([cx, cy]) =>
+                          Math.hypot(p.x - cx, p.y - cy) <=
+                            rec.path_radius_mm + 0.05)) {
+                      bad = `move (${p.x},${p.y},${p.z}) outside the disc wall`;
+                      break;
+                    }
+                    if (rec.centres_mm.some(([cx, cy]) =>
+                        Math.hypot(p.x - cx, p.y - cy) < 0.01)) {
+                      centreHits++;
+                    }
+                    if (prev) {
+                      travel += Math.hypot(p.x - prev.x, p.y - prev.y);
+                    }
+                    prev = p;
+                  } else {
+                    prev = null;
+                  }
+                }
+                if (bad) break;
+              }
+              const wantCentre = rec.centres_mm.length * rec.level_count;
+              if (!bad && centreHits !== wantCentre) {
+                bad = `centre crossed ${centreHits} times, record ` +
+                  `crosses once per disc per level (${wantCentre})`;
+              }
+              if (!bad && feedCount < wantCentre * 10) {
+                bad = `${feedCount} feed moves for ${wantCentre} disc-levels`;
+              }
+              if (!bad && Math.abs(travel - rec.total_length_mm) >
+                    Math.max(5, rec.total_length_mm * 0.03)) {
+                bad = `spiral travel ${travel.toFixed(2)} mm != record ` +
+                  `total length ${rec.total_length_mm} mm at stepover ` +
+                  `${rec.stepover_mm} mm`;
+              }
+              if (bad) {
+                fail("spiralfinish_moves_mismatch",
+                  `layer ${jl.layer} spiral finish moves do not match the record: ${bad} — re-plan from the STEP`);
+              } else {
+                res.note = `spiralfinish: disc radius ${rec.radius_mm} depth ${rec.depth_mm}, ${rec.turns} turns at stepover ${rec.stepover_mm} mm, scallop ${rec.scallop_mm} mm vs raster ${rec.raster_scallop_mm} mm, reversals ${rec.spiral_reversals} vs raster ${rec.raster_reversals}, recorded ${rec.tool_kind} declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "profile" && (jl.leadinout_hostile || jl.leadinout)) {
           // Profile lead-in/out (v428leadinout): hostile
           // record / wrong tool / missing tangent arcs
@@ -1861,11 +1940,17 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
           const stride = Math.max(1, Math.ceil(cand.length / 2000));
+          // Spiral finish (v428spiralfinish): a recorded
+          // ball-nose leaves the measured scallop above
+          // the floor between passes — probes expect
+          // floor + scallop, never the flat floor.
+          const probeTol = tol + (jl.spiralfinish?.tool_kind === "ball-nose"
+            ? jl.spiralfinish.scallop_mm : 0);
           for (let k = 0; k < cand.length; k += stride) {
             const p = cand[k];
             const h = heightAt(grid, p.x, p.y);
             res.probes++;
-            if (h > floor + tol) {
+            if (h > floor + probeTol) {
               res.failed++;
               if (h - floor > res.worst_mm) res.worst_mm = h - floor;
               if (process.env.SIM_VERIFY_DEBUG) {

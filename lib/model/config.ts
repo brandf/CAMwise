@@ -775,6 +775,32 @@ export interface RampentryFlyConfig {
   stepover_mm?: number;
 }
 
+/** Spiral finish fly (v428spiralfinish): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (generic pocket clearing, floor
+ * witness unmeasured). fly=true asks the classifier
+ * to measure a circular blind pocket / round dish
+ * floor and fly a constant-stepover Archimedean
+ * spiral finish (helical wall-ring entry per level,
+ * spiral inward crossing the centre once, before
+ * profile) with a recorded ball-nose or endmill:
+ * name it here (dia_mm + tool_kind) or record
+ * ball-nose/endmill tools in the tool crib (largest
+ * fitting the disc territory). Optional
+ * stepover_mm (dia/8..dia/2; absent dia/4) and
+ * stepdown_mm (dia/8..dia; absent dia/2). Tool data
+ * is NEVER invented and no silent substitution; no
+ * fitting tool / non-circular pocket names
+ * spiralfinish_not_flown and the generic pocket
+ * stands. */
+export interface SpiralfinishFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  tool_kind?: "endmill" | "ball-nose";
+  stepover_mm?: number;
+  stepdown_mm?: number;
+}
+
 /** Profile lead-in/out fly (v428leadinout): opt-in
  * only — absent/false = prior classification
  * byte-identical (generic radial ramp on-wall start,
@@ -1627,6 +1653,12 @@ export interface Preferences {
    * blind pockets with a config/crib endmill at a
    * recorded ramp angle. */
   rampentry?: RampentryFlyConfig | false;
+  /** Spiral finish fly opt-in (v428spiralfinish):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies
+   * circular pocket floors with a config/crib
+   * ball-nose or endmill at a recorded stepover. */
+  spiralfinish?: SpiralfinishFlyConfig | false;
   /** Profile lead-in/out fly opt-in (v428leadinout):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2026,6 +2058,9 @@ export interface RunConfig {
   /** Ramp entry fly opt-in (v428rampentry),
    * same shape as Preferences.rampentry. */
   rampentry?: RampentryFlyConfig | false;
+  /** Spiral finish fly opt-in (v428spiralfinish),
+   * same shape as Preferences.spiralfinish. */
+  spiralfinish?: SpiralfinishFlyConfig | false;
   /** Profile lead-in/out fly opt-in (v428leadinout),
    * same shape as Preferences.leadinout. */
   leadinout?: LeadinoutFlyConfig | false;
@@ -2310,6 +2345,11 @@ export interface ResolvedConfig {
    * absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   rampentry_fly?: RampentryFlyConfig;
+  /** Spiral finish fly (v428spiralfinish): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  spiralfinish_fly?: SpiralfinishFlyConfig;
   /** Profile lead-in/out fly (v428leadinout): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

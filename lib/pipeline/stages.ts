@@ -2528,6 +2528,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.spiralfinish !== undefined) {
+            // Spiral finish disc centres (v428spiralfinish)
+            // move with the census footprint.
+            f.spiralfinish = {
+              ...f.spiralfinish,
+              centres_mm: f.spiralfinish.centres_mm.map(([x, y]) => {
+                const [mx, my] = pt(x, y);
+                return [pyRound(mx, 3), pyRound(my, 3)] as [number, number];
+              }),
+            };
+          }
           if (f.outline_mm !== undefined) {
             const move = (poly: [number, number][]): [number, number][] =>
               poly.map(([x, y]) => {
@@ -3256,6 +3267,29 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                     pyRound(Math.min(ay, by), 3) + 0,
                     pyRound(Math.max(ax, bx), 3) + 0,
                     pyRound(Math.max(ay, by), 3) + 0,
+                  ];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.spiralfinish !== undefined) {
+          const sr = L.est.spiralfinish as unknown as Record<string, unknown>;
+          const centres = sr.centres_mm;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            v.every((n) => Number.isFinite(n));
+          if (Array.isArray(centres) && centres.length >= 1 &&
+              centres.every(finitePair)) {
+            L.est = {
+              ...L.est,
+              spiralfinish: {
+                ...sr,
+                centres_mm: centres.map(([x, y]: [number, number]) => {
+                  const [mx, my] = pt(x, y);
+                  return [
+                    pyRound(mx, 3) + 0,
+                    pyRound(my, 3) + 0,
                   ];
                 }),
               } as never,

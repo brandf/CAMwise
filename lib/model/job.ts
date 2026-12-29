@@ -54,6 +54,7 @@ import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { HelicalBoreRecord } from "./helical_bore.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { RampEntryRecord } from "./ramp_entry.ts";
+import type { SpiralFinishRecord } from "./spiral_finish.ts";
 import type { LeadInOutRecord } from "./lead_in_out.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
@@ -173,6 +174,14 @@ export interface BottomFeature {
    * flies the measured ramp entry. Absent elsewhere
    * (generic bottom pocket byte-identical). */
   rampentry?: RampEntryRecord;
+  /** Spiral finish (v428spiralfinish): present only
+   * on a bottom pocket the opt-in classifier
+   * measured as a circular disc with a recorded
+   * ball-nose/endmill + stepover — the side-B layer
+   * carries it in est.spiralfinish and flies the
+   * measured spiral. Absent elsewhere (generic
+   * bottom pocket byte-identical). */
+  spiralfinish?: SpiralFinishRecord;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -3150,6 +3159,15 @@ export interface LayerEstimate {
    * rings, and recorded config/crib endmill (never
    * invented, no substitution). Absent elsewhere. */
   rampentry?: RampEntryRecord;
+  /** Spiral finish (v428spiralfinish): present only
+   * on a SPIRALFINISH pocket layer the opt-in
+   * classifier emitted (or a side-B bottom pocket
+   * layer) — measured disc centre/radius/depth,
+   * turns, spiral-vs-raster scallop/reversals, and
+   * recorded config/crib ball-nose or endmill
+   * (never invented, no substitution). Absent
+   * elsewhere. */
+  spiralfinish?: SpiralFinishRecord;
   /** Profile lead-in/out (v428leadinout): present
    * only on a PROFILE_THRU profile layer the opt-in
    * classifier measured — start point on the longest

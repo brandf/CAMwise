@@ -1100,7 +1100,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         }
         const base =
           f.type === "pocket"
-            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : "POCKET"}_D${fmt(f.depth_mm)}`
+            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : f.spiralfinish ? "SPIRALFINISH" : "POCKET"}_D${fmt(f.depth_mm)}`
             : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : f.helicalbore ? "HELICALBORE" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
@@ -5040,6 +5040,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           loop_count: v ? 1 + v.outline.inners.length : 1,
           ...(f.trochoidalslot ? { trochoidalslot: f.trochoidalslot } : {}),
           ...(f.rampentry ? { rampentry: f.rampentry } : {}),
+          ...(f.spiralfinish ? { spiralfinish: f.spiralfinish } : {}),
         },
         side: "bottom",
         footprint_mm: f.footprint_mm,
@@ -5225,6 +5226,55 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `${rec.axial_per_dia_mm} mm per tool-dia vs plunge ` +
               `${rec.plunge_angle_deg} deg, recorded endmill dia ` +
               `${rec.tool_dia_mm} mm, before the side-B profile`,
+            side: "B",
+          });
+          continue;
+        }
+        // Spiral finish (v428spiralfinish): the recorded
+        // ball-nose/endmill flies the measured spiral
+        // side-B — never generic pocket/cavity split or
+        // another tool substituted.
+        if (f.spiralfinish) {
+          const rec = f.spiralfinish;
+          let tool = plan.tools.find((tool2) =>
+            tool2.kind === rec.tool_kind &&
+            Math.abs(tool2.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((tool2) => tool2.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `${rec.tool_kind === "ball-nose" ? "BN" : "EM"}${rec.tool_dia_mm.toFixed(2)}`,
+              name: `${rec.tool_kind === "ball-nose" ? "BN" : "EM"}${rec.tool_dia_mm.toFixed(2)}`,
+              kind: rec.tool_kind,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: Math.round(
+              rec.total_length_mm / Math.max(tool.feed_mm_s, 0.1) * 10) / 10,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `spiralfinish side-B spiral finish in the ` +
+              `flipped frame, depth ${fmt(f.depth_mm)} from the former ` +
+              `bottom face — disc radius ${rec.radius_mm} mm, ` +
+              `${rec.turns} turns at stepover ${rec.stepover_mm} mm, ` +
+              `scallop ${rec.scallop_mm} mm, reversals ` +
+              `${rec.spiral_reversals} vs raster ${rec.raster_reversals}, ` +
+              `recorded ${rec.tool_kind} dia ${rec.tool_dia_mm} mm, ` +
+              `before the side-B profile`,
             side: "B",
           });
           continue;

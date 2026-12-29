@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4050,6 +4050,21 @@ function estRampEntry(
   }
   const rapidMm = rec.pockets_mm.length * rec.level_count *
     (2 * clearanceGapMm(layer, st) + rec.pocket_depth_mm);
+  return feedMm / feed + rapidMm / RAPID_MM_S;
+}
+
+/** Spiral finish (v428spiralfinish), as generated:
+ * per disc per level the helical wall ring + the
+ * Archimedean spiral at the recorded stepover, at
+ * feed; rapids between levels/discs at clearance. */
+function estSpiralFinish(
+  layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
+): number {
+  const rec = layer.est.spiralfinish!;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const feedMm = rec.total_length_mm;
+  const rapidMm = rec.centres_mm.length * rec.level_count *
+    (2 * clearanceGapMm(layer, st) + rec.depth_mm);
   return feedMm / feed + rapidMm / RAPID_MM_S;
 }
 
@@ -29418,6 +29433,24 @@ export function planTools(
     }
   }
 
+  // Spiral finish layers (v428spiralfinish): the
+  // measured disc + recorded ball-nose/endmill are
+  // part of the design — a pocket layer naming a
+  // hostile record is unplannable, refused by name,
+  // never generic-pocketed or adaptive-cleared
+  // instead (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "pocket" || L.est.spiralfinish === undefined) continue;
+    const checked = validateSpiralFinishRecord(L.est.spiralfinish);
+    if ("error" in checked) {
+      return { plans: [], error: `spiralfinish layer ${L.layer} names no usable spiralfinish record (${checked.error}) — the measured disc and recorded finishing tool are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `spiralfinish layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Profile lead-in/out layers (v428leadinout): the
   // measured profile + recorded endmill are part of
   // the design — a profile layer naming a hostile
@@ -29919,6 +29952,19 @@ export function planTools(
       emSizes.push(rec.tool_dia_mm);
     }
   }
+  // Spiral finish (v428spiralfinish): the recorded
+  // endmill dia joins the candidate sizes (only when
+  // a spiralfinish endmill layer exists — default
+  // plans unchanged); a recorded ball-nose is built
+  // directly in the pocket branch below and never
+  // joins the endmill candidate set.
+  for (const L of layers) {
+    const rec = L.operation === "pocket" ? L.est.spiralfinish : undefined;
+    if (rec && rec.tool_kind === "endmill" &&
+        !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   const emTools = new Map(emSizes.map((d) => [d, makeEndmill(d, st)]));
   const holeDias = [...new Set(
     layers
@@ -30276,6 +30322,36 @@ export function planTools(
             `${rec.tool_dia_mm} mm`,
             estMemo(`rampentry|${li}|${tool.id}`,
               () => estRampEntry(L, tool, st))));
+        } else if (op === "pocket" && L.est.spiralfinish !== undefined) {
+          // Spiral finish (v428spiralfinish): the
+          // recorded ball-nose/endmill flies the
+          // measured spiral in every plan — never
+          // generic pocket clearing, adaptive morph, a
+          // finish/rest pair, or another tool
+          // substituted. A candidate set without the
+          // recorded endmill dia dies; a recorded
+          // ball-nose is built at its recorded dia.
+          const rec = L.est.spiralfinish;
+          const tool = rec.tool_kind === "ball-nose"
+            ? makeBallNosePlanTool(rec.tool_dia_mm, st)
+            : [...emSet]
+              .map((d) => emTools.get(d)!)
+              .find((tool2) => Math.abs(tool2.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            ok = false;
+            break;
+          }
+          assigned.push(entry(tool, "rough",
+            `spiralfinish spiral finish: disc radius ${rec.radius_mm} mm ` +
+            `depth ${rec.depth_mm} mm, ${rec.turns} turns at stepover ` +
+            `${rec.stepover_mm} mm, scallop ${rec.scallop_mm} mm ` +
+            `(raster ${rec.raster_scallop_mm} mm, reversals ` +
+            `${rec.spiral_reversals} vs raster ${rec.raster_reversals}), ` +
+            `${rec.level_count} levels at stepdown ` +
+            `${rec.actual_stepdown_mm} mm, recorded ${rec.tool_kind} dia ` +
+            `${rec.tool_dia_mm} mm`,
+            estMemo(`spiralfinish|${li}|${tool.id}`,
+              () => estSpiralFinish(L, tool, st))));
         } else if (op === "pocket") {
           // B3: no standard endmill admits this pocket — record
           // the skip and move on; it never kills a candidate.
@@ -31714,7 +31790,8 @@ export function planTools(
             ...(e.dogbone_relief ? { dogbone_relief: e.dogbone_relief } : {}),
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
-              e._L.est.rampentry === undefined
+              e._L.est.rampentry === undefined &&
+              e._L.est.spiralfinish === undefined
               ? {
                   clearing: "adaptive" as const,
                   ...(st.adaptive_engagement_mm != null
@@ -31731,7 +31808,8 @@ export function planTools(
             tabs: tabsMemo(e._L),
             note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
-              e._L.est.rampentry === undefined
+              e._L.est.rampentry === undefined &&
+              e._L.est.spiralfinish === undefined
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
               : e.note) +
               (restNaming.has(e) ? `; ${restNaming.get(e)!.detail}` : ""),

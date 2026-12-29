@@ -245,10 +245,11 @@ describe("spiral finish detection (v428spiralfinish)", () => {
     expect(rec.path_radius_mm).toBeCloseTo(PATH_R, 3);
     expect(rec.turns).toBeCloseTo(18, 3);
     expect(rec.spiral_length_mm).toBeCloseTo(spiralLen(), 1);
-    expect(rec.wall_ring_length_mm)
-      .toBeCloseTo(Math.hypot(2 * Math.PI * PATH_R, 8 / 3), 1);
+    const wallRing = Math.hypot(2 * Math.PI * PATH_R, 8 / 3) +
+      2 * Math.PI * PATH_R;
+    expect(rec.wall_ring_length_mm).toBeCloseTo(wallRing, 1);
     expect(rec.total_length_mm).toBeCloseTo(
-      3 * (spiralLen() + Math.hypot(2 * Math.PI * PATH_R, 8 / 3)), 0);
+      3 * (spiralLen() + wallRing), 0);
     // Flat endmill on a flat floor: scallop 0, raster
     // at the same stepover also 0 — the measured win
     // is reversals 0 vs raster rows-1 and one centre

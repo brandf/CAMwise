@@ -1674,6 +1674,38 @@ export function buildStockOverlay(
           }
         }
       }
+      if (l.spiralfinish && l.spiralfinish.tool_kind === "ball-nose") {
+        // Spiral finish (v428spiralfinish): a recorded
+        // ball-nose leaves the measured scallop between
+        // spiral passes and the floor/wall corner
+        // residual within one ball radius of the wall —
+        // decomposed expected-extra, not a failure.
+        // Everywhere else the spiral clears to the
+        // floor. (Flat endmill: no residual, no cap.)
+        const rec = l.spiralfinish;
+        const rt = rec.tool_dia_mm / 2;
+        const w = vi1 - vi0 + 1;
+        trochExpectedExtraAt = new Float32Array(w * (vj1 - vj0 + 1));
+        for (let j = vj0; j <= vj1; j++) {
+          const cy = y0 + (j + 0.5) * pitchMm;
+          for (let i = vi0; i <= vi1; i++) {
+            if (!m[j * nx + i]) continue;
+            const cx = x0 + (i + 0.5) * pitchMm;
+            for (const [dcx, dcy] of rec.centres_mm) {
+              const rho = Math.hypot(cx - dcx, cy - dcy);
+              if (rho > rec.radius_mm) continue;
+              const dWall = rec.radius_mm - rho;
+              // Corner cap = full ball radius within one
+              // ball radius of the wall (waterline
+              // precedent): the exact residual curve
+              // under-caps grid columns at the wall.
+              const corner = dWall < rt ? rt : 0;
+              trochExpectedExtraAt[(j - vj0) * w + (i - vi0)] =
+                Math.max(rec.scallop_mm, corner);
+            }
+          }
+        }
+      }
       if (l.trochoidalslot) {
         const rec = l.trochoidalslot;
         const rt = rec.tool_dia_mm / 2;
@@ -1713,7 +1745,9 @@ export function buildStockOverlay(
               expectedExtraAt: trochExpectedExtraAt,
               expectedExtraLabel: l.rampentry
                 ? "rampentry pocket corner residual within tool radius"
-                : "trochoidal slot corner residual within tool radius",
+                : l.spiralfinish
+                  ? "spiralfinish ball-nose scallop / floor-wall corner residual"
+                  : "trochoidal slot corner residual within tool radius",
             }
           : {}),
         // B3: a planner-skipped layer is skipped whole — its

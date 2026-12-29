@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -815,6 +815,7 @@ const PECKDRILL_KEYS = new Set(["fly", "dia_mm", "peck_increment_mm", "retract_m
 const HELICALBORE_KEYS = new Set(["fly", "dia_mm", "pitch_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
+const SPIRALFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
@@ -2192,6 +2193,45 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "spiralfinish") {
+      // Spiral finish fly (v428spiralfinish): opt-in
+      // only, sibling of rampentry. false = off; an
+      // object must name fly true/false; a config
+      // finishing tool names dia_mm + tool_kind
+      // (endmill/ball-nose), the finish names
+      // stepover_mm / stepdown_mm (tool data never
+      // invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: spiralfinish_invalid: 'spiralfinish' must be false or an object {fly, dia_mm?, tool_kind?, stepover_mm?, stepdown_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, SPIRALFINISH_KEYS, new Set(["fly"]), `${where}: spiralfinish`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: spiralfinish_fly_invalid: 'spiralfinish.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("tool_kind" in value &&
+            value["tool_kind"] !== "endmill" &&
+            value["tool_kind"] !== "ball-nose") {
+          configFail(
+            `${where}: spiralfinish_tool_invalid: 'spiralfinish.tool_kind' must be "endmill" or "ball-nose" (the recorded finishing tool), got ${JSON.stringify(value["tool_kind"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "stepover_mm", "stepdown_mm"] as const) {
+          if (k in value) {
+            const tv = value[k];
+            if (!isNum(tv) || tv <= 0 || tv > 1000) {
+              configFail(
+                `${where}: spiralfinish_tool_invalid: 'spiralfinish.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "finishing tool diameter" : k === "stepover_mm" ? "finishing stepover" : "stepdown"}), got ${JSON.stringify(tv)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "leadinout") {
       // Profile lead-in/out fly (v428leadinout):
       // opt-in only, sibling of trochoidalslot. false
@@ -3471,6 +3511,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["rampentry"] !== undefined) {
     config.rampentry = validated["rampentry"] as RunConfig["rampentry"];
   }
+  if (validated["spiralfinish"] !== undefined) {
+    config.spiralfinish = validated["spiralfinish"] as RunConfig["spiralfinish"];
+  }
   if (validated["leadinout"] !== undefined) {
     config.leadinout = validated["leadinout"] as RunConfig["leadinout"];
   }
@@ -4222,6 +4265,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.rampentry.fly
   ) {
     base.rampentry_fly = { ...prefs.rampentry };
+  }
+  // Spiral finish fly (v428spiralfinish): same
+  // opt-in resolution as rampentry — config file
+  // wins over preferences, absent carries no key.
+  const fileSpiralfinish = file?.spiralfinish;
+  if (fileSpiralfinish !== undefined) {
+    if (fileSpiralfinish !== false && fileSpiralfinish.fly) {
+      base.spiralfinish_fly = { ...fileSpiralfinish };
+    }
+  } else if (
+    prefs?.spiralfinish !== undefined &&
+    prefs.spiralfinish !== false &&
+    prefs.spiralfinish.fly
+  ) {
+    base.spiralfinish_fly = { ...prefs.spiralfinish };
   }
   // Profile lead-in/out fly (v428leadinout): same
   // opt-in resolution as trochoidalslot — config
