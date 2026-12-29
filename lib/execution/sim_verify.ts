@@ -1926,6 +1926,60 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               }
             }
           }
+          // Helical bore (v428helicalbore): hostile
+          // record / wrong tool / arc moves not matching
+          // the recorded pitch+revolutions+finish fail
+          // by name; the bore disc declaration below is
+          // the hole volume either way.
+          if (jl.helicalbore_hostile || jl.helicalbore) {
+            const rec = jl.helicalbore;
+            if (jl.helicalbore_hostile || !rec) {
+              fail("helicalbore_record_missing",
+                `helicalbore layer ${jl.layer}: ${jl.helicalbore_hostile ?? "no usable est.helicalbore record"} — refusing to declare a guessed helix; re-plan from the STEP`);
+            } else {
+              const entry = entries[0];
+              const tool = entry ? tools.get(entry.tool_id) : undefined;
+              if (!tool ||
+                  Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+                fail("helicalbore_tool_mismatch",
+                  `layer ${jl.layer} helicalbore record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted drill`);
+              } else {
+                const arcs = entry.moves.filter((m) => m.t === "arc");
+                const arcZ = arcs.map((m) =>
+                  ((m as { end?: { z: number } }).end ??
+                    (m as unknown as { z: number })).z);
+                const wantArcs = rec.centres_mm.length *
+                  rec.clearing_radii_mm.length *
+                  (2 * rec.revolutions + 2);
+                const finishArcs = arcZ.filter(
+                  (z) => Math.abs(z - floor) < 0.01).length;
+                // Per radius: last helix semicircle + 2
+                // finish semicircles end at the floor.
+                const wantFinish = rec.centres_mm.length *
+                  rec.clearing_radii_mm.length * 3;
+                const openingZ = floor + rec.bore_depth_mm;
+                const firstDrop = arcZ.length
+                  ? openingZ - arcZ[0]! : 0;
+                const arcEnds = arcs.map((m) =>
+                  (m as { end?: { x: number; y: number } }).end ??
+                    (m as unknown as { x: number; y: number }));
+                const centred = arcEnds.every((e) =>
+                  rec.centres_mm.some(([cx, cy]) =>
+                    rec.clearing_radii_mm.some((r) =>
+                      Math.abs(Math.hypot(e.x - cx, e.y - cy) - r) <
+                        0.05)));
+                if (!centred || arcs.length !== wantArcs ||
+                    finishArcs !== wantFinish ||
+                    Math.abs(Math.min(...arcZ) - floor) > 0.01 ||
+                    Math.abs(firstDrop -
+                      rec.actual_pitch_mm / 2) > 0.05) {
+                  fail("helicalbore_helix_mismatch",
+                    `layer ${jl.layer} helicalbore arcs (${arcs.length} arcs, ${finishArcs} at floor ${floor}, first drop ${firstDrop.toFixed(3)} mm) do not match the record (${wantArcs} arcs, ${wantFinish} finish arcs, pitch ${rec.actual_pitch_mm} mm/rev x ${rec.revolutions} revolutions) — re-plan from the STEP`);
+                }
+                res.note = `helicalbore: dia ${rec.bore_dia_mm} depth ${rec.bore_depth_mm}, orbit radius ${rec.orbit_radius_mm} mm, pitch ${rec.actual_pitch_mm} mm/rev x ${rec.revolutions} revolutions + finish revolution, load proxy ${rec.load_proxy.toFixed(2)}, recorded endmill declared from the validated record`;
+              }
+            }
+          }
           jl.loops.forEach((loop, li) => {
             if (!loop.closed || skipped.has(li)) return;
             const pts = loopPts[li];

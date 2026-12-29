@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "trochoidalslot", "leadinout", "rampentry", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -812,6 +812,7 @@ const PENCILTRACE_KEYS = new Set(["fly", "ball_dia_mm", "raster_stepover_mm"]);
 const WATERLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepdown_mm", "raster_stepover_mm"]);
 const FLOWLINE_KEYS = new Set(["fly", "ball_dia_mm", "stepover_mm", "raster_stepover_mm"]);
 const PECKDRILL_KEYS = new Set(["fly", "dia_mm", "peck_increment_mm", "retract_mm"]);
+const HELICALBORE_KEYS = new Set(["fly", "dia_mm", "pitch_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
 const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
@@ -2091,6 +2092,37 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
             if (!isNum(t) || t <= 0 || t > 1000) {
               configFail(
                 `${where}: peckdrill_tool_invalid: 'peckdrill.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "drill diameter" : k === "peck_increment_mm" ? "peck increment" : "retract height"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
+    } else if (key === "helicalbore") {
+      // Helical bore fly (v428helicalbore): opt-in
+      // only, sibling of peckdrill. false = off; an
+      // object must name fly true/false; a config
+      // endmill names dia_mm, the helix names
+      // pitch_mm (tool data never invented). Hostile
+      // values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: helicalbore_invalid: 'helicalbore' must be false or an object {fly, dia_mm?, pitch_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, HELICALBORE_KEYS, new Set(["fly"]), `${where}: helicalbore`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: helicalbore_fly_invalid: 'helicalbore.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "pitch_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: helicalbore_tool_invalid: 'helicalbore.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "helix pitch"}), got ${JSON.stringify(t)}`,
               );
             }
           }
@@ -3430,6 +3462,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["peckdrill"] !== undefined) {
     config.peckdrill = validated["peckdrill"] as RunConfig["peckdrill"];
   }
+  if (validated["helicalbore"] !== undefined) {
+    config.helicalbore = validated["helicalbore"] as RunConfig["helicalbore"];
+  }
   if (validated["trochoidalslot"] !== undefined) {
     config.trochoidalslot = validated["trochoidalslot"] as RunConfig["trochoidalslot"];
   }
@@ -4142,6 +4177,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.peckdrill.fly
   ) {
     base.peckdrill_fly = { ...prefs.peckdrill };
+  }
+  // Helical bore fly (v428helicalbore): same opt-in
+  // resolution as peckdrill — config file wins over
+  // preferences, absent carries no key.
+  const fileHelicalbore = file?.helicalbore;
+  if (fileHelicalbore !== undefined) {
+    if (fileHelicalbore !== false && fileHelicalbore.fly) {
+      base.helicalbore_fly = { ...fileHelicalbore };
+    }
+  } else if (
+    prefs?.helicalbore !== undefined &&
+    prefs.helicalbore !== false &&
+    prefs.helicalbore.fly
+  ) {
+    base.helicalbore_fly = { ...prefs.helicalbore };
   }
   // Trochoidal slot fly (v428trochoidalslot): same
   // opt-in resolution as peckdrill — config file

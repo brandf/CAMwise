@@ -393,8 +393,10 @@ describe("helical bore e2e", () => {
     // 1 finish revolution (2 semicircles) each = 36.
     expect(arcs.length).toBe(36);
     expect(Math.min(...arcs.map((m) => m.z))).toBeCloseTo(24, 3);
-    // Finish revolution at the floor: 4 flat arcs z24.
-    expect(arcs.filter((m) => Math.abs(m.z - 24) < 0.01).length).toBe(4);
+    // Finish revolution at the floor: per radius the
+    // last helix semicircle + 2 finish semicircles end
+    // at z24 = 6 arcs.
+    expect(arcs.filter((m) => Math.abs(m.z - 24) < 0.01).length).toBe(6);
     // Helical descent: first radius-9 arcs drop
     // 0.75 mm per semicircle = pitch 1.5/rev.
     const wallArcs = arcs.filter(

@@ -1101,7 +1101,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         const base =
           f.type === "pocket"
             ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : "POCKET"}_D${fmt(f.depth_mm)}`
-            : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
+            : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : f.helicalbore ? "HELICALBORE" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
           part: part.name,
@@ -5073,6 +5073,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         est: {
           depth_mm: r3(f.depth_mm), hole_count: 1, hole_dia_mm: f.dia_mm,
           ...(f.peckdrill ? { peckdrill: f.peckdrill } : {}),
+          ...(f.helicalbore ? { helicalbore: f.helicalbore } : {}),
         },
         side: "bottom",
       });
@@ -5335,6 +5336,32 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         // path is endmill-only, so clone rates from the
         // smallest plan tool); never bore it.
         let picked = pickDrillTool(plan, f.dia_mm ?? 0);
+        if (f.helicalbore) {
+          // Helical bore (v428helicalbore): recorded
+          // endmill bores at the recorded pitch side-B
+          // — never drilled, never another tool.
+          const rec = f.helicalbore;
+          let tool = plan.tools.find((t) =>
+            t.kind === "endmill" &&
+            Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((t) => t.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              name: `EM${rec.tool_dia_mm.toFixed(2)}`,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          picked = { tool, kind: "bore" };
+        }
         if (f.peckdrill && picked?.kind !== "drill") {
           const base = [...plan.tools]
             .sort((a, b) => a.dia_mm - b.dia_mm)[0];
@@ -5360,7 +5387,14 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           operation: "drill",
           kind: picked.kind,
           tool_id: picked.tool.id,
-          seconds: f.peckdrill
+          seconds: f.helicalbore
+            ? r1(
+                f.helicalbore.clearing_radii_mm.reduce(
+                  (sum, r) => sum + (2 * f.helicalbore!.revolutions + 2) *
+                    Math.PI * r, 0) /
+                  Math.max(picked.tool.feed_mm_s, 0.1) +
+                f.helicalbore.clearing_radii_mm.length)
+            : f.peckdrill
             ? r1(
                 (f.peckdrill.peck_count * (f.depth_mm + f.peckdrill.retract_mm)) /
                   Math.max(picked.tool.plunge_mm_s, 0.1) +
@@ -5370,7 +5404,15 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           overcut_mm_per_side: 0,
           tabs: null,
           note:
-            (f.peckdrill
+            (f.helicalbore
+              ? `helicalbore side-B helical interpolation: orbit ` +
+                `radius ${f.helicalbore.orbit_radius_mm} mm, pitch ` +
+                `${f.helicalbore.actual_pitch_mm} mm/rev x ` +
+                `${f.helicalbore.revolutions} revolutions + finish ` +
+                `revolution, load proxy ` +
+                `${f.helicalbore.load_proxy.toFixed(2)}, recorded ` +
+                `endmill; `
+              : f.peckdrill
               ? `peckdrill side-B measured peck cycle: ratio ` +
                 `${f.peckdrill.depth_ratio.toFixed(2)}, ` +
                 `${f.peckdrill.peck_count} pecks at ` +

@@ -708,6 +708,27 @@ export interface PeckdrillFlyConfig {
   retract_mm?: number;
 }
 
+/** Helical bore interpolation fly (v428helicalbore):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (generic bore helices at tool
+ * stepdown, pitch unmeasured, plan may drill).
+ * fly=true asks the classifier to measure precision
+ * bores (dia 12..20) and fly helical interpolation
+ * at a recorded pitch + finish revolution before
+ * profile with a recorded endmill: name it here
+ * (dia_mm) or record endmills in the tool crib
+ * (largest fitting the bore territory). Optional
+ * pitch_mm (tool dia/8..dia/2; absent dia/4). Tool
+ * data is NEVER invented and a drill is never
+ * substituted; no fitting endmill names
+ * helicalbore_not_flown and the generic bore/drill
+ * stands. */
+export interface HelicalboreFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  pitch_mm?: number;
+}
+
 /** Trochoidal slot fly (v428trochoidalslot): opt-in
  * only — absent/false = prior classification
  * byte-identical (generic pocket clearing, engagement
@@ -1590,6 +1611,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies deep
    * holes with a config/crib drill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Helical bore fly opt-in (v428helicalbore):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies
+   * precision bores with a config/crib endmill. */
+  helicalbore?: HelicalboreFlyConfig | false;
   /** Trochoidal slot fly opt-in (v428trochoidalslot):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies narrow
@@ -1991,6 +2017,9 @@ export interface RunConfig {
   /** Measured peck drill fly opt-in (v428peckdrill),
    * same shape as Preferences.peckdrill. */
   peckdrill?: PeckdrillFlyConfig | false;
+  /** Helical bore fly opt-in (v428helicalbore),
+   * same shape as Preferences.helicalbore. */
+  helicalbore?: HelicalboreFlyConfig | false;
   /** Trochoidal slot fly opt-in (v428trochoidalslot),
    * same shape as Preferences.trochoidalslot. */
   trochoidalslot?: TrochoidalslotFlyConfig | false;
@@ -2266,6 +2295,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   peckdrill_fly?: PeckdrillFlyConfig;
+  /** Helical bore fly (v428helicalbore): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  helicalbore_fly?: HelicalboreFlyConfig;
   /** Trochoidal slot fly (v428trochoidalslot): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

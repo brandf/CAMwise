@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateHelicalBoreRecord, helicalboreRevolutions, helicalboreClearingRadii, HELICALBORE_MIN_LAND_MM, HELICALBORE_MIN_DIA_MM, HELICALBORE_MAX_DIA_MM, HELICALBORE_MIN_DEPTH_MM, HELICALBORE_MAX_DEPTH_MM, HELICALBORE_MIN_RATIO, HELICALBORE_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, HelicalboreFlyConfig, HelicalBoreRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -400,6 +400,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from config
    * peckdrill in classifySolids. */
   peckdrillFly?: PeckdrillFlyConfig | null;
+  /** Helical bore fly (v428helicalbore): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config helicalbore in classifySolids. */
+  helicalboreFly?: HelicalboreFlyConfig | null;
   /** Trochoidal slot fly (v428trochoidalslot): the
    * opt-in config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -3119,6 +3124,23 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         };
       } else {
         delete e0.peckdrill;
+      }
+    } else if (k === "helicalbore") {
+      // Helical bore (v428helicalbore): same-name
+      // bores merge into one layer — centres
+      // concatenate, tightest edge land governs; a
+      // side without a record drops it (never
+      // subset-flown).
+      const cur = e0.helicalbore;
+      const inc = v as HelicalBoreRecord | undefined;
+      if (cur && inc) {
+        e0.helicalbore = {
+          ...cur,
+          centres_mm: [...cur.centres_mm, ...inc.centres_mm],
+          edge_land_mm: Math.min(cur.edge_land_mm, inc.edge_land_mm),
+        };
+      } else {
+        delete e0.helicalbore;
       }
     } else if (k === "trochoidalslot") {
       // Trochoidal slot (v428trochoidalslot): same-name
@@ -42972,6 +42994,168 @@ async function classifySolid(
     (rec.edge === "bottom"
       ? "; flies side-B only in a ready flip, never side A"
       : ", pecks before profile");
+  // Helical bore interpolation (v428helicalbore):
+  // opt-in only (config helicalbore.fly=true; default
+  // off byte-identical generic bore, which already
+  // helices at tool stepdown unmeasured). A precision
+  // bore (dia 12..20 drill-form, depth 3..80) flies a
+  // MEASURED interpolation — orbit/pitch/revolutions/
+  // helix angle/load proxy/diameter freedom recorded
+  // — only with a recorded config/crib endmill at
+  // dia/tool ratio 1.4..6 and pitch tool dia/8..dia/2
+  // (never invented, drill never substituted).
+  // Small/shallow/neighbour or profile-edge land /
+  // tool too large or small / pitch out of territory
+  // refuse by name binding + remedy and the generic
+  // bore/drill stands; plain drill (dia < 8),
+  // coaxial counterbore/thread holes are silent
+  // controls, never double-flown. Bottom bores census
+  // side-B. Dia above maxDrill censuses as a circular
+  // pocket, not a hole — pocket-form not claimed.
+  const hbRemedy =
+    "remedy: record an endmill at bore/tool ratio " +
+    "1.4..6 (config helicalbore.dia_mm, or an endmill " +
+    "in the tool crib — a drill is never silently " +
+    "substituted), record pitch_mm in tool dia/8..dia/2, " +
+    "move the bore/feature for surviving land, or " +
+    "hand-bore the precision bore";
+  const hbAttempt = (
+    h: HoleRec, depth: number, start: number,
+    edge: "top" | "bottom", through: boolean,
+  ): { record: HelicalBoreRecord; source: string } |
+     { refusal: string } | null => {
+    const cfg = opts.helicalboreFly;
+    if (!cfg?.fly) return null;
+    if (h.dia < 8) return null;
+    // Coaxial stepped hole = counterbore/thread
+    // territory; a modeled thread at this centre is
+    // thread milling's — silent controls.
+    if (holes.some((o) => o !== h &&
+        Math.abs(o.cx - h.cx) < 0.05 &&
+        Math.abs(o.cy - h.cy) < 0.05 &&
+        Math.abs(o.dia - h.dia) > 0.05)) return null;
+    if (threadDetections.some((det) =>
+        Math.abs(det.cx - h.cx) < 0.05 &&
+        Math.abs(det.cy - h.cy) < 0.05)) return null;
+    const refuse = (why: string) => ({
+      refusal:
+        `helicalbore_not_flown: bore dia ${fmt(h.dia)} at ` +
+        `(${fmt(h.cx)},${fmt(h.cy)}) depth ${fmt(depth)} not ` +
+        `flown — ${why}; generic bore/drill stands; ${hbRemedy}`,
+    });
+    if (h.dia < HELICALBORE_MIN_DIA_MM ||
+        h.dia > HELICALBORE_MAX_DIA_MM) {
+      return refuse(
+        `small bore dia ${fmt(h.dia)} mm outside precision-bore ` +
+        `territory ${HELICALBORE_MIN_DIA_MM}..${HELICALBORE_MAX_DIA_MM} mm`);
+    }
+    if (depth < HELICALBORE_MIN_DEPTH_MM ||
+        depth > HELICALBORE_MAX_DEPTH_MM) {
+      return refuse(
+        `shallow/deep bore depth ${fmt(depth)} mm outside ` +
+        `territory ${HELICALBORE_MIN_DEPTH_MM}..${HELICALBORE_MAX_DEPTH_MM} mm`);
+    }
+    const r = h.dia / 2;
+    const edgeLand = Math.min(
+      h.cx - r - bb.xmin, bb.xmax - h.cx - r,
+      h.cy - r - bb.ymin, bb.ymax - h.cy - r);
+    if (edgeLand < HELICALBORE_MIN_LAND_MM) {
+      return refuse(
+        `profile-edge land ${edgeLand.toFixed(2)} mm below ` +
+        `${HELICALBORE_MIN_LAND_MM} mm clearance`);
+    }
+    for (const o of holes) {
+      if (o === h) continue;
+      const gap = Math.hypot(o.cx - h.cx, o.cy - h.cy) - r - o.dia / 2;
+      if (gap < 2 * HELICALBORE_MIN_LAND_MM) {
+        return refuse(
+          `neighbour hole dia ${fmt(o.dia)} at (${fmt(o.cx)},` +
+          `${fmt(o.cy)}) leaves land ${gap.toFixed(2)} mm — ` +
+          `ambiguous bore pair, wall breakthrough between ` +
+          `bores unmeasured`);
+      }
+    }
+    let toolDia: number;
+    let source: string;
+    if (cfg.dia_mm !== undefined) {
+      toolDia = cfg.dia_mm;
+      source = "config helicalbore.dia_mm";
+    } else {
+      const fitting = (opts.toolCrib?.tools ?? [])
+        .filter((t) => t.kind === "endmill" &&
+          h.dia / t.dia_mm >= HELICALBORE_MIN_RATIO &&
+          h.dia / t.dia_mm <= HELICALBORE_MAX_RATIO)
+        .sort((a, b) => b.dia_mm - a.dia_mm);
+      if (!fitting.length) {
+        return refuse(
+          `no recorded endmill fitting bore dia ${fmt(h.dia)} mm ` +
+          `at ratio ${HELICALBORE_MIN_RATIO}..${HELICALBORE_MAX_RATIO} ` +
+          `in config or tool crib (tool data never invented)`);
+      }
+      toolDia = fitting[0]!.dia_mm;
+      source = `tool crib ${fitting[0]!.id}`;
+    }
+    const ratio = h.dia / toolDia;
+    if (ratio < HELICALBORE_MIN_RATIO || ratio > HELICALBORE_MAX_RATIO) {
+      return refuse(
+        `recorded endmill dia ${toolDia} mm is too ` +
+        `${ratio < HELICALBORE_MIN_RATIO ? "large" : "small"} for ` +
+        `bore dia ${fmt(h.dia)} mm: dia/tool ratio ` +
+        `${ratio.toFixed(2)} outside territory ` +
+        `${HELICALBORE_MIN_RATIO}..${HELICALBORE_MAX_RATIO} ` +
+        `(orbit ${((h.dia - toolDia) / 2).toFixed(2)} mm)`);
+    }
+    const pitch = cfg.pitch_mm ?? toolDia / 4;
+    if (!(pitch >= toolDia / 8 - 0.01 && pitch <= toolDia / 2 + 0.01)) {
+      return refuse(
+        `recorded pitch ${pitch} mm outside tool dia/8..dia/2 ` +
+        `(${(toolDia / 8).toFixed(2)}..${(toolDia / 2).toFixed(2)})`);
+    }
+    const revs = helicalboreRevolutions(depth, pitch);
+    const actual = depth / revs;
+    const orbit = (h.dia - toolDia) / 2;
+    const record: HelicalBoreRecord = {
+      edge,
+      centres_mm: [[pyRound(h.cx, 3), pyRound(h.cy, 3)]],
+      bore_dia_mm: pyRound(h.dia, 3),
+      bore_depth_mm: pyRound(depth, 3),
+      start_depth_mm: pyRound(start, 3),
+      tool_dia_mm: pyRound(toolDia, 3),
+      orbit_radius_mm: pyRound(orbit, 3),
+      dia_tool_ratio: pyRound(ratio, 3),
+      pitch_mm: pyRound(pitch, 3),
+      revolutions: revs,
+      actual_pitch_mm: pyRound(actual, 3),
+      helix_angle_deg: pyRound(
+        Math.atan2(actual, 2 * Math.PI * orbit) * 180 / Math.PI, 3),
+      load_proxy: pyRound(actual / toolDia, 3),
+      diameter_freedom_mm: pyRound(h.dia - toolDia, 3),
+      finish_revolutions: 1,
+      clearing_radii_mm: helicalboreClearingRadii(h.dia, toolDia)
+        .map((v) => pyRound(v, 3)),
+      through,
+      edge_land_mm: pyRound(edgeLand, 3),
+    };
+    const checked = validateHelicalBoreRecord(record);
+    if ("error" in checked) return refuse(checked.error);
+    return { record: checked.record, source };
+  };
+  const hbFlag = (
+    name: string, rec: HelicalBoreRecord, source: string,
+  ): string =>
+    `helicalbore_detected: ${name} ${rec.edge === "bottom" ? "bottom " : ""}` +
+    `precision bore dia ${fmt(rec.bore_dia_mm)} depth ` +
+    `${fmt(rec.bore_depth_mm)} measured — helical interpolation ` +
+    `orbit radius ${fmt(rec.orbit_radius_mm)} mm at pitch ` +
+    `${fmt(rec.actual_pitch_mm)} mm/rev x ${rec.revolutions} ` +
+    `revolutions + finish revolution at the floor, helix angle ` +
+    `${rec.helix_angle_deg.toFixed(2)} deg, load proxy ` +
+    `${rec.load_proxy.toFixed(2)}, diameter freedom ` +
+    `${fmt(rec.diameter_freedom_mm)} mm over recorded endmill ` +
+    `dia ${fmt(rec.tool_dia_mm)} mm (${source})` +
+    (rec.edge === "bottom"
+      ? "; flies side-B only in a ready flip, never side A"
+      : ", helical descent before profile");
   for (const h of sortedHoles) {
     // Cam-lock housing hole (v428camlock): consumed by
     // the CAMLOCK layer — never double-flown as a
@@ -43047,33 +43231,53 @@ async function classifySolid(
     } else if (h.kind === "thru") {
       const peck = peckAttempt(h, thickness, 0, "top", true);
       if (peck && "refusal" in peck) flags.push(peck.refusal);
+      const hb = peck === null
+        ? hbAttempt(h, thickness, 0, "top", true) : null;
+      if (hb && "refusal" in hb) flags.push(hb.refusal);
       const name = peck && "record" in peck
         ? `PECKDRILL_D${fmt(h.dia)}_THRU`
-        : `DRILL_D${fmt(h.dia)}_THRU`;
+        : hb && "record" in hb
+          ? `HELICALBORE_D${fmt(h.dia)}_THRU`
+          : `DRILL_D${fmt(h.dia)}_THRU`;
       addLayer(name, "drill", 0.0, thickness, [{ kind: "circle", c: { x: h.cx, y: h.cy }, r: h.dia / 2 }], {
         diameter: pyRound(h.dia, 3),
         centre: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
         ...(peck && "record" in peck
           ? { est: { peckdrill: peck.record } } : {}),
+        ...(hb && "record" in hb
+          ? { est: { helicalbore: hb.record } } : {}),
       });
       if (peck && "record" in peck) {
         flags.push(peckFlag(name, peck.record, peck.source));
+      }
+      if (hb && "record" in hb) {
+        flags.push(hbFlag(name, hb.record, hb.source));
       }
     } else if (h.kind === "blind_top") {
       const depth = zmax - h.z0;
       const peck = peckAttempt(h, depth, 0, "top", false);
       if (peck && "refusal" in peck) flags.push(peck.refusal);
+      const hb = peck === null
+        ? hbAttempt(h, depth, 0, "top", false) : null;
+      if (hb && "refusal" in hb) flags.push(hb.refusal);
       const name = peck && "record" in peck
         ? `PECKDRILL_D${fmt(h.dia)}_D${fmt(depth)}`
-        : `DRILL_D${fmt(h.dia)}_D${fmt(depth)}`;
+        : hb && "record" in hb
+          ? `HELICALBORE_D${fmt(h.dia)}_D${fmt(depth)}`
+          : `DRILL_D${fmt(h.dia)}_D${fmt(depth)}`;
       addLayer(name, "drill", 0.0, depth, [{ kind: "circle", c: { x: h.cx, y: h.cy }, r: h.dia / 2 }], {
         diameter: pyRound(h.dia, 3),
         centre: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
         ...(peck && "record" in peck
           ? { est: { peckdrill: peck.record } } : {}),
+        ...(hb && "record" in hb
+          ? { est: { helicalbore: hb.record } } : {}),
       });
       if (peck && "record" in peck) {
         flags.push(peckFlag(name, peck.record, peck.source));
+      }
+      if (hb && "record" in hb) {
+        flags.push(hbFlag(name, hb.record, hb.source));
       }
     } else if (h.kind === "internal" && pocketFloorLayer.has(pyRound(h.z1, 3))) {
       const pk = holeOnPocketFloor(h);
@@ -43088,18 +43292,28 @@ async function classifySolid(
       const start = zmax - h.z1;
       const peck = peckAttempt(h, depth, start, "top", false);
       if (peck && "refusal" in peck) flags.push(peck.refusal);
+      const hb = peck === null
+        ? hbAttempt(h, depth, start, "top", false) : null;
+      if (hb && "refusal" in hb) flags.push(hb.refusal);
       const name = peck && "record" in peck
         ? `PECKDRILL_D${fmt(h.dia)}_D${fmt(depth)}_START${fmt(start)}`
-        : `DRILL_D${fmt(h.dia)}_D${fmt(depth)}_START${fmt(start)}`;
+        : hb && "record" in hb
+          ? `HELICALBORE_D${fmt(h.dia)}_D${fmt(depth)}_START${fmt(start)}`
+          : `DRILL_D${fmt(h.dia)}_D${fmt(depth)}_START${fmt(start)}`;
       addLayer(name, "drill", start, depth, [{ kind: "circle", c: { x: h.cx, y: h.cy }, r: h.dia / 2 }], {
         diameter: pyRound(h.dia, 3),
         centre: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
         depends_on: surf,
         ...(peck && "record" in peck
           ? { est: { peckdrill: peck.record } } : {}),
+        ...(hb && "record" in hb
+          ? { est: { helicalbore: hb.record } } : {}),
       });
       if (peck && "record" in peck) {
         flags.push(peckFlag(name, peck.record, peck.source));
+      }
+      if (hb && "record" in hb) {
+        flags.push(hbFlag(name, hb.record, hb.source));
       }
       const key = `${pyRound(h.dia, 3)},${pyRound(h.z1, 3)},${surf}`;
       if (!surfaceFlags.has(key)) {
@@ -43117,6 +43331,9 @@ async function classifySolid(
       // it in a ready flip, else it is named not flown.
       const peck = peckAttempt(h, h.z1 - h.z0, 0, "bottom", false);
       if (peck && "refusal" in peck) flags.push(peck.refusal);
+      const hb = peck === null
+        ? hbAttempt(h, h.z1 - h.z0, 0, "bottom", false) : null;
+      if (hb && "refusal" in hb) flags.push(hb.refusal);
       bottomFeatures.push({
         type: "drill",
         side: "bottom",
@@ -43131,11 +43348,17 @@ async function classifySolid(
         centre_mm: [pyRound(h.cx, 3), pyRound(h.cy, 3)],
         dia_mm: pyRound(h.dia, 3),
         ...(peck && "record" in peck ? { peckdrill: peck.record } : {}),
+        ...(hb && "record" in hb ? { helicalbore: hb.record } : {}),
       });
       if (peck && "record" in peck) {
         flags.push(peckFlag(
           `PECKDRILL_D${fmt(h.dia)}_D${fmt(h.z1 - h.z0)}_SIDE_B`,
           peck.record, peck.source));
+      }
+      if (hb && "record" in hb) {
+        flags.push(hbFlag(
+          `HELICALBORE_D${fmt(h.dia)}_D${fmt(h.z1 - h.z0)}_SIDE_B`,
+          hb.record, hb.source));
       }
       flags.push(
         `HOLE NOT FROM TOP (blind_bottom): dia ${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)}) Z ${fmt(h.z0)}..${fmt(h.z1)}, depth ${fmt(h.z1 - h.z0)} from the bottom face — second-side drill, no toolpath emitted in this setup; cut as second-side work after a flip`,
@@ -47989,9 +48212,11 @@ async function classifySolid(
     if (L.operation === "drill") {
       const n = (L.centres?.length ?? 0) || 1;
       const peck = L.est.peckdrill;
+      const hb = L.est.helicalbore;
       L.est = {
         hole_count: n, hole_dia_mm: L.diameter ?? 0, depth_mm: L.cut_depth,
         ...(peck ? { peckdrill: peck } : {}),
+        ...(hb ? { helicalbore: hb } : {}),
       };
     }
   }
@@ -48347,6 +48572,7 @@ export async function classifySolids(
     waterlineFly: opts.waterlineFly ?? config.waterline_fly ?? null,
     flowlineFly: opts.flowlineFly ?? config.flowline_fly ?? null,
     peckdrillFly: opts.peckdrillFly ?? config.peckdrill_fly ?? null,
+    helicalboreFly: opts.helicalboreFly ?? config.helicalbore_fly ?? null,
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
     rampentryFly: opts.rampentryFly ?? config.rampentry_fly ?? null,
     leadinoutFly: opts.leadinoutFly ?? config.leadinout_fly ?? null,

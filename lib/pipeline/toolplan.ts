@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4133,7 +4133,12 @@ export function estBore(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSet
   const startDepth = layer.start_depth ?? 0.0;
   const cutDepth = depthMm(layer);
   const fullDepth = startDepth + cutDepth;
-  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  // Helical bore (v428helicalbore): recorded pitch
+  // over the cut depth only, clearing radii from the
+  // record — priced exactly as generated.
+  const hbRec = layer.est.helicalbore;
+  const stepdown = Math.max(
+    hbRec ? hbRec.pitch_mm : tool.stepdown_mm, 0.1);
   const dep = layer.depends_on;
   const rapidDown =
     dep !== undefined &&
@@ -4142,7 +4147,7 @@ export function estBore(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSet
     st._layer_names.has(dep) &&
     st._layer_op !== undefined &&
     st._layer_op[dep] === "pocket";
-  const helixDepth = rapidDown ? cutDepth : fullDepth;
+  const helixDepth = hbRec || rapidDown ? cutDepth : fullDepth;
   const revs = Math.max(1, ceilEps(helixDepth / stepdown));
   const rh = (dia - tool.dia_mm) / 2.0;
   if (!(rh > 0.05)) {
@@ -4164,8 +4169,8 @@ export function estBore(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSet
     return n * perHole;
   }
   const toolR = tool.dia_mm / 2.0;
-  const radii: number[] = [rh];
-  if (rh > toolR) {
+  const radii: number[] = hbRec ? [...hbRec.clearing_radii_mm] : [rh];
+  if (!hbRec && rh > toolR) {
     const pillarR = rh - toolR;
     const step = tool.dia_mm * 0.8;
     // Work bound (v426esthostiletools): a tiny-dia tool
@@ -29358,6 +29363,25 @@ export function planTools(
     }
   }
 
+  // Helical bore layers (v428helicalbore): the
+  // measured bore + recorded endmill/pitch are part
+  // of the design — a drill layer naming a hostile
+  // record is unplannable, refused by name, never
+  // drilled or bored with another tool instead
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "drill" || L.est.helicalbore === undefined) continue;
+    const checked = validateHelicalBoreRecord(L.est.helicalbore);
+    if ("error" in checked) {
+      return { plans: [], error: `helicalbore layer ${L.layer} names no usable helicalbore record (${checked.error}) — the measured precision bore and recorded endmill are part of the design` };
+    }
+    if (Math.abs((L.diameter ?? 0) - checked.record.bore_dia_mm) > 0.05 ||
+        Math.abs((L.cut_depth ?? 0) - checked.record.bore_depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0) - checked.record.start_depth_mm) > 0.05) {
+      return { plans: [], error: `helicalbore layer ${L.layer} dia/start/cut ${L.diameter}/${L.start_depth}/${L.cut_depth} do not match the record dia/start/depth ${checked.record.bore_dia_mm}/${checked.record.start_depth_mm}/${checked.record.bore_depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Trochoidal slot layers (v428trochoidalslot): the
   // measured slot + recorded endmill are part of the
   // design — a pocket layer naming a hostile record
@@ -29863,6 +29887,16 @@ export function planTools(
       emSizes.push(rec.tool_dia_mm);
     }
   }
+  // Helical bore (v428helicalbore): the recorded
+  // endmill dia joins the candidate sizes (only when
+  // a helicalbore layer exists — default plans
+  // unchanged); the drill branch below forces it.
+  for (const L of layers) {
+    const rec = L.operation === "drill" ? L.est.helicalbore : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   // Profile lead-in/out (v428leadinout): the recorded
   // profile endmill dia joins the candidate sizes
   // (only when a leadinout layer exists — default
@@ -30145,7 +30179,24 @@ export function planTools(
 
         if (op === "drill") {
           const dia = e.hole_dia_mm ?? L.diameter ?? 0;
-          if (drillSet.has(dia)) {
+          if (L.est.helicalbore !== undefined) {
+            // Helical bore (v428helicalbore): recorded
+            // endmill bores at the recorded pitch in
+            // every plan — never drilled, never another
+            // tool substituted. A candidate set without
+            // the recorded dia dies.
+            const rec = L.est.helicalbore;
+            const tool = [...emSet]
+              .map((d) => emTools.get(d)!)
+              .find((t) => Math.abs(t.dia_mm - rec.tool_dia_mm) < 1e-9);
+            if (!tool) {
+              ok = false;
+              break;
+            }
+            assigned.push(entry(tool, "bore",
+              `helicalbore helical interpolation: orbit radius ${rec.orbit_radius_mm} mm, pitch ${rec.actual_pitch_mm} mm/rev x ${rec.revolutions} revolutions + finish revolution, load proxy ${rec.load_proxy.toFixed(2)}, diameter freedom ${rec.diameter_freedom_mm} mm, recorded endmill dia ${rec.tool_dia_mm} mm`,
+              estMemo(`helicalbore|${li}|${tool.id}`, () => estBore(L, tool, st))));
+          } else if (drillSet.has(dia)) {
             const tool = drillTools.get(dia)!;
             assigned.push(entry(tool, "drill",
               L.est.peckdrill

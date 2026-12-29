@@ -2487,6 +2487,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.helicalbore !== undefined) {
+            // Helical bore record centres
+            // (v428helicalbore) move with the census.
+            f.helicalbore = {
+              ...f.helicalbore,
+              centres_mm: f.helicalbore.centres_mm.map(([x, y]) => {
+                const [mx, my] = pt(x, y);
+                return [pyRound(mx, 3), pyRound(my, 3)] as [number, number];
+              }),
+            };
+          }
           if (f.trochoidalslot !== undefined) {
             // Trochoidal slot rects (v428trochoidalslot)
             // move with the census footprint.
@@ -3171,6 +3182,26 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               ...L.est,
               peckdrill: {
                 ...pk,
+                centres_mm: centres.map(([x, y]: [number, number]) => {
+                  const [mx, my] = pt(x, y);
+                  return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.helicalbore !== undefined) {
+          const hb = L.est.helicalbore as unknown as Record<string, unknown>;
+          const finitePair = (v: unknown): v is [number, number] =>
+            Array.isArray(v) && v.length === 2 &&
+            Number.isFinite(v[0]) && Number.isFinite(v[1]);
+          const centres = hb.centres_mm;
+          if (Array.isArray(centres) && centres.length >= 1 &&
+              centres.every(finitePair)) {
+            L.est = {
+              ...L.est,
+              helicalbore: {
+                ...hb,
                 centres_mm: centres.map(([x, y]: [number, number]) => {
                   const [mx, my] = pt(x, y);
                   return [pyRound(mx, 3) + 0, pyRound(my, 3) + 0];

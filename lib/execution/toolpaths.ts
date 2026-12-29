@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -1186,6 +1186,118 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
       `retract ${rec.retract_mm} mm above the opening to clear chips, ` +
       `recorded drill dia ${rec.tool_dia_mm} mm` +
       (rec.edge === "bottom" ? ", side-B bottom hole in the flipped frame" : ""));
+    return entry;
+  }
+  if ((layer.est as { helicalbore?: unknown } | undefined)?.helicalbore !== undefined) {
+    // Helical bore interpolation (v428helicalbore):
+    // recorded pitch + recorded endmill only — a
+    // drill plan, tool substitution, hostile record,
+    // or clamp/neighbour in the bore disc refuses by
+    // name. Helical descent at the actual pitch over
+    // the measured depth from the opening plane, one
+    // finish revolution at the floor per clearing
+    // radius (wall orbit first, then pillar tiling).
+    if (plan.kind !== "bore") {
+      fail("helicalbore_tool_mismatch",
+        `helicalbore layer ${layer.layer} was classified for helical interpolation with a recorded endmill, plan kind is ${plan.kind} — a drill is never silently substituted for the measured bore; re-plan from the STEP`);
+    }
+    const checked = validateHelicalBoreRecord(
+      (layer.est as { helicalbore?: unknown }).helicalbore);
+    if ("error" in checked) {
+      fail("helicalbore_record_missing",
+        `helicalbore layer ${layer.layer} carries no usable est.helicalbore record (${checked.error}) — refusing to guess the helix; re-plan from the STEP`);
+    }
+    const rec = checked.record;
+    if (tool.kind !== "endmill" ||
+        Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.05) {
+      fail("helicalbore_tool_mismatch",
+        `helicalbore layer ${layer.layer} was classified for a recorded endmill dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm — never substituted`);
+    }
+    if (Math.abs((layer.diameter ?? 0) - rec.bore_dia_mm) > 0.05 ||
+        Math.abs(layer.start_depth - rec.start_depth_mm) > 0.05 ||
+        Math.abs(layer.cut_depth - rec.bore_depth_mm) > 0.05) {
+      fail("helicalbore_record_mismatch",
+        `helicalbore layer ${layer.layer}: dia/start/cut ${layer.diameter}/${layer.start_depth}/${layer.cut_depth} mm do not match the record dia/start/depth ${rec.bore_dia_mm}/${rec.start_depth_mm}/${rec.bore_depth_mm} mm — refusing to fly a guessed helix; re-plan from the STEP`);
+    }
+    if (centres.length !== rec.centres_mm.length) {
+      fail("helicalbore_centres_mismatch",
+        `helicalbore layer ${layer.layer} carries ${centres.length} centres but the record measured ${rec.centres_mm.length} — refusing to guess which bores fly`);
+    }
+    if (rec.edge === "top") {
+      const want = [...rec.centres_mm]
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      if (centres.some((c, i) =>
+        Math.abs(c.x - want[i]![0]) > 0.05 ||
+        Math.abs(c.y - want[i]![1]) > 0.05)) {
+        fail("helicalbore_centres_mismatch",
+          `helicalbore layer ${layer.layer} centres do not match the record centres ${JSON.stringify(rec.centres_mm)} — re-plan from the STEP`);
+      }
+    }
+    if (rec.through && zBot > 0.05) {
+      fail("helicalbore_record_mismatch",
+        `helicalbore layer ${layer.layer}: record says through but the bore bottom Z ${r3(zBot)} stands above the part bottom — re-plan from the STEP`);
+    }
+    if (!rec.through && rec.edge === "top" && zBot < -0.05) {
+      fail("helicalbore_record_mismatch",
+        `helicalbore layer ${layer.layer}: record says blind but the bore bottom Z ${r3(zBot)} passes the part bottom — re-plan from the STEP`);
+    }
+    const boreR = rec.bore_dia_mm / 2;
+    for (const c of centres) {
+      for (const ko of ctx?.keepOuts ?? []) {
+        if (ko.pts.some((pt) =>
+          Math.hypot(pt.x - c.x, pt.y - c.y) < boreR)) {
+          fail("helicalbore_neighbour_collision",
+            `helicalbore layer ${layer.layer}: neighbour part ${ko.name} stands inside the bore disc dia ${rec.bore_dia_mm} mm at (${c.x},${c.y}) — move the parts apart or hand-bore`);
+        }
+      }
+      for (const cl of ctx?.clamps ?? []) {
+        if (Math.abs(cl.x - c.x) <= cl.w / 2 + boreR &&
+            Math.abs(cl.y - c.y) <= cl.d / 2 + boreR) {
+          fail("helicalbore_clamp_collision",
+            `helicalbore layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the bore at (${c.x},${c.y}) — move the clamp in guides or hand-bore`);
+        }
+      }
+    }
+    entry.operation = "bore";
+    entry.pass = { kind: "rough", stepdown_index: null };
+    const openingZ = zTop - rec.start_depth_mm;
+    const dzPerArc = rec.bore_depth_mm / (rec.revolutions * 2);
+    for (const c of centres) {
+      for (const r of rec.clearing_radii_mm) {
+        // Rapid down the cleared column to one approach
+        // above the opening, feed to the opening, helix
+        // at the recorded pitch, finish revolution flat
+        // at the floor.
+        entry.moves.push(mvRapid(c.x + r, c.y, clearanceZ));
+        entry.moves.push(mvRapid(
+          c.x + r, c.y, openingZ + BORE_RAPID_APPROACH_MM));
+        entry.moves.push(mvFeed(c.x + r, c.y, openingZ));
+        let z = openingZ;
+        for (let rev = 0; rev < rec.revolutions; rev++) {
+          for (let half = 0; half < 2; half++) {
+            z -= dzPerArc;
+            const endX = half === 0 ? c.x - r : c.x + r;
+            const startX = half === 0 ? c.x + r : c.x - r;
+            entry.moves.push(mvArc(endX, c.y, z, c.x - startX, 0, false));
+          }
+        }
+        entry.moves.push(mvArc(c.x - r, c.y, zBot, -r, 0, false));
+        entry.moves.push(mvArc(c.x + r, c.y, zBot, r, 0, false));
+      }
+      entry.moves.push(mvRapid(
+        c.x + rec.orbit_radius_mm, c.y, clearanceZ));
+    }
+    entry.notes.push(
+      `helicalbore helical interpolation: dia ${rec.bore_dia_mm} ` +
+      `depth ${rec.bore_depth_mm}, orbit radius ` +
+      `${rec.orbit_radius_mm} mm, pitch ${rec.actual_pitch_mm} ` +
+      `mm/rev x ${rec.revolutions} revolutions + finish ` +
+      `revolution at the floor, helix angle ` +
+      `${rec.helix_angle_deg.toFixed(2)} deg, load proxy ` +
+      `${rec.load_proxy.toFixed(2)}, diameter freedom ` +
+      `${rec.diameter_freedom_mm} mm, recorded endmill dia ` +
+      `${rec.tool_dia_mm} mm` +
+      (rec.edge === "bottom" ? ", side-B bottom bore in the flipped frame" : ""));
     return entry;
   }
   if (plan.kind === "bore") {

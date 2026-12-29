@@ -51,6 +51,7 @@ import type { PencilTraceRecord } from "./pencil_trace.ts";
 import type { WaterlineRecord } from "./waterline.ts";
 import type { FlowlineRecord } from "./flowline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
+import type { HelicalBoreRecord } from "./helical_bore.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { RampEntryRecord } from "./ramp_entry.ts";
 import type { LeadInOutRecord } from "./lead_in_out.ts";
@@ -149,6 +150,14 @@ export interface BottomFeature {
    * the measured increments, never a bore. Absent
    * elsewhere (generic bottom drill byte-identical). */
   peckdrill?: PeckDrillRecord;
+  /** Helical bore (v428helicalbore): present only on
+   * a bottom drill the opt-in classifier measured as
+   * a precision bore (dia 12..20) with a recorded
+   * endmill — the side-B layer carries it in
+   * est.helicalbore and flies the recorded pitch,
+   * never a drill. Absent elsewhere (generic bottom
+   * drill byte-identical). */
+  helicalbore?: HelicalBoreRecord;
   /** Trochoidal slot (v428trochoidalslot): present
    * only on a bottom pocket the opt-in classifier
    * measured as a narrow slot with a recorded
@@ -3116,6 +3125,14 @@ export interface LayerEstimate {
    * and recorded config/crib drill (never invented, no
    * bore substitution). Absent elsewhere. */
   peckdrill?: PeckDrillRecord;
+  /** Helical bore (v428helicalbore): present only on
+   * a HELICALBORE drill layer the opt-in classifier
+   * emitted (or a side-B bottom drill layer) —
+   * measured centre/dia/depth/orbit, recorded pitch/
+   * revolutions/load/freedom and recorded config/crib
+   * endmill (never invented, no drill substitution).
+   * Absent elsewhere. */
+  helicalbore?: HelicalBoreRecord;
   /** Trochoidal slot (v428trochoidalslot): present
    * only on a TROCHOIDALSLOT pocket layer the opt-in
    * classifier emitted (or a side-B bottom pocket
