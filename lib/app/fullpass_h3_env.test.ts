@@ -93,6 +93,44 @@ export const HEAVY_SUITES = [
   "lib/app/inlay_multisheet.test.ts",
   "lib/app/inlay_plugnest.test.ts",
   "lib/app/kookabus_sideb_gouge.test.ts",
+  // v428heavysuitemem (full-pass I2, Dec 28 RED): the
+  // Dec 28 twice-red OOM/timeout suites H3 did not
+  // cover. Solo census on base v4 ce21364b
+  // (TMPDIR=tmp-scratch, node_modules copied sibling
+  // activitylog, never bun install; bench five jobs
+  // copied read-only from camwise-v4; one suite per
+  // process sequentially, peak RSS RUSAGE_CHILDREN;
+  // sibling slice load present, load 0.6-5.7):
+  // - fingerjoint_corner OOM-KILLED solo rc=-9,
+  //   225 s, peak 5395 MB, avail 5628 MB at start;
+  //   detection 8/8 + top e2e x2 passed, died in
+  //   bottom-sheet e2e (3rd e2e leg).
+  // - tonguegroove_corner OOM-KILLED solo rc=-9,
+  //   208 s, peak 5198 MB; same shape, died in
+  //   bottom-sheet e2e after detection + top e2e x2.
+  // - biscuit_slot 14/14 green solo but peak
+  //   4160 MB in 172 s; pocket_floor_tslot 10/10,
+  //   638 s, peak 3168 MB; rabbet_corner 13/13,
+  //   370 s, peak 3551 MB. None of the five carries
+  //   the H3 GC afterEach: peak grows leg over leg
+  //   in one bun process (H3 accumulation shape),
+  //   so any sibling pressure OOMs them, exactly
+  //   the Dec 28 -9x2 / 124x2 full-pass reds.
+  // - H3-covered named suites green solo:
+  //   bottom_partial_chamfer 19/19, 744 s, peak
+  //   2775 MB; bottom_partial_internal_roundover
+  //   15/15, 919 s, peak 2339 MB; inlay_multisheet
+  //   first e2e pass, flip e2e in flight at the
+  //   1800 s census wrapper cap, peak 2068 MB
+  //   (per-test bar 1800 s; chunked proof in M2).
+  // Fix (M2): same GC discipline in the five
+  // uncovered suites; assertions/timeouts/pins
+  // unchanged. This leg is RED on base until then.
+  "lib/pipeline/pocket_floor_tslot.test.ts",
+  "lib/pipeline/biscuit_slot.test.ts",
+  "lib/pipeline/fingerjoint_corner.test.ts",
+  "lib/pipeline/tonguegroove_corner.test.ts",
+  "lib/pipeline/rabbet_corner.test.ts",
 ];
 
 describe("v428fullpassh3env heavy-suite discipline", () => {
