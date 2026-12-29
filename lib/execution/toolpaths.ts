@@ -120,7 +120,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -3375,6 +3375,149 @@ function buildSpiralFinish(
   return entries;
 }
 
+/** Flatland finish (v428flatlandfinish): measured
+ * horizontal finishing of terraced rectangular
+ * flats — fine-stepover boustrophedon raster on
+ * the flats only (tool centre inset one tool
+ * radius from every wall, steep-wall passes 0) at
+ * each stepdown level, recorded ball-nose/endmill
+ * only. Flats derive from the flown loops (layout/
+ * mirror frame), validated against the record; a
+ * hostile record, substituted tool, adaptive/
+ * generic plan, or clamp/neighbour over a flat
+ * refuses by name. */
+function buildFlatlandFinish(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool,
+  clearanceZ: number, loops: Loop[], zTop: number, zBot: number,
+  ctx?: ChamferCollisionCtx,
+): ToolpathEntry[] {
+  const checked = validateFlatlandFinishRecord(
+    (layer.est as { flatlandfinish?: unknown } | undefined)?.flatlandfinish);
+  if ("error" in checked) {
+    fail("flatlandfinish_record_missing",
+      `flatlandfinish layer ${layer.layer} carries no usable est.flatlandfinish record (${checked.error}) — refusing to guess the finish; re-plan from the STEP`);
+  }
+  const rec = checked.record;
+  if (tool.kind !== rec.tool_kind ||
+      Math.abs(tool.dia_mm - rec.tool_dia_mm) > 0.05) {
+    fail("flatlandfinish_tool_mismatch",
+      `flatlandfinish layer ${layer.layer} was classified for a recorded ${rec.tool_kind} dia ${rec.tool_dia_mm} mm, plan tool ${tool.id} is kind ${tool.kind} dia ${tool.dia_mm} mm — never substituted`);
+  }
+  if ((plan.kind !== "rough" && plan.kind !== "endmill") ||
+      (plan.allowance_mm ?? 0) > 0 ||
+      (plan as { clearing?: unknown }).clearing !== undefined) {
+    fail("flatlandfinish_plan_mismatch",
+      `flatlandfinish layer ${layer.layer} plan kind ${plan.kind} allowance ${plan.allowance_mm} clearing ${JSON.stringify((plan as { clearing?: unknown }).clearing)} is not the measured flatland finish — generic/adaptive/finish clearing never substitutes; re-plan from the STEP`);
+  }
+  if (Math.abs(layer.cut_depth - rec.depth_mm) > 0.05 ||
+      Math.abs(layer.start_depth) > 0.05 ||
+      Math.abs((zTop - zBot) - rec.depth_mm) > 0.05) {
+    fail("flatlandfinish_record_mismatch",
+      `flatlandfinish layer ${layer.layer}: start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${rec.depth_mm} mm — refusing to fly a guessed finish; re-plan from the STEP`);
+  }
+  const rects = loops
+    .filter((lp) => lp.closed)
+    .map((lp) => {
+      const pts = loopPoints(lp);
+      return [
+        Math.min(...pts.map((q) => q.x)), Math.min(...pts.map((q) => q.y)),
+        Math.max(...pts.map((q) => q.x)), Math.max(...pts.map((q) => q.y)),
+      ] as [number, number, number, number];
+    })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (rects.length !== rec.flats_mm.length) {
+    fail("flatlandfinish_flats_mismatch",
+      `flatlandfinish layer ${layer.layer} carries ${rects.length} flat loops but the record measured ${rec.flats_mm.length} flats — refusing to guess which flats fly`);
+  }
+  const want = [...rec.flats_mm].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i]!;
+    const w = r[2] - r[0];
+    const h = r[3] - r[1];
+    const ww = want[i]![2] - want[i]![0];
+    const wh = want[i]![3] - want[i]![1];
+    const sizeOk = (Math.abs(w - ww) <= 0.05 && Math.abs(h - wh) <= 0.05) ||
+      (rec.edge === "bottom" &&
+        Math.abs(w - wh) <= 0.05 && Math.abs(h - ww) <= 0.05);
+    if (!sizeOk ||
+        (rec.edge === "top" &&
+          r.some((v, k) => Math.abs(v - want[i]![k]!) > 0.05))) {
+      fail("flatlandfinish_flats_mismatch",
+        `flatlandfinish layer ${layer.layer} flat loop (${r.join(",")}) does not match the record flat (${want[i]!.join(",")}) — re-plan from the STEP`);
+    }
+    for (const ko of ctx?.keepOuts ?? []) {
+      if (ko.pts.some((pt) =>
+        pt.x > r[0] && pt.x < r[2] && pt.y > r[1] && pt.y < r[3])) {
+        fail("flatlandfinish_neighbour_collision",
+          `flatlandfinish layer ${layer.layer}: neighbour part ${ko.name} stands inside the flat (${r.join(",")}) — move the parts apart or hand-cut the pocket`);
+      }
+    }
+    for (const cl of ctx?.clamps ?? []) {
+      if (cl.x + cl.w / 2 > r[0] && cl.x - cl.w / 2 < r[2] &&
+          cl.y + cl.d / 2 > r[1] && cl.y - cl.d / 2 < r[3]) {
+        fail("flatlandfinish_clamp_collision",
+          `flatlandfinish layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the flat (${r.join(",")}) — move the clamp in guides or hand-cut the pocket`);
+      }
+    }
+  }
+  const entries: ToolpathEntry[] = [];
+  const toolR = rec.tool_dia_mm / 2;
+  for (let li = 0; li < rec.level_count; li++) {
+    const levelZ = li === rec.level_count - 1
+      ? zBot
+      : zTop - rec.actual_stepdown_mm * (li + 1);
+    const prevZ = zTop - rec.actual_stepdown_mm * li;
+    const entry: ToolpathEntry = {
+      operation: "pocket", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: li },
+      z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [],
+      notes: li === 0 ? [
+        `flatlandfinish flatland finish: terraced flat depth ` +
+        `${rec.depth_mm} mm of Z levels ` +
+        `${rec.z_levels_mm.join("/")} mm, horizontal raster ` +
+        `${rec.raster_rows} rows at stepover ${rec.stepover_mm} mm ` +
+        `over flat area ${rec.flat_area_mm2} mm2 (raster length ` +
+        `${rec.raster_length_mm} mm per level), ` +
+        `${rec.level_count} levels at stepdown ` +
+        `${rec.actual_stepdown_mm} mm, cusp ${rec.scallop_mm} mm ` +
+        `vs clearing cusp ${rec.clearing_scallop_mm} mm at ` +
+        `clearing stepover ${rec.clearing_stepover_mm} mm, wall ` +
+        `exclusion ${rec.wall_exclusion_mm} mm steep-wall passes ` +
+        `${rec.steep_wall_passes} (flats only, walls excluded), ` +
+        `recorded ${rec.tool_kind} dia ${rec.tool_dia_mm} mm` +
+        (rec.edge === "bottom"
+          ? ", side-B bottom flat in the flipped frame" : ""),
+      ] : [],
+    };
+    for (const r of rects) {
+      const x0 = r[0] + toolR;
+      const x1 = r[2] - toolR;
+      const ys = flatlandfinishRowYsMm(r, rec.tool_dia_mm, rec.stepover_mm);
+      entry.moves.push(mvRapid(x0, ys[0]!, clearanceZ));
+      entry.moves.push(mvFeed(x0, ys[0]!, prevZ));
+      entry.moves.push(mvFeed(x0, ys[0]!, levelZ));
+      // Boustrophedon raster at the level: rows
+      // inset one tool radius from every wall,
+      // connectors at the row ends.
+      for (let row = 0; row < ys.length; row++) {
+        const y = ys[row]!;
+        if (row > 0) {
+          entry.moves.push(mvFeed(row % 2 === 1 ? x1 : x0, y, levelZ));
+        }
+        entry.moves.push(mvFeed(row % 2 === 0 ? x1 : x0, y, levelZ));
+      }
+      const lastY = ys[ys.length - 1]!;
+      const lastX = (ys.length - 1) % 2 === 0 ? x1 : x0;
+      entry.moves.push(mvRapid(lastX, lastY, clearanceZ));
+    }
+    entries.push(entry);
+  }
+  return entries;
+}
+
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[], ctx?: ChamferCollisionCtx): ToolpathEntry[] {
   assertToolMagnitude(tool, true);
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
@@ -3396,6 +3539,17 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   if ((layer.est as { spiralfinish?: unknown } | undefined)
         ?.spiralfinish !== undefined) {
     return buildSpiralFinish(
+      layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
+  }
+  // Flatland finish (v428flatlandfinish): measured
+  // terraced-flat raster replaces generic pocket
+  // clearing on this layer, recorded ball-nose/
+  // endmill only. Dispatched before the wrong-
+  // operation guard like spiralfinish: a recorded
+  // ball-nose flies only this validated layer.
+  if ((layer.est as { flatlandfinish?: unknown } | undefined)
+        ?.flatlandfinish !== undefined) {
+    return buildFlatlandFinish(
       layer, plan, tool, clearanceZ, loops, zTop, zBotBase, ctx);
   }
   refuseWrongOpPocketProfile(tool, "pocket");

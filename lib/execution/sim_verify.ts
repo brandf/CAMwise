@@ -1770,6 +1770,78 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "pocket" && (jl.flatlandfinish_hostile || jl.flatlandfinish)) {
+          // Flatland finish (v428flatlandfinish):
+          // hostile record / wrong tool / moves
+          // outside a flat (walls not excluded), below
+          // the floor, or raster travel not matching
+          // the record fail by name; the pocket void
+          // declaration below is the pocket volume.
+          const rec = jl.flatlandfinish;
+          if (jl.flatlandfinish_hostile || !rec) {
+            fail("flatlandfinish_record_missing",
+              `flatlandfinish layer ${jl.layer}: ${jl.flatlandfinish_hostile ?? "no usable est.flatlandfinish record"} — refusing to declare a guessed finish; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            const wantKind = rec.tool_kind === "endmill" ? "flat" : "ball-nose";
+            if (!tool || tool.kind !== wantKind ||
+                Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("flatlandfinish_tool_mismatch",
+                `layer ${jl.layer} flatlandfinish record names a ${rec.tool_kind} dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching tool"} — the verifier checks the recorded tool, never a substituted tool`);
+            } else {
+              let bad = "";
+              let feedCount = 0;
+              let travel = 0;
+              const rt = rec.tool_dia_mm / 2;
+              for (const e of entries) {
+                let prev: { x: number; y: number; z: number } | null = null;
+                for (const m of e.moves) {
+                  const p = (m as { end?: { x: number; y: number; z: number } }).end ??
+                    (m as unknown as { x: number; y: number; z: number });
+                  if (m.t === "feed" || m.t === "arc") {
+                    feedCount++;
+                    if (p.z < floor - 0.05) {
+                      bad = `move z ${p.z} below flat floor ${floor}`;
+                      break;
+                    }
+                    if (p.z <= floor + rec.depth_mm + 0.05 &&
+                        !rec.flats_mm.some((r) =>
+                          p.x >= r[0] + rt - 0.05 &&
+                          p.x <= r[2] - rt + 0.05 &&
+                          p.y >= r[1] + rt - 0.05 &&
+                          p.y <= r[3] - rt + 0.05)) {
+                      bad = `move (${p.x},${p.y},${p.z}) outside the flat wall exclusion (tool centre inset ${rt} mm, steep walls excluded)`;
+                      break;
+                    }
+                    if (prev) {
+                      travel += Math.hypot(p.x - prev.x, p.y - prev.y);
+                    }
+                    prev = p;
+                  } else {
+                    prev = null;
+                  }
+                }
+                if (bad) break;
+              }
+              if (!bad && feedCount < rec.flats_mm.length * rec.level_count * 10) {
+                bad = `${feedCount} feed moves for ${rec.flats_mm.length} flats x ${rec.level_count} levels`;
+              }
+              if (!bad && Math.abs(travel - rec.total_length_mm) >
+                    Math.max(5, rec.total_length_mm * 0.03)) {
+                bad = `raster travel ${travel.toFixed(2)} mm != record ` +
+                  `total length ${rec.total_length_mm} mm at stepover ` +
+                  `${rec.stepover_mm} mm`;
+              }
+              if (bad) {
+                fail("flatlandfinish_moves_mismatch",
+                  `layer ${jl.layer} flatland finish moves do not match the record: ${bad} — re-plan from the STEP`);
+              } else {
+                res.note = `flatlandfinish: terraced flat depth ${rec.depth_mm} of Z levels ${rec.z_levels_mm.join("/")}, ${rec.raster_rows} rows at stepover ${rec.stepover_mm} mm, cusp ${rec.scallop_mm} mm vs clearing cusp ${rec.clearing_scallop_mm} mm, wall exclusion ${rec.wall_exclusion_mm} mm steep-wall passes ${rec.steep_wall_passes}, recorded ${rec.tool_kind} declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "profile" && (jl.leadinout_hostile || jl.leadinout)) {
           // Profile lead-in/out (v428leadinout): hostile
           // record / wrong tool / missing tangent arcs
@@ -1940,12 +2012,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
           const stride = Math.max(1, Math.ceil(cand.length / 2000));
-          // Spiral finish (v428spiralfinish): a recorded
-          // ball-nose leaves the measured scallop above
+          // Spiral/flatland finish (v428spiralfinish /
+          // v428flatlandfinish): a recorded ball-nose
+          // leaves the measured scallop/cusp above
           // the floor between passes — probes expect
           // floor + scallop, never the flat floor.
           const probeTol = tol + (jl.spiralfinish?.tool_kind === "ball-nose"
-            ? jl.spiralfinish.scallop_mm : 0);
+            ? jl.spiralfinish.scallop_mm
+            : jl.flatlandfinish?.tool_kind === "ball-nose"
+              ? jl.flatlandfinish.scallop_mm : 0);
           for (let k = 0; k < cand.length; k += stride) {
             const p = cand[k];
             const h = heightAt(grid, p.x, p.y);

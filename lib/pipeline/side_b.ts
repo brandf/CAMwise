@@ -1100,7 +1100,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
         }
         const base =
           f.type === "pocket"
-            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : f.spiralfinish ? "SPIRALFINISH" : "POCKET"}_D${fmt(f.depth_mm)}`
+            ? `${part.name}__SIDE_B_${f.trochoidalslot ? "TROCHOIDALSLOT" : f.rampentry ? "RAMPENTRY" : f.spiralfinish ? "SPIRALFINISH" : f.flatlandfinish ? "FLATLANDFINISH" : "POCKET"}_D${fmt(f.depth_mm)}`
             : `${part.name}__SIDE_B_${f.peckdrill ? "PECKDRILL" : f.helicalbore ? "HELICALBORE" : "DRILL"}_D${fmt(f.dia_mm ?? 0)}_D${fmt(f.depth_mm)}` +
               (f.start_depth_mm ? `_START${fmt(f.start_depth_mm)}` : "");
         flown.push({
@@ -5041,6 +5041,7 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
           ...(f.trochoidalslot ? { trochoidalslot: f.trochoidalslot } : {}),
           ...(f.rampentry ? { rampentry: f.rampentry } : {}),
           ...(f.spiralfinish ? { spiralfinish: f.spiralfinish } : {}),
+          ...(f.flatlandfinish ? { flatlandfinish: f.flatlandfinish } : {}),
         },
         side: "bottom",
         footprint_mm: f.footprint_mm,
@@ -5274,6 +5275,57 @@ export function synthesizeSideB(job: Job, plans: Plan[]): boolean {
               `scallop ${rec.scallop_mm} mm, reversals ` +
               `${rec.spiral_reversals} vs raster ${rec.raster_reversals}, ` +
               `recorded ${rec.tool_kind} dia ${rec.tool_dia_mm} mm, ` +
+              `before the side-B profile`,
+            side: "B",
+          });
+          continue;
+        }
+        // Flatland finish (v428flatlandfinish): the recorded
+        // ball-nose/endmill flies the measured terraced-flat raster
+        // side-B — never generic pocket/cavity split or
+        // another tool substituted.
+        if (f.flatlandfinish) {
+          const rec = f.flatlandfinish;
+          let tool = plan.tools.find((tool2) =>
+            tool2.kind === rec.tool_kind &&
+            Math.abs(tool2.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            const ref = plan.tools
+              .filter((tool2) => tool2.kind === "endmill")
+              .sort((a, b) => b.dia_mm - a.dia_mm)[0];
+            if (!ref) continue;
+            const scale = rec.tool_dia_mm / ref.dia_mm;
+            tool = {
+              ...ref,
+              id: `${rec.tool_kind === "ball-nose" ? "BN" : "EM"}${rec.tool_dia_mm.toFixed(2)}`,
+              name: `${rec.tool_kind === "ball-nose" ? "BN" : "EM"}${rec.tool_dia_mm.toFixed(2)}`,
+              kind: rec.tool_kind,
+              dia_mm: rec.tool_dia_mm,
+              stepover_mm: ref.stepover_mm * scale,
+              stepdown_mm: ref.stepdown_mm * scale,
+            };
+            plan.tools.push(tool);
+          }
+          added.push({
+            layer: x.layerName,
+            operation: "pocket",
+            kind: "endmill",
+            tool_id: tool.id,
+            seconds: Math.round(
+              rec.total_length_mm / Math.max(tool.feed_mm_s, 0.1) * 10) / 10,
+            allowance_mm: 0,
+            overcut_mm_per_side: 0,
+            tabs: null,
+            note:
+              `flatlandfinish side-B flatland finish in the ` +
+              `flipped frame, depth ${fmt(f.depth_mm)} from the former ` +
+              `bottom face — terraced Z levels ` +
+              `${rec.z_levels_mm.join("/")} mm, ${rec.raster_rows} ` +
+              `rows at stepover ${rec.stepover_mm} mm, cusp ` +
+              `${rec.scallop_mm} mm vs clearing cusp ` +
+              `${rec.clearing_scallop_mm} mm, wall exclusion ` +
+              `${rec.wall_exclusion_mm} mm, recorded ` +
+              `${rec.tool_kind} dia ${rec.tool_dia_mm} mm, ` +
               `before the side-B profile`,
             side: "B",
           });

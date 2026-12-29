@@ -322,6 +322,7 @@ const TRACKED: Record<string, number> = {
   "lib/pipeline/ramp_entry.test.ts": 1,
   "lib/pipeline/shelf_pin.test.ts": 1,
   "lib/pipeline/spiral_finish.test.ts": 1,
+  "lib/pipeline/flatland_finish.test.ts": 1,
   "lib/pipeline/tenon_edge.test.ts": 1,
   "lib/pipeline/trochoidal_slot.test.ts": 1,
   "lib/pipeline/vent_slot.test.ts": 1,

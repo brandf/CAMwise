@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", 
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -816,6 +816,7 @@ const HELICALBORE_KEYS = new Set(["fly", "dia_mm", "pitch_mm"]);
 const TROCHOIDALSLOT_KEYS = new Set(["fly", "dia_mm", "pitch_mm", "stepdown_mm"]);
 const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "stepover_mm"]);
 const SPIRALFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
+const FLATLANDFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
@@ -2232,6 +2233,45 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "flatlandfinish") {
+      // Flatland finish fly (v428flatlandfinish):
+      // opt-in only, sibling of spiralfinish. false = off; an
+      // object must name fly true/false; a config
+      // finishing tool names dia_mm + tool_kind
+      // (endmill/ball-nose), the finish names
+      // stepover_mm / stepdown_mm (tool data never
+      // invented). Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: flatlandfinish_invalid: 'flatlandfinish' must be false or an object {fly, dia_mm?, tool_kind?, stepover_mm?, stepdown_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, FLATLANDFINISH_KEYS, new Set(["fly"]), `${where}: flatlandfinish`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: flatlandfinish_fly_invalid: 'flatlandfinish.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        if ("tool_kind" in value &&
+            value["tool_kind"] !== "endmill" &&
+            value["tool_kind"] !== "ball-nose") {
+          configFail(
+            `${where}: flatlandfinish_tool_invalid: 'flatlandfinish.tool_kind' must be "endmill" or "ball-nose" (the recorded finishing tool), got ${JSON.stringify(value["tool_kind"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "stepover_mm", "stepdown_mm"] as const) {
+          if (k in value) {
+            const tv = value[k];
+            if (!isNum(tv) || tv <= 0 || tv > 1000) {
+              configFail(
+                `${where}: flatlandfinish_tool_invalid: 'flatlandfinish.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "finishing tool diameter" : k === "stepover_mm" ? "finishing stepover" : "stepdown"}), got ${JSON.stringify(tv)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "leadinout") {
       // Profile lead-in/out fly (v428leadinout):
       // opt-in only, sibling of trochoidalslot. false
@@ -3514,6 +3554,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["spiralfinish"] !== undefined) {
     config.spiralfinish = validated["spiralfinish"] as RunConfig["spiralfinish"];
   }
+  if (validated["flatlandfinish"] !== undefined) {
+    config.flatlandfinish = validated["flatlandfinish"] as RunConfig["flatlandfinish"];
+  }
   if (validated["leadinout"] !== undefined) {
     config.leadinout = validated["leadinout"] as RunConfig["leadinout"];
   }
@@ -4280,6 +4323,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.spiralfinish.fly
   ) {
     base.spiralfinish_fly = { ...prefs.spiralfinish };
+  }
+  // Flatland finish fly (v428flatlandfinish):
+  // same opt-in resolution as spiralfinish — config file
+  // wins over preferences, absent carries no key.
+  const fileFlatlandfinish = file?.flatlandfinish;
+  if (fileFlatlandfinish !== undefined) {
+    if (fileFlatlandfinish !== false && fileFlatlandfinish.fly) {
+      base.flatlandfinish_fly = { ...fileFlatlandfinish };
+    }
+  } else if (
+    prefs?.flatlandfinish !== undefined &&
+    prefs.flatlandfinish !== false &&
+    prefs.flatlandfinish.fly
+  ) {
+    base.flatlandfinish_fly = { ...prefs.flatlandfinish };
   }
   // Profile lead-in/out fly (v428leadinout): same
   // opt-in resolution as trochoidalslot — config

@@ -55,6 +55,7 @@ import type { HelicalBoreRecord } from "./helical_bore.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { RampEntryRecord } from "./ramp_entry.ts";
 import type { SpiralFinishRecord } from "./spiral_finish.ts";
+import type { FlatlandFinishRecord } from "./flatland_finish.ts";
 import type { LeadInOutRecord } from "./lead_in_out.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
@@ -182,6 +183,15 @@ export interface BottomFeature {
    * measured spiral. Absent elsewhere (generic
    * bottom pocket byte-identical). */
   spiralfinish?: SpiralFinishRecord;
+  /** Flatland finish (v428flatlandfinish): present
+   * only on a bottom pocket the opt-in classifier
+   * measured as one of >= 2 terraced flat levels
+   * with a recorded ball-nose/endmill + stepover —
+   * the side-B layer carries it in
+   * est.flatlandfinish and flies the measured
+   * raster. Absent elsewhere (generic bottom
+   * pocket byte-identical). */
+  flatlandfinish?: FlatlandFinishRecord;
 }
 
 /** A bottom pocket floor outline (v428sidebnonrect):
@@ -3168,6 +3178,15 @@ export interface LayerEstimate {
    * (never invented, no substitution). Absent
    * elsewhere. */
   spiralfinish?: SpiralFinishRecord;
+  /** Flatland finish (v428flatlandfinish): present
+   * only on a FLATLANDFINISH pocket layer the
+   * opt-in classifier emitted (or a side-B bottom
+   * pocket layer) — measured terraced flats/Z
+   * levels/area, finish stepover vs clearing cusp,
+   * wall exclusion, and recorded config/crib
+   * ball-nose or endmill (never invented, no
+   * substitution). Absent elsewhere. */
+  flatlandfinish?: FlatlandFinishRecord;
   /** Profile lead-in/out (v428leadinout): present
    * only on a PROFILE_THRU profile layer the opt-in
    * classifier measured — start point on the longest

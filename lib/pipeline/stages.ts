@@ -2539,6 +2539,22 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
               }),
             };
           }
+          if (f.flatlandfinish !== undefined) {
+            // Flatland finish flat rects
+            // (v428flatlandfinish) move with the
+            // census footprint.
+            f.flatlandfinish = {
+              ...f.flatlandfinish,
+              flats_mm: f.flatlandfinish.flats_mm.map(([x0, y0, x1, y1]) => {
+                const [ax, ay] = pt(x0, y0);
+                const [bx, by] = pt(x1, y1);
+                return [
+                  pyRound(Math.min(ax, bx), 3), pyRound(Math.min(ay, by), 3),
+                  pyRound(Math.max(ax, bx), 3), pyRound(Math.max(ay, by), 3),
+                ] as [number, number, number, number];
+              }),
+            };
+          }
           if (f.outline_mm !== undefined) {
             const move = (poly: [number, number][]): [number, number][] =>
               poly.map(([x, y]) => {
@@ -3290,6 +3306,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                   return [
                     pyRound(mx, 3) + 0,
                     pyRound(my, 3) + 0,
+                  ];
+                }),
+              } as never,
+            };
+          }
+        }
+        if (L.est.flatlandfinish !== undefined) {
+          const fr = L.est.flatlandfinish as unknown as Record<string, unknown>;
+          const flats = fr.flats_mm;
+          const finiteRect = (v: unknown): v is [number, number, number, number] =>
+            Array.isArray(v) && v.length === 4 &&
+            v.every((n) => Number.isFinite(n));
+          if (Array.isArray(flats) && flats.length >= 1 &&
+              flats.every(finiteRect)) {
+            L.est = {
+              ...L.est,
+              flatlandfinish: {
+                ...fr,
+                flats_mm: flats.map(([x0, y0, x1, y1]: [number, number, number, number]) => {
+                  const [ax, ay] = pt(x0, y0);
+                  const [bx, by] = pt(x1, y1);
+                  return [
+                    pyRound(Math.min(ax, bx), 3) + 0,
+                    pyRound(Math.min(ay, by), 3) + 0,
+                    pyRound(Math.max(ax, bx), 3) + 0,
+                    pyRound(Math.max(ay, by), 3) + 0,
                   ];
                 }),
               } as never,

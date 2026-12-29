@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, 
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -4064,6 +4064,21 @@ function estSpiralFinish(
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const feedMm = rec.total_length_mm;
   const rapidMm = rec.centres_mm.length * rec.level_count *
+    (2 * clearanceGapMm(layer, st) + rec.depth_mm);
+  return feedMm / feed + rapidMm / RAPID_MM_S;
+}
+
+/** Flatland finish (v428flatlandfinish), as
+ * generated: per level the fine-stepover raster
+ * over the layer's flats at feed; rapids between
+ * levels/flats at clearance. */
+function estFlatlandFinish(
+  layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
+): number {
+  const rec = layer.est.flatlandfinish!;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const feedMm = rec.total_length_mm;
+  const rapidMm = rec.flats_mm.length * rec.level_count *
     (2 * clearanceGapMm(layer, st) + rec.depth_mm);
   return feedMm / feed + rapidMm / RAPID_MM_S;
 }
@@ -29451,6 +29466,25 @@ export function planTools(
     }
   }
 
+  // Flatland finish layers (v428flatlandfinish):
+  // the measured terraced flats + recorded
+  // ball-nose/endmill are part of the design — a
+  // pocket layer naming a hostile record is
+  // unplannable, refused by name, never generic-
+  // pocketed or adaptive-cleared instead
+  // (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "pocket" || L.est.flatlandfinish === undefined) continue;
+    const checked = validateFlatlandFinishRecord(L.est.flatlandfinish);
+    if ("error" in checked) {
+      return { plans: [], error: `flatlandfinish layer ${L.layer} names no usable flatlandfinish record (${checked.error}) — the measured flats and recorded finishing tool are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `flatlandfinish layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Profile lead-in/out layers (v428leadinout): the
   // measured profile + recorded endmill are part of
   // the design — a profile layer naming a hostile
@@ -29965,6 +29999,20 @@ export function planTools(
       emSizes.push(rec.tool_dia_mm);
     }
   }
+  // Flatland finish (v428flatlandfinish): the
+  // recorded endmill dia joins the candidate sizes
+  // (only when a flatlandfinish endmill layer
+  // exists — default plans unchanged); a recorded
+  // ball-nose is built directly in the pocket
+  // branch below and never joins the endmill
+  // candidate set.
+  for (const L of layers) {
+    const rec = L.operation === "pocket" ? L.est.flatlandfinish : undefined;
+    if (rec && rec.tool_kind === "endmill" &&
+        !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
   const emTools = new Map(emSizes.map((d) => [d, makeEndmill(d, st)]));
   const holeDias = [...new Set(
     layers
@@ -30352,6 +30400,41 @@ export function planTools(
             `${rec.tool_dia_mm} mm`,
             estMemo(`spiralfinish|${li}|${tool.id}`,
               () => estSpiralFinish(L, tool, st))));
+        } else if (op === "pocket" && L.est.flatlandfinish !== undefined) {
+          // Flatland finish (v428flatlandfinish): the
+          // recorded ball-nose/endmill flies the
+          // measured terraced-flat raster in every
+          // plan — never generic pocket clearing,
+          // adaptive morph, a finish/rest pair, or
+          // another tool substituted. A candidate set
+          // without the recorded endmill dia dies; a
+          // recorded ball-nose is built at its
+          // recorded dia.
+          const rec = L.est.flatlandfinish;
+          const tool = rec.tool_kind === "ball-nose"
+            ? makeBallNosePlanTool(rec.tool_dia_mm, st)
+            : [...emSet]
+              .map((d) => emTools.get(d)!)
+              .find((tool2) => Math.abs(tool2.dia_mm - rec.tool_dia_mm) < 1e-9);
+          if (!tool) {
+            ok = false;
+            break;
+          }
+          assigned.push(entry(tool, "rough",
+            `flatlandfinish flatland finish: terraced flat depth ` +
+            `${rec.depth_mm} mm of Z levels ` +
+            `${rec.z_levels_mm.join("/")} mm, ${rec.raster_rows} ` +
+            `raster rows at stepover ${rec.stepover_mm} mm over ` +
+            `flat area ${rec.flat_area_mm2} mm2, cusp ` +
+            `${rec.scallop_mm} mm vs clearing cusp ` +
+            `${rec.clearing_scallop_mm} mm at clearing stepover ` +
+            `${rec.clearing_stepover_mm} mm, wall exclusion ` +
+            `${rec.wall_exclusion_mm} mm steep-wall passes ` +
+            `${rec.steep_wall_passes}, ${rec.level_count} levels ` +
+            `at stepdown ${rec.actual_stepdown_mm} mm, recorded ` +
+            `${rec.tool_kind} dia ${rec.tool_dia_mm} mm`,
+            estMemo(`flatlandfinish|${li}|${tool.id}`,
+              () => estFlatlandFinish(L, tool, st))));
         } else if (op === "pocket") {
           // B3: no standard endmill admits this pocket — record
           // the skip and move on; it never kills a candidate.
@@ -31791,7 +31874,8 @@ export function planTools(
             ...(st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
               e._L.est.rampentry === undefined &&
-              e._L.est.spiralfinish === undefined
+              e._L.est.spiralfinish === undefined &&
+              e._L.est.flatlandfinish === undefined
               ? {
                   clearing: "adaptive" as const,
                   ...(st.adaptive_engagement_mm != null
@@ -31809,7 +31893,8 @@ export function planTools(
             note: (st.adaptive_clearing && e.operation === "pocket" && e.kind !== "finish" &&
               e._L.est.trochoidalslot === undefined &&
               e._L.est.rampentry === undefined &&
-              e._L.est.spiralfinish === undefined
+              e._L.est.spiralfinish === undefined &&
+              e._L.est.flatlandfinish === undefined
               ? `${e.note}; adaptive clearing (engagement ${st.adaptive_engagement_mm != null ? `${pyFormatG(st.adaptive_engagement_mm, 6)} mm` : "stepover"})`
               : e.note) +
               (restNaming.has(e) ? `; ${restNaming.get(e)!.detail}` : ""),

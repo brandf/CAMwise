@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateHelicalBoreRecord, helicalboreRevolutions, helicalboreClearingRadii, HELICALBORE_MIN_LAND_MM, HELICALBORE_MIN_DIA_MM, HELICALBORE_MAX_DIA_MM, HELICALBORE_MIN_DEPTH_MM, HELICALBORE_MAX_DEPTH_MM, HELICALBORE_MIN_RATIO, HELICALBORE_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, validateSpiralFinishRecord, spiralfinishLevels, spiralfinishSpiralLengthMm, spiralfinishScallopMm, spiralfinishRasterRows, spiralfinishRasterLengthMm, SPIRALFINISH_MIN_LAND_MM, SPIRALFINISH_MIN_DIA_RATIO, SPIRALFINISH_MAX_DIA_RATIO, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, HelicalboreFlyConfig, HelicalBoreRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, SpiralfinishFlyConfig, SpiralFinishRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateHelicalBoreRecord, helicalboreRevolutions, helicalboreClearingRadii, HELICALBORE_MIN_LAND_MM, HELICALBORE_MIN_DIA_MM, HELICALBORE_MAX_DIA_MM, HELICALBORE_MIN_DEPTH_MM, HELICALBORE_MAX_DEPTH_MM, HELICALBORE_MIN_RATIO, HELICALBORE_MAX_RATIO, validateTrochoidalSlotRecord, validateLeadInOutRecord, leadinoutProjectionMm, LEADINOUT_MIN_EDGE_MM, LEADINOUT_MIN_LAND_MM, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, validateRampEntryRecord, rampentryLevels, rampentryRingInsets, rampentryRingPerimeter, RAMPENTRY_MIN_LAND_MM, RAMPENTRY_MAX_ASPECT, RAMPENTRY_MIN_WIDTH_RATIO, RAMPENTRY_MAX_WIDTH_RATIO, RAMPENTRY_MIN_ANGLE_DEG, RAMPENTRY_MAX_ANGLE_DEG, validateSpiralFinishRecord, spiralfinishLevels, spiralfinishSpiralLengthMm, spiralfinishScallopMm, spiralfinishRasterRows, spiralfinishRasterLengthMm, SPIRALFINISH_MIN_LAND_MM, SPIRALFINISH_MIN_DIA_RATIO, SPIRALFINISH_MAX_DIA_RATIO, validateFlatlandFinishRecord, flatlandfinishLevels, flatlandfinishScallopMm, flatlandfinishRasterRows, flatlandfinishRasterLengthMm, flatlandfinishCornerResidualAreaMm2, FLATLANDFINISH_MIN_LAND_MM, FLATLANDFINISH_MIN_WIDTH_RATIO, FLATLANDFINISH_MAX_WIDTH_RATIO, FLATLANDFINISH_CLEARING_FRACTION, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, HelicalboreFlyConfig, HelicalBoreRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, LeadinoutFlyConfig, LeadInOutRecord, RampentryFlyConfig, RampEntryRecord, SpiralfinishFlyConfig, SpiralFinishRecord, FlatlandfinishFlyConfig, FlatlandFinishRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -420,6 +420,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config spiralfinish in classifySolids. */
   spiralfinishFly?: SpiralfinishFlyConfig | null;
+  /** Flatland finish fly (v428flatlandfinish): the
+   * opt-in config when fly=true, null/absent = off
+   * and classification byte-identical. Resolved
+   * from config flatlandfinish in classifySolids. */
+  flatlandfinishFly?: FlatlandfinishFlyConfig | null;
   /** Profile lead-in/out fly (v428leadinout): the
    * opt-in config when fly=true, null/absent = off
    * and classification byte-identical. Resolved
@@ -3229,6 +3234,48 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         };
       } else {
         delete e0.spiralfinish;
+      }
+    } else if (k === "flatlandfinish") {
+      // Flatland finish (v428flatlandfinish):
+      // same-name (same-depth) flats merge into one
+      // layer — flat rects concatenate, area/rows/
+      // raster/corner residual follow the merged
+      // flats, tightest edge land governs; a side
+      // without a record (or a different measured
+      // depth/tool/levels) drops it (never
+      // subset-flown).
+      const cur = e0.flatlandfinish;
+      const inc = v as FlatlandFinishRecord | undefined;
+      if (cur && inc &&
+          cur.depth_mm === inc.depth_mm &&
+          JSON.stringify(cur.z_levels_mm) ===
+            JSON.stringify(inc.z_levels_mm) &&
+          cur.tool_kind === inc.tool_kind &&
+          cur.tool_dia_mm === inc.tool_dia_mm &&
+          cur.stepover_mm === inc.stepover_mm &&
+          cur.level_count === inc.level_count) {
+        const flats = [...cur.flats_mm, ...inc.flats_mm];
+        const raster = flatlandfinishRasterLengthMm(
+          flats, cur.tool_dia_mm, cur.stepover_mm);
+        e0.flatlandfinish = {
+          ...cur,
+          flats_mm: flats,
+          flat_area_mm2: Math.round(flats.reduce(
+            (sum, f) => sum + (f[2] - f[0]) * (f[3] - f[1]), 0) * 1000) / 1000,
+          raster_rows: flatlandfinishRasterRows(
+            flats, cur.tool_dia_mm, cur.stepover_mm),
+          raster_length_mm: Math.round(raster * 1000) / 1000,
+          total_length_mm: Math.round(
+            cur.level_count * raster * 1000) / 1000,
+          clearing_rows: flatlandfinishRasterRows(
+            flats, cur.tool_dia_mm, cur.clearing_stepover_mm),
+          corner_residual_area_mm2: Math.round(
+            flatlandfinishCornerResidualAreaMm2(
+              flats.length, cur.tool_dia_mm) * 1000) / 1000,
+          edge_land_mm: Math.min(cur.edge_land_mm, inc.edge_land_mm),
+        };
+      } else {
+        delete e0.flatlandfinish;
       }
     } else if (k === "leadinout") {
       // Profile lead-in/out (v428leadinout): a merged
@@ -43852,11 +43899,412 @@ async function classifySolid(
     }
   }
 
+  // Flatland finish (v428flatlandfinish): opt-in
+  // only (config flatlandfinish.fly=true; default
+  // off byte-identical generic pockets). Terraced
+  // rectangular flats at >= 2 distinct Z levels fly
+  // a fine-stepover raster on the flats only (tool
+  // centre inset one tool radius from every wall,
+  // steep-wall passes 0) per stepdown level before
+  // profile, one layer per depth, with a recorded
+  // ball-nose or endmill. Cusp vs the 40%-dia
+  // clearing stepover measured. Spiralfinish
+  // (circular), waterline (steep walls), flowline
+  // (trough), rampentry (single-depth entry+rings)
+  // and trochoidal slots never double-fly these
+  // layers. Single-level / nested-overlapping /
+  // rounded / circular / shallow-deep / neighbour
+  // or profile-edge land / tool too large or small
+  // / stepover or stepdown out of territory refuse
+  // by name binding + remedy and the generic pocket
+  // stands (refusal suppressed when another opt-in
+  // claims the pocket). Bottom flats census side-B.
+  const flatlandRemedy =
+    "remedy: record a ball-nose or endmill fitting every flat " +
+    "(config flatlandfinish.dia_mm + tool_kind, or a ball-nose/" +
+    "endmill in the tool crib — tool data never invented, no " +
+    "silent substitution), record stepover_mm in dia/8..dia/2 " +
+    "and stepdown_mm in dia/8..dia, remodel as terraced " +
+    "rectangular flats at distinct Z levels with surviving " +
+    "land, move the pocket/feature, or hand-cut / " +
+    "generic-pocket the pocket";
+  interface FlatlandCand {
+    rect: [number, number, number, number];
+    depth: number;
+    rectangular: boolean;
+    circular: boolean;
+    innerCount: number;
+  }
+  type FlatlandOutcome =
+    | { record: FlatlandFinishRecord; source: string }
+    | { refusal: string };
+  const flatlandGroup = (
+    cands: FlatlandCand[], edge: "top" | "bottom",
+  ): Map<number, FlatlandOutcome> => {
+    const out = new Map<number, FlatlandOutcome>();
+    const cfg = opts.flatlandfinishFly;
+    if (!cfg?.fly || cands.length === 0) return out;
+    const refuse = (i: number, why: string) => {
+      const c = cands[i]!;
+      out.set(i, {
+        refusal:
+          `flatlandfinish_not_flown: flat ` +
+          `${fmt(c.rect[2] - c.rect[0])}x${fmt(c.rect[3] - c.rect[1])} ` +
+          `depth ${fmt(c.depth)} at (${fmt(c.rect[0])},` +
+          `${fmt(c.rect[1])})..(${fmt(c.rect[2])},${fmt(c.rect[3])}) ` +
+          `not flown — ${why}; generic pocket stands; ` +
+          `${flatlandRemedy}`,
+      });
+    };
+    // Per-candidate eligibility (geometry/land).
+    const eligible: number[] = [];
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i]!;
+      const dx = c.rect[2] - c.rect[0];
+      const dy = c.rect[3] - c.rect[1];
+      const minSide = Math.min(dx, dy);
+      const maxSide = Math.max(dx, dy);
+      if (c.circular) {
+        refuse(i,
+          `ambiguous circular pocket outline — flatland finishing ` +
+          `is measured on rectangular terraced flats only ` +
+          `(circular floors are spiralfinish territory)`);
+        continue;
+      }
+      if (!c.rectangular || c.innerCount > 0) {
+        refuse(i,
+          `ambiguous pocket outline (rounded/non-rectangular ` +
+          `corners${c.innerCount > 0
+            ? " or island/nested inner wire — overlapping " +
+              "nested flats are ambiguous"
+            : ""}) — flatland finishing is measured on ` +
+          `rectangular flats only`);
+        continue;
+      }
+      if (!(c.depth >= 1 && c.depth <= 60)) {
+        refuse(i,
+          `${c.depth < 1 ? "shallow" : "deep"} flat depth ` +
+          `${fmt(c.depth)} mm outside territory 1..60`);
+        continue;
+      }
+      if (!(minSide >= 8 && minSide <= 220 && maxSide <= 220)) {
+        refuse(i,
+          `flat ${fmt(maxSide)}x${fmt(minSide)} mm outside ` +
+          `territory min side 8..220, max side <= 220`);
+        continue;
+      }
+      if (maxSide / minSide > 3) {
+        refuse(i,
+          `slot aspect ${(maxSide / minSide).toFixed(2)} above ` +
+          `flatlandfinish territory <= 3 (trochoidal slot ` +
+          `territory, never double-flown)`);
+        continue;
+      }
+      const edgeLand = Math.min(
+        c.rect[0] - bb.xmin, bb.xmax - c.rect[2],
+        c.rect[1] - bb.ymin, bb.ymax - c.rect[3]);
+      if (edgeLand < FLATLANDFINISH_MIN_LAND_MM) {
+        refuse(i,
+          `profile-edge land ${edgeLand.toFixed(2)} mm below ` +
+          `${FLATLANDFINISH_MIN_LAND_MM} mm clearance`);
+        continue;
+      }
+      let neighbour = false;
+      for (const h of holes) {
+        const nx = Math.max(c.rect[0], Math.min(h.cx, c.rect[2]));
+        const ny = Math.max(c.rect[1], Math.min(h.cy, c.rect[3]));
+        const gap = Math.hypot(h.cx - nx, h.cy - ny) - h.dia / 2;
+        const inside = h.cx > c.rect[0] && h.cx < c.rect[2] &&
+          h.cy > c.rect[1] && h.cy < c.rect[3];
+        if (inside || gap < 2 * FLATLANDFINISH_MIN_LAND_MM) {
+          refuse(i,
+            `neighbour hole dia ${fmt(h.dia)} at (${fmt(h.cx)},` +
+            `${fmt(h.cy)}) leaves land ${gap.toFixed(2)} mm — ` +
+            `ambiguous flat wall, flatland breakout unmeasured`);
+          neighbour = true;
+          break;
+        }
+      }
+      if (neighbour) continue;
+      eligible.push(i);
+    }
+    // Overlapping eligible flats are ambiguous
+    // (nested terraces are never subset-flown).
+    const overlapped = new Set<number>();
+    for (const i of eligible) {
+      for (const j of eligible) {
+        if (j <= i) continue;
+        const a = cands[i]!.rect;
+        const b = cands[j]!.rect;
+        if (a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 &&
+            a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01) {
+          overlapped.add(i);
+          overlapped.add(j);
+        }
+      }
+    }
+    for (const i of overlapped) {
+      refuse(i,
+        `nested/overlapping flats — the flat overlaps another ` +
+        `flat in plan, so its finished area is ambiguous`);
+    }
+    let live = eligible.filter((i) => !overlapped.has(i));
+    if (live.length === 0) return out;
+    // Recorded tool: config dia, or largest crib
+    // ball-nose/endmill fitting every live flat.
+    const fitsFlat = (dia: number, i: number): boolean => {
+      const c = cands[i]!;
+      const minSide = Math.min(
+        c.rect[2] - c.rect[0], c.rect[3] - c.rect[1]);
+      const ratio = minSide / dia;
+      if (!(ratio >= FLATLANDFINISH_MIN_WIDTH_RATIO &&
+            ratio <= FLATLANDFINISH_MAX_WIDTH_RATIO)) return false;
+      const so = cfg.stepover_mm ?? dia / 4;
+      if (!(so >= dia / 8 && so <= dia / 2)) return false;
+      const sd = cfg.stepdown_mm ?? dia / 2;
+      return sd >= dia / 8 && sd <= dia;
+    };
+    let dia: number;
+    let toolKind: "endmill" | "ball-nose";
+    let source: string;
+    if (cfg.dia_mm !== undefined) {
+      dia = cfg.dia_mm;
+      toolKind = cfg.tool_kind ?? "endmill";
+      source = "config flatlandfinish.dia_mm";
+      const stepover0 = cfg.stepover_mm ?? dia / 4;
+      if (!(stepover0 >= dia / 8 - 0.01 &&
+            stepover0 <= dia / 2 + 0.01)) {
+        for (const i of live) {
+          refuse(i,
+            `recorded stepover ${stepover0} mm outside ` +
+            `dia/8..dia/2 (${(dia / 8).toFixed(2)}..${fmt(dia / 2)})`);
+        }
+        return out;
+      }
+      const stepdown0 = cfg.stepdown_mm ?? dia / 2;
+      if (!(stepdown0 >= dia / 8 - 0.01 && stepdown0 <= dia + 0.01)) {
+        for (const i of live) {
+          refuse(i,
+            `recorded stepdown ${stepdown0} mm outside dia/8..dia ` +
+            `(${(dia / 8).toFixed(2)}..${fmt(dia)})`);
+        }
+        return out;
+      }
+      const fitting: number[] = [];
+      for (const i of live) {
+        if (fitsFlat(dia, i)) {
+          fitting.push(i);
+        } else {
+          const c = cands[i]!;
+          const minSide = Math.min(
+            c.rect[2] - c.rect[0], c.rect[3] - c.rect[1]);
+          const ratio = minSide / dia;
+          refuse(i,
+            `recorded tool dia ${dia} mm ` +
+            `${ratio < FLATLANDFINISH_MIN_WIDTH_RATIO
+              ? "too large" : "too small"} for flat min side ` +
+            `${fmt(minSide)} mm: min side/dia ${ratio.toFixed(2)} ` +
+            `outside ${FLATLANDFINISH_MIN_WIDTH_RATIO}..` +
+            `${FLATLANDFINISH_MAX_WIDTH_RATIO} (tool mismatch)`);
+        }
+      }
+      live = fitting;
+    } else {
+      const crib = (opts.toolCrib?.tools ?? [])
+        .filter((tool) =>
+          (tool.kind === "endmill" || tool.kind === "ball-nose") &&
+          (cfg.tool_kind === undefined || tool.kind === cfg.tool_kind) &&
+          live.every((i) => fitsFlat(tool.dia_mm, i)))
+        .sort((a, b) => b.dia_mm - a.dia_mm ||
+          (a.kind === "endmill" ? -1 : 1))[0];
+      if (!crib) {
+        for (const i of live) {
+          refuse(i,
+            `no recorded ball-nose/endmill fitting every terraced ` +
+            `flat in config or tool crib (tool data never invented)`);
+        }
+        return out;
+      }
+      dia = crib.dia_mm;
+      toolKind = crib.kind as "endmill" | "ball-nose";
+      source = `tool crib ${crib.id}`;
+    }
+    if (live.length === 0) return out;
+    // Terraced proof: >= 2 distinct Z levels among
+    // the live flats, else generic/ramp stands.
+    const zLevels = [...new Set(
+      live.map((i) => pyRound(cands[i]!.depth, 3)))].sort((a, b) => a - b);
+    if (zLevels.length < 2) {
+      for (const i of live) {
+        refuse(i,
+          `single Z level ${fmt(zLevels[0]!)} mm — flatland ` +
+          `finishing is measured on terraced flats at distinct ` +
+          `Z levels only`);
+      }
+      return out;
+    }
+    const stepover = cfg.stepover_mm ?? dia / 4;
+    const stepdown = cfg.stepdown_mm ?? dia / 2;
+    const clearingStepover = FLATLANDFINISH_CLEARING_FRACTION * dia;
+    const scallop = flatlandfinishScallopMm(toolKind, dia, stepover);
+    const clearingScallop = flatlandfinishScallopMm(
+      toolKind, dia, clearingStepover);
+    for (const i of live) {
+      const c = cands[i]!;
+      const flat: [number, number, number, number] = [
+        pyRound(c.rect[0], 3), pyRound(c.rect[1], 3),
+        pyRound(c.rect[2], 3), pyRound(c.rect[3], 3),
+      ];
+      const depth = pyRound(c.depth, 3);
+      const levels = flatlandfinishLevels(depth, stepdown);
+      const raster = flatlandfinishRasterLengthMm([flat], dia, stepover);
+      const edgeLand = Math.min(
+        c.rect[0] - bb.xmin, bb.xmax - c.rect[2],
+        c.rect[1] - bb.ymin, bb.ymax - c.rect[3]);
+      const record: FlatlandFinishRecord = {
+        edge,
+        flats_mm: [flat],
+        depth_mm: depth,
+        z_levels_mm: zLevels,
+        tool_kind: toolKind,
+        tool_dia_mm: pyRound(dia, 3),
+        stepover_mm: pyRound(stepover, 3),
+        stepdown_mm: pyRound(stepdown, 3),
+        level_count: levels,
+        actual_stepdown_mm: pyRound(depth / levels, 3),
+        flat_area_mm2: pyRound(
+          (flat[2] - flat[0]) * (flat[3] - flat[1]), 3),
+        raster_rows: flatlandfinishRasterRows([flat], dia, stepover),
+        raster_length_mm: pyRound(raster, 3),
+        total_length_mm: pyRound(levels * raster, 3),
+        clearing_stepover_mm: pyRound(clearingStepover, 3),
+        clearing_rows: flatlandfinishRasterRows(
+          [flat], dia, clearingStepover),
+        scallop_mm: pyRound(scallop, 6),
+        clearing_scallop_mm: pyRound(clearingScallop, 6),
+        cusp_reduction_mm: pyRound(clearingScallop - scallop, 6),
+        wall_exclusion_mm: pyRound(dia / 2, 3),
+        steep_wall_passes: 0,
+        corner_residual_area_mm2: pyRound(
+          flatlandfinishCornerResidualAreaMm2(1, dia), 3),
+        edge_land_mm: pyRound(edgeLand, 3),
+      };
+      const checked = validateFlatlandFinishRecord(record);
+      if ("error" in checked) {
+        refuse(i, checked.error);
+      } else {
+        out.set(i, { record: checked.record, source });
+      }
+    }
+    return out;
+  };
+  const flatlandFlag = (
+    name: string, rec: FlatlandFinishRecord, source: string,
+  ): string =>
+    `flatlandfinish_detected: ${name} ` +
+    `${rec.edge === "bottom" ? "bottom " : ""}` +
+    `terraced flat depth ${fmt(rec.depth_mm)} of Z levels ` +
+    `${rec.z_levels_mm.map((z) => fmt(z)).join("/")} measured — ` +
+    `horizontal flatland finish raster ${rec.raster_rows} rows ` +
+    `at stepover ${fmt(rec.stepover_mm)} mm over flat area ` +
+    `${fmt(rec.flat_area_mm2)} mm2, raster length ` +
+    `${fmt(rec.raster_length_mm)} mm per level, ` +
+    `${rec.level_count} levels at stepdown ` +
+    `${fmt(rec.actual_stepdown_mm)} mm, cusp ` +
+    `${rec.scallop_mm.toFixed(4)} mm vs clearing cusp ` +
+    `${rec.clearing_scallop_mm.toFixed(4)} mm at clearing ` +
+    `stepover ${fmt(rec.clearing_stepover_mm)} mm ` +
+    `(${rec.clearing_rows} rows), wall exclusion ` +
+    `${fmt(rec.wall_exclusion_mm)} mm steep-wall passes ` +
+    `${rec.steep_wall_passes}, recorded ${rec.tool_kind} dia ` +
+    `${fmt(rec.tool_dia_mm)} mm (${source})` +
+    (rec.edge === "bottom"
+      ? "; flies side-B only in a ready flip, never side A"
+      : ", flatland finish before profile");
+  // Top flats: group-measure every top-opening
+  // pocket candidate before the pocket loop, so the
+  // terraced proof sees all Z levels at once.
+  const flatlandTop = new Map<PocketRec, FlatlandOutcome>();
+  if (opts.flatlandfinishFly?.fly) {
+    const candPockets: PocketRec[] = [];
+    const cands: FlatlandCand[] = [];
+    for (const p of pockets) {
+      if (p.suppressed || Math.abs(p.start) >= 0.005 ||
+          p.parent !== null || floorFilletByPocket.has(p) ||
+          !p.poly.length) continue;
+      const xs = p.poly.map((pt) => pt.x);
+      const ys = p.poly.map((pt) => pt.y);
+      const rect: [number, number, number, number] = [
+        Math.min(...xs), Math.min(...ys),
+        Math.max(...xs), Math.max(...ys),
+      ];
+      const rectangular = p.segs.length === 4 &&
+        p.segs.every((sg) => sg.kind === "line" &&
+          (Math.abs(sg.p1.x - sg.p2.x) < 0.01 ||
+           Math.abs(sg.p1.y - sg.p2.y) < 0.01));
+      const centre: [number, number] = [
+        (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2];
+      const radius = (rect[2] - rect[0]) / 2;
+      const circular = Math.abs(
+          (rect[2] - rect[0]) - (rect[3] - rect[1])) <= 0.05 &&
+        p.poly.length >= 8 &&
+        p.poly.every((pt) => Math.abs(
+          Math.hypot(pt.x - centre[0], pt.y - centre[1]) -
+          radius) <= 0.1);
+      candPockets.push(p);
+      cands.push({
+        rect, depth: p.cut, rectangular, circular,
+        innerCount: p.inner.length,
+      });
+    }
+    const grouped = flatlandGroup(cands, "top");
+    for (const [i, outcome] of grouped) {
+      flatlandTop.set(candPockets[i]!, outcome);
+    }
+  }
+  // Bottom flats: attach measured records to the
+  // censused bottom pockets; side-B flies them in a
+  // ready flip, else named not flown. Refusals are
+  // deferred until after the trochoidal/ramp bottom
+  // loops so a pocket another opt-in claims is
+  // never double-flagged. A bottom disc already
+  // claimed by spiralfinish is never a candidate.
+  const flatlandBottomRefusals = new Map<object, string>();
+  if (opts.flatlandfinishFly?.fly) {
+    const candFeatures: typeof bottomFeatures = [];
+    const cands: FlatlandCand[] = [];
+    for (const bf of bottomFeatures) {
+      if (bf.type !== "pocket" || bf.spiralfinish) continue;
+      const fp = bf.footprint_mm;
+      const rectArea = Math.abs((fp[2] - fp[0]) * (fp[3] - fp[1]));
+      const rectangular = bf.outline_mm === undefined &&
+        Math.abs((bf.area_mm2 ?? rectArea) - rectArea) <=
+          Math.max(0.01, rectArea * 0.001);
+      candFeatures.push(bf);
+      cands.push({
+        rect: fp, depth: bf.depth_mm, rectangular,
+        circular: false, innerCount: 0,
+      });
+    }
+    const grouped = flatlandGroup(cands, "bottom");
+    for (const [i, outcome] of grouped) {
+      const bf = candFeatures[i]!;
+      if ("record" in outcome) {
+        bf.flatlandfinish = outcome.record;
+        flags.push(flatlandFlag(
+          `FLATLANDFINISH_D${fmt(outcome.record.depth_mm)}_SIDE_B`,
+          outcome.record, outcome.source));
+      } else {
+        flatlandBottomRefusals.set(bf, outcome.refusal);
+      }
+    }
+  }
+
   // Bottom slots: attach the measured record to the
   // censused bottom pocket; side-B flies it in a
   // ready flip, else it is named not flown.
   for (const bf of bottomFeatures) {
-    if (bf.type !== "pocket" || bf.spiralfinish) continue;
+    if (bf.type !== "pocket" || bf.spiralfinish || bf.flatlandfinish) continue;
     const fp = bf.footprint_mm;
     const rectArea = Math.abs((fp[2] - fp[0]) * (fp[3] - fp[1]));
     const rectangular = bf.outline_mm === undefined &&
@@ -44096,7 +44544,7 @@ async function classifySolid(
   // slot already claimed by trochoidalslot is never
   // double-flown.
   for (const bf of bottomFeatures) {
-    if (bf.type !== "pocket" || bf.trochoidalslot || bf.spiralfinish) continue;
+    if (bf.type !== "pocket" || bf.trochoidalslot || bf.spiralfinish || bf.flatlandfinish) continue;
     const fp = bf.footprint_mm;
     const rectArea = Math.abs((fp[2] - fp[0]) * (fp[3] - fp[1]));
     const rectangular = bf.outline_mm === undefined &&
@@ -44110,6 +44558,17 @@ async function classifySolid(
         `RAMPENTRY_W${fmt(ramp.record.pocket_width_mm)}` +
         `_D${fmt(ramp.record.pocket_depth_mm)}_SIDE_B`,
         ramp.record, ramp.source));
+    }
+  }
+
+  // Deferred flatland bottom refusals: a bottom
+  // pocket another opt-in claimed (trochoidal/ramp)
+  // is never double-flagged.
+  for (const bf of bottomFeatures) {
+    const refusal = flatlandBottomRefusals.get(bf);
+    if (refusal && !bf.trochoidalslot && !bf.rampentry &&
+        !bf.spiralfinish && !bf.flatlandfinish) {
+      flags.push(refusal);
     }
   }
 
@@ -44515,7 +44974,19 @@ async function classifySolid(
           Math.hypot(pt.x - discCentre[0], pt.y - discCentre[1]) -
           discRadius) <= 0.1);
       let claimed = false;
-      if (circular) {
+      // Flatland finish (v428flatlandfinish): a
+      // terraced flat claimed by the group measure
+      // flies the measured raster — trochoidal/ramp/
+      // spiral never double-fly or flag it. A
+      // refusal is named only when no other opt-in
+      // claims the pocket.
+      const flatland = flatlandTop.get(p);
+      if (flatland && "record" in flatland) {
+        name = `FLATLANDFINISH_D${fmt(flatland.record.depth_mm)}`;
+        extra.est.flatlandfinish = flatland.record;
+        flags.push(flatlandFlag(name, flatland.record, flatland.source));
+        claimed = true;
+      } else if (circular) {
         const spiral = spiralAttempt(
           discCentre, discRadius, p.cut, "top", true,
           p.inner.length,
@@ -44565,6 +45036,9 @@ async function classifySolid(
             [rect[2] - rect[0], rect[3] - rect[1]]);
           if (spiral && "refusal" in spiral) flags.push(spiral.refusal);
         }
+      }
+      if (!claimed && flatland && "refusal" in flatland) {
+        flags.push(flatland.refusal);
       }
     }
     addLayer(name, "pocket", p.start, p.cut, segs, extra);
@@ -48878,6 +49352,7 @@ export async function classifySolids(
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
     rampentryFly: opts.rampentryFly ?? config.rampentry_fly ?? null,
     spiralfinishFly: opts.spiralfinishFly ?? config.spiralfinish_fly ?? null,
+    flatlandfinishFly: opts.flatlandfinishFly ?? config.flatlandfinish_fly ?? null,
     leadinoutFly: opts.leadinoutFly ?? config.leadinout_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,
     coveFly: opts.coveFly ?? config.cove_fly ?? null,

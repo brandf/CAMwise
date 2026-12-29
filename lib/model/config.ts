@@ -801,6 +801,32 @@ export interface SpiralfinishFlyConfig {
   stepdown_mm?: number;
 }
 
+/** Flatland finish fly (v428flatlandfinish): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (generic pocket clearing, flat
+ * witness unmeasured). fly=true asks the classifier
+ * to measure terraced rectangular flats at >= 2
+ * distinct Z levels and fly a fine-stepover raster
+ * on the flats only (tool centre inset one tool
+ * radius from every wall, steep-wall passes 0,
+ * before profile) with a recorded ball-nose or
+ * endmill: name it here (dia_mm + tool_kind) or
+ * record ball-nose/endmill tools in the tool crib
+ * (largest fitting every flat). Optional
+ * stepover_mm (dia/8..dia/2; absent dia/4) and
+ * stepdown_mm (dia/8..dia; absent dia/2). Tool data
+ * is NEVER invented and no silent substitution; no
+ * fitting tool / single-level / nested flats name
+ * flatlandfinish_not_flown and the generic pocket
+ * stands. */
+export interface FlatlandfinishFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  tool_kind?: "endmill" | "ball-nose";
+  stepover_mm?: number;
+  stepdown_mm?: number;
+}
+
 /** Profile lead-in/out fly (v428leadinout): opt-in
  * only — absent/false = prior classification
  * byte-identical (generic radial ramp on-wall start,
@@ -1659,6 +1685,12 @@ export interface Preferences {
    * circular pocket floors with a config/crib
    * ball-nose or endmill at a recorded stepover. */
   spiralfinish?: SpiralfinishFlyConfig | false;
+  /** Flatland finish fly opt-in (v428flatlandfinish):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies
+   * terraced flats with a config/crib ball-nose or
+   * endmill at a recorded stepover. */
+  flatlandfinish?: FlatlandfinishFlyConfig | false;
   /** Profile lead-in/out fly opt-in (v428leadinout):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies
@@ -2061,6 +2093,9 @@ export interface RunConfig {
   /** Spiral finish fly opt-in (v428spiralfinish),
    * same shape as Preferences.spiralfinish. */
   spiralfinish?: SpiralfinishFlyConfig | false;
+  /** Flatland finish fly opt-in (v428flatlandfinish),
+   * same shape as Preferences.flatlandfinish. */
+  flatlandfinish?: FlatlandfinishFlyConfig | false;
   /** Profile lead-in/out fly opt-in (v428leadinout),
    * same shape as Preferences.leadinout. */
   leadinout?: LeadinoutFlyConfig | false;
@@ -2350,6 +2385,12 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   spiralfinish_fly?: SpiralfinishFlyConfig;
+  /** Flatland finish fly (v428flatlandfinish):
+   * present only when config/preferences opt in
+   * with fly=true — absent carries no key and
+   * classification is byte-identical. Default
+   * stays OFF. */
+  flatlandfinish_fly?: FlatlandfinishFlyConfig;
   /** Profile lead-in/out fly (v428leadinout): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

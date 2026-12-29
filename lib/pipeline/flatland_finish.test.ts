@@ -513,7 +513,12 @@ describe("flatland finish e2e", () => {
         expect(m.y).toBeLessThanOrEqual(y1 - 2.99);
         expect(m.z).toBeGreaterThanOrEqual(floorZ - 0.01);
       }
-      expect(Math.min(...feeds.map((m) => m.z))).toBeCloseTo(floorZ, 3);
+    }
+    for (const [layer, [, , , , floorZ]] of Object.entries(flats)) {
+      const layerFeeds = ddOps.filter((o) => o.layer === layer)
+        .flatMap((o) => o.moves as Obj[])
+        .filter((m) => m.t === "feed" || m.t === "arc");
+      expect(Math.min(...layerFeeds.map((m) => m.z))).toBeCloseTo(floorZ, 3);
     }
     // Finish stepover measured on the floor level:
     // distinct row Ys at floor z, spacing <= 1.5.
