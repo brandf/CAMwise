@@ -156,8 +156,8 @@ import type {
   JobOutput,
   OrientationChoiceRecord,
 } from "../model/index.ts";
-import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
-import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
+import { distToBottomOutline, pointInBottomOutline, pointInOutlinePolygon, writeJob, type JobDir, compareRelPaths, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, parseThreadSpec, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, KEYHOLE_MATCH_TOL_MM, validateTslotGrooveRecord, tslotCentrelineDistanceMm, TSLOT_MATCH_TOL_MM, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, DOVETAIL_MATCH_TOL_MM, DOVETAIL_ANGLE_TOL_DEG, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, FLUTING_MATCH_TOL_MM, FLUTING_MIN_LAND_MM, validateDadoGrooveRecord, dadoRectDistanceMm, dadoPassOffsetsMm, dadoVoidContainsMm, DADO_MATCH_TOL_MM, DADO_MIN_LAND_MM, validateMortiseEdgeRecord, mortiseRectDistanceMm, mortisePassOffsetsMm, mortiseVoidContainsMm, MORTISE_MATCH_TOL_MM, MORTISE_MIN_LAND_MM, validateTenonEdgeRecord, tenonRectDistanceMm, tenonPassOffsetsMm, tenonVoidContainsMm, TENON_MATCH_TOL_MM, TENON_MIN_LAND_MM, validateBiscuitSlotRecord, biscuitRectDistanceMm, biscuitPassOffsetsMm, biscuitVoidContainsMm, biscuitSizeClass, BISCUIT_MATCH_TOL_MM, BISCUIT_MIN_LAND_MM, validatePocketScrewRecord, pocketScrewRectDistanceMm, pocketScrewPassOffsetsMm, pocketScrewVoidContainsMm, pocketScrewAngleDeg, pocketScrewAxisLengthMm, POCKETSCREW_MATCH_TOL_MM, POCKETSCREW_MIN_LAND_MM, validateHingeCupRecord, hingecupVoidContainsMm, hingecupRingRadiiMm, HINGECUP_MATCH_TOL_MM, HINGECUP_MIN_LAND_MM, validateCamLockRecord, camlockVoidContainsMm, camlockRingRadiiMm, CAMLOCK_MATCH_TOL_MM, CAMLOCK_MIN_LAND_MM, validateShelfPinRecord, shelfpinVoidContainsMm, shelfpinPatternMm, SHELFPIN_MATCH_TOL_MM, SHELFPIN_MIN_LAND_MM, SHELFPIN_PATTERN_TOL_MM, validateVentSlotRecord, ventslotVoidContainsMm, ventslotPatternMm, ventslotSlotAreaMm2, VENTSLOT_MATCH_TOL_MM, VENTSLOT_MIN_LAND_MM, VENTSLOT_PATTERN_TOL_MM, validateOrringGrooveRecord, orringgrooveVoidContainsMm, orringgrooveRingRadiiMm, ORRINGGROOVE_MATCH_TOL_MM, ORRINGGROOVE_MIN_LAND_MM, validateKerfBendRecord, kerfbendVoidContainsMm, kerfbendPatternMm, kerfbendBendMm, KERFBEND_MATCH_TOL_MM, KERFBEND_MIN_LAND_MM, KERFBEND_PATTERN_TOL_MM, validatePencilTraceRecord, validatePeckDrillRecord, peckdrillCount, PECKDRILL_MIN_LAND_MM, PECKDRILL_MIN_RATIO, PECKDRILL_MAX_RATIO, validateTrochoidalSlotRecord, trochoidalslotLoops, trochoidalslotLevels, TROCHOIDALSLOT_MIN_LAND_MM, TROCHOIDALSLOT_MIN_ASPECT, TROCHOIDALSLOT_MAX_ASPECT, TROCHOIDALSLOT_MIN_WIDTH_RATIO, TROCHOIDALSLOT_MAX_WIDTH_RATIO, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceIntervals, penciltraceProfileLengthMm, penciltraceRasterLeftoverMm, penciltraceLevels, PENCILTRACE_MATCH_TOL_MM, PENCILTRACE_MIN_LAND_MM, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineIntervals, waterlineContactSpanMm, waterlineScallopMm, waterlineRasterScallopMm, WATERLINE_MATCH_TOL_MM, WATERLINE_MIN_LAND_MM, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineIntervals, flowlineArcLengthMm, flowlineBoundarySpanMm, flowlineBoundaryAngleDeg, flowlineScallopMm, flowlineRasterScallopMm, flowlineLevels, FLOWLINE_MATCH_TOL_MM, FLOWLINE_MIN_LAND_MM, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, FOLDVGROOVE_ANGLE_TOL_DEG, FOLDVGROOVE_MIN_LAND_MM, FOLDVGROOVE_MIN_SKIN_MM, FOLDVGROOVE_MAX_SKIN_MM, FOLDVGROOVE_MIN_DEPTH_MM, FOLDVGROOVE_MIN_WIDTH_MM, FOLDVGROOVE_MIN_ANGLE_DEG, FOLDVGROOVE_MAX_ANGLE_DEG, validateOgeeEdgeRecord, ogeeBandProjectionMm, OGEE_MATCH_TOL_MM, OGEE_MIN_LAND_MM, validateCoveEdgeRecord, coveBandProjectionMm, COVE_MATCH_TOL_MM, COVE_MIN_LAND_MM, validateBeadEdgeRecord, beadBandProjectionMm, BEAD_MATCH_TOL_MM, BEAD_MIN_LAND_MM, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, THUMBNAIL_MATCH_TOL_MM, THUMBNAIL_MIN_LAND_MM, validateAstragalEdgeRecord, astragalBandProjectionMm, ASTRAGAL_MATCH_TOL_MM, ASTRAGAL_MIN_LAND_MM, validateOvoloEdgeRecord, ovoloBandProjectionMm, OVOLO_MATCH_TOL_MM, OVOLO_MIN_LAND_MM, validateScotiaEdgeRecord, scotiaBandProjectionMm, SCOTIA_MATCH_TOL_MM, SCOTIA_MIN_LAND_MM, CamwiseError, progress, throwIfCancelled, yieldToEventLoop, validateCavettoEdgeRecord, cavettoBandProjectionMm, CAVETTO_MATCH_TOL_MM, CAVETTO_MIN_LAND_MM, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, TONGUEGROOVE_MATCH_TOL_MM, TONGUEGROOVE_MIN_LAND_MM, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, fingerjointCentreMismatchMm, FINGERJOINT_MATCH_TOL_MM, FINGERJOINT_MIN_LAND_MM, validateHalflapEdgeRecord, halflapBandProjectionMm, HALFLAP_MATCH_TOL_MM, HALFLAP_MIN_LAND_MM, validateBridleEdgeRecord, bridleBandProjectionMm, BRIDLE_MATCH_TOL_MM, BRIDLE_MIN_LAND_MM, validateRabbetEdgeRecord, rabbetBandProjectionMm, RABBET_MATCH_TOL_MM, RABBET_MIN_LAND_MM } from "../model/index.ts";
+import type { ChamferFlyConfig, CountersinkFlyConfig, DogboneReliefConfig, EngravingFlyConfig, InlayPairConfig, KeyholeFlyConfig, KeyholeSlotRecord, ResolvedConfig, TslotFlyConfig, TslotGrooveRecord, DovetailFlyConfig, DovetailGrooveRecord, FlutingFlyConfig, FlutingGrooveRecord, DadoFlyConfig, DadoGrooveRecord, MortiseFlyConfig, MortiseEdgeRecord, TenonFlyConfig, TenonEdgeRecord, BiscuitFlyConfig, BiscuitSlotRecord, PocketScrewFlyConfig, PocketScrewRecord, HingecupFlyConfig, HingeCupRecord, CamlockFlyConfig, CamLockRecord, ShelfpinFlyConfig, ShelfPinRecord, VentslotFlyConfig, VentSlotRecord, OrringgrooveFlyConfig, OrringGrooveRecord, KerfbendFlyConfig, KerfBendRecord, PenciltraceFlyConfig, PencilTraceRecord, WaterlineFlyConfig, WaterlineRecord, FlowlineFlyConfig, FlowlineRecord, PeckdrillFlyConfig, PeckDrillRecord, TrochoidalslotFlyConfig, TrochoidalSlotRecord, FoldvgrooveFlyConfig, FoldVgrooveRecord, OgeeFlyConfig, OgeeEdgeRecord, OgeeBitRecord, CoveFlyConfig, CoveEdgeRecord, CoveBitRecord, RoundoverFlyConfig, ThreadMillingConfig, ThreadMillingRecord, ToolCrib, ToolplanConfig, OgeeMiterRecord, CoveMiterRecord, BeadFlyConfig, BeadEdgeRecord, BeadBitRecord, BeadMiterRecord, ThumbnailFlyConfig, ThumbnailEdgeRecord, ThumbnailBitRecord, ThumbnailMiterRecord, AstragalFlyConfig, AstragalEdgeRecord, AstragalBitRecord, AstragalMiterRecord, OvoloFlyConfig, OvoloEdgeRecord, OvoloBitRecord, OvoloMiterRecord, ScotiaFlyConfig, ScotiaEdgeRecord, ScotiaBitRecord, ScotiaMiterRecord, CavettoFlyConfig, CavettoEdgeRecord, CavettoBitRecord, CavettoMiterRecord, TonguegrooveFlyConfig, TonguegrooveEdgeRecord, TonguegrooveBitRecord, TonguegrooveCornerRecord, FingerjointFlyConfig, FingerjointEdgeRecord, FingerjointBitRecord, HalflapFlyConfig, HalflapEdgeRecord, HalflapBitRecord, HalflapCornerRecord, FingerjointCornerRecord, BridleFlyConfig, BridleEdgeRecord, BridleBitRecord, RabbetFlyConfig, RabbetEdgeRecord, RabbetBitRecord, RabbetCornerRecord } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -390,6 +390,11 @@ export interface ClassifyOptions {
    * classification byte-identical. Resolved from
    * config waterline in classifySolids. */
   waterlineFly?: WaterlineFlyConfig | null;
+  /** Modeled flowline fly (v428flowline): the opt-in
+   * config when fly=true, null/absent = off and
+   * classification byte-identical. Resolved from
+   * config flowline in classifySolids. */
+  flowlineFly?: FlowlineFlyConfig | null;
   /** Measured peck drill fly (v428peckdrill): the
    * opt-in config when fly=true, null/absent = off and
    * classification byte-identical. Resolved from config
@@ -15635,6 +15640,470 @@ async function classifySolid(
     }
   }
 
+  // ---- modeled flowline trough (v428flowline):
+  // opt-in only (config flowline.fly=true; default
+  // off byte-identical). A flowline trough is a wide
+  // concave cylindrical surface (radius R12..60,
+  // depth 3..16, boundary angle 20..60deg, flat
+  // stopped ends) between two boundary curves where
+  // the surface meets a face. Census reads it as a
+  // THROUGH_CUT slot + post-process fillet entries
+  // (top) or post work only (bottom), boundary span/
+  // arc/stepover/scallop unnamed — here centreline
+  // endpoints/length, radius, depth, boundary span/
+  // angle, surface arc length and edge land are
+  // MEASURED from the solid faces (concave cylinder
+  // group, never assumed), the raster-only scallop
+  // at the boundary curves is measured from the
+  // recorded/default planar stepover, and flow passes
+  // along the length at a recorded constant arc
+  // stepover between the boundary curves fly before
+  // the profile only with a recorded config/crib
+  // ball-nose fitting the radius (tool data never
+  // invented, endmill/core-box/too-large/tiny
+  // refused). A bottom trough flies only side-B in a
+  // ready flip. No tool / tool mismatch / partial or
+  // merged surface / open or spherical ends (no flat
+  // stopped boundary pair) / neighbour or profile-
+  // edge land / radius or depth out of territory are
+  // named flowline_not_flown / flowline_ambiguous
+  // with binding reason + remedy and census artifacts
+  // stand — never guessed. The wide radius + flat
+  // ends distinguish it from fluting (core-box
+  // channel radius-matched, spherical/open ends),
+  // penciltrace (tangent-wall valley), waterline
+  // (steep cone) and raster/scallop planar rows:
+  // those keep their ownership, never double-flown.
+  interface FlowlineDetection {
+    layerName: string;
+    record: FlowlineRecord;
+    segs: ClassSeg[];
+    poly: Pt[];
+    bbox: [number, number, number, number];
+  }
+  const flowlineDetections: FlowlineDetection[] = [];
+  const flowlineFaces = new Set<FaceRec>();
+  if (opts.flowlineFly?.fly) {
+    const flwCfg = opts.flowlineFly;
+    const flwRemedy =
+      "remedy: record a ball-nose fitting the trough radius " +
+      "(config flowline.ball_dia_mm, or a ball-nose " +
+      "BN<dia> in the tool crib — an endmill/core-box is " +
+      "never silently substituted), remodel the trough " +
+      "wide with flat stopped ends and surviving lands, " +
+      "move the trough/feature, or hand-finish the " +
+      "trough surface after the CNC cut";
+    interface FlwGroup {
+      R: number;
+      ux: number; uy: number;
+      centreAcross: number;
+      axisZ: number;
+      faces: FaceRec[];
+    }
+    const flwGroups = new Map<string, FlwGroup>();
+    for (const f of faces) {
+      if (f.kind !== "cylinder" || engravingFaces.has(f) ||
+          penciltraceFaces.has(f) || waterlineFaces.has(f)) continue;
+      const data = kernel.surfaceData(f.handle);
+      if (data.kind !== "cylinder") continue;
+      const ax = data.axis;
+      if (Math.abs(ax.z) > 0.02) continue;
+      if (!(Math.abs(ax.x) > 0.98 || Math.abs(ax.y) > 0.98)) continue;
+      const R = data.radius;
+      if (!(R > 6 && R <= 80)) continue;
+      let ux = ax.x, uy = ax.y;
+      const ul = Math.hypot(ux, uy);
+      if (ul < 0.9) continue;
+      ux /= ul; uy /= ul;
+      if (ux < -1e-9 || (Math.abs(ux) <= 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      const vx = -uy, vy = ux;
+      const loc = data.location;
+      const alongC = (f.center.x - loc.x) * ux + (f.center.y - loc.y) * uy;
+      const wx = f.center.x - (loc.x + ux * alongC);
+      const wy = f.center.y - (loc.y + uy * alongC);
+      const wz = f.center.z - loc.z;
+      // Concave only: normal toward the cylinder axis.
+      if (f.normal.x * wx + f.normal.y * wy + f.normal.z * wz >= -0.1) {
+        continue;
+      }
+      const centreAcross = loc.x * vx + loc.y * vy;
+      const key = [R, ux, uy, centreAcross, loc.z]
+        .map((v) => pyRound(v, 3)).join(",");
+      const g = flwGroups.get(key) ?? {
+        R, ux, uy, centreAcross, axisZ: loc.z, faces: [],
+      };
+      g.faces.push(f);
+      flwGroups.set(key, g);
+    }
+    interface FlwSphere { R: number; cx: number; cy: number; cz: number }
+    const flwSpheres: FlwSphere[] = [];
+    for (const f of faces) {
+      if (f.kind !== "sphere" || engravingFaces.has(f)) continue;
+      const sd = kernel.surfaceData(f.handle);
+      if (sd.kind !== "sphere") continue;
+      flwSpheres.push({
+        R: sd.radius,
+        cx: sd.location.x, cy: sd.location.y, cz: sd.location.z,
+      });
+    }
+    interface FlwCand {
+      edge: "top" | "bottom" | "internal";
+      R: number; ux: number; uy: number; vx: number; vy: number;
+      start: [number, number]; end: [number, number];
+      length: number; depth: number; width: number;
+      p0: number; p1: number; areaRatio: number;
+      startForm: "flat" | "open" | "spherical";
+      endForm: "flat" | "open" | "spherical";
+      faces: FaceRec[];
+    }
+    const flwCands: FlwCand[] = [];
+    const solidBb = {
+      x0: Math.min(...faces.map((f) => f.bbox.xmin)),
+      x1: Math.max(...faces.map((f) => f.bbox.xmax)),
+      y0: Math.min(...faces.map((f) => f.bbox.ymin)),
+      y1: Math.max(...faces.map((f) => f.bbox.ymax)),
+    };
+    for (const g of flwGroups.values()) {
+      const vx = -g.uy, vy = g.ux;
+      let a0 = Infinity, a1 = -Infinity, p0 = Infinity, p1 = -Infinity;
+      for (const f of g.faces) {
+        for (const q of wireSamplePoints(kernel, f.outer)) {
+          const a = q.x * g.ux + q.y * g.uy;
+          const p = q.x * vx + q.y * vy - g.centreAcross;
+          a0 = Math.min(a0, a); a1 = Math.max(a1, a);
+          p0 = Math.min(p0, p); p1 = Math.max(p1, p);
+        }
+      }
+      if (!Number.isFinite(a0)) continue;
+      // A trough surface spans both boundary curves;
+      // a one-sided span is a fillet/cove.
+      if (!(p0 < -0.2 * g.R) || !(p1 > 0.2 * g.R)) continue;
+      const length = a1 - a0;
+      if (!(length >= 25)) continue;
+      const zLo = Math.min(...g.faces.map((f) => f.bbox.zmin));
+      const zHi = Math.max(...g.faces.map((f) => f.bbox.zmax));
+      const topFacing = g.axisZ >= (zLo + zHi) / 2;
+      const atTop = topFacing && Math.abs(zHi - zmax) <= 0.06;
+      const atBottom = !topFacing && Math.abs(zLo - zmin) <= 0.06;
+      const edge: FlwCand["edge"] = atTop
+        ? "top" : atBottom ? "bottom" : "internal";
+      const depth = topFacing
+        ? zmax - (g.axisZ - g.R)
+        : (g.axisZ + g.R) - zmin;
+      if (!(depth > 0.5)) continue;
+      const ptAt = (along: number): [number, number] => [
+        pyRound(g.ux * along + vx * g.centreAcross, 3) + 0,
+        pyRound(g.uy * along + vy * g.centreAcross, 3) + 0,
+      ];
+      const ends = [ptAt(a0), ptAt(a1)]
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const formAt = (pt: [number, number]): FlwCand["startForm"] => {
+        if (flwSpheres.some((s) =>
+          Math.abs(s.R - g.R) <= 0.11 &&
+          Math.abs(s.cz - g.axisZ) <= 0.11 &&
+          Math.hypot(s.cx - pt[0], s.cy - pt[1]) <= 0.16)) {
+          return "spherical";
+        }
+        if (Math.abs(pt[0] - solidBb.x0) <= 0.15 ||
+            Math.abs(pt[0] - solidBb.x1) <= 0.15 ||
+            Math.abs(pt[1] - solidBb.y0) <= 0.15 ||
+            Math.abs(pt[1] - solidBb.y1) <= 0.15) {
+          return "open";
+        }
+        return "flat";
+      };
+      const arc = flowlineArcLengthMm(g.R, Math.min(depth, g.R));
+      const area = g.faces.reduce((sum, f) => sum + f.area, 0);
+      flwCands.push({
+        edge, R: g.R, ux: g.ux, uy: g.uy, vx, vy,
+        start: ends[0]!, end: ends[1]!,
+        length: pyRound(length, 3),
+        depth: pyRound(depth, 3),
+        width: pyRound(p1 - p0, 3),
+        p0, p1,
+        areaRatio: arc * length > 0 ? area / (arc * length) : 0,
+        startForm: formAt(ends[0]!),
+        endForm: formAt(ends[1]!),
+        faces: g.faces,
+      });
+    }
+    const flwProfileDist = (px: number, py: number): number => {
+      let best = Infinity;
+      for (let i = 0; i < profilePoly.length; i++) {
+        const a = profilePoly[i]!;
+        const b = profilePoly[(i + 1) % profilePoly.length]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 > 0
+          ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2))
+          : 0;
+        best = Math.min(best, Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)));
+      }
+      return best;
+    };
+    for (const cand of flwCands) {
+      const { edge, R, depth, length } = cand;
+      const measured =
+        `${edge} flowline trough centreline ` +
+        `(${fmt(cand.start[0])},${fmt(cand.start[1])})-` +
+        `(${fmt(cand.end[0])},${fmt(cand.end[1])}) length ` +
+        `${fmt(length)} mm radius R${fmt(R)} mm depth ` +
+        `${fmt(depth)} mm boundary span ${fmt(cand.width)} mm ` +
+        `ends ${cand.startForm}/${cand.endForm}`;
+      const notFlown = (why: string, ambiguous = false): void => {
+        flags.push(
+          `${ambiguous ? "flowline_ambiguous" : "flowline_not_flown"}: ` +
+            `${measured} — NOT FLOWN: ${why}; ${flwRemedy}; the ` +
+            `census through-cut/post-process artifacts stand`,
+        );
+      };
+      if (edge === "internal") {
+        notFlown(
+          "the trough opening stands on no measured top/bottom " +
+            "face (internal or pocket-floor opening) — ambiguous " +
+            "boundary pair, the face the boundary curves stand " +
+            "on is not measured (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      if (cand.startForm !== "flat" || cand.endForm !== "flat") {
+        notFlown(
+          `no flat stopped boundary pair: ends are ` +
+            `${cand.startForm}/${cand.endForm}, not flat stopped ` +
+            `end walls — ambiguous trough, flow passes between ` +
+            `the boundary curves cannot terminate at open/` +
+            `spherical ends (that is fluting territory; named, ` +
+            `not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const expectedWidth = depth < R
+        ? flowlineBoundarySpanMm(R, depth) : cand.width;
+      if (cand.width < expectedWidth - 0.1 ||
+          Math.abs(cand.p0 + cand.p1) > 0.3 ||
+          cand.areaRatio < 0.97) {
+        notFlown(
+          `partial/merged trough surface: measured boundary ` +
+            `span ${fmt(cand.width)} mm vs radius/depth span ` +
+            `${fmt(expectedWidth)} mm, boundary offsets ` +
+            `${fmt(cand.p0)}/${fmt(cand.p1)} mm, surface area ` +
+            `${(cand.areaRatio * 100).toFixed(0)}% of the full ` +
+            `arc — the surface is clipped by a neighbour ` +
+            `feature and no clean boundary pair stands ` +
+            `(named, not guessed)`,
+          true,
+        );
+        continue;
+      }
+      const halfSpan = cand.width / 2;
+      const corner = (alongPt: [number, number], across: number): Pt => ({
+        x: alongPt[0] + cand.vx * across,
+        y: alongPt[1] + cand.vy * across,
+      });
+      const corners = [
+        corner(cand.start, -halfSpan), corner(cand.end, -halfSpan),
+        corner(cand.end, halfSpan), corner(cand.start, halfSpan),
+      ];
+      if (!profilePoly.length) {
+        notFlown(
+          "no profile outline to measure the trough edge " +
+            "land against — the edge position is part of " +
+            "the design",
+        );
+        continue;
+      }
+      let edgeLand = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i]!;
+        const b = corners[(i + 1) % 4]!;
+        for (let j = 0; j <= 20; j++) {
+          edgeLand = Math.min(edgeLand, flwProfileDist(
+            a.x + ((b.x - a.x) * j) / 20,
+            a.y + ((b.y - a.y) * j) / 20,
+          ));
+        }
+      }
+      edgeLand = pyRound(edgeLand, 3);
+      // Recorded ball-nose: config wins, else largest
+      // fitting crib ball-nose. Endmill/core-box never
+      // substitutes.
+      let flwTool: { dia: number; source: string } | null = null;
+      if (flwCfg.ball_dia_mm !== undefined) {
+        flwTool = { dia: flwCfg.ball_dia_mm, source: "config ball-nose" };
+      } else {
+        const cribBn = (opts.toolCrib?.tools ?? [])
+          .filter((t) => t.kind === "ball-nose" &&
+            t.dia_mm <= R + FLOWLINE_MATCH_TOL_MM &&
+            t.dia_mm >= 2 - FLOWLINE_MATCH_TOL_MM)
+          .sort((a, b) => b.dia_mm - a.dia_mm);
+        if (cribBn.length) {
+          flwTool = {
+            dia: cribBn[0]!.dia_mm,
+            source: `tool crib ${cribBn[0]!.id}`,
+          };
+        }
+      }
+      if (!flwTool) {
+        const other = (opts.toolCrib?.tools ?? [])
+          .some((t) => t.kind === "endmill" || t.kind === "core-box");
+        notFlown(
+          "no recorded tool fitting the trough radius: config " +
+            "names no ball_dia_mm and the tool crib records no " +
+            "fitting ball-nose" +
+            (other
+              ? " (a crib endmill/core-box is recorded but is " +
+                "never silently substituted for a ball-nose)"
+              : "") +
+            " — tool data is never invented",
+        );
+        continue;
+      }
+      const stepover = flwCfg.stepover_mm ?? flwTool.dia / 2;
+      const rasterStepover = flwCfg.raster_stepover_mm ?? flwTool.dia / 2;
+      const intervals = flowlineIntervals({
+        radius_mm: R, depth_mm: depth, stepover_mm: stepover,
+      });
+      const arc = flowlineArcLengthMm(R, depth);
+      const actualStepover = pyRound(arc / intervals, 3);
+      const flowlineScallop = pyRound(flowlineScallopMm(
+        R, flwTool.dia, actualStepover), 6);
+      const rasterScallop = pyRound(flowlineRasterScallopMm({
+        radius_mm: R, depth_mm: depth, ball_dia_mm: flwTool.dia,
+        raster_stepover_mm: rasterStepover,
+      }), 6);
+      const record: FlowlineRecord = {
+        start_mm: cand.start,
+        end_mm: cand.end,
+        length_mm: length,
+        radius_mm: pyRound(R, 3),
+        depth_mm: depth,
+        boundary_span_mm: cand.width,
+        boundary_angle_deg: pyRound(
+          flowlineBoundaryAngleDeg(R, depth), 3),
+        arc_length_mm: pyRound(arc, 3),
+        edge_land_mm: edgeLand,
+        ball_dia_mm: flwTool.dia,
+        tool_source: flwTool.source,
+        stepover_mm: pyRound(stepover, 3),
+        actual_stepover_mm: actualStepover,
+        pass_count: intervals + 1,
+        levels: flowlineLevels({
+          depth_mm: depth, ball_dia_mm: flwTool.dia,
+        }),
+        raster_stepover_mm: pyRound(rasterStepover, 3),
+        raster_scallop_mm: rasterScallop,
+        flowline_scallop_mm: flowlineScallop,
+        scallop_reduction_mm: pyRound(
+          rasterScallop - flowlineScallop, 6),
+        pass_length_mm: pyRound(length - flwTool.dia, 3),
+        ...(edge === "bottom"
+          ? { edge: "bottom" as const, opening_z_mm: zmin }
+          : {}),
+      };
+      const validated = validateFlowlineRecord(record);
+      if ("error" in validated) {
+        notFlown(validated.error);
+        continue;
+      }
+      const neighbourHole = holes.find((h) =>
+        flowlineRectDistanceMm(record, h.cx, h.cy) <
+          h.dia / 2 + FLOWLINE_MIN_LAND_MM - 0.01);
+      if (neighbourHole) {
+        notFlown(
+          `neighbour hole D${fmt(neighbourHole.dia)} at ` +
+            `(${fmt(neighbourHole.cx)},${fmt(neighbourHole.cy)}) ` +
+            `land to the trough opening is below ` +
+            `${FLOWLINE_MIN_LAND_MM} mm — the flow passes ` +
+            `would break into the neighbour`,
+        );
+        continue;
+      }
+      const mergedNear = flwCands.some((o) => {
+        if (o === cand || o.edge !== edge) return false;
+        const d = Math.min(
+          Math.hypot(o.start[0] - cand.start[0], o.start[1] - cand.start[1]),
+          Math.hypot(o.end[0] - cand.end[0], o.end[1] - cand.end[1]),
+        );
+        return d - (o.width + cand.width) / 2 <
+          FLOWLINE_MIN_LAND_MM - 0.01;
+      });
+      if (mergedNear) {
+        notFlown(
+          "merged troughs: land between trough openings is " +
+            `below the ${FLOWLINE_MIN_LAND_MM} mm minimum ` +
+            "— ambiguous trough pair, no land stands between " +
+            "the boundary curves (named, not guessed)",
+          true,
+        );
+        continue;
+      }
+      // Consume census artifacts: trough non-prismatic
+      // entries. The THROUGH_CUT opening wire is
+      // consumed where through cuts are built.
+      const flownFaces = new Set(cand.faces);
+      for (const face of flownFaces) flowlineFaces.add(face);
+      for (let i = nonprismInfo.length - 1; i >= 0; i--) {
+        if (flownFaces.has(nonprismInfo[i]!.face)) {
+          nonprismInfo.splice(i, 1);
+        }
+      }
+      if (edge === "bottom") {
+        for (let i = bottomFeatures.length - 1; i >= 0; i--) {
+          const bf = bottomFeatures[i]!;
+          if (bf.type !== "pocket") continue;
+          const [fx0, fy0, fx1, fy1] = bf.footprint_mm;
+          const cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
+          if (flowlineVoidContainsMm(record, cx, cy) &&
+              Math.abs(bf.floor_z_mm - (zmin + depth)) <= 0.06) {
+            bottomFeatures.splice(i, 1);
+          }
+        }
+      }
+      const flwBase =
+        `FLOWLINE${edge === "bottom" ? "_SIDE_B" : ""}` +
+        `_R${fmt(R)}_L${fmt(length)}`;
+      const flwSame = flowlineDetections.filter(
+        (d) => d.layerName === flwBase ||
+          d.layerName.startsWith(`${flwBase}_`)).length;
+      const layerName = flwSame === 0 ? flwBase : `${flwBase}_${flwSame + 1}`;
+      const segs: ClassSeg[] = corners.map((a, i) => ({
+        kind: "line" as const, p1: a, p2: corners[(i + 1) % 4]!,
+      }));
+      flowlineDetections.push({
+        layerName, record, segs, poly: corners,
+        bbox: [
+          Math.min(...corners.map((q) => q.x)),
+          Math.min(...corners.map((q) => q.y)),
+          Math.max(...corners.map((q) => q.x)),
+          Math.max(...corners.map((q) => q.y)),
+        ],
+      });
+      flags.push(
+        `flowline_detected: ${layerName} ${measured} ` +
+          `boundary angle ${fmt(record.boundary_angle_deg)} deg ` +
+          `arc ${fmt(record.arc_length_mm)} mm edge land ` +
+          `${fmt(edgeLand)} mm — flies ${record.pass_count} ` +
+          `flow passes along the length at actual arc stepover ` +
+          `${fmt(actualStepover)} mm between the boundary ` +
+          `curves in ${record.levels} levels (pass length ` +
+          `${fmt(record.pass_length_mm)} mm) with the recorded ` +
+          `ball-nose dia ${fmt(flwTool.dia)} mm from ` +
+          `${flwTool.source} before the profile, trough ` +
+          `surface preserved; raster scallop ` +
+          `${record.raster_scallop_mm.toFixed(3)} mm at the ` +
+          `boundary curves reduced to flowline scallop ` +
+          `${record.flowline_scallop_mm.toFixed(3)} mm ` +
+          `(reduction ${record.scallop_reduction_mm.toFixed(3)} mm)` +
+          (edge === "bottom"
+            ? `; bottom trough flies side-B in a ready flip ` +
+              `setup, stripped + named without one, never side A`
+            : ``),
+      );
+    }
+  }
+
   // ---- modeled fluting groove (v428flutinggroove,
   // pocket-floor v428pocketfloorfluting):
   // opt-in only (config fluting.fly=true; default off
@@ -15696,7 +16165,7 @@ async function classifySolid(
     }
     const flGroups = new Map<string, FlGroup>();
     for (const f of faces) {
-      if (f.kind !== "cylinder" || engravingFaces.has(f) || penciltraceFaces.has(f) || waterlineFaces.has(f)) continue;
+      if (f.kind !== "cylinder" || engravingFaces.has(f) || penciltraceFaces.has(f) || waterlineFaces.has(f) || flowlineFaces.has(f)) continue;
       const data = kernel.surfaceData(f.handle);
       if (data.kind !== "cylinder") continue;
       const ax = data.axis;
@@ -36673,6 +37142,16 @@ async function classifySolid(
         waterlineVoidContainsMm(det.record, q.x, q.y)))) {
       continue;
     }
+    // Flowline trough opening (v428flowline): a top
+    // inner wire wholly within a flown trough opening
+    // rectangle is the trough opening, not a through
+    // slot.
+    if (flowlineDetections.length && poly.every((q) =>
+      flowlineDetections.some((det) =>
+        det.record.edge !== "bottom" &&
+        flowlineRectDistanceMm(det.record, q.x, q.y) <= 0.06))) {
+      continue;
+    }
     // Fluting opening (v428flutinggroove): a top inner
     // wire lying wholly within a flown channel's width
     // of its centreline is the channel opening, not a
@@ -36856,6 +37335,16 @@ async function classifySolid(
       waterlineDetections.some((det) =>
         det.record.edge === "bottom" &&
         waterlineVoidContainsMm(det.record, q.x, q.y)))) {
+      continue;
+    }
+    // Bottom flowline trough opening (v428flowline):
+    // a bottom inner wire wholly within a flown
+    // bottom trough opening rectangle is the trough
+    // opening, never a recovered through cut.
+    if (flowlineDetections.length && poly.every((q) =>
+      flowlineDetections.some((det) =>
+        det.record.edge === "bottom" &&
+        flowlineRectDistanceMm(det.record, q.x, q.y) <= 0.06))) {
       continue;
     }
     // Bottom fluting opening (v428flutinggroove): a
@@ -44653,6 +45142,54 @@ async function classifySolid(
     layer.est.loop_count = 1;
   }
 
+  // Flowline layers (v428flowline): trough opening
+  // rectangle + centreline midpoint; the generator
+  // flies the recorded ball-nose flow passes along
+  // the length between the boundary curves at
+  // measured depth before the profile — a bottom
+  // layer mirrored in the side-B flip setup. Each
+  // trough is its own layer (the record carries
+  // absolute centreline endpoints).
+  for (const det of flowlineDetections) {
+    const rec = det.record;
+    addLayer(
+      det.layerName,
+      "flowline",
+      0,
+      rec.depth_mm,
+      det.segs,
+      {
+        centre: [
+          pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+          pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+        ],
+        diameter: pyRound(rec.boundary_span_mm, 3),
+        floor_z: pyRound(
+          rec.edge === "bottom"
+            ? (rec.opening_z_mm ?? zmin) + rec.depth_mm
+            : zmax - rec.depth_mm,
+          3,
+        ),
+        depth_total: pyRound(rec.depth_mm, 3),
+        est: {
+          area_mm2: Math.abs(polyArea(det.poly)),
+          min_width_mm: pyRound(rec.boundary_span_mm, 3),
+          depth_mm: pyRound(rec.depth_mm, 3),
+          perimeter_mm: segsPerimeter(det.segs),
+          bbox_mm: det.bbox,
+          loop_count: 1,
+          flowline: rec,
+        },
+      },
+    );
+    const layer = layers[layerIndex.get(det.layerName)!]!;
+    layer.centres = [[
+      pyRound((rec.start_mm[0] + rec.end_mm[0]) / 2, 3) + 0,
+      pyRound((rec.start_mm[1] + rec.end_mm[1]) / 2, 3) + 0,
+    ]];
+    layer.est.loop_count = 1;
+  }
+
   // Fluting layers (v428flutinggroove): opening
   // capsule outline + start centre; the generator
   // flies the recorded core-box bit along the channel
@@ -47293,6 +47830,7 @@ export async function classifySolids(
     kerfbendFly: opts.kerfbendFly ?? config.kerfbend_fly ?? null,
     penciltraceFly: opts.penciltraceFly ?? config.penciltrace_fly ?? null,
     waterlineFly: opts.waterlineFly ?? config.waterline_fly ?? null,
+    flowlineFly: opts.flowlineFly ?? config.flowline_fly ?? null,
     peckdrillFly: opts.peckdrillFly ?? config.peckdrill_fly ?? null,
     trochoidalslotFly: opts.trochoidalslotFly ?? config.trochoidalslot_fly ?? null,
     ogeeFly: opts.ogeeFly ?? config.ogee_fly ?? null,

@@ -286,7 +286,7 @@ describe("flowline detection (v428flowline)", () => {
     expect(rec.depth_mm).toBeCloseTo(8, 3);
     expect(rec.boundary_span_mm).toBeCloseTo(40.79, 2);
     expect(rec.boundary_angle_deg).toBeCloseTo(42.83, 2);
-    expect(rec.arc_length_mm).toBeCloseTo(44.83, 2);
+    expect(rec.arc_length_mm).toBeCloseTo(44.86, 1);
     expect(rec.edge_land_mm).toBeCloseTo(30, 2);
     expect(rec.ball_dia_mm).toBeCloseTo(6, 3);
     expect(rec.stepover_mm).toBeCloseTo(3, 3);

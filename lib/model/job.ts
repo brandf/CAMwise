@@ -49,6 +49,7 @@ import type { KerfBendRecord } from "./kerf_bend.ts";
 import type { CommonLineRecord } from "./common_line.ts";
 import type { PencilTraceRecord } from "./pencil_trace.ts";
 import type { WaterlineRecord } from "./waterline.ts";
+import type { FlowlineRecord } from "./flowline.ts";
 import type { PeckDrillRecord } from "./peck_drill.ts";
 import type { TrochoidalSlotRecord } from "./trochoidal_slot.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
@@ -389,7 +390,7 @@ export interface PartInfo {
  * the stock top down to the part top; "vcarve" is a V-bit
  * engraving pass (V4.16) — the bit sinks until its flutes touch
  * both sides of the outline. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "penciltrace" | "waterline" | "commonline" | "foldvgroove" | "bridle";
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve" | "chamfer" | "countersink" | "roundover" | "engraving" | "thread_milling" | "keyhole" | "tslot" | "dovetail" | "fluting" | "ogee" | "cove" | "bead" | "thumbnail" | "astragal" | "ovolo" | "scotia" | "cavetto" | "tonguegroove" | "fingerjoint" | "halflap" | "rabbet" | "dado" | "mortise" | "tenon" | "biscuit" | "pocketscrew" | "hingecup" | "camlock" | "shelfpin" | "ventslot" | "orringgroove" | "kerfbend" | "penciltrace" | "waterline" | "flowline" | "commonline" | "foldvgroove" | "bridle";
 
 /** Roundover ball-nose pass count (v428roundoverfly):
  * contour levels at equal phi steps on the arc centre
@@ -3087,6 +3088,18 @@ export interface LayerEstimate {
    * loop is the opening circle; centre is the crater
    * axis. Absent elsewhere. */
   waterline?: WaterlineRecord;
+  /** Modeled flowline (v428flowline): present only
+   * on a FLOWLINE layer the opt-in classifier
+   * emitted — measured centreline/radius/depth/
+   * boundary span+angle/arc/edge land, flow passes/
+   * arc stepover, flowline vs raster scallop, and
+   * the recorded config/crib ball-nose (never
+   * invented); a bottom record carries
+   * edge="bottom" + opening_z_mm and flies only
+   * side-B. The layer loop is the trough opening
+   * rectangle; centre is the centreline midpoint.
+   * Absent elsewhere. */
+  flowline?: FlowlineRecord;
   /** Measured peck cycle (v428peckdrill): present only
    * on a PECKDRILL drill layer the opt-in classifier
    * emitted (or a side-B bottom drill layer) — measured

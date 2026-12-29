@@ -661,6 +661,33 @@ export interface WaterlineFlyConfig {
   raster_stepover_mm?: number;
 }
 
+/** Modeled flowline fly (v428flowline): opt-in
+ * only — absent/false = prior classification
+ * byte-identical (the wide trough reads as a
+ * through-cut + post-process fillet, boundary span/
+ * arc/stepover/scallop unmeasured). fly=true asks
+ * the classifier to measure the modeled trough
+ * (centreline/radius/depth/boundary span+angle/arc/
+ * edge land) from the solid and fly flow passes
+ * along the length at a recorded arc stepover
+ * between the boundary curves before profile with a
+ * recorded ball-nose fitting the radius: name it
+ * here (ball_dia_mm) or record ball-noses in the
+ * tool crib (largest fitting). Optional stepover_mm
+ * records the maximum arc stepover (absent, ball
+ * dia/2); optional raster_stepover_mm records the
+ * planar raster stepover the raster-only scallop is
+ * measured against (absent, ball dia/2). Tool/
+ * stepover data is NEVER invented; no matching tool
+ * names flowline_not_flown and census artifacts
+ * stand. */
+export interface FlowlineFlyConfig {
+  fly: boolean;
+  ball_dia_mm?: number;
+  stepover_mm?: number;
+  raster_stepover_mm?: number;
+}
+
 /** Measured peck drilling fly (v428peckdrill):
  * opt-in only — absent/false = prior classification
  * byte-identical (generic drill pecks a fixed 1x dia,
@@ -1506,6 +1533,11 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + waterlines
    * with a config/crib ball-nose fitting the floor. */
   waterline?: WaterlineFlyConfig | false;
+  /** Modeled flowline fly opt-in (v428flowline):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flowlines
+   * with a config/crib ball-nose fitting the radius. */
+  flowline?: FlowlineFlyConfig | false;
   /** Measured peck drill fly opt-in (v428peckdrill):
    * absent/false = prior classification
    * byte-identical; {fly:true} measures + flies deep
@@ -1895,6 +1927,9 @@ export interface RunConfig {
   /** Modeled waterline fly opt-in (v428waterline),
    * same shape as Preferences.waterline. */
   waterline?: WaterlineFlyConfig | false;
+  /** Modeled flowline fly opt-in (v428flowline),
+   * same shape as Preferences.flowline. */
+  flowline?: FlowlineFlyConfig | false;
   /** Measured peck drill fly opt-in (v428peckdrill),
    * same shape as Preferences.peckdrill. */
   peckdrill?: PeckdrillFlyConfig | false;
@@ -2157,6 +2192,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default OFF. */
   waterline_fly?: WaterlineFlyConfig;
+  /** Modeled flowline fly (v428flowline): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default OFF. */
+  flowline_fly?: FlowlineFlyConfig;
   /** Measured peck drill fly (v428peckdrill): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is

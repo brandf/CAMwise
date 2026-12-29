@@ -453,6 +453,21 @@ function mirrorWaterlineBack(
   };
 }
 
+function mirrorFlowlineBack(
+  l: JobLayerGeometry, sheet: FlipSheetPlan,
+): JobLayerGeometry["flowline"] {
+  if (!l.flowline) return l.flowline;
+  const mirrored = [
+    mirrorPoint(sheet, l.flowline.start_mm[0], l.flowline.start_mm[1]),
+    mirrorPoint(sheet, l.flowline.end_mm[0], l.flowline.end_mm[1]),
+  ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return {
+    ...l.flowline,
+    start_mm: mirrored[0]!,
+    end_mm: mirrored[1]!,
+  };
+}
+
 function mirrorOrringgrooveBack(
   l: JobLayerGeometry, sheet: FlipSheetPlan,
 ): JobLayerGeometry["orringgroove"] {
@@ -1619,6 +1634,7 @@ function verifySideBSimFrame(
           kerfbend: mirrorKerfbendBack(l, sheet),
           penciltrace: mirrorPenciltraceBack(l, sheet),
           waterline: mirrorWaterlineBack(l, sheet),
+          flowline: mirrorFlowlineBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),
@@ -1668,6 +1684,7 @@ function verifySideBSimFrame(
           kerfbend: mirrorKerfbendBack(l, sheet),
           penciltrace: mirrorPenciltraceBack(l, sheet),
           waterline: mirrorWaterlineBack(l, sheet),
+          flowline: mirrorFlowlineBack(l, sheet),
           ogee: mirrorOgeeBack(l, sheet),
           cove: mirrorCoveBack(l, sheet),
           bead: mirrorBeadBack(l, sheet),

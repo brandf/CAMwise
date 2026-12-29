@@ -29,6 +29,7 @@ export * from "./kerf_bend.ts";
 export * from "./common_line.ts";
 export * from "./pencil_trace.ts";
 export * from "./waterline.ts";
+export * from "./flowline.ts";
 export * from "./peck_drill.ts";
 export * from "./trochoidal_slot.ts";
 export * from "./ogee_edge.ts";

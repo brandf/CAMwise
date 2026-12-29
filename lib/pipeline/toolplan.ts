@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-  validatePencilTraceRecord, validateWaterlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops,
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateTrochoidalSlotRecord, trochoidalslotLoops, 
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -22767,7 +22767,7 @@ function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * part top once the pockets establish it, and the profile-last
  * invariant still holds (profiles sort last by the first sort
  * key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, engraving: 1.55, chamfer: 1.6, countersink: 1.7, thread_milling: 1.75, keyhole: 1.72, tslot: 1.72, dovetail: 1.72, fluting: 1.72, dado: 1.72, mortise: 1.72, tenon: 1.72, biscuit: 1.72, pocketscrew: 1.72, hingecup: 1.72, camlock: 1.72, shelfpin: 1.72, ventslot: 1.72, orringgroove: 1.72, kerfbend: 1.72, penciltrace: 1.72, waterline: 1.72, flowline: 1.72, commonline: 1.9, foldvgroove: 1.72, ogee: 1.72, cove: 1.72, bead: 1.72, thumbnail: 1.72, astragal: 1.72, ovolo: 1.72, scotia: 1.72, cavetto: 1.72, tonguegroove: 1.72, fingerjoint: 1.72, halflap: 1.72, bridle: 1.72, roundover: 1.8, profile: 2, rabbet: 1.72 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -28115,6 +28115,25 @@ export function estWaterline(L: PlanInputLayer, tool: PlanTool, st: ToolplanSett
   );
 }
 
+/** Flowline cutting-time estimate
+ * (v428flowline): flow passes along the trough
+ * length at each stepdown level; plunge/retract per
+ * pass. Only called from the flowline branch, record
+ * validated. */
+export function estFlowline(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+  const rec = L.est.flowline;
+  const gap = clearanceGapMm(L, st);
+  const depth = rec?.depth_mm ?? L.est.depth_mm ?? 0;
+  const passes = rec ? rec.pass_count * rec.levels : 1;
+  const run = rec ? rec.pass_length_mm : 0;
+  return passes * (
+    (gap + depth) / plunge + (gap + depth) / 50 + run / feed
+  );
+}
+
 /** O-ring groove cutting-time estimate
  * (v428orringgroove): concentric clearing rings
  * across the annulus at each stepdown level;
@@ -29276,6 +29295,19 @@ export function planTools(
     const checked = validateWaterlineRecord(L.est.waterline);
     if ("error" in checked) {
       return { plans: [], error: `waterline layer ${L.layer} names no usable waterline record (${checked.error}) — the measured steep wall and recorded ball-nose are part of the design` };
+    }
+  }
+
+  // Flowline layers (v428flowline): the measured
+  // trough + recorded ball-nose are part of the
+  // design — a layer naming no usable record is
+  // unplannable, refused by name, never a guessed
+  // tool (generator/sim throw the same).
+  for (const L of layers) {
+    if (L.operation !== "flowline") continue;
+    const checked = validateFlowlineRecord(L.est.flowline);
+    if ("error" in checked) {
+      return { plans: [], error: `flowline layer ${L.layer} names no usable flowline record (${checked.error}) — the measured trough boundary curves and recorded ball-nose are part of the design` };
     }
   }
 
@@ -30992,6 +31024,20 @@ export function planTools(
             `Waterline steep-wall contour finishing${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: centre (${pyFormatFixed(rec.centre_mm[0], 2)},${pyFormatFixed(rec.centre_mm[1], 2)}) opening radius ${pyFormatFixed(rec.opening_radius_mm, 2)} mm floor radius ${pyFormatFixed(rec.floor_radius_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm wall angle ${pyFormatFixed(rec.wall_angle_deg, 2)} deg edge land ${pyFormatFixed(rec.edge_land_mm, 2)} mm; ball-nose dia ${pyFormatFixed(rec.ball_dia_mm, 2)} mm from ${rec.tool_source}; ${rec.level_count} constant-Z contour levels at actual stepdown ${pyFormatFixed(rec.actual_stepdown_mm, 2)} mm (wall spacing ${pyFormatFixed(rec.wall_spacing_mm, 2)} mm) plus inner clearing rings before profile, steep wall surfaces preserved; raster scallop ${pyFormatFixed(rec.raster_scallop_mm, 3)} mm reduced to waterline scallop ${pyFormatFixed(rec.waterline_scallop_mm, 3)} mm (reduction ${pyFormatFixed(rec.scallop_reduction_mm, 3)} mm)`,
             estMemo(`waterline|${li}|${tool.id}`, () => estWaterline(L, tool, st)),
           ));
+        } else if (op === "flowline") {
+          // The ball-nose comes from the layer's est
+          // record (config/crib data the classifier
+          // recorded — never a planner guess, endmill/
+          // core-box never substituted). Rank 1.72:
+          // before profile.
+          const rec = e.flowline!;
+          const tool = makeBallNosePlanTool(rec.ball_dia_mm, st);
+          assigned.push(entry(
+            tool,
+            "ball-nose",
+            `Flowline finishing${rec.edge === "bottom" ? " (bottom opening, side-B flip setup before the side-B profile)" : ""}: centreline (${pyFormatFixed(rec.start_mm[0], 2)},${pyFormatFixed(rec.start_mm[1], 2)})-(${pyFormatFixed(rec.end_mm[0], 2)},${pyFormatFixed(rec.end_mm[1], 2)}) length ${pyFormatFixed(rec.length_mm, 2)} mm radius R${pyFormatFixed(rec.radius_mm, 2)} mm depth ${pyFormatFixed(rec.depth_mm, 2)} mm boundary span ${pyFormatFixed(rec.boundary_span_mm, 2)} mm boundary angle ${pyFormatFixed(rec.boundary_angle_deg, 2)} deg arc ${pyFormatFixed(rec.arc_length_mm, 2)} mm edge land ${pyFormatFixed(rec.edge_land_mm, 2)} mm; ball-nose dia ${pyFormatFixed(rec.ball_dia_mm, 2)} mm from ${rec.tool_source}; ${rec.pass_count} flow passes along the length at actual arc stepover ${pyFormatFixed(rec.actual_stepover_mm, 2)} mm between the boundary curves in ${rec.levels} levels before profile, trough surface preserved; raster scallop ${pyFormatFixed(rec.raster_scallop_mm, 3)} mm reduced to flowline scallop ${pyFormatFixed(rec.flowline_scallop_mm, 3)} mm (reduction ${pyFormatFixed(rec.scallop_reduction_mm, 3)} mm)`,
+            estMemo(`flowline|${li}|${tool.id}`, () => estFlowline(L, tool, st)),
+          ));
         } else if (op === "ogee") {
           // The ogee bit comes from the layer's est
           // record (config/crib data the classifier
@@ -31544,7 +31590,7 @@ export function planTools(
     const profileCapBlocked: string[] = [];
     for (const L of layers) {
       const op = L.operation;
-      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "ventslot" || op === "orringgroove" || op === "kerfbend" || op === "penciltrace" || op === "waterline" || op === "commonline" || op === "foldvgroove" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
+      if (op === "drill" || op === "vcarve" || op === "chamfer" || op === "countersink" || op === "roundover" || op === "engraving" || op === "thread_milling" || op === "keyhole" || op === "tslot" || op === "dovetail" || op === "fluting" || op === "dado" || op === "mortise" || op === "tenon" || op === "biscuit" || op === "pocketscrew" || op === "hingecup" || op === "camlock" || op === "shelfpin" || op === "ventslot" || op === "orringgroove" || op === "kerfbend" || op === "penciltrace" || op === "waterline" || op === "flowline" || op === "commonline" || op === "foldvgroove" || op === "ogee" || op === "cove" || op === "bead" || op === "thumbnail" || op === "astragal" || op === "ovolo" || op === "scotia" || op === "cavetto" || op === "tonguegroove" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
       const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {

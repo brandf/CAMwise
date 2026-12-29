@@ -80,7 +80,7 @@ import { sampleSurfaceColumns, nurbsSurfaceHeightAt, nurbsSurfaceUvAt, validateF
 import type { Pt, Seg, Loop, PartialChamferGeom, PartialChamferSpan, PartialRoundoverSpan } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
 import { simLoopIndex, simPolyIndex, loopRowCrossings, insideCrossings, type SimLoopIndex } from "./sim_loop_index.ts";
-import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, penciltraceVoidContainsMm, penciltraceFrame, penciltraceSurfaceDepthMm, penciltraceTraceEndsMm, waterlineVoidContainsMm, waterlineSurfaceDepthMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
+import { CamwiseError, mirrorPoint, roundoverBallEnvelopeMm, pocketFloorBallEnvelopeMm, roundoverRadiusBitEnvelopeMm, roundoverGrooveReachMm, flutingCentrelineDistanceMm, dadoVoidContainsMm, mortiseVoidContainsMm, tenonVoidContainsMm, tenonReliefContainsMm, biscuitVoidContainsMm, pocketScrewHeadVoidContainsMm, pocketScrewPilotVoidContainsMm, pocketScrewFrame, hingecupVoidContainsMm, camlockVoidContainsMm, shelfpinVoidContainsMm, ventslotVoidContainsMm, ventslotEndCentresMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, penciltraceVoidContainsMm, penciltraceFrame, flowlineFrame, flowlinePassEndsMm, flowlineSurfaceDepthMm, flowlineVoidContainsMm, penciltraceSurfaceDepthMm, penciltraceTraceEndsMm, waterlineVoidContainsMm, waterlineSurfaceDepthMm, commonlineVoidContainsMm, commonlineTabSpansMm, orringgrooveVoidContainsMm, foldvgrooveApexDistanceMm, foldvgrooveDepthAtMm, ogeeBandProjectionMm, ogeeHeightAtOffsetMm, coveBandProjectionMm, coveHeightAtOffsetMm, beadBandProjectionMm, beadUpperHeightAtOffsetMm, thumbnailBandProjectionMm, thumbnailHeightAtOffsetMm, astragalBandProjectionMm, astragalUpperHeightAtOffsetMm, ovoloBandProjectionMm, ovoloUpperHeightAtOffsetMm, scotiaBandProjectionMm, scotiaUpperHeightAtOffsetMm, cavettoBandProjectionMm, cavettoUpperHeightAtOffsetMm, tonguegrooveBandProjectionMm, tonguegrooveUpperHeightAtOffsetMm, tonguegrooveVoidIntervalsAtOffsetMm, throwIfCancelled, fingerjointBandProjectionMm, fingerjointUpperHeightAtOffsetMm, halflapBandProjectionMm, halflapUpperHeightAtOffsetMm, halflapVoidIntervalsAtOffsetMm, fingerjointVoidIntervalsAtOffsetMm, bridleBandProjectionMm, bridleUpperHeightAtOffsetMm, bridleInSegmentMm, rabbetBandProjectionMm, rabbetUpperHeightAtOffsetMm, rabbetVoidIntervalsAtOffsetMm } from "../model/index.ts";
 import type { FlipRegistration } from "../model/index.ts";
 
 type OpEntry = {
@@ -4101,6 +4101,144 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               `floor/lands preserved in sim stock; raster ` +
               `scallop ${rec.raster_scallop_mm} mm reduced to ` +
               `waterline scallop ${rec.waterline_scallop_mm} mm`;
+          }
+        } else if (op === "flowline") {
+          // Flown flowline trough (v428flowline): the
+          // intended trough opening is declared in
+          // sim_validate from the validated record —
+          // never the moves. Here the recorded ball-nose
+          // is checked against the toolpaths, bottom-line
+          // probes must read cleared to the trough
+          // bottom (centre flow pass), surface probes
+          // must read the trough surface (within the
+          // flowline scallop), and land probes outside
+          // the boundary curves must still read the
+          // opening face. A missing/hostile record or
+          // wrong tool (endmill/core-box substituted)
+          // fails by name.
+          const rec = jl.flowline;
+          const flEntry = entries.find((e) => {
+            const t = tools.get(e.tool_id);
+            return !!t && t.kind === "ball-nose";
+          });
+          const tool = flEntry ? tools.get(flEntry.tool_id) : undefined;
+          if (jl.flowline_hostile || !rec) {
+            fail("flowline_record_missing",
+              `flowline layer ${jl.layer}: ${jl.flowline_hostile ?? "no usable est.flowline record"} — refusing to declare a guessed trough; re-plan from the STEP`);
+          } else if (!flEntry || !tool ||
+              Math.abs(tool.diameterMm - rec.ball_dia_mm) > 0.01) {
+            fail("flowline_tool_mismatch",
+              `layer ${jl.layer} flowline record names a ball dia ${rec.ball_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching ball-nose tool"} — the verifier checks the recorded tool, never a guessed one (endmill/core-box never substituted)`);
+          } else {
+            const zOpening = flEntry.z_top_mm;
+            const zFloor = zOpening - rec.depth_mm;
+            const { vx, vy } = flowlineFrame(rec);
+            const [passStart, passEnd] = flowlinePassEndsMm(rec);
+            const mid: [number, number] = [
+              (rec.start_mm[0] + rec.end_mm[0]) / 2,
+              (rec.start_mm[1] + rec.end_mm[1]) / 2,
+            ];
+            for (const [px, py] of [passStart, mid, passEnd]) {
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              if (h > zFloor + tol) {
+                res.failed++;
+                if (h - zFloor > res.worst_mm) res.worst_mm = h - zFloor;
+                if (process.env.SIM_VERIFY_DEBUG) {
+                  console.error(`[debug] failed probe ${jl.layer}: (${px.toFixed(2)},${py.toFixed(2)}) expected trough bottom=${zFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+                }
+              }
+            }
+            for (const sign of [-1, 1]) {
+              const across = sign * (rec.boundary_span_mm / 2 - 2);
+              const px = mid[0] + vx * across;
+              const py = mid[1] + vy * across;
+              const want = zOpening -
+                flowlineSurfaceDepthMm(rec, across);
+              const h = heightAt(grid, px, py);
+              res.probes++;
+              // Surface slope at the probe: the scallop
+              // ridge protrudes normal to the surface,
+              // reading scallop/cos(slope) of height, and
+              // the probed grid cell centre sits up to
+              // ~pitch/2 across from the probe point
+              // (pitch/2*tan(slope) more) — allowance, not
+              // a surface claim.
+              const sinSlope = Math.abs(across) / rec.radius_mm;
+              const cosSlope = Math.sqrt(Math.max(0.05,
+                1 - sinSlope * sinSlope));
+              const cellAllowance = pitch * (sinSlope / cosSlope) * 0.75;
+              if (h > want + tol +
+                  rec.flowline_scallop_mm / cosSlope +
+                  cellAllowance) {
+                res.failed++;
+                if (h - want > res.worst_mm) {
+                  res.worst_mm = h - want;
+                }
+              }
+              const landAcross = sign * (rec.boundary_span_mm / 2 + 3);
+              const lx = mid[0] + vx * landAcross;
+              const ly = mid[1] + vy * landAcross;
+              const lh = heightAt(grid, lx, ly);
+              res.probes++;
+              if (lh < zOpening - tol) {
+                res.failed++;
+                if (zOpening - lh > res.worst_mm) {
+                  res.worst_mm = zOpening - lh;
+                }
+              }
+            }
+            // Intended floor F: trough surface inside
+            // the declared opening rectangle (exactly
+            // the validated record, never the moves) — a
+            // pass cutting the surface/land reads gouge.
+            {
+              const ext = rec.ball_dia_mm / 2 + 4;
+              const halfSpan = rec.boundary_span_mm / 2;
+              const corners = [
+                [rec.start_mm[0] - vx * halfSpan, rec.start_mm[1] - vy * halfSpan],
+                [rec.end_mm[0] - vx * halfSpan, rec.end_mm[1] - vy * halfSpan],
+                [rec.end_mm[0] + vx * halfSpan, rec.end_mm[1] + vy * halfSpan],
+                [rec.start_mm[0] + vx * halfSpan, rec.start_mm[1] + vy * halfSpan],
+              ];
+              const minX = Math.min(...corners.map(([x]) => x!));
+              const maxX = Math.max(...corners.map(([x]) => x!));
+              const minY = Math.min(...corners.map(([, y]) => y!));
+              const maxY = Math.max(...corners.map(([, y]) => y!));
+              const i0 = Math.max(0, Math.floor(
+                (minX - ext - pitch - grid.x0) / pitch));
+              const i1 = Math.min(grid.nx - 1, Math.ceil(
+                (maxX + ext + pitch - grid.x0) / pitch));
+              const j0 = Math.max(0, Math.floor(
+                (minY - ext - pitch - grid.y0) / pitch));
+              const j1 = Math.min(grid.ny - 1, Math.ceil(
+                (maxY + ext + pitch - grid.y0) / pitch));
+              for (let j = j0; j <= j1; j++) {
+                const gy = grid.y0 + (j + 0.5) * pitch;
+                for (let i = i0; i <= i1; i++) {
+                  const gx = grid.x0 + (i + 0.5) * pitch;
+                  if (!flowlineVoidContainsMm(rec, gx, gy)) continue;
+                  const dx = gx - rec.start_mm[0];
+                  const dy = gy - rec.start_mm[1];
+                  const across = dx * vx + dy * vy;
+                  const want = zOpening -
+                    flowlineSurfaceDepthMm(rec, across);
+                  const idx = j * grid.nx + i;
+                  if (want < F[idx]!) F[idx] = want;
+                }
+              }
+            }
+            res.note =
+              `flowline: centreline ` +
+              `(${rec.start_mm[0]},${rec.start_mm[1]})-` +
+              `(${rec.end_mm[0]},${rec.end_mm[1]}) length ` +
+              `${rec.length_mm} mm radius R${rec.radius_mm} ` +
+              `mm depth ${rec.depth_mm} mm boundary span ` +
+              `${rec.boundary_span_mm} mm declared exactly from ` +
+              `the validated record; trough surface/lands ` +
+              `preserved in sim stock; raster scallop ` +
+              `${rec.raster_scallop_mm} mm reduced to flowline ` +
+              `scallop ${rec.flowline_scallop_mm} mm`;
           }
         } else if (op === "ogee") {
           // Flown ogee edge (v428ogeeedge): the intended
