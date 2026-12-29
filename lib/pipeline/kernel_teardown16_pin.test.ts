@@ -312,6 +312,8 @@ const TRACKED: Record<string, number> = {
   "lib/pipeline/hinge_cup.test.ts": 1,
   "lib/pipeline/kerf_bend.test.ts": 1,
   "lib/pipeline/lead_in_out.test.ts": 1,
+  "lib/pipeline/onion_skin.test.ts": 1,
+  "lib/pipeline/spot_drill.test.ts": 1,
   "lib/pipeline/mortise_edge.test.ts": 1,
   "lib/pipeline/orring_groove.test.ts": 1,
   "lib/pipeline/peck_drill.test.ts": 1,
@@ -327,11 +329,10 @@ const TRACKED: Record<string, number> = {
   "lib/pipeline/trochoidal_slot.test.ts": 1,
   "lib/pipeline/vent_slot.test.ts": 1,
   "lib/pipeline/waterline.test.ts": 1,
-  // v428reamerfinish: spot_drill (landed on base
-  // 46692540 unclassified) + reamer_finish, both
-  // tracked teardown from birth at the shared
-  // classify helper's classifyStep(kernel, ...).
-  "lib/pipeline/spot_drill.test.ts": 1,
+  // v428reamerfinish: reamer_finish tracked teardown
+  // from birth at the shared classify helper's
+  // classifyStep(kernel, ...). (spot_drill classified
+  // above by v428onionskin composition.)
   "lib/pipeline/reamer_finish.test.ts": 1,
 };
 

@@ -120,8 +120,8 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord } from "../model/index.ts";
-import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord } from "../model/index.ts";
+import { CamwiseError, chipThinningFeedFactor, DEFAULT_ADAPTIVE_FEED_UP_MAX, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem, bottomFeatureAlreadyCutLayer, bottomOutlineLoops, bottomPocketFlown, isThroughBottomFeature, mirrorBottomOutline, mirrorFootprint, mirrorPoint, pointInBottomOutline, sideBFeatureCollision, validateBottomPocketOutline, REST_CORNER_ENTRY_EXT_MM, roundoverPassCount, pocketFloorPassCount, roundoverRadiusBitPlacement, roundoverGrooveReachMm, roundoverTipDepthMm, validateThreadMillingRecord, threadOpeningOffsetMm, validateKeyholeSlotRecord, keyholeCentrelineDistanceMm, keyholeOpeningOffsetMm, validateTslotGrooveRecord, tslotCentrelineDistanceMm, tslotOpeningOffsetMm, validateDovetailGrooveRecord, dovetailCentrelineDistanceMm, dovetailOpeningOffsetMm, validateFlutingGrooveRecord, flutingCentrelineDistanceMm, validateDadoGrooveRecord, dadoFrame, dadoPassOffsetsMm, dadoStepdownLevels, dadoRectDistanceMm, dadoVoidContainsMm, DADO_ENTRY_EXT_MM, validateMortiseEdgeRecord, mortiseFrame, mortisePassOffsetsMm, mortiseStepdownLevels, mortiseRectDistanceMm, mortiseVoidContainsMm, validateTenonEdgeRecord, tenonFrame, tenonPassOffsetsMm, tenonStepdownLevels, tenonRectDistanceMm, tenonVoidContainsMm, tenonCornerCentresMm, validateBiscuitSlotRecord, biscuitFrame, biscuitPassOffsetsMm, biscuitStepdownLevels, biscuitRectDistanceMm, biscuitVoidContainsMm, validatePocketScrewRecord, pocketScrewFrame, pocketScrewPassOffsetsMm, pocketScrewStepdownLevels, pocketScrewRectDistanceMm, pocketScrewVoidContainsMm, validateHingeCupRecord, hingecupRingRadiiMm, hingecupStepdownLevels, hingecupDiscDistanceMm, hingecupVoidContainsMm, validateCamLockRecord, camlockRingRadiiMm, camlockStepdownLevels, camlockDiscDistanceMm, camlockVoidContainsMm, validateShelfPinRecord, shelfpinStepdownLevels, shelfpinDiscDistanceMm, shelfpinVoidContainsMm, validateVentSlotRecord, ventslotStepdownLevels, ventslotCapsuleDistanceMm, ventslotVoidContainsMm, ventslotEndCentresMm, validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels, orringgrooveAnnulusDistanceMm, orringgrooveVoidContainsMm, validateKerfBendRecord, kerfbendStepdownLevels, kerfbendCapsuleDistanceMm, kerfbendVoidContainsMm, kerfbendEndCentresMm, validatePencilTraceRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, flatlandfinishRowYsMm, penciltraceVoidContainsMm, penciltraceRectDistanceMm, penciltraceFrame, penciltraceTraceEndsMm, penciltracePassesMm, validateWaterlineRecord, waterlineVoidContainsMm, waterlineDiscDistanceMm, waterlineLevelsMm, validateFlowlineRecord, flowlineVoidContainsMm, flowlineRectDistanceMm, flowlineFrame, flowlinePassEndsMm, flowlinePassesMm, validateCommonLineRecord, commonlineFlownEndsMm, commonlineTabSpansMm, commonlineCentrelineDistanceMm, validateFoldVgrooveRecord, foldvgrooveApexDistanceMm, foldvgrooveStepdownLevels, validateOgeeEdgeRecord, ogeeBandProjectionMm, validateCoveEdgeRecord, coveBandProjectionMm, ogeeMiterPairingProblem, coveMiterPairingProblem, validateBeadEdgeRecord, beadBandProjectionMm, beadMiterPairingProblem, validateThumbnailEdgeRecord, thumbnailBandProjectionMm, thumbnailMiterPairingProblem, validateAstragalEdgeRecord, astragalBandProjectionMm, astragalMiterPairingProblem, validateOvoloEdgeRecord, ovoloBandProjectionMm, ovoloMiterPairingProblem, validateScotiaEdgeRecord, scotiaBandProjectionMm, scotiaMiterPairingProblem, validateCavettoEdgeRecord, cavettoBandProjectionMm, cavettoMiterPairingProblem, validateTonguegrooveEdgeRecord, tonguegrooveBandProjectionMm, tonguegrooveCornerPairingProblem, validateFingerjointEdgeRecord, fingerjointBandProjectionMm, validateHalflapEdgeRecord, halflapBandProjectionMm, halflapCornerPairingProblem, fingerjointCornerPairingProblem, validateBridleEdgeRecord, bridleBandProjectionMm, bridleCornerPairingProblem, validateRabbetEdgeRecord, rabbetBandProjectionMm, rabbetCornerPairingProblem, validateSpotDrillRecord, validateReamerFinishRecord, validateOnionSkinRecord } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection, CommonLineRecord, LeadInOutRecord, BottomFeature, BottomOutline, FlipRegistration, FlipSheetPlan, OgeeEdgeRecord, CoveEdgeRecord, BeadEdgeRecord, ThumbnailEdgeRecord, AstragalEdgeRecord, OvoloEdgeRecord, ScotiaEdgeRecord, CavettoEdgeRecord, TonguegrooveEdgeRecord, FingerjointEdgeRecord, HalflapEdgeRecord, BridleEdgeRecord, RabbetEdgeRecord, OnionSkinRecord } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import { stockTopMm } from "./stock_top.ts";
@@ -14221,6 +14221,53 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         `leadinout layer ${layer.layer} start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${leadRec.depth_mm} mm — re-plan from the STEP`);
     }
   }
+  // Onion-skin holding (v428onionskin): a layer
+  // carrying est.onionskin flies the profile pass to
+  // the measured skin, tabs replaced, sever last at
+  // full depth, recorded endmill only. Hostile
+  // record / tool substitution / tabs also planned /
+  // lead-in/out also recorded / allowance / common-
+  // line trim / through-cut refuse by name — never
+  // both silently, never a guessed skin.
+  let onionRec: OnionSkinRecord | null = null;
+  if ((layer.est as { onionskin?: unknown } | undefined)
+        ?.onionskin !== undefined) {
+    const checked = validateOnionSkinRecord(
+      (layer.est as { onionskin?: unknown }).onionskin);
+    if ("error" in checked) {
+      fail("onionskin_record_missing",
+        `onionskin layer ${layer.layer} carries no usable est.onionskin record (${checked.error}) — refusing to guess the skin/sever depths; re-plan from the STEP`);
+    }
+    onionRec = checked.record;
+    if (tool.kind !== "endmill" ||
+        Math.abs(tool.dia_mm - onionRec.tool_dia_mm) > 0.05) {
+      fail("onionskin_tool_mismatch",
+        `onionskin layer ${layer.layer} was classified for a recorded endmill dia ${onionRec.tool_dia_mm} mm, plan tool ${tool.id} is ${tool.kind} dia ${tool.dia_mm} mm — remedy: record the profile endmill in config onionskin.dia_mm or the tool crib, never substitute`);
+    }
+    if (isThroughCut || allowance > 0 || commonlineTrim !== null ||
+        leadRec !== null) {
+      fail("onionskin_plan_mismatch",
+        `onionskin layer ${layer.layer} is ${isThroughCut ? "a through-cut" : allowance > 0 ? `an allowance finish (${allowance} mm)` : commonlineTrim !== null ? "common-line trimmed" : "also lead-in/out recorded"} — onion skin flies the closed outer profile only, never double-flown; remedy: drop the allowance/commonline/leadinout or re-plan without onionskin.fly`);
+    }
+    if (plan.tabs) {
+      fail("onionskin_tabs_conflict",
+        `onionskin layer ${layer.layer} also plans tabs (count ${plan.tabs.count}) — onion skin replaces tabs, never both silently; remedy: re-plan so the planner nulls tabs for the onionskin layer, or drop onionskin.fly and keep the tabbed profile`);
+    }
+    if (Math.abs(layer.cut_depth - onionRec.depth_mm) > 0.05 ||
+        Math.abs(layer.start_depth) > 0.05) {
+      fail("onionskin_record_mismatch",
+        `onionskin layer ${layer.layer} start/cut ${layer.start_depth}/${layer.cut_depth} mm do not match the record depth ${onionRec.depth_mm} mm — re-plan from the STEP`);
+    }
+  }
+  const onionNote = onionRec
+    ? `onionskin holding: profile pass stops at skin ` +
+      `${onionRec.skin_mm} mm above stock bottom (profile ` +
+      `depth ${onionRec.profile_depth_mm} mm of ` +
+      `${onionRec.depth_mm} mm, perimeter ` +
+      `${onionRec.perimeter_mm} mm), tabs replaced, sever ` +
+      `pass last at full depth ${onionRec.sever_depth_mm} mm, ` +
+      `recorded endmill dia ${onionRec.tool_dia_mm} mm`
+    : "";
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
     // A through-cut climbs CCW (the offset as emitted) and an outer
@@ -14474,6 +14521,49 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     moves.push(mvArc(P1.x, P1.y, zOut, nE.x * R, nE.y * R, cwOut));
     return moves;
   };
+  // Onion-skin contour checks (v428onionskin): one
+  // closed outer contour whose offset perimeter and
+  // bbox match the measured record, and no clamp
+  // over the sever contour — else refuse by name.
+  if (onionRec !== null) {
+    if (contours.length !== 1) {
+      fail("onionskin_ambiguous",
+        `onionskin layer ${layer.layer} produced ${contours.length} offset contours — onion skin is measured on one closed outer profile only; remedy: remodel as a single closed profile or hand-cut`);
+    }
+    const c = contours[0]!;
+    const expectedPerim = onionRec.perimeter_mm + 2 * Math.PI * toolR;
+    if (Math.abs(c.perim - expectedPerim) >
+        0.5 + 0.01 * onionRec.perimeter_mm) {
+      fail("onionskin_perimeter_mismatch",
+        `onionskin layer ${layer.layer} offset contour perimeter ${c.perim.toFixed(2)} mm does not match the record perimeter ${onionRec.perimeter_mm} mm + 2*pi*tool radius (${expectedPerim.toFixed(2)} mm) — re-plan from the STEP`);
+    }
+    const pts = c.segs.flatMap((s) => [segStart(s), segEnd(s)]);
+    const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
+    const bb = onionRec.bbox_mm;
+    if (Math.abs(Math.min(...xs) - (bb[0] - toolR)) > 1.5 ||
+        Math.abs(Math.max(...xs) - (bb[2] + toolR)) > 1.5 ||
+        Math.abs(Math.min(...ys) - (bb[1] - toolR)) > 1.5 ||
+        Math.abs(Math.max(...ys) - (bb[3] + toolR)) > 1.5) {
+      fail("onionskin_bbox_mismatch",
+        `onionskin layer ${layer.layer} offset contour bbox (${Math.min(...xs).toFixed(2)},${Math.min(...ys).toFixed(2)})-(${Math.max(...xs).toFixed(2)},${Math.max(...ys).toFixed(2)}) does not match the record bbox (${bb.join(",")}) expanded by tool radius — re-plan from the STEP`);
+    }
+    const samples = c.segs.flatMap((s) => {
+      const a = segStart(s), b = segEnd(s);
+      return [a, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b];
+    });
+    for (const cl of clamps) {
+      const rect = {
+        x0: cl.x - cl.w / 2, y0: cl.y - cl.d / 2,
+        x1: cl.x + cl.w / 2, y1: cl.y + cl.d / 2,
+      };
+      for (const q of samples) {
+        if (segRectDist(q, q, rect) < toolR - 1e-9) {
+          fail("onionskin_clamp_collision",
+            `onionskin layer ${layer.layer}: clamp ${cl.id} at (${cl.x},${cl.y}) stands over the sever contour — move the clamp off the profile perimeter or tabbed-profile the part`);
+        }
+      }
+    }
+  }
   // Common-line trim (v428commonline): the shared
   // centreline segment of this profile's offset contour
   // is flown once by the COMMONLINE operation; remove
@@ -14605,7 +14695,11 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // traversal on the last level is the only thing that cuts below
   // the tab height, and it skips the spans. Without tabs the
   // levels run to zBot as before.
-  const roughBot = useTabs ? zBot + tabThick : zBot;
+  // Onion skin: rough levels stop at the skin, the
+  // bottom flat traversal is the skin pass, and the
+  // sever entry below cuts the skin last.
+  const roughBot = onionRec ? zBot + onionRec.skin_mm
+    : useTabs ? zBot + tabThick : zBot;
   const levels = zLevels(zTop, roughBot, stepdown);
   const rampLen = Math.max(2 * tool.dia_mm, 10);
   // The rough entries' direction record: the loops that produced
@@ -14639,6 +14733,11 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
           ? [`allowance_by_loop_mm ignored on profile entry: scalar allowance ${allowance} mm`]
           : []),
         ...(isBottom ? tabNotes : []),
+        ...(li === 0 && onionRec ? [onionNote] : []),
+        ...(isBottom && onionRec
+          ? [`onionskin skin pass at skin ${onionRec.skin_mm} mm ` +
+             `above stock bottom; sever pass follows last`]
+          : []),
       ],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
       ...(roughRisks ? { tear_out_risks: roughRisks } : {}),
@@ -14835,6 +14934,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     // contour needs no reposition; later contours re-enter
     // from clearance, mirroring the tabbed traversal.
     if (isBottom && !useTabs) {
+      const flatZ = onionRec ? zBot + onionRec.skin_mm : zBot;
       contours.forEach((c) => {
         const start = segStart(c.segs[0]);
         if (leadRec !== null) {
@@ -14852,15 +14952,49 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         if (at && dist(at, start) > 0.001) {
           entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-          entry.moves.push(mvFeed(start.x, start.y, zBot));
+          entry.moves.push(mvFeed(start.x, start.y, flatZ));
         }
-        entry.moves.push(...contourMoves(c.segs, zBot, zBot));
+        entry.moves.push(...contourMoves(c.segs, flatZ, flatZ));
       });
     }
     const at = lastXY(entry.moves);
     if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
     entries.push(entry);
   });
+  // Onion-skin sever (v428onionskin): one final
+  // flat traversal at full depth, last for this
+  // layer, cutting only the measured skin increment
+  // — the part was held by the skin until here.
+  if (onionRec !== null) {
+    const entry: ToolpathEntry = {
+      operation: "profile", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [],
+      notes: [
+        `onionskin sever pass last at full depth ` +
+        `${onionRec.sever_depth_mm} mm (increment ` +
+        `${onionRec.sever_increment_mm} mm through the skin), ` +
+        `tabs replaced, recorded endmill dia ` +
+        `${onionRec.tool_dia_mm} mm`,
+      ],
+      ...(roughDirs ? { cut_directions: roughDirs } : {}),
+      ...(roughRisks ? { tear_out_risks: roughRisks } : {}),
+    };
+    contours.forEach((c) => {
+      const start = segStart(c.segs[0]);
+      const at = lastXY(entry.moves);
+      if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+      entry.moves.push(mvFeed(start.x, start.y, zBot + onionRec.skin_mm));
+      entry.moves.push(...contourMoves(
+        c.segs, zBot + onionRec.skin_mm, zBot));
+      entry.moves.push(...contourMoves(c.segs, zBot, zBot));
+    });
+    const at = lastXY(entry.moves);
+    if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+    entries.push(entry);
+  }
   // Finish pass for a profile where the plan calls for one.
   // Decision record (v426roughfinish, tablesszbot §4.2): the
   // rough bottom traversal flat at zBot (tabbed, and tab-less

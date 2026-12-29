@@ -3441,6 +3441,33 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             };
           }
         }
+        if (L.est.onionskin !== undefined) {
+          // Onion-skin holding (v428onionskin): bbox
+          // moves with the part; perimeter/skin/sever
+          // are scalars. Finite-only, so a hostile
+          // stored record stands verbatim for the
+          // generator/sim to refuse by name.
+          const os = L.est.onionskin as unknown as Record<string, unknown>;
+          const finiteRect = (v: unknown): v is [number, number, number, number] =>
+            Array.isArray(v) && v.length === 4 &&
+            v.every((n) => Number.isFinite(n));
+          if (finiteRect(os.bbox_mm)) {
+            const [ax, ay] = pt(os.bbox_mm[0], os.bbox_mm[1]);
+            const [bx, by] = pt(os.bbox_mm[2], os.bbox_mm[3]);
+            L.est = {
+              ...L.est,
+              onionskin: {
+                ...os,
+                bbox_mm: [
+                  pyRound(Math.min(ax, bx), 3) + 0,
+                  pyRound(Math.min(ay, by), 3) + 0,
+                  pyRound(Math.max(ax, bx), 3) + 0,
+                  pyRound(Math.max(ay, by), 3) + 0,
+                ],
+              } as never,
+            };
+          }
+        }
         if (L.est.ogee !== undefined) {
           const og = L.est.ogee as unknown as Record<string, unknown>;
           const finitePair = (v: unknown): v is [number, number] =>

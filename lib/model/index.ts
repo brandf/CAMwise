@@ -39,6 +39,7 @@ export * from "./ramp_entry.ts";
 export * from "./spiral_finish.ts";
 export * from "./flatland_finish.ts";
 export * from "./lead_in_out.ts";
+export * from "./onion_skin.ts";
 export * from "./ogee_edge.ts";
 export * from "./cove_edge.ts";
 export * from "./bead_edge.ts";

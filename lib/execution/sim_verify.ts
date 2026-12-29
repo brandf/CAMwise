@@ -1945,6 +1945,48 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
             }
           }
         }
+        if (op === "profile" && (jl.onionskin_hostile || jl.onionskin)) {
+          // Onion-skin holding (v428onionskin): hostile
+          // record / wrong tool / tabs also flown /
+          // early sever / missing sever fail by name;
+          // the profile kerf declaration below is the
+          // wall volume, skin+sever ride the kerf.
+          const rec = jl.onionskin;
+          if (jl.onionskin_hostile || !rec) {
+            fail("onionskin_record_missing",
+              `onionskin layer ${jl.layer}: ${jl.onionskin_hostile ?? "no usable est.onionskin record"} — refusing to declare a guessed skin; re-plan from the STEP`);
+          } else {
+            const entry = entries[0];
+            const tool = entry ? tools.get(entry.tool_id) : undefined;
+            if (!tool || Math.abs(tool.diameterMm - rec.tool_dia_mm) > 0.05) {
+              fail("onionskin_tool_mismatch",
+                `layer ${jl.layer} onionskin record names an endmill dia ${rec.tool_dia_mm} mm but its toolpaths use ${tool ? `${tool.kind} dia ${tool.diameterMm} mm` : "no matching endmill"} — the verifier checks the recorded endmill, never a substituted tool`);
+            } else if (entries.some((e) => e.tabs !== null)) {
+              fail("onionskin_tabs_conflict",
+                `layer ${jl.layer} onionskin record replaces tabs but a profile entry also declares tabs — never both silently; re-plan from the STEP`);
+            } else {
+              const zBot = Math.min(...entries.map((e) => e.z_bottom_mm));
+              const skinZ = zBot + rec.skin_mm;
+              const minZOf = (e: typeof entries[number]) =>
+                e.moves.length
+                  ? Math.min(...e.moves.map((m) =>
+                      (m as unknown as { z: number }).z))
+                  : Infinity;
+              const sever = entries[entries.length - 1]!;
+              const early = entries.slice(0, -1)
+                .some((e) => minZOf(e) < skinZ - 0.05);
+              const skinReached = entries.slice(0, -1)
+                .some((e) => Math.abs(minZOf(e) - skinZ) <= 0.05);
+              if (entries.length < 2 || early || !skinReached ||
+                  Math.abs(minZOf(sever) - zBot) > 0.05) {
+                fail("onionskin_moves_mismatch",
+                  `layer ${jl.layer} onionskin moves do not match the record: skin ${rec.skin_mm} mm at z ${skinZ.toFixed(2)}, sever last at z ${zBot.toFixed(2)} (entries ${entries.length}, early sever ${early}, skin reached ${skinReached}, sever min z ${minZOf(sever)}) — re-plan from the STEP`);
+              } else {
+                res.note = `onionskin: profile perimeter ${rec.perimeter_mm} depth ${rec.depth_mm}, skin ${rec.skin_mm} mm (profile depth ${rec.profile_depth_mm}), sever last at full depth ${rec.sever_depth_mm} increment ${rec.sever_increment_mm}, tabs replaced, recorded endmill declared from the validated record`;
+              }
+            }
+          }
+        }
         if (op === "pocket" || op === "facing") {
           // Fill the non-skipped closed loops (even-odd: islands
           // are holes automatically). A skipped loop stays uncut.

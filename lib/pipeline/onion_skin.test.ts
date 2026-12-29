@@ -417,11 +417,20 @@ describe("onion-skin e2e", () => {
       (o) => o.operation === "profile" && o.side === "B");
     expect(profB.length).toBeGreaterThan(0);
     for (const o of profB) expect(o.tabs).toBeNull();
-    const sever = profB[profB.length - 1]!;
-    expect(sever.notes.join(" ").toLowerCase()).toContain("sever");
-    const skinZ = minZ(sever) + 0.9;
-    for (const o of profB.slice(0, -1)) {
-      expect(minZ(o)).toBeGreaterThanOrEqual(skinZ - 0.01);
+    // Per part/layer: sever last, earlier entries
+    // stop at or above the skin.
+    const byLayer = new Map<string, Obj[]>();
+    for (const o of profB) {
+      byLayer.set(o.layer, [...(byLayer.get(o.layer) ?? []), o]);
+    }
+    expect(byLayer.size).toBeGreaterThan(0);
+    for (const group of byLayer.values()) {
+      const sever = group[group.length - 1]!;
+      expect(sever.notes.join(" ").toLowerCase()).toContain("sever");
+      const skinZ = minZ(sever) + 0.9;
+      for (const o of group.slice(0, -1)) {
+        expect(minZ(o)).toBeGreaterThanOrEqual(skinZ - 0.01);
+      }
     }
 
     await cmdSim(ctx, { job_dir: out, verify: true });

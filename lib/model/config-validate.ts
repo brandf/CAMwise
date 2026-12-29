@@ -780,7 +780,7 @@ const PREF_KEYS = new Set([
   "stock_probe", "flip_probe",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides", "true_shape_nesting", "finish_boundary_raster",
   "finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "rabbet", "bridle",
-"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish",
+"finish_constant_scallop_mm", "chamfer", "countersink", "roundover", "dogbone_relief", "engraving", "thread_milling", "keyhole", "tslot", "dovetail", "fluting", "dado", "mortise", "tenon", "biscuit", "pocketscrew", "hingecup", "camlock", "shelfpin", "ventslot", "orringgroove", "kerfbend", "penciltrace", "waterline", "flowline", "peckdrill", "helicalbore", "trochoidalslot", "leadinout", "rampentry", "spiralfinish", "flatlandfinish", "commonline", "foldvgroove", "ogee", "cove", "bead", "thumbnail", "astragal", "ovolo", "scotia", "cavetto", "tonguegroove", "fingerjoint", "halflap", "bridle", "spotdrill", "reamerfinish", "onionskin",
 ]);
 const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero", "detect", "inlay"]);
 const INLAY_KEYS = new Set(["glue_gap_mm", "start_depth_mm", "plug_stock_mm"]);
@@ -820,6 +820,7 @@ const RAMPENTRY_KEYS = new Set(["fly", "dia_mm", "angle_deg", "stepdown_mm", "st
 const SPIRALFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const FLATLANDFINISH_KEYS = new Set(["fly", "dia_mm", "tool_kind", "stepover_mm", "stepdown_mm"]);
 const LEADINOUT_KEYS = new Set(["fly", "dia_mm", "radius_mm", "angle_deg", "overlap_mm"]);
+const ONIONSKIN_KEYS = new Set(["fly", "dia_mm", "skin_mm"]);
 const OGEE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "concave_radius_mm", "convex_radius_mm"]);
 const COVE_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "radius_mm"]);
 const BEAD_KEYS = new Set(["fly", "dia_mm", "profile_width_mm", "profile_height_mm", "bead_radius_mm", "quirk_radius_mm"]);
@@ -2369,6 +2370,37 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
         }
       }
       out[key] = value;
+    } else if (key === "onionskin") {
+      // Onion-skin holding fly (v428onionskin):
+      // opt-in only, sibling of leadinout. false =
+      // off; an object must name fly true/false; a
+      // config endmill names dia_mm, the skin names
+      // skin_mm (tool/skin data never invented).
+      // Hostile values refuse by name.
+      if (value !== false) {
+        if (!isObj(value)) {
+          configFail(
+            `${where}: onionskin_invalid: 'onionskin' must be false or an object {fly, dia_mm?, skin_mm?}, got ${JSON.stringify(value)}`,
+          );
+        }
+        checkKeys(value, ONIONSKIN_KEYS, new Set(["fly"]), `${where}: onionskin`);
+        if (typeof value["fly"] !== "boolean") {
+          configFail(
+            `${where}: onionskin_fly_invalid: 'onionskin.fly' must be true/false, got ${JSON.stringify(value["fly"])}`,
+          );
+        }
+        for (const k of ["dia_mm", "skin_mm"] as const) {
+          if (k in value) {
+            const t = value[k];
+            if (!isNum(t) || t <= 0 || t > 1000) {
+              configFail(
+                `${where}: onionskin_tool_invalid: 'onionskin.${k}' must be a number in (0, 1000] (the recorded ${k === "dia_mm" ? "endmill diameter" : "skin thickness"}), got ${JSON.stringify(t)}`,
+              );
+            }
+          }
+        }
+      }
+      out[key] = value;
     } else if (key === "tenon") {
       // Modeled tenon fly
       // (v428tenonedge): opt-in only, sibling of
@@ -3631,6 +3663,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (validated["leadinout"] !== undefined) {
     config.leadinout = validated["leadinout"] as RunConfig["leadinout"];
   }
+  if (validated["onionskin"] !== undefined) {
+    config.onionskin = validated["onionskin"] as RunConfig["onionskin"];
+  }
   if (validated["ogee"] !== undefined) {
     config.ogee = validated["ogee"] as RunConfig["ogee"];
   }
@@ -4454,6 +4489,21 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
     prefs.leadinout.fly
   ) {
     base.leadinout_fly = { ...prefs.leadinout };
+  }
+  // Onion-skin holding fly (v428onionskin): same
+  // opt-in resolution as leadinout — config file
+  // wins over preferences, absent no key.
+  const fileOnionskin = file?.onionskin;
+  if (fileOnionskin !== undefined) {
+    if (fileOnionskin !== false && fileOnionskin.fly) {
+      base.onionskin_fly = { ...fileOnionskin };
+    }
+  } else if (
+    prefs?.onionskin !== undefined &&
+    prefs.onionskin !== false &&
+    prefs.onionskin.fly
+  ) {
+    base.onionskin_fly = { ...prefs.onionskin };
   }
   // Modeled ogee edge fly (v428ogeeedge): same opt-in
   // resolution as fluting — config file wins over

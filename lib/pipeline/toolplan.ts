@@ -90,7 +90,7 @@ import {
   validateOrringGrooveRecord, orringgrooveRingRadiiMm, orringgrooveStepdownLevels,
   validateKerfBendRecord, kerfbendStepdownLevels,
   validateCommonLineRecord, commonlineStepdownLevels,
-validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord, validateReamerFinishRecord,
+validatePencilTraceRecord, validateWaterlineRecord, validateFlowlineRecord, validatePeckDrillRecord, validateHelicalBoreRecord, validateTrochoidalSlotRecord, validateLeadInOutRecord, trochoidalslotLoops, validateRampEntryRecord, rampentryRingInsets, validateSpiralFinishRecord, validateFlatlandFinishRecord, validateSpotDrillRecord, validateReamerFinishRecord, validateOnionSkinRecord,
   validateOgeeEdgeRecord, ogeeMiterPairingProblem, coveMiterPairingProblem, beadMiterPairingProblem, thumbnailMiterPairingProblem, astragalMiterPairingProblem, ovoloMiterPairingProblem, scotiaMiterPairingProblem, cavettoMiterPairingProblem,
   type OgeeEdgeRecord,
   validateCoveEdgeRecord,
@@ -26973,6 +26973,9 @@ function isOuterProfile(layer: PlanInputLayer): boolean {
  * tabs as well. Count scales with perimeter: a small slug
  * does not need (or fit) 4 tabs; config count is the maximum. */
 export function tabsForLayer(layer: PlanInputLayer, st: ToolplanSettings): PlanLayerTabs | null {
+  // Onion-skin holding (v428onionskin) replaces tabs
+  // — never both silently.
+  if (layer.est.onionskin !== undefined) return null;
   const t = st.tabs;
   if (!t.enabled) return null;
   if (layer.operation !== "profile") return null;
@@ -29672,6 +29675,24 @@ export function planTools(
     }
   }
 
+  // Onion-skin layers (v428onionskin): the measured
+  // profile + recorded endmill are part of the
+  // design — a profile layer naming a hostile record
+  // is unplannable, refused by name, never tabbed
+  // with another tool instead (generator/sim throw
+  // the same).
+  for (const L of layers) {
+    if (L.operation !== "profile" || L.est.onionskin === undefined) continue;
+    const checked = validateOnionSkinRecord(L.est.onionskin);
+    if ("error" in checked) {
+      return { plans: [], error: `onionskin layer ${L.layer} names no usable onionskin record (${checked.error}) — the measured profile and recorded endmill are part of the design` };
+    }
+    if (Math.abs((L.cut_depth ?? 0) - checked.record.depth_mm) > 0.05 ||
+        Math.abs((L.start_depth ?? 0)) > 0.05) {
+      return { plans: [], error: `onionskin layer ${L.layer} start/cut ${L.start_depth}/${L.cut_depth} do not match the record depth ${checked.record.depth_mm} — re-plan from the STEP` };
+    }
+  }
+
   // Ogee layers (v428ogeeedge): the measured S-curve
   // + recorded ogee bit are part of the design — a
   // layer naming no usable record is unplannable,
@@ -30140,6 +30161,17 @@ export function planTools(
   // it in every plan.
   for (const L of layers) {
     const rec = L.operation === "profile" ? L.est.leadinout : undefined;
+    if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
+      emSizes.push(rec.tool_dia_mm);
+    }
+  }
+  // Onion-skin holding (v428onionskin): the recorded
+  // profile endmill dia joins the candidate sizes
+  // (only when an onionskin layer exists — default
+  // plans unchanged); the profile branch below forces
+  // it in every plan.
+  for (const L of layers) {
+    const rec = L.operation === "profile" ? L.est.onionskin : undefined;
     if (rec && !emSizes.some((d) => Math.abs(d - rec.tool_dia_mm) < 1e-9)) {
       emSizes.push(rec.tool_dia_mm);
     }
@@ -31203,11 +31235,23 @@ export function planTools(
               ok = false;
               break;
             }
+            // Onion-skin holding (v428onionskin): the
+            // recorded endmill flies skin+sever in every
+            // plan — a candidate set without the
+            // recorded dia dies, never substituted; tabs
+            // are replaced (tabsForLayer null).
+            const onionRec = L.est.onionskin;
+            if (onionRec &&
+                !fitting.some((d) => Math.abs(d - onionRec.tool_dia_mm) < 1e-9)) {
+              ok = false;
+              break;
+            }
             // V4.21d: an outer profile IS a through-cut — it takes
             // the fluted variant of the chosen diameter when the
             // config names a through-cut flute.
             const tool = fluteTool(emTools.get(
-              leadRec ? leadRec.tool_dia_mm : fitting[0]!)!);
+              leadRec ? leadRec.tool_dia_mm
+                : onionRec ? onionRec.tool_dia_mm : fitting[0]!)!);
             // Thread the capped lead-in lengths to
             // estProfile (per-contour cap sum) here and
             // entryExit via lead_in_mm (first contour's cap)
@@ -31223,6 +31267,16 @@ export function planTools(
                   (2 * leadRec.arc_length_mm + leadRec.overlap_mm)) /
                 Math.max(tool.feed_mm_s, 0.1)
               : 0;
+            // Sever traversal priced at feed on top of
+            // the generic estimate (estProfile prices
+            // tab-less levels to full depth; the skin
+            // levels stop skin_mm shallower and the
+            // sever adds one offset-contour traversal).
+            const onionSeconds = onionRec
+              ? (onionRec.perimeter_mm +
+                  2 * Math.PI * onionRec.tool_dia_mm / 2) /
+                Math.max(tool.feed_mm_s, 0.1)
+              : 0;
             assigned.push({
               ...entry(tool, "endmill",
                 leadRec
@@ -31235,8 +31289,17 @@ export function planTools(
                     `tangent deviation 0 deg vs generic radial ` +
                     `${leadRec.generic_tangent_deviation_deg.toFixed(1)} ` +
                     `deg, recorded endmill dia ${leadRec.tool_dia_mm} mm`
-                  : "largest endmill that fits",
-                estMemo(`profile|${li}|${tool.id}|0|${leadIn?.total}`, () => estProfile(L, tool, st, 0, 0, leadIn?.total)) + leadSeconds),
+                  : onionRec
+                    ? `onionskin holding: profile pass stops at ` +
+                      `skin ${onionRec.skin_mm} mm above stock ` +
+                      `bottom (profile depth ` +
+                      `${onionRec.profile_depth_mm} mm of ` +
+                      `${onionRec.depth_mm} mm), tabs replaced, ` +
+                      `sever pass last at full depth ` +
+                      `${onionRec.sever_depth_mm} mm, recorded ` +
+                      `endmill dia ${onionRec.tool_dia_mm} mm`
+                    : "largest endmill that fits",
+                estMemo(`profile|${li}|${tool.id}|0|${leadIn?.total}`, () => estProfile(L, tool, st, 0, 0, leadIn?.total)) + leadSeconds + onionSeconds),
               ...(leadIn !== undefined ? { lead_in_mm: leadIn.first } : {}),
             });
           } else {

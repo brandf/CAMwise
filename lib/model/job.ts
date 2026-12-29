@@ -59,6 +59,7 @@ import type { RampEntryRecord } from "./ramp_entry.ts";
 import type { SpiralFinishRecord } from "./spiral_finish.ts";
 import type { FlatlandFinishRecord } from "./flatland_finish.ts";
 import type { LeadInOutRecord } from "./lead_in_out.ts";
+import type { OnionSkinRecord } from "./onion_skin.ts";
 import type { OgeeEdgeRecord } from "./ogee_edge.ts";
 import type { CoveEdgeRecord } from "./cove_edge.ts";
 import type { BeadEdgeRecord } from "./bead_edge.ts";
@@ -3228,6 +3229,13 @@ export interface LayerEstimate {
    * endmill (never invented, no substitution).
    * Absent elsewhere. */
   leadinout?: LeadInOutRecord;
+  /** Onion-skin holding (v428onionskin): present
+   * only on a PROFILE_THRU profile layer the opt-in
+   * classifier measured — perimeter/stock thickness,
+   * skin + sever depths, and recorded config/crib
+   * endmill (never invented, no substitution). Tabs
+   * are replaced, never both. Absent elsewhere. */
+  onionskin?: OnionSkinRecord;
   /** Modeled ogee edge (v428ogeeedge): present only
    * on an OGEE layer the opt-in classifier emitted —
    * measured span/terminations, profile width/height,

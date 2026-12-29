@@ -894,6 +894,27 @@ export interface LeadinoutFlyConfig {
   overlap_mm?: number;
 }
 
+/** Onion-skin profile holding fly (v428onionskin):
+ * opt-in only — absent/false = prior classification
+ * byte-identical (tabbed profile, tabs stand).
+ * fly=true asks the classifier to measure the closed
+ * profile (perimeter, stock thickness) and fly the
+ * profile pass stopping at a measured skin above the
+ * stock bottom, tabs replaced (never both silently),
+ * then a final sever pass last at full depth, with a
+ * recorded endmill: name it here (dia_mm) or record
+ * endmills in the tool crib (largest fitting).
+ * Optional skin_mm (0.3..2.0, at most depth/4;
+ * absent clamp(depth/20, 0.4, 1.0)). Tool/skin data
+ * is NEVER invented and no silent substitution; no
+ * fitting endmill / skin out of territory names
+ * onionskin_not_flown and the tabbed profile stands. */
+export interface OnionskinFlyConfig {
+  fly: boolean;
+  dia_mm?: number;
+  skin_mm?: number;
+}
+
 /** Modeled tenon fly (v428tenonedge): opt-in only —
  * absent/false = prior classification byte-identical
  * (the protruding tongue reads as a generic pocket /
@@ -1752,6 +1773,12 @@ export interface Preferences {
    * byte-identical; {fly:true} measures + flies
    * tangent lead arcs with a config/crib endmill. */
   leadinout?: LeadinoutFlyConfig | false;
+  /** Onion-skin holding fly opt-in (v428onionskin):
+   * absent/false = prior classification
+   * byte-identical; {fly:true} measures + flies the
+   * skin+sever profile with a config/crib endmill,
+   * tabs replaced. */
+  onionskin?: OnionskinFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge):
    * absent/false = prior classification byte-identical;
    * {fly:true} measures + flies with a config/crib
@@ -2164,6 +2191,9 @@ export interface RunConfig {
   /** Profile lead-in/out fly opt-in (v428leadinout),
    * same shape as Preferences.leadinout. */
   leadinout?: LeadinoutFlyConfig | false;
+  /** Onion-skin holding fly opt-in (v428onionskin),
+   * same shape as Preferences.onionskin. */
+  onionskin?: OnionskinFlyConfig | false;
   /** Modeled ogee edge fly opt-in (v428ogeeedge),
    * same shape as Preferences.ogee. */
   ogee?: OgeeFlyConfig | false;
@@ -2471,6 +2501,11 @@ export interface ResolvedConfig {
    * — absent carries no key and classification is
    * byte-identical. Default stays OFF. */
   leadinout_fly?: LeadinoutFlyConfig;
+  /** Onion-skin holding fly (v428onionskin): present
+   * only when config/preferences opt in with fly=true
+   * — absent carries no key and classification is
+   * byte-identical. Default stays OFF. */
+  onionskin_fly?: OnionskinFlyConfig;
   /** Modeled ogee edge fly (v428ogeeedge): present
    * only when config/preferences opt in with fly=true
    * — absent carries no key and classification is
